@@ -1,0 +1,60 @@
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { AuthProvider, RequireAuth, useAuth } from './auth';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Layout } from './components/Layout';
+import AssetDetailPage from './pages/AssetDetail';
+import AssetsPage from './pages/Assets';
+import DashboardPage from './pages/Dashboard';
+import HistoryPage from './pages/History';
+import InsurancePage from './pages/Insurance';
+import LoanDetailPage from './pages/LoanDetail';
+import LoansPage from './pages/Loans';
+import LoginPage from './pages/Login';
+import RegisterPage from './pages/Register';
+import SettingsPage from './pages/Settings';
+
+function NotFoundPage() {
+  const { user } = useAuth();
+  return (
+    <div className="auth-page">
+      <div className="auth-inner">
+        <p className="serif auth-brand">Wealth Tracker</p>
+        <h1 className="serif auth-title">Page not found</h1>
+        <p className="auth-lede muted">That address does not match a page in this ledger.</p>
+        <p className="auth-alt">
+          <Link to={user ? '/' : '/login'} className="lnk">
+            {user ? 'Go to the dashboard' : 'Go to sign in'}
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <ErrorBoundary>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+            <Route element={<RequireAuth />}>
+              <Route element={<Layout />}>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/assets" element={<AssetsPage />} />
+                <Route path="/assets/:id" element={<AssetDetailPage />} />
+                <Route path="/loans" element={<LoansPage />} />
+                <Route path="/loans/:id" element={<LoanDetailPage />} />
+                <Route path="/insurance" element={<InsurancePage />} />
+                <Route path="/history" element={<HistoryPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+              </Route>
+            </Route>
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </AuthProvider>
+      </ErrorBoundary>
+    </BrowserRouter>
+  );
+}

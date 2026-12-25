@@ -1,0 +1,126 @@
+"""Insurance service: policies and premium payments."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from wealthtracker.domain.dates import add_months
+from wealthtracker.models import InsurancePolicy, PremiumPayment
+from wealthtracker.schemas import PolicyCreate, PolicyUpdate, PremiumCreate
+from wealthtracker.services.audit import record_activity
+from wealthtracker.services.errors import NotFoundError
+
+_FREQ_MONTHS = {
+    "monthly": 1,
+    "quarterly": 3,
+    "semi_annual": 6,
+    "half_yearly": 6,
+    "annual": 12,
+    "yearly": 12,
+}
+
+
+async def create_policy(session: AsyncSession, payload: PolicyCreate) -> InsurancePolicy:
+    policy = InsurancePolicy(
+        household_id=payload.household_id,
+        category=payload.category,
+        name=payload.name,
+        insurer=payload.insurer,
+        policy_no=payload.policy_no,
+        covered=payload.covered,
+        sum_insured_paise=payload.sum_insured_paise,
+        premium_paise=payload.premium_paise,
+        frequency=payload.frequency,
+        due_rule=payload.due_rule,
+        next_due_on=payload.next_due_on,
+        status="active",
+    )
+    session.add(policy)
+    await session.flush()
+    await record_activity(
+        session,
+        household_id=payload.household_id,
+        action="policy.created",
+        summary=f"{policy.name} added",
+        entity_type="insurance_policy",
+        entity_id=policy.id,
+    )
+    await session.commit()
+    return policy
+
+
+async def list_policies(
+    session: AsyncSession, household_id: int, status: str = "active"
+) -> list[InsurancePolicy]:
+    query = select(InsurancePolicy).where(InsurancePolicy.household_id == household_id)
+    if status != "all":
+        query = query.where(InsurancePolicy.status == status)
+    query = query.order_by(InsurancePolicy.next_due_on)
+    return list((await session.execute(query)).scalars().all())
+
+
+async def get_policy(session: AsyncSession, policy_id: int, household_id: int) -> InsurancePolicy:
+    policy = await session.get(InsurancePolicy, policy_id)
+    if policy is None or policy.household_id != household_id:
+        raise NotFoundError("policy not found")
+    return policy
+
+
+async def record_premium(
+    session: AsyncSession, policy_id: int, household_id: int, payload: PremiumCreate
+) -> PremiumPayment:
+    policy = await get_policy(session, policy_id, household_id)
+    payment = PremiumPayment(
+        policy_id=policy.id,
+        on=payload.on or date.today(),
+        amount_paise=payload.amount_paise,
+        period_covered=payload.period_covered,
+        note=payload.note,
+    )
+    if policy.next_due_on is not None:
+        policy.next_due_on = add_months(policy.next_due_on, _FREQ_MONTHS.get(policy.frequency, 12))
+    session.add(payment)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="premium.paid",
+        summary=f"Premium of {payload.amount_paise} paise paid for {policy.name}",
+        entity_type="insurance_policy",
+        entity_id=policy.id,
+    )
+    await session.commit()
+    return payment
+
+
+async def update_policy(
+    session: AsyncSession, policy_id: int, household_id: int, payload: PolicyUpdate
+) -> InsurancePolicy:
+    policy = await get_policy(session, policy_id, household_id)
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        if value is not None:
+            setattr(policy, key, value)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="policy.updated",
+        summary=f"{policy.name} updated",
+        entity_type="insurance_policy",
+        entity_id=policy.id,
+    )
+    await session.commit()
+    return policy
+
+
+async def list_premiums(
+    session: AsyncSession, policy_id: int, household_id: int
+) -> list[PremiumPayment]:
+    await get_policy(session, policy_id, household_id)
+    query = (
+        select(PremiumPayment)
+        .where(PremiumPayment.policy_id == policy_id)
+        .order_by(PremiumPayment.on.desc(), PremiumPayment.id.desc())
+    )
+    return list((await session.execute(query)).scalars().all())

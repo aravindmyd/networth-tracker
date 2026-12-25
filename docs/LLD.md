@@ -1,0 +1,465 @@
+# Wealth Tracker — Backend Low-Level Design (LLD)
+
+**Status:** v1.0 — design baseline for the FastAPI backend. The UI is a separate JS SPA
+(see §16) that consumes this backend via `/api/v1`; MCP clients use `/mcp`.
+
+Legend: `[built]` already implemented and tested · `[planned]` specified here, next to build.
+
+---
+
+## 1. Scope & guiding rules
+
+- The backend is the **single source of truth** for money math, permissions and audit.
+- Web UI, REST API and MCP are **three adapters over one domain-service layer**.
+- All data is scoped to a **household** (tenant). There is no cross-household access.
+- Money is **integer paise** everywhere; no floats. Dates are ISO `YYYY-MM-DD` on the wire
+  (UI renders `DD/MM/YYYY`); timestamps are UTC, business timezone `Asia/Kolkata`.
+- Nothing is hard-deleted in v1: archive/sell/close, and keep the history.
+- Every financial mutation writes an `activity_events` row.
+
+Locked product decisions: **1A** net-worth headline = remaining total (principal shown
+secondary); **2A** owner allocations; **3A** MCP read + controlled writes.
+
+---
+
+## 2. Architecture
+
+```
+                    ┌──────────────────────────────┐
+                    │  React SPA (separate build)   │
+                    └──────────────┬───────────────┘
+                                   │ /api/v1 (cookie + CSRF)
+                    ┌──────────────▼───────────────┐
+   MCP clients ───► │  FastAPI app                 │
+   /mcp (OAuth 2.1) │  ├─ api/  (REST routers)     │
+                    │  ├─ mcp/  (MCPServer)        │
+                    │  └─ auth/ (sessions+OAuth)   │
+                    └──────────────┬───────────────┘
+                                   │
+                    ┌──────────────▼───────────────┐
+                    │  services/  (orchestration,   │
+                    │  transactions, audit)         │
+                    └──────┬───────────────┬───────┘
+                           │               │
+              ┌────────────▼───┐    ┌──────▼────────┐
+              │ domain/ (pure) │    │ models/ + DB   │
+              │ money, loans,  │    │ PostgreSQL      │
+              │ net worth…     │    │ (SQLAlchemy)    │
+              └────────────────┘    └───────────────┘
+```
+
+Request flow: `adapter → Pydantic schema validation → service → domain helpers → ORM → DB`;
+service commits the transaction and appends an `activity_events` row.
+
+---
+
+## 3. Package layout (target)
+
+```
+src/wealthtracker/
+├── main.py                  # app assembly, lifespan, exception handlers, routers, /mcp mount, SPA static
+├── config.py                # Settings (pydantic-settings, WT_ prefix)
+├── db.py                    # async engine, session factory, Base
+├── models.py                # SQLAlchemy ORM models            [built]
+├── schemas/                 # Pydantic request/response models  [built as schemas.py; split per module]
+├── domain/                  # pure logic, no I/O                [built]
+│   ├── money.py             # Paise, rounding, rupee conversion
+│   ├── formatting.py        # Indian grouping, compact, percent, date
+│   ├── amortization.py      # EMI, schedule, recast
+│   ├── networth.py          # liability basis, totals, EMI ratio
+│   └── disposal.py          # realised gain, proportional cost basis
+├── services/                # orchestration                     [built: networth, assets, loans, audit, errors]
+│   ├── networth.py
+│   ├── assets.py
+│   ├── loans.py
+│   ├── insurance.py         [planned]
+│   ├── income.py            [planned]
+│   ├── snapshots.py         [planned]
+│   ├── history.py           [planned]
+│   ├── metal_rates.py       [planned]
+│   ├── import_export.py     [planned]
+│   ├── audit.py
+│   └── errors.py
+├── api/
+│   ├── deps.py              # session, current_user, current_household, scopes, idempotency
+│   └── routes/              # auth, networth, assets, loans, insurance, income, history, activity, …
+├── mcp/
+│   ├── server.py            # MCPServer v2, mount at /mcp         [built: tools+1 resource]
+│   ├── tools_read.py        [planned split]
+│   ├── tools_write.py       [planned split]
+│   └── resources.py         [planned split]
+├── auth/
+│   ├── passwords.py         # argon2id hash/verify               [planned]
+│   ├── sessions.py          # server-side sessions + cookie      [planned]
+│   ├── oauth.py             # OAuth 2.1 AS/RS, metadata, PKCE   [planned]
+│   └── scopes.py            # wealth:read / wealth:write         [planned]
+├── jobs/
+│   ├── scheduler.py         # APScheduler wiring                 [planned]
+│   ├── metal_rates.py       # daily rate refresh
+│   ├── snapshots.py         # month-end snapshot
+│   ├── reminders.py         # EMI/premium/expiry reminders
+│   └── stale.py             # flag stale manual valuations
+└── integrations/
+    ├── metal_rates.py       # provider client + fallback
+    └── email.py             # Resend/SES client
+```
+
+> There is no server-rendered template layer: `main.py` serves the REST API, the MCP endpoint,
+> and the built React SPA from `apps/web/dist` (with an `index.html` fallback for client routes).
+
+---
+
+## 4. Configuration & environment
+
+All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless noted.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WT_APP_NAME` | Wealth Tracker | app title |
+| `WT_ENVIRONMENT` | development | dev/prod switches |
+| `WT_DATABASE_URL` | sqlite+aiosqlite:///./wealthtracker.db | `just dev` uses Postgres from compose; prod uses managed Postgres (`postgresql+asyncpg://…`) |
+| `WT_AUTO_CREATE_TABLES` | true | dev/SQLite only; **false** for Postgres (Alembic owns schema) |
+| `WT_SECRET_KEY` | change-me | session/OAuth signing |
+| `WT_SESSION_COOKIE_SECURE` | false | true behind HTTPS |
+| `WT_METAL_RATE_BASE_URL` / `_API_KEY` | empty | live gold/silver provider |
+| `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | — | reminder/reset email |
+| `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write | OAuth scopes |
+| `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[planned]` | OAuth access token lifetime |
+| `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[planned]` | refresh token lifetime |
+| `WT_SESSION_TTL_DAYS` | 14 `[planned]` | web session lifetime |
+| `WT_STALE_VALUATION_DAYS` | 45 `[planned]` | stale-valuation threshold |
+
+---
+
+## 5. Data model
+
+### 5.1 Conventions
+
+- Surrogate PK `id` (integer). FKs indexed. All tables `household_id`-scoped unless a child of a household-scoped parent.
+- Money columns: `BigInteger` paise, suffix `_paise`.
+- Rates/quantities: `Numeric(…, …)`, not float.
+- Enums stored as strings (portable), validated in the domain/Pydantic layer.
+- JSON columns use portable `JSON`. Timestamps `DateTime(timezone=True)` with Python-side `default=func.now()`.
+- **Migrations:** Alembic (`migrations/env.py`, async). Initial revision `5dfdc3d8af43` creates all 16 tables `[built]`.
+  `just revision "msg"` autogenerates; `just migrate` applies.
+
+### 5.2 Tables `[built]`
+
+**households** — `id`, `name`, `timezone` (Asia/Kolkata), `financial_year_start_month` (4), `created_at`.
+
+**owners** — `id`, `household_id→households`, `name`, `active`. Defaults: Aravindh, Jothika, Joint.
+
+**assets** — `id`, `household_id`, `category` (business, real_estate, retirement, gold, silver, stocks, mutual_funds, bank_cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `created_at`.
+
+**asset_valuations** — `id`, `asset_id→assets`, `on`, `value_paise`, `source` (manual/live/import), `note`.
+
+**disposals** — `id`, `asset_id→assets`, `on`, `quantity_sold` Numeric nullable, `proceeds_paise`, `expenses_paise`, `cost_basis_paise`, `note`.
+
+**loans** — `id`, `household_id`, `type` (personal/shop/gold/other), `name`, `lender`, `owner`, `principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `opening_paid_instalments`, `outstanding_principal_paise`, `remaining_total_paise`, `status` (active/closed), `closed_on`, `closure_type` (normal/foreclosed), `collateral` JSON (gold metadata only), `created_at`.
+
+**loan_schedule_items** — `id`, `loan_id`, `number`, `due_on`, `emi_paise`, `principal_paise`, `interest_paise`, `balance_paise`.
+
+**loan_payments** — `id`, `loan_id`, `on`, `amount_paise`, `principal_paise`, `interest_paise`, `fees_paise`, `mode`, `note`, `is_prepayment`.
+
+**insurance_policies** — `id`, `household_id`, `category` (life/health/vehicle/other), `name`, `insurer`, `policy_no`, `covered`, `sum_insured_paise`, `premium_paise`, `frequency`, `due_rule` JSON, `next_due_on`, `status`.
+
+**premium_payments** — `id`, `policy_id`, `on`, `amount_paise`, `period_covered`, `note`.
+
+**income_records** — `id`, `household_id`, `month` ("YYYY-MM"), `take_home_paise`.
+
+**monthly_snapshots** — `id`, `household_id`, `month`, `source` (imported/manual/auto), `assets_paise`, `liabilities_paise`, `net_worth_paise`, `invested_paise`, `note`, `locked`.
+
+**metal_rates** — `id`, `fetched_at`, `gold24k_per_gram`, `gold22k_per_gram`, `gold18k_per_gram`, `silver999_per_gram`, `source`, `override`.
+
+**activity_events** — `id`, `household_id`, `occurred_at`, `actor`, `source` (web/import/agent), `entity_type`, `entity_id`, `action`, `summary`, `before_json`, `after_json`.
+
+**agent_tokens** — `id`, `household_id`, `name`, `token_hash` unique, `scopes`, `last_used_at`, `revoked`.
+
+### 5.3 Auth tables and planned additions
+
+**users** `[built]` — `id`, `household_id`, `email` unique, `password_hash` (argon2id), `name`, `role` (owner/member), `active`, `created_at`, `last_login_at`.
+
+**user_sessions** `[built]` — `id`, `user_id`, `token_hash` unique, `csrf_token`, `created_at`, `expires_at`, `revoked_at`, `ip`, `user_agent`.
+
+**oauth_clients** `[planned]` — `client_id` PK, `client_name`, `redirect_uris` JSON, `grant_types`, `scopes`, `created_at`.
+
+**oauth_auth_codes** — `id`, `code_hash`, `client_id`, `user_id`, `redirect_uri`, `scopes`, `code_challenge`, `code_challenge_method` (S256), `expires_at`, `used_at`.
+
+**oauth_tokens** — `id`, `token_hash` unique, `kind` (access/refresh), `client_id`, `user_id`, `household_id`, `scopes`, `audience` (canonical MCP URI), `expires_at`, `revoked_at`, `created_at`.
+
+**idempotency_keys** — `id`, `household_id`, `key`, `endpoint`, `request_hash`, `status_code`, `response_json`, `created_at`, `expires_at`; unique `(household_id, key)`.
+
+**Asset quantity fields** (for partial disposals) — `assets.quantity_total` Numeric nullable, `assets.quantity_unit` (g / units / sqft).
+
+---
+
+## 6. Domain algorithms
+
+### 6.1 Money `[built]`
+`Paise = NewType("Paise", int)`. `from_rupees(Decimal|str)` → round half-up to paise.
+`round_paise(Decimal)` → half-up. `to_rupees(paise)` → Decimal. No float in money paths.
+
+### 6.2 Indian formatting `[built]`
+- `format_inr(paise)`: rightmost 3 digits then groups of 2 → `₹1,01,88,573`; paise shown only if non-zero (`₹1,234.56`).
+- `format_compact(paise)`: `≥ ₹1 crore` → `₹X.XX Cr`; `≥ ₹10,000` → `₹X.X L`; else full. (Note: `₹1,88,255` → `₹1.9 L`; precise figures use `format_inr`.)
+- `format_percent(Decimal)`: 1 decimal, half-up. `format_date(date)`: `DD/MM/YYYY`.
+
+### 6.3 Amortization `[built]`
+- Monthly rate `r = annual_rate_pct / 12 / 100`.
+- EMI `= P·r·(1+r)^n / ((1+r)^n − 1)`, rounded half-up to paise; if `r = 0`, `P / n`.
+- Schedule loop: `interest = round(balance·r)`; `principal = EMI − interest`; final instalment sets `principal = balance`, `emi = principal + interest`; `balance` never negative. Invariants: `Σ principal == P`, final balance `0`.
+- Due dates: add months with month-end clamping.
+- Prepayment recast: `remaining_months(balance, rate, emi) = ceil(ln(E/(E−rP)) / ln(1+r))`; reduce-tenure keeps EMI and shortens term; reduce-EMI recomputes EMI over remaining months.
+- Service keeps denormalised `outstanding_principal_paise` and `remaining_total_paise` on `loans`; payments reduce both; prepayment rebuilds the schedule and recomputes remaining total.
+- **Loans already running when added** (`opening_paid_instalments`): build the full original schedule from `first_due_on`, then skip the first `N` instalments. `N` is explicit when supplied, otherwise auto-counted as the number of due dates on/before today (past-dated `first_due_on` only). Stored schedule = remaining instalments with **original numbers preserved**; outstanding principal = closing balance after the skipped instalments; remaining total = sum of remaining EMIs. `N` must be `< tenure_months`.
+- Instalment lookup for payments = `opening_paid_instalments + count(non-prepayment payments) + 1`; prepayments do not advance it. Prepayment recasts renumber the new schedule from that next unpaid number and keep `tenure_months = paid_before + remaining_lines` (reduce-tenure shortens it; reduce-EMI keeps it). Fully prepaying clears the schedule and remaining total.
+
+### 6.4 Net worth `[built]`
+- Active assets: `Σ current_value_paise`; `invested` separately; allocation per category with share %.
+- Active loans: liability = `Σ remaining_total_paise` (basis 1A, default) or `Σ outstanding_principal_paise`.
+- `net_worth = assets − liabilities`.
+- `emi_ratio = monthly_emi / monthly_income × 100`; `None` if income ≤ 0; `surplus = income − EMI`.
+- Only `status = active` records are included; sold/archived/closed are excluded from current totals and remain in history.
+
+### 6.5 Disposal `[built]`
+- `realised_gain = proceeds − selling_expenses − cost_basis`.
+- v1: full disposal (cost basis = invested); proportional basis for partial disposals is `[planned]` with quantity fields.
+
+### 6.6 Snapshots `[planned]`
+- Month-end (IST) job computes net worth + per-category lines and upserts `monthly_snapshots` (`source=auto`).
+- Imported months are `locked=true`; auto months recalculate on backdated changes; manual corrections recorded as notes + audit.
+
+---
+
+## 7. REST API (`/api/v1`)
+
+### 7.1 Conventions
+- JSON only. Request/response bodies use **paise integers** for money; ISO dates (`YYYY-MM-DD`); months `YYYY-MM`.
+- Auth: web session cookie (HttpOnly/Secure/SameSite=Lax) + `X-CSRF-Token` on unsafe methods `[planned]`. MCP/API clients use `Authorization: Bearer`.
+- Tenant: `household_id` is derived from the authenticated user/token — **never trusted from the request body** `[planned]`. (Current build uses a temporary `household_id` query/body param until auth lands.)
+- Errors (target envelope): `{"error": {"code": "not_found", "message": "...", "details": {...}, "request_id": "..."}}` with 400/401/403/404/409/422/429/500. Current build returns `{"detail": ...}`; migrate when auth lands.
+- Idempotency: unsafe requests accept `Idempotency-Key`; replay returns stored response `[planned]`.
+- Pagination: `?limit=&cursor=` → `{"items": [...], "next_cursor": "..."}` `[planned]` (lists currently return arrays).
+- OpenAPI is generated by FastAPI and is the source for the TypeScript client.
+
+### 7.2 Endpoint catalogue
+
+**Auth & household** `[built]` (invites / multiple users per household `[planned]`)
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/auth/register` `[built]` | first-run: create household + owner user (closed after first user) |
+| POST | `/auth/login` `[built]` | email+password → session + CSRF cookies |
+| POST | `/auth/logout` `[built]` | revoke session, clear cookies |
+| GET | `/auth/me` `[built]` | current user + csrf token |
+| POST | `/auth/password` `[built]` | change password (revokes other sessions) |
+| GET/DELETE | `/auth/sessions` `[built]` | list / revoke sessions |
+| GET/PATCH | `/household` `[built]` | read/update household name, timezone, FY start |
+| GET/POST | `/owners` · PATCH `/owners/{id}` `[built]` | owner list, add, edit/deactivate |
+
+**Net worth** `[built]`
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/networth?basis=remaining_total\|principal` | summary: assets, liabilities, net worth, invested, monthly EMI, income, EMI ratio, category lines |
+
+**Assets** `[built]` (list pagination/filters `[planned]`)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/assets?status=active\|sold\|archived\|all` | list |
+| POST | `/assets` | create (category, name, owners, invested, current value, dates, notes) |
+| GET | `/assets/{id}` | detail |
+| PATCH | `/assets/{id}` | edit fields `[built]` |
+| GET | `/assets/{id}/valuations` | valuation history `[built]` |
+| POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` |
+| POST | `/assets/{id}/disposals` | sell (full; partial `[planned]`) |
+
+**Loans** `[built]`
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/loans?status=active\|closed\|all&type=&owner=` | list |
+| POST | `/loans` | create + generate schedule |
+| GET | `/loans/{id}` | detail |
+| PATCH | `/loans/{id}` | edit display fields (name, lender, owner, collateral) `[built]`; recast terms `[planned]` |
+| GET | `/loans/{id}/schedule` | schedule items |
+| POST | `/loans/{id}/payments` | record instalment (split auto-filled if omitted) |
+| POST | `/loans/{id}/prepayments` | extra principal `{amount_paise, mode: reduce_tenure\|reduce_emi}` |
+| GET | `/loans/{id}/payments` | payment ledger `[built]` |
+| POST | `/loans/{id}/close` | settle & archive `{on?, final_payment_paise, closure_type, note?}` |
+
+**Insurance** `[built]`
+`GET/POST /insurance-policies`, `GET/PATCH /insurance-policies/{id}`, `GET/POST /insurance-policies/{id}/premiums` (advances next due).
+
+**Income** `[built]`
+`GET /income` (history), `PUT /income/{month}` `{take_home_paise}`, `GET /income/latest`.
+
+**History & activity** `[built]` (filters/range `[planned]`)
+`GET /history` (snapshots), `POST /history/snapshots` (manual/auto upsert; locked months are not overwritten),
+`GET /activity?entity_type=&entity_id=&limit=`. `GET /upcoming` and full date/actor filters `[planned]`.
+
+**Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row).
+**Agent tokens, import/export** `[planned]`: `GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`; `GET /export`, `GET /export/{module}.csv`, `POST /import`.
+
+---
+
+## 8. MCP server (`/mcp`)
+
+- **SDK:** official `mcp` Python SDK v2 (`mcp.server.mcpserver.MCPServer`), mounted as Streamable HTTP ASGI at `/mcp`; target spec `2026-07-28`.
+- **State:** stateless; opaque ids; cursor pagination; write tools accept `idempotency_key`.
+- **Scopes:** `wealth:read` (all reads), `wealth:write` (mutations). `tools/list` filtered by scope `[planned]`.
+- **Auth:** OAuth 2.1 resource server with Protected Resource Metadata; access tokens audience-bound to the canonical MCP URI, `Authorization: Bearer` only; 401 with `WWW-Authenticate` (`resource_metadata`, `scope`), 403 `insufficient_scope` `[planned]`.
+
+### 8.1 Tool catalogue
+| Tool | Scope | Input | Behaviour |
+|---|---|---|---|
+| `get_net_worth` | read | `household_id?` | summary + allocation |
+| `list_assets` | read | `status?` | assets |
+| `get_asset` | read | `asset_id` | asset detail |
+| `list_loans` | read | `status?` | loans |
+| `get_loan` | read | `loan_id` | loan detail |
+| `list_transactions` | read | `limit?` | recent activity, newest first |
+| `create_asset` | write | `household_id, name, category, invested_paise?, current_value_paise?, notes?` | add asset |
+| `record_valuation` | write | `asset_id, value_paise, note?` | valuation + update current value |
+| `dispose_asset` | write | `asset_id, proceeds_paise, expenses_paise?` | full sale + gain |
+| `create_loan` | write | `household_id, name, principal_paise, annual_rate_pct?, tenure_months?, type?, lender?, emi_paise?` | loan + schedule |
+| `record_loan_payment` | write | `loan_id, amount_paise, principal_paise?, interest_paise?` | payment |
+| `record_prepayment` | write | `loan_id, amount_paise, mode?` | recast schedule |
+| `close_loan` | write | `loan_id, final_payment_paise?, closure_type?` | close/archive |
+
+Planned tools: `get_net_worth_history`, `get_upcoming_obligations`, `list_insurance_policies`, `create_insurance_policy`, `record_premium_payment`, `update_monthly_income`.
+Not exposed: hard delete, import, settings, user/token management.
+
+### 8.2 Resources
+- `wealth://household/summary` — net-worth snapshot JSON `[built]`
+- `wealth://assets/{asset_id}`, `wealth://loans/{loan_id}` `[built as templates]`
+- `wealth://networth/history`, `wealth://insurance/{policy_id}`, `wealth://activity/recent` `[planned]`
+
+### 8.3 Prompts `[planned]`
+`monthly_net_worth_review`, `loan_payment_plan`, `insurance_renewal_review`.
+
+### 8.4 Tool result & error contract
+- Return structured content; annotate read/write. SDK serializes tool outputs; typed output schemas `[planned]`.
+- Tool execution errors return `isError: true` with actionable text; protocol errors use JSON-RPC errors.
+- Every call writes an audit event (`source=agent`, `actor=client_name`).
+
+---
+
+## 9. Auth & security `[planned]`
+
+**Web session**
+- Email + password; argon2id hashing; constant-time verify; login throttling.
+- Session token (random 256-bit) stored hashed in `sessions`; cookie `HttpOnly`, `Secure` (prod), `SameSite=Lax`; TTL 14 days; revocable.
+- CSRF double-submit token for unsafe methods (`X-CSRF-Token`).
+- First-run registration only when no user exists (or via env-seeded admin).
+
+**OAuth 2.1 for MCP**
+- Resource server metadata: `/.well-known/oauth-protected-resource` (resource = canonical `/mcp` URI, authorization servers, scopes).
+- Authorization code + PKCE (S256) with consent screen; refresh tokens; access tokens JWT or opaque (hashed at rest), audience-bound, short TTL.
+- Scopes `wealth:read`, `wealth:write`; least-privilege consent; revocation in Settings → Agent access.
+- Local CLI/stdio agents may use a revocable PAT (`agent_tokens`, hashed) with the same scopes `[optional]`.
+
+**Tenant isolation**
+- Every query filters by `household_id` derived from the session/token. No request body/query may override it.
+- Agent tokens/OAuth tokens are bound to one household.
+
+---
+
+## 10. Services contracts
+
+```python
+# networth
+async def compute_net_worth(session, household_id, basis=LiabilityBasis.REMAINING_TOTAL) -> dict
+
+# assets
+async def create_asset(session, payload: AssetCreate) -> Asset
+async def record_valuation(session, asset_id, payload: ValuationCreate) -> AssetValuation
+async def dispose_asset(session, asset_id, payload: DisposalCreate) -> Disposal
+# planned: update_asset, list_asset_detail, archive_asset
+
+# loans
+async def create_loan(session, payload: LoanCreate) -> Loan
+async def record_payment(session, loan_id, payload: PaymentCreate) -> LoanPayment
+async def record_prepayment(session, loan_id, payload: PrepaymentCreate) -> LoanPayment
+async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
+# planned: update_loan_terms, reopen_loan, list_schedule, list_payments
+```
+- Each mutating service: validate → mutate → append `activity_events` → `commit()`; returns ORM object or DTO.
+- Errors: `NotFoundError` → 404; `DomainError` → 400/409; mapped centrally in the API.
+- Planned services: insurance (create/update policy, record premium, advance next due), income (upsert per month), snapshots (build/list), history (activity query), metal rates (latest/override/refresh), import/export.
+
+---
+
+## 11. Jobs `[planned]` (APScheduler, IST)
+
+| Job | Schedule | Behaviour |
+|---|---|---|
+| `refresh_metal_rates` | daily | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
+| `month_end_snapshot` | last day, 23:55 IST | compute net worth + lines; upsert auto snapshot; skip locked months |
+| `send_reminders` | daily 08:00 IST | EMIs (3 days before), premiums (30/7/1), loan/gold-loan expiries, monthly valuation reminder; dedupe per period; email + in-app |
+| `flag_stale` | daily | manual valuations older than `WT_STALE_VALUATION_DAYS` flagged for dashboard |
+
+Jobs are idempotent (unique keys per run/period) and log to `activity_events` where relevant.
+
+---
+
+## 12. Error handling & audit
+
+- Exception taxonomy: `NotFoundError`, `DomainError` (business rule), validation (Pydantic 422), auth (401/403), conflict (409), rate limit (429).
+- Transaction boundary: one service call = one transaction; audit row committed atomically.
+- `activity_events` `action` names: `asset.created`, `asset.valued`, `asset.sold`, `loan.created`, `loan.payment`, `loan.prepayment`, `loan.closed`, `policy.created`, `premium.paid`, `income.updated`, `snapshot.generated`, `import.completed`, `agent.token_created`, etc.
+- `source`: `web` | `agent` | `import`; `actor`: user email or MCP client name.
+
+---
+
+## 13. Testing strategy
+
+| Level | Tooling | Scope |
+|---|---|---|
+| Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal — **built, 29 tests** |
+| Service integration | pytest-asyncio + SQLite (aiosqlite) or Postgres (testcontainers) | networth/assets/loans create/pay/prepay/close; **built, 5 tests** |
+| API contract | httpx ASGITransport | endpoints, error mapping, auth, CSRF, idempotency; **built: health + networth/assets roundtrip** |
+| MCP contract | MCP client | tools/list, tool calls, scopes, resources |
+| Migration | Alembic upgrade/downgrade on disposable DB | schema drift check |
+| Quality gates | `ruff`, `mypy` (strict domain), coverage target ≥ 85% for services/domain | CI via `just test` |
+
+---
+
+## 14. Non-functional requirements
+
+- **Security:** TLS only in prod; secrets via env; parameterised ORM queries; household scoping; token hashing; login/agent rate limits; audit log.
+- **Performance:** p95 < 300 ms for summary/list endpoints on a household dataset; indexed FKs; DB aggregation for net worth; cursor pagination.
+- **Observability:** structured logs with request id; audit log; health endpoint; error tracking hook (Sentry-compatible) `[planned]`.
+- **Backups:** managed Postgres PITR; application JSON backup export.
+- **Deployment:** Docker multi-stage; migrations run as a release step (`just migrate`); SPA served as static build; `/health` for liveness.
+
+---
+
+## 15. Build status & roadmap
+
+**Built & tested:** scaffold/tooling; domain layer; models + three migrations (initial schema, auth tables, loan opening-paid);
+net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
+instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
+hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
+owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income,
+history/activity and metal-rate** services + REST; MCP server (13 tools + resources); SQLite/Postgres config;
+Docker/Compose/Just/Alembic; **61 backend tests**; React SPA in `apps/web` (see §16).
+
+**Next (in order):**
+1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints.
+2. User invites (multiple logins per household), TOTP 2FA.
+3. Jobs + email + live metal-rate provider; reminders + `GET /upcoming`.
+4. Harden API: error envelope, `Idempotency-Key`, pagination, date filters, typed MCP output schemas.
+5. Partial disposals (quantity fields), loan term recast on PATCH, schedule/payment detail enhancements.
+6. Seed/import of the existing sheet data (CSV templates + sheet-specific importer) and import UI.
+
+---
+
+## 16. UI integration contract
+
+**Chosen frontend (built):** React 19 + TypeScript + **Vite** SPA in `apps/web`, React Router, a typed `fetch` API wrapper (cookie + CSRF), hand-rolled SVG charts, plain React forms; styling = the approved ledger design system ported to CSS custom properties/components (Newsreader + IBM Plex Sans, hairlines/double rules, no cards/shadows). No UI kit, no TanStack Query/Zod; `ErrorBoundary` guards against blank pages.
+
+- **Base URL:** `/api/v1`; dev: Vite proxy `/api` and `/mcp` → `http://localhost:8000`. Prod: SPA built to static assets served by FastAPI (fallback to `index.html`) or a CDN; API same origin.
+- **Auth:** `POST /api/v1/auth/login` sets the session cookie (`credentials: 'include'`); mutations send `X-CSRF-Token`; `GET /auth/me` bootstraps the app.
+- **Types:** generate a TypeScript client from FastAPI's OpenAPI (`openapi-typescript` / `orval`) in CI so the UI stays in sync.
+- **Errors:** read the §7.1 envelope; 401 → login redirect; 403 → permission toast; 422 → field errors.
+- **Money:** API returns paise integers; the UI formats with the same Indian rules (`format_inr` / `format_compact`) — a TS port of `domain/formatting.py`.
+- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (incl. Agent access, Import/Export), Login `/login`.
+- **Dev orchestration (target):** `just dev` = infra + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just build` builds SPA into backend static.

@@ -1,0 +1,110 @@
+import type { AssetCategory, LoanType, PolicyCategory, PremiumFrequency } from './api';
+
+export const ASSET_CATEGORIES: { value: AssetCategory; label: string }[] = [
+  { value: 'business', label: 'Business' },
+  { value: 'real_estate', label: 'Real estate' },
+  { value: 'retirement', label: 'Retirement and FI' },
+  { value: 'gold', label: 'Gold' },
+  { value: 'silver', label: 'Silver' },
+  { value: 'stocks', label: 'Stocks' },
+  { value: 'mutual_funds', label: 'Mutual funds' },
+  { value: 'bank_cash', label: 'Bank and cash' },
+  { value: 'other', label: 'Other' },
+];
+
+const ASSET_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
+  ASSET_CATEGORIES.map((c) => [c.value, c.label]),
+);
+
+export function categoryLabel(category: string): string {
+  return ASSET_CATEGORY_LABELS[category] ?? titleCase(category.replace(/_/g, ' '));
+}
+
+export const LOAN_TYPES: { value: LoanType; label: string }[] = [
+  { value: 'personal', label: 'Personal' },
+  { value: 'shop', label: 'Shop' },
+  { value: 'gold', label: 'Gold' },
+  { value: 'other', label: 'Other' },
+];
+
+const LOAN_TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  LOAN_TYPES.map((t) => [t.value, t.label]),
+);
+
+export function loanTypeLabel(type: string): string {
+  return LOAN_TYPE_LABELS[type] ?? titleCase(type);
+}
+
+export const POLICY_CATEGORIES: { value: PolicyCategory; label: string }[] = [
+  { value: 'life', label: 'Life' },
+  { value: 'health', label: 'Health' },
+  { value: 'vehicle', label: 'Vehicle' },
+  { value: 'other', label: 'Other' },
+];
+
+const POLICY_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
+  POLICY_CATEGORIES.map((c) => [c.value, c.label]),
+);
+
+export function policyCategoryLabel(category: string): string {
+  return POLICY_CATEGORY_LABELS[category] ?? titleCase(category);
+}
+
+export const PREMIUM_FREQUENCIES: { value: PremiumFrequency; label: string }[] = [
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'quarterly', label: 'Quarterly' },
+  { value: 'half_yearly', label: 'Half-yearly' },
+  { value: 'annual', label: 'Annual' },
+];
+
+const FREQUENCY_LABELS: Record<string, string> = {
+  ...Object.fromEntries(PREMIUM_FREQUENCIES.map((f) => [f.value, f.label])),
+  yearly: 'Annual',
+  semi_annual: 'Half-yearly',
+};
+
+export function frequencyLabel(frequency: string): string {
+  return FREQUENCY_LABELS[frequency] ?? titleCase(frequency.replace(/_/g, ' '));
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  active: 'Active',
+  sold: 'Sold',
+  archived: 'Archived',
+  closed: 'Closed',
+  lapsed: 'Lapsed',
+  matured: 'Matured',
+};
+
+export function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? titleCase(status.replace(/_/g, ' '));
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  manual: 'Manual',
+  auto: 'Automatic',
+  automatic: 'Automatic',
+  import: 'Imported',
+  imported: 'Imported',
+};
+
+export function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? titleCase(source);
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: 'Owner',
+  member: 'Member',
+  admin: 'Admin',
+  viewer: 'Viewer',
+};
+
+export function roleLabel(role: string | undefined): string {
+  if (!role) return '—';
+  return ROLE_LABELS[role] ?? titleCase(role);
+}
+
+function titleCase(value: string): string {
+  if (!value) return value;
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}

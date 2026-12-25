@@ -1,0 +1,31 @@
+"""Application configuration loaded from the environment."""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="WT_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    app_name: str = "Wealth Tracker"
+    environment: str = "development"
+
+    # Local dev defaults to a file-based SQLite so `just dev` works with zero setup.
+    # Production: set WT_DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/db
+    database_url: str = "sqlite+aiosqlite:///./wealthtracker.db"
+    auto_create_tables: bool = True  # create tables on startup (dev). Use Alembic in production.
+
+    secret_key: str = "change-me"
+    session_cookie_secure: bool = False
+    session_ttl_days: int = 14
+
+    metal_rate_base_url: str = ""
+    metal_rate_api_key: str = ""
+
+    email_from: str = "wealth@example.com"
+    email_api_url: str = "https://api.resend.com/emails"
+    email_api_key: str = ""
+
+    mcp_read_scope: str = "wealth:read"
+    mcp_write_scope: str = "wealth:write"

@@ -1,0 +1,311 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from wealthtracker.domain.amortization import emi_amount
+from wealthtracker.domain.dates import add_months
+from wealthtracker.models import Household, Loan, LoanScheduleItem
+from wealthtracker.schemas import CloseLoanRequest, LoanCreate, PaymentCreate, PrepaymentCreate
+from wealthtracker.services import loans as loans_service
+from wealthtracker.services.errors import DomainError
+
+
+async def test_create_loan_builds_schedule(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    payload = LoanCreate(
+        household_id=1,
+        name="Axis 19L",
+        type="shop",
+        principal_paise=190_000_000,
+        annual_rate_pct="12",
+        tenure_months=60,
+    )
+    loan = await loans_service.create_loan(session, payload)
+
+    assert loan.outstanding_principal_paise == 190_000_000
+    assert loan.remaining_total_paise > 190_000_000  # includes future interest
+
+    items = (
+        (await session.execute(select(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id)))
+        .scalars()
+        .all()
+    )
+    assert len(items) == 60
+    assert items[-1].balance_paise == 0
+    assert sum(int(i.principal_paise) for i in items) == 190_000_000
+
+
+async def test_record_payment_reduces_outstanding(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Personal 1.2L",
+            type="personal",
+            principal_paise=12_000_000,
+            annual_rate_pct="0",
+            tenure_months=12,
+        ),
+    )
+    await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=1_000_000)
+    )
+
+    refreshed = await session.get(Loan, loan.id)
+    assert refreshed.outstanding_principal_paise == 11_000_000
+    assert refreshed.remaining_total_paise == 11_000_000
+
+
+async def test_close_loan(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Small loan",
+            type="personal",
+            principal_paise=5_000_000,
+            annual_rate_pct="0",
+            tenure_months=5,
+        ),
+    )
+    await loans_service.close_loan(session, loan.id, CloseLoanRequest())
+
+    refreshed = await session.get(Loan, loan.id)
+    assert refreshed.status == "closed"
+    assert refreshed.outstanding_principal_paise == 0
+    assert refreshed.remaining_total_paise == 0
+
+
+async def test_create_loan_skips_explicit_already_paid_instalments(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Old loan, Feb 2022",
+            type="personal",
+            principal_paise=12_000_000,
+            annual_rate_pct="0",
+            tenure_months=12,
+            first_due_on=date(2022, 2, 5),
+            opening_paid_instalments=10,
+        ),
+    )
+
+    assert loan.opening_paid_instalments == 10
+    assert loan.outstanding_principal_paise == 2_000_000
+    assert loan.remaining_total_paise == 2_000_000
+
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [item.number for item in items] == [11, 12]
+
+
+async def test_create_loan_auto_counts_past_due_instalments(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    first_due = date.today() - timedelta(days=5)
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Running loan",
+            type="personal",
+            principal_paise=12_000_000,
+            annual_rate_pct="0",
+            tenure_months=12,
+            first_due_on=first_due,
+        ),
+    )
+
+    # Only the first due date is on/before today; the next one is about a month away.
+    assert loan.opening_paid_instalments == 1
+    assert loan.outstanding_principal_paise == 11_000_000
+    assert loan.remaining_total_paise == 11_000_000
+
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [item.number for item in items] == list(range(2, 13))
+    assert items[0].due_on == add_months(first_due, 1)
+
+
+async def test_in_progress_payment_uses_the_next_original_instalment(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Feb 2022 loan",
+            type="personal",
+            principal_paise=190_000_000,
+            annual_rate_pct="12",
+            tenure_months=60,
+            first_due_on=date(2022, 2, 5),
+            opening_paid_instalments=57,
+        ),
+    )
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [item.number for item in items] == [58, 59, 60]
+    first = items[0]
+
+    payment = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=int(first.emi_paise))
+    )
+    assert payment.principal_paise == int(first.principal_paise)
+    assert payment.interest_paise == int(first.interest_paise)
+
+    refreshed = await session.get(Loan, loan.id)
+    assert refreshed.outstanding_principal_paise == int(first.balance_paise)
+
+
+async def test_in_progress_prepayment_reduces_tenure_and_renumbers(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Almost done",
+            type="personal",
+            principal_paise=12_000_000,
+            annual_rate_pct="0",
+            tenure_months=12,
+            first_due_on=date(2022, 2, 5),
+            opening_paid_instalments=10,
+        ),
+    )
+    await loans_service.record_prepayment(
+        session, loan.id, PrepaymentCreate(amount_paise=1_000_000, mode="reduce_tenure")
+    )
+    refreshed = await session.get(Loan, loan.id)
+    assert refreshed.outstanding_principal_paise == 1_000_000
+    assert refreshed.remaining_total_paise == 1_000_000
+    assert refreshed.tenure_months == 11
+
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [item.number for item in items] == [11]
+
+    payment = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=1_000_000)
+    )
+    assert payment.principal_paise == 1_000_000
+    final = await session.get(Loan, loan.id)
+    assert final.outstanding_principal_paise == 0
+    assert final.remaining_total_paise == 0
+
+
+async def test_prepayment_does_not_shift_the_instalment_lookup(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    principal = 12_000_000
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="12% loan",
+            type="personal",
+            principal_paise=principal,
+            annual_rate_pct="12",
+            tenure_months=12,
+            first_due_on=date(2026, 1, 5),
+            opening_paid_instalments=0,
+        ),
+    )
+    emi = int(emi_amount(principal, Decimal("12"), 12))
+    assert loan.emi_paise == emi
+
+    await loans_service.record_payment(session, loan.id, PaymentCreate(amount_paise=emi))
+    await loans_service.record_prepayment(
+        session, loan.id, PrepaymentCreate(amount_paise=emi, mode="reduce_tenure")
+    )
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert items[0].number == 2
+
+    payment = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=emi)
+    )
+    assert payment.principal_paise == int(items[0].principal_paise)
+    assert payment.principal_paise < emi  # at 12%, part of the EMI is interest
+
+
+async def test_opening_paid_instalments_must_be_less_than_tenure(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    with pytest.raises(DomainError):
+        await loans_service.create_loan(
+            session,
+            LoanCreate(
+                household_id=1,
+                name="Ended loan",
+                principal_paise=12_000_000,
+                annual_rate_pct="0",
+                tenure_months=12,
+                opening_paid_instalments=12,
+            ),
+        )

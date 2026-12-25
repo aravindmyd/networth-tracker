@@ -1,0 +1,235 @@
+"""Core REST routes: net worth, assets, loans."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from wealthtracker.api.deps import get_current_household, get_session
+from wealthtracker.models import Asset, Loan, LoanScheduleItem
+from wealthtracker.schemas import (
+    AssetCreate,
+    AssetOut,
+    AssetUpdate,
+    CloseLoanRequest,
+    DisposalCreate,
+    LoanCreate,
+    LoanOut,
+    LoanUpdate,
+    NetWorthOut,
+    PaymentCreate,
+    PaymentOut,
+    PrepaymentCreate,
+    ScheduleItemOut,
+    ValuationCreate,
+    ValuationOut,
+)
+from wealthtracker.services import assets as assets_service
+from wealthtracker.services import loans as loans_service
+from wealthtracker.services import networth as networth_service
+
+router = APIRouter(prefix="/api/v1")
+
+
+async def _get_asset(session: AsyncSession, asset_id: int, household_id: int) -> Asset:
+    asset = await session.get(Asset, asset_id)
+    if asset is None or asset.household_id != household_id:
+        raise HTTPException(status_code=404, detail="asset not found")
+    return asset
+
+
+async def _get_loan(session: AsyncSession, loan_id: int, household_id: int) -> Loan:
+    loan = await session.get(Loan, loan_id)
+    if loan is None or loan.household_id != household_id:
+        raise HTTPException(status_code=404, detail="loan not found")
+    return loan
+
+
+@router.get("/networth", response_model=NetWorthOut)
+async def get_networth(
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await networth_service.compute_net_worth(session, household_id)
+
+
+@router.get("/assets", response_model=list[AssetOut])
+async def list_assets(
+    status: str = "active",
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> list[Asset]:
+    query = select(Asset).where(Asset.household_id == household_id)
+    if status != "all":
+        query = query.where(Asset.status == status)
+    query = query.order_by(Asset.current_value_paise.desc())
+    return list((await session.execute(query)).scalars().all())
+
+
+@router.post("/assets", response_model=AssetOut)
+async def create_asset(
+    payload: AssetCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> Asset:
+    payload = payload.model_copy(update={"household_id": household_id})
+    return await assets_service.create_asset(session, payload)
+
+
+@router.get("/assets/{asset_id}", response_model=AssetOut)
+async def get_asset(
+    asset_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> Asset:
+    return await _get_asset(session, asset_id, household_id)
+
+
+@router.patch("/assets/{asset_id}", response_model=AssetOut)
+async def update_asset(
+    asset_id: int,
+    payload: AssetUpdate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> Asset:
+    return await assets_service.update_asset(session, asset_id, household_id, payload)
+
+
+@router.get("/assets/{asset_id}/valuations", response_model=list[ValuationOut])
+async def list_valuations(
+    asset_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+):
+    return await assets_service.list_valuations(session, asset_id, household_id)
+
+
+@router.post("/assets/{asset_id}/valuations")
+async def record_valuation(
+    asset_id: int,
+    payload: ValuationCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await _get_asset(session, asset_id, household_id)
+    valuation = await assets_service.record_valuation(session, asset_id, payload)
+    return {"id": valuation.id, "value_paise": valuation.value_paise}
+
+
+@router.post("/assets/{asset_id}/disposals")
+async def dispose_asset(
+    asset_id: int,
+    payload: DisposalCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await _get_asset(session, asset_id, household_id)
+    disposal = await assets_service.dispose_asset(session, asset_id, payload)
+    return {"id": disposal.id, "cost_basis_paise": disposal.cost_basis_paise}
+
+
+@router.get("/loans", response_model=list[LoanOut])
+async def list_loans(
+    status: str = "active",
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> list[Loan]:
+    query = select(Loan).where(Loan.household_id == household_id)
+    if status != "all":
+        query = query.where(Loan.status == status)
+    query = query.order_by(Loan.remaining_total_paise.desc())
+    return list((await session.execute(query)).scalars().all())
+
+
+@router.post("/loans", response_model=LoanOut)
+async def create_loan(
+    payload: LoanCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> Loan:
+    payload = payload.model_copy(update={"household_id": household_id})
+    return await loans_service.create_loan(session, payload)
+
+
+@router.get("/loans/{loan_id}", response_model=LoanOut)
+async def get_loan(
+    loan_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> Loan:
+    return await _get_loan(session, loan_id, household_id)
+
+
+@router.patch("/loans/{loan_id}", response_model=LoanOut)
+async def update_loan(
+    loan_id: int,
+    payload: LoanUpdate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> Loan:
+    return await loans_service.update_loan(session, loan_id, household_id, payload)
+
+
+@router.get("/loans/{loan_id}/payments", response_model=list[PaymentOut])
+async def list_payments(
+    loan_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+):
+    return await loans_service.list_payments(session, loan_id, household_id)
+
+
+@router.get("/loans/{loan_id}/schedule", response_model=list[ScheduleItemOut])
+async def loan_schedule(
+    loan_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+):
+    await _get_loan(session, loan_id, household_id)
+    return list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan_id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+@router.post("/loans/{loan_id}/payments")
+async def record_payment(
+    loan_id: int,
+    payload: PaymentCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await _get_loan(session, loan_id, household_id)
+    payment = await loans_service.record_payment(session, loan_id, payload)
+    return {"id": payment.id, "amount_paise": payment.amount_paise}
+
+
+@router.post("/loans/{loan_id}/prepayments")
+async def record_prepayment(
+    loan_id: int,
+    payload: PrepaymentCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await _get_loan(session, loan_id, household_id)
+    payment = await loans_service.record_prepayment(session, loan_id, payload)
+    return {"id": payment.id, "amount_paise": payment.amount_paise}
+
+
+@router.post("/loans/{loan_id}/close", response_model=LoanOut)
+async def close_loan(
+    loan_id: int,
+    payload: CloseLoanRequest,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> Loan:
+    await _get_loan(session, loan_id, household_id)
+    return await loans_service.close_loan(session, loan_id, payload)

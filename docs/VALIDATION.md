@@ -1,0 +1,148 @@
+# Validation Guide
+
+How to build, run and verify each milestone. Keep this file updated as features land.
+
+## Automated checks
+
+```sh
+just install     # uv sync --extra dev
+just lint        # ruff check .
+just test        # pytest -q  → currently 61 passed
+just test-cov    # coverage report
+```
+
+Expected after the auth + modules + account + in-progress-loans milestone: **61 passed**, `ruff` clean.
+
+## Local run
+
+```sh
+just install     # Python deps
+just infra       # Postgres via docker compose
+just migrate     # Alembic
+just ui-install  # npm install in apps/web
+just dev         # everything above in order, then API + UI together
+```
+
+`just dev` serves two processes:
+
+| Surface | URL |
+|---|---|
+| React UI (Vite dev server, proxies `/api` and `/mcp`) | `http://localhost:5173` |
+| REST API | `http://localhost:8000/api/v1` |
+| OpenAPI docs | `http://localhost:8000/docs` |
+| MCP (Streamable HTTP) | `http://localhost:8000/mcp` |
+| Health | `http://localhost:8000/health` |
+
+Single-port mode: `just serve` builds the SPA and serves UI + API + MCP from `http://localhost:8000`
+(client-side routes fall back to `index.html`).
+
+Zero-Docker fallback: `WT_DATABASE_URL=sqlite+aiosqlite:///./wealthtracker.db WT_AUTO_CREATE_TABLES=true just serve`.
+
+## Manual API smoke test
+
+```sh
+# 1. First-run register (creates household + owner, sets wt_session + wt_csrf cookies)
+curl -s -c /tmp/wt.cookies -X POST http://localhost:8000/api/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"household_name":"Our household","name":"Aravindh","email":"you@example.com","password":"password123"}'
+
+# 2. Read the CSRF cookie (JS-readable) and send it on every write
+CSRF=$(awk '$6=="wt_csrf"{print $7}' /tmp/wt.cookies)
+
+# 3. Create an asset
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/assets \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"category":"business","name":"CBE Shop","invested_paise":880000000,"current_value_paise":1144000000}'
+
+# 4. Create a loan (schedule auto-generated)
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/loans \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"name":"Axis Shop Loan","type":"shop","principal_paise":190000000,"annual_rate_pct":"12","tenure_months":60}'
+
+# 5. Net worth
+curl -s -b /tmp/wt.cookies http://localhost:8000/api/v1/networth
+
+# 6. Income, insurance, history, activity, metal rates
+curl -s -b /tmp/wt.cookies -X PUT http://localhost:8000/api/v1/income/2026-12 \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"take_home_paise":23843400}'
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/insurance-policies \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"name":"Tata AIA Life","category":"life","premium_paise":5261200,"frequency":"annual","next_due_on":"2027-01-10"}'
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/history/snapshots \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"month":"2026-12"}'
+curl -s -b /tmp/wt.cookies http://localhost:8000/api/v1/activity
+curl -s -b /tmp/wt.cookies -X PUT http://localhost:8000/api/v1/metal-rates/override \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"gold24k_per_gram":"13750.00"}'
+```
+
+Expected security behaviour (also covered by tests):
+- `GET /api/v1/networth` without cookies → `401`.
+- `POST /api/v1/assets` with session cookie but no/incorrect `X-CSRF-Token` → `403`.
+- Second `POST /api/v1/auth/register` → `409`.
+- Wrong password login → `401`.
+- A second household cannot read the first household's assets (`404`).
+
+## Frontend validation
+
+```sh
+just ui-build     # tsc --noEmit && vite build → apps/web/dist
+just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
+```
+
+- The built SPA is served by FastAPI at `/` with SPA fallback for deep links
+  (`/login`, `/assets`, `/loans`, `/loans/:id`, `/insurance`, `/history`, `/settings`).
+  Vite's `/assets/*.js|css` files are served directly; the client route `/assets` still resolves
+  to `index.html`. Verified with an ASGI smoke test and a live Vite-preview + uvicorn run.
+- Through the Vite preview proxy: register → CSRF cookie → create asset → networth returned 200.
+- An `ErrorBoundary` wraps the app so a screen-level render error shows a reload message instead of a blank page.
+- Headless Chromium smoke (Playwright + system Chromium) was run on both Vite dev and FastAPI single-port builds:
+  register → dashboard, login → dashboard, every screen with empty and seeded data, detail pages, **0 page errors**.
+  This is a manual smoke check, not yet wired into CI.
+- Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
+  aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
+
+## Test map
+
+| File | Covers |
+|---|---|
+| `tests/unit/domain/test_money.py` | paise conversion, half-up rounding |
+| `tests/unit/domain/test_formatting.py` | Indian grouping, compact (Cr/L), percent, date |
+| `tests/unit/domain/test_amortization.py` | EMI, schedule invariants, due dates, remaining months, recast |
+| `tests/unit/domain/test_networth.py` | liability basis (1A), net worth, EMI ratio, surplus |
+| `tests/unit/domain/test_disposal.py` | realised gain/loss, proportional cost basis |
+| `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
+| `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering |
+| `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip |
+| `tests/integration/test_modules_api.py` | insurance + premium advance, income + EMI ratio, history/activity, metal-rate override |
+| `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke |
+
+DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
+separately against SQLite (and will be run against Postgres via `just migrate`).
+
+## Schema migrations
+
+```sh
+just migrate                       # alembic upgrade head
+just revision "message"            # autogenerate a new revision
+```
+
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0).
+
+## Milestone checklist
+
+- [x] Domain layer + tests
+- [x] DB models + initial migration
+- [x] Net worth / assets / loans services + API
+- [x] MCP server (13 tools + resources) — **no auth yet**
+- [x] Auth foundation (register/login/logout/me, CSRF, tenant isolation)
+- [x] Account endpoints: household, owners, change password, session list/revoke
+- [x] PATCH + list endpoints for assets (valuations), loans (payments), insurance (premiums)
+- [x] Insurance, income, history/activity, metal-rate modules + API
+- [x] In-progress loans: opening paid instalments (explicit or auto-counted), original instalment numbering, prepayment recast
+- [x] React + Vite SPA (`apps/web`) integrated with the API
+- [ ] OAuth 2.1 for MCP + scopes + agent-access API
+- [ ] User invites / multiple logins per household
+- [ ] Jobs, email, live metal rates, `/upcoming`
+- [ ] API hardening (error envelope, idempotency, pagination, date filters)
+- [ ] Partial disposals, loan-term recast on PATCH
+- [ ] Import of existing sheet data + import UI

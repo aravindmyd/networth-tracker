@@ -1,0 +1,74 @@
+"""FastAPI application assembly.
+
+Mounts the REST API and the MCP server, and serves the built React SPA when present.
+All adapters call the shared domain-service layer.
+"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+
+from wealthtracker import models  # noqa: F401  (register tables on Base.metadata)
+from wealthtracker.api.routes import router as api_router
+from wealthtracker.auth.csrf import csrf_middleware
+from wealthtracker.config import Settings
+from wealthtracker.db import Base, get_engine, init_db
+from wealthtracker.mcp.server import server as mcp_server
+from wealthtracker.services.errors import DomainError, NotFoundError
+
+settings = Settings()
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_SPA_DIST = _PROJECT_ROOT / "apps" / "web" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    if settings.auto_create_tables:
+        async with get_engine().begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+    yield
+
+
+app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+app.middleware("http")(csrf_middleware)
+
+app.include_router(api_router)
+
+# MCP (Streamable HTTP). OAuth 2.1 auth is wired in the auth milestone.
+app.mount("/mcp", mcp_server.streamable_http_app())
+
+
+@app.exception_handler(NotFoundError)
+async def not_found_handler(_: Request, exc: NotFoundError) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(DomainError)
+async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok", "app": settings.app_name, "environment": settings.environment}
+
+
+# Serve the built React SPA (apps/web/dist) when available, with client-side routing fallback.
+# Vite emits JS/CSS under /assets/*; real files are served directly, while the client route
+# "/assets" (the Assets page) and all other non-file paths fall back to index.html.
+if _SPA_DIST.is_dir():
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa_fallback(full_path: str) -> FileResponse:
+        if full_path.startswith(("api/", "mcp/")) or full_path in {"api", "mcp"}:
+            raise HTTPException(status_code=404, detail="Not found")
+        dist = _SPA_DIST.resolve()
+        candidate = (dist / full_path).resolve()
+        if full_path and candidate.is_file() and dist in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(dist / "index.html")

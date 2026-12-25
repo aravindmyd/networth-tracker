@@ -1,0 +1,259 @@
+"""SQLAlchemy ORM models.
+
+Money is stored as integer paise in ``BigInteger`` columns. Enums are plain strings
+(portable across Postgres/SQLite). JSON fields use the portable ``JSON`` type.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from wealthtracker.db import Base
+
+
+class Household(Base):
+    __tablename__ = "households"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), default="Household")
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
+    financial_year_start_month: Mapped[int] = mapped_column(default=4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class Owner(Base):
+    __tablename__ = "owners"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    category: Mapped[str] = mapped_column(String(40), index=True)  # business, real_estate, gold, ...
+    name: Mapped[str] = mapped_column(String(160))
+    owner_allocations: Mapped[dict] = mapped_column(JSON, default=dict)  # {owner_name: pct}
+    acquired_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    invested_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    current_value_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    valuation_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active / sold / archived
+    notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class AssetValuation(Base):
+    __tablename__ = "asset_valuations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    on: Mapped[date] = mapped_column(Date, default=date.today)
+    value_paise: Mapped[int] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual / live / import
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class Disposal(Base):
+    __tablename__ = "disposals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    on: Mapped[date] = mapped_column(Date, default=date.today)
+    quantity_sold: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
+    proceeds_paise: Mapped[int] = mapped_column(BigInteger)
+    expenses_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    cost_basis_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class Loan(Base):
+    __tablename__ = "loans"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    type: Mapped[str] = mapped_column(String(20), default="personal")  # personal/shop/gold/other
+    name: Mapped[str] = mapped_column(String(160))
+    lender: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    principal_paise: Mapped[int] = mapped_column(BigInteger)
+    annual_rate_pct: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=0)
+    tenure_months: Mapped[int] = mapped_column(default=0)
+    emi_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    first_due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    opening_paid_instalments: Mapped[int] = mapped_column(default=0)
+    outstanding_principal_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    remaining_total_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active / closed
+    closed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    closure_type: Mapped[str | None] = mapped_column(String(20), nullable=True)  # normal/foreclosed
+    collateral: Mapped[dict] = mapped_column(JSON, default=dict)  # gold reference only
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class LoanScheduleItem(Base):
+    __tablename__ = "loan_schedule_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    loan_id: Mapped[int] = mapped_column(ForeignKey("loans.id"), index=True)
+    number: Mapped[int] = mapped_column()
+    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    emi_paise: Mapped[int] = mapped_column(BigInteger)
+    principal_paise: Mapped[int] = mapped_column(BigInteger)
+    interest_paise: Mapped[int] = mapped_column(BigInteger)
+    balance_paise: Mapped[int] = mapped_column(BigInteger)
+
+
+class LoanPayment(Base):
+    __tablename__ = "loan_payments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    loan_id: Mapped[int] = mapped_column(ForeignKey("loans.id"), index=True)
+    on: Mapped[date] = mapped_column(Date, default=date.today)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    principal_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    interest_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    fees_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    mode: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    is_prepayment: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class InsurancePolicy(Base):
+    __tablename__ = "insurance_policies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    category: Mapped[str] = mapped_column(String(20), default="life")  # life/health/vehicle/other
+    name: Mapped[str] = mapped_column(String(160))
+    insurer: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    policy_no: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    covered: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sum_insured_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    premium_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    frequency: Mapped[str] = mapped_column(String(20), default="annual")
+    due_rule: Mapped[dict] = mapped_column(JSON, default=dict)
+    next_due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+
+
+class PremiumPayment(Base):
+    __tablename__ = "premium_payments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    policy_id: Mapped[int] = mapped_column(ForeignKey("insurance_policies.id"), index=True)
+    on: Mapped[date] = mapped_column(Date, default=date.today)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    period_covered: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class IncomeRecord(Base):
+    __tablename__ = "income_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7))  # "YYYY-MM"
+    take_home_paise: Mapped[int] = mapped_column(BigInteger)
+
+
+class MonthlySnapshot(Base):
+    __tablename__ = "monthly_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7))
+    source: Mapped[str] = mapped_column(String(20), default="auto")  # imported/manual/auto
+    assets_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    liabilities_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    net_worth_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    invested_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class MetalRate(Base):
+    __tablename__ = "metal_rates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+    gold24k_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    gold22k_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    gold18k_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    silver999_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    override: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ActivityEvent(Base):
+    __tablename__ = "activity_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+    actor: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), default="web")  # web/import/agent
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    entity_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    action: Mapped[str] = mapped_column(String(80))
+    summary: Mapped[str] = mapped_column(String(500))
+    before_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    after_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class AgentToken(Base):
+    __tablename__ = "agent_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True)
+    scopes: Mapped[str] = mapped_column(String(200), default="wealth:read")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(20), default="owner")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)

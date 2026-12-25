@@ -1,0 +1,437 @@
+"""Pydantic request/response schemas.
+
+Money is returned as integer paise; clients format using ``domain.formatting``.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class AssetCategory(StrEnum):
+    business = "business"
+    real_estate = "real_estate"
+    retirement = "retirement"
+    gold = "gold"
+    silver = "silver"
+    stocks = "stocks"
+    mutual_funds = "mutual_funds"
+    bank_cash = "bank_cash"
+    other = "other"
+
+
+class AssetStatus(StrEnum):
+    active = "active"
+    sold = "sold"
+    archived = "archived"
+
+
+class LoanType(StrEnum):
+    personal = "personal"
+    shop = "shop"
+    gold = "gold"
+    other = "other"
+
+
+class LoanStatus(StrEnum):
+    active = "active"
+    closed = "closed"
+
+
+# --- Assets ---
+
+
+class AssetCreate(BaseModel):
+    household_id: int = 1
+    category: AssetCategory
+    name: str
+    owner_allocations: dict[str, int] = Field(default_factory=dict)
+    acquired_on: date | None = None
+    invested_paise: int = 0
+    current_value_paise: int = 0
+    valuation_on: date | None = None
+    notes: str | None = None
+
+
+class AssetOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    category: str
+    name: str
+    owner_allocations: dict
+    invested_paise: int
+    current_value_paise: int
+    status: str
+    valuation_on: date | None
+    notes: str | None
+
+
+class ValuationCreate(BaseModel):
+    value_paise: int
+    on: date | None = None
+    source: str = "manual"
+    note: str | None = None
+
+
+class DisposalCreate(BaseModel):
+    proceeds_paise: int
+    on: date | None = None
+    expenses_paise: int = 0
+    quantity_sold: str | None = None  # Decimal, string to preserve precision
+    note: str | None = None
+
+
+# --- Loans ---
+
+
+class LoanCreate(BaseModel):
+    household_id: int = 1
+    type: LoanType = LoanType.personal
+    name: str
+    lender: str | None = None
+    owner: str | None = None
+    principal_paise: int
+    annual_rate_pct: str = "0"
+    tenure_months: int = 0
+    emi_paise: int | None = None
+    first_due_on: date | None = None
+    opening_paid_instalments: int | None = None
+    collateral: dict = Field(default_factory=dict)
+
+
+class LoanOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    type: str
+    name: str
+    lender: str | None
+    owner: str | None
+    principal_paise: int
+    annual_rate_pct: float
+    tenure_months: int
+    emi_paise: int
+    opening_paid_instalments: int
+    outstanding_principal_paise: int
+    remaining_total_paise: int
+    status: str
+    collateral: dict
+
+
+class ScheduleItemOut(BaseModel):
+    number: int
+    due_on: date | None
+    emi_paise: int
+    principal_paise: int
+    interest_paise: int
+    balance_paise: int
+
+
+class PaymentCreate(BaseModel):
+    amount_paise: int
+    on: date | None = None
+    principal_paise: int | None = None
+    interest_paise: int | None = None
+    fees_paise: int = 0
+    mode: str | None = None
+    note: str | None = None
+
+
+class PrepaymentCreate(BaseModel):
+    amount_paise: int
+    on: date | None = None
+    mode: str = "reduce_tenure"  # reduce_tenure / reduce_emi
+    note: str | None = None
+
+
+class CloseLoanRequest(BaseModel):
+    on: date | None = None
+    final_payment_paise: int = 0
+    closure_type: str = "normal"
+    note: str | None = None
+
+
+# --- Net worth ---
+
+
+class NetWorthAssetLine(BaseModel):
+    category: str
+    value_paise: int
+    invested_paise: int
+    share_pct: str
+
+
+class NetWorthOut(BaseModel):
+    household_id: int
+    assets_paise: int
+    liabilities_paise: int
+    net_worth_paise: int
+    invested_paise: int
+    monthly_emi_paise: int
+    monthly_income_paise: int
+    emi_ratio_pct: str | None
+    asset_lines: list[NetWorthAssetLine]
+
+
+# --- Auth ---
+
+
+class RegisterRequest(BaseModel):
+    household_name: str = "Household"
+    name: str
+    email: str
+    password: str = Field(min_length=8)
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    household_id: int
+    email: str
+    name: str
+    role: str
+
+
+class AuthOut(BaseModel):
+    user: UserOut
+    csrf_token: str
+
+
+# --- Insurance ---
+
+
+class PolicyCreate(BaseModel):
+    household_id: int = 1
+    category: str = "life"
+    name: str
+    insurer: str | None = None
+    policy_no: str | None = None
+    covered: str | None = None
+    sum_insured_paise: int | None = None
+    premium_paise: int = 0
+    frequency: str = "annual"
+    due_rule: dict = Field(default_factory=dict)
+    next_due_on: date | None = None
+
+
+class PolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    category: str
+    name: str
+    insurer: str | None
+    policy_no: str | None
+    covered: str | None
+    sum_insured_paise: int | None
+    premium_paise: int
+    frequency: str
+    next_due_on: date | None
+    status: str
+
+
+class PremiumCreate(BaseModel):
+    amount_paise: int
+    on: date | None = None
+    period_covered: str | None = None
+    note: str | None = None
+
+
+# --- Income ---
+
+
+class IncomeUpsert(BaseModel):
+    take_home_paise: int
+
+
+class IncomeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    month: str
+    take_home_paise: int
+
+
+# --- History / snapshots / activity ---
+
+
+class SnapshotCreate(BaseModel):
+    month: str
+    note: str | None = None
+
+
+class SnapshotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    month: str
+    source: str
+    assets_paise: int
+    liabilities_paise: int
+    net_worth_paise: int
+    invested_paise: int
+    note: str | None
+    locked: bool
+
+
+class ActivityOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    occurred_at: datetime
+    actor: str | None
+    source: str
+    action: str
+    summary: str
+    entity_type: str | None
+    entity_id: int | None
+
+
+# --- Metal rates ---
+
+
+class MetalRateOverride(BaseModel):
+    gold24k_per_gram: str | None = None
+    gold22k_per_gram: str | None = None
+    gold18k_per_gram: str | None = None
+    silver999_per_gram: str | None = None
+
+
+class MetalRateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    fetched_at: datetime
+    gold24k_per_gram: float | None
+    gold22k_per_gram: float | None
+    gold18k_per_gram: float | None
+    silver999_per_gram: float | None
+    source: str | None
+    override: bool
+
+
+# --- Account / owners / household ---
+
+
+class HouseholdOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    timezone: str
+    financial_year_start_month: int
+
+
+class HouseholdUpdate(BaseModel):
+    name: str | None = None
+    timezone: str | None = None
+    financial_year_start_month: int | None = Field(default=None, ge=1, le=12)
+
+
+class OwnerCreate(BaseModel):
+    name: str
+
+
+class OwnerUpdate(BaseModel):
+    name: str | None = None
+    active: bool | None = None
+
+
+class OwnerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    active: bool
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+class SessionOut(BaseModel):
+    id: int
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    ip: str | None
+    user_agent: str | None
+    current: bool
+
+
+# --- Updates & list outputs ---
+
+
+class AssetUpdate(BaseModel):
+    category: AssetCategory | None = None
+    name: str | None = None
+    owner_allocations: dict[str, int] | None = None
+    acquired_on: date | None = None
+    invested_paise: int | None = None
+    current_value_paise: int | None = None
+    valuation_on: date | None = None
+    notes: str | None = None
+
+
+class LoanUpdate(BaseModel):
+    name: str | None = None
+    lender: str | None = None
+    owner: str | None = None
+    collateral: dict | None = None
+
+
+class PolicyUpdate(BaseModel):
+    category: str | None = None
+    name: str | None = None
+    insurer: str | None = None
+    policy_no: str | None = None
+    covered: str | None = None
+    sum_insured_paise: int | None = None
+    premium_paise: int | None = None
+    frequency: str | None = None
+    due_rule: dict | None = None
+    next_due_on: date | None = None
+    status: str | None = None
+
+
+class ValuationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    on: date
+    value_paise: int
+    source: str
+    note: str | None
+
+
+class PaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    on: date
+    amount_paise: int
+    principal_paise: int
+    interest_paise: int
+    fees_paise: int
+    mode: str | None
+    note: str | None
+    is_prepayment: bool
+
+
+class PremiumPaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    on: date
+    amount_paise: int
+    period_covered: str | None
+    note: str | None

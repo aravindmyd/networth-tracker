@@ -1,0 +1,412 @@
+// Typed fetch wrapper for the Wealth Tracker REST API (base /api/v1).
+// Auth travels in cookies (wt_session HttpOnly, wt_csrf readable). Unsafe methods echo
+// the wt_csrf cookie in the X-CSRF-Token header. Every request includes credentials.
+
+export const API_BASE = '/api/v1';
+
+export class ApiError extends Error {
+  status: number;
+  detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.name = 'ApiError';
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+/** AuthProvider registers a handler so any 401 sends the person back to sign in. */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.detail;
+  if (error instanceof Error && error.message) return error.message;
+  return 'Something went wrong. Try again.';
+}
+
+function readCookie(name: string): string | null {
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return null;
+}
+
+async function extractError(response: Response, fallback: string): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+    if (body && typeof body === 'object' && 'detail' in body) {
+      const detail = (body as { detail: unknown }).detail;
+      if (typeof detail === 'string' && detail.trim()) return detail;
+      if (Array.isArray(detail)) {
+        const parts = detail.map((item) => {
+          if (item && typeof item === 'object') {
+            const record = item as { loc?: unknown; msg?: unknown };
+            const loc = Array.isArray(record.loc)
+              ? record.loc
+                  .filter((part) => part !== 'body')
+                  .map(String)
+                  .join('.')
+              : '';
+            const msg = typeof record.msg === 'string' ? record.msg : 'Invalid value';
+            return loc ? `${loc}: ${msg}` : msg;
+          }
+          return String(item);
+        });
+        if (parts.length > 0) return parts.join('. ');
+      }
+    }
+  } catch {
+    // Not JSON: use the fallback below.
+  }
+  return fallback;
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  /** Set to false on the login call so a 401 is shown on the form instead of redirecting. */
+  handle401?: boolean;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (method !== 'GET') {
+    const csrf = readCookie('wt_csrf');
+    if (csrf) headers['X-CSRF-Token'] = csrf;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      credentials: 'include',
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
+  }
+
+  if (response.status === 401) {
+    const detail = await extractError(response, 'Your session has expired. Sign in again.');
+    if (options.handle401 !== false) unauthorizedHandler?.();
+    throw new ApiError(401, detail);
+  }
+
+  if (!response.ok) {
+    throw new ApiError(response.status, await extractError(response, `Request failed (${response.status}).`));
+  }
+
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+// --- Types (mirror src/wealthtracker/schemas.py) ---
+
+export interface User {
+  id: number;
+  household_id: number;
+  email: string;
+  name: string;
+  role: string;
+}
+
+export interface AuthOut {
+  user: User;
+  csrf_token: string;
+}
+
+export interface RegisterInput {
+  household_name: string;
+  name: string;
+  email: string;
+  password: string;
+}
+
+export type AssetCategory =
+  | 'business'
+  | 'real_estate'
+  | 'retirement'
+  | 'gold'
+  | 'silver'
+  | 'stocks'
+  | 'mutual_funds'
+  | 'bank_cash'
+  | 'other';
+
+export type AssetStatusFilter = 'active' | 'sold' | 'archived' | 'all';
+
+export interface Asset {
+  id: number;
+  category: string;
+  name: string;
+  owner_allocations: Record<string, number | string>;
+  invested_paise: number;
+  current_value_paise: number;
+  status: string;
+  valuation_on: string | null;
+  notes: string | null;
+}
+
+export interface AssetCreateInput {
+  category: AssetCategory;
+  name: string;
+  invested_paise?: number;
+  current_value_paise?: number;
+  acquired_on?: string;
+  notes?: string;
+  owner_allocations?: Record<string, number>;
+}
+
+export interface ValuationInput {
+  value_paise: number;
+  on?: string;
+  note?: string;
+}
+
+export interface DisposalInput {
+  proceeds_paise: number;
+  expenses_paise?: number;
+  on?: string;
+  note?: string;
+}
+
+export type LoanType = 'personal' | 'shop' | 'gold' | 'other';
+export type LoanStatusFilter = 'active' | 'closed' | 'all';
+
+export interface Loan {
+  id: number;
+  type: string;
+  name: string;
+  lender: string | null;
+  owner: string | null;
+  principal_paise: number;
+  annual_rate_pct: number | string;
+  tenure_months: number;
+  emi_paise: number;
+  opening_paid_instalments: number;
+  outstanding_principal_paise: number;
+  remaining_total_paise: number;
+  status: string;
+  collateral: Record<string, unknown>;
+}
+
+export interface LoanCreateInput {
+  name: string;
+  type: LoanType;
+  lender?: string;
+  owner?: string;
+  principal_paise: number;
+  annual_rate_pct: string;
+  tenure_months: number;
+  emi_paise?: number;
+  first_due_on?: string;
+  opening_paid_instalments?: number;
+  collateral?: Record<string, unknown>;
+}
+
+export interface ScheduleItem {
+  number: number;
+  due_on: string | null;
+  emi_paise: number;
+  principal_paise: number;
+  interest_paise: number;
+  balance_paise: number;
+}
+
+export interface PaymentInput {
+  amount_paise: number;
+  principal_paise?: number;
+  interest_paise?: number;
+  mode?: string;
+  note?: string;
+}
+
+export type PrepaymentMode = 'reduce_tenure' | 'reduce_emi';
+
+export interface PrepaymentInput {
+  amount_paise: number;
+  mode: PrepaymentMode;
+}
+
+export interface CloseLoanInput {
+  final_payment_paise?: number;
+  closure_type?: string;
+  note?: string;
+}
+
+export interface NetWorthAssetLine {
+  category: string;
+  value_paise: number;
+  invested_paise: number;
+  share_pct: string;
+}
+
+export interface NetWorth {
+  household_id: number;
+  assets_paise: number;
+  liabilities_paise: number;
+  net_worth_paise: number;
+  invested_paise: number;
+  monthly_emi_paise: number;
+  monthly_income_paise: number;
+  emi_ratio_pct: string | null;
+  asset_lines: NetWorthAssetLine[];
+}
+
+export type PolicyCategory = 'life' | 'health' | 'vehicle' | 'other';
+export type PremiumFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
+
+export interface Policy {
+  id: number;
+  category: string;
+  name: string;
+  insurer: string | null;
+  policy_no: string | null;
+  covered: string | null;
+  sum_insured_paise: number | null;
+  premium_paise: number;
+  frequency: string;
+  next_due_on: string | null;
+  status: string;
+}
+
+export interface PolicyCreateInput {
+  name: string;
+  category: PolicyCategory;
+  insurer?: string;
+  policy_no?: string;
+  covered?: string;
+  premium_paise?: number;
+  frequency?: PremiumFrequency;
+  next_due_on?: string;
+}
+
+export interface PremiumInput {
+  amount_paise: number;
+  on?: string;
+  period_covered?: string;
+  note?: string;
+}
+
+export interface Income {
+  month: string;
+  take_home_paise: number;
+}
+
+export interface Snapshot {
+  id: number;
+  month: string;
+  source: string;
+  assets_paise: number;
+  liabilities_paise: number;
+  net_worth_paise: number;
+  invested_paise: number;
+  note: string | null;
+  locked: boolean;
+}
+
+export interface Activity {
+  id: number;
+  occurred_at: string;
+  actor: string | null;
+  source: string;
+  action: string;
+  summary: string;
+  entity_type: string | null;
+  entity_id: number | null;
+}
+
+export interface MetalRates {
+  fetched_at: string;
+  gold24k_per_gram: number | null;
+  gold22k_per_gram: number | null;
+  gold18k_per_gram: number | null;
+  silver999_per_gram: number | null;
+  source: string | null;
+  override: boolean;
+}
+
+export type MetalRateKey =
+  | 'gold24k_per_gram'
+  | 'gold22k_per_gram'
+  | 'gold18k_per_gram'
+  | 'silver999_per_gram';
+
+export type MetalOverrideInput = Partial<Record<MetalRateKey, string>>;
+
+// --- Endpoints ---
+
+export const api = {
+  // Auth
+  me: () => request<AuthOut>('/auth/me'),
+  login: (body: { email: string; password: string }) =>
+    request<AuthOut>('/auth/login', { method: 'POST', body, handle401: false }),
+  register: (body: RegisterInput) =>
+    request<AuthOut>('/auth/register', { method: 'POST', body, handle401: false }),
+  logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
+
+  // Net worth
+  netWorth: () => request<NetWorth>('/networth'),
+
+  // Assets
+  listAssets: (status: AssetStatusFilter) => request<Asset[]>(`/assets?status=${status}`),
+  getAsset: (id: number) => request<Asset>(`/assets/${id}`),
+  createAsset: (body: AssetCreateInput) => request<Asset>('/assets', { method: 'POST', body }),
+  addValuation: (id: number, body: ValuationInput) =>
+    request<{ id: number; value_paise: number }>(`/assets/${id}/valuations`, { method: 'POST', body }),
+  disposeAsset: (id: number, body: DisposalInput) =>
+    request<{ id: number; cost_basis_paise: number }>(`/assets/${id}/disposals`, { method: 'POST', body }),
+
+  // Loans
+  listLoans: (status: LoanStatusFilter) => request<Loan[]>(`/loans?status=${status}`),
+  getLoan: (id: number) => request<Loan>(`/loans/${id}`),
+  createLoan: (body: LoanCreateInput) => request<Loan>('/loans', { method: 'POST', body }),
+  getLoanSchedule: (id: number) => request<ScheduleItem[]>(`/loans/${id}/schedule`),
+  recordLoanPayment: (id: number, body: PaymentInput) =>
+    request<{ id: number; amount_paise: number }>(`/loans/${id}/payments`, { method: 'POST', body }),
+  recordPrepayment: (id: number, body: PrepaymentInput) =>
+    request<{ id: number; amount_paise: number }>(`/loans/${id}/prepayments`, { method: 'POST', body }),
+  closeLoan: (id: number, body: CloseLoanInput) =>
+    request<Loan>(`/loans/${id}/close`, { method: 'POST', body }),
+
+  // Insurance
+  listPolicies: (status: 'active' | 'all' = 'active') =>
+    request<Policy[]>(`/insurance-policies?status=${status}`),
+  getPolicy: (id: number) => request<Policy>(`/insurance-policies/${id}`),
+  createPolicy: (body: PolicyCreateInput) =>
+    request<Policy>('/insurance-policies', { method: 'POST', body }),
+  recordPremium: (id: number, body: PremiumInput) =>
+    request<{ id: number; amount_paise: number }>(`/insurance-policies/${id}/premiums`, {
+      method: 'POST',
+      body,
+    }),
+
+  // Income
+  listIncome: () => request<Income[]>('/income'),
+  latestIncome: () => request<Income>('/income/latest'),
+  putIncome: (month: string, takeHomePaise: number) =>
+    request<Income>(`/income/${month}`, { method: 'PUT', body: { take_home_paise: takeHomePaise } }),
+
+  // History & activity
+  listHistory: () => request<Snapshot[]>('/history'),
+  createSnapshot: (body: { month: string; note?: string }) =>
+    request<Snapshot>('/history/snapshots', { method: 'POST', body }),
+  listActivity: (limit = 50) => request<Activity[]>(`/activity?limit=${limit}`),
+
+  // Metal rates
+  latestMetalRates: () => request<MetalRates>('/metal-rates/latest'),
+  setMetalOverride: (body: MetalOverrideInput) =>
+    request<MetalRates>('/metal-rates/override', { method: 'PUT', body }),
+};

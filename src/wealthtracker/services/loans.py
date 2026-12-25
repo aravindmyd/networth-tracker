@@ -1,0 +1,362 @@
+"""Loan service: create, pay, prepay, close.
+
+Supports loans that are already running when they are added: ``opening_paid_instalments``
+(or an automatic count from ``first_due_on`` up to today) skips the instalments that were
+already paid, so outstanding principal, remaining total and the schedule reflect only what
+is still owed. Original instalment numbers are preserved; prepayment recasts continue from
+the next unpaid instalment number.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from wealthtracker.domain.amortization import (
+    ScheduleLine,
+    build_schedule,
+    emi_amount,
+    recast_reduce_tenure,
+)
+from wealthtracker.models import Loan, LoanPayment, LoanScheduleItem
+from wealthtracker.schemas import (
+    CloseLoanRequest,
+    LoanCreate,
+    LoanUpdate,
+    PaymentCreate,
+    PrepaymentCreate,
+)
+from wealthtracker.services.audit import record_activity
+from wealthtracker.services.errors import DomainError, NotFoundError
+
+
+def _auto_paid_instalments(lines: list[ScheduleLine], on: date) -> int:
+    """Count instalments whose due date is on or before ``on``."""
+    return sum(1 for line in lines if line.due_date is not None and line.due_date <= on)
+
+
+async def create_loan(session: AsyncSession, payload: LoanCreate) -> Loan:
+    principal = payload.principal_paise
+    rate = Decimal(payload.annual_rate_pct)
+    tenure = payload.tenure_months
+
+    if tenure > 0:
+        emi = payload.emi_paise if payload.emi_paise else int(emi_amount(principal, rate, tenure))
+        full_schedule = build_schedule(
+            principal, rate, tenure, emi=emi, first_due_date=payload.first_due_on
+        )
+        if payload.opening_paid_instalments is None:
+            opening_paid = _auto_paid_instalments(full_schedule, date.today())
+        else:
+            opening_paid = payload.opening_paid_instalments
+        if opening_paid < 0:
+            raise DomainError("opening_paid_instalments cannot be negative")
+        if opening_paid >= tenure:
+            raise DomainError("all instalments are already paid; the loan would be closed")
+        # Keep only what is still owed. Original instalment numbers are preserved.
+        lines = full_schedule[opening_paid:]
+        outstanding = int(full_schedule[opening_paid - 1].balance) if opening_paid > 0 else principal
+        remaining_total = sum(int(line.emi) for line in lines)
+    else:
+        # Bullet / interest-only (e.g. gold loan): no schedule; track principal only.
+        emi = 0
+        lines = []
+        opening_paid = 0
+        outstanding = principal
+        remaining_total = principal
+
+    loan = Loan(
+        household_id=payload.household_id,
+        type=payload.type.value,
+        name=payload.name,
+        lender=payload.lender,
+        owner=payload.owner,
+        principal_paise=principal,
+        annual_rate_pct=rate,
+        tenure_months=tenure,
+        emi_paise=emi,
+        first_due_on=payload.first_due_on,
+        opening_paid_instalments=opening_paid,
+        outstanding_principal_paise=outstanding,
+        remaining_total_paise=remaining_total,
+        status="active",
+        collateral=payload.collateral,
+    )
+    session.add(loan)
+    await session.flush()
+    await _insert_schedule(session, loan.id, lines)
+    await record_activity(
+        session,
+        household_id=payload.household_id,
+        action="loan.created",
+        summary=(
+            f"{loan.name} created"
+            if opening_paid == 0
+            else f"{loan.name} created with {opening_paid} of {tenure} EMIs already paid"
+        ),
+        entity_type="loan",
+        entity_id=loan.id,
+    )
+    await session.commit()
+    return loan
+
+
+async def _insert_schedule(session: AsyncSession, loan_id: int, lines: list[ScheduleLine]) -> None:
+    for line in lines:
+        session.add(
+            LoanScheduleItem(
+                loan_id=loan_id,
+                number=line.number,
+                due_on=line.due_date,
+                emi_paise=int(line.emi),
+                principal_paise=int(line.principal),
+                interest_paise=int(line.interest),
+                balance_paise=int(line.balance),
+            )
+        )
+
+
+def _renumber(lines: list[ScheduleLine], start: int) -> list[ScheduleLine]:
+    return [replace(line, number=start + index) for index, line in enumerate(lines)]
+
+
+async def _replace_schedule(
+    session: AsyncSession,
+    loan: Loan,
+    balance: int,
+    emi: int,
+    *,
+    number_start: int,
+    first_due_date: date | None,
+) -> list[ScheduleLine]:
+    await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id))
+    if balance <= 0:
+        return []
+    lines = recast_reduce_tenure(
+        balance, loan.annual_rate_pct, emi, first_due_date=first_due_date
+    )
+    lines = _renumber(lines, number_start)
+    await _insert_schedule(session, loan.id, lines)
+    return lines
+
+
+async def _applied_instalment_count(session: AsyncSession, loan_id: int) -> int:
+    """Instalment payments recorded in the app (prepayments do not advance the schedule)."""
+    return int(
+        (
+            await session.scalar(
+                select(func.count())
+                .select_from(LoanPayment)
+                .where(LoanPayment.loan_id == loan_id, LoanPayment.is_prepayment.is_(False))
+            )
+        )
+        or 0
+    )
+
+
+async def _next_due_date(session: AsyncSession, loan_id: int, number: int) -> date | None:
+    return await session.scalar(
+        select(LoanScheduleItem.due_on).where(
+            LoanScheduleItem.loan_id == loan_id, LoanScheduleItem.number == number
+        )
+    )
+
+
+async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCreate) -> LoanPayment:
+    loan = await session.get(Loan, loan_id)
+    if loan is None:
+        raise NotFoundError("loan not found")
+    if loan.status != "active":
+        raise DomainError("loan is closed")
+
+    paid_before = int(loan.opening_paid_instalments) + await _applied_instalment_count(session, loan_id)
+    next_number = paid_before + 1
+
+    if payload.principal_paise is not None and payload.interest_paise is not None:
+        principal_part = payload.principal_paise
+        interest_part = payload.interest_paise
+    else:
+        item = await session.scalar(
+            select(LoanScheduleItem).where(
+                LoanScheduleItem.loan_id == loan_id, LoanScheduleItem.number == next_number
+            )
+        )
+        if item is not None:
+            principal_part = int(item.principal_paise)
+            interest_part = int(item.interest_paise)
+        else:
+            principal_part = min(payload.amount_paise, int(loan.outstanding_principal_paise))
+            interest_part = payload.amount_paise - principal_part
+
+    payment = LoanPayment(
+        loan_id=loan.id,
+        on=payload.on or date.today(),
+        amount_paise=payload.amount_paise,
+        principal_paise=principal_part,
+        interest_paise=interest_part,
+        fees_paise=payload.fees_paise,
+        mode=payload.mode,
+        note=payload.note,
+    )
+    loan.outstanding_principal_paise = max(int(loan.outstanding_principal_paise) - principal_part, 0)
+    loan.remaining_total_paise = max(int(loan.remaining_total_paise) - payload.amount_paise, 0)
+    session.add(payment)
+    await record_activity(
+        session,
+        household_id=loan.household_id,
+        action="loan.payment",
+        summary=f"Payment of {payload.amount_paise} paise on {loan.name}",
+        entity_type="loan",
+        entity_id=loan.id,
+    )
+    await session.commit()
+    return payment
+
+
+async def record_prepayment(session: AsyncSession, loan_id: int, payload: PrepaymentCreate) -> LoanPayment:
+    loan = await session.get(Loan, loan_id)
+    if loan is None:
+        raise NotFoundError("loan not found")
+    if loan.status != "active":
+        raise DomainError("loan is closed")
+
+    extra = payload.amount_paise
+    new_balance = max(int(loan.outstanding_principal_paise) - extra, 0)
+    paid_before = int(loan.opening_paid_instalments) + await _applied_instalment_count(session, loan_id)
+    next_number = paid_before + 1
+
+    if loan.tenure_months > 0:
+        if new_balance <= 0:
+            await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id))
+            loan.remaining_total_paise = 0
+        else:
+            next_due = await _next_due_date(session, loan.id, next_number)
+            if payload.mode == "reduce_emi":
+                remaining = loan.tenure_months - paid_before
+                if remaining <= 0:
+                    raise DomainError("no remaining instalments to recast")
+                new_emi = int(emi_amount(new_balance, loan.annual_rate_pct, remaining))
+                loan.emi_paise = new_emi
+                lines = await _replace_schedule(
+                    session,
+                    loan,
+                    new_balance,
+                    new_emi,
+                    number_start=next_number,
+                    first_due_date=next_due,
+                )
+            else:
+                lines = await _replace_schedule(
+                    session,
+                    loan,
+                    new_balance,
+                    loan.emi_paise,
+                    number_start=next_number,
+                    first_due_date=next_due,
+                )
+            loan.tenure_months = paid_before + len(lines)
+            loan.remaining_total_paise = sum(int(line.emi) for line in lines)
+    else:
+        loan.remaining_total_paise = max(int(loan.remaining_total_paise) - extra, 0)
+
+    loan.outstanding_principal_paise = new_balance
+
+    payment = LoanPayment(
+        loan_id=loan.id,
+        on=payload.on or date.today(),
+        amount_paise=extra,
+        principal_paise=extra,
+        interest_paise=0,
+        mode=payload.mode,
+        note=payload.note,
+        is_prepayment=True,
+    )
+    session.add(payment)
+    await record_activity(
+        session,
+        household_id=loan.household_id,
+        action="loan.prepayment",
+        summary=f"Prepayment of {extra} paise on {loan.name}",
+        entity_type="loan",
+        entity_id=loan.id,
+    )
+    await session.commit()
+    return payment
+
+
+async def close_loan(session: AsyncSession, loan_id: int, payload: CloseLoanRequest) -> Loan:
+    loan = await session.get(Loan, loan_id)
+    if loan is None:
+        raise NotFoundError("loan not found")
+    if loan.status != "active":
+        raise DomainError("loan is already closed")
+
+    if payload.final_payment_paise > 0:
+        session.add(
+            LoanPayment(
+                loan_id=loan.id,
+                on=payload.on or date.today(),
+                amount_paise=payload.final_payment_paise,
+                principal_paise=int(loan.outstanding_principal_paise),
+                interest_paise=max(
+                    payload.final_payment_paise - int(loan.outstanding_principal_paise), 0
+                ),
+                note=payload.note or "final settlement",
+            )
+        )
+
+    loan.status = "closed"
+    loan.closed_on = payload.on or date.today()
+    loan.closure_type = payload.closure_type
+    loan.outstanding_principal_paise = 0
+    loan.remaining_total_paise = 0
+
+    await record_activity(
+        session,
+        household_id=loan.household_id,
+        action="loan.closed",
+        summary=f"{loan.name} closed ({payload.closure_type})",
+        entity_type="loan",
+        entity_id=loan.id,
+    )
+    await session.commit()
+    return loan
+
+
+async def update_loan(
+    session: AsyncSession, loan_id: int, household_id: int, payload: LoanUpdate
+) -> Loan:
+    loan = await session.get(Loan, loan_id)
+    if loan is None or loan.household_id != household_id:
+        raise NotFoundError("loan not found")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        if value is not None:
+            setattr(loan, key, value)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="loan.updated",
+        summary=f"{loan.name} updated",
+        entity_type="loan",
+        entity_id=loan.id,
+    )
+    await session.commit()
+    return loan
+
+
+async def list_payments(
+    session: AsyncSession, loan_id: int, household_id: int
+) -> list[LoanPayment]:
+    loan = await session.get(Loan, loan_id)
+    if loan is None or loan.household_id != household_id:
+        raise NotFoundError("loan not found")
+    query = (
+        select(LoanPayment)
+        .where(LoanPayment.loan_id == loan_id)
+        .order_by(LoanPayment.on, LoanPayment.id)
+    )
+    return list((await session.execute(query)).scalars().all())

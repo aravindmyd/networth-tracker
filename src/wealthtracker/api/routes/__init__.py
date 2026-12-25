@@ -1,0 +1,22 @@
+"""REST API routes (v1), composed from per-module routers."""
+
+from fastapi import APIRouter
+
+from wealthtracker.api.routes import (
+    account,
+    auth,
+    core,
+    history,
+    income,
+    insurance,
+    metal_rates,
+)
+
+router = APIRouter()
+router.include_router(auth.router)
+router.include_router(account.router)
+router.include_router(core.router)
+router.include_router(insurance.router)
+router.include_router(income.router)
+router.include_router(history.router)
+router.include_router(metal_rates.router)

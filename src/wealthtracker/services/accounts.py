@@ -1,0 +1,120 @@
+"""Account service: household, owners, password, sessions."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from wealthtracker.auth.passwords import hash_password, verify_password
+from wealthtracker.models import Household, Owner, User, UserSession
+from wealthtracker.schemas import HouseholdUpdate, OwnerCreate, OwnerUpdate
+from wealthtracker.services.audit import record_activity
+from wealthtracker.services.errors import DomainError, NotFoundError
+
+
+async def get_household(session: AsyncSession, household_id: int) -> Household:
+    household = await session.get(Household, household_id)
+    if household is None:
+        raise NotFoundError("household not found")
+    return household
+
+
+async def update_household(
+    session: AsyncSession, household_id: int, payload: HouseholdUpdate
+) -> Household:
+    household = await get_household(session, household_id)
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        if value is not None:
+            setattr(household, key, value)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="household.updated",
+        summary="Household settings updated",
+    )
+    await session.commit()
+    return household
+
+
+async def list_owners(session: AsyncSession, household_id: int) -> list[Owner]:
+    query = select(Owner).where(Owner.household_id == household_id).order_by(Owner.id)
+    return list((await session.execute(query)).scalars().all())
+
+
+async def create_owner(session: AsyncSession, household_id: int, payload: OwnerCreate) -> Owner:
+    owner = Owner(household_id=household_id, name=payload.name, active=True)
+    session.add(owner)
+    await session.flush()
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="owner.created",
+        summary=f"Owner {owner.name} added",
+        entity_type="owner",
+        entity_id=owner.id,
+    )
+    await session.commit()
+    return owner
+
+
+async def update_owner(
+    session: AsyncSession, household_id: int, owner_id: int, payload: OwnerUpdate
+) -> Owner:
+    owner = await session.get(Owner, owner_id)
+    if owner is None or owner.household_id != household_id:
+        raise NotFoundError("owner not found")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        if value is not None:
+            setattr(owner, key, value)
+    await session.commit()
+    return owner
+
+
+async def change_password(
+    session: AsyncSession,
+    user: User,
+    current_password: str,
+    new_password: str,
+    keep_session_id: int,
+) -> None:
+    if not verify_password(current_password, user.password_hash):
+        raise DomainError("current password is incorrect")
+    user.password_hash = hash_password(new_password)
+    now = datetime.now(UTC)
+    others = (
+        await session.execute(
+            select(UserSession).where(
+                UserSession.user_id == user.id,
+                UserSession.revoked_at.is_(None),
+                UserSession.id != keep_session_id,
+            )
+        )
+    ).scalars()
+    for row in others:
+        row.revoked_at = now
+    await record_activity(
+        session,
+        household_id=user.household_id,
+        action="user.password_changed",
+        summary="Password changed",
+    )
+    await session.commit()
+
+
+async def list_sessions(session: AsyncSession, user_id: int) -> list[UserSession]:
+    query = (
+        select(UserSession)
+        .where(UserSession.user_id == user_id)
+        .order_by(UserSession.id.desc())
+    )
+    return list((await session.execute(query)).scalars().all())
+
+
+async def revoke_session(session: AsyncSession, user_id: int, session_id: int) -> None:
+    row = await session.get(UserSession, session_id)
+    if row is None or row.user_id != user_id:
+        raise NotFoundError("session not found")
+    row.revoked_at = datetime.now(UTC)
+    await session.commit()
