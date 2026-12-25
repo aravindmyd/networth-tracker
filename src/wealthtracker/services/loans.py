@@ -462,3 +462,22 @@ async def list_payments(
         .order_by(LoanPayment.on, LoanPayment.id)
     )
     return list((await session.execute(query)).scalars().all())
+
+
+async def remove_loan(session: AsyncSession, loan_id: int, household_id: int) -> None:
+    """Permanently remove a loan along with its schedule and payment history."""
+    loan = await session.get(Loan, loan_id)
+    if loan is None or loan.household_id != household_id:
+        raise NotFoundError("loan not found")
+    await session.execute(delete(LoanPayment).where(LoanPayment.loan_id == loan.id))
+    await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id))
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="loan.removed",
+        summary=f"{loan.name} removed",
+        entity_type="loan",
+        entity_id=loan.id,
+    )
+    await session.delete(loan)
+    await session.commit()

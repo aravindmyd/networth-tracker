@@ -65,6 +65,7 @@ class AssetOut(BaseModel):
     category: str
     name: str
     owner_allocations: dict
+    acquired_on: date | None
     invested_paise: int
     current_value_paise: int
     status: str
@@ -385,6 +386,7 @@ class AssetUpdate(BaseModel):
     valuation_on: date | None = None
     notes: str | None = None
     details: dict | None = None
+    status: AssetStatus | None = None
 
 
 class LoanUpdate(BaseModel):

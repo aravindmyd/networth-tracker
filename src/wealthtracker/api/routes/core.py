@@ -256,3 +256,13 @@ async def close_loan(
 ) -> Loan:
     await _get_loan(session, loan_id, household_id)
     return await loans_service.close_loan(session, loan_id, payload)
+
+
+@router.delete("/loans/{loan_id}")
+async def delete_loan(
+    loan_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    await loans_service.remove_loan(session, loan_id, household_id)
+    return {"status": "removed"}

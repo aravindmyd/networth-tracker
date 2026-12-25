@@ -158,12 +158,25 @@ export interface Asset {
   category: string;
   name: string;
   owner_allocations: Record<string, number | string>;
+  acquired_on: string | null;
   invested_paise: number;
   current_value_paise: number;
   status: string;
   valuation_on: string | null;
   notes: string | null;
   details: Record<string, unknown>;
+}
+
+export interface AssetUpdateInput {
+  category?: AssetCategory;
+  name?: string;
+  owner_allocations?: Record<string, number>;
+  acquired_on?: string | null;
+  invested_paise?: number;
+  current_value_paise?: number;
+  notes?: string | null;
+  details?: Record<string, unknown>;
+  status?: 'active' | 'archived' | 'sold';
 }
 
 export interface AssetCreateInput {
@@ -431,6 +444,8 @@ export const api = {
   listAssets: (status: AssetStatusFilter) => request<Asset[]>(`/assets?status=${status}`),
   getAsset: (id: number) => request<Asset>(`/assets/${id}`),
   createAsset: (body: AssetCreateInput) => request<Asset>('/assets', { method: 'POST', body }),
+  updateAsset: (id: number, body: AssetUpdateInput) =>
+    request<Asset>(`/assets/${id}`, { method: 'PATCH', body }),
   addValuation: (id: number, body: ValuationInput) =>
     request<{ id: number; value_paise: number }>(`/assets/${id}/valuations`, { method: 'POST', body }),
   disposeAsset: (id: number, body: DisposalInput) =>
@@ -453,6 +468,7 @@ export const api = {
     request<{ id: number; amount_paise: number }>(`/loans/${id}/prepayments`, { method: 'POST', body }),
   closeLoan: (id: number, body: CloseLoanInput) =>
     request<Loan>(`/loans/${id}/close`, { method: 'POST', body }),
+  removeLoan: (id: number) => request<{ status: string }>(`/loans/${id}`, { method: 'DELETE' }),
 
   // Insurance
   listPolicies: (status: 'active' | 'all' = 'active') =>

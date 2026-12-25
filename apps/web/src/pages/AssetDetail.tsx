@@ -5,6 +5,8 @@ import {
   ApiError,
   errorMessage,
   type Asset,
+  type AssetCategory,
+  type AssetUpdateInput,
   type BusinessSummary,
   type BusinessTransactionKind,
 } from '../api';
@@ -17,8 +19,14 @@ import {
   Notice,
   PageHead,
 } from '../components/ui';
-import { formatDate, formatInr, rupeesToPaise, todayISO } from '../format';
-import { categoryLabel, statusLabel } from '../labels';
+import {
+  formatDate,
+  formatInr,
+  paiseToRupeesInput,
+  rupeesToPaise,
+  todayISO,
+} from '../format';
+import { ASSET_CATEGORIES, categoryLabel, statusLabel } from '../labels';
 import { useApi } from '../useApi';
 
 function detailNumber(details: Record<string, unknown> | undefined, key: string): number | null {
@@ -42,12 +50,45 @@ export default function AssetDetailPage() {
   }, [assetId, validId]);
 
   const [notice, setNotice] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [busyArchive, setBusyArchive] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   function handleDone(message: string) {
     setNotice(message);
     reload();
     // Bring the refreshed summary and the confirmation into view after a form far down the page.
     window.scrollTo(0, 0);
+  }
+
+  function handleSaved(updated: Asset) {
+    setEditing(false);
+    setNotice(`${updated.name} updated.`);
+    reload();
+    window.scrollTo(0, 0);
+  }
+
+  async function changeStatus(next: 'archived' | 'active') {
+    if (!asset || busyArchive) return;
+    setBusyArchive(true);
+    setActionError(null);
+    try {
+      const updated = await api.updateAsset(asset.id, { status: next });
+      setConfirmRemove(false);
+      setEditing(false);
+      setNotice(
+        next === 'archived'
+          ? `${updated.name} removed. It is now in Archived and no longer counts towards net worth.`
+          : `${updated.name} restored to active assets.`,
+      );
+      reload();
+      window.scrollTo(0, 0);
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyArchive(false);
+    }
   }
 
   const gain = asset ? asset.current_value_paise - asset.invested_paise : 0;
@@ -63,9 +104,84 @@ export default function AssetDetailPage() {
         title={asset?.name ?? 'Asset'}
         sub={asset ? `${categoryLabel(asset.category)}, ${statusLabel(asset.status)}` : undefined}
         back={{ to: '/assets', label: 'Back to assets' }}
+        actions={
+          asset ? (
+            <>
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => {
+                  setNotice(null);
+                  setActionError(null);
+                  setConfirmRemove(false);
+                  setEditing((open) => !open);
+                }}
+              >
+                {editing ? 'Close edit' : 'Edit asset'}
+              </button>
+              {asset.status === 'active' && (
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => {
+                    setEditing(false);
+                    setNotice(null);
+                    setActionError(null);
+                    setConfirmRemove(true);
+                  }}
+                >
+                  Remove
+                </button>
+              )}
+              {asset.status === 'archived' && (
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => void changeStatus('active')}
+                  disabled={busyArchive}
+                >
+                  {busyArchive ? 'Restoring…' : 'Restore'}
+                </button>
+              )}
+            </>
+          ) : undefined
+        }
       />
 
       {notice && <Notice>{notice}</Notice>}
+      {actionError && <ErrorNote message={actionError} />}
+
+      {confirmRemove && asset && (
+        <section className="panel">
+          <h2 className="serif">Remove {asset.name}?</h2>
+          <p className="panel-intro">
+            It will move to Archived and stop counting towards net worth. You can restore it any
+            time from the Archived tab. To record a sale instead, use “Record sale” below.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void changeStatus('archived')}
+              disabled={busyArchive}
+            >
+              {busyArchive ? 'Removing…' : 'Remove asset'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setConfirmRemove(false)}
+              disabled={busyArchive}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
+
+      {editing && asset && (
+        <EditAssetForm asset={asset} onSaved={handleSaved} onCancel={() => setEditing(false)} />
+      )}
 
       {loading && !asset && !error && <Loading label="Loading asset…" />}
 
@@ -563,6 +679,360 @@ function BusinessPanel({
           )}
         </>
       )}
+    </section>
+  );
+}
+
+function EditAssetForm({
+  asset,
+  onSaved,
+  onCancel,
+}: {
+  asset: Asset;
+  onSaved: (asset: Asset) => void;
+  onCancel: () => void;
+}) {
+  const { data: owners } = useApi(() => api.listOwners(), []);
+  const ownerEntries = Object.entries(asset.owner_allocations ?? {});
+  const multiOwner = ownerEntries.length > 1;
+  const initialOwner =
+    ownerEntries.length === 1 ? ownerEntries[0][0] : multiOwner ? '__keep__' : '';
+  const [name, setName] = useState(asset.name);
+  const [category, setCategory] = useState<AssetCategory>(asset.category as AssetCategory);
+  const [owner, setOwner] = useState(initialOwner);
+  const [acquiredOn, setAcquiredOn] = useState(asset.acquired_on ?? '');
+  const [notes, setNotes] = useState(asset.notes ?? '');
+  const [invested, setInvested] = useState(paiseToRupeesInput(asset.invested_paise));
+  const [current, setCurrent] = useState(paiseToRupeesInput(asset.current_value_paise));
+  const [basePrice, setBasePrice] = useState(
+    paiseToRupeesInput(detailNumber(asset.details, 'base_price_paise') ?? asset.invested_paise),
+  );
+  const [registration, setRegistration] = useState(() => {
+    const value = detailNumber(asset.details, 'registration_paise');
+    return value && value > 0 ? paiseToRupeesInput(value) : '';
+  });
+  const [brokerage, setBrokerage] = useState(() => {
+    const value = detailNumber(asset.details, 'brokerage_paise');
+    return value && value > 0 ? paiseToRupeesInput(value) : '';
+  });
+  const [area, setArea] = useState(() => {
+    const value = detailNumber(asset.details, 'area_sqft');
+    return value !== null ? String(value) : '';
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const isRealEstate = category === 'real_estate';
+  const isBusiness = category === 'business';
+
+  const parsedBase = basePrice.trim() === '' ? null : rupeesToPaise(basePrice);
+  const parsedRegistration = registration.trim() === '' ? 0 : rupeesToPaise(registration);
+  const parsedBrokerage = brokerage.trim() === '' ? 0 : rupeesToPaise(brokerage);
+  const totalCost =
+    parsedBase !== null &&
+    parsedBase >= 0 &&
+    parsedRegistration !== null &&
+    parsedRegistration >= 0 &&
+    parsedBrokerage !== null &&
+    parsedBrokerage >= 0
+      ? parsedBase + parsedRegistration + parsedBrokerage
+      : null;
+
+  const ownerOptions = (owners ?? []).filter(
+    (option) => option.active || option.name === initialOwner,
+  );
+  if (
+    initialOwner &&
+    initialOwner !== '__keep__' &&
+    !ownerOptions.some((option) => option.name === initialOwner)
+  ) {
+    ownerOptions.push({ id: -1, name: initialOwner, active: false });
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('Enter a name for the asset.');
+      return;
+    }
+
+    const body: AssetUpdateInput = {
+      name: trimmedName,
+      category,
+      acquired_on: acquiredOn || null,
+      notes: notes.trim(),
+    };
+    if (owner !== '__keep__') {
+      body.owner_allocations = owner ? { [owner]: 100 } : {};
+    }
+
+    if (isRealEstate) {
+      const base = rupeesToPaise(basePrice);
+      if (base === null || base <= 0) {
+        setError('Enter the property price in rupees, for example 4500000.');
+        return;
+      }
+      const reg = registration.trim() === '' ? 0 : rupeesToPaise(registration);
+      if (reg === null || reg < 0) {
+        setError('Enter registration charges in rupees, or leave the field blank.');
+        return;
+      }
+      const brok = brokerage.trim() === '' ? 0 : rupeesToPaise(brokerage);
+      if (brok === null || brok < 0) {
+        setError('Enter brokerage in rupees, or leave the field blank.');
+        return;
+      }
+      let areaValue: number | null = null;
+      if (area.trim() !== '') {
+        if (!/^\d+(\.\d+)?$/.test(area.trim()) || Number(area.trim()) <= 0) {
+          setError('Enter the area in sq.ft as a positive number, or leave it blank.');
+          return;
+        }
+        areaValue = Number(area.trim());
+      }
+      const total = base + reg + brok;
+      const currentPaise = current.trim() === '' ? total : rupeesToPaise(current);
+      if (currentPaise === null || currentPaise < 0) {
+        setError('Enter the current value in rupees, for example 650000.');
+        return;
+      }
+      const details: Record<string, unknown> = {
+        base_price_paise: base,
+        registration_paise: reg,
+        brokerage_paise: brok,
+      };
+      if (areaValue !== null) details.area_sqft = areaValue;
+      body.invested_paise = total;
+      body.current_value_paise = currentPaise;
+      body.details = details;
+    } else if (!isBusiness) {
+      const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
+      if (investedPaise === null || investedPaise < 0) {
+        setError('Enter the invested amount in rupees, for example 500000.');
+        return;
+      }
+      const currentPaise = current.trim() === '' ? investedPaise : rupeesToPaise(current);
+      if (currentPaise === null || currentPaise < 0) {
+        setError('Enter the current value in rupees, for example 650000.');
+        return;
+      }
+      body.invested_paise = investedPaise;
+      body.current_value_paise = currentPaise;
+      body.details = {};
+    } else {
+      // Business: capital invested and current value are managed from Business activity
+      // and Update valuation, so the totals stay in step with the transaction ledger.
+      body.details = {};
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateAsset(asset.id, body);
+      onSaved(updated);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2 className="serif">Edit asset</h2>
+      <p className="panel-intro">
+        Update the asset's details. For real estate, the total cost is recalculated from property
+        price, registration charges and brokerage.
+      </p>
+      <form className="form" onSubmit={handleSubmit} noValidate>
+        <div className="form-grid">
+          <Field label="Name" htmlFor="edit-asset-name">
+            <input
+              id="edit-asset-name"
+              className="input"
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Category" htmlFor="edit-asset-category">
+            <select
+              id="edit-asset-category"
+              className="input"
+              value={category}
+              onChange={(event) => setCategory(event.target.value as AssetCategory)}
+            >
+              {ASSET_CATEGORIES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Owner"
+            htmlFor="edit-asset-owner"
+            hint={
+              multiOwner
+                ? 'Multiple owners share this asset. Picking one owner replaces the split.'
+                : 'Who owns this asset. Add family members in Settings.'
+            }
+          >
+            <select
+              id="edit-asset-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              {multiOwner && (
+                <option value="__keep__">
+                  Keep current split (
+                  {ownerEntries.map(([ownerName, share]) => `${ownerName} ${share}%`).join(', ')})
+                </option>
+              )}
+              <option value="">Unassigned</option>
+              {ownerOptions.map((option) => (
+                <option key={option.id} value={option.name}>
+                  {option.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label={isBusiness ? 'Opening investment date' : 'Acquired on'}
+            htmlFor="edit-asset-acquired"
+            hint="Optional."
+          >
+            <input
+              id="edit-asset-acquired"
+              className="input"
+              type="date"
+              value={acquiredOn}
+              onChange={(event) => setAcquiredOn(event.target.value)}
+            />
+          </Field>
+
+          {isRealEstate && (
+            <>
+              <Field label="Property price (₹)" htmlFor="edit-asset-base">
+                <input
+                  id="edit-asset-base"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={basePrice}
+                  onChange={(event) => setBasePrice(event.target.value)}
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Area (sq.ft)" htmlFor="edit-asset-area" hint="Optional.">
+                <input
+                  id="edit-asset-area"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={area}
+                  onChange={(event) => setArea(event.target.value)}
+                  placeholder="e.g. 1200"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Registration charges (₹)"
+                htmlFor="edit-asset-registration"
+                hint="Optional."
+              >
+                <input
+                  id="edit-asset-registration"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={registration}
+                  onChange={(event) => setRegistration(event.target.value)}
+                  placeholder="e.g. 150000"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Brokerage (₹)" htmlFor="edit-asset-brokerage" hint="Optional.">
+                <input
+                  id="edit-asset-brokerage"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={brokerage}
+                  onChange={(event) => setBrokerage(event.target.value)}
+                  placeholder="e.g. 50000"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
+
+          {!isBusiness && (
+            <>
+              {!isRealEstate && (
+                <Field label="Invested amount (₹)" htmlFor="edit-asset-invested">
+                  <input
+                    id="edit-asset-invested"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={invested}
+                    onChange={(event) => setInvested(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+              )}
+              <Field label="Current value (₹)" htmlFor="edit-asset-current">
+                <input
+                  id="edit-asset-current"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={current}
+                  onChange={(event) => setCurrent(event.target.value)}
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
+
+          <Field label="Notes" htmlFor="edit-asset-notes" className="span-2">
+            <textarea
+              id="edit-asset-notes"
+              className="input textarea"
+              rows={2}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Optional"
+            />
+          </Field>
+        </div>
+
+        {isRealEstate && (
+          <p className="hint form-hint">
+            <strong>Total cost: {totalCost !== null ? formatInr(totalCost) : '—'}</strong> (property
+            price + registration charges + brokerage)
+          </p>
+        )}
+        {isBusiness && (
+          <p className="hint form-hint">
+            Capital invested and current value for a business are managed from Business activity
+            and Update valuation.
+          </p>
+        )}
+        {error && <ErrorNote message={error} />}
+        <div className="form-actions">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
     </section>
   );
 }

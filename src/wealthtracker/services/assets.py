@@ -137,6 +137,13 @@ async def update_asset(
     data = payload.model_dump(exclude_unset=True)
     if data.get("category") is not None:
         data["category"] = data["category"].value
+    if "status" in data and data["status"] is not None:
+        new_status = data["status"].value if hasattr(data["status"], "value") else str(data["status"])
+        if new_status == "sold":
+            raise DomainError("use a disposal to mark an asset as sold")
+        if asset.status == "sold":
+            raise DomainError("sold assets cannot be restored; add a new asset instead")
+        data["status"] = new_status
     for key, value in data.items():
         if value is not None:
             setattr(asset, key, value)

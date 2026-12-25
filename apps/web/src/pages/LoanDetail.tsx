@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -39,6 +39,7 @@ interface LoanDetailData {
 
 export default function LoanDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const loanId = Number(id);
   const validId = Number.isInteger(loanId) && loanId > 0;
 
@@ -59,6 +60,9 @@ export default function LoanDetailPage() {
   const [closeNotice, setCloseNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editNotice, setEditNotice] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -85,6 +89,19 @@ export default function LoanDetailPage() {
     reload();
   }
 
+  async function handleRemove() {
+    if (!loan || removing) return;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await api.removeLoan(loan.id);
+      navigate('/loans', { replace: true });
+    } catch (err) {
+      setRemoveError(errorMessage(err));
+      setRemoving(false);
+    }
+  }
+
   const sub = loan
     ? [loanTypeLabel(loan.type), loan.lender, statusLabel(loan.status)].filter(Boolean).join(', ')
     : undefined;
@@ -97,21 +114,69 @@ export default function LoanDetailPage() {
         back={{ to: '/loans', label: 'Back to loans' }}
         actions={
           loan ? (
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => {
-                setEditNotice(null);
-                setEditing((open) => !open);
-              }}
-            >
-              {editing ? 'Close edit' : 'Edit loan'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => {
+                  setEditNotice(null);
+                  setConfirmRemove(false);
+                  setEditing((open) => !open);
+                }}
+              >
+                {editing ? 'Close edit' : 'Edit loan'}
+              </button>
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => {
+                  setEditNotice(null);
+                  setEditing(false);
+                  setRemoveError(null);
+                  setConfirmRemove(true);
+                }}
+              >
+                Remove loan
+              </button>
+            </>
           ) : undefined
         }
       />
 
       {editNotice && <Notice>{editNotice}</Notice>}
+
+      {confirmRemove && loan && (
+        <section className="panel">
+          <h2 className="serif">Remove {loan.name}?</h2>
+          <p className="panel-intro">
+            This permanently deletes the loan, its schedule and any payment history. It cannot be
+            undone. To keep a record, close the loan instead.
+          </p>
+          {removeError && <ErrorNote message={removeError} />}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleRemove()}
+              disabled={removing}
+            >
+              {removing ? 'Removing…' : 'Remove permanently'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                setConfirmRemove(false);
+                setRemoveError(null);
+              }}
+              disabled={removing}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
+
       {loading && !loan && !error && <Loading label="Loading loan…" />}
 
       {error && (

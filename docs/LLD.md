@@ -230,6 +230,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 ### 6.5 Disposal `[built]`
 - `realised_gain = proceeds − selling_expenses − cost_basis`.
 - v1: full disposal (cost basis = invested); proportional basis for partial disposals is `[planned]` with quantity fields.
+- **Editing / removing assets**: `PATCH /assets/{id}` edits metadata, owner allocation, value fields, details and status. `status` toggles `active ↔ archived` (archive removes it from active assets and net worth; restore brings it back). Marking an asset `sold` via PATCH is rejected — that must go through a disposal. Sold assets cannot be restored via status edit. Removing a loan (`DELETE /loans/{id}`) hard-deletes the loan, schedule items and payment history and writes `loan.removed` to activity.
 
 ### 6.6 Business activity `[built]`
 - Each business/shop is a separate asset of category `business`. `invested_paise` = total capital invested; `current_value_paise` = current business value.
@@ -285,7 +286,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | GET | `/assets?status=active\|sold\|archived\|all` | list |
 | POST | `/assets` | create (category, name, owners, invested, current value, dates, notes) |
 | GET | `/assets/{id}` | detail |
-| PATCH | `/assets/{id}` | edit fields `[built]` |
+| PATCH | `/assets/{id}` | edit fields; archive/restore via `status` (sold only through disposal) `[built]` |
 | GET | `/assets/{id}/valuations` | valuation history `[built]` |
 | POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` |
 | POST | `/assets/{id}/disposals` | sell (full; partial `[planned]`) |
@@ -304,6 +305,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | POST | `/loans/{id}/prepayments` | extra principal `{amount_paise, mode: reduce_tenure\|reduce_emi}` |
 | GET | `/loans/{id}/payments` | payment ledger `[built]` |
 | POST | `/loans/{id}/close` | settle & archive `{on?, final_payment_paise, closure_type, note?}` |
+| DELETE | `/loans/{id}` | permanently remove the loan + its schedule + payment history `[built]` |
 
 **Insurance** `[built]`
 `GET/POST /insurance-policies`, `GET/PATCH /insurance-policies/{id}`, `GET/POST /insurance-policies/{id}/premiums` (advances next due).
@@ -454,25 +456,28 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + three migrations (initial schema, auth tables, loan opening-paid);
+**Built & tested:** scaffold/tooling; domain layer; models + four migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income,
 history/activity and metal-rate** services + REST; MCP server (13 tools + resources); SQLite/Postgres config;
-Docker/Compose/Just/Alembic; **69 backend tests**; React SPA in `apps/web` (see §16) with family-member
+Docker/Compose/Just/Alembic; **71 backend tests**; React SPA in `apps/web` (see §16) with family-member
 (owner) management in Settings, real owner tabs on the Dashboard and owner-filtered net worth, owner
 selection when adding assets/loans, an **Edit loan** panel (metadata always; terms until the first
-payment, with schedule rebuild), **real-estate cost fields** (area, registration, brokerage → total cost),
-**business investments/profits/return %** and **gold-loan collateral** (loan ID, gross weight).
+payment, with schedule rebuild), **edit / archive / restore assets**, **remove loans**, **real-estate cost fields**
+(area, registration, brokerage → total cost), **business investments/profits/return %** and **gold-loan collateral**
+(loan ID, gross weight).
 
-**Next (in order):**
-1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints.
-2. User invites (separate logins for family members; owners are labels, not logins), TOTP 2FA.
-3. Jobs + email + live metal-rate provider; reminders + `GET /upcoming`.
-4. Harden API: error envelope, `Idempotency-Key`, pagination, date filters, typed MCP output schemas.
-5. Partial disposals (quantity fields), payments list in the loan UI, schedule/payment detail enhancements.
-6. Seed/import of the existing sheet data (CSV templates + sheet-specific importer) and import UI.
+**Next / known gaps (in order):**
+1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
+2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
+3. Jobs + email + live metal-rate provider; automatic gold/silver valuation from grams/purity; EMI/premium/expiry reminders + `GET /upcoming`.
+4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
+5. Category-specific asset forms & valuation: gold/silver lots (grams + purity), stocks/MF (quantity + price/NAV), RD/FD/NPS/EPF fields, bank/cash accounts, real-estate current rate per sq.ft.
+6. Edit/remove for insurance policies and business transactions; partial disposals (quantity-aware); loan payment history in the UI.
+7. Import/export (CSV/Excel templates, JSON backup/restore, sheet-specific importer) + import UI.
+8. PWA/offline support, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push.
 
 ---
 

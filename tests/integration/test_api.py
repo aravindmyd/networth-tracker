@@ -290,3 +290,103 @@ async def test_edit_loan_details_and_terms(client):
     assert renamed.status_code == 200
     assert renamed.json()["name"] == "Final name"
     assert renamed.json()["tenure_months"] == 12
+
+
+async def test_remove_loan_deletes_schedule_and_payments(client):
+    await register(client)
+    headers = csrf(client)
+
+    created = await client.post(
+        "/api/v1/loans",
+        json={
+            "name": "Mistake loan",
+            "type": "personal",
+            "principal_paise": 12_000_000,
+            "annual_rate_pct": "0",
+            "tenure_months": 12,
+            "opening_paid_instalments": 0,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    loan_id = created.json()["id"]
+    paid = await client.post(
+        f"/api/v1/loans/{loan_id}/payments", json={"amount_paise": 1_000_000}, headers=headers
+    )
+    assert paid.status_code == 200
+
+    removed = await client.delete(f"/api/v1/loans/{loan_id}", headers=headers)
+    assert removed.status_code == 200
+    assert removed.json() == {"status": "removed"}
+
+    assert (await client.get(f"/api/v1/loans/{loan_id}")).status_code == 404
+    assert (await client.get(f"/api/v1/loans/{loan_id}/schedule")).status_code == 404
+    assert (await client.get(f"/api/v1/loans/{loan_id}/payments")).status_code == 404
+    assert (await client.get("/api/v1/loans")).json() == []
+
+    activity = (await client.get("/api/v1/activity")).json()
+    assert any(event["action"] == "loan.removed" for event in activity)
+
+    # Removing an already-removed loan is a 404.
+    again = await client.delete(f"/api/v1/loans/{loan_id}", headers=headers)
+    assert again.status_code == 404
+
+
+async def test_edit_archive_and_restore_asset(client):
+    await register(client)
+    headers = csrf(client)
+
+    created = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "gold",
+            "name": "Gold",
+            "invested_paise": 100_000,
+            "current_value_paise": 100_000,
+        },
+        headers=headers,
+    )
+    asset_id = created.json()["id"]
+
+    edited = await client.patch(
+        f"/api/v1/assets/{asset_id}",
+        json={
+            "name": "Gold 22K",
+            "invested_paise": 110_000,
+            "current_value_paise": 120_000,
+            "owner_allocations": {"Aravindh": 100},
+            "notes": "edited",
+        },
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["name"] == "Gold 22K"
+    assert body["invested_paise"] == 110_000
+    assert body["current_value_paise"] == 120_000
+    assert body["owner_allocations"] == {"Aravindh": 100}
+    assert body["notes"] == "edited"
+
+    archived = await client.patch(
+        f"/api/v1/assets/{asset_id}", json={"status": "archived"}, headers=headers
+    )
+    assert archived.status_code == 200
+    assert archived.json()["status"] == "archived"
+    assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 0
+    active = (await client.get("/api/v1/assets", params={"status": "active"})).json()
+    assert active == []
+    archived_list = (await client.get("/api/v1/assets", params={"status": "archived"})).json()
+    assert [item["id"] for item in archived_list] == [asset_id]
+
+    restored = await client.patch(
+        f"/api/v1/assets/{asset_id}", json={"status": "active"}, headers=headers
+    )
+    assert restored.status_code == 200
+    assert restored.json()["status"] == "active"
+    assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 120_000
+
+    # Sold is only reachable through a disposal, not a status edit.
+    sold = await client.patch(
+        f"/api/v1/assets/{asset_id}", json={"status": "sold"}, headers=headers
+    )
+    assert sold.status_code == 400
