@@ -1218,12 +1218,29 @@ select.input:disabled {
 /* --- Loans --- */
 
 .loan-cols {
-  grid-template-columns: minmax(0, 1.6fr) 120px 110px 140px;
+  grid-template-columns: minmax(0, 1.6fr) 120px 100px 130px 112px;
 }
 
 .loan-cols .col-progress {
   align-self: center;
   width: 100%;
+}
+
+.loan-cols .col-action {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.loan-main-link {
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.loan-main-link:hover .row-title {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
 }
 
 .loan-progress {
@@ -1676,6 +1693,51 @@ select.input:disabled {
   margin-top: 10px;
 }
 
+/* --- Monthly investment plan (NPS/EPF/stocks/MF) --- */
+
+.monthly-plan {
+  margin-top: 28px;
+}
+
+.monthly-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 16px;
+}
+
+.monthly-plan-head .form-subhead {
+  margin: 0;
+}
+
+.monthly-plan .form {
+  margin-top: 12px;
+  max-width: 420px;
+}
+
+.monthly-plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 24px;
+  margin-top: 12px;
+}
+
+.monthly-plan-fig {
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.monthly-plan .hint {
+  margin-top: 6px;
+}
+
+.monthly-confirm {
+  margin-top: 16px;
+}
+
 /* --- Responsive --- */
 
 @media (max-width: 1180px) {
@@ -1980,7 +2042,8 @@ select.input:disabled {
   }
 
   .loan-cols .col-progress,
-  .loan-cols .col-emi {
+  .loan-cols .col-emi,
+  .loan-cols .col-action {
     display: none;
   }
 }

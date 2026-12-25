@@ -17,6 +17,7 @@ from wealthtracker.schemas import (
     BusinessTransactionOut,
     CloseLoanRequest,
     DisposalCreate,
+    EmiPaidRequest,
     InvestmentSummaryOut,
     InvestmentTransactionCreate,
     InvestmentTransactionOut,
@@ -353,6 +354,27 @@ async def record_payment(
     await _get_loan(session, loan_id, household_id)
     payment = await loans_service.record_payment(session, loan_id, payload)
     return {"id": payment.id, "amount_paise": payment.amount_paise}
+
+
+@router.post("/loans/{loan_id}/emi-paid")
+async def mark_emi_paid(
+    loan_id: int,
+    payload: EmiPaidRequest | None = None,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Record the next unpaid scheduled EMI (quick "Mark EMI paid" action)."""
+    await _get_loan(session, loan_id, household_id)
+    payment = await loans_service.mark_next_emi_paid(
+        session, loan_id, on=payload.on if payload else None
+    )
+    return {
+        "id": payment.id,
+        "on": payment.on,
+        "amount_paise": payment.amount_paise,
+        "principal_paise": payment.principal_paise,
+        "interest_paise": payment.interest_paise,
+    }
 
 
 @router.post("/loans/{loan_id}/prepayments")

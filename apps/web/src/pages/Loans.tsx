@@ -50,6 +50,9 @@ export default function LoansPage() {
   const [tab, setTab] = useState<LoanTab>('active');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmEmiLoan, setConfirmEmiLoan] = useState<Loan | null>(null);
+  const [emiBusy, setEmiBusy] = useState(false);
+  const [emiError, setEmiError] = useState<string | null>(null);
   const typeParam = params.get('type');
   const typeFilter: LoanType | 'all' = LOAN_TYPES.some((option) => option.value === typeParam)
     ? (typeParam as LoanType)
@@ -129,6 +132,31 @@ export default function LoansPage() {
     setNotice(null);
   }
 
+  function startMarkEmiPaid(loanToPay: Loan) {
+    setNotice(null);
+    setEmiError(null);
+    setShowForm(false);
+    setConfirmEmiLoan(loanToPay);
+    window.scrollTo(0, 0);
+  }
+
+  async function markEmiPaid(loanToPay: Loan) {
+    if (emiBusy) return;
+    setEmiBusy(true);
+    setEmiError(null);
+    setNotice(null);
+    try {
+      const payment = await api.markEmiPaid(loanToPay.id);
+      setConfirmEmiLoan(null);
+      setNotice(`EMI of ${formatInr(payment.amount_paise)} marked paid for ${loanToPay.name}.`);
+      reload();
+    } catch (err) {
+      setEmiError(errorMessage(err));
+    } finally {
+      setEmiBusy(false);
+    }
+  }
+
   const empty = EMPTY_COPY[tab];
   const emptyTitle =
     typeFilter === 'all'
@@ -169,6 +197,39 @@ export default function LoansPage() {
       />
 
       {notice && <Notice>{notice}</Notice>}
+
+      {confirmEmiLoan && (
+        <section className="panel">
+          <h2 className="serif">Mark EMI paid?</h2>
+          <p className="panel-intro">
+            Record the next EMI of{' '}
+            <span className="fig">{formatInr(confirmEmiLoan.emi_paise)}</span> for{' '}
+            {confirmEmiLoan.name} as paid today, using the scheduled principal and interest split.
+          </p>
+          {emiError && <ErrorNote message={emiError} />}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void markEmiPaid(confirmEmiLoan)}
+              disabled={emiBusy}
+            >
+              {emiBusy ? 'Recording…' : 'Confirm EMI paid'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                setConfirmEmiLoan(null);
+                setEmiError(null);
+              }}
+              disabled={emiBusy}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
 
       {loans && (
         <section className="section section-flush">
@@ -256,9 +317,10 @@ export default function LoansPage() {
               <span className="col-progress">Progress</span>
               <span className="num col-emi">EMI</span>
               <span className="num">Remaining</span>
+              <span className="col-action" />
             </div>
             {visible.map((loan) => (
-              <LoanRow key={loan.id} loan={loan} />
+              <LoanRow key={loan.id} loan={loan} onMarkPaid={startMarkEmiPaid} />
             ))}
           </div>
         )}
@@ -267,9 +329,16 @@ export default function LoansPage() {
   );
 }
 
-function LoanRow({ loan }: { loan: Loan }) {
+function LoanRow({
+  loan,
+  onMarkPaid,
+}: {
+  loan: Loan;
+  onMarkPaid: (loan: Loan) => void;
+}) {
   const isActive = loan.status === 'active';
   const isBullet = loan.tenure_months === 0;
+  const canMarkEmi = isActive && loan.tenure_months > 0 && loan.remaining_total_paise > 0;
   const repaidPct =
     isActive && loan.principal_paise > 0
       ? Math.max(
@@ -306,14 +375,14 @@ function LoanRow({ loan }: { loan: Loan }) {
   }
 
   return (
-    <Link to={`/loans/${loan.id}`} className="row row-link loan-cols">
-      <div className="row-main">
+    <div className="row loan-cols loan-row">
+      <Link to={`/loans/${loan.id}`} className="row-link loan-main-link">
         <div className="row-title">
           {loan.name}
           {!isActive && <span className="tag tag-gap">Closed</span>}
         </div>
         <div className="row-meta muted">{metaParts.join(', ')}</div>
-      </div>
+      </Link>
       <div className="col-progress">
         {isActive ? (
           <div className="loan-progress" title={`${repaidLabel} repaid`}>
@@ -332,7 +401,14 @@ function LoanRow({ loan }: { loan: Loan }) {
           <span className="muted">Closed</span>
         )}
       </span>
-    </Link>
+      <span className="col-action">
+        {canMarkEmi ? (
+          <button type="button" className="lnk-btn" onClick={() => onMarkPaid(loan)}>
+            Mark EMI paid
+          </button>
+        ) : null}
+      </span>
+    </div>
   );
 }
 

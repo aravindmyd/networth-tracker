@@ -216,6 +216,16 @@ async def _sync_business_asset(session: AsyncSession, asset: Asset) -> None:
     asset.valuation_on = None
 
 
+def _validate_monthly_investment(category: str, amount: int) -> int:
+    if amount < 0:
+        raise DomainError("monthly investment amount cannot be negative")
+    if amount > 0 and not is_investment_category(category):
+        raise DomainError(
+            "monthly investments are only available for NPS, EPF, stocks and mutual funds"
+        )
+    return amount
+
+
 async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
     if (
         (payload.category.value == "business" or is_investment_category(payload.category.value))
@@ -223,6 +233,9 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
         and payload.acquired_on > date.today()
     ):
         raise DomainError("opening investment date cannot be in the future")
+    monthly_investment = _validate_monthly_investment(
+        payload.category.value, int(payload.monthly_investment_paise or 0)
+    )
     asset = Asset(
         household_id=payload.household_id,
         category=payload.category.value,
@@ -231,6 +244,7 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
         acquired_on=payload.acquired_on,
         invested_paise=payload.invested_paise,
         current_value_paise=payload.current_value_paise,
+        monthly_investment_paise=monthly_investment,
         valuation_on=payload.valuation_on or payload.acquired_on,
         notes=payload.notes,
         details=payload.details or {},
@@ -401,6 +415,10 @@ async def update_asset(
                     "investment values come from the investment ledger; record investments, "
                     "redemptions or value updates instead"
                 )
+    if data.get("monthly_investment_paise") is not None:
+        data["monthly_investment_paise"] = _validate_monthly_investment(
+            asset.category, int(data["monthly_investment_paise"])
+        )
     if "status" in data and data["status"] is not None:
         new_status = data["status"].value if hasattr(data["status"], "value") else str(data["status"])
         if new_status == "sold":

@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 104 passed
+just test        # pytest -q  → currently 107 passed
 just test-cov    # coverage report
 ```
 
-Expected after the custom-views milestone: **104 passed**, `ruff` clean.
+Expected after the quick-EMI/monthly-investment milestone: **107 passed**, `ruff` clean.
 
 ## Local run
 
@@ -208,6 +208,20 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
   view: A policy + J policy. Edited view to "Spouse" (Jothika only): selector tab updated, Dashboard ₹9,000
   assets / ₹2,000 liabilities / ₹7,000 net worth / ₹30,000 income; persisted after reload. Removed view: tab gone,
   selection fell back to Household (assets ₹32,600, net worth ₹28,850). Full example: `docs/CUSTOM_VIEWS.md`.
+- **Quick EMI paid / monthly investment UI smoke** (headless Chromium, desktop + 390px mobile, 0 page errors):
+  - Loan list: active scheduled Car loan row shows "Mark EMI paid" in the action column; gold loan row has no
+    action. Clicking opens "Mark EMI paid?" confirmation showing the next EMI (₹340.02 for Car loan); Cancel
+    records nothing; Confirm records payment matching schedule item 1 principal/interest, notice shown, row progress
+    changes from 0% to 33% repaid. Loan detail header shows "Mark EMI paid"; confirmation shows "EMI #2 due
+    05/02/2027 … Principal ₹333.32, interest ₹6.70"; confirming records EMI 2, then EMI 3; after the final EMI the
+    button disappears and "All scheduled instalments have been recorded" is shown; 3 payments, outstanding and
+    remaining total 0. Gold loan detail has no Mark EMI paid button.
+  - NPS: Monthly investment block starts with "Set amount"; set ₹2,000 → "₹2,000 per month" and "Invest ₹2,000 for
+    December 2026"; clicking shows confirmation "Record ₹2,000 as an investment in NPS Tier 1 dated today
+    (25/12/2026)?"; confirm posts an investment row "25/12/2026 Investment Monthly investment +₹2,000" (total
+    ₹12,000); block shows "Recorded for December 2026: ₹2,000 on 25/12/2026." and hides the invest button. Change
+    amount to ₹2,500 → still recorded for December with ₹2,000; state persists after reload. EPF shows the same
+    block and can set ₹1,500.
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
@@ -231,6 +245,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 | `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
 | `tests/integration/test_views_api.py` | custom view CRUD + validation (name/members/duplicate/unknown/remove), owner+view conflict 400 across endpoints, combined net worth (summed shares, business ledger capital, loans, per-owner latest income, asset lines/share %), combined assets with category filter, combined loans with type filter, combined insurance, view update re-derived owner equivalence, removed view 404 |
+| `tests/integration/test_convenience_api.py` | Quick mark EMI paid API: scheduled split, outstanding/remaining/payment updates, sequential EMIs, no pending EMI, gold/no schedule and closed loan rejection; monthly investment setting on assets (PATCH/create validation, non-ledger rejected, quick contribution via investment transaction) |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
 separately against SQLite (and will be run against Postgres via `just migrate`).
@@ -242,9 +257,9 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at).
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0).
 
-Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified).
+Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified). Migration `0475fd7ba6ba` adds `assets.monthly_investment_paise` with server default 0 (verified via fresh `alembic upgrade head` and existing rows default to 0).
 
 ## Milestone checklist
 
@@ -272,6 +287,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Type filters and type-level values: Assets category filter (`?category=`, default in Add form) with total value / invested / count stats; Loans type filter (`?type=`, default in Add form) with stats for the selected type, status and owner; empty states per type
 - [x] Dashboard type drill-down: balance-sheet category rows link to filtered Assets; liabilities show per-loan-type counts and remaining totals, each linking to filtered Loans
 - [x] **Custom views**: Settings → Custom views to create/edit/remove saved member groups (e.g. Me + Spouse); views appear in the global Viewing bar; selecting one filters Dashboard/Assets/Loans/Insurance with combined net worth, asset shares, business capital, loans, policies and income; selection persists and falls back to Household if removed; type/category filters combine (`docs/CUSTOM_VIEWS.md`)
+- [x] **Quick Mark EMI paid**: one-click action with confirmation on active scheduled loans in the Loans list and loan detail; records the next unpaid EMI with its scheduled principal/interest split (`POST /loans/{id}/emi-paid`); button disappears after the final EMI; gold/bullet and closed loans excluded
+- [x] **Monthly investment plan** for NPS/EPF/stocks/mutual funds: save a fixed monthly amount on the asset (`monthly_investment_paise`), one-click “Invest ₹X for <Month>” with confirmation, recorded state for the current month, change/clear amount; regular ledger entries remain available (`docs/INVESTMENT_LEDGER.md` §5.1)
 - [x] Business ledger entries: investment, profit (total profit split into reinvested and taken out), capital withdrawal; edit/remove with non-negative member balances enforced; valuation/disposal rejected for business
 - [x] Business per family member: every entry carries a family member (or Unassigned); per-member capital balance, invested, profit, reinvested/taken out, withdrawn, XIRR and simple return; owner-filtered net worth uses ledger capital
 - [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries

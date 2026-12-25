@@ -151,7 +151,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **custom_views** — `id`, `household_id→households` (indexed), `name` (varchar 80, unique per household case-insensitively in service), `members` JSON list of canonical owner names (non-empty), `created_at`. Saved groups for combined views; see `docs/CUSTOM_VIEWS.md`.
 
-**assets** — `id`, `household_id`, `category` (business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank, cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`. (`retirement` was removed and migrates to `nps`; old `bank_cash` was split into `bank` and `cash` and existing rows migrate to `bank`.) Cash assets have a single balance (`invested_paise = current_value_paise`; omitted current value defaults to the entered amount); the Assets form shows one "Cash balance" field, and Dashboard shows separate Bank and Cash lines.
+**assets** — `id`, `household_id`, `category` (business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank, cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `monthly_investment_paise` (default 0; optional fixed monthly amount for NPS/EPF/stocks/mutual_funds — one-click monthly investment plan), `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`. (`retirement` was removed and migrates to `nps`; old `bank_cash` was split into `bank` and `cash` and existing rows migrate to `bank`.) Cash assets have a single balance (`invested_paise = current_value_paise`; omitted current value defaults to the entered amount); the Assets form shows one "Cash balance" field, and Dashboard shows separate Bank and Cash lines.
 
 **details (real estate)** — `assets.details` stores optional `area_sqft`, `base_price_paise`, `registration_paise`, `brokerage_paise`. Total cost = base price + registration + brokerage and is what gets stored in `invested_paise` (the SPA computes it live; backend stores both).
 
@@ -224,6 +224,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - **Editing a loan** (`PATCH /loans/{id}`): metadata (name, type, lender, owner, collateral) is editable at any time. Term fields (`principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `start_on`, `maturity_on`, `opening_paid_instalments`) are editable only while the loan is active and **zero payments** have been recorded: the full original schedule is rebuilt from the edited terms, skipping the paid instalments, and outstanding/remaining total are recomputed. When any of principal/rate/tenure changes, EMI is recalculated unless `emi_paise` is explicitly sent (`null` = recalculate). Once a payment exists the terms are locked (metadata still editable); closed loans are metadata-only. The UI shows the fields only while editable.
 - **Gold loans**: bullet loans with no EMI schedule (`tenure_months` is forced to 0, `emi_paise` 0, `first_due_on` null even if a tenure is sent) and an interest rate. They carry `start_on` (pledging date; defaults to today) and `maturity_on` (closing date; defaults to `start_on + 11 months`, month-end clamped) — closing date must be after start date. Creating a gold loan stores `annual_rate_pct`; editing terms before any payment can change principal, rate, `start_on` and `maturity_on` (passing a new `start_on` without `maturity_on` re-derives closing = start + 11 months). `closed_on` records the actual closing date passed to `POST /loans/{id}/close` (`on`), and `LoanOut` exposes `start_on`, `maturity_on`, `closed_on`, `closure_type`. UI: Add/Edit gold loan shows Start date (pledging), Closing date and Annual interest rate plus collateral; changing start date auto-sets closing to +11 months (still editable); the list row shows from/closes dates, rate and repaid %; detail shows Start date, Closing date, Interest rate and (when closed) Closed on; Close form has a "Closed on" date field.
 - **Loan progress**: the Loans list shows the repayment bar with a visible `%` and a hover/assistive label (`"NN% repaid"`); the same `% repaid` is included in the row meta text so it remains visible on mobile where the progress column is hidden. `Meter` in the SPA now exposes `title` and `aria-label` with the percentage for all progress/share meters.
+- **Quick "Mark EMI paid"**: `POST /loans/{id}/emi-paid` (optional body `{on?}`; default today) finds the next unpaid scheduled instalment (`opening_paid_instalments + non-prepayment payments + 1`) and records a payment for that instalment's `emi_paise` with its scheduled principal/interest split. Errors: closed loan (`loan is closed`), gold/bullet loan with no schedule (`no EMI schedule`), no remaining instalment (`no pending EMI to mark paid`). Returns `{id, on, amount_paise, principal_paise, interest_paise}`. Service: `loans.py::mark_next_emi_paid`. UI: active scheduled loans show a **Mark EMI paid** action in the Loans list action column and in the Loan detail page header; clicking opens a confirmation panel (detail shows instalment #, due date, total EMI and principal/interest split; list shows next EMI amount), confirming records the payment and reloads; after the final instalment the button disappears. Step-by-step "Record payment" form remains for partial/extra payments, mode and notes.
 
 ### 6.4 Net worth `[built]`
 - Active assets: `Σ current_value_paise`; `invested` separately; allocation per category with share %.
@@ -272,6 +273,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - `GET /assets/{id}/investment` returns statement rows with `invested_after_paise`, `value_after_paise`, `amount_delta_paise`, `realised_gain_paise`, plus contributions, redemptions, realised gain, invested, current value, `gain_paise = value + redemptions − contributions`, simple return = gain ÷ contributions and XIRR (contributions out, redemptions in, terminal value today; value updates are not cash flows). `POST/PATCH/DELETE /assets/{id}/investment-transactions` manage entries.
 - Asset creation records the opening investment and, when the entered current value differs, an opening value update (`acquired_on` or today). Existing stocks/MF/retirement assets are backfilled by migration `5483abce7074`; `retirement` is removed and mapped to `nps`.
 - UI: investment asset detail shows an Investment account with stats (value, invested cost, total gain + simple return, XIRR), a newest-first statement with running Invested/Value after columns and type/month filters, and add/edit/remove forms (investment, redemption, value update). Business and investment assets hide the generic valuation/sale forms. Dashboard and Assets list row links open the full detail page.
+- **Monthly investment plan**: ledger assets have an optional `monthly_investment_paise` (set/cleared via `PATCH /assets/{id}`; non-negative, only allowed for nps/epf/stocks/mutual_funds). The Investment account shows a Monthly investment block: Set amount / Change amount, the fixed amount per month, and a one-click **Invest ₹X for <Month>** button (with confirmation) when this month's monthly entry is not yet recorded; it posts a normal `investment` transaction dated today with note `"Monthly investment"`. Current-month detection matches that note and month; once recorded it shows "Recorded for <Month>: ₹X on <date>" and hides the quick button until next month (the regular Add ledger entry form remains for extra/variable contributions). Details in `docs/INVESTMENT_LEDGER.md` §5.1.
 
 ### 6.11 Global owner filter `[built]`
 **Full specification: `docs/OWNER_FILTER.md`.**
@@ -319,7 +321,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | GET | `/assets?status=active\|sold\|archived\|all&category=&owner=&view_id=` | list; `category` filters by asset type; `owner` or `view_id` (mutually exclusive) returns only that member's/custom view's assets valued at their combined share (business = combined ledger capital) `[built]` |
 | POST | `/assets` | create (category, name, owners, invested, current value, dates, notes) |
 | GET | `/assets/{id}` | detail |
-| PATCH | `/assets/{id}` | edit fields; archive/restore via `status` (sold only through disposal) `[built]` |
+| PATCH | `/assets/{id}` | edit fields (incl. `monthly_investment_paise` for ledger accounts); archive/restore via `status` (sold only through disposal) `[built]` |
 | GET | `/assets/{id}/valuations` | valuation history `[built]` |
 | POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` |
 | POST | `/assets/{id}/disposals` | sell (full; partial `[planned]`) |
@@ -341,6 +343,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | PATCH | `/loans/{id}` | edit metadata any time; edit and rebuild terms (principal, rate, tenure, EMI, first due, opening paid) while active with no payments `[built]` |
 | GET | `/loans/{id}/schedule` | schedule items |
 | POST | `/loans/{id}/payments` | record instalment (split auto-filled if omitted) |
+| POST | `/loans/{id}/emi-paid` | quick action: mark next unpaid scheduled EMI paid with its scheduled split `[built]` |
 | POST | `/loans/{id}/prepayments` | extra principal `{amount_paise, mode: reduce_tenure\|reduce_emi}` |
 | GET | `/loans/{id}/payments` | payment ledger `[built]` |
 | POST | `/loans/{id}/close` | settle & archive `{on?, final_payment_paise, closure_type, note?}` |
@@ -495,13 +498,13 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + nine migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split, custom views);
+**Built & tested:** scaffold/tooling; domain layer; models + ten migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split, custom views, monthly investment amount);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **104 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **107 backend tests**;
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member/custom-view
 selector** across Dashboard, Assets, Loans and Insurance (persisted; owner- or view-scoped asset values, loans/policies,
 combined net worth for saved groups of members; `docs/OWNER_FILTER.md`, `docs/CUSTOM_VIEWS.md`), **Settings → Custom
@@ -516,7 +519,9 @@ stocks and mutual funds** (monthly investments, redemptions with proportional co
 running cost/value and type/month filters, gain/simple return/XIRR, edit/remove; `docs/INVESTMENT_LEDGER.md`),
 **edit/remove insurance policies**, **gold loans with start/closing dates, interest rate and actual closing date**
 plus **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid instalments hidden from the
-remaining schedule and **loan progress % visible on the bar (hover/aria) and in row meta**, **separate Bank and Cash
+remaining schedule, **loan progress % visible on the bar (hover/aria) and in row meta**, **one-click “Mark EMI paid”**
+(with confirmation) on the Loans list and loan detail, **monthly investment plan with one-click monthly contribution**
+for NPS/EPF/stocks/mutual funds (fixed amount, recorded state per month), **separate Bank and Cash
 asset categories** (single cash balance field), **asset type (category) filter and loan type filter** with
 **totals for the selected type/status/owner** on the Assets and Loans pages (URL params `?category=` and `?type=`,
 Add forms default to the active type), **clickable Dashboard balance-sheet category rows and loan-type liability

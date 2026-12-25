@@ -65,6 +65,10 @@ export default function LoanDetailPage() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [confirmEmiPaid, setConfirmEmiPaid] = useState(false);
+  const [emiNotice, setEmiNotice] = useState<string | null>(null);
+  const [emiError, setEmiError] = useState<string | null>(null);
+  const [emiBusy, setEmiBusy] = useState(false);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -81,6 +85,38 @@ export default function LoanDetailPage() {
   const nonPrepaymentCount = payments.filter((payment) => !payment.is_prepayment).length;
   const paidInstalments = loan ? loan.opening_paid_instalments + nonPrepaymentCount : 0;
   const remainingSchedule = schedule.filter((item) => item.number > paidInstalments);
+  const nextEmi = isActive && remainingSchedule.length > 0 ? remainingSchedule[0] : null;
+
+  function startMarkEmiPaid() {
+    setEditNotice(null);
+    setCloseNotice(null);
+    setEditing(false);
+    setConfirmRemove(false);
+    setEmiError(null);
+    setEmiNotice(null);
+    setConfirmEmiPaid(true);
+    window.scrollTo(0, 0);
+  }
+
+  async function markEmiPaid() {
+    if (!loan || !nextEmi || emiBusy) return;
+    setEmiBusy(true);
+    setEmiError(null);
+    try {
+      const payment = await api.markEmiPaid(loan.id);
+      const dueLabel = nextEmi.due_on ? ` (due ${formatDate(nextEmi.due_on)})` : '';
+      setConfirmEmiPaid(false);
+      setEmiNotice(
+        `EMI #${nextEmi.number}${dueLabel} of ${formatInr(payment.amount_paise)} marked paid.`,
+      );
+      reload();
+      window.scrollTo(0, 0);
+    } catch (err) {
+      setEmiError(errorMessage(err));
+    } finally {
+      setEmiBusy(false);
+    }
+  }
 
   function handleClosed(message: string) {
     setCloseNotice(message);
@@ -120,12 +156,18 @@ export default function LoanDetailPage() {
         actions={
           loan ? (
             <>
+              {nextEmi && (
+                <button type="button" className="btn" onClick={startMarkEmiPaid}>
+                  Mark EMI paid
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-quiet"
                 onClick={() => {
                   setEditNotice(null);
                   setConfirmRemove(false);
+                  setConfirmEmiPaid(false);
                   setEditing((open) => !open);
                 }}
               >
@@ -149,6 +191,42 @@ export default function LoanDetailPage() {
       />
 
       {editNotice && <Notice>{editNotice}</Notice>}
+      {emiNotice && <Notice>{emiNotice}</Notice>}
+
+      {confirmEmiPaid && loan && nextEmi && (
+        <section className="panel">
+          <h2 className="serif">Mark EMI paid?</h2>
+          <p className="panel-intro">
+            Record EMI #{nextEmi.number}
+            {nextEmi.due_on ? ` due ${formatDate(nextEmi.due_on)}` : ''} of{' '}
+            <span className="fig">{formatInr(nextEmi.emi_paise)}</span> for {loan.name} as paid
+            today. Principal {formatInr(nextEmi.principal_paise)}, interest{' '}
+            {formatInr(nextEmi.interest_paise)}.
+          </p>
+          {emiError && <ErrorNote message={emiError} />}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void markEmiPaid()}
+              disabled={emiBusy}
+            >
+              {emiBusy ? 'Recording…' : 'Confirm EMI paid'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                setConfirmEmiPaid(false);
+                setEmiError(null);
+              }}
+              disabled={emiBusy}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
 
       {confirmRemove && loan && (
         <section className="panel">

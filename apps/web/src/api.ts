@@ -174,6 +174,7 @@ export interface Asset {
   acquired_on: string | null;
   invested_paise: number;
   current_value_paise: number;
+  monthly_investment_paise: number;
   status: string;
   valuation_on: string | null;
   notes: string | null;
@@ -187,6 +188,7 @@ export interface AssetUpdateInput {
   acquired_on?: string | null;
   invested_paise?: number;
   current_value_paise?: number;
+  monthly_investment_paise?: number;
   notes?: string | null;
   details?: Record<string, unknown>;
   status?: 'active' | 'archived' | 'sold';
@@ -197,6 +199,7 @@ export interface AssetCreateInput {
   name: string;
   invested_paise?: number;
   current_value_paise?: number;
+  monthly_investment_paise?: number;
   acquired_on?: string;
   notes?: string;
   owner_allocations?: Record<string, number>;
@@ -634,6 +637,14 @@ export const api = {
   listLoanPayments: (id: number) => request<LoanPayment[]>(`/loans/${id}/payments`),
   recordLoanPayment: (id: number, body: PaymentInput) =>
     request<{ id: number; amount_paise: number }>(`/loans/${id}/payments`, { method: 'POST', body }),
+  markEmiPaid: (id: number) =>
+    request<{
+      id: number;
+      on: string;
+      amount_paise: number;
+      principal_paise: number;
+      interest_paise: number;
+    }>(`/loans/${id}/emi-paid`, { method: 'POST' }),
   recordPrepayment: (id: number, body: PrepaymentInput) =>
     request<{ id: number; amount_paise: number }>(`/loans/${id}/prepayments`, { method: 'POST', body }),
   closeLoan: (id: number, body: CloseLoanInput) =>

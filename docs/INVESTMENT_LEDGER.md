@@ -207,6 +207,35 @@ Example response (`GET /assets/{id}/investment`):
   and `invested_paise` (cost basis). Owner-filtered net worth and asset lists use the member's
   `owner_allocations` percentage of both (see `docs/OWNER_FILTER.md`).
 
+### 5.1 Monthly investment plan (one-click monthly contribution)
+
+For NPS/EPF/stocks/mutual funds, an optional fixed monthly amount can be saved on the asset:
+
+- **Storage/API:** `assets.monthly_investment_paise` (bigint, default 0; migration
+  `0475fd7ba6ba`). Read on `AssetOut`; set/cleared via `PATCH /assets/{id}`
+  `{"monthly_investment_paise": 200000}` (0 or blank input clears it). Validated: cannot be
+  negative; must be 0 for non-ledger categories (positive on real estate/other → 400). Also
+  accepted on `POST /assets` for ledger categories. Not part of the ledger totals; purely a
+  saved plan amount.
+- **UI:** the Investment account section shows a **Monthly investment** block above the
+  statement. With no amount it shows "Set amount"; clicking reveals `#investment-monthly-amount`
+  and "Save monthly amount". With an amount it shows `₹X per month`, a "Change amount" link, and
+  — if this month's contribution is not yet recorded and the asset is active — a primary button
+  **Invest ₹X for <Month>** (e.g. "Invest ₹2,000 for December 2026"). Clicking opens an inline
+  confirmation box ("Record ₹2,000 as an investment in NPS Tier 1 dated today (25/12/2026)?");
+  confirming posts a normal `POST /assets/{id}/investment-transactions`
+  `{kind:"investment", amount_paise: monthly_investment_paise, on: today, note:"Monthly
+  investment"}`.
+- **Recorded state:** the block finds this month's quick entry among statement transactions
+  (`kind === "investment"`, note exactly `"Monthly investment"`, entry month = current month).
+  When present it shows `Recorded for <Month>: ₹X on <dd/mm/yyyy>`, hides the quick button for
+  the rest of the month, and changing the monthly amount keeps the month marked recorded. The
+  regular **Add a ledger entry** form remains available for extra or variable contributions
+  (their notes won't be `"Monthly investment"`, so they do not suppress the quick button).
+- **Scope/limits:** this is a manual one-click action per month with confirmation (no automatic
+  scheduler/recurring job); if the server/browser isn't opened, nothing is auto-posted. The
+  entry can be edited/removed in the statement like any other investment.
+
 ## 6. Worked example (verified in headless Chromium)
 
 NPS Tier 1 created with opening contribution ₹50,000, opening current value ₹60,000, date
@@ -237,6 +266,10 @@ opening value update (+₹6,000, value after ₹36,000).
 
 ## 7. Tests
 
+- `tests/integration/test_convenience_api.py::test_monthly_investment_setting_and_contribution` —
+  monthly amount PATCH/create/validation (negative, non-ledger rejected, 0 clears), NPS quick
+  contribution as a normal investment transaction updates contributions/value and persists the
+  monthly setting.
 - `tests/unit/domain/test_investments.py` — replay rows/running balances, proportional cost
   basis (including rounding and loss), full redemption, value-update-only holding, XIRR 10%
   one-year, redemption exceeding available value, invalid kinds/amounts.

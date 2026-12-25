@@ -55,6 +55,7 @@ class AssetCreate(BaseModel):
     acquired_on: date | None = None
     invested_paise: int = 0
     current_value_paise: int = 0
+    monthly_investment_paise: int = 0
     valuation_on: date | None = None
     notes: str | None = None
     details: dict = Field(default_factory=dict)
@@ -70,6 +71,7 @@ class AssetOut(BaseModel):
     acquired_on: date | None
     invested_paise: int
     current_value_paise: int
+    monthly_investment_paise: int = 0
     status: str
     valuation_on: date | None
     notes: str | None
@@ -167,6 +169,10 @@ class CloseLoanRequest(BaseModel):
     final_payment_paise: int = 0
     closure_type: str = "normal"
     note: str | None = None
+
+
+class EmiPaidRequest(BaseModel):
+    on: date | None = None
 
 
 # --- Net worth ---
@@ -414,6 +420,7 @@ class AssetUpdate(BaseModel):
     acquired_on: date | None = None
     invested_paise: int | None = None
     current_value_paise: int | None = None
+    monthly_investment_paise: int | None = None
     valuation_on: date | None = None
     notes: str | None = None
     details: dict | None = None

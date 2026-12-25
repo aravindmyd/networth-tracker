@@ -28,6 +28,7 @@ import { MetalFields } from '../components/MetalFields';
 import {
   formatDate,
   formatInr,
+  formatMonth,
   formatRateValue,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -1582,6 +1583,8 @@ function parseInvestmentEntry(
   return { amountPaise };
 }
 
+const MONTHLY_INVESTMENT_NOTE = 'Monthly investment';
+
 function InvestmentPanel({
   asset,
   active,
@@ -1616,6 +1619,25 @@ function InvestmentPanel({
   const [rowBusy, setRowBusy] = useState<number | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | InvestmentTransactionKind>('all');
   const [monthFilter, setMonthFilter] = useState('all');
+  const [editingMonthly, setEditingMonthly] = useState(false);
+  const [monthlyInput, setMonthlyInput] = useState(() =>
+    asset.monthly_investment_paise > 0 ? paiseToRupeesInput(asset.monthly_investment_paise) : '',
+  );
+  const [monthlyError, setMonthlyError] = useState<string | null>(null);
+  const [monthlyPlanNotice, setMonthlyPlanNotice] = useState<string | null>(null);
+  const [monthlyBusy, setMonthlyBusy] = useState(false);
+  const [confirmMonthly, setConfirmMonthly] = useState(false);
+
+  const today = todayISO();
+  const monthKey = today.slice(0, 7);
+  const monthLabel = formatMonth(monthKey);
+  const monthlyAmount = asset.monthly_investment_paise ?? 0;
+  const monthlyDone = (summary?.transactions ?? []).find(
+    (item) =>
+      item.kind === 'investment' &&
+      item.note === MONTHLY_INVESTMENT_NOTE &&
+      item.on.slice(0, 7) === monthKey,
+  );
 
   const monthOptions = Array.from(
     new Set((summary?.transactions ?? []).map((item) => item.on.slice(0, 7))),
@@ -1739,6 +1761,55 @@ function InvestmentPanel({
     }
   }
 
+  async function saveMonthlyAmount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (monthlyBusy) return;
+    setMonthlyError(null);
+    setMonthlyPlanNotice(null);
+    const parsed = monthlyInput.trim() === '' ? 0 : rupeesToPaise(monthlyInput);
+    if (parsed === null || parsed < 0) {
+      setMonthlyError('Enter the monthly amount in rupees, or leave it blank to clear it.');
+      return;
+    }
+    setMonthlyBusy(true);
+    try {
+      await api.updateAsset(asset.id, { monthly_investment_paise: parsed });
+      setEditingMonthly(false);
+      setMonthlyPlanNotice(
+        parsed > 0
+          ? `Monthly investment set to ${formatInr(parsed)}.`
+          : 'Monthly investment cleared.',
+      );
+      onAssetChanged();
+    } catch (err) {
+      setMonthlyError(errorMessage(err));
+    } finally {
+      setMonthlyBusy(false);
+    }
+  }
+
+  async function investMonthly() {
+    if (monthlyBusy || monthlyAmount <= 0) return;
+    setMonthlyBusy(true);
+    setMonthlyError(null);
+    setMonthlyPlanNotice(null);
+    try {
+      await api.addInvestmentTransaction(asset.id, {
+        kind: 'investment',
+        amount_paise: monthlyAmount,
+        on: today,
+        note: MONTHLY_INVESTMENT_NOTE,
+      });
+      setConfirmMonthly(false);
+      reload();
+      onAssetChanged();
+    } catch (err) {
+      setMonthlyError(errorMessage(err));
+    } finally {
+      setMonthlyBusy(false);
+    }
+  }
+
   return (
     <section className="section">
       <h2 className="serif">Investment account</h2>
@@ -1788,6 +1859,138 @@ function InvestmentPanel({
             {formatInr(summary.invested_paise)}
           </p>
           {notice && <Notice>{notice}</Notice>}
+
+          <section className="panel monthly-plan" aria-label="Monthly investment">
+            <div className="monthly-plan-head">
+              <h3 className="serif form-subhead">Monthly investment</h3>
+              {!editingMonthly && (
+                <button
+                  type="button"
+                  className="lnk-btn"
+                  onClick={() => {
+                    setMonthlyInput(
+                      asset.monthly_investment_paise > 0
+                        ? paiseToRupeesInput(asset.monthly_investment_paise)
+                        : '',
+                    );
+                    setMonthlyError(null);
+                    setMonthlyPlanNotice(null);
+                    setEditingMonthly(true);
+                  }}
+                >
+                  {asset.monthly_investment_paise > 0 ? 'Change amount' : 'Set amount'}
+                </button>
+              )}
+            </div>
+
+            {editingMonthly ? (
+              <form className="form" onSubmit={saveMonthlyAmount} noValidate>
+                <Field
+                  label="Fixed monthly amount (₹)"
+                  htmlFor="investment-monthly-amount"
+                  hint="Leave blank or 0 to clear the monthly plan."
+                >
+                  <input
+                    id="investment-monthly-amount"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={monthlyInput}
+                    onChange={(event) => setMonthlyInput(event.target.value)}
+                    placeholder="e.g. 5000"
+                    autoComplete="off"
+                  />
+                </Field>
+                {monthlyError && <ErrorNote message={monthlyError} />}
+                <div className="form-actions">
+                  <button type="submit" className="btn" disabled={monthlyBusy}>
+                    {monthlyBusy ? 'Saving…' : 'Save monthly amount'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => {
+                      setEditingMonthly(false);
+                      setMonthlyError(null);
+                    }}
+                    disabled={monthlyBusy}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : asset.monthly_investment_paise > 0 ? (
+              <div className="monthly-plan-row">
+                <div>
+                  <div className="monthly-plan-fig fig">
+                    {formatInr(asset.monthly_investment_paise)}{' '}
+                    <span className="muted small">per month</span>
+                  </div>
+                  <p className="hint">
+                    {monthlyDone
+                      ? `Recorded for ${monthLabel}: ${formatInr(monthlyDone.amount_paise)} on ${formatDate(monthlyDone.on)}.`
+                      : `One-click investment for ${monthLabel}.`}
+                  </p>
+                </div>
+                {!monthlyDone && active && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      setMonthlyError(null);
+                      setMonthlyPlanNotice(null);
+                      setConfirmMonthly(true);
+                    }}
+                  >
+                    Invest {formatInr(asset.monthly_investment_paise)} for {monthLabel}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="hint">
+                Set a fixed monthly amount to get a one-click monthly investment button for{' '}
+                {monthLabel}.
+              </p>
+            )}
+
+            {monthlyPlanNotice && !confirmMonthly && <Notice>{monthlyPlanNotice}</Notice>}
+            {monthlyError && !editingMonthly && !confirmMonthly && (
+              <ErrorNote message={monthlyError} />
+            )}
+
+            {confirmMonthly && monthlyAmount > 0 && (
+              <div className="confirm-box monthly-confirm" role="group" aria-label="Confirm monthly investment">
+                <p>
+                  Record {formatInr(monthlyAmount)} as an investment in {asset.name} dated today (
+                  {formatDate(today)})?
+                </p>
+                {monthlyError && <ErrorNote message={monthlyError} />}
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void investMonthly()}
+                    disabled={monthlyBusy}
+                  >
+                    {monthlyBusy
+                      ? 'Recording…'
+                      : `Confirm ${formatInr(monthlyAmount)} investment`}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => {
+                      setConfirmMonthly(false);
+                      setMonthlyError(null);
+                    }}
+                    disabled={monthlyBusy}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
 
           <div id="investment-statement" className="statement-head">
             <h3 className="serif form-subhead">Statement</h3>

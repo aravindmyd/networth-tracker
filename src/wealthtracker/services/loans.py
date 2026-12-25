@@ -241,6 +241,38 @@ async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCr
     return payment
 
 
+async def mark_next_emi_paid(
+    session: AsyncSession, loan_id: int, on: date | None = None
+) -> LoanPayment:
+    """Record the next unpaid scheduled EMI with its scheduled principal/interest split."""
+    loan = await session.get(Loan, loan_id)
+    if loan is None:
+        raise NotFoundError("loan not found")
+    if loan.status != "active":
+        raise DomainError("loan is closed")
+    if loan.tenure_months <= 0:
+        raise DomainError("this loan has no EMI schedule; record a payment instead")
+    paid_before = int(loan.opening_paid_instalments) + await _applied_instalment_count(session, loan_id)
+    next_number = paid_before + 1
+    item = await session.scalar(
+        select(LoanScheduleItem).where(
+            LoanScheduleItem.loan_id == loan_id, LoanScheduleItem.number == next_number
+        )
+    )
+    if item is None:
+        raise DomainError("no pending EMI to mark paid")
+    return await record_payment(
+        session,
+        loan_id,
+        PaymentCreate(
+            amount_paise=int(item.emi_paise),
+            on=on,
+            principal_paise=int(item.principal_paise),
+            interest_paise=int(item.interest_paise),
+        ),
+    )
+
+
 async def record_prepayment(session: AsyncSession, loan_id: int, payload: PrepaymentCreate) -> LoanPayment:
     loan = await session.get(Loan, loan_id)
     if loan is None:

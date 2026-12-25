@@ -68,6 +68,8 @@ class Asset(Base):
     invested_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     current_value_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     valuation_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Optional fixed monthly contribution for investment-ledger accounts (NPS/EPF/stocks/MF).
+    monthly_investment_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / sold / archived
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)  # category-specific fields (e.g. real-estate costs)

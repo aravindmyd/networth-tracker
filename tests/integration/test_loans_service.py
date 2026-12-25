@@ -561,3 +561,65 @@ async def test_gold_loan_start_closing_dates_and_rate(session):
     assert closed.status == "closed"
     assert closed.closed_on == date(2027, 1, 5)
     assert closed.closure_type == "foreclosed"
+
+
+async def test_mark_next_emi_paid_records_scheduled_emis(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Two EMI loan",
+            type="personal",
+            principal_paise=100_000,
+            annual_rate_pct="12",
+            tenure_months=2,
+            first_due_on=date(2027, 1, 5),
+            opening_paid_instalments=0,
+        ),
+    )
+    items = (
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(items) == 2
+
+    first = await loans_service.mark_next_emi_paid(session, loan.id)
+    assert first.amount_paise == int(items[0].emi_paise)
+    assert first.principal_paise == int(items[0].principal_paise)
+    assert first.interest_paise == int(items[0].interest_paise)
+    assert loan.outstanding_principal_paise == 100_000 - int(items[0].principal_paise)
+    assert loan.remaining_total_paise == int(items[1].emi_paise)
+
+    second = await loans_service.mark_next_emi_paid(session, loan.id)
+    assert second.amount_paise == int(items[1].emi_paise)
+    assert second.principal_paise == int(items[1].principal_paise)
+    assert second.interest_paise == int(items[1].interest_paise)
+    assert loan.outstanding_principal_paise == 0
+    assert loan.remaining_total_paise == 0
+
+    with pytest.raises(DomainError, match="no pending EMI to mark paid"):
+        await loans_service.mark_next_emi_paid(session, loan.id)
+
+    # Gold (bullet) loans have no EMI schedule.
+    gold = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Gold pledge",
+            type="gold",
+            principal_paise=500_000,
+            annual_rate_pct="11",
+            start_on=date(2026, 1, 15),
+        ),
+    )
+    with pytest.raises(DomainError, match="no EMI schedule"):
+        await loans_service.mark_next_emi_paid(session, gold.id)
