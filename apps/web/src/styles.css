@@ -1354,8 +1354,9 @@ select.input:disabled {
 /* --- Insurance --- */
 
 .policy-cols {
-  grid-template-columns: minmax(0, 1fr) 120px 160px auto;
-  column-gap: 24px;
+  grid-template-columns: minmax(0, 1fr) 110px 140px auto;
+  grid-template-areas: 'main premium due action';
+  column-gap: 20px;
   align-items: center;
   min-width: 0;
 }
@@ -1773,7 +1774,7 @@ select.input:disabled {
   }
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1180px) {
   .ledger-head.policy-cols {
     display: none;
   }

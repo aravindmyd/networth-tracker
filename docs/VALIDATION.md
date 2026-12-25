@@ -222,6 +222,12 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
     ₹12,000); block shows "Recorded for December 2026: ₹2,000 on 25/12/2026." and hides the invest button. Change
     amount to ₹2,500 → still recorded for December with ₹2,000; state persists after reload. EPF shows the same
     block and can set ₹1,500.
+- **Insurance layout regression fix**: `.policy-cols` rows used named grid areas (`main`/`premium`/`due`/`action`)
+  without a desktop `grid-template-areas`, collapsing/overlapping policy rows. Added
+  `grid-template-areas: 'main premium due action'`, narrowed the premium/due columns, and moved the stacked layout
+  breakpoint to 1180px. Verified with seeded policies at 1280px (4-column), 1024px (stacked 3-row) and 390px
+  mobile with bounding-box overlap checks: no child overlaps or collapsed widths in any row; Mark premium paid
+  still advances the due date.
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
