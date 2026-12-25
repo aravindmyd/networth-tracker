@@ -157,7 +157,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **disposals** — `id`, `asset_id→assets`, `on`, `quantity_sold` Numeric nullable, `proceeds_paise`, `expenses_paise`, `cost_basis_paise`, `note`.
 
-**business_transactions** — `id`, `asset_id→assets` (indexed), `kind` (investment/profit), `on`, `amount_paise`, `note`, `created_at`.
+**business_transactions** — `id`, `asset_id→assets` (indexed), `kind` (investment/profit), `owner` (family member; nullable), `on`, `amount_paise`, `note`, `created_at`.
 
 **loans** — `id`, `household_id`, `type` (personal/shop/gold/other), `name`, `lender`, `owner`, `principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `opening_paid_instalments`, `outstanding_principal_paise`, `remaining_total_paise`, `status` (active/closed), `closed_on`, `closure_type` (normal/foreclosed), `collateral` JSON (gold metadata only), `created_at`.
 
@@ -169,7 +169,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **premium_payments** — `id`, `policy_id`, `on`, `amount_paise`, `period_covered`, `note`.
 
-**income_records** — `id`, `household_id`, `month` ("YYYY-MM"), `take_home_paise`.
+**income_records** — `id`, `household_id`, `month` ("YYYY-MM"), `owner` (family member; nullable = unassigned), `take_home_paise`. Unique per (household, month, owner) in service logic.
 
 **monthly_snapshots** — `id`, `household_id`, `month`, `source` (imported/manual/auto), `assets_paise`, `liabilities_paise`, `net_worth_paise`, `invested_paise`, `note`, `locked`.
 
@@ -225,7 +225,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - `net_worth = assets − liabilities`.
 - `emi_ratio = monthly_emi / monthly_income × 100`; `None` if income ≤ 0; `surplus = income − EMI`.
 - Only `status = active` records are included; sold/archived/closed are excluded from current totals and remain in history.
-- **Owner view** (`?owner=<name>`): assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); loans are limited to loans tagged with that owner; income stays household-level. With no `owner`, the household totals use full asset values and all active loans.
+- Owner view (`?owner=<name>`): assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); loans are limited to loans tagged with that owner; income for the EMI ratio is that owner's latest month; household view sums all members' income in the latest month that has any income. With no `owner`, the household totals use full asset values and all active loans.
 
 ### 6.5 Disposal `[built]`
 - `realised_gain = proceeds − selling_expenses − cost_basis`.
@@ -240,12 +240,20 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
   - `kind=profit` → realised profit received: does not change the asset value; total profit received increases.
   - amount must be > 0; only allowed on `business` assets.
 - `GET /assets/{id}/business` returns transactions (date order), `total_invested_paise`, `total_profit_paise`, and `return_pct = total_profit / total_invested × 100` (1 decimal; `null` when invested is 0). Multiple shops are simply multiple business assets.
-- `PATCH /assets/{id}/business-transactions/{txn_id}` edits a transaction (kind, amount, date, note) and applies only the **net** change in investment effect to `invested_paise`/`current_value_paise`; returns are recomputed. `DELETE` removes the transaction and reverses its investment effect (if any). Both are rejected if they would make invested capital or current value negative. Only active business assets expose add/edit/remove in the UI.
+- `PATCH /assets/{id}/business-transactions/{txn_id}` edits a transaction (kind, amount, date, note, owner) and applies only the **net** change in investment effect to `invested_paise`/`current_value_paise`; returns are recomputed. `DELETE` removes the transaction and reverses its investment effect (if any). Both are rejected if they would make invested capital or current value negative. Only active business assets expose add/edit/remove in the UI.
+- `owner` on a transaction is a validated family member (or `null`). The opening investment is attributed to the single owner when the business has one. The summary also returns `by_owner`: for each member → invested (their investment transactions; capital not backed by transactions becomes "Unassigned"), profit (their profit transactions), and return % (profit ÷ invested).
 
 ### 6.7 Gold-loan collateral `[built]`
 - `loans.collateral` (JSON) carries reference-only gold metadata: `loan_id` (bank loan/account ID) and `gross_weight_g` (grams). Entered when adding/editing a gold loan and shown on the loan detail; never auto-linked to a gold asset.
 
-### 6.8 Snapshots `[planned]`
+### 6.8 Gold and silver valuation & daily rate refresh `[built]`
+- Gold/silver assets store `details.grams` and `details.purity` (gold: 999/916/750; silver: 999/925). Purchase price = `invested_paise`.
+- Per-gram rupee rate by purity: gold 999→`gold24k_per_gram`, 916→`gold22k_per_gram` (or derived 24K×916/999), 750→`gold18k_per_gram` (or 24K×750/999); silver 999→`silver999_per_gram`, 925→999×925/999.
+- Current value = round_half_up(grams × rupees_per_gram × 100) paise. It is set on create/edit and recomputed for all active metal assets whenever a new `metal_rates` row is stored (manual override or live refresh). Metal assets without grams/purity keep their manual value.
+- **Daily job:** APScheduler `AsyncIOScheduler` (Asia/Kolkata) started in FastAPI lifespan runs `run_metal_rate_refresh` at `WT_METAL_RATE_REFRESH_HOUR:00` (default 10:00). It fetches XAU/XAG spot (USD per troy ounce) from gold-api.com and USD→INR from open.er-api.com, converts to rupee-per-gram rates (24K, 22K = ×916/999, 18K = ×750/999, silver 999), stores a non-override `MetalRate` (`source="gold-api.com spot × USD/INR"`) and revalues holdings. Failures are logged and the last known rates stay. `POST /metal-rates/refresh` triggers the same flow on demand; `WT_METAL_SCHEDULER_ENABLED=false` disables the scheduler.
+- UI: Add/Edit gold/silver shows weight (g), purity and purchase price with a live computed current-value preview; Settings has a "Refresh live rates now" button.
+
+### 6.9 Snapshots `[planned]`
 - Month-end (IST) job computes net worth + per-category lines and upserts `monthly_snapshots` (`source=auto`).
 - Imported months are `locked=true`; auto months recalculate on backdated changes; manual corrections recorded as notes + audit.
 
@@ -314,13 +322,13 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 `GET/POST /insurance-policies`, `GET/PATCH /insurance-policies/{id}`, `DELETE /insurance-policies/{id}` (removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (advances next due).
 
 **Income** `[built]`
-`GET /income` (history), `PUT /income/{month}` `{take_home_paise}`, `GET /income/latest`.
+`GET /income` (all records: month, owner, take_home_paise), `GET /income/latest` (latest record per owner + unassigned), `PUT /income/{month}` `{take_home_paise, owner?}` (owner must be an existing family member or null).
 
 **History & activity** `[built]` (filters/range `[planned]`)
 `GET /history` (snapshots), `POST /history/snapshots` (manual/auto upsert; locked months are not overwritten),
 `GET /activity?entity_type=&entity_id=&limit=`. `GET /upcoming` and full date/actor filters `[planned]`.
 
-**Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row).
+**Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live spot rates now; revalues metal assets).
 **Agent tokens, import/export** `[planned]`: `GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`; `GET /export`, `GET /export/{module}.csv`, `POST /import`.
 
 ---
@@ -459,26 +467,27 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + four migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions);
+**Built & tested:** scaffold/tooling; domain layer; models + five migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
-owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income,
-history/activity and metal-rate** services + REST; MCP server (13 tools + resources); SQLite/Postgres config;
-Docker/Compose/Just/Alembic; **73 backend tests**; React SPA in `apps/web` (see §16) with family-member
-(owner) management in Settings, real owner tabs on the Dashboard and owner-filtered net worth, owner
-selection when adding assets/loans, an **Edit loan** panel (metadata always; terms until the first
-payment, with schedule rebuild), **edit / archive / restore assets**, **remove loans**, **real-estate cost fields**
-(area, registration, brokerage → total cost), **business investments/profits/return %** (with edit/remove),
-**edit/remove insurance policies**, **gold-loan collateral** (loan ID, gross weight), and a **loan payments list**
-with paid instalments hidden from the remaining schedule.
+owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income
+(per family member), history/activity and metal-rate** services + REST; MCP server (13 tools + resources);
+SQLite/Postgres config; Docker/Compose/Just/Alembic; **79 backend tests**; React SPA in `apps/web` (see §16) with
+family-member (owner) management, owner-filtered net worth, owner selection on assets/loans, an **Edit loan** panel
+(metadata always; terms until the first payment, with schedule rebuild), **edit / archive / restore assets**,
+**remove loans**, **real-estate cost fields** (area, registration, brokerage → total cost), **business investments /
+profits / return % per family member** (with edit/remove and a per-member breakdown), **edit/remove insurance policies**,
+**gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid instalments hidden from the
+remaining schedule, **gold/silver valued from grams + purity** using rates refreshed daily at 10:00 IST, and
+**monthly income per family member**.
 
 **Next / known gaps (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
-3. Jobs + email + live metal-rate provider; automatic gold/silver valuation from grams/purity; EMI/premium/expiry reminders + `GET /upcoming` + Dashboard "Coming up".
+3. Remaining automation: automatic month-end snapshots; EMI/premium/expiry reminder emails + `GET /upcoming` + Dashboard "Coming up". Live metal rates are spot-based (gold-api.com × USD/INR); add an optional Indian retail provider/markup if desired.
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
-5. Category-specific asset forms & valuation: gold/silver lots (grams + purity), stocks/MF (quantity + price/NAV), RD/FD/NPS/EPF fields, bank/cash accounts, real-estate current rate per sq.ft.
+5. Category-specific asset forms & valuation for the rest: stocks/MF (quantity + price/NAV), RD/FD/NPS/EPF fields, bank/cash accounts, real-estate current rate per sq.ft.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
 7. Import/export (CSV/Excel templates, JSON backup/restore, sheet-specific importer) + import UI.
 8. PWA/offline support, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push.

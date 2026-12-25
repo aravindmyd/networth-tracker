@@ -66,41 +66,72 @@ async def test_income_upsert_and_emi_ratio(client):
     await register(client)
     headers = csrf(client)
 
+    jothika = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
+    assert jothika.status_code == 200
+
     loan = await client.post(
         "/api/v1/loans",
-        json={"name": "Loan", "principal_paise": 12_000_000, "annual_rate_pct": "0", "tenure_months": 12},
+        json={
+            "name": "Aravindh loan",
+            "principal_paise": 12_000_000,
+            "annual_rate_pct": "0",
+            "tenure_months": 12,
+            "owner": "Aravindh",
+            "opening_paid_instalments": 0,
+        },
         headers=headers,
     )
     assert loan.status_code == 200, loan.text
 
-    missing = await client.get("/api/v1/income/latest")
-    assert missing.status_code == 404
+    empty_latest = await client.get("/api/v1/income/latest")
+    assert empty_latest.status_code == 200
+    assert empty_latest.json() == []
 
-    income = await client.put(
-        "/api/v1/income/2026-12", json={"take_home_paise": 4_000_000}, headers=headers
+    aravindh = await client.put(
+        "/api/v1/income/2026-12", json={"take_home_paise": 4_000_000, "owner": "Aravindh"}, headers=headers
     )
-    assert income.status_code == 200, income.text
-    assert income.json() == {"month": "2026-12", "take_home_paise": 4_000_000}
+    assert aravindh.status_code == 200, aravindh.text
+    assert aravindh.json() == {"month": "2026-12", "owner": "Aravindh", "take_home_paise": 4_000_000}
 
-    # Upsert replaces the value for the same month
-    income2 = await client.put(
-        "/api/v1/income/2026-12", json={"take_home_paise": 5_000_000}, headers=headers
+    jothika_income = await client.put(
+        "/api/v1/income/2026-12", json={"take_home_paise": 3_000_000, "owner": "Jothika"}, headers=headers
     )
-    assert income2.status_code == 200
-    latest = await client.get("/api/v1/income/latest")
-    assert latest.json()["take_home_paise"] == 5_000_000
+    assert jothika_income.status_code == 200, jothika_income.text
 
-    networth = await client.get("/api/v1/networth")
-    assert networth.status_code == 200
-    data = networth.json()
-    assert data["monthly_emi_paise"] == 1_000_000
-    assert data["monthly_income_paise"] == 5_000_000
-    assert data["emi_ratio_pct"] == "20.0%"
+    # Upsert replaces only that member's value for the month.
+    aravindh2 = await client.put(
+        "/api/v1/income/2026-12", json={"take_home_paise": 5_000_000, "owner": "Aravindh"}, headers=headers
+    )
+    assert aravindh2.status_code == 200
+
+    listed = (await client.get("/api/v1/income")).json()
+    assert len(listed) == 2
+    latest = {row["owner"]: row["take_home_paise"] for row in (await client.get("/api/v1/income/latest")).json()}
+    assert latest == {"Aravindh": 5_000_000, "Jothika": 3_000_000}
+
+    household = (await client.get("/api/v1/networth")).json()
+    assert household["monthly_emi_paise"] == 1_000_000
+    assert household["monthly_income_paise"] == 8_000_000
+    assert household["emi_ratio_pct"] == "12.5%"
+
+    aravindh_view = (await client.get("/api/v1/networth", params={"owner": "Aravindh"})).json()
+    assert aravindh_view["monthly_income_paise"] == 5_000_000
+    assert aravindh_view["monthly_emi_paise"] == 1_000_000
+    assert aravindh_view["emi_ratio_pct"] == "20.0%"
+
+    jothika_view = (await client.get("/api/v1/networth", params={"owner": "Jothika"})).json()
+    assert jothika_view["monthly_income_paise"] == 3_000_000
+    assert jothika_view["monthly_emi_paise"] == 0
 
     bad_month = await client.put(
-        "/api/v1/income/2026-13", json={"take_home_paise": 1}, headers=headers
+        "/api/v1/income/2026-13", json={"take_home_paise": 1, "owner": "Aravindh"}, headers=headers
     )
     assert bad_month.status_code == 400
+
+    unknown_owner = await client.put(
+        "/api/v1/income/2026-12", json={"take_home_paise": 1, "owner": "Nobody"}, headers=headers
+    )
+    assert unknown_owner.status_code == 400
 
 
 async def test_history_snapshot_and_activity(client):
@@ -415,3 +446,200 @@ async def test_remove_insurance_policy(client):
     assert (await client.get("/api/v1/insurance-policies", params={"status": "all"})).json() == []
     activity = (await client.get("/api/v1/activity")).json()
     assert any(event["action"] == "policy.removed" for event in activity)
+
+
+async def test_business_transactions_per_family_member(client):
+    await register(client)
+    headers = csrf(client)
+    added = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
+    assert added.status_code == 200
+
+    created = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "business",
+            "name": "OTK Shop",
+            "invested_paise": 100_000_000,
+            "current_value_paise": 100_000_000,
+            "owner_allocations": {"Aravindh": 100},
+        },
+        headers=headers,
+    )
+    business_id = created.json()["id"]
+
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert summary["transactions"][0]["owner"] == "Aravindh"
+    assert summary["by_owner"] == [
+        {
+            "owner": "Aravindh",
+            "invested_paise": 100_000_000,
+            "profit_paise": 0,
+            "return_pct": "0.0%",
+        }
+    ]
+
+    async def add_txn(kind, amount, owner, on, note=None):
+        payload = {"kind": kind, "amount_paise": amount, "owner": owner, "on": on}
+        if note:
+            payload["note"] = note
+        response = await client.post(
+            f"/api/v1/assets/{business_id}/business-transactions", json=payload, headers=headers
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    await add_txn("investment", 100_000_000, "Jothika", "2026-02-10", "Jothika capital")
+    await add_txn("investment", 50_000_000, "Aravindh", "2026-03-10", "Aravindh top-up")
+    await add_txn("profit", 30_000_000, "Aravindh", "2026-09-30")
+    jothika_profit = await add_txn("profit", 20_000_000, "Jothika", "2026-09-30")
+
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert summary["total_invested_paise"] == 250_000_000
+    assert summary["total_profit_paise"] == 50_000_000
+    assert summary["return_pct"] == "20.0%"
+    assert summary["by_owner"] == [
+        {
+            "owner": "Aravindh",
+            "invested_paise": 150_000_000,
+            "profit_paise": 30_000_000,
+            "return_pct": "20.0%",
+        },
+        {
+            "owner": "Jothika",
+            "invested_paise": 100_000_000,
+            "profit_paise": 20_000_000,
+            "return_pct": "20.0%",
+        },
+    ]
+
+    # Reassign Jothika's 20M profit to Aravindh.
+    patched = await client.patch(
+        f"/api/v1/assets/{business_id}/business-transactions/{jothika_profit['id']}",
+        json={
+            "kind": "profit",
+            "amount_paise": 20_000_000,
+            "owner": "Aravindh",
+            "on": "2026-09-30",
+        },
+        headers=headers,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["owner"] == "Aravindh"
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert summary["by_owner"] == [
+        {
+            "owner": "Aravindh",
+            "invested_paise": 150_000_000,
+            "profit_paise": 50_000_000,
+            "return_pct": "33.3%",
+        },
+        {
+            "owner": "Jothika",
+            "invested_paise": 100_000_000,
+            "profit_paise": 0,
+            "return_pct": "0.0%",
+        },
+    ]
+
+    unknown = await client.post(
+        f"/api/v1/assets/{business_id}/business-transactions",
+        json={"kind": "investment", "amount_paise": 1_000_000, "owner": "Nobody"},
+        headers=headers,
+    )
+    assert unknown.status_code == 400
+
+
+async def test_metal_asset_auto_valuation_and_revalue_on_override(client):
+    await register(client)
+    headers = csrf(client)
+
+    override = await client.put(
+        "/api/v1/metal-rates/override",
+        json={
+            "gold24k_per_gram": "10000.00",
+            "gold22k_per_gram": "9160.00",
+            "gold18k_per_gram": "7500.00",
+            "silver999_per_gram": "120.00",
+        },
+        headers=headers,
+    )
+    assert override.status_code == 200, override.text
+
+    gold = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "gold",
+            "name": "Gold 22K",
+            "invested_paise": 5_000_000,
+            "details": {"grams": 10, "purity": "916"},
+        },
+        headers=headers,
+    )
+    assert gold.status_code == 200, gold.text
+    assert gold.json()["current_value_paise"] == 9_160_000
+
+    silver = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "silver",
+            "name": "Silver 999",
+            "invested_paise": 1_000_000,
+            "details": {"grams": 100, "purity": "999"},
+        },
+        headers=headers,
+    )
+    assert silver.json()["current_value_paise"] == 1_200_000
+
+    sterling = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "silver",
+            "name": "Silver 925",
+            "invested_paise": 1_000_000,
+            "details": {"grams": 100, "purity": "925"},
+        },
+        headers=headers,
+    )
+    assert sterling.json()["current_value_paise"] == 1_111_111
+
+    # A manual metal asset without grams/purity keeps its entered value.
+    manual = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "gold",
+            "name": "Old gold",
+            "invested_paise": 1_000_000,
+            "current_value_paise": 1_500_000,
+        },
+        headers=headers,
+    )
+    assert manual.json()["current_value_paise"] == 1_500_000
+
+    # A new rate revalues every metal asset that has grams + purity.
+    revalued = await client.put(
+        "/api/v1/metal-rates/override",
+        json={
+            "gold24k_per_gram": "10000.00",
+            "gold22k_per_gram": "9500.00",
+            "gold18k_per_gram": "7500.00",
+            "silver999_per_gram": "120.00",
+        },
+        headers=headers,
+    )
+    assert revalued.status_code == 200
+    gold_after = (await client.get(f"/api/v1/assets/{gold.json()['id']}")).json()
+    assert gold_after["current_value_paise"] == 9_500_000
+    manual_after = (await client.get(f"/api/v1/assets/{manual.json()['id']}")).json()
+    assert manual_after["current_value_paise"] == 1_500_000
+
+    networth = (await client.get("/api/v1/networth")).json()
+    assert networth["assets_paise"] == 9_500_000 + 1_200_000 + 1_111_111 + 1_500_000
+
+    # Editing grams/purity recomputes the value from the latest rate.
+    patched = await client.patch(
+        f"/api/v1/assets/{gold.json()['id']}",
+        json={"details": {"grams": 12, "purity": "916"}},
+        headers=headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["current_value_paise"] == 11_400_000

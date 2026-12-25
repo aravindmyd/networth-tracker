@@ -1,0 +1,74 @@
+"""Gold and silver valuation helpers (pure)."""
+
+from __future__ import annotations
+
+from decimal import ROUND_HALF_UP, Decimal
+
+from wealthtracker.domain.money import round_paise
+
+TROY_OUNCE_GRAMS = Decimal("31.1034768")
+_GOLD_PURITIES = {"999": Decimal("999"), "916": Decimal("916"), "750": Decimal("750")}
+_SILVER_PURITIES = {"999": Decimal("999"), "925": Decimal("925")}
+
+GOLD_PURITY_OPTIONS: list[tuple[str, str]] = [
+    ("999", "999 · 24K"),
+    ("916", "916 · 22K"),
+    ("750", "750 · 18K"),
+]
+SILVER_PURITY_OPTIONS: list[tuple[str, str]] = [
+    ("999", "999 · fine silver"),
+    ("925", "925 · sterling silver"),
+]
+
+
+def rate_for_purity(
+    category: str,
+    purity: str,
+    *,
+    gold24k: Decimal | None,
+    gold22k: Decimal | None,
+    gold18k: Decimal | None,
+    silver999: Decimal | None,
+) -> Decimal | None:
+    """Per-gram rate in rupees for a metal category and purity (e.g. gold 916)."""
+    if category == "gold":
+        if purity not in _GOLD_PURITIES:
+            return None
+        if purity == "999":
+            return gold24k
+        if purity == "916":
+            if gold22k is not None:
+                return gold22k
+            return gold24k * Decimal("916") / Decimal("999") if gold24k is not None else None
+        if gold18k is not None:
+            return gold18k
+        return gold24k * Decimal("750") / Decimal("999") if gold24k is not None else None
+    if category == "silver":
+        if purity not in _SILVER_PURITIES or silver999 is None:
+            return None
+        if purity == "999":
+            return silver999
+        return silver999 * Decimal("925") / Decimal("999")
+    return None
+
+
+def metal_value_paise(grams: Decimal, rate_per_gram: Decimal) -> int:
+    """Value in paise = grams × rupees-per-gram × 100."""
+    return int(round_paise(grams * rate_per_gram * Decimal("100")))
+
+
+def rates_from_spot(
+    gold_usd_per_oz: Decimal, silver_usd_per_oz: Decimal, usd_inr: Decimal
+) -> dict[str, Decimal]:
+    """Convert USD-per-troy-ounce spot prices to rupee per-gram rates (2 decimals)."""
+    gold24k = gold_usd_per_oz / TROY_OUNCE_GRAMS * usd_inr
+    gold22k = gold24k * Decimal("916") / Decimal("999")
+    gold18k = gold24k * Decimal("750") / Decimal("999")
+    silver999 = silver_usd_per_oz / TROY_OUNCE_GRAMS * usd_inr
+    q = Decimal("0.01")
+    return {
+        "gold24k_per_gram": gold24k.quantize(q, rounding=ROUND_HALF_UP),
+        "gold22k_per_gram": gold22k.quantize(q, rounding=ROUND_HALF_UP),
+        "gold18k_per_gram": gold18k.quantize(q, rounding=ROUND_HALF_UP),
+        "silver999_per_gram": silver999.quantize(q, rounding=ROUND_HALF_UP),
+    }

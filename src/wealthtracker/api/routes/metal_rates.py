@@ -31,3 +31,18 @@ async def set_override(
     session: AsyncSession = Depends(get_session),
 ) -> MetalRate:
     return await metal_rates_service.set_override(session, payload)
+
+
+@router.post("/refresh", response_model=MetalRateOut)
+async def refresh_rates(
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> MetalRate:
+    """Fetch live gold/silver rates now and revalue all gold/silver holdings."""
+    try:
+        return await metal_rates_service.refresh_metal_rates(session)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail="Could not fetch live metal rates. Try again later or set a manual override.",
+        ) from exc

@@ -27,6 +27,26 @@ export const LOAN_TYPES: { value: LoanType; label: string }[] = [
   { value: 'other', label: 'Other' },
 ];
 
+export const GOLD_PURITY_OPTIONS: { value: string; label: string }[] = [
+  { value: '999', label: '999 · 24K' },
+  { value: '916', label: '916 · 22K' },
+  { value: '750', label: '750 · 18K' },
+];
+
+export const SILVER_PURITY_OPTIONS: { value: string; label: string }[] = [
+  { value: '999', label: '999 · fine silver' },
+  { value: '925', label: '925 · sterling silver' },
+];
+
+export function purityOptions(category: string): { value: string; label: string }[] {
+  return category === 'silver' ? SILVER_PURITY_OPTIONS : GOLD_PURITY_OPTIONS;
+}
+
+export function purityLabel(category: string, purity: string): string {
+  const match = purityOptions(category).find((option) => option.value === purity);
+  return match ? match.label : purity;
+}
+
 const LOAN_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   LOAN_TYPES.map((t) => [t.value, t.label]),
 );

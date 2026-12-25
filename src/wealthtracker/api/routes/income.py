@@ -1,8 +1,8 @@
-"""Income REST routes."""
+"""Income REST routes (monthly take-home income per family member)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_household, get_session
@@ -21,15 +21,13 @@ async def list_income(
     return await income_service.list_income(session, household_id)
 
 
-@router.get("/latest", response_model=IncomeOut)
+@router.get("/latest", response_model=list[IncomeOut])
 async def latest_income(
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> IncomeRecord:
-    row = await income_service.latest_income(session, household_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="no income recorded")
-    return row
+) -> list[IncomeRecord]:
+    """Latest income record for each family member (and the unassigned bucket if present)."""
+    return await income_service.latest_income_per_owner(session, household_id)
 
 
 @router.put("/{month}", response_model=IncomeOut)
@@ -39,4 +37,6 @@ async def upsert_income(
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> IncomeRecord:
-    return await income_service.upsert_income(session, household_id, month, payload.take_home_paise)
+    return await income_service.upsert_income(
+        session, household_id, month, payload.take_home_paise, owner=payload.owner
+    )

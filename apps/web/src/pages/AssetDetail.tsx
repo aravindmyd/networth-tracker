@@ -10,6 +10,7 @@ import {
   type BusinessSummary,
   type BusinessTransaction,
   type BusinessTransactionKind,
+  type MetalRates,
 } from '../api';
 import {
   EmptyState,
@@ -20,14 +21,23 @@ import {
   Notice,
   PageHead,
 } from '../components/ui';
+import { MetalFields } from '../components/MetalFields';
 import {
   formatDate,
   formatInr,
+  formatRateValue,
   paiseToRupeesInput,
   rupeesToPaise,
   todayISO,
 } from '../format';
-import { ASSET_CATEGORIES, categoryLabel, statusLabel } from '../labels';
+import {
+  ASSET_CATEGORIES,
+  categoryLabel,
+  purityLabel,
+  purityOptions,
+  statusLabel,
+} from '../labels';
+import { metalRateForPurity, metalValuePaise, parsePositiveNumber } from '../metals';
 import { useApi } from '../useApi';
 
 function detailNumber(details: Record<string, unknown> | undefined, key: string): number | null {
@@ -98,6 +108,10 @@ export default function AssetDetailPage() {
   const basePrice = asset ? detailNumber(asset.details, 'base_price_paise') : null;
   const registrationCharges = asset ? detailNumber(asset.details, 'registration_paise') : null;
   const brokerageCharges = asset ? detailNumber(asset.details, 'brokerage_paise') : null;
+  const metalGrams = asset ? detailNumber(asset.details, 'grams') : null;
+  const metalPurity =
+    asset && typeof asset.details?.purity === 'string' ? asset.details.purity : null;
+  const isMetalAsset = asset ? asset.category === 'gold' || asset.category === 'silver' : false;
 
   return (
     <div className="page">
@@ -218,6 +232,18 @@ export default function AssetDetailPage() {
                 <dt className="muted">Category</dt>
                 <dd>{categoryLabel(asset.category)}</dd>
               </div>
+              {isMetalAsset && metalGrams !== null && (
+                <div className="kv-row">
+                  <dt className="muted">Weight</dt>
+                  <dd className="fig num">{metalGrams} g</dd>
+                </div>
+              )}
+              {isMetalAsset && metalPurity && (
+                <div className="kv-row">
+                  <dt className="muted">Purity</dt>
+                  <dd>{purityLabel(asset.category, metalPurity)}</dd>
+                </div>
+              )}
               <div className="kv-row">
                 <dt className="muted">Invested</dt>
                 <dd className="fig num">{formatInr(asset.invested_paise)}</dd>
@@ -520,7 +546,9 @@ function BusinessPanel({
     error,
     reload,
   } = useApi<BusinessSummary>(() => api.getBusinessSummary(asset.id), [asset.id]);
+  const { data: owners } = useApi(() => api.listOwners(), []);
   const [kind, setKind] = useState<BusinessTransactionKind>('investment');
+  const [member, setMember] = useState('');
   const [amount, setAmount] = useState('');
   const [onDate, setOnDate] = useState(todayISO());
   const [note, setNote] = useState('');
@@ -529,6 +557,7 @@ function BusinessPanel({
   const [busy, setBusy] = useState(false);
   const [editingTxn, setEditingTxn] = useState<BusinessTransaction | null>(null);
   const [editKind, setEditKind] = useState<BusinessTransactionKind>('investment');
+  const [editOwner, setEditOwner] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editNote, setEditNote] = useState('');
@@ -537,12 +566,19 @@ function BusinessPanel({
   const [confirmTxnId, setConfirmTxnId] = useState<number | null>(null);
   const [rowBusy, setRowBusy] = useState<number | null>(null);
 
+  const activeOwnerOptions = (owners ?? []).filter((owner) => owner.active);
+  const editOwnerOptions = [...activeOwnerOptions];
+  if (editOwner && !editOwnerOptions.some((owner) => owner.name === editOwner)) {
+    editOwnerOptions.push({ id: -1, name: editOwner, active: false });
+  }
+
   function startEdit(item: BusinessTransaction) {
     setNotice(null);
     setConfirmTxnId(null);
     setEditError(null);
     setEditingTxn(item);
     setEditKind(item.kind);
+    setEditOwner(item.owner ?? '');
     setEditAmount(paiseToRupeesInput(item.amount_paise));
     setEditDate(item.on);
     setEditNote(item.note ?? '');
@@ -562,6 +598,7 @@ function BusinessPanel({
       await api.updateBusinessTransaction(asset.id, editingTxn.id, {
         kind: editKind,
         amount_paise: paise,
+        owner: editOwner || null,
         ...(editDate ? { on: editDate } : {}),
         note: editNote.trim(),
       });
@@ -611,6 +648,7 @@ function BusinessPanel({
       await api.addBusinessTransaction(asset.id, {
         kind,
         amount_paise: paise,
+        owner: member || null,
         ...(onDate ? { on: onDate } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
@@ -630,8 +668,8 @@ function BusinessPanel({
     <section className="section">
       <h2 className="serif">Business activity</h2>
       <p className="section-intro muted">
-        Log capital you put into {asset.name} and profit you receive from it. Return % is profit
-        received divided by total capital invested.
+        Log capital each family member puts into {asset.name} and profit each receives. Return % is
+        profit received divided by total capital invested, shown overall and per member.
       </p>
 
       {loading && !summary && <Loading label="Loading business activity…" />}
@@ -653,6 +691,51 @@ function BusinessPanel({
               <p className="stat-caption muted">return on invested capital</p>
             </div>
           </div>
+
+          {summary.by_owner.length > 0 && (
+            <>
+              <h3 className="serif form-subhead">By family member</h3>
+              <div className="ledger business-owners">
+                <div
+                  className="row"
+                  style={{
+                    gridTemplateColumns: 'minmax(0,1fr) 140px 140px 80px',
+                    fontSize: 14,
+                    color: 'var(--muted)',
+                  }}
+                >
+                  <span>Member</span>
+                  <span className="num" style={{ textAlign: 'right' }}>
+                    Invested
+                  </span>
+                  <span className="num" style={{ textAlign: 'right' }}>
+                    Profit
+                  </span>
+                  <span className="num" style={{ textAlign: 'right' }}>
+                    Return
+                  </span>
+                </div>
+                {summary.by_owner.map((entry) => (
+                  <div
+                    key={entry.owner ?? '__unassigned'}
+                    className="row"
+                    style={{ gridTemplateColumns: 'minmax(0,1fr) 140px 140px 80px' }}
+                  >
+                    <span>{entry.owner ?? 'Unassigned'}</span>
+                    <span className="fig num" style={{ textAlign: 'right' }}>
+                      {formatInr(entry.invested_paise)}
+                    </span>
+                    <span className="fig num credit" style={{ textAlign: 'right' }}>
+                      {formatInr(entry.profit_paise)}
+                    </span>
+                    <span className="fig num" style={{ textAlign: 'right' }}>
+                      {entry.return_pct ?? '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
 
           <h3 className="serif form-subhead">Investments and profits</h3>
           {summary.transactions.length === 0 ? (
@@ -677,6 +760,7 @@ function BusinessPanel({
                   </span>
                   <span>
                     {item.kind === 'investment' ? 'Investment' : 'Profit received'}
+                    {item.owner ? ` (${item.owner})` : ''}
                     {item.note ? ` — ${item.note}` : ''}
                   </span>
                   <span
@@ -763,6 +847,25 @@ function BusinessPanel({
                       <option value="profit">Profit received</option>
                     </select>
                   </Field>
+                  <Field
+                    label="Family member"
+                    htmlFor="business-edit-owner"
+                    hint="Who this entry belongs to."
+                  >
+                    <select
+                      id="business-edit-owner"
+                      className="input"
+                      value={editOwner}
+                      onChange={(event) => setEditOwner(event.target.value)}
+                    >
+                      <option value="">Unassigned</option>
+                      {editOwnerOptions.map((option) => (
+                        <option key={option.id} value={option.name}>
+                          {option.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                   <Field label="Amount (₹)" htmlFor="business-edit-amount">
                     <input
                       id="business-edit-amount"
@@ -831,6 +934,25 @@ function BusinessPanel({
                       <option value="profit">Profit received</option>
                     </select>
                   </Field>
+                  <Field
+                    label="Family member"
+                    htmlFor="business-owner"
+                    hint="Who made this investment or received this profit."
+                  >
+                    <select
+                      id="business-owner"
+                      className="input"
+                      value={member}
+                      onChange={(event) => setMember(event.target.value)}
+                    >
+                      <option value="">Unassigned</option>
+                      {activeOwnerOptions.map((option) => (
+                        <option key={option.id} value={option.name}>
+                          {option.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                   <Field label="Amount (₹)" htmlFor="business-amount">
                     <input
                       id="business-amount"
@@ -890,6 +1012,14 @@ function EditAssetForm({
   onCancel: () => void;
 }) {
   const { data: owners } = useApi(() => api.listOwners(), []);
+  const { data: metalRates } = useApi<MetalRates | null>(async () => {
+    try {
+      return await api.latestMetalRates();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }, []);
   const ownerEntries = Object.entries(asset.owner_allocations ?? {});
   const multiOwner = ownerEntries.length > 1;
   const initialOwner =
@@ -916,11 +1046,28 @@ function EditAssetForm({
     const value = detailNumber(asset.details, 'area_sqft');
     return value !== null ? String(value) : '';
   });
+  const initialGrams = detailNumber(asset.details, 'grams');
+  const initialPurity = typeof asset.details?.purity === 'string' ? asset.details.purity : '';
+  const [grams, setGrams] = useState(initialGrams !== null ? String(initialGrams) : '');
+  const [purity, setPurity] = useState(() => {
+    if (asset.category !== 'gold' && asset.category !== 'silver') return '999';
+    return purityOptions(asset.category).some((option) => option.value === initialPurity)
+      ? initialPurity
+      : '999';
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const isRealEstate = category === 'real_estate';
   const isBusiness = category === 'business';
+  const isMetal = category === 'gold' || category === 'silver';
+
+  const gramsValue = parsePositiveNumber(grams);
+  const selectedRate = isMetal ? metalRateForPurity(metalRates, category, purity) : null;
+  const metalPreviewPaise =
+    isMetal && gramsValue !== null && selectedRate !== null
+      ? metalValuePaise(gramsValue, selectedRate)
+      : null;
 
   const parsedBase = basePrice.trim() === '' ? null : rupeesToPaise(basePrice);
   const parsedRegistration = registration.trim() === '' ? 0 : rupeesToPaise(registration);
@@ -1004,6 +1151,22 @@ function EditAssetForm({
       body.invested_paise = total;
       body.current_value_paise = currentPaise;
       body.details = details;
+    } else if (isMetal) {
+      if (gramsValue === null) {
+        setError('Enter the weight in grams as a positive number, for example 10.');
+        return;
+      }
+      if (!purityOptions(category).some((option) => option.value === purity)) {
+        setError('Choose a purity for this metal.');
+        return;
+      }
+      const purchasePaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
+      if (purchasePaise === null || purchasePaise <= 0) {
+        setError('Enter the purchase price in rupees, for example 84000.');
+        return;
+      }
+      body.invested_paise = purchasePaise;
+      body.details = { grams: gramsValue, purity };
     } else if (!isBusiness) {
       const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
       if (investedPaise === null || investedPaise < 0) {
@@ -1040,7 +1203,8 @@ function EditAssetForm({
       <h2 className="serif">Edit asset</h2>
       <p className="panel-intro">
         Update the asset's details. For real estate, the total cost is recalculated from property
-        price, registration charges and brokerage.
+        price, registration charges and brokerage. For gold and silver, grams and purity set the
+        value from the latest metal rates.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -1059,7 +1223,16 @@ function EditAssetForm({
               id="edit-asset-category"
               className="input"
               value={category}
-              onChange={(event) => setCategory(event.target.value as AssetCategory)}
+              onChange={(event) => {
+                const next = event.target.value as AssetCategory;
+                setCategory(next);
+                if (
+                  (next === 'gold' || next === 'silver') &&
+                  !purityOptions(next).some((option) => option.value === purity)
+                ) {
+                  setPurity('999');
+                }
+              }}
             >
               {ASSET_CATEGORIES.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -1097,6 +1270,16 @@ function EditAssetForm({
               ))}
             </select>
           </Field>
+          {isMetal && (
+            <MetalFields
+              category={category}
+              grams={grams}
+              onGramsChange={setGrams}
+              purity={purity}
+              onPurityChange={setPurity}
+              idPrefix="edit-asset-metal"
+            />
+          )}
           <Field
             label={isBusiness ? 'Opening investment date' : 'Acquired on'}
             htmlFor="edit-asset-acquired"
@@ -1170,7 +1353,11 @@ function EditAssetForm({
           {!isBusiness && (
             <>
               {!isRealEstate && (
-                <Field label="Invested amount (₹)" htmlFor="edit-asset-invested">
+                <Field
+                  label={isMetal ? 'Purchase price (₹)' : 'Invested amount (₹)'}
+                  htmlFor="edit-asset-invested"
+                  hint={isMetal ? 'What you paid for this gold or silver.' : undefined}
+                >
                   <input
                     id="edit-asset-invested"
                     className="input fig"
@@ -1182,17 +1369,19 @@ function EditAssetForm({
                   />
                 </Field>
               )}
-              <Field label="Current value (₹)" htmlFor="edit-asset-current">
-                <input
-                  id="edit-asset-current"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={current}
-                  onChange={(event) => setCurrent(event.target.value)}
-                  autoComplete="off"
-                />
-              </Field>
+              {!isMetal && (
+                <Field label="Current value (₹)" htmlFor="edit-asset-current">
+                  <input
+                    id="edit-asset-current"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={current}
+                    onChange={(event) => setCurrent(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+              )}
             </>
           )}
 
@@ -1208,6 +1397,21 @@ function EditAssetForm({
           </Field>
         </div>
 
+        {isMetal && (
+          <p className="hint form-hint">
+            {metalPreviewPaise !== null && selectedRate !== null ? (
+              <>
+                <strong>Current value: {formatInr(metalPreviewPaise)}</strong> ({grams} g ×{' '}
+                {formatRateValue(selectedRate)}/g, {purityLabel(category, purity)}). Updates
+                automatically with the daily metal rates.
+              </>
+            ) : (
+              <>
+                Set metal rates in Settings (or refresh them) to value this holding automatically.
+              </>
+            )}
+          </p>
+        )}
         {isRealEstate && (
           <p className="hint form-hint">
             <strong>Total cost: {totalCost !== null ? formatInr(totalCost) : '—'}</strong> (property

@@ -2,11 +2,13 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
+  ApiError,
   errorMessage,
   type Asset,
   type AssetCategory,
   type AssetCreateInput,
   type AssetStatusFilter,
+  type MetalRates,
 } from '../api';
 import {
   EmptyState,
@@ -19,8 +21,16 @@ import {
   Tabs,
   type TabOption,
 } from '../components/ui';
-import { formatDate, formatInr, rupeesToPaise } from '../format';
-import { ASSET_CATEGORIES, categoryLabel, statusLabel } from '../labels';
+import { MetalFields } from '../components/MetalFields';
+import { formatDate, formatInr, formatRateValue, rupeesToPaise } from '../format';
+import {
+  ASSET_CATEGORIES,
+  categoryLabel,
+  purityLabel,
+  purityOptions,
+  statusLabel,
+} from '../labels';
+import { metalRateForPurity, metalValuePaise, parsePositiveNumber } from '../metals';
 import { useApi } from '../useApi';
 
 const STATUS_TABS: TabOption<AssetStatusFilter>[] = [
@@ -188,13 +198,37 @@ function AddAssetForm({
   const [registration, setRegistration] = useState('');
   const [brokerage, setBrokerage] = useState('');
   const [area, setArea] = useState('');
+  const [grams, setGrams] = useState('');
+  const [purity, setPurity] = useState('999');
   const [acquiredOn, setAcquiredOn] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { data: owners } = useApi(() => api.listOwners(), []);
+  const { data: metalRates } = useApi<MetalRates | null>(async () => {
+    try {
+      return await api.latestMetalRates();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }, []);
   const isRealEstate = category === 'real_estate';
   const isBusiness = category === 'business';
+  const isMetal = category === 'gold' || category === 'silver';
+
+  useEffect(() => {
+    if (isMetal && !purityOptions(category).some((option) => option.value === purity)) {
+      setPurity('999');
+    }
+  }, [category, isMetal, purity]);
+
+  const gramsValue = parsePositiveNumber(grams);
+  const selectedRate = isMetal ? metalRateForPurity(metalRates, category, purity) : null;
+  const metalPreviewPaise =
+    isMetal && gramsValue !== null && selectedRate !== null
+      ? metalValuePaise(gramsValue, selectedRate)
+      : null;
 
   // Live total cost for real estate: property price + registration charges + brokerage.
   const parsedBase = invested.trim() === '' ? null : rupeesToPaise(invested);
@@ -219,13 +253,15 @@ function AddAssetForm({
       return;
     }
     const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
-    if (investedPaise === null || investedPaise < (isRealEstate ? 1 : 0)) {
+    if (investedPaise === null || investedPaise < (isRealEstate || isMetal ? 1 : 0)) {
       setError(
         isRealEstate
           ? 'Enter the property price in rupees, for example 4500000.'
-          : isBusiness
-            ? 'Enter the opening investment in rupees, for example 1000000.'
-            : 'Enter the invested amount in rupees, for example 500000.',
+          : isMetal
+            ? 'Enter the purchase price in rupees, for example 84000.'
+            : isBusiness
+              ? 'Enter the opening investment in rupees, for example 1000000.'
+              : 'Enter the invested amount in rupees, for example 500000.',
       );
       return;
     }
@@ -254,6 +290,17 @@ function AddAssetForm({
       details.registration_paise = parsedRegistration;
       details.brokerage_paise = parsedBrokerage;
       if (areaValue !== null) details.area_sqft = areaValue;
+    } else if (isMetal) {
+      if (gramsValue === null) {
+        setError('Enter the weight in grams as a positive number, for example 10.');
+        return;
+      }
+      if (!purityOptions(category).some((option) => option.value === purity)) {
+        setError('Choose a purity for this metal.');
+        return;
+      }
+      details.grams = gramsValue;
+      details.purity = purity;
     }
 
     const currentPaise = current.trim() === '' ? totalInvestedPaise : rupeesToPaise(current);
@@ -269,7 +316,8 @@ function AddAssetForm({
       current_value_paise: currentPaise,
     };
     if (owner) body.owner_allocations = { [owner]: 100 };
-    if (isRealEstate) body.details = details;
+    if (isRealEstate || isMetal) body.details = details;
+    if (isMetal) body.current_value_paise = metalPreviewPaise ?? totalInvestedPaise;
     if (acquiredOn) body.acquired_on = acquiredOn;
     if (notes.trim()) body.notes = notes.trim();
 
@@ -288,8 +336,9 @@ function AddAssetForm({
     <section className="panel">
       <h2 className="serif">Add asset</h2>
       <p className="panel-intro">
-        Record something the household owns. For real estate, add registration charges and
-        brokerage and the ledger works out the total cost. For a business, the opening investment
+        Record something the household owns. For gold and silver, enter grams and purity and the
+        ledger values it from the latest metal rates. For real estate, add registration charges and
+        brokerage and the total cost is worked out for you. For a business, the opening investment
         is the first entry — add more investments and profits from the business page.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
@@ -340,21 +389,35 @@ function AddAssetForm({
                 ))}
             </select>
           </Field>
+          {isMetal && (
+            <MetalFields
+              category={category}
+              grams={grams}
+              onGramsChange={setGrams}
+              purity={purity}
+              onPurityChange={setPurity}
+              idPrefix="asset-metal"
+            />
+          )}
           <Field
             label={
               isRealEstate
                 ? 'Property price (₹)'
-                : isBusiness
-                  ? 'Opening investment (₹)'
-                  : 'Invested amount (₹)'
+                : isMetal
+                  ? 'Purchase price (₹)'
+                  : isBusiness
+                    ? 'Opening investment (₹)'
+                    : 'Invested amount (₹)'
             }
             htmlFor="asset-invested"
             hint={
               isRealEstate
                 ? 'Base purchase price, before registration and brokerage.'
-                : isBusiness
-                  ? 'First capital you put into this business. Add more later on the business page.'
-                  : 'What it cost, including purchase costs.'
+                : isMetal
+                  ? 'What you paid for this gold or silver.'
+                  : isBusiness
+                    ? 'First capital you put into this business. Add more later on the business page.'
+                    : 'What it cost, including purchase costs.'
             }
           >
             <input
@@ -368,28 +431,30 @@ function AddAssetForm({
               autoComplete="off"
             />
           </Field>
-          <Field
-            label="Current value (₹)"
-            htmlFor="asset-current"
-            hint={
-              isRealEstate
-                ? 'Leave blank to use the total cost.'
-                : isBusiness
-                  ? 'Leave blank to use the opening investment.'
-                  : 'Leave blank to use the invested amount.'
-            }
-          >
-            <input
-              id="asset-current"
-              className="input fig"
-              type="text"
-              inputMode="decimal"
-              value={current}
-              onChange={(event) => setCurrent(event.target.value)}
-              placeholder="e.g. 650000"
-              autoComplete="off"
-            />
-          </Field>
+          {!isMetal && (
+            <Field
+              label="Current value (₹)"
+              htmlFor="asset-current"
+              hint={
+                isRealEstate
+                  ? 'Leave blank to use the total cost.'
+                  : isBusiness
+                    ? 'Leave blank to use the opening investment.'
+                    : 'Leave blank to use the invested amount.'
+              }
+            >
+              <input
+                id="asset-current"
+                className="input fig"
+                type="text"
+                inputMode="decimal"
+                value={current}
+                onChange={(event) => setCurrent(event.target.value)}
+                placeholder="e.g. 650000"
+                autoComplete="off"
+              />
+            </Field>
+          )}
           {isRealEstate && (
             <>
               <Field label="Area (sq.ft)" htmlFor="asset-area-sqft" hint="Optional.">
@@ -462,6 +527,22 @@ function AddAssetForm({
             />
           </Field>
         </div>
+        {isMetal && (
+          <p className="hint form-hint">
+            {metalPreviewPaise !== null && selectedRate !== null ? (
+              <>
+                <strong>Current value: {formatInr(metalPreviewPaise)}</strong> ({grams} g ×{' '}
+                {formatRateValue(selectedRate)}/g, {purityLabel(category, purity)}). Updates
+                automatically with the daily metal rates.
+              </>
+            ) : (
+              <>
+                Set metal rates in Settings (or refresh them) to value this holding automatically.
+                The purchase price is used until a rate is available.
+              </>
+            )}
+          </p>
+        )}
         {isRealEstate && (
           <p className="hint form-hint">
             <strong>Total cost: {totalCostPaise !== null ? formatInr(totalCostPaise) : '—'}</strong>{' '}

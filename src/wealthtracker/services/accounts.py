@@ -97,6 +97,25 @@ async def update_owner(
     return owner
 
 
+async def resolve_owner_name(
+    session: AsyncSession, household_id: int, owner: str | None
+) -> str | None:
+    """Validate a family-member name against the household's owners; return canonical name."""
+    if owner is None:
+        return None
+    name = owner.strip()
+    if not name:
+        return None
+    existing = await session.scalar(
+        select(Owner).where(
+            Owner.household_id == household_id, func.lower(Owner.name) == name.lower()
+        )
+    )
+    if existing is None:
+        raise DomainError("owner not found")
+    return existing.name
+
+
 async def change_password(
     session: AsyncSession,
     user: User,

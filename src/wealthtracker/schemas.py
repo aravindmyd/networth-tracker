@@ -257,12 +257,14 @@ class PremiumCreate(BaseModel):
 
 class IncomeUpsert(BaseModel):
     take_home_paise: int
+    owner: str | None = None
 
 
 class IncomeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     month: str
+    owner: str | None
     take_home_paise: int
 
 
@@ -460,6 +462,7 @@ class BusinessTransactionCreate(BaseModel):
     amount_paise: int
     on: date | None = None
     note: str | None = None
+    owner: str | None = None
 
 
 class BusinessTransactionOut(BaseModel):
@@ -470,6 +473,14 @@ class BusinessTransactionOut(BaseModel):
     on: date
     amount_paise: int
     note: str | None
+    owner: str | None
+
+
+class BusinessOwnerSummaryOut(BaseModel):
+    owner: str | None
+    invested_paise: int
+    profit_paise: int
+    return_pct: str | None
 
 
 class BusinessSummaryOut(BaseModel):
@@ -477,3 +488,4 @@ class BusinessSummaryOut(BaseModel):
     total_invested_paise: int
     total_profit_paise: int
     return_pct: str | None
+    by_owner: list[BusinessOwnerSummaryOut]

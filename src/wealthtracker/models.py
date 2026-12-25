@@ -173,6 +173,7 @@ class IncomeRecord(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
     month: Mapped[str] = mapped_column(String(7))  # "YYYY-MM"
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)  # family member; NULL = unassigned
     take_home_paise: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -268,6 +269,7 @@ class BusinessTransaction(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
     kind: Mapped[str] = mapped_column(String(20))  # investment / profit
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)  # family member
     on: Mapped[date] = mapped_column(Date, default=date.today)
     amount_paise: Mapped[int] = mapped_column(BigInteger)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)

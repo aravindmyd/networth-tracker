@@ -17,6 +17,7 @@ from wealthtracker.api.routes import router as api_router
 from wealthtracker.auth.csrf import csrf_middleware
 from wealthtracker.config import Settings
 from wealthtracker.db import Base, get_engine, init_db
+from wealthtracker.jobs.scheduler import create_scheduler
 from wealthtracker.mcp.server import server as mcp_server
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -31,7 +32,15 @@ async def lifespan(_: FastAPI):
     if settings.auto_create_tables:
         async with get_engine().begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-    yield
+    scheduler = None
+    if settings.metal_scheduler_enabled:
+        scheduler = create_scheduler(settings)
+        scheduler.start()
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            scheduler.shutdown(wait=False)
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)

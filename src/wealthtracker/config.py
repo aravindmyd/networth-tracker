@@ -22,6 +22,11 @@ class Settings(BaseSettings):
 
     metal_rate_base_url: str = ""
     metal_rate_api_key: str = ""
+    metal_rate_gold_url: str = "https://api.gold-api.com/price/XAU"
+    metal_rate_silver_url: str = "https://api.gold-api.com/price/XAG"
+    metal_rate_fx_url: str = "https://open.er-api.com/v6/latest/USD"
+    metal_rate_refresh_hour: int = 10  # Asia/Kolkata
+    metal_scheduler_enabled: bool = True
 
     email_from: str = "wealth@example.com"
     email_api_url: str = "https://api.resend.com/emails"

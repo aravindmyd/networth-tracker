@@ -10,7 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.disposal import realised_gain
 from wealthtracker.domain.formatting import format_inr, format_percent
-from wealthtracker.models import Asset, AssetValuation, BusinessTransaction, Disposal
+from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
+from wealthtracker.models import (
+    Asset,
+    AssetValuation,
+    BusinessTransaction,
+    Disposal,
+    MetalRate,
+)
 from wealthtracker.schemas import (
     AssetCreate,
     AssetUpdate,
@@ -18,8 +25,91 @@ from wealthtracker.schemas import (
     DisposalCreate,
     ValuationCreate,
 )
+from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
+
+_METAL_CATEGORIES = ("gold", "silver")
+
+
+def _metal_inputs(asset: Asset) -> tuple[Decimal, str] | None:
+    details = asset.details or {}
+    raw_grams = details.get("grams")
+    raw_purity = details.get("purity")
+    if raw_grams is None or raw_purity is None:
+        return None
+    try:
+        grams = Decimal(str(raw_grams))
+    except Exception:  # noqa: BLE001
+        return None
+    if grams <= 0:
+        return None
+    return grams, str(raw_purity)
+
+
+async def _latest_metal_rate(session: AsyncSession) -> MetalRate | None:
+    return await session.scalar(select(MetalRate).order_by(MetalRate.id.desc()).limit(1))
+
+
+def _computed_metal_value(asset: Asset, rate: MetalRate | None) -> int | None:
+    if asset.category not in _METAL_CATEGORIES or rate is None:
+        return None
+    inputs = _metal_inputs(asset)
+    if inputs is None:
+        return None
+    grams, purity = inputs
+    per_gram = rate_for_purity(
+        asset.category,
+        purity,
+        gold24k=rate.gold24k_per_gram,
+        gold22k=rate.gold22k_per_gram,
+        gold18k=rate.gold18k_per_gram,
+        silver999=rate.silver999_per_gram,
+    )
+    if per_gram is None:
+        return None
+    return metal_value_paise(grams, Decimal(per_gram))
+
+
+async def apply_metal_valuation(session: AsyncSession, asset: Asset) -> None:
+    """Set a gold/silver asset's current value from grams/purity and the latest rate."""
+    if asset.category not in _METAL_CATEGORIES:
+        return
+    rate = await _latest_metal_rate(session)
+    computed = _computed_metal_value(asset, rate)
+    if computed is not None:
+        asset.current_value_paise = computed
+        asset.valuation_on = date.today()
+
+
+async def revalue_metal_assets(session: AsyncSession, rate: MetalRate | None = None) -> int:
+    """Recompute current values for all active gold/silver assets with grams + purity.
+
+    Does not commit; callers commit after recording the new rate.
+    """
+    active_rate = rate or await _latest_metal_rate(session)
+    if active_rate is None:
+        return 0
+    assets = (
+        (
+            await session.execute(
+                select(Asset).where(
+                    Asset.status == "active", Asset.category.in_(list(_METAL_CATEGORIES))
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    updated = 0
+    for asset in assets:
+        computed = _computed_metal_value(asset, active_rate)
+        if computed is None:
+            continue
+        asset.current_value_paise = computed
+        asset.valuation_on = date.today()
+        updated += 1
+    return updated
 
 
 async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
@@ -38,16 +128,28 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
     session.add(asset)
     await session.flush()
     if asset.category == "business" and asset.invested_paise > 0:
-        # Opening capital is recorded as the first business transaction.
+        # Opening capital is recorded as the first business transaction. When the business
+        # has a single owner, attribute the opening investment to that family member.
+        allocations = asset.owner_allocations or {}
+        opening_owner = next(iter(allocations)) if len(allocations) == 1 else None
         session.add(
             BusinessTransaction(
                 asset_id=asset.id,
                 kind="investment",
+                owner=opening_owner,
                 on=asset.acquired_on or date.today(),
                 amount_paise=int(asset.invested_paise),
                 note="Opening investment",
             )
         )
+    if asset.category in _METAL_CATEGORIES:
+        rate = await _latest_metal_rate(session)
+        computed = _computed_metal_value(asset, rate)
+        if computed is not None:
+            asset.current_value_paise = computed
+            asset.valuation_on = date.today()
+        elif asset.current_value_paise == 0:
+            asset.current_value_paise = asset.invested_paise
     await record_activity(
         session,
         household_id=payload.household_id,
@@ -147,6 +249,8 @@ async def update_asset(
     for key, value in data.items():
         if value is not None:
             setattr(asset, key, value)
+    if asset.category in _METAL_CATEGORIES:
+        await apply_metal_valuation(session, asset)
     await record_activity(
         session,
         household_id=household_id,
@@ -180,10 +284,12 @@ async def add_business_transaction(
         raise DomainError("business transactions are only supported for business assets")
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
+    owner = await resolve_owner_name(session, asset.household_id, payload.owner)
 
     transaction = BusinessTransaction(
         asset_id=asset.id,
         kind=payload.kind,
+        owner=owner,
         on=payload.on or date.today(),
         amount_paise=payload.amount_paise,
         note=payload.note,
@@ -234,11 +340,52 @@ async def get_business_summary(session: AsyncSession, asset_id: int, household_i
         if total_invested > 0
         else None
     )
+
+    # Per-family-member breakdown: investments and profits grouped by owner.
+    groups: dict[str | None, list[int]] = {}
+
+    def bucket(key: str | None) -> list[int]:
+        if key not in groups:
+            groups[key] = [0, 0]
+        return groups[key]
+
+    transaction_invested = 0
+    for item in transactions:
+        entry = bucket(item.owner)
+        if item.kind == "investment":
+            entry[0] += int(item.amount_paise)
+            transaction_invested += int(item.amount_paise)
+        else:
+            entry[1] += int(item.amount_paise)
+    # Capital recorded before transactions existed is kept as unassigned capital.
+    unbacked = total_invested - transaction_invested
+    if unbacked > 0:
+        bucket(None)[0] += unbacked
+
+    by_owner = []
+    for owner_name, (invested, profit) in groups.items():
+        if invested == 0 and profit == 0:
+            continue
+        by_owner.append(
+            {
+                "owner": owner_name,
+                "invested_paise": invested,
+                "profit_paise": profit,
+                "return_pct": (
+                    format_percent(Decimal(profit) / Decimal(invested) * 100)
+                    if invested > 0
+                    else None
+                ),
+            }
+        )
+    by_owner.sort(key=lambda row: (row["owner"] is None, (row["owner"] or "").lower()))
+
     return {
         "transactions": transactions,
         "total_invested_paise": total_invested,
         "total_profit_paise": total_profit,
         "return_pct": return_pct,
+        "by_owner": by_owner,
     }
 
 
@@ -267,6 +414,7 @@ async def update_business_transaction(
     )
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
+    owner = await resolve_owner_name(session, asset.household_id, payload.owner)
 
     old_effect = int(transaction.amount_paise) if transaction.kind == "investment" else 0
     new_effect = payload.amount_paise if payload.kind == "investment" else 0
@@ -279,6 +427,7 @@ async def update_business_transaction(
     asset.current_value_paise = new_current
 
     transaction.kind = payload.kind
+    transaction.owner = owner
     transaction.amount_paise = payload.amount_paise
     if payload.on is not None:
         transaction.on = payload.on

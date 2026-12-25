@@ -195,9 +195,17 @@ export type BusinessTransactionKind = 'investment' | 'profit';
 export interface BusinessTransaction {
   id: number;
   kind: BusinessTransactionKind;
+  owner: string | null;
   on: string;
   amount_paise: number;
   note: string | null;
+}
+
+export interface BusinessOwnerSummary {
+  owner: string | null;
+  invested_paise: number;
+  profit_paise: number;
+  return_pct: string | null;
 }
 
 export interface BusinessSummary {
@@ -205,6 +213,7 @@ export interface BusinessSummary {
   total_invested_paise: number;
   total_profit_paise: number;
   return_pct: string | null;
+  by_owner: BusinessOwnerSummary[];
 }
 
 export interface BusinessTransactionInput {
@@ -212,6 +221,7 @@ export interface BusinessTransactionInput {
   amount_paise: number;
   on?: string;
   note?: string;
+  owner?: string | null;
 }
 
 export interface ValuationInput {
@@ -386,6 +396,7 @@ export interface PremiumInput {
 
 export interface Income {
   month: string;
+  owner: string | null;
   take_home_paise: number;
 }
 
@@ -507,11 +518,13 @@ export const api = {
       body,
     }),
 
-  // Income
+  // Income (per family member; owner = null is unassigned)
   listIncome: () => request<Income[]>('/income'),
-  latestIncome: () => request<Income>('/income/latest'),
-  putIncome: (month: string, takeHomePaise: number) =>
-    request<Income>(`/income/${month}`, { method: 'PUT', body: { take_home_paise: takeHomePaise } }),
+  putIncome: (month: string, takeHomePaise: number, owner: string | null = null) =>
+    request<Income>(`/income/${month}`, {
+      method: 'PUT',
+      body: { take_home_paise: takeHomePaise, owner },
+    }),
 
   // History & activity
   listHistory: () => request<Snapshot[]>('/history'),
@@ -523,4 +536,5 @@ export const api = {
   latestMetalRates: () => request<MetalRates>('/metal-rates/latest'),
   setMetalOverride: (body: MetalOverrideInput) =>
     request<MetalRates>('/metal-rates/override', { method: 'PUT', body }),
+  refreshMetalRates: () => request<MetalRates>('/metal-rates/refresh', { method: 'POST' }),
 };

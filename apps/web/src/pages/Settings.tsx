@@ -27,6 +27,7 @@ import {
 import {
   currentMonthKolkata,
   formatDate,
+  formatInr,
   formatMonth,
   formatRateValue,
   paiseToRupeesInput,
@@ -182,6 +183,7 @@ function OwnersSection() {
       setName('');
       setNotice(`${created.name} added. You can now assign assets and loans to ${created.name}.`);
       reload();
+      window.dispatchEvent(new Event('wt:owners-changed'));
     } catch (err) {
       setFormError(errorMessage(err));
     } finally {
@@ -202,6 +204,7 @@ function OwnersSection() {
           : `${updated.name} deactivated. Their name stays on past records.`,
       );
       reload();
+      window.dispatchEvent(new Event('wt:owners-changed'));
     } catch (err) {
       setFormError(errorMessage(err));
     } finally {
@@ -276,63 +279,109 @@ function OwnersSection() {
   );
 }
 
+function latestByOwner(incomes: Income[]): Record<string, Income> {
+  const map: Record<string, Income> = {};
+  for (const income of incomes) {
+    if (income.owner === null) continue;
+    const key = income.owner.toLowerCase();
+    if (!(key in map)) map[key] = income;
+  }
+  return map;
+}
+
 function IncomeSection() {
-  const { data: latest, loading, error, reload } = useApi<Income | null>(async () => {
-    try {
-      return await api.latestIncome();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) return null;
-      throw err;
-    }
-  }, []);
+  const { data, loading, error, reload } = useApi<{ owners: Owner[]; incomes: Income[] }>(
+    async () => {
+      const [owners, incomes] = await Promise.all([api.listOwners(), api.listIncome()]);
+      return { owners, incomes };
+    },
+    [],
+  );
+  const activeOwners = (data?.owners ?? []).filter((owner) => owner.active);
+
+  useEffect(() => {
+    const onChange = () => reload();
+    window.addEventListener('wt:owners-changed', onChange);
+    return () => window.removeEventListener('wt:owners-changed', onChange);
+  }, [reload]);
 
   return (
     <section className="section">
       <h2 className="serif">Monthly income</h2>
       <p className="section-intro muted">
-        Take-home pay is used only to show the EMI ratio and monthly surplus on the dashboard.
+        Take-home pay for each family member. Household figures sum everyone&apos;s latest month;
+        choosing a member on the dashboard shows that member&apos;s income and EMI ratio.
       </p>
       {loading ? (
         <Loading label="Loading income…" />
       ) : error ? (
         <ErrorBlock message={error} onRetry={reload} />
+      ) : activeOwners.length === 0 ? (
+        <p className="muted">
+          Add a family member above, then set their monthly take-home income here.
+        </p>
       ) : (
-        <IncomeForm latest={latest} />
+        <IncomeForm owners={activeOwners} incomes={data?.incomes ?? []} />
       )}
     </section>
   );
 }
 
-function IncomeForm({ latest }: { latest: Income | null }) {
+function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] }) {
   const month = currentMonthKolkata();
-  const [value, setValue] = useState(latest ? paiseToRupeesInput(latest.take_home_paise) : '');
-  const [last, setLast] = useState<Income | null>(latest);
+  const latest = latestByOwner(incomes);
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const owner of owners) {
+      const last = latest[owner.name.toLowerCase()];
+      initial[owner.name] = last ? paiseToRupeesInput(last.take_home_paise) : '';
+    }
+    return initial;
+  });
+  const [saved, setSaved] = useState<Record<string, Income>>(() => ({ ...latest }));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const hint = last
-    ? last.month === month
-      ? `Saving updates ${formatMonth(month)}.`
-      : `Last recorded for ${formatMonth(last.month)}. Saving stores this for ${formatMonth(month)}.`
-    : `No income recorded yet. Saving stores it for ${formatMonth(month)}.`;
+  const totalPaise = owners.reduce((sum, owner) => {
+    const raw = (values[owner.name] ?? '').trim();
+    if (raw === '') return sum;
+    const paise = rupeesToPaise(raw);
+    return paise !== null && paise >= 0 ? sum + paise : sum;
+  }, 0);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setNotice(null);
-    const paise = rupeesToPaise(value);
-    if (paise === null || paise < 0) {
-      setError('Enter your monthly take-home income in rupees, for example 238434.');
+    const entries: { name: string; paise: number }[] = [];
+    for (const owner of owners) {
+      const raw = (values[owner.name] ?? '').trim();
+      if (raw === '') continue;
+      const paise = rupeesToPaise(raw);
+      if (paise === null || paise < 0) {
+        setError(
+          `Enter ${owner.name}'s monthly income in rupees, for example 50000, or leave it blank.`,
+        );
+        return;
+      }
+      entries.push({ name: owner.name, paise });
+    }
+    if (entries.length === 0) {
+      setError("Enter at least one family member's take-home income.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const saved = await api.putIncome(month, paise);
-      setLast(saved);
-      setValue(paiseToRupeesInput(saved.take_home_paise));
-      setNotice(`Take-home income saved for ${formatMonth(saved.month)}.`);
+      const nextSaved = { ...saved };
+      for (const entry of entries) {
+        const result = await api.putIncome(month, entry.paise, entry.name);
+        nextSaved[entry.name.toLowerCase()] = result;
+      }
+      setSaved(nextSaved);
+      const names = entries.map((entry) => entry.name).join(', ');
+      setNotice(`Take-home income saved for ${formatMonth(month)} (${names}).`);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -342,18 +391,40 @@ function IncomeForm({ latest }: { latest: Income | null }) {
 
   return (
     <form className="form settings-form" onSubmit={handleSubmit} noValidate>
-      <Field label="Take-home income (₹)" htmlFor="income-amount" hint={hint}>
-        <input
-          id="income-amount"
-          className="input fig"
-          type="text"
-          inputMode="decimal"
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder="e.g. 238434"
-          autoComplete="off"
-        />
-      </Field>
+      <div className="form-grid">
+        {owners.map((owner, index) => {
+          const last = saved[owner.name.toLowerCase()];
+          const hint = last
+            ? last.month === month
+              ? `Saving updates ${formatMonth(month)}.`
+              : `Last recorded for ${formatMonth(last.month)}. Saving stores this for ${formatMonth(month)}.`
+            : `No income recorded yet. Saving stores it for ${formatMonth(month)}.`;
+          return (
+            <Field
+              key={owner.id}
+              label={`${owner.name} — take-home (₹)`}
+              htmlFor={`income-owner-${index}`}
+              hint={hint}
+            >
+              <input
+                id={`income-owner-${index}`}
+                className="input fig"
+                type="text"
+                inputMode="decimal"
+                value={values[owner.name] ?? ''}
+                onChange={(event) =>
+                  setValues((previous) => ({ ...previous, [owner.name]: event.target.value }))
+                }
+                placeholder="e.g. 50000"
+                autoComplete="off"
+              />
+            </Field>
+          );
+        })}
+      </div>
+      <p className="hint form-hint">
+        <strong>Total monthly take-home: {formatInr(totalPaise)}</strong> for {formatMonth(month)}.
+      </p>
       {error && <ErrorNote message={error} />}
       {notice && <Notice>{notice}</Notice>}
       <div className="form-actions">
@@ -373,6 +444,9 @@ function MetalRatesSection() {
   const [notice, setNotice] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   const loadLatest = useCallback(async (showSpinner: boolean) => {
     if (showSpinner) setInitialLoading(true);
@@ -396,6 +470,25 @@ function MetalRatesSection() {
   useEffect(() => {
     void loadLatest(true);
   }, [loadLatest]);
+
+  async function refreshLive() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshNotice(null);
+    setRefreshError(null);
+    try {
+      const rate = await api.refreshMetalRates();
+      setLatest(rate);
+      setValues(metalToValues(rate));
+      setRefreshNotice(
+        `Live rates refreshed from ${rate.source ?? 'the provider'}. Gold and silver holdings were revalued.`,
+      );
+    } catch (err) {
+      setRefreshError(errorMessage(err));
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -434,8 +527,9 @@ function MetalRatesSection() {
     <section className="section">
       <h2 className="serif">Metal rates</h2>
       <p className="section-intro muted">
-        Latest rates per gram in rupees, used for gold and silver values. A manual override is
-        saved as a new rate entry.
+        Latest rates per gram in rupees, used to value gold and silver assets from their grams and
+        purity. Live rates refresh automatically every day at 10:00 IST; a manual override is saved
+        as a new rate entry and revalues holdings immediately.
       </p>
 
       {initialLoading ? (
@@ -466,10 +560,23 @@ function MetalRatesSection() {
               </>
             ) : (
               <p className="muted metal-empty">
-                No metal rates recorded yet. Save a manual override below to set them.
+                No metal rates recorded yet. Refresh live rates or save a manual override below.
               </p>
             )}
           </div>
+
+          <div className="form-actions" style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => void refreshLive()}
+              disabled={refreshing}
+            >
+              {refreshing ? 'Refreshing…' : 'Refresh live rates now'}
+            </button>
+          </div>
+          {refreshError && <ErrorNote message={refreshError} />}
+          {refreshNotice && <Notice>{refreshNotice}</Notice>}
 
           <form className="form metal-form" onSubmit={handleSubmit} noValidate>
             <h3 className="serif form-subhead">Manual override</h3>

@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 73 passed
+just test        # pytest -q  → currently 79 passed
 just test-cov    # coverage report
 ```
 
-Expected after the UI-gaps milestone: **73 passed**, `ruff` clean.
+Expected after the metals/income/business-members milestone: **79 passed**, `ruff` clean.
 
 ## Local run
 
@@ -113,7 +113,8 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
-| `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income + EMI ratio; history/activity; metal-rate override; business investments/profits/return %, edit/remove transactions, validation; real-estate details roundtrip |
+| `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business investments/profits/return % (overall and per member), edit/remove transactions, validation; real-estate details roundtrip |
+| `tests/integration/test_metals_service.py` | spot payload parsing, per-purity rate helpers, live refresh stores non-override rate + revalues assets, daily 10:00 IST scheduler job |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
@@ -126,7 +127,7 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table.
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable).
 
 ## Milestone checklist
 
@@ -147,15 +148,18 @@ Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth use
 - [x] Business/shops: multiple business assets, investment + profit transactions, capital invested, profit received, return % (profit ÷ invested)
 - [x] Gold loan: Loan / account ID and Gross weight captured on add/edit and shown in list/detail
 - [x] Business transactions: edit (kind/amount/date/note) and remove with net capital/value adjustment and recalculated return %
+- [x] Business per family member: transactions carry an owner; per-member invested, profit and return %; member select on add/edit
+- [x] Gold/silver assets: weight (g), purity (gold 999/916/750; silver 999/925), purchase price → auto current value from latest metal rates; revalued on rate change
+- [x] Daily metal-rate refresh at 10:00 Asia/Kolkata (APScheduler) from gold-api.com spot × USD/INR + on-demand "Refresh live rates now"
+- [x] Monthly income per family member; household total vs per-owner income in the EMI ratio
 - [x] Insurance policies: edit and remove (removes premium history, audit `policy.removed`)
 - [x] Loan detail: payments table; paid instalments hidden from the remaining schedule
 - [x] React + Vite SPA (`apps/web`) integrated with the API
 - [ ] OAuth 2.1 for MCP + scopes + agent-access API/UI
 - [ ] User invites / multiple logins per household; password reset; session-management UI; 2FA
-- [ ] Jobs, email, live metal rates + auto gold/silver valuation, reminders, `/upcoming`
+- [ ] Month-end auto snapshots; email reminders + `/upcoming` + Dashboard "Coming up"; optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
-- [ ] Category-specific asset forms: gold/silver grams+purity, stocks/MF quantity+price, RD/FD/NPS/EPF, bank/cash
+- [ ] Category-specific asset forms for the rest: stocks/MF quantity+price, RD/FD/NPS/EPF, bank/cash; real-estate current rate per sq.ft.
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
 - [ ] Import of existing sheet data + export/backup + import UI
-- [ ] Dashboard "Coming up" / exact upcoming obligations card
 - [ ] PWA/offline, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push

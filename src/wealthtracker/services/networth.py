@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wealthtracker.domain.formatting import format_percent
 from wealthtracker.domain.money import round_paise
 from wealthtracker.domain.networth import Liability, LiabilityBasis, emi_ratio, liability_total
-from wealthtracker.models import Asset, IncomeRecord, Loan
+from wealthtracker.models import Asset, Loan
+from wealthtracker.services import income as income_service
 
 
 async def _asset_rows(
@@ -100,14 +101,7 @@ async def compute_net_worth(
     liabilities_paise = int(liability_total(liabilities, basis))
     monthly_emi_paise = sum(int(loan.emi_paise) for loan in loans)
 
-    income_paise = (
-        await session.scalar(
-            select(IncomeRecord.take_home_paise)
-            .where(IncomeRecord.household_id == household_id)
-            .order_by(IncomeRecord.month.desc())
-            .limit(1)
-        )
-    ) or 0
+    income_paise = await income_service.income_for_networth(session, household_id, owner)
 
     ratio = emi_ratio(monthly_emi_paise, income_paise)
 
