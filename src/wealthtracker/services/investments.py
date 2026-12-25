@@ -20,6 +20,7 @@ from wealthtracker.domain.investments import (
     InvestmentEntry,
     summarize_investment,
 )
+from wealthtracker.domain.money import paise
 from wealthtracker.models import Asset, InvestmentTransaction
 from wealthtracker.schemas import InvestmentTransactionCreate
 from wealthtracker.services.audit import record_activity
@@ -140,11 +141,12 @@ async def record_opening_entries(
 
 
 def _activity(kind: str, amount_paise: int, name: str) -> tuple[str, str]:
+    amount = paise(amount_paise)
     if kind == KIND_INVESTMENT:
-        return "asset.investment", f"Invested {format_inr(amount_paise)} in {name}"
+        return "asset.investment", f"Invested {format_inr(amount)} in {name}"
     if kind == KIND_REDEMPTION:
-        return "asset.redemption", f"Redeemed {format_inr(amount_paise)} from {name}"
-    return "asset.value_update", f"{name} value updated to {format_inr(amount_paise)}"
+        return "asset.redemption", f"Redeemed {format_inr(amount)} from {name}"
+    return "asset.value_update", f"{name} value updated to {format_inr(amount)}"
 
 
 async def add_investment_transaction(

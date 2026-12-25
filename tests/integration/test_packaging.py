@@ -1,0 +1,118 @@
+"""Packaging, CLI and resource-discovery tests."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+from pathlib import Path
+
+from wealthtracker import cli, resources
+from wealthtracker.config import Settings
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_env_example_is_a_valid_development_config():
+    settings = Settings(_env_file=PROJECT_ROOT / ".env.example")
+    assert settings.environment == "development"
+    assert settings.force_https is None
+    assert settings.enforce_https is False
+    assert settings.cookies_secure is False
+
+
+def test_blank_force_https_uses_environment_default():
+    assert Settings(environment="development", force_https="").enforce_https is False
+    assert Settings(environment="production", force_https="").enforce_https is True
+    assert Settings(environment="production", force_https=False).enforce_https is False
+    assert Settings(environment="development", force_https=True).enforce_https is True
+
+
+def test_resolve_static_dir_precedence(tmp_path, monkeypatch):
+    package_dir = tmp_path / "package"
+    project_dir = tmp_path / "project"
+    static_build = project_dir / "apps" / "web" / "dist"
+    package_build = package_dir / "static"
+    override = tmp_path / "custom-build"
+    for directory in (static_build, package_build, override):
+        directory.mkdir(parents=True)
+        (directory / "index.html").write_text("<!doctype html><title>test</title>", encoding="utf-8")
+
+    monkeypatch.setattr(resources, "_PACKAGE_DIR", package_dir)
+    monkeypatch.setattr(resources, "_PROJECT_ROOT", project_dir)
+
+    # Repo build is used when no wheel/override exists.
+    monkeypatch.setattr(resources, "_PACKAGE_DIR", tmp_path / "missing-package")
+    assert resources.resolve_static_dir() == static_build
+
+    # Bundled wheel build wins over the repo build.
+    monkeypatch.setattr(resources, "_PACKAGE_DIR", package_dir)
+    assert resources.resolve_static_dir() == package_build
+
+    # Explicit WT_STATIC_DIR override wins over both.
+    assert resources.resolve_static_dir(Settings(static_dir=str(override))) == override
+
+    # No build anywhere -> None (app runs API/MCP only).
+    empty_project = tmp_path / "empty-project"
+    empty_package = tmp_path / "empty-package"
+    empty_project.mkdir()
+    empty_package.mkdir()
+    monkeypatch.setattr(resources, "_PROJECT_ROOT", empty_project)
+    monkeypatch.setattr(resources, "_PACKAGE_DIR", empty_package)
+    assert resources.resolve_static_dir() is None
+
+
+def test_resolve_migrations_dir_points_at_migrations():
+    migrations = resources.resolve_migrations_dir()
+    assert (migrations / "env.py").is_file()
+    assert list((migrations / "versions").glob("*.py"))
+
+
+def test_cli_migrate_creates_schema_on_sqlite(tmp_path, monkeypatch):
+    db_path = tmp_path / "cli-migrate.db"
+    monkeypatch.setenv("WT_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    assert cli.main(["migrate"]) == 0
+    with sqlite3.connect(db_path) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+    assert {"households", "users", "assets", "loans", "alembic_version"} <= tables
+    assert revision is not None
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key] = value
+    return values
+
+
+def test_bootstrap_script_generates_secrets_and_preserves_existing(tmp_path):
+    env_file = tmp_path / ".env"
+    env = {**os.environ, "ENV_FILE": str(env_file)}
+    script = PROJECT_ROOT / "scripts" / "bootstrap.sh"
+
+    first = subprocess.run(
+        ["sh", str(script)], env=env, capture_output=True, text=True, check=True
+    )
+    assert "Created" in first.stdout
+    assert env_file.stat().st_mode & 0o777 == 0o600
+    values = _parse_env_file(env_file)
+    assert len(values["WT_SECRET_KEY"]) == 64
+    assert len(values["POSTGRES_PASSWORD"]) == 36
+    assert len(values["WT_MCP_AUTH_TOKEN"]) == 64
+    assert values["WT_DATABASE_URL"] == (
+        f"postgresql+asyncpg://wealth:{values['POSTGRES_PASSWORD']}@localhost:5432/wealthtracker"
+    )
+
+    original = env_file.read_text(encoding="utf-8")
+    second = subprocess.run(
+        ["sh", str(script)], env=env, capture_output=True, text=True, check=True
+    )
+    assert "Using existing" in second.stdout
+    assert env_file.read_text(encoding="utf-8") == original

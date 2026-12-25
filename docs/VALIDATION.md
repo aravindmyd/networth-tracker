@@ -5,21 +5,24 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ## Automated checks
 
 ```sh
-just install     # uv sync --extra dev
+just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
-just test        # pytest -q  → currently 120 passed
+just typecheck   # mypy src
+just test        # pytest -q  → currently 126 passed
 just test-cov    # coverage report
+just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the security-hardening milestone: **120 passed**, `ruff` clean.
+Expected after the open-source packaging milestone: **126 passed**, `ruff` clean, `mypy` clean,
+SPA build clean.
 
 ## Local run
 
 ```sh
 just install     # Python deps
-just infra       # Postgres via docker compose
+just infra       # Postgres via compose.dev.yaml
 just migrate     # Alembic
-just ui-install  # npm install in apps/web
+just ui-install  # npm ci in apps/web
 just dev         # everything above in order, then API + UI together
 ```
 
@@ -44,7 +47,7 @@ Zero-Docker fallback: `WT_DATABASE_URL=sqlite+aiosqlite:///./wealthtracker.db WT
 # 1. First-run register (creates household + owner, sets wt_session + wt_csrf cookies)
 curl -s -c /tmp/wt.cookies -X POST http://localhost:8000/api/v1/auth/register \
   -H 'Content-Type: application/json' \
-  -d '{"household_name":"Our household","name":"Aravindh","email":"you@example.com","password":"password123"}'
+  -d '{"household_name":"Our household","name":"Aravindh","email":"you@example.com","password":"WealthLedger#2026"}'
 
 # 2. Read the CSRF cookie (JS-readable) and send it on every write
 CSRF=$(awk '$6=="wt_csrf"{print $7}' /tmp/wt.cookies)
@@ -238,6 +241,26 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
+## Packaging & home-lab validation
+
+- **Wheel/sdist**: `uv build` (and `just package`) produced `wealth_tracker-0.1.0-py3-none-any.whl`
+  and `.tar.gz`; wheel inspected to contain `wealthtracker/static/index.html`, 10 migrations,
+  `cli.py`/`resources.py`, and the `wealth-tracker` console script. The sdist includes frontend
+  sources/scripts/docs/deploy files and excludes `node_modules`, `dist`, `.venv`, `.env` and backups.
+- **Clean-wheel smoke**: installed the wheel into a clean Python 3.12 virtualenv; `wealth-tracker
+  migrate` created all 20 application tables + `alembic_version` from the bundled migrations on SQLite; `wealth-tracker serve` returned
+  `200` for `/`, `/assets` (SPA fallback), `/health` and served the packaged UI; `/mcp` returned `307`
+  to `/mcp/`.
+- **Bootstrap script**: generated `.env` from `.env.example` with 64-char secret, 36-char DB password,
+  64-char MCP token, matching `WT_DATABASE_URL` password and mode `600`; second run leaves the existing
+  file untouched. `.env.example` loads cleanly through `Settings(_env_file=...)` (blank
+  `WT_FORCE_HTTPS` is treated as unset).
+- **Shell scripts**: `sh -n` passes for `scripts/bootstrap.sh`, `backup.sh`, `restore.sh` and
+  `docker-entrypoint.sh`. Compose/Caddy files are syntax-checked in CI via Docker build; the full
+  Compose stack requires a Docker host and is not run in the development sandbox.
+- **CLI migration test** (`tests/integration/test_packaging.py`) validates a fresh SQLite migration
+  through `wealth-tracker migrate` in CI.
+
 ## Test map
 
 | File | Covers |
@@ -260,9 +283,11 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_views_api.py` | custom view CRUD + validation (name/members/duplicate/unknown/remove), owner+view conflict 400 across endpoints, combined net worth (summed shares, business ledger capital, loans, per-owner latest income, asset lines/share %), combined assets with category filter, combined loans with type filter, combined insurance, view update re-derived owner equivalence, removed view 404 |
 | `tests/integration/test_convenience_api.py` | Quick mark EMI paid API: scheduled split, outstanding/remaining/payment updates, sequential EMIs, no pending EMI, gold/no schedule and closed loan rejection; monthly investment setting on assets (PATCH/create validation, non-ledger rejected, quick contribution via investment transaction) |
 | `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails; MCP bearer-token gate (wrapper and actual `/mcp/`) |
+| `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
-separately against SQLite (and will be run against Postgres via `just migrate`).
+separately against SQLite (and will be run against Postgres via `just migrate`). The CLI migration test
+also exercises the real Alembic environment via the packaged entry point.
 
 ## Schema migrations
 
@@ -280,7 +305,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Domain layer + tests
 - [x] DB models + initial migration
 - [x] Net worth / assets / loans services + API
-- [x] MCP server (13 tools + resources) — **no auth yet**
+- [x] MCP server (13 tools + resources) — interim bearer-token gate (`WT_MCP_AUTH_TOKEN`), production guardrails; OAuth 2.1 still pending
 - [x] Auth foundation (register/login/logout/me, CSRF, tenant isolation)
 - [x] Account endpoints: household, owners, change password, session list/revoke
 - [x] PATCH + list endpoints for assets (valuations), loans (payments), insurance (premiums)
@@ -324,4 +349,5 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
 - [ ] Import of existing sheet data + export/backup + import UI
-- [ ] PWA/offline, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push
+- [ ] PWA/offline, automated browser E2E in CI
+- [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `compose.yaml` (app + Postgres + Caddy HTTPS), Caddyfiles, bootstrap/backup/restore scripts; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)

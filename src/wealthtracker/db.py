@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from wealthtracker.config import Settings
@@ -14,7 +14,7 @@ class Base(DeclarativeBase):
     pass
 
 
-_engine = None
+_engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
@@ -29,15 +29,19 @@ def init_db(url: str | None = None, **kwargs) -> None:
     _session_factory = async_sessionmaker(_engine, expire_on_commit=False, class_=AsyncSession)
 
 
-def get_engine():
+def get_engine() -> AsyncEngine:
     if _engine is None:
         init_db()
+    if _engine is None:  # pragma: no cover - defensive after init_db
+        raise RuntimeError("Database engine was not initialised")
     return _engine
 
 
 def session_factory() -> async_sessionmaker[AsyncSession]:
     if _session_factory is None:
         init_db()
+    if _session_factory is None:  # pragma: no cover - defensive after init_db
+        raise RuntimeError("Database session factory was not initialised")
     return _session_factory
 
 

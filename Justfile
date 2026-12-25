@@ -3,22 +3,30 @@ set shell := ["sh", "-uc"]
 default:
 	@just --list
 
-# Bootstrap: create .env from the example if missing.
+# --- Setup ---------------------------------------------------------------------------------
+
+# Create .env from .env.example if missing (local development).
 setup:
 	@test -f .env || cp .env.example .env
 
-# Resolve Python packages.
+# Resolve Python packages (including dev/test tools).
 install:
 	uv sync --extra dev
 
-# Resolve infrastructure (Postgres via docker compose).
+# Create .env with fresh secrets for Docker Compose / home-lab deployment.
+bootstrap:
+	./scripts/bootstrap.sh
+
+# --- Local development ---------------------------------------------------------------------
+
+# Start Postgres for local development (compose.dev.yaml).
 infra:
-	docker compose up -d --wait
+	docker compose -f compose.dev.yaml up -d --wait
 
 infra-down:
-	docker compose down
+	docker compose -f compose.dev.yaml down
 
-# Apply DB migrations.
+# Apply database migrations.
 migrate:
 	uv run alembic upgrade head
 
@@ -28,7 +36,7 @@ revision msg:
 
 # Frontend (React + Vite) tasks.
 ui-install:
-	cd apps/web && npm install
+	cd apps/web && npm ci
 
 ui-build: ui-install
 	cd apps/web && npm run build
@@ -36,13 +44,15 @@ ui-build: ui-install
 ui-dev:
 	cd apps/web && npm run dev -- --host 0.0.0.0 --port 5173
 
-# Everything: env + packages + infra + migrations + UI deps, then API (:8000) and UI (:5173) together.
+# env + packages + Postgres + migrations + UI deps, then API (:8000) and UI (:5173) together.
 dev: setup install infra migrate ui-install
 	@api_pid=""; ui_pid=""; cleanup() { [ -n "$api_pid" ] && kill "$api_pid" 2>/dev/null || true; [ -n "$ui_pid" ] && kill "$ui_pid" 2>/dev/null || true; }; trap cleanup EXIT INT TERM; uv run uvicorn wealthtracker.main:app --reload --host 0.0.0.0 --port 8000 & api_pid=$!; (cd apps/web && npm run dev -- --host 0.0.0.0 --port 5173) & ui_pid=$!; wait
 
 # Backend + built SPA on one port (:8000).
 serve: ui-build
 	uv run uvicorn wealthtracker.main:app --host 0.0.0.0 --port 8000
+
+# --- Checks --------------------------------------------------------------------------------
 
 test:
 	uv run pytest -q
@@ -59,8 +69,42 @@ format:
 typecheck:
 	uv run mypy src
 
+# Run the full local check suite used by CI.
+check: lint typecheck test ui-build
+
+# --- Packaging -----------------------------------------------------------------------------
+
+# Build Python wheel + sdist (the build hook builds the SPA and bundles migrations).
+package:
+	uv build
+
+# Build the Docker image.
 docker-build:
 	docker build -t wealth-tracker:latest .
 
-docker-run:
-	docker run --rm -p 8000:8000 --env-file .env wealth-tracker:latest
+# Try the image with a throwaway SQLite database (no Postgres needed).
+docker-run: docker-build
+	docker run --rm -p 8000:8000 -e WT_ENVIRONMENT=development -e WT_DATABASE_URL=sqlite+aiosqlite:////tmp/wealthtracker.db -e WT_AUTO_CREATE_TABLES=true wealth-tracker:latest
+
+# --- Home lab (Docker Compose) -------------------------------------------------------------
+
+# Build and start the home-lab stack (app + Postgres + Caddy HTTPS).
+up: bootstrap
+	docker compose up -d --build
+
+down:
+	docker compose down
+
+logs:
+	docker compose logs -f app caddy
+
+ps:
+	docker compose ps
+
+# Back up the Postgres database to backups/ (retention: WT_BACKUP_KEEP_DAYS=30).
+backup:
+	./scripts/backup.sh
+
+# Restore a backup: just restore backups/wealthtracker-YYYYmmdd-HHMMSS.sql.gz
+restore file:
+	./scripts/restore.sh {{file}}

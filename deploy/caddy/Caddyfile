@@ -1,0 +1,10 @@
+# Automatic HTTPS (Let's Encrypt / ZeroSSL, or Caddy's internal CA for localhost).
+#
+# - localhost: Caddy issues a local certificate from its internal CA (accept the browser warning).
+# - Public domain: point DNS at this host, forward TCP 80/443 and UDP 443, set WT_DOMAIN=your.domain.
+# - Private / LAN hostname or IP: use deploy/caddy/Caddyfile.internal instead
+#   (set WT_CADDYFILE=./deploy/caddy/Caddyfile.internal in .env).
+
+https://{$WT_DOMAIN:localhost} {
+    reverse_proxy app:8000
+}

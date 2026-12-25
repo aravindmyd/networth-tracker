@@ -1,7 +1,7 @@
 # Wealth Tracker — Backend Low-Level Design (LLD)
 
 **Status:** v1.0 — design baseline for the FastAPI backend. The UI is a separate JS SPA
-(see §16) that consumes this backend via `/api/v1`; MCP clients use `/mcp`.
+(see §16) that consumes this backend via `/api/v1`; MCP clients use `/mcp/`.
 
 Legend: `[built]` already implemented and tested · `[planned]` specified here, next to build.
 
@@ -31,9 +31,9 @@ secondary); **2A** owner allocations; **3A** MCP read + controlled writes.
                                    │ /api/v1 (cookie + CSRF)
                     ┌──────────────▼───────────────┐
    MCP clients ───► │  FastAPI app                 │
-   /mcp (OAuth 2.1) │  ├─ api/  (REST routers)     │
-                    │  ├─ mcp/  (MCPServer)        │
-                    │  └─ auth/ (sessions+OAuth)   │
+   /mcp/ (bearer,   │  ├─ api/  (REST routers)     │
+   OAuth 2.1 plan)  │  ├─ mcp/  (MCPServer)        │
+                    │  └─ auth/ (sessions)         │
                     └──────────────┬───────────────┘
                                    │
                     ┌──────────────▼───────────────┐
@@ -53,72 +53,61 @@ service commits the transaction and appends an `activity_events` row.
 
 ---
 
-## 3. Package layout (target)
+## 3. Package layout `[built; planned additions marked]`
 
-```
+```text
 src/wealthtracker/
 ├── main.py                  # app assembly, lifespan, exception handlers, routers, /mcp mount, SPA static
-├── config.py                # Settings (pydantic-settings, WT_ prefix)
+├── cli.py                   # `wealth-tracker serve|migrate` console script
+├── resources.py             # locate bundled SPA build + migrations (wheel or checkout)
+├── config.py                # Settings (pydantic-settings, WT_ prefix), production guardrails
+├── security.py              # HTTPS redirect, headers/CSP/no-store, MCP bearer-token gate
 ├── db.py                    # async engine, session factory, Base
-├── models.py                # SQLAlchemy ORM models            [built]
-├── schemas/                 # Pydantic request/response models  [built as schemas.py; split per module]
-├── domain/                  # pure logic, no I/O                [built]
+├── models.py                # SQLAlchemy ORM models (21 tables)
+├── schemas.py               # Pydantic request/response models (SecretStr for passwords)
+├── domain/                  # pure logic, no I/O (strict mypy)
 │   ├── money.py             # Paise, rounding, rupee conversion
 │   ├── formatting.py        # Indian grouping, compact, percent, date
 │   ├── amortization.py      # EMI, schedule, recast
 │   ├── networth.py          # liability basis, totals, EMI ratio
-│   └── disposal.py          # realised gain, proportional cost basis
-├── services/                # orchestration                     [built: networth, assets, loans, audit, errors]
-│   ├── networth.py
-│   ├── assets.py
-│   ├── loans.py
-│   ├── insurance.py         [planned]
-│   ├── income.py            [planned]
-│   ├── snapshots.py         [planned]
-│   ├── history.py           [planned]
-│   ├── metal_rates.py       [planned]
-│   ├── import_export.py     [planned]
-│   ├── audit.py
-│   └── errors.py
+│   ├── disposal.py          # realised gain, proportional cost basis
+│   └── returns.py, business.py, investments.py, metals.py, dates.py
+├── services/                # orchestration + transactions + audit (all built)
+│   ├── networth.py, assets.py, loans.py, insurance.py, income.py,
+│   ├── accounts.py, views.py, history.py, metal_rates.py, investments.py,
+│   ├── audit.py, errors.py
+│   └── import_export.py, snapshots.py [planned]
 ├── api/
-│   ├── deps.py              # session, current_user, current_household, scopes, idempotency
-│   └── routes/              # auth, networth, assets, loans, insurance, income, history, activity, …
-├── mcp/
-│   ├── server.py            # MCPServer v2, mount at /mcp         [built: tools+1 resource]
-│   ├── tools_read.py        [planned split]
-│   ├── tools_write.py       [planned split]
-│   └── resources.py         [planned split]
-├── auth/
-│   ├── passwords.py         # argon2id hash/verify               [planned]
-│   ├── sessions.py          # server-side sessions + cookie      [planned]
-│   ├── oauth.py             # OAuth 2.1 AS/RS, metadata, PKCE   [planned]
-│   └── scopes.py            # wealth:read / wealth:write         [planned]
-├── jobs/
-│   ├── scheduler.py         # APScheduler wiring                 [planned]
-│   ├── metal_rates.py       # daily rate refresh
-│   ├── snapshots.py         # month-end snapshot
-│   ├── reminders.py         # EMI/premium/expiry reminders
-│   └── stale.py             # flag stale manual valuations
-└── integrations/
-    ├── metal_rates.py       # provider client + fallback
-    └── email.py             # Resend/SES client
+│   ├── deps.py              # session/current_user/current_household
+│   └── routes/              # auth, account, views, core (networth/assets/loans), insurance,
+│                            # income, history, metal_rates
+├── mcp/server.py            # MCPServer v2, mount at /mcp/ (tools + resources) [built]
+├── auth/                    # passwords, cookies, csrf, tokens, rate_limit [built]
+├── jobs/scheduler.py        # APScheduler: daily metal-rate refresh [built]
+│                            # snapshots/reminders/stale jobs [planned]
+└── oauth.py / scopes.py     # OAuth 2.1 resource server + scopes [planned, when split out]
 ```
 
 > There is no server-rendered template layer: `main.py` serves the REST API, the MCP endpoint,
-> and the built React SPA from `apps/web/dist` (with an `index.html` fallback for client routes).
+> and the built React SPA (from the wheel's `wealthtracker/static`, `WT_STATIC_DIR`, or
+> `apps/web/dist`) with an `index.html` fallback for client routes. See
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) for the current map.
 
 ---
 
 ## 4. Configuration & environment
 
-All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless noted.
+All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless noted. The
+complete reference, including Compose/container/script variables, is
+[`CONFIGURATION.md`](CONFIGURATION.md).
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `WT_APP_NAME` | Wealth Tracker | app title |
 | `WT_ENVIRONMENT` | development | dev/prod switches |
-| `WT_DATABASE_URL` | sqlite+aiosqlite:///./wealthtracker.db | `just dev` uses Postgres from compose; prod uses managed Postgres (`postgresql+asyncpg://…`) |
+| `WT_DATABASE_URL` | sqlite+aiosqlite:///./wealthtracker.db | `just dev` uses Postgres from `compose.dev.yaml`; prod uses Postgres (`postgresql+asyncpg://…`) |
 | `WT_AUTO_CREATE_TABLES` | true | dev/SQLite only; **false** for Postgres (Alembic owns schema) |
+| `WT_STATIC_DIR` | empty | optional SPA build override; auto-detects wheel `static/` or `apps/web/dist` |
 | `WT_SECRET_KEY` | change-me | session/OAuth signing; production requires ≥32 random characters |
 | `WT_SESSION_COOKIE_SECURE` | false | forced true in production |
 | `WT_SESSION_TTL_DAYS` | 14 `[built]` | web session lifetime |
@@ -126,9 +115,9 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins allowed for unsafe API requests |
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` | 5 / 300 `[built]` | failed-login throttle per IP+email (in-process) |
 | `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | true / empty `[built]` | interim MCP bearer-token gate; production requires token ≥32 chars unless disabled |
-| `WT_METAL_RATE_BASE_URL` / `_API_KEY` | empty | live gold/silver provider (spot fallback) |
-| `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | — | reminder/reset email |
-| `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write | OAuth scopes |
+| `WT_METAL_PROVIDER` / `_GOODRETURNS_*_URL` / `_RATE_*` / `_SCHEDULER_ENABLED` | goodreturns / Chennai pages / 10 / true | Gold/silver provider and daily refresh scheduler; see `CONFIGURATION.md` |
+| `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | — | reserved for reminder/reset email (not used yet) |
+| `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write | planned OAuth scopes (configured, not enforced yet) |
 | `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[planned]` | OAuth access token lifetime |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[planned]` | refresh token lifetime |
 | `WT_STALE_VALUATION_DAYS` | 45 `[planned]` | stale-valuation threshold |
@@ -292,12 +281,12 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 ### 7.1 Conventions
 - JSON only. Request/response bodies use **paise integers** for money; ISO dates (`YYYY-MM-DD`); months `YYYY-MM`.
-- Auth: web session cookie (HttpOnly/Secure/SameSite=Lax) + `X-CSRF-Token` on unsafe methods `[planned]`. MCP/API clients use `Authorization: Bearer`.
-- Tenant: `household_id` is derived from the authenticated user/token — **never trusted from the request body** `[planned]`. (Current build uses a temporary `household_id` query/body param until auth lands.)
-- Errors (target envelope): `{"error": {"code": "not_found", "message": "...", "details": {...}, "request_id": "..."}}` with 400/401/403/404/409/422/429/500. Current build returns `{"detail": ...}`; migrate when auth lands.
+- Auth `[built]`: web session cookie (`wt_session` HttpOnly/Secure in prod/SameSite=Lax) + `X-CSRF-Token` on unsafe methods. Unsafe requests with an `Origin` header must pass the Origin allowlist (same host, dev Vite origins, or `WT_ALLOWED_ORIGINS`). Login is throttled per IP+email. There is no REST bearer-token support yet; MCP uses the interim bearer token described in §8.
+- Tenant `[built]`: REST endpoints derive `household_id` from the authenticated user; client-supplied household ids are never trusted. (MCP tools still take `household_id` arguments in the single-household beta.)
+- Errors `[built]`: `{"detail": ...}` with 400/401/403/404/409/422/429/500. Structured error envelopes with request ids are `[planned]`.
 - Idempotency: unsafe requests accept `Idempotency-Key`; replay returns stored response `[planned]`.
 - Pagination: `?limit=&cursor=` → `{"items": [...], "next_cursor": "..."}` `[planned]` (lists currently return arrays).
-- OpenAPI is generated by FastAPI and is the source for the TypeScript client.
+- OpenAPI is generated by FastAPI at `/docs`; `docs/API_AND_MCP.md` has curl examples.
 
 ### 7.2 Endpoint catalogue
 
@@ -368,12 +357,12 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 ---
 
-## 8. MCP server (`/mcp`)
+## 8. MCP server (`/mcp/`)
 
-- **SDK:** official `mcp` Python SDK v2 (`mcp.server.mcpserver.MCPServer`), mounted as Streamable HTTP ASGI at `/mcp`; target spec `2026-07-28`.
-- **State:** stateless; opaque ids; cursor pagination; write tools accept `idempotency_key`.
+- **SDK:** official `mcp` Python SDK v2 (`mcp.server.mcpserver.MCPServer`), mounted as Streamable HTTP ASGI at `/mcp/` (the app redirects `/mcp` → `/mcp/` with 307); target spec `2026-07-28`. The session-manager lifespan runs inside the FastAPI lifespan.
+- **State:** stateless HTTP session manager; opaque ids; cursor pagination; write tools accept `idempotency_key` `[planned]`.
 - **Scopes:** `wealth:read` (all reads), `wealth:write` (mutations). `tools/list` filtered by scope `[planned]`.
-- **Auth:** OAuth 2.1 resource server with Protected Resource Metadata; access tokens audience-bound to the canonical MCP URI, `Authorization: Bearer` only; 401 with `WWW-Authenticate` (`resource_metadata`, `scope`), 403 `insufficient_scope` `[planned]`.
+- **Auth `[built interim]`:** static `WT_MCP_AUTH_TOKEN` bearer gate (`Authorization: Bearer`, constant-time compare; 401 with `WWW-Authenticate: Bearer`), disabled by `WT_MCP_ENABLED=false` (404). Production requires a ≥32-char token unless disabled (startup guardrail); development allows an empty token. OAuth 2.1 resource server with Protected Resource Metadata, PKCE and audience-bound tokens is `[planned]`. Client setup: `docs/API_AND_MCP.md`.
 
 ### 8.1 Tool catalogue
 | Tool | Scope | Input | Behaviour |
@@ -470,11 +459,11 @@ async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
 
 ---
 
-## 11. Jobs `[planned]` (APScheduler, IST)
+## 11. Jobs `[partially built]` (APScheduler, IST)
 
 | Job | Schedule | Behaviour |
 |---|---|---|
-| `refresh_metal_rates` | daily | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
+| `refresh_metal_rates` `[built]` | daily 10:00 IST | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
 | `month_end_snapshot` | last day, 23:55 IST | compute net worth + lines; upsert auto snapshot; skip locked months |
 | `send_reminders` | daily 08:00 IST | EMIs (3 days before), premiums (30/7/1), loan/gold-loan expiries, monthly valuation reminder; dedupe per period; email + in-app |
 | `flag_stale` | daily | manual valuations older than `WT_STALE_VALUATION_DAYS` flagged for dashboard |
@@ -496,12 +485,15 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 | Level | Tooling | Scope |
 |---|---|---|
-| Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal — **built, 29 tests** |
-| Service integration | pytest-asyncio + SQLite (aiosqlite) or Postgres (testcontainers) | networth/assets/loans create/pay/prepay/close; **built, 5 tests** |
-| API contract | httpx ASGITransport | endpoints, error mapping, auth, CSRF, idempotency; **built: health + networth/assets roundtrip** |
-| MCP contract | MCP client | tools/list, tool calls, scopes, resources |
-| Migration | Alembic upgrade/downgrade on disposable DB | schema drift check |
-| Quality gates | `ruff`, `mypy` (strict domain), coverage target ≥ 85% for services/domain | CI via `just test` |
+| Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
+| Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions; **built, 126 tests total** |
+| MCP contract | ASGI wrapper + endpoint tests | bearer gate 401/503/404, `/mcp` → `/mcp/` redirect; full MCP client tool-call tests `[planned]` |
+| Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build |
+| Migration | Alembic on disposable SQLite (CI); PostgreSQL via `just migrate` | fresh upgrade creates schema; app-level migration checks in `VALIDATION.md` |
+| Quality gates | `ruff`, `mypy` (strict checks on domain), `tsc --noEmit`, pytest | `.github/workflows/ci.yml` (`just check`) |
+
+See [`VALIDATION.md`](VALIDATION.md) for the detailed test map and manual/UI smoke history.
 
 ---
 
@@ -510,8 +502,8 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 - **Security:** TLS only in prod; secrets via env; parameterised ORM queries; household scoping; token hashing; login/agent rate limits; audit log.
 - **Performance:** p95 < 300 ms for summary/list endpoints on a household dataset; indexed FKs; DB aggregation for net worth; cursor pagination.
 - **Observability:** structured logs with request id; audit log; health endpoint; error tracking hook (Sentry-compatible) `[planned]`.
-- **Backups:** managed Postgres PITR; application JSON backup export.
-- **Deployment:** Docker multi-stage; migrations run as a release step (`just migrate`); SPA served as static build; `/health` for liveness.
+- **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention) `[built]`; managed Postgres PITR and application JSON export `[planned]`.
+- **Deployment:** multi-stage non-root Docker image + `compose.yaml` (app + PostgreSQL 16 + Caddy HTTPS) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ---
 
@@ -523,10 +515,14 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **120 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **126 backend tests**;
 security baseline (Argon2id policy + SecretStr masking + login throttling, secure cookies, CSRF +
 Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
-interim MCP bearer gate; `docs/SECURITY.md`);
+interim MCP bearer gate; `docs/SECURITY.md`); open-source packaging and home-lab deployment (MIT license,
+wheel/sdist bundling SPA + migrations + `wealth-tracker` CLI, multi-stage non-root Dockerfile,
+`compose.yaml` app + Postgres + Caddy HTTPS, Caddyfiles, bootstrap/backup/restore scripts, CI and
+community docs — `README.md`, `CONTRIBUTING.md`, `docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`,
+`docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`);
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member/custom-view
 selector** across Dashboard, Assets, Loans and Insurance (persisted; owner- or view-scoped asset values, loans/policies,
 combined net worth for saved groups of members; `docs/OWNER_FILTER.md`, `docs/CUSTOM_VIEWS.md`), **Settings → Custom
@@ -559,7 +555,7 @@ from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL
 5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
 7. Import/export (CSV/Excel templates, JSON backup/restore, sheet-specific importer) + import UI.
-8. PWA/offline support, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push.
+8. PWA/offline support, automated browser E2E in CI, monitoring/error tracking and multi-worker-safe rate limiting; production staging deployment and public hosting are deployment tasks (Docker Compose/TLS/backups are now provided, see `docs/DEPLOYMENT.md`).
 
 ---
 
@@ -569,8 +565,8 @@ from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL
 
 - **Base URL:** `/api/v1`; dev: Vite proxy `/api` and `/mcp` → `http://localhost:8000`. Prod: SPA built to static assets served by FastAPI (fallback to `index.html`) or a CDN; API same origin.
 - **Auth:** `POST /api/v1/auth/login` sets the session cookie (`credentials: 'include'`); mutations send `X-CSRF-Token`; `GET /auth/me` bootstraps the app.
-- **Types:** generate a TypeScript client from FastAPI's OpenAPI (`openapi-typescript` / `orval`) in CI so the UI stays in sync.
-- **Errors:** read the §7.1 envelope; 401 → login redirect; 403 → permission toast; 422 → field errors.
+- **Types:** currently hand-maintained in `apps/web/src/api.ts`; generating a TypeScript client from FastAPI's OpenAPI (`openapi-typescript` / `orval`) in CI is `[planned]`.
+- **Errors:** read `detail`; 401 → login redirect; 403/422/400 → inline error text (no separate permission toast yet).
 - **Money:** API returns paise integers; the UI formats with the same Indian rules (`format_inr` / `format_compact`) — a TS port of `domain/formatting.py`.
-- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (incl. Agent access, Import/Export), Login `/login`.
-- **Dev orchestration (target):** `just dev` = infra + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just build` builds SPA into backend static.
+- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (owners, custom views, income, metal rates, change password; agent access and import/export planned), Login `/login`, Register `/register`.
+- **Dev orchestration `[built]`:** `just dev` = `.env` + `uv sync` + Postgres (`compose.dev.yaml`) + migrations + `npm ci` + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just serve` builds the SPA and serves everything on `:8000`. Contributor guide: `docs/DEVELOPMENT.md`.

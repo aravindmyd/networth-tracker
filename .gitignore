@@ -8,23 +8,32 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Database (local dev SQLite)
+# Database (local dev SQLite / backups)
 *.db
 *.db-journal
 *.sqlite3
+backups/
 
-# Env / secrets
+# Env / secrets / certificates
 .env
 .env.*
 !.env.example
+*.crt
+*.key
+*.pem
+caddy-root.crt
 
-# Build
+# Build artifacts
 dist/
 build/
 *.egg-info/
+src/wealthtracker/static/
 
-# Tooling
+# Editors / OS
 .DS_Store
+.idea/
+.vscode/
+*.swp
 
 # Logs
 *.log

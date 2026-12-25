@@ -1,0 +1,72 @@
+# Security policy
+
+Wealth Tracker handles personal financial data and is intended to be self-hosted privately.
+We take security reports seriously and appreciate responsible disclosure.
+
+## Reporting a vulnerability
+
+**Please do not open a public issue, discussion or pull request for a security problem.**
+
+Use GitHub's private vulnerability reporting for this repository:
+
+1. On the repository page, open **Security → Advisories → Report a vulnerability**
+   (GitHub may also show a "Report a vulnerability" button under the Security tab).
+2. Include:
+   - a description of the issue and its impact;
+   - steps to reproduce or a proof of concept (redact personal data/secrets);
+   - affected version/commit and deployment mode (Docker Compose, local dev, reverse proxy);
+   - any suggested fix or mitigation.
+
+If GitHub private advisories are unavailable, contact the maintainer privately via their
+GitHub profile (`@aravindmyd`) rather than posting details publicly.
+
+Please give us a reasonable opportunity to investigate and release a fix before public
+disclosure. This is a volunteer-maintained project; we will acknowledge reports as soon as
+practical and keep you updated through the advisory. We do not currently offer a bug bounty.
+
+## Supported versions
+
+The `main` branch and the latest release receive security fixes. Older releases, forks and
+unpatched deployments are not supported. If you self-host, track releases/commits and rebuild
+your image after security updates.
+
+## Security model and documentation
+
+The full security model — password transport (HTTPS + server-side Argon2id), password policy,
+session cookies, CSRF/Origin checks, login throttling, security headers/CSP, production
+guardrails, MCP bearer gate, and the list of still-pending controls — is documented in
+**[`docs/SECURITY.md`](docs/SECURITY.md)**.
+
+Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
+**[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#security-checklist-for-self-hosting)**.
+
+### Important current limitations (0.1.x)
+
+- **MCP authentication is an interim static bearer token** (`WT_MCP_AUTH_TOKEN`), shared by
+  all MCP callers. OAuth 2.1 with scopes and per-token household binding is not implemented.
+  Keep MCP on a private network or set `WT_MCP_ENABLED=false`.
+- **Single owner login per household.** User invites, separate family member logins, password
+  reset, session-management UI and TOTP 2FA are not implemented yet.
+- **Run behind HTTPS.** Production mode forces `Secure` cookies and HTTPS redirect; do not
+  expose plain HTTP or the raw app port to untrusted networks.
+- **Login throttling is in-process** and assumes a single app worker. Multiple workers need a
+  shared limiter (planned).
+- **No application-level backup/export yet**; use `scripts/backup.sh` for PostgreSQL backups
+  and store them securely (they contain all financial data).
+- **Default Compose setup uses Caddy** with either `localhost` (internal CA) or a configured
+  domain. Verify the certificate and hostname before entering real data.
+
+## Safe harbor
+
+We support good-faith security research that avoids privacy violations, data destruction,
+service disruption and social engineering, and that only tests against deployments you own or
+have explicit permission to test. Report findings privately as above; we will not pursue legal
+action for accidental, good-faith issues reported promptly and responsibly.
+
+## Dependency and supply-chain notes
+
+- Python dependencies are locked in `uv.lock`; Node dependencies in `apps/web/package-lock.json`.
+- The Docker image installs from the lockfile with `uv sync --frozen --no-dev`, runs as a
+  non-root user (UID 10001), and ships no development dependencies.
+- Do not commit `.env`, backups, certificates, database files or build artifacts; they are
+  listed in `.gitignore` and `.dockerignore`.

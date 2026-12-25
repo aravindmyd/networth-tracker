@@ -1,0 +1,13 @@
+# HTTPS using Caddy's internal CA. Use this for private/LAN hostnames or IP addresses where
+# public ACME certificates are not possible. Browsers will warn until you trust the root CA:
+#   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
+# Then import that file into your OS/browser trust store.
+#
+# Select this file in .env:
+#   WT_CADDYFILE=./deploy/caddy/Caddyfile.internal
+#   WT_DOMAIN=wealth.home.arpa
+
+https://{$WT_DOMAIN:localhost} {
+    tls internal
+    reverse_proxy app:8000
+}

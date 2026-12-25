@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from wealthtracker.domain.formatting import format_percent
 from wealthtracker.domain.returns import xirr
@@ -113,7 +114,7 @@ def _xirr_percent(entries: Sequence[BusinessEntry], as_of: date) -> str | None:
     return format_percent(Decimal(str(rate * 100)))
 
 
-def summarize_business(entries: Sequence[BusinessEntry], as_of: date) -> dict:
+def summarize_business(entries: Sequence[BusinessEntry], as_of: date) -> dict[str, Any]:
     """Totals, XIRR, per-member breakdown and month-by-month summary."""
     totals = _totals(entries)
     overall = {
@@ -136,7 +137,7 @@ def summarize_business(entries: Sequence[BusinessEntry], as_of: date) -> dict:
         if key not in display or display[key] is None:
             display[key] = entry.owner
 
-    by_owner = []
+    by_owner: list[dict[str, Any]] = []
     for key, group in groups.items():
         group_totals = _totals(group)
         by_owner.append(
@@ -154,7 +155,7 @@ def summarize_business(entries: Sequence[BusinessEntry], as_of: date) -> dict:
                 ),
             }
         )
-    by_owner.sort(key=lambda row: (row["owner"] is None, (row["owner"] or "").lower()))
+    by_owner.sort(key=lambda row: (row["owner"] is None, str(row["owner"] or "").lower()))
 
     # Month-by-month summary, only months with at least one entry.
     months: dict[str, list[BusinessEntry]] = {}

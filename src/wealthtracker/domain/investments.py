@@ -23,9 +23,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from wealthtracker.domain.formatting import format_date, format_inr, format_percent
-from wealthtracker.domain.money import round_paise
+from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.returns import xirr
 
 KIND_INVESTMENT = "investment"
@@ -80,8 +81,8 @@ def replay(entries: Sequence[InvestmentEntry]) -> list[InvestmentRow]:
                 raise ValueError("redemption amount must be positive")
             if amount > value:
                 raise ValueError(
-                    f"redemption of {format_inr(amount)} exceeds the account value of "
-                    f"{format_inr(value)} on {format_date(entry.on)}"
+                    f"redemption of {format_inr(paise(amount))} exceeds the account value of "
+                    f"{format_inr(paise(value))} on {format_date(entry.on)}"
                 )
             cost_removed = int(
                 round_paise(Decimal(invested) * Decimal(amount) / Decimal(value))
@@ -140,7 +141,7 @@ def _xirr_percent(entries: Sequence[InvestmentEntry], as_of: date) -> str | None
     return format_percent(Decimal(str(rate * 100)))
 
 
-def summarize_investment(entries: Sequence[InvestmentEntry], as_of: date) -> dict:
+def summarize_investment(entries: Sequence[InvestmentEntry], as_of: date) -> dict[str, Any]:
     """Replay entries and compute totals, total gain, simple return and XIRR."""
     rows = replay(entries)
     contributions = sum(e.amount_paise for e in entries if e.kind == KIND_INVESTMENT)

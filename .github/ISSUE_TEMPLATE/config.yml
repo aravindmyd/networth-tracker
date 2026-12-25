@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/aravindmyd/networth-tracker/security/advisories/new
+    about: Report security issues privately. Do not open a public issue.
+  - name: Deployment & configuration docs
+    url: https://github.com/aravindmyd/networth-tracker/blob/main/docs/DEPLOYMENT.md
+    about: Home-lab setup, HTTPS, backups, upgrades and troubleshooting.
+  - name: Development docs
+    url: https://github.com/aravindmyd/networth-tracker/blob/main/docs/DEVELOPMENT.md
+    about: Local setup, tests, migrations and packaging.

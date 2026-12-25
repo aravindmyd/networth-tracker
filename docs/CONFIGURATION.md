@@ -1,0 +1,180 @@
+# Configuration reference
+
+Wealth Tracker reads settings from environment variables prefixed `WT_` or from a `.env`
+file in the current working directory (`.env` values are overridden by real environment
+variables). Start from [`.env.example`](../.env.example):
+
+- Local development: `just setup` copies `.env.example` to `.env`.
+- Docker Compose / home lab: `./scripts/bootstrap.sh` copies `.env.example` to `.env` with
+  fresh random secrets. `compose.yaml` passes the application settings explicitly to the
+  app container.
+
+Never commit `.env`. Do not deploy the example values (`change-me-*`, `wealth` DB password)
+to production; production startup refuses insecure values.
+
+## Application settings (`WT_*`)
+
+### Core
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_APP_NAME` | `Wealth Tracker` | Shown in FastAPI metadata and `/health`. |
+| `WT_ENVIRONMENT` | `development` | `development` or `production`. Production turns on HTTPS redirect, HSTS, strict CSP, forced `Secure` cookies and startup guardrails. |
+| `WT_STATIC_DIR` | empty | Optional path to a built SPA directory containing `index.html`. When empty the bundled wheel build (`wealthtracker/static`) or checkout build (`apps/web/dist`) is used automatically. |
+
+### Database
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_DATABASE_URL` | `sqlite+aiosqlite:///./wealthtracker.db` | SQLAlchemy async URL. Local dev/Compose use `postgresql+asyncpg://user:password@host:5432/db`; SQLite is a fallback for quick experiments and tests. |
+| `WT_AUTO_CREATE_TABLES` | `true` | Create tables from metadata at startup. For SQLite experiments only; **must be `false`** in production and with PostgreSQL (Alembic owns the schema). |
+
+### Auth & security
+
+See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_SECRET_KEY` | `change-me` | Session/OAuth signing key placeholder. Production requires a random value of at least 32 characters (not the default). Generate with `openssl rand -hex 32` or `scripts/bootstrap.sh`. |
+| `WT_SESSION_COOKIE_SECURE` | `false` | Adds `Secure` to auth cookies. Forced `true` whenever `WT_ENVIRONMENT=production`. |
+| `WT_SESSION_COOKIE_SAMESITE` | `lax` | `SameSite` attribute for both auth cookies: `lax` (default), `strict`, or `none`. Use `none` only with HTTPS/Secure. |
+| `WT_SESSION_TTL_DAYS` | `14` | Web session lifetime (days). |
+| `WT_FORCE_HTTPS` | blank | Redirect plain HTTP to HTTPS and emit HSTS. Blank means `true` in production and `false` in development. Override with `true`/`false`. |
+| `WT_ALLOWED_ORIGINS` | empty | Comma-separated extra browser origins allowed for unsafe `/api/v1/*` requests. Same-origin requests always pass; development also allows the local Vite origins (`localhost`/`127.0.0.1` ports 5173 and 4173). |
+| `WT_AUTH_MAX_LOGIN_ATTEMPTS` | `5` | Failed sign-in attempts allowed per client IP + email within the window before HTTP 429. |
+| `WT_AUTH_LOGIN_WINDOW_SECONDS` | `300` | Sliding window (seconds) for failed-login throttling. In-process store, single worker only. |
+
+Password policy (fixed in code): new/changed passwords must be 12–128 characters, not
+padded with whitespace, have at least 5 distinct characters, not be common, and not contain
+the user's name or email local part. Existing shorter passwords can still sign in.
+
+### Metal rates
+
+Default provider uses Indian retail rates published on GoodReturns for Chennai. See
+[`METAL_RATES.md`](METAL_RATES.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_METAL_PROVIDER` | `goodreturns` | `goodreturns` (Indian retail, indicative; excludes GST/TCS/making charges) or `spot` (international spot × USD/INR; excludes Indian duty/premiums). |
+| `WT_METAL_GOODRETURNS_GOLD_URL` | `https://www.goodreturns.in/gold-rates/chennai.html` | GoodReturns page for 24K/22K/18K per-gram rates. |
+| `WT_METAL_GOODRETURNS_SILVER_URL` | `https://www.goodreturns.in/silver-rates/chennai.html` | GoodReturns page for silver 999 per-gram rate. |
+| `WT_METAL_RATE_BASE_URL` | empty | Optional base URL for a custom spot rate endpoint (reserved). |
+| `WT_METAL_RATE_API_KEY` | empty | Optional API key for custom spot endpoints (reserved). |
+| `WT_METAL_RATE_GOLD_URL` | `https://api.gold-api.com/price/XAU` | Spot provider gold endpoint. |
+| `WT_METAL_RATE_SILVER_URL` | `https://api.gold-api.com/price/XAG` | Spot provider silver endpoint. |
+| `WT_METAL_RATE_FX_URL` | `https://open.er-api.com/v6/latest/USD` | Spot provider USD/INR endpoint. |
+| `WT_METAL_RATE_REFRESH_HOUR` | `10` | Daily refresh hour in `Asia/Kolkata` (0–23). |
+| `WT_METAL_SCHEDULER_ENABLED` | `true` | Start the in-process APScheduler daily refresh job. Set `false` when offline (manual refresh/override still works). |
+
+### Email (reserved)
+
+Reminder emails and password reset are not implemented yet. These settings are placeholders
+for the planned integration.
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_EMAIL_FROM` | `wealth@example.com` | Sender address for future reminder/reset emails. |
+| `WT_EMAIL_API_URL` | `https://api.resend.com/emails` | Resend-compatible API endpoint. |
+| `WT_EMAIL_API_KEY` | empty | API key for the email provider. |
+
+### MCP
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_MCP_ENABLED` | `true` | Mount `/mcp/`. Set `false` to return 404 and not require a production token. |
+| `WT_MCP_AUTH_TOKEN` | empty | Interim bearer token. When set, every `/mcp/` request must send `Authorization: Bearer <token>`. Production requires ≥32 characters if MCP is enabled; development with an empty token allows unauthenticated local MCP use. OAuth 2.1 is planned. |
+| `WT_MCP_READ_SCOPE` | `wealth:read` | Planned OAuth 2.1 read scope (configured, not enforced until OAuth lands). |
+| `WT_MCP_WRITE_SCOPE` | `wealth:write` | Planned OAuth 2.1 write scope. |
+
+## Docker Compose variables
+
+These are read by `compose.yaml` for interpolation (Compose also reads `.env`
+automatically). They are not needed by a bare Python process.
+
+| Variable | Default | Description |
+|---|---|---|
+| `POSTGRES_USER` | `wealth` | Database role used by both `db` and the app URL. |
+| `POSTGRES_PASSWORD` | generated | Database password. Required by Compose; generated by `scripts/bootstrap.sh`. |
+| `POSTGRES_DB` | `wealthtracker` | Database name. |
+| `WT_DOMAIN` | `localhost` | Site address Caddy serves. `localhost` uses internal CA; a public domain gets automatic Let's Encrypt; private domain/IP needs `Caddyfile.internal`. |
+| `WT_HTTP_PORT` | `80` | Host port mapped to Caddy HTTP (keep 80 for ACME HTTP challenge or explicit port in URL). |
+| `WT_HTTPS_PORT` | `443` | Host port mapped to Caddy HTTPS (and UDP 443 for HTTP/3). |
+| `WT_APP_PORT` | `8000` | Loopback-only raw app port (`127.0.0.1:$WT_APP_PORT`). Useful for debugging or an external reverse proxy; not for browser login over plain HTTP. |
+| `WT_CADDYFILE` | `./deploy/caddy/Caddyfile` | Caddyfile mounted into the Caddy container. Use `./deploy/caddy/Caddyfile.internal` for internal-CA HTTPS. |
+
+`compose.yaml` hard-codes the secure production environment for the app service
+(`WT_ENVIRONMENT=production`, `WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`,
+`WT_SESSION_COOKIE_SECURE=true`, `WT_RUN_MIGRATIONS=true`, `FORWARDED_ALLOW_IPS=*`) while
+passing through the settings listed in the file (`WT_APP_NAME`, `WT_SECRET_KEY`,
+`WT_MCP_*`, metal-rate settings, auth throttle settings, `WT_ALLOWED_ORIGINS`, etc.).
+
+## Container, scripts and build variables
+
+| Variable | Default | Used by | Description |
+|---|---|---|---|
+| `WT_RUN_MIGRATIONS` | `false` in image, `true` in Compose | `scripts/docker-entrypoint.sh` | Run `wealth-tracker migrate` before starting the container command. |
+| `FORWARDED_ALLOW_IPS` | uvicorn default (`127.0.0.1`) | uvicorn inside container | Comma-separated proxy IPs trusted for `X-Forwarded-*`. Compose sets `*` because only the Docker network reaches the app. |
+| `WT_BACKUP_KEEP_DAYS` | `30` | `scripts/backup.sh` | Delete `backups/wealthtracker-*.sql.gz` older than this many days (`0` disables pruning). |
+| `WT_RESTORE_YES` | unset | `scripts/restore.sh` | Set `1` to skip the interactive restore confirmation (for automation). |
+| `ENV_FILE` | `<repo>/.env` | `scripts/bootstrap.sh` | Alternate target path when generating an env file (useful for testing). |
+| `WT_SKIP_WEB_BUILD` | unset | `hatch_build.py` | Set `1` to skip building the SPA during a wheel build when `apps/web/dist` is already built (used by the Dockerfile). |
+
+## Precedence
+
+1. Real environment variables (e.g. set by Docker Compose or your shell).
+2. Values in `.env` in the process working directory.
+3. Code defaults in `src/wealthtracker/config.py`.
+
+In Docker Compose, values under `services.app.environment` take precedence over `.env` for
+the app container. For a bare Python process, export variables or run from the directory
+containing `.env`.
+
+## Examples
+
+### Local development (PostgreSQL via Compose)
+
+```dotenv
+WT_ENVIRONMENT=development
+WT_DATABASE_URL=postgresql+asyncpg://wealth:wealth@localhost:5432/wealthtracker
+WT_AUTO_CREATE_TABLES=false
+WT_SECRET_KEY=change-me-to-a-long-random-string
+WT_FORCE_HTTPS=
+WT_MCP_ENABLED=true
+WT_MCP_AUTH_TOKEN=
+```
+
+### Minimal production process behind a TLS proxy
+
+```dotenv
+WT_ENVIRONMENT=production
+WT_DATABASE_URL=postgresql+asyncpg://wealth:STRONG_PASSWORD@db.example.internal:5432/wealthtracker
+WT_AUTO_CREATE_TABLES=false
+WT_SECRET_KEY=<output of: openssl rand -hex 32>
+WT_FORCE_HTTPS=true
+WT_MCP_ENABLED=false
+```
+
+Then run `wealth-tracker migrate` once and `wealth-tracker serve --host 127.0.0.1 --port 8000`
+behind a TLS-terminating proxy that sends `X-Forwarded-Proto` (and trust that proxy via
+`FORWARDED_ALLOW_IPS`).
+
+### Quick SQLite experiment
+
+```sh
+WT_DATABASE_URL=sqlite+aiosqlite:///./wealthtracker.db \
+WT_AUTO_CREATE_TABLES=true \
+WT_METAL_SCHEDULER_ENABLED=false \
+wealth-tracker serve
+```
+
+## Production guardrails
+
+With `WT_ENVIRONMENT=production`, startup fails closed (raises a clear error) unless:
+
+- `WT_SECRET_KEY` is set to a non-default value of at least 32 characters;
+- `WT_AUTO_CREATE_TABLES=false`;
+- either `WT_MCP_ENABLED=false` or `WT_MCP_AUTH_TOKEN` has at least 32 non-whitespace
+  characters.
+
+Additionally `Secure` cookies and HTTPS redirect are forced on, HSTS is emitted on HTTPS
+responses, and a strict `Content-Security-Policy` is sent. See [`SECURITY.md`](SECURITY.md).

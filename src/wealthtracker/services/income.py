@@ -156,9 +156,9 @@ async def income_for_networth(
     )
     if latest_month is None:
         return 0
-    total = await session.scalar(
+    total_value = await session.scalar(
         select(func.coalesce(func.sum(IncomeRecord.take_home_paise), 0)).where(
             IncomeRecord.household_id == household_id, IncomeRecord.month == latest_month
         )
     )
-    return int(total or 0)
+    return int(total_value or 0)

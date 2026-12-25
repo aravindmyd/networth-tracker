@@ -1,0 +1,95 @@
+# Production / home-lab deployment: app + Postgres + Caddy (HTTPS).
+# Quick start:
+#   ./scripts/bootstrap.sh
+#   docker compose up -d --build
+# Docs: docs/DEPLOYMENT.md
+name: wealth-tracker
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: wealth-tracker:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WT_ENVIRONMENT: production
+      WT_APP_NAME: ${WT_APP_NAME:-Wealth Tracker}
+      WT_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-wealth}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (run ./scripts/bootstrap.sh)}@db:5432/${POSTGRES_DB:-wealthtracker}
+      WT_AUTO_CREATE_TABLES: "false"
+      WT_SECRET_KEY: ${WT_SECRET_KEY:?Set WT_SECRET_KEY in .env (run ./scripts/bootstrap.sh)}
+      WT_FORCE_HTTPS: "true"
+      WT_SESSION_COOKIE_SECURE: "true"
+      WT_SESSION_TTL_DAYS: ${WT_SESSION_TTL_DAYS:-14}
+      WT_AUTH_MAX_LOGIN_ATTEMPTS: ${WT_AUTH_MAX_LOGIN_ATTEMPTS:-5}
+      WT_AUTH_LOGIN_WINDOW_SECONDS: ${WT_AUTH_LOGIN_WINDOW_SECONDS:-300}
+      WT_ALLOWED_ORIGINS: ${WT_ALLOWED_ORIGINS:-}
+      WT_MCP_ENABLED: ${WT_MCP_ENABLED:-true}
+      WT_MCP_AUTH_TOKEN: ${WT_MCP_AUTH_TOKEN:-}
+      WT_METAL_PROVIDER: ${WT_METAL_PROVIDER:-goodreturns}
+      WT_METAL_GOODRETURNS_GOLD_URL: ${WT_METAL_GOODRETURNS_GOLD_URL:-https://www.goodreturns.in/gold-rates/chennai.html}
+      WT_METAL_GOODRETURNS_SILVER_URL: ${WT_METAL_GOODRETURNS_SILVER_URL:-https://www.goodreturns.in/silver-rates/chennai.html}
+      WT_METAL_RATE_REFRESH_HOUR: ${WT_METAL_RATE_REFRESH_HOUR:-10}
+      WT_METAL_SCHEDULER_ENABLED: ${WT_METAL_SCHEDULER_ENABLED:-true}
+      WT_RUN_MIGRATIONS: "true"
+      # Trust X-Forwarded-* from the container network (Caddy or a host reverse proxy).
+      FORWARDED_ALLOW_IPS: "*"
+    ports:
+      # Loopback-only raw app port for an external reverse proxy or debugging. Browsers should
+      # use the Caddy HTTPS endpoint (https://localhost or WT_DOMAIN).
+      - "127.0.0.1:${WT_APP_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wealth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (run ./scripts/bootstrap.sh)}
+      POSTGRES_DB: ${POSTGRES_DB:-wealthtracker}
+    volumes:
+      - wealthtracker_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wealth} -d ${POSTGRES_DB:-wealthtracker}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No host port by default. Uncomment to connect with a local psql client.
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      WT_DOMAIN: ${WT_DOMAIN:-localhost}
+    ports:
+      - "${WT_HTTP_PORT:-80}:80"
+      - "${WT_HTTPS_PORT:-443}:443"
+      - "${WT_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ${WT_CADDYFILE:-./deploy/caddy/Caddyfile}:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  wealthtracker_pgdata:
+  caddy_data:
+  caddy_config:

@@ -6,6 +6,7 @@ All adapters call the shared domain-service layer.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,12 +20,12 @@ from wealthtracker.config import Settings
 from wealthtracker.db import Base, get_engine, init_db
 from wealthtracker.jobs.scheduler import create_scheduler
 from wealthtracker.mcp.server import server as mcp_server
+from wealthtracker.resources import resolve_static_dir
 from wealthtracker.security import mcp_auth_app, security_middleware
 from wealthtracker.services.errors import DomainError, NotFoundError
 
 settings = Settings()
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_SPA_DIST = _PROJECT_ROOT / "apps" / "web" / "dist"
+_SPA_DIST: Path | None = resolve_static_dir(settings)
 
 # MCP Streamable HTTP app. Path "/" inside the app because it is mounted at /mcp; host
 # "0.0.0.0" disables localhost-only DNS rebinding protection (the bearer gate/OAuth and the
@@ -33,7 +34,7 @@ _mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings.validate_production_security()
     init_db()
     if settings.auto_create_tables:
@@ -77,17 +78,18 @@ async def health() -> dict[str, str]:
     return {"status": "ok", "app": settings.app_name, "environment": settings.environment}
 
 
-# Serve the built React SPA (apps/web/dist) when available, with client-side routing fallback.
+# Serve the built React SPA when available, with client-side routing fallback. The build may
+# come from the wheel (wealthtracker/static), WT_STATIC_DIR, or apps/web/dist in a checkout.
 # Vite emits JS/CSS under /assets/*; real files are served directly, while the client route
 # "/assets" (the Assets page) and all other non-file paths fall back to index.html.
-if _SPA_DIST.is_dir():
+if _SPA_DIST is not None:
+    _SPA_DIR = _SPA_DIST.resolve()
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str) -> FileResponse:
         if full_path.startswith(("api/", "mcp/")) or full_path in {"api", "mcp"}:
             raise HTTPException(status_code=404, detail="Not found")
-        dist = _SPA_DIST.resolve()
-        candidate = (dist / full_path).resolve()
-        if full_path and candidate.is_file() and dist in candidate.parents:
+        candidate = (_SPA_DIR / full_path).resolve()
+        if full_path and candidate.is_file() and _SPA_DIR in candidate.parents:
             return FileResponse(candidate)
-        return FileResponse(dist / "index.html")
+        return FileResponse(_SPA_DIR / "index.html")

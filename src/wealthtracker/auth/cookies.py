@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import Response
+
+SameSite = Literal["lax", "strict", "none"]
 
 SESSION_COOKIE = "wt_session"
 CSRF_COOKIE = "wt_csrf"
@@ -16,7 +20,7 @@ def set_auth_cookies(
     csrf_token: str,
     max_age: int,
     secure: bool,
-    samesite: str = "lax",
+    samesite: SameSite = "lax",
 ) -> None:
     response.set_cookie(
         SESSION_COOKIE,
@@ -38,7 +42,9 @@ def set_auth_cookies(
     )
 
 
-def clear_auth_cookies(response: Response, *, secure: bool = False, samesite: str = "lax") -> None:
+def clear_auth_cookies(
+    response: Response, *, secure: bool = False, samesite: SameSite = "lax"
+) -> None:
     response.delete_cookie(
         SESSION_COOKIE, path="/", secure=secure, httponly=True, samesite=samesite
     )

@@ -23,6 +23,7 @@ from wealthtracker.domain.amortization import (
     recast_reduce_tenure,
 )
 from wealthtracker.domain.dates import add_months
+from wealthtracker.domain.money import paise
 from wealthtracker.models import Loan, LoanPayment, LoanScheduleItem
 from wealthtracker.schemas import (
     CloseLoanRequest,
@@ -67,9 +68,13 @@ async def create_loan(session: AsyncSession, payload: LoanCreate) -> Loan:
     elif start_on is not None and maturity_on is not None and maturity_on <= start_on:
         raise DomainError("closing date must be after start date")
     elif tenure > 0:
-        emi = payload.emi_paise if payload.emi_paise else int(emi_amount(principal, rate, tenure))
+        emi = (
+            payload.emi_paise
+            if payload.emi_paise
+            else int(emi_amount(paise(principal), rate, tenure))
+        )
         full_schedule = build_schedule(
-            principal, rate, tenure, emi=emi, first_due_date=payload.first_due_on
+            paise(principal), rate, tenure, emi=paise(emi), first_due_date=payload.first_due_on
         )
         if payload.opening_paid_instalments is None:
             opening_paid = _auto_paid_instalments(full_schedule, date.today())
@@ -161,7 +166,7 @@ async def _replace_schedule(
     if balance <= 0:
         return []
     lines = recast_reduce_tenure(
-        balance, loan.annual_rate_pct, emi, first_due_date=first_due_date
+        paise(balance), loan.annual_rate_pct, paise(emi), first_due_date=first_due_date
     )
     lines = _renumber(lines, number_start)
     await _insert_schedule(session, loan.id, lines)
@@ -295,7 +300,7 @@ async def record_prepayment(session: AsyncSession, loan_id: int, payload: Prepay
                 remaining = loan.tenure_months - paid_before
                 if remaining <= 0:
                     raise DomainError("no remaining instalments to recast")
-                new_emi = int(emi_amount(new_balance, loan.annual_rate_pct, remaining))
+                new_emi = int(emi_amount(paise(new_balance), loan.annual_rate_pct, remaining))
                 loan.emi_paise = new_emi
                 lines = await _replace_schedule(
                     session,
@@ -504,7 +509,7 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
     emi_override = data.get("emi_paise")
 
     if tenure > 0:
-        auto_emi = int(emi_amount(principal, rate, tenure))
+        auto_emi = int(emi_amount(paise(principal), rate, tenure))
         if emi_provided:
             emi = int(emi_override) if emi_override is not None else auto_emi
         elif any(key in data for key in ("principal_paise", "annual_rate_pct", "tenure_months")):
@@ -513,7 +518,9 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
             emi = int(loan.emi_paise) or auto_emi
         if emi <= 0:
             raise DomainError("emi_paise must be positive")
-        full_schedule = build_schedule(principal, rate, tenure, emi=emi, first_due_date=first_due)
+        full_schedule = build_schedule(
+            paise(principal), rate, tenure, emi=paise(emi), first_due_date=first_due
+        )
         opening_paid = _auto_paid_instalments(full_schedule, date.today()) if opening_raw is None else int(opening_raw)
         if opening_paid < 0:
             raise DomainError("opening_paid_instalments cannot be negative")

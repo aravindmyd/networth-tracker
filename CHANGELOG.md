@@ -1,0 +1,70 @@
+# Changelog
+
+All notable changes to Wealth Tracker are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions use
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-25
+
+First public-ready milestone: a self-hostable household net-worth ledger with REST API, MCP
+server, and Docker Compose deployment.
+
+### Added
+
+- **Household net worth**: dashboard, asset/loan/insurance/income tracking, owners and
+  per-owner shares, global household/member/custom-view filter, monthly snapshots and
+  activity history.
+- **Assets**: categories incl. real estate, gold/silver by weight + purity, bank/cash split,
+  valuations, archive/restore, edit, sale recording, owner allocations, type filters and
+  dashboard drill-down.
+- **Loans**: EMI schedule generation, payment recording, prepayments (reduce tenure or EMI),
+  closing, edit terms before first payment, progress, quick "Mark EMI paid", loan type/owner
+  filters, and gold loans with pledge/maturity dates and interest rate.
+- **Business capital-account ledger**: investments, profit split (reinvested/taken out),
+  capital withdrawals, per-member capital accounts, XIRR/simple return, statements with
+  filters, edit/remove entries.
+- **Investment accounts** for NPS, EPF, stocks and mutual funds: contributions, redemptions
+  with proportional cost basis, value updates, returns/XIRR, and an optional monthly
+  investment plan with one-click contributions.
+- **Insurance & income**: policies per owner with premium payments; monthly take-home income
+  per family member.
+- **Metal rates**: GoodReturns Chennai retail rates (24K/22K/18K gold, silver 999) refreshed
+  daily at 10:00 IST, optional spot provider, manual override, automatic revaluation.
+- **REST API** under `/api/v1` with OpenAPI docs, validation, audit events and household
+  isolation.
+- **MCP server** at `/mcp/` (Streamable HTTP, official Python SDK v2) with read/write tools
+  and resources for trusted AI assistants, behind an interim bearer-token gate.
+- **CLI & packaging**: `wealth-tracker serve|migrate`; wheel/sdist bundle the built SPA and
+  migrations; multi-stage Docker image runs as non-root with healthcheck and entrypoint
+  migrations.
+- **Home-lab deployment**: `compose.yaml` (app + PostgreSQL + Caddy HTTPS), Caddyfiles for
+  automatic and internal-CA TLS, `scripts/bootstrap.sh`, `scripts/backup.sh`,
+  `scripts/restore.sh`.
+- **Documentation & community**: README, architecture, deployment, configuration,
+  development, API/MCP, security, validation, contributing, code of conduct, changelog,
+  GitHub Actions CI, issue/PR templates.
+
+### Security
+
+- Explicit Argon2id parameters, password policy (12–128 chars, common/name/email checks) for
+  new/changed passwords, rehash on login, dummy-hash timing equalisation, `SecretStr` auth
+  payloads.
+- Login failed-attempt throttling with `Retry-After`.
+- Session cookies `HttpOnly`/`SameSite=Lax`/`Secure` in production; logout clears with
+  matching attributes; password change revokes other sessions; change-password UI.
+- CSRF constant-time comparison + Origin validation on unsafe API requests.
+- Security middleware: HTTPS redirect, HSTS, strict CSP in production, security headers,
+  `Cache-Control: no-store`.
+- Production startup guardrails for `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES` and
+  `WT_MCP_AUTH_TOKEN`; production fails closed.
+- Interim MCP bearer-token gate with disable switch and dev-only unauthenticated fallback.
+
+### Known limitations
+
+- MCP OAuth 2.1, user invites/multiple logins, password reset, session-management UI and
+  TOTP 2FA are planned.
+- Partial disposals, units/NAV tracking for stocks/MF, RD/FD fields, real-estate per-sq.ft.
+  rates, import/export, automated month-end snapshots, reminder emails, PWA offline support
+  and browser E2E in CI are not implemented yet. See [`docs/LLD.md`](docs/LLD.md) roadmap.

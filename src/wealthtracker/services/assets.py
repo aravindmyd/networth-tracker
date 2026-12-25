@@ -21,7 +21,7 @@ from wealthtracker.domain.business import (
 from wealthtracker.domain.disposal import realised_gain
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
-from wealthtracker.domain.money import round_paise
+from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.models import (
     Asset,
     AssetValuation,
@@ -196,15 +196,16 @@ def _transaction_summary(
     kind: str, owner: str | None, amount_paise: int, reinvested_paise: int, name: str
 ) -> str:
     who = owner or "Unassigned"
+    amount = paise(amount_paise)
     if kind == KIND_INVESTMENT:
-        return f"{who} invested {format_inr(amount_paise)} in {name}"
+        return f"{who} invested {format_inr(amount)} in {name}"
     if kind == KIND_PROFIT:
-        taken = amount_paise - reinvested_paise
+        taken = paise(amount_paise - reinvested_paise)
         return (
-            f"Profit of {format_inr(amount_paise)} recorded for {who} from {name} "
-            f"({format_inr(reinvested_paise)} reinvested, {format_inr(taken)} taken out)"
+            f"Profit of {format_inr(amount)} recorded for {who} from {name} "
+            f"({format_inr(paise(reinvested_paise))} reinvested, {format_inr(taken)} taken out)"
         )
-    return f"{who} withdrew {format_inr(amount_paise)} capital from {name}"
+    return f"{who} withdrew {format_inr(amount)} capital from {name}"
 
 
 async def _sync_business_asset(session: AsyncSession, asset: Asset) -> None:
@@ -355,7 +356,11 @@ async def dispose_asset(session: AsyncSession, asset_id: int, payload: DisposalC
     # v1: full disposal. Proportional cost basis for partial disposals requires a
     # total-quantity field, which is added when quantity tracking lands.
     cost_basis = total_cost
-    gain = int(realised_gain(payload.proceeds_paise, payload.expenses_paise, cost_basis))
+    gain = int(
+        realised_gain(
+            paise(payload.proceeds_paise), paise(payload.expenses_paise), paise(cost_basis)
+        )
+    )
     disposal = Disposal(
         asset_id=asset.id,
         on=payload.on or date.today(),

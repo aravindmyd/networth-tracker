@@ -1,41 +1,50 @@
 # Wealth Tracker — Tech Stack
 
-Final decisions (locked with the user).
+Chosen technologies and current implementation notes.
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Language | Python 3.12 | type-hinted throughout |
-| Web/API | FastAPI (async) + Pydantic v2 | one service for UI, REST, MCP |
-| Frontend | React 19 + TypeScript + Vite (SPA), React Router, TanStack Query, React Hook Form + Zod | separate JS app; consumes `/api/v1`; ledger design system ported to CSS tokens/components |
-| Design system | Ported CSS tokens from the ledger screens (Newsreader + IBM Plex Sans, hairline/double rules) | source of truth: design guide + approved screens |
-| MCP | `mcp` Python SDK (FastMCP) | Streamable HTTP at `/mcp`, target spec 2026-07-28 |
-| Auth | Web: email+password (session cookie). MCP/API: OAuth 2.1 (code+PKCE, Protected Resource Metadata) via `authlib` | scopes `wealth:read` / `wealth:write` |
-| Database | PostgreSQL + SQLAlchemy 2.0 (async, `asyncpg`) + Alembic | money as integer paise (`BigInteger`) |
-| Jobs | APScheduler (in-process) | metal-rate refresh, month-end snapshots, email reminders, stale checks |
-| Email | Resend (via `httpx`) | reminders + password reset |
-| Deps/env | `uv` | `pyproject.toml` + `uv.lock` |
-| Task runner | `just` | `Justfile` |
-| Packaging | Docker (multi-stage, `python:3.12-slim`) | `Dockerfile` |
-| Tests | `pytest` + `pytest-asyncio` + `httpx` | unit (domain) + integration (API/MCP) |
-| Lint/types | `ruff` + `mypy` | strict for domain |
+| Language | Python 3.12 | type-hinted; mypy strict on `domain/` |
+| Web/API | FastAPI (async) + Pydantic v2 | one process serves REST, MCP and the built SPA |
+| Frontend | React 19 + TypeScript + Vite (SPA), React Router 7 | hand-rolled CSS design system; typed `fetch` wrapper; no UI kit/state library |
+| Design system | CSS tokens/components ported from the ledger screens (Newsreader + IBM Plex Sans, hairline/double rules) | see [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) |
+| MCP | official `mcp` Python SDK v2 (`MCPServer`) | Streamable HTTP at `/mcp/`; interim bearer-token gate, OAuth 2.1 planned |
+| Auth (web) | email + password sessions | Argon2id, server-side hashed session tokens, HttpOnly cookie + CSRF double-submit, login throttling; MCP OAuth 2.1 / invites / 2FA planned |
+| Database | PostgreSQL + SQLAlchemy 2.0 (async, `asyncpg`) + Alembic | SQLite (`aiosqlite`) for tests and zero-Docker fallback; money as integer paise (`BigInteger`) |
+| Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST); snapshots/reminders planned |
+| Email | Resend-compatible API via `httpx` (settings reserved) | reminders + password reset planned |
+| Deps/env | `uv` | `pyproject.toml` + `uv.lock`; `.env` / `WT_*` env vars |
+| Task runner | `just` | `Justfile` (all recipes have plain-command equivalents) |
+| Packaging | Docker multi-stage image + Python wheel/sdist (Hatch) | wheel bundles built SPA + migrations; `wealth-tracker` CLI |
+| Self-hosting | Docker Compose: app + PostgreSQL 16 + Caddy HTTPS | `compose.yaml`, Caddyfiles, bootstrap/backup/restore scripts |
+| Tests | `pytest` + `pytest-asyncio` + `httpx` | unit (domain) + integration (API/services/MCP/security/packaging) |
+| Lint/types | `ruff` + `mypy` + `tsc --noEmit` | CI runs all three plus wheel/Docker builds |
 
 ## Layout
 
-```
+```text
 src/wealthtracker/
-  config.py          # pydantic-settings
-  db.py              # async engine + session
+  config.py          # pydantic-settings (WT_*), production guardrails
+  db.py              # async engine + session factory
   models.py          # SQLAlchemy models
   schemas.py         # Pydantic request/response schemas
-  domain/            # pure logic (no I/O): money, formatting, amortization, networth, disposal
-  services/          # domain services (session-scoped)
+  domain/            # pure logic (no I/O): money, amortization, net worth, disposal, returns, ledgers
+  services/          # domain services (session-scoped, transactions + audit)
   api/               # REST routers (/api/v1)
-  mcp/               # FastMCP server, tools, resources
-  auth/              # session auth + OAuth 2.1
-  jobs/              # APScheduler jobs
-  auth/              # session auth + OAuth 2.1
-  main.py            # app assembly (API + MCP + built SPA static)
-apps/web/            # React + Vite + TS SPA (separate build)
+  auth/              # passwords, cookies, CSRF, session tokens, login throttling
+  mcp/               # MCP server, tools, resources
+  jobs/              # APScheduler wiring
+  security.py        # HTTPS redirect, headers/CSP/no-store, MCP bearer gate
+  resources.py       # locate packaged SPA / migrations
+  cli.py             # `wealth-tracker serve|migrate`
+  main.py            # app assembly (API + MCP + built SPA)
+migrations/          # Alembic environment + revisions
+apps/web/            # React + TypeScript + Vite SPA (separate build)
+scripts/             # bootstrap, backup, restore, docker entrypoint
+deploy/caddy/        # Caddyfiles
+docs/                # documentation
 ```
 
-See `docs/LLD.md` for the detailed backend design.
+See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the high-level design, [`LLD.md`](LLD.md) for
+the backend low-level design, and [`DEVELOPMENT.md`](DEVELOPMENT.md) for contributor
+commands.

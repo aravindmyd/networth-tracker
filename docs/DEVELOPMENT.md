@@ -1,0 +1,312 @@
+# Development guide
+
+This guide covers local setup, the codebase workflow and the checks used in CI. For
+self-hosting with Docker see [`DEPLOYMENT.md`](DEPLOYMENT.md); for architecture see
+[`ARCHITECTURE.md`](ARCHITECTURE.md); for settings see [`CONFIGURATION.md`](CONFIGURATION.md).
+
+## Prerequisites
+
+| Tool | Version | Used for |
+|---|---|---|
+| Python | 3.12+ | backend (`uv` manages a 3.12 toolchain if needed) |
+| [`uv`](https://docs.astral.sh/uv/) | latest | Python dependencies and builds (`uv.lock`) |
+| Node.js + npm | 20.19+ (22 LTS recommended, see `.nvmrc`) | React SPA (`apps/web`) |
+| Docker + Compose v2 | 24+ | local PostgreSQL (`compose.dev.yaml`) and optional container testing |
+| [`just`](https://github.com/casey/just) | latest | task shortcuts (`Justfile`); all recipes have plain-command equivalents |
+
+You can skip Docker and `just` if you prefer; see the manual steps below.
+
+## Quick start
+
+```sh
+just dev
+```
+
+`just dev` performs, in order:
+
+1. `setup` — copies `.env.example` to `.env` if missing.
+2. `install` — `uv sync --extra dev`.
+3. `infra` — starts PostgreSQL from `compose.dev.yaml` on `localhost:5432`.
+4. `migrate` — applies Alembic migrations (`alembic upgrade head`).
+5. `ui-install` — `npm ci` in `apps/web`.
+6. Starts FastAPI with `--reload` on <http://localhost:8000> and Vite on
+   <http://localhost:5173> together; Ctrl-C stops both.
+
+| Surface | Dev URL |
+|---|---|
+| React UI (Vite, proxies `/api` and `/mcp` to `:8000`) | <http://localhost:5173> |
+| REST API / OpenAPI | <http://localhost:8000/api/v1> · <http://localhost:8000/docs> |
+| MCP (Streamable HTTP) | <http://localhost:8000/mcp/> |
+| Health | <http://localhost:8000/health> |
+
+Open <http://localhost:5173> and register the first household (password 12+ characters). In
+development Caddy is not involved, so plain HTTP is fine.
+
+### Manual setup (without `just`)
+
+```sh
+cp .env.example .env
+uv sync --extra dev
+docker compose -f compose.dev.yaml up -d --wait
+uv run alembic upgrade head
+(cd apps/web && npm ci)
+
+# terminal 1 — API
+uv run uvicorn wealthtracker.main:app --reload --host 0.0.0.0 --port 8000
+
+# terminal 2 — UI
+(cd apps/web && npm run dev -- --host 0.0.0.0 --port 5173)
+```
+
+### Single-port mode (built SPA + API + MCP)
+
+```sh
+just serve        # builds apps/web/dist, then uvicorn on :8000
+```
+
+or manually `(cd apps/web && npm run build)` then `uv run uvicorn wealthtracker.main:app --port 8000`.
+FastAPI serves real files from `apps/web/dist` and falls back to `index.html` for client
+routes such as `/assets` and `/settings`.
+
+### Zero-Docker SQLite
+
+For a quick backend experiment without PostgreSQL:
+
+```sh
+WT_DATABASE_URL=sqlite+aiosqlite:///./wealthtracker.db \
+WT_AUTO_CREATE_TABLES=true \
+WT_METAL_SCHEDULER_ENABLED=false \
+uv run uvicorn wealthtracker.main:app --reload --port 8000
+```
+
+SQLite is supported as a fallback and for tests; PostgreSQL is the supported deployment
+database. With `just`, use `just serve` after setting those variables to also get the UI.
+
+### Resetting local state
+
+- Dev database: `just infra-down` then remove the volume
+  (`docker volume rm wealth-tracker-dev_wealthtracker_dev_pgdata`) and re-run `just infra migrate`.
+  `just infra-down` keeps data; `docker compose -f compose.dev.yaml down -v` wipes it.
+- SQLite: delete `wealthtracker.db` (gitignored) and start with `WT_AUTO_CREATE_TABLES=true`.
+- Frontend/build caches: `rm -rf apps/web/dist apps/web/node_modules` then `just ui-install ui-build`.
+- `.env` can be recreated from `.env.example` (local development values are non-secret).
+
+## Repository layout
+
+```text
+src/wealthtracker/     Python package (FastAPI app + CLI)
+  domain/              pure math and rules; strict mypy; no I/O
+  services/            transactional business operations + audit
+  api/routes/          REST endpoints under /api/v1
+  auth/                passwords, cookies, CSRF, tokens, login rate limiting
+  mcp/server.py        MCP tools and resources
+  jobs/                APScheduler (daily metal-rate refresh)
+  models.py            SQLAlchemy 2.0 ORM (20 application tables)
+  schemas.py           Pydantic v2 request/response models
+  config.py            Settings (WT_* env vars) + production guardrails
+  security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer gate
+  resources.py         Locate bundled SPA build and migrations
+  cli.py               `wealth-tracker serve|migrate`
+apps/web/              React 19 + TypeScript + Vite SPA
+  src/api.ts           typed fetch wrapper (cookies, CSRF, 401 hook)
+  src/auth.tsx         AuthContext + RequireAuth
+  src/ownerFilter.tsx  global household/member/custom-view selector
+  src/components/      Layout, Chart, ActivityFeed, ErrorBoundary, MetalFields, ui primitives
+  src/pages/           Login, Register, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
+                       Insurance, History, Settings
+  src/styles.css       ledger design system tokens/components
+migrations/            Alembic environment + 10 revisions (PostgreSQL/SQLite)
+tests/
+  unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
+  integration/         API, service, MCP, security and packaging tests (SQLite)
+scripts/               bootstrap.sh, backup.sh, restore.sh, docker-entrypoint.sh
+deploy/caddy/          Caddyfile (automatic HTTPS) + Caddyfile.internal (LAN CA)
+docs/                  documentation (index: docs/README.md)
+.github/               CI workflow, issue/PR templates
+compose.yaml           home-lab stack (app + Postgres + Caddy)
+compose.dev.yaml       local development Postgres
+Dockerfile             multi-stage image (non-root, healthcheck)
+hatch_build.py         wheel build hook: build SPA + bundle static and migrations
+```
+
+For a guided tour of how requests flow and where features live, read
+[`ARCHITECTURE.md`](ARCHITECTURE.md). Detailed rules and roadmap live in [`LLD.md`](LLD.md);
+feature specifications are in the other docs under `docs/`.
+
+## Backend development
+
+### Conventions
+
+- Money is **integer paise** (`BigInteger` columns, `Paise` newtype in domain, JSON integers).
+  Never use floats for money; rates/weights use `Decimal`/`Numeric`.
+- Business math belongs in `domain/` (pure, unit-testable). Services orchestrate
+  transactions, load/save ORM models and write `activity_events`. Routes only validate and
+  delegate.
+- Every household-scoped query must filter by `household_id` from the authenticated user;
+  never trust client-supplied household/owner IDs for isolation.
+- Service functions raise `DomainError` (400) or `NotFoundError` (404); Pydantic handles 422.
+  Error responses use `{"detail": "..."}`.
+- Add an `activity_events` row for financial mutations (`services/audit.py`).
+- Pydantic schemas in `schemas.py`; password fields use `SecretStr` and should never be
+  logged.
+- No raw string SQL with user input; use SQLAlchemy expressions/parameters.
+
+### Adding or changing an endpoint
+
+1. Add/adjust Pydantic schemas (`schemas.py`).
+2. Implement the rule in `domain/` if it is pure calculation; extend the service in
+   `services/` (transaction + audit).
+3. Add the route in `api/routes/` with auth dependency (`api/deps.py`). Unsafe routes are
+   automatically covered by CSRF/Origin middleware.
+4. Add tests in `tests/integration/test_*_api.py` (household isolation, validation errors,
+   happy path) and domain tests in `tests/unit/domain/` where relevant.
+5. Update the endpoint catalogue in [`LLD.md`](LLD.md) and feature docs as needed.
+
+### Database migrations
+
+Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
+head is `0475fd7ba6ba` (10 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+
+```sh
+just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."
+# review the generated file; add data migrations/backfills as needed
+just migrate                             # uv run alembic upgrade head
+```
+
+- Do not edit migrations that have already been applied to a shared database; add a new one.
+- Migrations must work on PostgreSQL (deployment) and SQLite (tests/fallback). Avoid
+  PostgreSQL-only DDL unless guarded.
+- Test both upgrade and, where practical, downgrade on a disposable database. The test
+  suite exercises migrations via `tests/integration/test_packaging.py` on SQLite.
+- The wheel bundles `migrations/` at `wealthtracker/migrations`; `wealth-tracker migrate`
+  finds it automatically from an installed package.
+- Production requires `WT_AUTO_CREATE_TABLES=false`; Compose runs migrations automatically
+  on app startup.
+
+## Frontend development
+
+The SPA lives in `apps/web` (React 19, TypeScript strict, Vite, React Router 7; no UI kit or
+state library). Styling follows the ledger design system in
+[`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) (Newsreader + IBM Plex Sans, hairlines/double rules, no
+cards/shadows; CSS tokens in `src/styles.css`).
+
+```sh
+cd apps/web
+npm ci
+npm run dev          # Vite dev server, proxies /api and /mcp to localhost:8000
+npm run build        # tsc --noEmit && vite build -> apps/web/dist
+npm run typecheck    # tsc --noEmit
+npm run preview      # serve dist on :4173 with proxy
+```
+
+- All API calls go through `src/api.ts` (`request<T>`), which adds `X-CSRF-Token` from the
+  readable `wt_csrf` cookie and handles 401 via the auth hook. In development Vite proxies
+  `/api` and `/mcp` to FastAPI on port 8000; `changeOrigin` is allowed by the backend's
+  development Origin allowlist.
+- Auth state is `src/auth.tsx`; global owner/custom-view state is `src/ownerFilter.tsx`.
+  Money formatting helpers are in `src/format.ts`; API types mirror schemas in `api.ts`.
+- Keep pages keyboard-accessible and mobile-first; the design has breakpoints at 1024/1180px
+  and a 390px mobile layout that has been smoke-tested.
+- When adding API fields, update `src/api.ts` types and the relevant form/detail page. Manual
+  changes to `apps/web/dist` are never committed.
+
+## Tests and quality gates
+
+```sh
+just test        # uv run pytest -q (126 tests)
+just test-cov    # coverage report (pytest-cov)
+just lint        # uv run ruff check . (line length 120, py312 rules)
+just typecheck   # uv run mypy src (strict checks on domain)
+just check       # lint + typecheck + test + ui-build (= tsc + vite build)
+just format      # uv run ruff format . (optional; check what it touches first)
+```
+
+- Tests use SQLite in memory (`tests/integration/conftest.py`), `httpx.ASGITransport` and
+  `pytest-asyncio` (`asyncio_mode = "auto"`). No network calls: metal provider tests
+  monkeypatch HTTP clients/responses.
+- Security tests live in `tests/integration/test_security.py`; packaging/CLI tests in
+  `tests/integration/test_packaging.py`.
+- See [`VALIDATION.md`](VALIDATION.md) for the test map, manual API smoke script and UI
+  smoke history.
+- `ruff` is the linter; no formatter is enforced by CI beyond `ruff check`. TypeScript is
+  strict and `npm run build` fails on type errors.
+- Please run `just check` before opening a PR.
+
+### MCP development
+
+- The MCP server is defined in `src/wealthtracker/mcp/server.py` using the official `mcp`
+  Python SDK v2 (`MCPServer`), mounted as Streamable HTTP at `/mcp/` (a `/mcp` request is
+  redirected 307 to `/mcp/`). Lifespan starts the SDK session manager.
+- In development an empty `WT_MCP_AUTH_TOKEN` allows local unauthenticated use; tests set a
+  token or exercise the bearer gate directly. Production requires a ≥32-char token unless
+  `WT_MCP_ENABLED=false`.
+- Tools currently take explicit `household_id` defaults (single-household beta). When
+  adding tools, reuse services (never raw SQL), keep read/write separation clear, and add
+  integration tests. OAuth 2.1 scopes (`wealth:read`/`wealth:write`) are planned.
+- Run `/docs` for REST OpenAPI; MCP client examples are in [`API_AND_MCP.md`](API_AND_MCP.md).
+
+## Packaging and release
+
+The app ships in two forms:
+
+1. **Docker image** (`Dockerfile`): Node stage builds `apps/web/dist`; Python 3.12 stage
+   installs locked dependencies via `uv sync --frozen --no-dev` with `WT_SKIP_WEB_BUILD=1`
+   (reusing the built SPA), runs as non-root UID 10001, exposes port 8000, has a `/health`
+   `HEALTHCHECK`, and starts through `scripts/docker-entrypoint.sh` (applies migrations when
+   `WT_RUN_MIGRATIONS=true`). Build with `just docker-build`; try a throwaway SQLite
+   container with `just docker-run`.
+2. **Python wheel/sdist**:
+   ```sh
+   just package     # uv build -> dist/wealth_tracker-0.1.0-py3-none-any.whl + .tar.gz
+   ```
+   `hatch_build.py` builds the SPA (`npm ci` if needed, `npm run build`) and bundles:
+   - `apps/web/dist` → `wealthtracker/static/` (the wheel serves the UI with no repo checkout);
+   - `migrations/` → `wealthtracker/migrations/`;
+   - the `wealth-tracker` console script (`wealthtracker.cli:main`).
+   Set `WT_SKIP_WEB_BUILD=1` to skip the npm build when `apps/web/dist` is already built.
+   The sdist includes the frontend sources, tests, scripts, deploy files and docs, and
+   excludes `node_modules`/build caches. Install the wheel in a clean venv and check
+   `wealth-tracker migrate`, `wealth-tracker serve`, `/` and `/health` before releasing.
+
+Versioning is manual (`version` in `pyproject.toml`, `apps/web/package.json`, FastAPI
+`app = FastAPI(version=...)` and the changelog). Update [`CHANGELOG.md`](../CHANGELOG.md) in
+the PR that changes user-facing behavior.
+
+### Resources and static files
+
+- `resources.resolve_static_dir()` checks `WT_STATIC_DIR`, then
+  `wealthtracker/static/index.html` (wheel), then `apps/web/dist/index.html` (checkout).
+  `main.py` registers the SPA fallback only when a build exists; otherwise the API/MCP still
+  run.
+- `resources.resolve_migrations_dir()` checks the packaged migrations directory first, then
+  the repo `migrations/`.
+- Path traversal in static serving is prevented by resolving and checking the candidate stays
+  inside the SPA directory.
+
+## CI
+
+`.github/workflows/ci.yml` runs on pushes and pull requests:
+
+- **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
+  `pytest -q`.
+- **frontend:** Node 22, `npm ci`, `npm run build` (`tsc --noEmit && vite build`).
+- **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
+
+Run the same checks locally with `just check` (plus `just docker-build` if Docker is
+available). The workflow needs no secrets.
+
+## Troubleshooting development
+
+| Symptom | Fix |
+|---|---|
+| `just dev` fails on port 5432 | Another Postgres is running; stop it or change the dev DB URL/port. |
+| `docker compose -f compose.dev.yaml up` errors about `.env` | Run `just setup`, or unset conflicting Compose variables. |
+| Login/register returns `403 Origin not allowed` | Use the Vite origin (`http://localhost:5173` / `http://127.0.0.1:5173`), or add your origin to `WT_ALLOWED_ORIGINS`. Check you are not calling the API from a different hostname/port. |
+| `POST /api/v1/...` returns `403 CSRF` | Send the `X-CSRF-Token` header equal to the `wt_csrf` cookie; use `src/api.ts` for browser calls. |
+| Login works but immediately 401s over a LAN IP in dev | Secure cookies/https assumptions: use HTTPS (production Compose) or localhost for dev. In dev `WT_SESSION_COOKIE_SECURE=false`; check you did not set `WT_ENVIRONMENT=production` locally. |
+| `uv run` reinstalls every time / hardlink warning | Cache and project files are on different filesystems; set `UV_LINK_MODE=copy` (already set in Docker) to silence. |
+| Python can't import `wealthtracker` | Run through `uv run` (syncs editable project) or `uv sync --extra dev`. |
+| SPA shows old build in single-port mode | Rebuild with `just ui-build` (or `just serve`), and hard-refresh the browser. |
+| Migration errors on SQLite | Some PostgreSQL-specific DDL may need SQLite handling; tests use SQLite, so run `just test` early. |
+| MCP calls from Vite dev proxy return 404/405 | Use `/mcp/` (trailing slash); Vite proxies `/mcp` to FastAPI which redirects `/mcp` → `/mcp/`. |
+| Tests leave `wealthtracker.db` | SQLite fallback file created by manual runs; it is gitignored and safe to delete. |

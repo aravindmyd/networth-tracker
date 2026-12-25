@@ -1,0 +1,148 @@
+# Architecture
+
+This is a high-level map of how Wealth Tracker fits together. For table-by-table schema
+details, service contracts and the endpoint catalogue see [`LLD.md`](LLD.md); for the stack
+choices see [`TECH_STACK.md`](TECH_STACK.md).
+
+## One service, three adapters
+
+The FastAPI process is the single source of truth. The web UI, the REST API and the MCP
+server are three adapters over the same domain-service layer, so money math, household
+scoping and audit events are identical no matter who calls them.
+
+```mermaid
+flowchart LR
+    Browser["React SPA<br/>(apps/web)"] -->|"/api/v1<br/>cookie + CSRF"| API["FastAPI REST routes"]
+    Agents["MCP clients<br/>(AI assistants)"] -->|"/mcp/<br/>Bearer token"| MCP["MCP server<br/>(Streamable HTTP)"]
+    API --> Services["services/<br/>transactions + audit"]
+    MCP --> Services
+    Services --> Domain["domain/<br/>pure calculations"]
+    Services --> DB[("PostgreSQL<br/>SQLAlchemy async")]
+    API --> Static["Built SPA<br/>static files"]
+    Scheduler["APScheduler<br/>metal-rate refresh"] --> Services
+```
+
+- **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
+  Caddy terminates TLS and reverse-proxies to it. PostgreSQL runs in a separate container.
+- **In development**, Vite serves the SPA on port 5173 and proxies `/api` and `/mcp` to
+  FastAPI on port 8000. PostgreSQL is started by `compose.dev.yaml` (or use SQLite).
+- **Packaging**, the React build is bundled into the Python wheel at `wealthtracker/static`
+  and Alembic migrations at `wealthtracker/migrations`, so the wheel is self-contained.
+
+## Request lifecycle
+
+1. **Middleware** (`security.py`, `auth/csrf.py`) runs first: HTTPS redirect (production),
+   security headers/CSP/no-store, authentication cookie lookup, CSRF double-submit check
+   and Origin validation for unsafe `/api/v1/*` requests.
+2. **Route handler** (`api/routes/*`) validates the request with Pydantic schemas from
+   `schemas.py` and resolves the current user, household and session.
+3. **Service layer** (`services/*`) performs the business operation inside one database
+   transaction, calls pure functions in `domain/*` for math, and appends an
+   `activity_events` audit row.
+4. **ORM models** (`models.py`) persist data with SQLAlchemy 2.0 async. All household data
+   is scoped by `household_id`; cross-household IDs look like 404s.
+5. **Errors** are translated centrally: domain rule violations → 400 `{ "detail": ... }`,
+   missing records → 404, validation → 422, auth → 401/403, throttling → 429.
+
+## Backend layout
+
+```text
+src/wealthtracker/
+├── main.py              FastAPI assembly, lifespan, middleware, /mcp mount, SPA fallback
+├── cli.py               `wealth-tracker serve|migrate` entry point
+├── resources.py         Locate bundled SPA build and migrations (wheel or checkout)
+├── config.py            Pydantic settings (WT_* env vars), production guardrails
+├── security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer-token gate
+├── db.py                Async engine/session setup
+├── models.py            SQLAlchemy ORM models (20 application tables)
+├── schemas.py           Pydantic request/response schemas (SecretStr password fields)
+├── domain/              Pure, I/O-free logic: money, amortization, net worth, disposal,
+│                        returns/XIRR, business + investment ledgers, metals, dates
+├── services/            Transactional orchestration: networth, assets, loans, insurance,
+│                        income, accounts, views, history, metal_rates, investments, audit
+├── api/
+│   ├── deps.py          Session/user/household dependencies
+│   └── routes/          auth, account, views, core (assets/loans), insurance, income,
+│                        history, metal_rates
+├── auth/                Argon2id passwords, cookies, CSRF, session tokens, rate limiting
+├── mcp/server.py        MCP tools + resources
+└── jobs/scheduler.py    Daily metal-rate refresh (Asia/Kolkata)
+```
+
+### Key design rules
+
+- **Money is integer paise** everywhere (DB `BigInteger`, API JSON integers). Rates and
+  weights use `Numeric`, never floats. Display formatting lives in `domain/formatting.py`
+  and the TypeScript `format.ts`.
+- **No hard deletes for financial history** where possible: assets are archived/restored or
+  sold, loans are closed; explicit removal endpoints exist for correcting mistakes and are
+  audited.
+- **Audit everything**: every financial mutation writes an `activity_events` row with
+  actor, source (`web` / `agent` / `import`) and before/after context where useful.
+- **One transaction per service call**: validation errors do not leave partial writes.
+- **Single-household beta**: the current auth model has one household with one owner login;
+  MCP tools still accept explicit `household_id` defaults. Invites, per-member logins and
+  OAuth token tenant binding are planned.
+
+## Data model at a glance
+
+| Area | Tables |
+|---|---|
+| Household & access | `households`, `owners`, `custom_views`, `users`, `user_sessions`, `agent_tokens` |
+| Assets & ledgers | `assets`, `asset_valuations`, `disposals`, `business_transactions`, `investment_transactions` |
+| Loans | `loans`, `loan_schedule_items`, `loan_payments` |
+| Insurance & income | `insurance_policies`, `premium_payments`, `income_records` |
+| History & rates | `monthly_snapshots`, `metal_rates`, `activity_events` |
+
+Exact columns and relationships are in [`LLD.md` §5](LLD.md#5-data-model).
+
+## Frontend
+
+```text
+apps/web/src/
+├── api.ts               Typed fetch wrapper, CSRF header, 401 handling, API types
+├── auth.tsx             AuthContext + RequireAuth route guard
+├── ownerFilter.tsx      Global household/member/custom-view selection (persisted)
+├── format.ts / labels.ts / metals.ts
+├── styles.css           Ledger design system (tokens + components)
+├── components/          Layout, Chart, ActivityFeed, ErrorBoundary, MetalFields, ui
+└── pages/               Login, Register, Dashboard, Assets, AssetDetail, Loans,
+                         LoanDetail, Insurance, History, Settings
+```
+
+Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/history`,
+`/settings`, `/login`, `/register`. The SPA is same-origin in production; there is no CORS
+middleware by design. The design tokens and component rules live in
+[`DESIGN_GUIDE.md`](DESIGN_GUIDE.md).
+
+## MCP integration
+
+The official `mcp` Python SDK exposes Streamable HTTP at `/mcp/` (the app redirects `/mcp`
+→ `/mcp/` for clients that omit the trailing slash). Tools cover reading net worth, assets,
+loans and activity plus controlled writes for assets, valuations, disposals, loans,
+payments, prepayments and closing. A `wealth://household/summary` resource and asset/loan
+resource templates are also available.
+
+Authentication is currently an interim static bearer token (`WT_MCP_AUTH_TOKEN`) because
+OAuth 2.1 was deferred. In production, MCP must have a token of at least 32 characters or
+be disabled with `WT_MCP_ENABLED=false`. Do not expose MCP to untrusted networks until
+OAuth 2.1 with per-token household binding is implemented. Details and examples:
+[`API_AND_MCP.md`](API_AND_MCP.md).
+
+## Background jobs
+
+APScheduler runs inside the app process. The implemented job refreshes gold/silver rates
+daily at 10:00 Asia/Kolkata from GoodReturns (or the optional spot provider), revaluing
+metal assets while keeping the last good rate on failure. Month-end snapshots, reminder
+emails and stale-valuation checks are planned (see [`LLD.md` §11](LLD.md#11-jobs-planned-apscheduler-ist)).
+
+## Deployment topology
+
+```text
+Internet/LAN ──HTTPS──> Caddy (80/443) ──HTTP──> app:8000 ──> db:5432 (Postgres)
+                        [certificates]          [FastAPI + SPA + MCP]   [volume]
+```
+
+Compose files, Caddy configs, scripts and the backup/restore flow are documented in
+[`DEPLOYMENT.md`](DEPLOYMENT.md). Local development is documented in
+[`DEVELOPMENT.md`](DEVELOPMENT.md).

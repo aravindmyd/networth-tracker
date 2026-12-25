@@ -1,5 +1,8 @@
 """Application configuration loaded from the environment."""
 
+from typing import Any, Literal
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +18,9 @@ class Settings(BaseSettings):
     # Production: set WT_DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/db
     database_url: str = "sqlite+aiosqlite:///./wealthtracker.db"
     auto_create_tables: bool = True  # create tables on startup (dev). Use Alembic in production.
+    # Optional path to a built SPA directory (containing index.html). When empty, the packaged
+    # wheel's static build and the repo's apps/web/dist are tried automatically.
+    static_dir: str = ""
 
     secret_key: str = "change-me"
     session_cookie_secure: bool = False  # forced True in production (see cookies_secure)
@@ -24,7 +30,14 @@ class Settings(BaseSettings):
     # development (override with WT_FORCE_HTTPS=true/false); HTTPS is expected to terminate at
     # the reverse proxy with uvicorn `--proxy-headers` configured.
     force_https: bool | None = None
-    session_cookie_samesite: str = "lax"
+    session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+
+    @field_validator("force_https", mode="before")
+    @classmethod
+    def _blank_force_https_is_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
     auth_max_login_attempts: int = 5
     auth_login_window_seconds: int = 300
     # Comma-separated extra origins allowed for unsafe API requests; development also allows

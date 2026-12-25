@@ -1,0 +1,24 @@
+# Local development infrastructure only (Postgres on localhost:5432).
+# Started by `just infra` / `just dev`; the prod/home-lab stack is compose.yaml.
+name: wealth-tracker-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wealth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wealth}
+      POSTGRES_DB: ${POSTGRES_DB:-wealthtracker}
+    ports:
+      - "5432:5432"
+    volumes:
+      - wealthtracker_dev_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wealth} -d ${POSTGRES_DB:-wealthtracker}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  wealthtracker_dev_pgdata:

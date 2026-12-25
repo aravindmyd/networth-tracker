@@ -11,8 +11,10 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 **provided the connection is HTTPS in any real deployment**:
 
 - **Transport security is TLS/HTTPS.** In production the app redirects HTTP→HTTPS, sends HSTS,
-  and marks both auth cookies `Secure`. Terminate TLS at a reverse proxy and run uvicorn with
-  `--proxy-headers` (trusted proxy) so the app sees `https`.
+  and marks both auth cookies `Secure`. The bundled Docker Compose stack terminates TLS with
+  Caddy (`compose.yaml`, `deploy/caddy/`); with another reverse proxy, terminate TLS there and
+  ensure uvicorn sees `https` via trusted proxy headers (`--proxy-headers` /
+  `FORWARDED_ALLOW_IPS`). See [`DEPLOYMENT.md`](DEPLOYMENT.md).
 - **Client-side password hashing is deliberately not used.** Hashing the password in JS would
   just make the hash the replayable credential in the request, does not remove it from DevTools,
   and weakens the server-side password hashing. Passwords are sent once over TLS and immediately
@@ -95,18 +97,23 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 ### Production configuration guardrails
 At startup, `WT_ENVIRONMENT=production` fails closed unless:
 - `WT_SECRET_KEY` is set to a non-default value of at least 32 characters;
-- `WT_AUTO_CREATE_TABLES=false` (apply migrations with `just migrate`);
+- `WT_AUTO_CREATE_TABLES=false` (apply migrations with `just migrate`; the Compose entrypoint
+  runs `wealth-tracker migrate` on startup);
 - `WT_MCP_AUTH_TOKEN` is at least 32 characters if MCP is enabled, or `WT_MCP_ENABLED=false`.
 Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECURE`.
 
 ### MCP endpoint (interim gate)
 OAuth 2.1 is still pending. Until then:
+- The endpoint is mounted at `/mcp/`; a request to `/mcp` is redirected (307) to `/mcp/` so
+  clients that omit the trailing slash work.
 - If `WT_MCP_AUTH_TOKEN` is set, every `/mcp/...` request must send
   `Authorization: Bearer <token>` (constant-time compare). Missing/wrong token → 401 with
   `WWW-Authenticate: Bearer`.
 - If empty: development allows local unauthenticated MCP use; production fails closed (startup
   error; requests return 503 if reached).
 - `WT_MCP_ENABLED=false` disables the endpoint (404).
+- `scripts/bootstrap.sh` generates a random 64-hex-character token for Docker Compose; store
+  it only in `.env` and trusted client configuration.
 - MCP tools currently take `household_id` arguments and assume a single-household deployment;
   OAuth tokens and tenant binding are part of the pending OAuth milestone. Do not expose MCP
   to untrusted networks until OAuth 2.1 is implemented.
@@ -131,6 +138,7 @@ OAuth 2.1 is still pending. Until then:
 | `WT_FORCE_HTTPS` | unset | blank → true in production / false otherwise; explicit true/false overrides |
 | `WT_SECRET_KEY` | change-me | production requires ≥32 random chars |
 | `WT_SESSION_COOKIE_SECURE` | false | forced true in production |
+| `WT_SESSION_COOKIE_SAMESITE` | lax | `lax`/`strict`/`none` for both auth cookies |
 | `WT_SESSION_TTL_DAYS` | 14 | session lifetime |
 | `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins for unsafe requests |
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` | 5 | failed attempts per IP+email per window |
@@ -141,18 +149,28 @@ OAuth 2.1 is still pending. Until then:
 
 ## 4. Production checklist
 
-1. Put the app behind a TLS reverse proxy (Caddy/Nginx/ALB) with HTTPS only; forward
-   `X-Forwarded-Proto` and run uvicorn with `--proxy-headers` and a trusted forwarded-IP list.
-2. Set `WT_ENVIRONMENT=production`, a random 32+ character `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES=false`,
-   `WT_FORCE_HTTPS=true` (default in prod), and your real `WT_DATABASE_URL`.
-3. Choose MCP: set a random `WT_MCP_AUTH_TOKEN` (≥32 chars) and give it only to trusted agents,
-   or set `WT_MCP_ENABLED=false` until OAuth 2.1 is ready.
-4. Run `just migrate` against Postgres as a release step; back up the database (PITR) and
-   protect `.env`/secrets outside the repo.
+The fastest secure path is the bundled Compose stack (`./scripts/bootstrap.sh` then
+`docker compose up -d --build`; details in [`DEPLOYMENT.md`](DEPLOYMENT.md)):
+
+1. Put the app behind HTTPS: Caddy is included in `compose.yaml` (automatic Let's Encrypt for
+   a public `WT_DOMAIN`, internal CA for `localhost`/LAN via `Caddyfile.internal`), or use your
+   own TLS reverse proxy with `X-Forwarded-Proto`, trusted proxy headers and loopback-only app
+   port.
+2. Use production mode with a random 32+ character `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES=false`,
+   `WT_FORCE_HTTPS=true` (default in prod), and a real `WT_DATABASE_URL`. `bootstrap.sh` and
+   `compose.yaml` do this for you; verify `.env` permissions (`600`) and never commit it.
+3. Choose MCP: keep the generated random `WT_MCP_AUTH_TOKEN` (≥32 chars) for trusted agents
+   only, or set `WT_MCP_ENABLED=false` until OAuth 2.1 is ready. Do not expose `/mcp/` to the
+   internet.
+4. Run migrations automatically via the container entrypoint (`WT_RUN_MIGRATIONS=true` in
+   Compose) or `wealth-tracker migrate` / `just migrate`; schedule `scripts/backup.sh`
+   (gzipped `pg_dump` with retention) and copy backups off-host.
 5. Set email provider keys if/when reminders/password reset are implemented; do not deploy
    local `.env.example` defaults.
 6. Use strong unique household passwords (12+ chars); change any existing short password via
    Settings → Change password.
+7. Keep host OS/Docker/Postgres updated, rebuild after upgrades, and review the deployment
+   security checklist in [`DEPLOYMENT.md`](DEPLOYMENT.md#security-checklist-for-self-hosting).
 
 ## 5. Tests
 
@@ -162,7 +180,9 @@ flags (`HttpOnly`, `SameSite=Lax`, Secure option, non-HttpOnly CSRF), login rate
 Retry-After, clear on success), CSRF token + Origin rejection (evil origin, same-origin, dev Vite
 origin, cross-site login), security headers/no-store/HSTS/CSP, HTTPS redirect in middleware,
 production configuration guardrails, MCP bearer-token gate (401/404/503/200 wrapper + actual
-`/mcp/` endpoint), and password change policy.
+`/mcp/` endpoint and `/mcp` redirect), and password change policy. Packaging/CLI tests in
+`tests/integration/test_packaging.py` cover the example env file and migration CLI; CI also
+builds the wheel and Docker image.
 
 ## 6. Still pending (security-focused auth milestones)
 
@@ -176,6 +196,8 @@ production configuration guardrails, MCP bearer-token gate (401/404/503/200 wrap
 - TOTP 2FA and recovery codes.
 - Session-management UI in Settings (API already lists/revokes sessions; UI still pending).
 - Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
-- Dependency/security scanning in CI, automated browser E2E in CI, backups, monitoring, and
-  secret management for deployment.
-- Password hashes remain the only credential store; there is no MFA yet.
+- Dependency/security scanning in CI, automated browser E2E, monitoring/error tracking, and
+  automated off-host backup rotation/verification.
+- Password hashes remain the only credential store; there is no MFA yet. Database backups
+  (`scripts/backup.sh`) exist but are manual/scheduled by the operator and contain sensitive
+  financial data — store them encrypted and off-host, and protect `.env` secrets separately.
