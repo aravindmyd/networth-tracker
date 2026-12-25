@@ -333,19 +333,121 @@ async def update_loan(
     loan = await session.get(Loan, loan_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
-    for key, value in payload.model_dump(exclude_unset=True).items():
-        if value is not None:
+
+    data = payload.model_dump(exclude_unset=True)
+    term_keys = _TERM_FIELDS & data.keys()
+    if term_keys:
+        if loan.status != "active":
+            raise DomainError("a closed loan cannot be re-termed")
+        payment_count = int(
+            (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(LoanPayment)
+                    .where(LoanPayment.loan_id == loan.id)
+                )
+            )
+            or 0
+        )
+        if payment_count:
+            raise DomainError("loan terms cannot be changed after payments have been recorded")
+        await _apply_terms(session, loan, data)
+
+    for key in ("name", "lender", "owner", "type", "collateral"):
+        if key not in data or data[key] is None:
+            continue
+        value = data[key]
+        if key == "type":
+            loan.type = value.value if hasattr(value, "value") else str(value)
+        elif key in ("lender", "owner"):
+            setattr(loan, key, str(value).strip() or None)
+        else:
             setattr(loan, key, value)
+
     await record_activity(
         session,
         household_id=household_id,
         action="loan.updated",
-        summary=f"{loan.name} updated",
+        summary=f"{loan.name} {'terms' if term_keys else 'details'} updated",
         entity_type="loan",
         entity_id=loan.id,
     )
     await session.commit()
     return loan
+
+
+_TERM_FIELDS = {
+    "principal_paise",
+    "annual_rate_pct",
+    "tenure_months",
+    "emi_paise",
+    "first_due_on",
+    "opening_paid_instalments",
+}
+
+
+async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
+    """Rebuild a loan's schedule from edited original terms (no payments recorded yet)."""
+    principal = int(data.get("principal_paise", loan.principal_paise) or 0)
+    if principal <= 0:
+        raise DomainError("principal must be positive")
+
+    rate_text = data.get("annual_rate_pct")
+    if "annual_rate_pct" in data and rate_text not in (None, ""):
+        try:
+            rate = Decimal(rate_text)
+        except Exception as exc:  # noqa: BLE001
+            raise DomainError("annual_rate_pct must be a number") from exc
+    else:
+        rate = loan.annual_rate_pct
+
+    tenure = int(data["tenure_months"]) if data.get("tenure_months") is not None else loan.tenure_months
+    if tenure < 0:
+        raise DomainError("tenure_months cannot be negative")
+    first_due = data.get("first_due_on", loan.first_due_on)
+    opening_raw = (
+        data.get("opening_paid_instalments", loan.opening_paid_instalments)
+    )
+    emi_provided = "emi_paise" in data
+    emi_override = data.get("emi_paise")
+
+    if tenure > 0:
+        auto_emi = int(emi_amount(principal, rate, tenure))
+        if emi_provided:
+            emi = int(emi_override) if emi_override is not None else auto_emi
+        elif any(key in data for key in ("principal_paise", "annual_rate_pct", "tenure_months")):
+            emi = auto_emi
+        else:
+            emi = int(loan.emi_paise) or auto_emi
+        if emi <= 0:
+            raise DomainError("emi_paise must be positive")
+        full_schedule = build_schedule(principal, rate, tenure, emi=emi, first_due_date=first_due)
+        opening_paid = _auto_paid_instalments(full_schedule, date.today()) if opening_raw is None else int(opening_raw)
+        if opening_paid < 0:
+            raise DomainError("opening_paid_instalments cannot be negative")
+        if opening_paid >= tenure:
+            raise DomainError("all instalments are already paid; the loan would be closed")
+        lines = full_schedule[opening_paid:]
+        outstanding = int(full_schedule[opening_paid - 1].balance) if opening_paid > 0 else principal
+        remaining_total = sum(int(line.emi) for line in lines)
+    else:
+        # Bullet / interest-only loan: no schedule, principal only.
+        emi = 0
+        lines = []
+        opening_paid = 0
+        outstanding = principal
+        remaining_total = principal
+
+    await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id))
+    await _insert_schedule(session, loan.id, lines)
+    loan.principal_paise = principal
+    loan.annual_rate_pct = rate
+    loan.tenure_months = tenure
+    loan.emi_paise = emi
+    loan.first_due_on = first_due
+    loan.opening_paid_instalments = opening_paid
+    loan.outstanding_principal_paise = outstanding
+    loan.remaining_total_paise = remaining_total
 
 
 async def list_payments(

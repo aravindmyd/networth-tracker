@@ -213,6 +213,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - Service keeps denormalised `outstanding_principal_paise` and `remaining_total_paise` on `loans`; payments reduce both; prepayment rebuilds the schedule and recomputes remaining total.
 - **Loans already running when added** (`opening_paid_instalments`): build the full original schedule from `first_due_on`, then skip the first `N` instalments. `N` is explicit when supplied, otherwise auto-counted as the number of due dates on/before today (past-dated `first_due_on` only). Stored schedule = remaining instalments with **original numbers preserved**; outstanding principal = closing balance after the skipped instalments; remaining total = sum of remaining EMIs. `N` must be `< tenure_months`.
 - Instalment lookup for payments = `opening_paid_instalments + count(non-prepayment payments) + 1`; prepayments do not advance it. Prepayment recasts renumber the new schedule from that next unpaid number and keep `tenure_months = paid_before + remaining_lines` (reduce-tenure shortens it; reduce-EMI keeps it). Fully prepaying clears the schedule and remaining total.
+- **Editing a loan** (`PATCH /loans/{id}`): metadata (name, type, lender, owner, collateral) is editable at any time. Term fields (`principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `opening_paid_instalments`) are editable only while the loan is active and **zero payments** have been recorded: the full original schedule is rebuilt from the edited terms, skipping the paid instalments, and outstanding/remaining total are recomputed. When any of principal/rate/tenure changes, EMI is recalculated unless `emi_paise` is explicitly sent (`null` = recalculate). Once a payment exists the terms are locked (metadata still editable); closed loans are metadata-only. The UI shows the fields only while editable.
 
 ### 6.4 Net worth `[built]`
 - Active assets: `Σ current_value_paise`; `invested` separately; allocation per category with share %.
@@ -279,7 +280,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | GET | `/loans?status=active\|closed\|all&type=&owner=` | list |
 | POST | `/loans` | create + generate schedule |
 | GET | `/loans/{id}` | detail |
-| PATCH | `/loans/{id}` | edit display fields (name, lender, owner, collateral) `[built]`; recast terms `[planned]` |
+| PATCH | `/loans/{id}` | edit metadata any time; edit and rebuild terms (principal, rate, tenure, EMI, first due, opening paid) while active with no payments `[built]` |
 | GET | `/loans/{id}/schedule` | schedule items |
 | POST | `/loans/{id}/payments` | record instalment (split auto-filled if omitted) |
 | POST | `/loans/{id}/prepayments` | extra principal `{amount_paise, mode: reduce_tenure\|reduce_emi}` |
@@ -441,16 +442,17 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income,
 history/activity and metal-rate** services + REST; MCP server (13 tools + resources); SQLite/Postgres config;
-Docker/Compose/Just/Alembic; **62 backend tests**; React SPA in `apps/web` (see §16) with family-member
-(owner) management in Settings, real owner tabs on the Dashboard and owner-filtered net worth, and owner
-selection when adding assets/loans.
+Docker/Compose/Just/Alembic; **66 backend tests**; React SPA in `apps/web` (see §16) with family-member
+(owner) management in Settings, real owner tabs on the Dashboard and owner-filtered net worth, owner
+selection when adding assets/loans, and an **Edit loan** panel (metadata always; terms until the first
+payment, with schedule rebuild).
 
 **Next (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints.
 2. User invites (separate logins for family members; owners are labels, not logins), TOTP 2FA.
 3. Jobs + email + live metal-rate provider; reminders + `GET /upcoming`.
 4. Harden API: error envelope, `Idempotency-Key`, pagination, date filters, typed MCP output schemas.
-5. Partial disposals (quantity fields), loan term recast on PATCH, schedule/payment detail enhancements.
+5. Partial disposals (quantity fields), payments list in the loan UI, schedule/payment detail enhancements.
 6. Seed/import of the existing sheet data (CSV templates + sheet-specific importer) and import UI.
 
 ---

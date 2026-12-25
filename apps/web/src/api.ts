@@ -201,6 +201,7 @@ export interface Loan {
   annual_rate_pct: number | string;
   tenure_months: number;
   emi_paise: number;
+  first_due_on: string | null;
   opening_paid_instalments: number;
   outstanding_principal_paise: number;
   remaining_total_paise: number;
@@ -250,6 +251,31 @@ export interface CloseLoanInput {
   final_payment_paise?: number;
   closure_type?: string;
   note?: string;
+}
+
+export interface LoanUpdateInput {
+  name?: string;
+  lender?: string;
+  owner?: string;
+  type?: LoanType;
+  principal_paise?: number;
+  annual_rate_pct?: string;
+  tenure_months?: number;
+  emi_paise?: number | null;
+  first_due_on?: string | null;
+  opening_paid_instalments?: number | null;
+}
+
+export interface LoanPayment {
+  id: number;
+  on: string;
+  amount_paise: number;
+  principal_paise: number;
+  interest_paise: number;
+  fees_paise: number;
+  mode: string | null;
+  note: string | null;
+  is_prepayment: boolean;
 }
 
 export interface NetWorthAssetLine {
@@ -387,7 +413,10 @@ export const api = {
   listLoans: (status: LoanStatusFilter) => request<Loan[]>(`/loans?status=${status}`),
   getLoan: (id: number) => request<Loan>(`/loans/${id}`),
   createLoan: (body: LoanCreateInput) => request<Loan>('/loans', { method: 'POST', body }),
+  updateLoan: (id: number, body: LoanUpdateInput) =>
+    request<Loan>(`/loans/${id}`, { method: 'PATCH', body }),
   getLoanSchedule: (id: number) => request<ScheduleItem[]>(`/loans/${id}/schedule`),
+  listLoanPayments: (id: number) => request<LoanPayment[]>(`/loans/${id}/payments`),
   recordLoanPayment: (id: number, body: PaymentInput) =>
     request<{ id: number; amount_paise: number }>(`/loans/${id}/payments`, { method: 'POST', body }),
   recordPrepayment: (id: number, body: PrepaymentInput) =>

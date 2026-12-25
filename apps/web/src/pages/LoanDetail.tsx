@@ -6,6 +6,9 @@ import {
   errorMessage,
   type CloseLoanInput,
   type Loan,
+  type LoanPayment,
+  type LoanType,
+  type LoanUpdateInput,
   type PaymentInput,
   type PrepaymentMode,
   type ScheduleItem,
@@ -25,12 +28,13 @@ import {
   paiseToRupeesInput,
   rupeesToPaise,
 } from '../format';
-import { loanTypeLabel, statusLabel } from '../labels';
+import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
 import { useApi } from '../useApi';
 
 interface LoanDetailData {
   loan: Loan;
   schedule: ScheduleItem[];
+  payments: LoanPayment[];
 }
 
 export default function LoanDetailPage() {
@@ -45,14 +49,19 @@ export default function LoanDetailPage() {
     reload,
   } = useApi<LoanDetailData>(() => {
     if (!validId) return Promise.reject(new ApiError(404, 'That loan could not be found.'));
-    return Promise.all([api.getLoan(loanId), api.getLoanSchedule(loanId)]).then(
-      ([loan, schedule]) => ({ loan, schedule }),
-    );
+    return Promise.all([
+      api.getLoan(loanId),
+      api.getLoanSchedule(loanId),
+      api.listLoanPayments(loanId),
+    ]).then(([loan, schedule, payments]) => ({ loan, schedule, payments }));
   }, [loanId, validId]);
 
   const [closeNotice, setCloseNotice] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
+  const payments = data?.payments ?? [];
   const isActive = loan?.status === 'active';
   const isBullet = loan ? loan.tenure_months === 0 : false;
 
@@ -60,6 +69,12 @@ export default function LoanDetailPage() {
     setCloseNotice(message);
     reload();
     window.scrollTo(0, 0);
+  }
+
+  function handleSaved(updated: Loan) {
+    setEditing(false);
+    setEditNotice(`${updated.name} updated.`);
+    reload();
   }
 
   const sub = loan
@@ -72,8 +87,23 @@ export default function LoanDetailPage() {
         title={loan?.name ?? 'Loan'}
         sub={sub}
         back={{ to: '/loans', label: 'Back to loans' }}
+        actions={
+          loan ? (
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                setEditNotice(null);
+                setEditing((open) => !open);
+              }}
+            >
+              {editing ? 'Close edit' : 'Edit loan'}
+            </button>
+          ) : undefined
+        }
       />
 
+      {editNotice && <Notice>{editNotice}</Notice>}
       {loading && !loan && !error && <Loading label="Loading loan…" />}
 
       {error && (
@@ -144,6 +174,15 @@ export default function LoanDetailPage() {
             </dl>
           </section>
 
+          {editing && (
+            <EditLoanForm
+              loan={loan}
+              canEditTerms={isActive && payments.length === 0}
+              onSaved={handleSaved}
+              onCancel={() => setEditing(false)}
+            />
+          )}
+
           {!isActive && (
             <>
               <p className="state-note">
@@ -178,6 +217,286 @@ export default function LoanDetailPage() {
         </>
       )}
     </div>
+  );
+}
+
+function EditLoanForm({
+  loan,
+  canEditTerms,
+  onSaved,
+  onCancel,
+}: {
+  loan: Loan;
+  canEditTerms: boolean;
+  onSaved: (loan: Loan) => void;
+  onCancel: () => void;
+}) {
+  const isBullet = loan.tenure_months === 0;
+  const { data: owners } = useApi(() => api.listOwners(), []);
+  const [name, setName] = useState(loan.name);
+  const [type, setType] = useState<LoanType>(loan.type as LoanType);
+  const [lender, setLender] = useState(loan.lender ?? '');
+  const [owner, setOwner] = useState(loan.owner ?? '');
+  const [principal, setPrincipal] = useState(paiseToRupeesInput(loan.principal_paise));
+  const [rate, setRate] = useState(formatRateNumber(loan.annual_rate_pct));
+  const [tenure, setTenure] = useState(String(loan.tenure_months));
+  const [emi, setEmi] = useState(loan.emi_paise > 0 ? paiseToRupeesInput(loan.emi_paise) : '');
+  const [firstDue, setFirstDue] = useState(loan.first_due_on ?? '');
+  const [openingPaid, setOpeningPaid] = useState(String(loan.opening_paid_instalments));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const ownerOptions = (owners ?? []).filter(
+    (option) => option.active || option.name === loan.owner,
+  );
+  if (loan.owner && !ownerOptions.some((option) => option.name === loan.owner)) {
+    ownerOptions.push({ id: -1, name: loan.owner, active: false });
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('Enter a name for the loan.');
+      return;
+    }
+
+    const body: LoanUpdateInput = {
+      name: trimmedName,
+      type,
+      lender: lender.trim(),
+      owner,
+    };
+
+    if (canEditTerms) {
+      const principalPaise = rupeesToPaise(principal);
+      if (principalPaise === null || principalPaise <= 0) {
+        setError('Enter the loan principal in rupees, for example 500000.');
+        return;
+      }
+      body.principal_paise = principalPaise;
+      if (isBullet) {
+        body.annual_rate_pct = '0';
+        body.tenure_months = 0;
+        body.emi_paise = null;
+        body.first_due_on = null;
+        body.opening_paid_instalments = 0;
+      } else {
+        const rateText = rate.trim();
+        if (!/^\d+(\.\d+)?$/.test(rateText)) {
+          setError('Enter the annual interest rate as a number, for example 9.5.');
+          return;
+        }
+        const tenureText = tenure.trim();
+        if (!/^\d+$/.test(tenureText) || Number(tenureText) < 1) {
+          setError('Enter the tenure in months as a whole number, for example 24.');
+          return;
+        }
+        let emiPaise: number | null = null;
+        if (emi.trim() !== '') {
+          const parsedEmi = rupeesToPaise(emi);
+          if (parsedEmi === null || parsedEmi <= 0) {
+            setError('Enter the EMI in rupees, or leave it blank to calculate it.');
+            return;
+          }
+          emiPaise = parsedEmi;
+        }
+        let openingPaidCount: number | null = null;
+        if (openingPaid.trim() !== '') {
+          if (!/^\d+$/.test(openingPaid.trim())) {
+            setError('Enter the number of EMIs already paid as a whole number, or leave it blank.');
+            return;
+          }
+          openingPaidCount = Number(openingPaid.trim());
+          if (openingPaidCount >= Number(tenureText)) {
+            setError('EMIs already paid must be less than the tenure. A fully paid loan is closed.');
+            return;
+          }
+        }
+        body.annual_rate_pct = rateText;
+        body.tenure_months = Number(tenureText);
+        body.emi_paise = emiPaise;
+        body.first_due_on = firstDue || null;
+        body.opening_paid_instalments = openingPaidCount;
+      }
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateLoan(loan.id, body);
+      onSaved(updated);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2 className="serif">Edit loan</h2>
+      <p className="panel-intro">
+        Update the loan's name, type, lender or owner. Principal, rate, tenure, EMI, first EMI date
+        and EMIs already paid can be corrected until the first payment is recorded.
+      </p>
+      <form className="form" onSubmit={handleSubmit} noValidate>
+        <div className="form-grid">
+          <Field label="Loan name" htmlFor="edit-loan-name">
+            <input
+              id="edit-loan-name"
+              className="input"
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Type" htmlFor="edit-loan-type">
+            <select
+              id="edit-loan-type"
+              className="input"
+              value={type}
+              onChange={(event) => setType(event.target.value as LoanType)}
+            >
+              {LOAN_TYPES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Lender" htmlFor="edit-loan-lender" hint="Optional.">
+            <input
+              id="edit-loan-lender"
+              className="input"
+              type="text"
+              value={lender}
+              onChange={(event) => setLender(event.target.value)}
+              placeholder="e.g. HDFC Bank"
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Owner" htmlFor="edit-loan-owner">
+            <select
+              id="edit-loan-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {ownerOptions.map((option) => (
+                <option key={option.id} value={option.name}>
+                  {option.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+
+        {canEditTerms ? (
+          <>
+            <h3 className="serif form-subhead">Loan terms</h3>
+            <div className="form-grid">
+              <Field label="Principal (₹)" htmlFor="edit-loan-principal">
+                <input
+                  id="edit-loan-principal"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={principal}
+                  onChange={(event) => setPrincipal(event.target.value)}
+                  autoComplete="off"
+                />
+              </Field>
+              {!isBullet && (
+                <>
+                  <Field label="Annual interest rate (% p.a.)" htmlFor="edit-loan-rate">
+                    <input
+                      id="edit-loan-rate"
+                      className="input fig"
+                      type="text"
+                      inputMode="decimal"
+                      value={rate}
+                      onChange={(event) => setRate(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field label="Tenure (months)" htmlFor="edit-loan-tenure">
+                    <input
+                      id="edit-loan-tenure"
+                      className="input fig"
+                      type="text"
+                      inputMode="numeric"
+                      value={tenure}
+                      onChange={(event) => setTenure(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field
+                    label="EMI (₹)"
+                    htmlFor="edit-loan-emi"
+                    hint="Leave blank to recalculate from principal, rate and tenure."
+                  >
+                    <input
+                      id="edit-loan-emi"
+                      className="input fig"
+                      type="text"
+                      inputMode="decimal"
+                      value={emi}
+                      onChange={(event) => setEmi(event.target.value)}
+                      placeholder="Calculated automatically"
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field label="First EMI due on" htmlFor="edit-loan-first-due" hint="Optional.">
+                    <input
+                      id="edit-loan-first-due"
+                      className="input"
+                      type="date"
+                      value={firstDue}
+                      onChange={(event) => setFirstDue(event.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="EMIs already paid"
+                    htmlFor="edit-loan-opening-paid"
+                    hint="Leave blank to count EMIs whose due date has passed."
+                  >
+                    <input
+                      id="edit-loan-opening-paid"
+                      className="input fig"
+                      type="text"
+                      inputMode="numeric"
+                      value={openingPaid}
+                      onChange={(event) => setOpeningPaid(event.target.value)}
+                      placeholder="e.g. 57"
+                      autoComplete="off"
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+          </>
+        ) : (
+          <p className="hint form-hint">
+            Payments have been recorded (or the loan is closed), so principal, rate, tenure, EMI,
+            first EMI date and EMIs already paid are locked. Name, type, lender and owner can still
+            be edited. Close and re-add the loan to change its structure.
+          </p>
+        )}
+
+        {error && <ErrorNote message={error} />}
+        <div className="form-actions">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 

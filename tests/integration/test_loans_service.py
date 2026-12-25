@@ -7,7 +7,13 @@ from sqlalchemy import select
 from wealthtracker.domain.amortization import emi_amount
 from wealthtracker.domain.dates import add_months
 from wealthtracker.models import Household, Loan, LoanScheduleItem
-from wealthtracker.schemas import CloseLoanRequest, LoanCreate, PaymentCreate, PrepaymentCreate
+from wealthtracker.schemas import (
+    CloseLoanRequest,
+    LoanCreate,
+    LoanUpdate,
+    PaymentCreate,
+    PrepaymentCreate,
+)
 from wealthtracker.services import loans as loans_service
 from wealthtracker.services.errors import DomainError
 
@@ -309,3 +315,130 @@ async def test_opening_paid_instalments_must_be_less_than_tenure(session):
                 opening_paid_instalments=12,
             ),
         )
+
+
+async def test_update_loan_terms_rebuilds_schedule(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Draft loan",
+            principal_paise=10_000_000,
+            annual_rate_pct="0",
+            tenure_months=10,
+            opening_paid_instalments=0,
+        ),
+    )
+
+    updated = await loans_service.update_loan(
+        session,
+        loan.id,
+        1,
+        LoanUpdate(
+            name="Corrected loan",
+            lender="HDFC",
+            owner="Aravindh",
+            principal_paise=24_000_000,
+            annual_rate_pct="0",
+            tenure_months=24,
+            first_due_on=date(2026, 2, 5),
+            opening_paid_instalments=4,
+            emi_paise=None,
+        ),
+    )
+
+    assert updated.name == "Corrected loan"
+    assert updated.lender == "HDFC"
+    assert updated.owner == "Aravindh"
+    assert updated.principal_paise == 24_000_000
+    assert updated.tenure_months == 24
+    assert updated.opening_paid_instalments == 4
+    assert updated.emi_paise == 1_000_000
+    assert updated.outstanding_principal_paise == 20_000_000
+    assert updated.remaining_total_paise == 20_000_000
+
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [item.number for item in items] == list(range(5, 25))
+
+
+async def test_update_loan_terms_blocked_after_payment(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Original",
+            principal_paise=12_000_000,
+            annual_rate_pct="0",
+            tenure_months=12,
+            opening_paid_instalments=0,
+        ),
+    )
+    await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=1_000_000)
+    )
+
+    with pytest.raises(DomainError):
+        await loans_service.update_loan(
+            session, loan.id, 1, LoanUpdate(principal_paise=24_000_000)
+        )
+
+    renamed = await loans_service.update_loan(
+        session, loan.id, 1, LoanUpdate(name="Renamed", lender="Axis")
+    )
+    assert renamed.name == "Renamed"
+    assert renamed.lender == "Axis"
+    assert renamed.principal_paise == 12_000_000
+
+
+async def test_update_loan_opening_paid_turns_it_into_an_in_progress_loan(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Loan from Feb 2022",
+            principal_paise=12_000_000,
+            annual_rate_pct="0",
+            tenure_months=12,
+            first_due_on=date(2022, 2, 5),
+            opening_paid_instalments=0,
+        ),
+    )
+
+    updated = await loans_service.update_loan(
+        session,
+        loan.id,
+        1,
+        LoanUpdate(first_due_on=date(2022, 2, 5), opening_paid_instalments=10),
+    )
+
+    assert updated.opening_paid_instalments == 10
+    assert updated.outstanding_principal_paise == 2_000_000
+    assert updated.remaining_total_paise == 2_000_000
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [item.number for item in items] == [11, 12]

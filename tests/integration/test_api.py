@@ -225,3 +225,68 @@ async def test_in_progress_loan_api_only_counts_unpaid_instalments(client):
     schedule = (await client.get(f"/api/v1/loans/{body['id']}/schedule")).json()
     assert [item["number"] for item in schedule] == [58, 59, 60]
     assert body["remaining_total_paise"] == sum(item["emi_paise"] for item in schedule)
+
+
+async def test_edit_loan_details_and_terms(client):
+    await register(client)
+    headers = csrf(client)
+
+    created = await client.post(
+        "/api/v1/loans",
+        json={
+            "name": "Typo loan",
+            "type": "personal",
+            "principal_paise": 10_000_000,
+            "annual_rate_pct": "0",
+            "tenure_months": 10,
+            "opening_paid_instalments": 0,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    loan_id = created.json()["id"]
+
+    # Terms can be corrected while no payment has been recorded.
+    patched = await client.patch(
+        f"/api/v1/loans/{loan_id}",
+        json={
+            "name": "Corrected loan",
+            "lender": "HDFC",
+            "owner": "Aravindh",
+            "principal_paise": 12_000_000,
+            "annual_rate_pct": "0",
+            "tenure_months": 12,
+            "first_due_on": "2022-02-05",
+            "opening_paid_instalments": 2,
+            "emi_paise": None,
+        },
+        headers=headers,
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["name"] == "Corrected loan"
+    assert body["lender"] == "HDFC"
+    assert body["owner"] == "Aravindh"
+    assert body["principal_paise"] == 12_000_000
+    assert body["tenure_months"] == 12
+    assert body["opening_paid_instalments"] == 2
+    assert body["outstanding_principal_paise"] == 10_000_000
+    assert body["remaining_total_paise"] == 10_000_000
+    schedule = (await client.get(f"/api/v1/loans/{loan_id}/schedule")).json()
+    assert [item["number"] for item in schedule] == list(range(3, 13))
+
+    # After a payment, terms are locked; name/lender/owner stay editable.
+    paid = await client.post(
+        f"/api/v1/loans/{loan_id}/payments", json={"amount_paise": 1_000_000}, headers=headers
+    )
+    assert paid.status_code == 200
+    blocked = await client.patch(
+        f"/api/v1/loans/{loan_id}", json={"tenure_months": 24}, headers=headers
+    )
+    assert blocked.status_code == 400
+    renamed = await client.patch(
+        f"/api/v1/loans/{loan_id}", json={"name": "Final name"}, headers=headers
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "Final name"
+    assert renamed.json()["tenure_months"] == 12

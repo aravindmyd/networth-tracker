@@ -115,6 +115,7 @@ class LoanOut(BaseModel):
     annual_rate_pct: float
     tenure_months: int
     emi_paise: int
+    first_due_on: date | None
     opening_paid_instalments: int
     outstanding_principal_paise: int
     remaining_total_paise: int
@@ -386,7 +387,15 @@ class LoanUpdate(BaseModel):
     name: str | None = None
     lender: str | None = None
     owner: str | None = None
+    type: LoanType | None = None
     collateral: dict | None = None
+    # Terms: editable only while the loan is active and no payments have been recorded.
+    principal_paise: int | None = None
+    annual_rate_pct: str | None = None
+    tenure_months: int | None = None
+    emi_paise: int | None = None
+    first_due_on: date | None = None
+    opening_paid_instalments: int | None = None
 
 
 class PolicyUpdate(BaseModel):
