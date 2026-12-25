@@ -26,6 +26,11 @@ settings = Settings()
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _SPA_DIST = _PROJECT_ROOT / "apps" / "web" / "dist"
 
+# MCP Streamable HTTP app. Path "/" inside the app because it is mounted at /mcp; host
+# "0.0.0.0" disables localhost-only DNS rebinding protection (the bearer gate/OAuth and the
+# reverse proxy protect the endpoint).
+_mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.0")
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -39,7 +44,8 @@ async def lifespan(_: FastAPI):
         scheduler = create_scheduler(settings)
         scheduler.start()
     try:
-        yield
+        async with _mcp_app.router.lifespan_context(_mcp_app):
+            yield
     finally:
         if scheduler is not None:
             scheduler.shutdown(wait=False)
@@ -53,7 +59,7 @@ app.middleware("http")(security_middleware(settings))
 app.include_router(api_router)
 
 # MCP (Streamable HTTP). Interim bearer-token gate; OAuth 2.1 is still pending.
-app.mount("/mcp", mcp_auth_app(mcp_server.streamable_http_app(), settings))
+app.mount("/mcp", mcp_auth_app(_mcp_app, settings))
 
 
 @app.exception_handler(NotFoundError)

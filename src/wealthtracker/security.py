@@ -29,6 +29,9 @@ def security_middleware(settings: Settings):
         if settings.enforce_https and request.url.scheme != "https":
             https_url = request.url.replace(scheme="https")
             return RedirectResponse(str(https_url), status_code=307)
+        if request.url.path == "/mcp":
+            # The mounted Streamable HTTP app lives at /mcp/; 307 preserves POST + body.
+            return RedirectResponse(str(request.url.replace(path="/mcp/")), status_code=307)
 
         response = await call_next(request)
         headers = response.headers

@@ -374,6 +374,9 @@ async def test_actual_mcp_endpoint_requires_configured_token(client, monkeypatch
     import wealthtracker.main as main_module
 
     monkeypatch.setattr(main_module.settings, "mcp_auth_token", "z" * 40)
+    redirect = await client.post("/mcp", json={})
+    assert redirect.status_code == 307
+    assert redirect.headers["location"] == "http://test/mcp/"
     unauthenticated = await client.post("/mcp/", json={})
     assert unauthenticated.status_code == 401
     wrong = await client.post("/mcp/", json={}, headers={"Authorization": "Bearer wrong"})
