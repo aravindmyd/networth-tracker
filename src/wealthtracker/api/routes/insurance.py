@@ -75,3 +75,13 @@ async def record_premium(
 ) -> dict:
     payment = await insurance_service.record_premium(session, policy_id, household_id, payload)
     return {"id": payment.id, "amount_paise": payment.amount_paise}
+
+
+@router.delete("/{policy_id}")
+async def delete_policy(
+    policy_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    await insurance_service.remove_policy(session, policy_id, household_id)
+    return {"status": "removed"}

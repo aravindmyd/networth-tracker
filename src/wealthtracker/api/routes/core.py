@@ -128,6 +128,33 @@ async def add_business_transaction(
     return await assets_service.add_business_transaction(session, asset_id, household_id, payload)
 
 
+@router.patch(
+    "/assets/{asset_id}/business-transactions/{transaction_id}",
+    response_model=BusinessTransactionOut,
+)
+async def update_business_transaction(
+    asset_id: int,
+    transaction_id: int,
+    payload: BusinessTransactionCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+):
+    return await assets_service.update_business_transaction(
+        session, asset_id, transaction_id, household_id, payload
+    )
+
+
+@router.delete("/assets/{asset_id}/business-transactions/{transaction_id}")
+async def delete_business_transaction(
+    asset_id: int,
+    transaction_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    await assets_service.remove_business_transaction(session, asset_id, transaction_id, household_id)
+    return {"status": "removed"}
+
+
 @router.post("/assets/{asset_id}/valuations")
 async def record_valuation(
     asset_id: int,

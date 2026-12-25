@@ -6,6 +6,7 @@ import {
   type Policy,
   type PolicyCategory,
   type PolicyCreateInput,
+  type PolicyUpdateInput,
   type PremiumFrequency,
 } from '../api';
 import {
@@ -17,7 +18,14 @@ import {
   Notice,
   PageHead,
 } from '../components/ui';
-import { daysUntil, dueLabel, formatDate, formatInr, rupeesToPaise } from '../format';
+import {
+  daysUntil,
+  dueLabel,
+  formatDate,
+  formatInr,
+  paiseToRupeesInput,
+  rupeesToPaise,
+} from '../format';
 import {
   POLICY_CATEGORIES,
   PREMIUM_FREQUENCIES,
@@ -33,7 +41,12 @@ export default function InsurancePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [editingPolicy, setEditingPolicy] = useState<Policy | null>(null);
+  const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
   const { data: policies, loading, error, reload } = useApi(() => api.listPolicies('all'), []);
+
+  const activeCount = policies?.filter((policy) => policy.status === 'active').length ?? 0;
+  const confirmPolicy = policies?.find((policy) => policy.id === confirmPolicyId) ?? null;
 
   // Open the form when the mobile "Add new" sheet sends us here with ?new=1.
   useEffect(() => {
@@ -43,8 +56,6 @@ export default function InsurancePage() {
       setActionError(null);
     }
   }, [params]);
-
-  const activeCount = policies?.filter((policy) => policy.status === 'active').length ?? 0;
 
   function clearNewParam() {
     if (!params.has('new')) return;
@@ -56,6 +67,8 @@ export default function InsurancePage() {
   function openForm() {
     setNotice(null);
     setActionError(null);
+    setEditingPolicy(null);
+    setConfirmPolicyId(null);
     setShowForm(true);
   }
 
@@ -70,6 +83,41 @@ export default function InsurancePage() {
     setActionError(null);
     setNotice(`${policy.name} added.`);
     reload();
+  }
+
+  function handleSaved(policy: Policy) {
+    setEditingPolicy(null);
+    setActionError(null);
+    setNotice(`${policy.name} updated.`);
+    reload();
+  }
+
+  function startEdit(policy: Policy) {
+    setShowForm(false);
+    clearNewParam();
+    setConfirmPolicyId(null);
+    setNotice(null);
+    setActionError(null);
+    setEditingPolicy(policy);
+    window.scrollTo(0, 0);
+  }
+
+  async function removePolicy(policy: Policy) {
+    if (busyId !== null) return;
+    setBusyId(policy.id);
+    setNotice(null);
+    setActionError(null);
+    try {
+      await api.removePolicy(policy.id);
+      setConfirmPolicyId(null);
+      if (editingPolicy?.id === policy.id) setEditingPolicy(null);
+      setNotice(`${policy.name} removed.`);
+      reload();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function markPaid(policy: Policy) {
@@ -112,6 +160,42 @@ export default function InsurancePage() {
 
       {notice && <Notice>{notice}</Notice>}
       {actionError && <ErrorNote message={actionError} />}
+
+      {confirmPolicy && (
+        <section className="panel">
+          <h2 className="serif">Remove {confirmPolicy.name}?</h2>
+          <p className="panel-intro">
+            This permanently deletes the policy and any premium payments recorded for it. It cannot
+            be undone.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void removePolicy(confirmPolicy)}
+              disabled={busyId !== null}
+            >
+              {busyId === confirmPolicy.id ? 'Removing…' : 'Remove policy'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setConfirmPolicyId(null)}
+              disabled={busyId !== null}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
+
+      {editingPolicy && (
+        <EditPolicyForm
+          policy={editingPolicy}
+          onSaved={handleSaved}
+          onCancel={() => setEditingPolicy(null)}
+        />
+      )}
 
       {showForm && <AddPolicyForm onCreated={handleCreated} onCancel={closeForm} />}
 
@@ -178,7 +262,10 @@ export default function InsurancePage() {
                       <span className="muted">Not set</span>
                     )}
                   </div>
-                  <div className="policy-action">
+                  <div
+                    className="policy-action"
+                    style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', alignItems: 'center' }}
+                  >
                     <button
                       type="button"
                       className="btn-quiet"
@@ -191,6 +278,22 @@ export default function InsurancePage() {
                       }
                     >
                       {busyId === policy.id ? 'Recording…' : 'Mark premium paid'}
+                    </button>
+                    <button type="button" className="lnk-btn" onClick={() => startEdit(policy)}>
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="lnk-btn"
+                      onClick={() => {
+                        setShowForm(false);
+                        setEditingPolicy(null);
+                        setNotice(null);
+                        setActionError(null);
+                        setConfirmPolicyId(policy.id);
+                      }}
+                    >
+                      Remove
                     </button>
                   </div>
                 </div>
@@ -363,6 +466,173 @@ function AddPolicyForm({
         <div className="form-actions">
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Adding policy…' : 'Add policy'}
+          </button>
+          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function EditPolicyForm({
+  policy,
+  onSaved,
+  onCancel,
+}: {
+  policy: Policy;
+  onSaved: (policy: Policy) => void;
+  onCancel: () => void;
+}) {
+  const [category, setCategory] = useState<PolicyCategory>(policy.category as PolicyCategory);
+  const [name, setName] = useState(policy.name);
+  const [insurer, setInsurer] = useState(policy.insurer ?? '');
+  const [policyNo, setPolicyNo] = useState(policy.policy_no ?? '');
+  const [covered, setCovered] = useState(policy.covered ?? '');
+  const [premium, setPremium] = useState(paiseToRupeesInput(policy.premium_paise));
+  const [frequency, setFrequency] = useState<PremiumFrequency>(policy.frequency as PremiumFrequency);
+  const [nextDue, setNextDue] = useState(policy.next_due_on ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('Enter a name for the policy.');
+      return;
+    }
+    const premiumPaise = rupeesToPaise(premium);
+    if (premiumPaise === null || premiumPaise <= 0) {
+      setError('Enter the premium amount in rupees, for example 28000.');
+      return;
+    }
+    const body: PolicyUpdateInput = {
+      name: trimmedName,
+      category,
+      insurer: insurer.trim(),
+      policy_no: policyNo.trim(),
+      covered: covered.trim(),
+      premium_paise: premiumPaise,
+      frequency,
+      next_due_on: nextDue || null,
+    };
+
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updatePolicy(policy.id, body);
+      onSaved(updated);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2 className="serif">Edit policy</h2>
+      <p className="panel-intro">
+        Update the policy details. Marking a premium paid still advances the next due date by the
+        selected frequency.
+      </p>
+      <form className="form" onSubmit={handleSubmit} noValidate>
+        <div className="form-grid">
+          <Field label="Category" htmlFor="edit-policy-category">
+            <select
+              id="edit-policy-category"
+              className="input"
+              value={category}
+              onChange={(event) => setCategory(event.target.value as PolicyCategory)}
+            >
+              {POLICY_CATEGORIES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Policy name" htmlFor="edit-policy-name">
+            <input
+              id="edit-policy-name"
+              className="input"
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Insurer" htmlFor="edit-policy-insurer" hint="Optional.">
+            <input
+              id="edit-policy-insurer"
+              className="input"
+              type="text"
+              value={insurer}
+              onChange={(event) => setInsurer(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Policy number" htmlFor="edit-policy-number" hint="Optional.">
+            <input
+              id="edit-policy-number"
+              className="input"
+              type="text"
+              value={policyNo}
+              onChange={(event) => setPolicyNo(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Covered" htmlFor="edit-policy-covered" hint="Optional. Who or what the policy covers.">
+            <input
+              id="edit-policy-covered"
+              className="input"
+              type="text"
+              value={covered}
+              onChange={(event) => setCovered(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Premium amount (₹)" htmlFor="edit-policy-premium">
+            <input
+              id="edit-policy-premium"
+              className="input fig"
+              type="text"
+              inputMode="decimal"
+              value={premium}
+              onChange={(event) => setPremium(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Frequency" htmlFor="edit-policy-frequency">
+            <select
+              id="edit-policy-frequency"
+              className="input"
+              value={frequency}
+              onChange={(event) => setFrequency(event.target.value as PremiumFrequency)}
+            >
+              {PREMIUM_FREQUENCIES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Next due on" htmlFor="edit-policy-next-due" hint="Optional.">
+            <input
+              id="edit-policy-next-due"
+              className="input"
+              type="date"
+              value={nextDue}
+              onChange={(event) => setNextDue(event.target.value)}
+            />
+          </Field>
+        </div>
+        {error && <ErrorNote message={error} />}
+        <div className="form-actions">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
           </button>
           <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
             Cancel

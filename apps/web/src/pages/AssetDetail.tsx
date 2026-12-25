@@ -8,6 +8,7 @@ import {
   type AssetCategory,
   type AssetUpdateInput,
   type BusinessSummary,
+  type BusinessTransaction,
   type BusinessTransactionKind,
 } from '../api';
 import {
@@ -526,6 +527,73 @@ function BusinessPanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editingTxn, setEditingTxn] = useState<BusinessTransaction | null>(null);
+  const [editKind, setEditKind] = useState<BusinessTransactionKind>('investment');
+  const [editAmount, setEditAmount] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [confirmTxnId, setConfirmTxnId] = useState<number | null>(null);
+  const [rowBusy, setRowBusy] = useState<number | null>(null);
+
+  function startEdit(item: BusinessTransaction) {
+    setNotice(null);
+    setConfirmTxnId(null);
+    setEditError(null);
+    setEditingTxn(item);
+    setEditKind(item.kind);
+    setEditAmount(paiseToRupeesInput(item.amount_paise));
+    setEditDate(item.on);
+    setEditNote(item.note ?? '');
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingTxn || editBusy) return;
+    const paise = rupeesToPaise(editAmount);
+    if (paise === null || paise <= 0) {
+      setEditError('Enter the amount in rupees, for example 1000000.');
+      return;
+    }
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      await api.updateBusinessTransaction(asset.id, editingTxn.id, {
+        kind: editKind,
+        amount_paise: paise,
+        ...(editDate ? { on: editDate } : {}),
+        note: editNote.trim(),
+      });
+      setNotice('Transaction updated.');
+      setEditingTxn(null);
+      reload();
+      onAssetChanged();
+    } catch (err) {
+      setEditError(errorMessage(err));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function removeTxn(item: BusinessTransaction) {
+    if (rowBusy !== null) return;
+    setRowBusy(item.id);
+    setNotice(null);
+    setEditError(null);
+    try {
+      await api.removeBusinessTransaction(asset.id, item.id);
+      setConfirmTxnId(null);
+      if (editingTxn?.id === item.id) setEditingTxn(null);
+      setNotice('Transaction removed.');
+      reload();
+      onAssetChanged();
+    } catch (err) {
+      setEditError(errorMessage(err));
+    } finally {
+      setRowBusy(null);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -597,7 +665,12 @@ function BusinessPanel({
                 <div
                   key={item.id}
                   className="row"
-                  style={{ gridTemplateColumns: '100px minmax(0,1fr) auto' }}
+                  style={{
+                    gridTemplateColumns: active
+                      ? '100px minmax(0,1fr) auto auto'
+                      : '100px minmax(0,1fr) auto',
+                    alignItems: 'center',
+                  }}
                 >
                   <span className="fig muted" style={{ fontSize: 14 }}>
                     {formatDate(item.on)}
@@ -613,9 +686,133 @@ function BusinessPanel({
                     {item.kind === 'profit' ? '+' : ''}
                     {formatInr(item.amount_paise)}
                   </span>
+                  {active && (
+                    <span style={{ display: 'flex', gap: 10, whiteSpace: 'nowrap' }}>
+                      <button type="button" className="lnk-btn" onClick={() => startEdit(item)}>
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="lnk-btn"
+                        onClick={() => {
+                          setNotice(null);
+                          setEditError(null);
+                          setEditingTxn(null);
+                          setConfirmTxnId(item.id);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
+          )}
+
+          {active && confirmTxnId !== null && (
+            <section className="panel">
+              <h3 className="serif form-subhead">Remove this transaction?</h3>
+              <p className="panel-intro">
+                Its effect on capital invested, profit received and return % will be reversed. This
+                cannot be undone.
+              </p>
+              {editError && <ErrorNote message={editError} />}
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    const item = summary.transactions.find((txn) => txn.id === confirmTxnId);
+                    if (item) void removeTxn(item);
+                  }}
+                  disabled={rowBusy !== null}
+                >
+                  {rowBusy !== null ? 'Removing…' : 'Remove transaction'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => {
+                    setConfirmTxnId(null);
+                    setEditError(null);
+                  }}
+                  disabled={rowBusy !== null}
+                >
+                  Cancel
+                </button>
+              </div>
+            </section>
+          )}
+
+          {active && editingTxn && (
+            <section className="panel">
+              <h3 className="serif form-subhead">Edit transaction</h3>
+              <form className="form" onSubmit={saveEdit} noValidate>
+                <div className="form-grid">
+                  <Field label="Entry type" htmlFor="business-edit-kind">
+                    <select
+                      id="business-edit-kind"
+                      className="input"
+                      value={editKind}
+                      onChange={(event) =>
+                        setEditKind(event.target.value as BusinessTransactionKind)
+                      }
+                    >
+                      <option value="investment">Investment (capital in)</option>
+                      <option value="profit">Profit received</option>
+                    </select>
+                  </Field>
+                  <Field label="Amount (₹)" htmlFor="business-edit-amount">
+                    <input
+                      id="business-edit-amount"
+                      className="input fig"
+                      type="text"
+                      inputMode="decimal"
+                      value={editAmount}
+                      onChange={(event) => setEditAmount(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field label="Date" htmlFor="business-edit-date">
+                    <input
+                      id="business-edit-date"
+                      className="input"
+                      type="date"
+                      value={editDate}
+                      onChange={(event) => setEditDate(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Note" htmlFor="business-edit-note" hint="Optional.">
+                    <input
+                      id="business-edit-note"
+                      className="input"
+                      type="text"
+                      value={editNote}
+                      onChange={(event) => setEditNote(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                </div>
+                {editError && <ErrorNote message={editError} />}
+                <div className="form-actions">
+                  <button type="submit" className="btn" disabled={editBusy}>
+                    {editBusy ? 'Saving…' : 'Save transaction'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => {
+                      setEditingTxn(null);
+                      setEditError(null);
+                    }}
+                    disabled={editBusy}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </section>
           )}
 
           {active && (

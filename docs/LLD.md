@@ -240,6 +240,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
   - `kind=profit` → realised profit received: does not change the asset value; total profit received increases.
   - amount must be > 0; only allowed on `business` assets.
 - `GET /assets/{id}/business` returns transactions (date order), `total_invested_paise`, `total_profit_paise`, and `return_pct = total_profit / total_invested × 100` (1 decimal; `null` when invested is 0). Multiple shops are simply multiple business assets.
+- `PATCH /assets/{id}/business-transactions/{txn_id}` edits a transaction (kind, amount, date, note) and applies only the **net** change in investment effect to `invested_paise`/`current_value_paise`; returns are recomputed. `DELETE` removes the transaction and reverses its investment effect (if any). Both are rejected if they would make invested capital or current value negative. Only active business assets expose add/edit/remove in the UI.
 
 ### 6.7 Gold-loan collateral `[built]`
 - `loans.collateral` (JSON) carries reference-only gold metadata: `loan_id` (bank loan/account ID) and `gross_weight_g` (grams). Entered when adding/editing a gold loan and shown on the loan detail; never auto-linked to a gold asset.
@@ -292,6 +293,8 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | POST | `/assets/{id}/disposals` | sell (full; partial `[planned]`) |
 | GET | `/assets/{id}/business` | business summary: transactions, invested, profit received, return % `[built]` |
 | POST | `/assets/{id}/business-transactions` | add an investment or profit received `[built]` |
+| PATCH | `/assets/{id}/business-transactions/{txn_id}` | edit a transaction; net effect applied to capital/value `[built]` |
+| DELETE | `/assets/{id}/business-transactions/{txn_id}` | remove a transaction; reverse its effect `[built]` |
 
 **Loans** `[built]`
 | Method | Path | Purpose |
@@ -308,7 +311,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | DELETE | `/loans/{id}` | permanently remove the loan + its schedule + payment history `[built]` |
 
 **Insurance** `[built]`
-`GET/POST /insurance-policies`, `GET/PATCH /insurance-policies/{id}`, `GET/POST /insurance-policies/{id}/premiums` (advances next due).
+`GET/POST /insurance-policies`, `GET/PATCH /insurance-policies/{id}`, `DELETE /insurance-policies/{id}` (removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (advances next due).
 
 **Income** `[built]`
 `GET /income` (history), `PUT /income/{month}` `{take_home_paise}`, `GET /income/latest`.
@@ -462,20 +465,21 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income,
 history/activity and metal-rate** services + REST; MCP server (13 tools + resources); SQLite/Postgres config;
-Docker/Compose/Just/Alembic; **71 backend tests**; React SPA in `apps/web` (see §16) with family-member
+Docker/Compose/Just/Alembic; **73 backend tests**; React SPA in `apps/web` (see §16) with family-member
 (owner) management in Settings, real owner tabs on the Dashboard and owner-filtered net worth, owner
 selection when adding assets/loans, an **Edit loan** panel (metadata always; terms until the first
 payment, with schedule rebuild), **edit / archive / restore assets**, **remove loans**, **real-estate cost fields**
-(area, registration, brokerage → total cost), **business investments/profits/return %** and **gold-loan collateral**
-(loan ID, gross weight).
+(area, registration, brokerage → total cost), **business investments/profits/return %** (with edit/remove),
+**edit/remove insurance policies**, **gold-loan collateral** (loan ID, gross weight), and a **loan payments list**
+with paid instalments hidden from the remaining schedule.
 
 **Next / known gaps (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
-3. Jobs + email + live metal-rate provider; automatic gold/silver valuation from grams/purity; EMI/premium/expiry reminders + `GET /upcoming`.
+3. Jobs + email + live metal-rate provider; automatic gold/silver valuation from grams/purity; EMI/premium/expiry reminders + `GET /upcoming` + Dashboard "Coming up".
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
 5. Category-specific asset forms & valuation: gold/silver lots (grams + purity), stocks/MF (quantity + price/NAV), RD/FD/NPS/EPF fields, bank/cash accounts, real-estate current rate per sq.ft.
-6. Edit/remove for insurance policies and business transactions; partial disposals (quantity-aware); loan payment history in the UI.
+6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
 7. Import/export (CSV/Excel templates, JSON backup/restore, sheet-specific importer) + import UI.
 8. PWA/offline support, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push.
 

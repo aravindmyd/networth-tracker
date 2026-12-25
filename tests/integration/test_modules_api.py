@@ -290,3 +290,128 @@ async def test_real_estate_details_roundtrip(client):
     assert fetched.status_code == 200
     assert fetched.json()["details"] == details
     assert fetched.json()["current_value_paise"] == 603_400_000
+
+
+async def test_update_and_remove_business_transactions(client):
+    await register(client)
+    headers = csrf(client)
+    created = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "business",
+            "name": "OTK Shop",
+            "invested_paise": 100_000_000,
+            "current_value_paise": 100_000_000,
+            "acquired_on": "2026-01-10",
+        },
+        headers=headers,
+    )
+    business_id = created.json()["id"]
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    opening_id = summary["transactions"][0]["id"]
+
+    invest = (
+        await client.post(
+            f"/api/v1/assets/{business_id}/business-transactions",
+            json={"kind": "investment", "amount_paise": 250_000_000, "on": "2026-06-15"},
+            headers=headers,
+        )
+    ).json()
+    profit = (
+        await client.post(
+            f"/api/v1/assets/{business_id}/business-transactions",
+            json={"kind": "profit", "amount_paise": 35_000_000, "on": "2026-09-30", "note": "Q3"},
+            headers=headers,
+        )
+    ).json()
+
+    # Edit the profit amount: capital unchanged, return rises to 20%.
+    edited = await client.patch(
+        f"/api/v1/assets/{business_id}/business-transactions/{profit['id']}",
+        json={"kind": "profit", "amount_paise": 70_000_000, "on": "2026-09-30", "note": "Q3 restated"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["amount_paise"] == 70_000_000
+    assert edited.json()["note"] == "Q3 restated"
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert summary["total_invested_paise"] == 350_000_000
+    assert summary["total_profit_paise"] == 70_000_000
+    assert summary["return_pct"] == "20.0%"
+
+    # Reclassify the 250M investment as profit: asset returns to the 100M opening capital.
+    converted = await client.patch(
+        f"/api/v1/assets/{business_id}/business-transactions/{invest['id']}",
+        json={"kind": "profit", "amount_paise": 250_000_000, "on": "2026-06-15", "note": "Reclassified"},
+        headers=headers,
+    )
+    assert converted.status_code == 200, converted.text
+    asset = (await client.get(f"/api/v1/assets/{business_id}")).json()
+    assert asset["invested_paise"] == 100_000_000
+    assert asset["current_value_paise"] == 100_000_000
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert summary["total_profit_paise"] == 320_000_000
+
+    # Delete the 70M profit.
+    removed = await client.delete(
+        f"/api/v1/assets/{business_id}/business-transactions/{profit['id']}", headers=headers
+    )
+    assert removed.status_code == 200
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert [item["id"] for item in summary["transactions"]] == [opening_id, invest["id"]]
+    assert summary["total_profit_paise"] == 250_000_000
+
+    # Deleting the reclassified (now profit) entry does not change asset capital.
+    await client.delete(
+        f"/api/v1/assets/{business_id}/business-transactions/{invest['id']}", headers=headers
+    )
+    asset = (await client.get(f"/api/v1/assets/{business_id}")).json()
+    assert asset["invested_paise"] == 100_000_000
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert summary["total_profit_paise"] == 0
+
+    # Removing the only investment leaves zero capital and no return percentage.
+    await client.delete(
+        f"/api/v1/assets/{business_id}/business-transactions/{opening_id}", headers=headers
+    )
+    asset = (await client.get(f"/api/v1/assets/{business_id}")).json()
+    assert asset["invested_paise"] == 0
+    assert asset["current_value_paise"] == 0
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert summary["return_pct"] is None
+
+    missing = await client.delete(
+        f"/api/v1/assets/{business_id}/business-transactions/99999", headers=headers
+    )
+    assert missing.status_code == 404
+
+
+async def test_remove_insurance_policy(client):
+    await register(client)
+    headers = csrf(client)
+    policy = await client.post(
+        "/api/v1/insurance-policies",
+        json={
+            "name": "LIC Health",
+            "category": "health",
+            "premium_paise": 2_800_000,
+            "next_due_on": "2027-01-03",
+        },
+        headers=headers,
+    )
+    policy_id = policy.json()["id"]
+    paid = await client.post(
+        f"/api/v1/insurance-policies/{policy_id}/premiums",
+        json={"amount_paise": 2_800_000, "on": "2027-01-03"},
+        headers=headers,
+    )
+    assert paid.status_code == 200
+
+    removed = await client.delete(f"/api/v1/insurance-policies/{policy_id}", headers=headers)
+    assert removed.status_code == 200
+    assert removed.json() == {"status": "removed"}
+    assert (await client.get(f"/api/v1/insurance-policies/{policy_id}")).status_code == 404
+    assert (await client.get(f"/api/v1/insurance-policies/{policy_id}/premiums")).status_code == 404
+    assert (await client.get("/api/v1/insurance-policies", params={"status": "all"})).json() == []
+    activity = (await client.get("/api/v1/activity")).json()
+    assert any(event["action"] == "policy.removed" for event in activity)

@@ -240,3 +240,86 @@ async def get_business_summary(session: AsyncSession, asset_id: int, household_i
         "total_profit_paise": total_profit,
         "return_pct": return_pct,
     }
+
+
+async def _get_business_transaction(
+    session: AsyncSession, asset_id: int, transaction_id: int, household_id: int
+) -> tuple[Asset, BusinessTransaction]:
+    asset = await _get_asset(session, asset_id, household_id)
+    if asset.category != "business":
+        raise DomainError("business transactions are only supported for business assets")
+    transaction = await session.get(BusinessTransaction, transaction_id)
+    if transaction is None or transaction.asset_id != asset.id:
+        raise NotFoundError("business transaction not found")
+    return asset, transaction
+
+
+async def update_business_transaction(
+    session: AsyncSession,
+    asset_id: int,
+    transaction_id: int,
+    household_id: int,
+    payload: BusinessTransactionCreate,
+) -> BusinessTransaction:
+    """Edit a business transaction and apply the net change to capital invested/value."""
+    asset, transaction = await _get_business_transaction(
+        session, asset_id, transaction_id, household_id
+    )
+    if payload.amount_paise <= 0:
+        raise DomainError("amount must be positive")
+
+    old_effect = int(transaction.amount_paise) if transaction.kind == "investment" else 0
+    new_effect = payload.amount_paise if payload.kind == "investment" else 0
+    delta = new_effect - old_effect
+    new_invested = int(asset.invested_paise) + delta
+    new_current = int(asset.current_value_paise) + delta
+    if new_invested < 0 or new_current < 0:
+        raise DomainError("this change would make invested capital or current value negative")
+    asset.invested_paise = new_invested
+    asset.current_value_paise = new_current
+
+    transaction.kind = payload.kind
+    transaction.amount_paise = payload.amount_paise
+    if payload.on is not None:
+        transaction.on = payload.on
+    transaction.note = payload.note
+
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="business.transaction_updated",
+        summary=f"Business transaction updated for {asset.name}",
+        entity_type="asset",
+        entity_id=asset.id,
+    )
+    await session.commit()
+    return transaction
+
+
+async def remove_business_transaction(
+    session: AsyncSession, asset_id: int, transaction_id: int, household_id: int
+) -> None:
+    """Delete a business transaction and reverse its effect on capital invested/value."""
+    asset, transaction = await _get_business_transaction(
+        session, asset_id, transaction_id, household_id
+    )
+    if transaction.kind == "investment":
+        new_invested = int(asset.invested_paise) - int(transaction.amount_paise)
+        new_current = int(asset.current_value_paise) - int(transaction.amount_paise)
+        if new_invested < 0 or new_current < 0:
+            raise DomainError(
+                "removing this investment would make invested capital or current value negative"
+            )
+        asset.invested_paise = new_invested
+        asset.current_value_paise = new_current
+
+    await session.delete(transaction)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="business.transaction_removed",
+        summary=f"Business transaction removed from {asset.name}",
+        entity_type="asset",
+        entity_id=asset.id,
+    )
+    await session.commit()

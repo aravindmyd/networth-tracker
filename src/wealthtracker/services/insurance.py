@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import add_months
@@ -124,3 +124,19 @@ async def list_premiums(
         .order_by(PremiumPayment.on.desc(), PremiumPayment.id.desc())
     )
     return list((await session.execute(query)).scalars().all())
+
+
+async def remove_policy(session: AsyncSession, policy_id: int, household_id: int) -> None:
+    """Permanently remove a policy and its premium payment history."""
+    policy = await get_policy(session, policy_id, household_id)
+    await session.execute(delete(PremiumPayment).where(PremiumPayment.policy_id == policy.id))
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="policy.removed",
+        summary=f"{policy.name} removed",
+        entity_type="insurance_policy",
+        entity_id=policy.id,
+    )
+    await session.delete(policy)
+    await session.commit()

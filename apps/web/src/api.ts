@@ -365,6 +365,18 @@ export interface PolicyCreateInput {
   next_due_on?: string;
 }
 
+export interface PolicyUpdateInput {
+  name?: string;
+  category?: PolicyCategory;
+  insurer?: string;
+  policy_no?: string;
+  covered?: string;
+  premium_paise?: number;
+  frequency?: PremiumFrequency;
+  next_due_on?: string | null;
+  status?: string;
+}
+
 export interface PremiumInput {
   amount_paise: number;
   on?: string;
@@ -453,6 +465,15 @@ export const api = {
   getBusinessSummary: (id: number) => request<BusinessSummary>(`/assets/${id}/business`),
   addBusinessTransaction: (id: number, body: BusinessTransactionInput) =>
     request<BusinessTransaction>(`/assets/${id}/business-transactions`, { method: 'POST', body }),
+  updateBusinessTransaction: (assetId: number, transactionId: number, body: BusinessTransactionInput) =>
+    request<BusinessTransaction>(`/assets/${assetId}/business-transactions/${transactionId}`, {
+      method: 'PATCH',
+      body,
+    }),
+  removeBusinessTransaction: (assetId: number, transactionId: number) =>
+    request<{ status: string }>(`/assets/${assetId}/business-transactions/${transactionId}`, {
+      method: 'DELETE',
+    }),
 
   // Loans
   listLoans: (status: LoanStatusFilter) => request<Loan[]>(`/loans?status=${status}`),
@@ -476,6 +497,10 @@ export const api = {
   getPolicy: (id: number) => request<Policy>(`/insurance-policies/${id}`),
   createPolicy: (body: PolicyCreateInput) =>
     request<Policy>('/insurance-policies', { method: 'POST', body }),
+  updatePolicy: (id: number, body: PolicyUpdateInput) =>
+    request<Policy>(`/insurance-policies/${id}`, { method: 'PATCH', body }),
+  removePolicy: (id: number) =>
+    request<{ status: string }>(`/insurance-policies/${id}`, { method: 'DELETE' }),
   recordPremium: (id: number, body: PremiumInput) =>
     request<{ id: number; amount_paise: number }>(`/insurance-policies/${id}/premiums`, {
       method: 'POST',

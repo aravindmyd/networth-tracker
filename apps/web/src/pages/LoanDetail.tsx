@@ -76,6 +76,9 @@ export default function LoanDetailPage() {
     (typeof collateral.gross_weight_g === 'string' && collateral.gross_weight_g.trim())
       ? String(collateral.gross_weight_g)
       : '';
+  const nonPrepaymentCount = payments.filter((payment) => !payment.is_prepayment).length;
+  const paidInstalments = loan ? loan.opening_paid_instalments + nonPrepaymentCount : 0;
+  const remainingSchedule = schedule.filter((item) => item.number > paidInstalments);
 
   function handleClosed(message: string) {
     setCloseNotice(message);
@@ -287,8 +290,19 @@ export default function LoanDetailPage() {
                     This is a bullet loan, so there is no instalment schedule. Pay the principal or
                     close the loan when it is settled.
                   </p>
+                ) : remainingSchedule.length === 0 ? (
+                  <p className="muted schedule-note">
+                    All scheduled instalments have been recorded. Close the loan once it is settled.
+                  </p>
                 ) : (
-                  <ScheduleTable items={schedule} />
+                  <>
+                    <ScheduleTable items={remainingSchedule} />
+                    {paidInstalments > 0 && (
+                      <p className="muted small chart-note">
+                        Instalments already paid are hidden from this schedule.
+                      </p>
+                    )}
+                  </>
                 )}
               </section>
 
@@ -298,6 +312,50 @@ export default function LoanDetailPage() {
                 <CloseLoanForm loan={loan} onClosed={handleClosed} />
               </div>
             </div>
+          )}
+
+          {payments.length > 0 && (
+            <section className="section">
+              <h2 className="serif">Payments</h2>
+              <div className="table-scroll">
+                <table className="ledger-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Date</th>
+                      <th scope="col">Type</th>
+                      <th scope="col" className="num">
+                        Amount
+                      </th>
+                      <th scope="col" className="num">
+                        Principal
+                      </th>
+                      <th scope="col" className="num">
+                        Interest
+                      </th>
+                      <th scope="col">Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payments.map((payment) => (
+                      <tr key={payment.id}>
+                        <td className="fig">{formatDate(payment.on)}</td>
+                        <td>
+                          {payment.is_prepayment
+                            ? 'Prepayment'
+                            : payment.mode
+                              ? `Payment (${payment.mode})`
+                              : 'Payment'}
+                        </td>
+                        <td className="num">{formatInr(payment.amount_paise)}</td>
+                        <td className="num">{formatInr(payment.principal_paise)}</td>
+                        <td className="num">{formatInr(payment.interest_paise)}</td>
+                        <td>{payment.note || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           )}
         </>
       )}
