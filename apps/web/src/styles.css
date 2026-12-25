@@ -1173,12 +1173,30 @@ select.input:disabled {
 /* --- Loans --- */
 
 .loan-cols {
-  grid-template-columns: minmax(0, 1.6fr) 80px 110px 140px;
+  grid-template-columns: minmax(0, 1.6fr) 120px 110px 140px;
 }
 
 .loan-cols .col-progress {
   align-self: center;
   width: 100%;
+}
+
+.loan-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.loan-progress .meter {
+  flex: 1;
+  min-width: 0;
+}
+
+.loan-progress-pct {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .loan-cols .num {

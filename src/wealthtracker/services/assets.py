@@ -262,6 +262,9 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
             int(payload.invested_paise),
             int(payload.current_value_paise),
         )
+    elif asset.category == "cash" and asset.current_value_paise == 0:
+        # Cash has a single balance; a blank current value means the same as the entered amount.
+        asset.current_value_paise = asset.invested_paise
     if asset.category in _METAL_CATEGORIES:
         rate = await _latest_metal_rate(session)
         computed = _computed_metal_value(asset, rate)

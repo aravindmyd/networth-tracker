@@ -22,6 +22,7 @@ from wealthtracker.domain.amortization import (
     emi_amount,
     recast_reduce_tenure,
 )
+from wealthtracker.domain.dates import add_months
 from wealthtracker.models import Loan, LoanPayment, LoanScheduleItem
 from wealthtracker.schemas import (
     CloseLoanRequest,
@@ -42,9 +43,30 @@ def _auto_paid_instalments(lines: list[ScheduleLine], on: date) -> int:
 async def create_loan(session: AsyncSession, payload: LoanCreate) -> Loan:
     principal = payload.principal_paise
     rate = Decimal(payload.annual_rate_pct)
+    if rate < 0:
+        raise DomainError("annual_rate_pct cannot be negative")
+    is_gold = payload.type.value == "gold"
+    start_on = payload.start_on
+    maturity_on = payload.maturity_on
     tenure = payload.tenure_months
 
-    if tenure > 0:
+    if is_gold:
+        # Gold loans are bullet loans (no EMI schedule) with a pledge date, a closing date
+        # (default 11 months from pledging) and an interest rate.
+        start_on = start_on or date.today()
+        if maturity_on is None:
+            maturity_on = add_months(start_on, 11)
+        if maturity_on <= start_on:
+            raise DomainError("closing date must be after start date")
+        tenure = 0
+        emi = 0
+        lines = []
+        opening_paid = 0
+        outstanding = principal
+        remaining_total = principal
+    elif start_on is not None and maturity_on is not None and maturity_on <= start_on:
+        raise DomainError("closing date must be after start date")
+    elif tenure > 0:
         emi = payload.emi_paise if payload.emi_paise else int(emi_amount(principal, rate, tenure))
         full_schedule = build_schedule(
             principal, rate, tenure, emi=emi, first_due_date=payload.first_due_on
@@ -62,7 +84,7 @@ async def create_loan(session: AsyncSession, payload: LoanCreate) -> Loan:
         outstanding = int(full_schedule[opening_paid - 1].balance) if opening_paid > 0 else principal
         remaining_total = sum(int(line.emi) for line in lines)
     else:
-        # Bullet / interest-only (e.g. gold loan): no schedule; track principal only.
+        # Other bullet / interest-only loans: no schedule; track principal only.
         emi = 0
         lines = []
         opening_paid = 0
@@ -79,7 +101,9 @@ async def create_loan(session: AsyncSession, payload: LoanCreate) -> Loan:
         annual_rate_pct=rate,
         tenure_months=tenure,
         emi_paise=emi,
-        first_due_on=payload.first_due_on,
+        first_due_on=None if is_gold else payload.first_due_on,
+        start_on=start_on,
+        maturity_on=maturity_on,
         opening_paid_instalments=opening_paid,
         outstanding_principal_paise=outstanding,
         remaining_total_paise=remaining_total,
@@ -382,6 +406,8 @@ _TERM_FIELDS = {
     "tenure_months",
     "emi_paise",
     "first_due_on",
+    "start_on",
+    "maturity_on",
     "opening_paid_instalments",
 }
 
@@ -400,6 +426,40 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
             raise DomainError("annual_rate_pct must be a number") from exc
     else:
         rate = loan.annual_rate_pct
+    if rate < 0:
+        raise DomainError("annual_rate_pct cannot be negative")
+
+    effective_type = data.get("type", loan.type)
+    if hasattr(effective_type, "value"):
+        effective_type = effective_type.value
+    is_gold = str(effective_type) == "gold"
+
+    if is_gold:
+        # Gold loan: bullet repayment, pledge start date + closing date (default start + 11
+        # months), interest rate stored, no EMI schedule.
+        start_on = data.get("start_on") if "start_on" in data else loan.start_on
+        if start_on is None:
+            start_on = date.today()
+        if "maturity_on" in data and data.get("maturity_on") is not None:
+            maturity_on = data["maturity_on"]
+        elif "start_on" not in data and loan.maturity_on is not None:
+            maturity_on = loan.maturity_on
+        else:
+            maturity_on = add_months(start_on, 11)
+        if maturity_on <= start_on:
+            raise DomainError("closing date must be after start date")
+        await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id))
+        loan.principal_paise = principal
+        loan.annual_rate_pct = rate
+        loan.tenure_months = 0
+        loan.emi_paise = 0
+        loan.first_due_on = None
+        loan.start_on = start_on
+        loan.maturity_on = maturity_on
+        loan.opening_paid_instalments = 0
+        loan.outstanding_principal_paise = principal
+        loan.remaining_total_paise = principal
+        return
 
     tenure = int(data["tenure_months"]) if data.get("tenure_months") is not None else loan.tenure_months
     if tenure < 0:
@@ -431,7 +491,7 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
         outstanding = int(full_schedule[opening_paid - 1].balance) if opening_paid > 0 else principal
         remaining_total = sum(int(line.emi) for line in lines)
     else:
-        # Bullet / interest-only loan: no schedule, principal only.
+        # Other bullet / interest-only loan: no schedule, principal only.
         emi = 0
         lines = []
         opening_paid = 0
@@ -445,6 +505,8 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
     loan.tenure_months = tenure
     loan.emi_paise = emi
     loan.first_due_on = first_due
+    loan.start_on = None
+    loan.maturity_on = None
     loan.opening_paid_instalments = opening_paid
     loan.outstanding_principal_paise = outstanding
     loan.remaining_total_paise = remaining_total

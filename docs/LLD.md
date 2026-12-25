@@ -149,7 +149,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **owners** — `id`, `household_id→households`, `name`, `active`. Defaults: Aravindh, Jothika, Joint.
 
-**assets** — `id`, `household_id`, `category` (business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank_cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`. (`retirement` was removed; existing rows migrate to `nps`.)
+**assets** — `id`, `household_id`, `category` (business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank, cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`. (`retirement` was removed and migrates to `nps`; old `bank_cash` was split into `bank` and `cash` and existing rows migrate to `bank`.) Cash assets have a single balance (`invested_paise = current_value_paise`; omitted current value defaults to the entered amount); the Assets form shows one "Cash balance" field, and Dashboard shows separate Bank and Cash lines.
 
 **details (real estate)** — `assets.details` stores optional `area_sqft`, `base_price_paise`, `registration_paise`, `brokerage_paise`. Total cost = base price + registration + brokerage and is what gets stored in `invested_paise` (the SPA computes it live; backend stores both).
 
@@ -219,7 +219,9 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - Service keeps denormalised `outstanding_principal_paise` and `remaining_total_paise` on `loans`; payments reduce both; prepayment rebuilds the schedule and recomputes remaining total.
 - **Loans already running when added** (`opening_paid_instalments`): build the full original schedule from `first_due_on`, then skip the first `N` instalments. `N` is explicit when supplied, otherwise auto-counted as the number of due dates on/before today (past-dated `first_due_on` only). Stored schedule = remaining instalments with **original numbers preserved**; outstanding principal = closing balance after the skipped instalments; remaining total = sum of remaining EMIs. `N` must be `< tenure_months`.
 - Instalment lookup for payments = `opening_paid_instalments + count(non-prepayment payments) + 1`; prepayments do not advance it. Prepayment recasts renumber the new schedule from that next unpaid number and keep `tenure_months = paid_before + remaining_lines` (reduce-tenure shortens it; reduce-EMI keeps it). Fully prepaying clears the schedule and remaining total.
-- **Editing a loan** (`PATCH /loans/{id}`): metadata (name, type, lender, owner, collateral) is editable at any time. Term fields (`principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `opening_paid_instalments`) are editable only while the loan is active and **zero payments** have been recorded: the full original schedule is rebuilt from the edited terms, skipping the paid instalments, and outstanding/remaining total are recomputed. When any of principal/rate/tenure changes, EMI is recalculated unless `emi_paise` is explicitly sent (`null` = recalculate). Once a payment exists the terms are locked (metadata still editable); closed loans are metadata-only. The UI shows the fields only while editable.
+- **Editing a loan** (`PATCH /loans/{id}`): metadata (name, type, lender, owner, collateral) is editable at any time. Term fields (`principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `start_on`, `maturity_on`, `opening_paid_instalments`) are editable only while the loan is active and **zero payments** have been recorded: the full original schedule is rebuilt from the edited terms, skipping the paid instalments, and outstanding/remaining total are recomputed. When any of principal/rate/tenure changes, EMI is recalculated unless `emi_paise` is explicitly sent (`null` = recalculate). Once a payment exists the terms are locked (metadata still editable); closed loans are metadata-only. The UI shows the fields only while editable.
+- **Gold loans**: bullet loans with no EMI schedule (`tenure_months` is forced to 0, `emi_paise` 0, `first_due_on` null even if a tenure is sent) and an interest rate. They carry `start_on` (pledging date; defaults to today) and `maturity_on` (closing date; defaults to `start_on + 11 months`, month-end clamped) — closing date must be after start date. Creating a gold loan stores `annual_rate_pct`; editing terms before any payment can change principal, rate, `start_on` and `maturity_on` (passing a new `start_on` without `maturity_on` re-derives closing = start + 11 months). `closed_on` records the actual closing date passed to `POST /loans/{id}/close` (`on`), and `LoanOut` exposes `start_on`, `maturity_on`, `closed_on`, `closure_type`. UI: Add/Edit gold loan shows Start date (pledging), Closing date and Annual interest rate plus collateral; changing start date auto-sets closing to +11 months (still editable); the list row shows from/closes dates, rate and repaid %; detail shows Start date, Closing date, Interest rate and (when closed) Closed on; Close form has a "Closed on" date field.
+- **Loan progress**: the Loans list shows the repayment bar with a visible `%` and a hover/assistive label (`"NN% repaid"`); the same `% repaid` is included in the row meta text so it remains visible on mobile where the progress column is hidden. `Meter` in the SPA now exposes `title` and `aria-label` with the percentage for all progress/share meters.
 
 ### 6.4 Net worth `[built]`
 - Active assets: `Σ current_value_paise`; `invested` separately; allocation per category with share %.
@@ -488,13 +490,13 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + seven migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner);
+**Built & tested:** scaffold/tooling; domain layer; models + eight migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **99 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **102 backend tests**;
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member selector** across
 Dashboard, Assets, Loans and Insurance (persisted; owner-scoped asset values, owner-filtered loans/policies, owner
 defaults on new forms; `docs/OWNER_FILTER.md`), **Dashboard Businesses list opening the shared business page**,
@@ -506,8 +508,10 @@ with running balance and member/type/month filters, monthly profit history, per-
 return, edit/remove entries; shared across all members; `docs/BUSINESS_LEDGER.md`), **investment accounts for NPS, EPF,
 stocks and mutual funds** (monthly investments, redemptions with proportional cost basis, value updates, statement with
 running cost/value and type/month filters, gain/simple return/XIRR, edit/remove; `docs/INVESTMENT_LEDGER.md`),
-**edit/remove insurance policies**, **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid
-instalments hidden from the remaining schedule, **gold/silver valued from grams + purity** using Indian retail rates
+**edit/remove insurance policies**, **gold loans with start/closing dates, interest rate and actual closing date**
+plus **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid instalments hidden from the
+remaining schedule and **loan progress % visible on the bar (hover/aria) and in row meta**, **separate Bank and Cash
+asset categories** (single cash balance field), **gold/silver valued from grams + purity** using Indian retail rates
 from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL_PROVIDER=spot`) refreshed daily at
 10:00 IST, and **monthly income per family member**.
 
@@ -516,7 +520,7 @@ from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
 3. Remaining automation: automatic month-end snapshots; EMI/premium/expiry reminder emails + `GET /upcoming` + Dashboard "Coming up". Metal rates use GoodReturns Chennai retail pages by default (spot fallback provider available via `WT_METAL_PROVIDER=spot`); add configurable city/markup if a different local market is needed.
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
-5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank/cash accounts, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
+5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
 7. Import/export (CSV/Excel templates, JSON backup/restore, sheet-specific importer) + import UI.
 8. PWA/offline support, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push.

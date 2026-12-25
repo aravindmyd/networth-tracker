@@ -9,7 +9,8 @@ export const ASSET_CATEGORIES: { value: AssetCategory; label: string }[] = [
   { value: 'mutual_funds', label: 'Mutual funds' },
   { value: 'gold', label: 'Gold' },
   { value: 'silver', label: 'Silver' },
-  { value: 'bank_cash', label: 'Bank and cash' },
+  { value: 'bank', label: 'Bank' },
+  { value: 'cash', label: 'Cash' },
   { value: 'other', label: 'Other' },
 ];
 

@@ -21,7 +21,8 @@ class AssetCategory(StrEnum):
     silver = "silver"
     stocks = "stocks"
     mutual_funds = "mutual_funds"
-    bank_cash = "bank_cash"
+    bank = "bank"
+    cash = "cash"
     other = "other"
 
 
@@ -104,6 +105,9 @@ class LoanCreate(BaseModel):
     tenure_months: int = 0
     emi_paise: int | None = None
     first_due_on: date | None = None
+    # Gold loans: start (pledging) date and closing/maturity date (default start + 11 months).
+    start_on: date | None = None
+    maturity_on: date | None = None
     opening_paid_instalments: int | None = None
     collateral: dict = Field(default_factory=dict)
 
@@ -121,10 +125,14 @@ class LoanOut(BaseModel):
     tenure_months: int
     emi_paise: int
     first_due_on: date | None
+    start_on: date | None
+    maturity_on: date | None
     opening_paid_instalments: int
     outstanding_principal_paise: int
     remaining_total_paise: int
     status: str
+    closed_on: date | None
+    closure_type: str | None
     collateral: dict
 
 
@@ -406,6 +414,8 @@ class LoanUpdate(BaseModel):
     tenure_months: int | None = None
     emi_paise: int | None = None
     first_due_on: date | None = None
+    start_on: date | None = None
+    maturity_on: date | None = None
     opening_paid_instalments: int | None = None
 
 

@@ -67,9 +67,9 @@ both household (`owner` absent/blank) and member views.
 
 - `BusinessPanel` on `/assets/:id` always shows all members' ledger entries and the whole
   business's capital/totals. It has its own local **Member** filter for reading the statement
-  (default "All members (whole business)"), independent of the global owner selector. The intro
-  states it is the shared business page with every member's investments. Clicking a business from
-  Household or from any member-filtered list leads to this same full page.
+  (default "All members (whole business)"), independent of the global owner selector. The statement
+  caption notes it is shared by all members. Clicking a business from Household or from any
+  member-filtered list leads to this same full page.
 - The **Assets** list links every row (including business) to `/assets/:id`.
 - The **Dashboard** now has a **Businesses** section listing active businesses (Household: all;
   member view: only businesses where the member has a positive capital balance). Each row is a

@@ -148,11 +148,26 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   );
 }
 
-/** 2px progress line in rule colour, filled in indigo. Shows share or progress only. */
-export function Meter({ value, className }: { value: number; className?: string }) {
+/** 2px progress line in rule colour, filled in indigo. Shows % on hover and to assistive tech. */
+export function Meter({
+  value,
+  className,
+  label,
+}: {
+  value: number;
+  className?: string;
+  label?: string;
+}) {
   const width = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
+  const rounded = Number.isInteger(width) ? String(width) : width.toFixed(1);
+  const text = label ?? `${rounded}%`;
   return (
-    <div className={`meter${className ? ` ${className}` : ''}`} aria-hidden="true">
+    <div
+      className={`meter${className ? ` ${className}` : ''}`}
+      role="img"
+      aria-label={text}
+      title={text}
+    >
       <i style={{ width: `${width}%` }} />
     </div>
   );

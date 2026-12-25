@@ -138,7 +138,7 @@ async def create_asset(
 ) -> dict:
     """Add an asset.
 
-    category: business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank_cash, other.
+    category: business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank, cash, other.
     """
     payload = AssetCreate(
         household_id=household_id,
@@ -184,11 +184,15 @@ async def create_loan(
     lender: str | None = None,
     emi_paise: int | None = None,
     opening_paid_instalments: int | None = None,
+    start_on: str | None = None,
+    maturity_on: str | None = None,
 ) -> dict:
     """Add a loan and generate its amortization schedule.
 
     For loans already running, pass opening_paid_instalments (or first_due_on via the API)
-    so paid instalments are skipped. For bullet/gold loans set tenure_months=0.
+    so paid instalments are skipped. Gold loans are bullet loans (no EMI schedule): pass
+    start_on (pledging date) and optionally maturity_on (defaults to start_on + 11 months),
+    plus annual_rate_pct.
     """
     payload = LoanCreate(
         household_id=household_id,
@@ -200,6 +204,8 @@ async def create_loan(
         tenure_months=tenure_months,
         emi_paise=emi_paise,
         opening_paid_instalments=opening_paid_instalments,
+        start_on=start_on,
+        maturity_on=maturity_on,
     )
     async with _session() as session:
         loan = await loans_service.create_loan(session, payload)
@@ -292,9 +298,14 @@ def _loan_dict(loan: Loan) -> dict:
         "annual_rate_pct": float(loan.annual_rate_pct),
         "tenure_months": loan.tenure_months,
         "emi_paise": loan.emi_paise,
+        "first_due_on": loan.first_due_on,
+        "start_on": loan.start_on,
+        "maturity_on": loan.maturity_on,
         "opening_paid_instalments": loan.opening_paid_instalments,
         "outstanding_principal_paise": loan.outstanding_principal_paise,
         "remaining_total_paise": loan.remaining_total_paise,
         "status": loan.status,
+        "closed_on": loan.closed_on,
+        "closure_type": loan.closure_type,
         "collateral": loan.collateral,
     }

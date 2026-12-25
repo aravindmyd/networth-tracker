@@ -239,6 +239,7 @@ function AddAssetForm({
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
   const isInvestment = isInvestmentLedgerCategory(category);
+  const isCash = category === 'cash';
 
   useEffect(() => {
     if (isMetal && !purityOptions(category).some((option) => option.value === purity)) {
@@ -286,7 +287,9 @@ function AddAssetForm({
               ? 'Enter the opening investment in rupees, for example 1000000.'
               : isInvestment
                 ? 'Enter the opening contribution in rupees, for example 50000.'
-                : 'Enter the invested amount in rupees, for example 500000.',
+                : isCash
+                  ? 'Enter the cash balance in rupees, for example 5000.'
+                  : 'Enter the invested amount in rupees, for example 500000.',
       );
       return;
     }
@@ -441,7 +444,9 @@ function AddAssetForm({
                     ? 'Opening investment (₹)'
                     : isInvestment
                       ? 'Opening contribution (₹)'
-                      : 'Invested amount (₹)'
+                      : isCash
+                        ? 'Cash balance (₹)'
+                        : 'Invested amount (₹)'
             }
             htmlFor="asset-invested"
             hint={
@@ -453,7 +458,9 @@ function AddAssetForm({
                     ? 'First capital you put into this business. Add more later on the business page.'
                     : isInvestment
                       ? 'First amount put in. Add monthly investments, redemptions and value updates on its investment page.'
-                      : 'What it cost, including purchase costs.'
+                      : isCash
+                        ? 'Cash on hand right now. Update it by editing the asset.'
+                        : 'What it cost, including purchase costs.'
             }
           >
             <input
@@ -467,7 +474,7 @@ function AddAssetForm({
               autoComplete="off"
             />
           </Field>
-          {!isMetal && !isBusiness && (
+          {!isMetal && !isBusiness && !isCash && (
             <Field
               label="Current value (₹)"
               htmlFor="asset-current"
@@ -539,19 +546,21 @@ function AddAssetForm({
               </Field>
             </>
           )}
-          <Field
-            label={isBusiness || isInvestment ? 'Opening investment date' : 'Acquired on'}
-            htmlFor="asset-acquired"
-            hint={isBusiness || isInvestment ? 'Optional. Defaults to today.' : 'Optional.'}
-          >
-            <input
-              id="asset-acquired"
-              className="input"
-              type="date"
-              value={acquiredOn}
-              onChange={(event) => setAcquiredOn(event.target.value)}
-            />
-          </Field>
+          {!isCash && (
+            <Field
+              label={isBusiness || isInvestment ? 'Opening investment date' : 'Acquired on'}
+              htmlFor="asset-acquired"
+              hint={isBusiness || isInvestment ? 'Optional. Defaults to today.' : 'Optional.'}
+            >
+              <input
+                id="asset-acquired"
+                className="input"
+                type="date"
+                value={acquiredOn}
+                onChange={(event) => setAcquiredOn(event.target.value)}
+              />
+            </Field>
+          )}
           <Field label="Notes" htmlFor="asset-notes" className="span-2">
             <textarea
               id="asset-notes"

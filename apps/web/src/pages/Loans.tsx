@@ -19,7 +19,7 @@ import {
   Tabs,
   type TabOption,
 } from '../components/ui';
-import { formatInr, formatRateNumber, rupeesToPaise } from '../format';
+import { addMonthsIso, formatDate, formatInr, formatRateNumber, rupeesToPaise, todayISO } from '../format';
 import { LOAN_TYPES, loanTypeLabel } from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
@@ -207,8 +207,12 @@ function LoanRow({ loan }: { loan: Loan }) {
   const isBullet = loan.tenure_months === 0;
   const repaidPct =
     isActive && loan.principal_paise > 0
-      ? (1 - loan.outstanding_principal_paise / loan.principal_paise) * 100
+      ? Math.max(
+          0,
+          Math.min(100, (1 - loan.outstanding_principal_paise / loan.principal_paise) * 100),
+        )
       : 0;
+  const repaidLabel = `${Math.round(repaidPct)}%`;
   const metaParts: string[] = [loanTypeLabel(loan.type)];
   if (loan.lender) metaParts.push(loan.lender);
   if (loan.type === 'gold') {
@@ -224,11 +228,16 @@ function LoanRow({ loan }: { loan: Loan }) {
     }
   }
   if (isActive) {
-    if (isBullet) {
+    if (loan.type === 'gold') {
+      if (loan.start_on) metaParts.push(`from ${formatDate(loan.start_on)}`);
+      if (loan.maturity_on) metaParts.push(`closes ${formatDate(loan.maturity_on)}`);
+      metaParts.push(`${formatRateNumber(loan.annual_rate_pct)}% p.a.`);
+    } else if (isBullet) {
       metaParts.push('bullet repayment');
     } else {
       metaParts.push(`${formatRateNumber(loan.annual_rate_pct)}% p.a.`);
     }
+    metaParts.push(`${repaidLabel} repaid`);
   }
 
   return (
@@ -240,7 +249,14 @@ function LoanRow({ loan }: { loan: Loan }) {
         </div>
         <div className="row-meta muted">{metaParts.join(', ')}</div>
       </div>
-      <div className="col-progress">{isActive ? <Meter value={repaidPct} /> : null}</div>
+      <div className="col-progress">
+        {isActive ? (
+          <div className="loan-progress" title={`${repaidLabel} repaid`}>
+            <Meter value={repaidPct} label={`${repaidLabel} repaid`} />
+            <span className="fig loan-progress-pct">{repaidLabel}</span>
+          </div>
+        ) : null}
+      </div>
       <span className="num col-emi">
         {isActive && loan.emi_paise > 0 ? formatInr(loan.emi_paise) : <span className="muted">—</span>}
       </span>
@@ -274,12 +290,21 @@ function AddLoanForm({
   const [emi, setEmi] = useState('');
   const [firstDue, setFirstDue] = useState('');
   const [openingPaid, setOpeningPaid] = useState('');
+  const defaultStart = todayISO();
+  const [goldStart, setGoldStart] = useState(defaultStart);
+  const [goldClosing, setGoldClosing] = useState(() => addMonthsIso(defaultStart, 11));
   const [loanAccountId, setLoanAccountId] = useState('');
   const [grossWeight, setGrossWeight] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isGold = type === 'gold';
   const { data: owners } = useApi(() => api.listOwners(), []);
+
+  function changeGoldStart(value: string) {
+    setGoldStart(value);
+    // Typical gold loan closes 11 months after pledging; closing date stays editable.
+    if (value) setGoldClosing(addMonthsIso(value, 11));
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -305,12 +330,40 @@ function AddLoanForm({
     if (lender.trim()) body.lender = lender.trim();
     if (owner) body.owner = owner;
 
-    if (!isGold) {
-      const rateText = rate.trim();
-      if (!/^\d+(\.\d+)?$/.test(rateText)) {
-        setError('Enter the annual interest rate as a number, for example 9.5.');
+    const rateText = rate.trim();
+    if (!/^\d+(\.\d+)?$/.test(rateText)) {
+      setError('Enter the annual interest rate as a number, for example 9.5.');
+      return;
+    }
+    body.annual_rate_pct = rateText;
+
+    if (isGold) {
+      if (!goldStart) {
+        setError('Enter the start (pledging) date.');
         return;
       }
+      if (!goldClosing) {
+        setError('Enter the closing date.');
+        return;
+      }
+      if (goldClosing <= goldStart) {
+        setError('Closing date must be after the start date.');
+        return;
+      }
+      body.tenure_months = 0;
+      body.start_on = goldStart;
+      body.maturity_on = goldClosing;
+      const collateral: Record<string, unknown> = {};
+      if (loanAccountId.trim()) collateral.loan_id = loanAccountId.trim();
+      if (grossWeight.trim() !== '') {
+        if (!/^\d+(\.\d+)?$/.test(grossWeight.trim()) || Number(grossWeight.trim()) <= 0) {
+          setError('Enter the gross weight in grams as a positive number, or leave it blank.');
+          return;
+        }
+        collateral.gross_weight_g = Number(grossWeight.trim());
+      }
+      if (Object.keys(collateral).length > 0) body.collateral = collateral;
+    } else {
       const tenureText = tenure.trim();
       if (!/^\d+$/.test(tenureText) || Number(tenureText) < 1) {
         setError('Enter the tenure in months as a whole number, for example 24.');
@@ -337,22 +390,10 @@ function AddLoanForm({
           return;
         }
       }
-      body.annual_rate_pct = rateText;
       body.tenure_months = Number(tenureText);
       if (emiPaise !== undefined) body.emi_paise = emiPaise;
       if (firstDue) body.first_due_on = firstDue;
       if (openingPaidCount !== undefined) body.opening_paid_instalments = openingPaidCount;
-    } else {
-      const collateral: Record<string, unknown> = {};
-      if (loanAccountId.trim()) collateral.loan_id = loanAccountId.trim();
-      if (grossWeight.trim() !== '') {
-        if (!/^\d+(\.\d+)?$/.test(grossWeight.trim()) || Number(grossWeight.trim()) <= 0) {
-          setError('Enter the gross weight in grams as a positive number, or leave it blank.');
-          return;
-        }
-        collateral.gross_weight_g = Number(grossWeight.trim());
-      }
-      if (Object.keys(collateral).length > 0) body.collateral = collateral;
     }
 
     setBusy(true);
@@ -370,24 +411,29 @@ function AddLoanForm({
     <section className="panel">
       <h2 className="serif">Add loan</h2>
       <p className="panel-intro">
-        Record a personal, shop, gold or other loan. The ledger builds the payment schedule from
-        the principal, rate and tenure. For a loan that is already running, enter how many EMIs
-        you have already paid — or leave that blank and the ledger counts past due dates from the
-        first EMI date.
+        Record a personal, shop, gold or other loan. EMIs are calculated from principal, rate and
+        tenure; for a loan already running, enter the EMIs already paid (or leave it blank to
+        count past due dates). Gold loans are bullet loans with a pledging date and a closing date.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
           <Field
             label="Type"
             htmlFor="loan-type"
-            hint={isGold ? 'Gold loans are recorded as bullet loans: no tenure, no EMI and no interest rate.' : undefined}
-            className={isGold ? 'span-2' : undefined}
+            hint={
+              isGold
+                ? 'Gold loans are bullet loans: no EMI schedule. Closing date defaults to 11 months after pledging.'
+                : undefined
+            }
           >
             <select
               id="loan-type"
               className="input"
               value={type}
-              onChange={(event) => setType(event.target.value as LoanType)}
+              onChange={(event) => {
+                setType(event.target.value as LoanType);
+                setError(null);
+              }}
             >
               {LOAN_TYPES.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -447,86 +493,117 @@ function AddLoanForm({
               autoComplete="off"
             />
           </Field>
-          <Field
-            label="Annual interest rate (% p.a.)"
-            htmlFor="loan-rate"
-            hint={isGold ? 'Bullet loans carry no rate here.' : undefined}
-          >
-            <input
-              id="loan-rate"
-              className="input fig"
-              type="text"
-              inputMode="decimal"
-              value={isGold ? '0' : rate}
-              onChange={(event) => setRate(event.target.value)}
-              placeholder="e.g. 9.5"
-              disabled={isGold}
-              autoComplete="off"
-            />
-          </Field>
-          <Field label="Tenure (months)" htmlFor="loan-tenure">
-            <input
-              id="loan-tenure"
-              className="input fig"
-              type="text"
-              inputMode="numeric"
-              value={isGold ? '0' : tenure}
-              onChange={(event) => setTenure(event.target.value)}
-              placeholder="e.g. 24"
-              disabled={isGold}
-              autoComplete="off"
-            />
-          </Field>
-          <Field
-            label="EMI (₹)"
-            htmlFor="loan-emi"
-            hint={isGold ? 'Bullet loans have no monthly EMI.' : 'Optional. Leave blank to let the ledger calculate it.'}
-          >
-            <input
-              id="loan-emi"
-              className="input fig"
-              type="text"
-              inputMode="decimal"
-              value={isGold ? '' : emi}
-              onChange={(event) => setEmi(event.target.value)}
-              placeholder={isGold ? '' : 'Calculated automatically'}
-              disabled={isGold}
-              autoComplete="off"
-            />
-          </Field>
-          <Field label="First EMI due on" htmlFor="loan-first-due" hint="Optional.">
-            <input
-              id="loan-first-due"
-              className="input"
-              type="date"
-              value={isGold ? '' : firstDue}
-              onChange={(event) => setFirstDue(event.target.value)}
-              disabled={isGold}
-            />
-          </Field>
-          <Field
-            label="EMIs already paid"
-            htmlFor="loan-opening-paid"
-            hint={
-              isGold
-                ? undefined
-                : 'For loans already running. Leave blank to count EMIs whose due date has passed.'
-            }
-          >
-            <input
-              id="loan-opening-paid"
-              className="input fig"
-              type="text"
-              inputMode="numeric"
-              value={isGold ? '' : openingPaid}
-              onChange={(event) => setOpeningPaid(event.target.value)}
-              placeholder={isGold ? '' : 'e.g. 57'}
-              disabled={isGold}
-              autoComplete="off"
-            />
-          </Field>
+
+          {!isGold && (
+            <>
+              <Field label="Annual interest rate (% p.a.)" htmlFor="loan-rate">
+                <input
+                  id="loan-rate"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(event) => setRate(event.target.value)}
+                  placeholder="e.g. 9.5"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Tenure (months)" htmlFor="loan-tenure">
+                <input
+                  id="loan-tenure"
+                  className="input fig"
+                  type="text"
+                  inputMode="numeric"
+                  value={tenure}
+                  onChange={(event) => setTenure(event.target.value)}
+                  placeholder="e.g. 24"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="EMI (₹)"
+                htmlFor="loan-emi"
+                hint="Optional. Leave blank to let the ledger calculate it."
+              >
+                <input
+                  id="loan-emi"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={emi}
+                  onChange={(event) => setEmi(event.target.value)}
+                  placeholder="Calculated automatically"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="First EMI due on" htmlFor="loan-first-due" hint="Optional.">
+                <input
+                  id="loan-first-due"
+                  className="input"
+                  type="date"
+                  value={firstDue}
+                  onChange={(event) => setFirstDue(event.target.value)}
+                />
+              </Field>
+              <Field
+                label="EMIs already paid"
+                htmlFor="loan-opening-paid"
+                hint="For loans already running. Leave blank to count EMIs whose due date has passed."
+              >
+                <input
+                  id="loan-opening-paid"
+                  className="input fig"
+                  type="text"
+                  inputMode="numeric"
+                  value={openingPaid}
+                  onChange={(event) => setOpeningPaid(event.target.value)}
+                  placeholder="e.g. 57"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
+
           {isGold && (
             <>
+              <Field label="Start date (pledging)" htmlFor="loan-gold-start">
+                <input
+                  id="loan-gold-start"
+                  className="input"
+                  type="date"
+                  value={goldStart}
+                  onChange={(event) => changeGoldStart(event.target.value)}
+                />
+              </Field>
+              <Field
+                label="Closing date"
+                htmlFor="loan-gold-closing"
+                hint="Usually 11 months from the start date. You can change it."
+              >
+                <input
+                  id="loan-gold-closing"
+                  className="input"
+                  type="date"
+                  value={goldClosing}
+                  onChange={(event) => setGoldClosing(event.target.value)}
+                />
+              </Field>
+              <Field
+                label="Annual interest rate (% p.a.)"
+                htmlFor="loan-gold-rate"
+                hint="Interest rate charged on the gold loan."
+              >
+                <input
+                  id="loan-gold-rate"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(event) => setRate(event.target.value)}
+                  placeholder="e.g. 11.5"
+                  autoComplete="off"
+                />
+              </Field>
               <Field
                 label="Loan / account ID"
                 htmlFor="loan-account-id"

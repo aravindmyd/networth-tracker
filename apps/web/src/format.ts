@@ -96,6 +96,19 @@ export function todayISO(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+/** Add calendar months to an ISO date, clamping to the last day of the target month. */
+export function addMonthsIso(dateISO: string, months: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO);
+  if (!m) return dateISO;
+  const year = Number(m[1]);
+  const monthIndex = Number(m[2]) - 1 + months;
+  const targetYear = year + Math.floor(monthIndex / 12);
+  const targetMonth = ((monthIndex % 12) + 12) % 12;
+  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const day = Math.min(Number(m[3]), lastDay);
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 /** DD/MM/YYYY from an ISO date ("2026-12-25") or a timestamp (rendered in Asia/Kolkata). */
 export function formatDate(value: string | null | undefined): string {
   if (!value) return '—';

@@ -22,11 +22,13 @@ import {
   PageHead,
 } from '../components/ui';
 import {
+  addMonthsIso,
   formatDate,
   formatInr,
   formatRateNumber,
   paiseToRupeesInput,
   rupeesToPaise,
+  todayISO,
 } from '../format';
 import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
 import { useApi } from '../useApi';
@@ -217,8 +219,24 @@ export default function LoanDetailPage() {
               </div>
               <div className="kv-row">
                 <dt className="muted">Interest rate</dt>
-                <dd>{isBullet ? 'None' : `${formatRateNumber(loan.annual_rate_pct)}% p.a.`}</dd>
+                <dd>
+                  {loan.type === 'gold' || !isBullet
+                    ? `${formatRateNumber(loan.annual_rate_pct)}% p.a.`
+                    : 'None'}
+                </dd>
               </div>
+              {loan.type === 'gold' && (
+                <>
+                  <div className="kv-row">
+                    <dt className="muted">Start date</dt>
+                    <dd>{loan.start_on ? formatDate(loan.start_on) : 'Not set'}</dd>
+                  </div>
+                  <div className="kv-row">
+                    <dt className="muted">Closing date</dt>
+                    <dd>{loan.maturity_on ? formatDate(loan.maturity_on) : 'Not set'}</dd>
+                  </div>
+                </>
+              )}
               <div className="kv-row">
                 <dt className="muted">Tenure</dt>
                 <dd>{isBullet ? 'Bullet repayment' : `${loan.tenure_months} months`}</dd>
@@ -245,6 +263,12 @@ export default function LoanDetailPage() {
                 <div className="kv-row">
                   <dt className="muted">Owner</dt>
                   <dd>{loan.owner}</dd>
+                </div>
+              )}
+              {loan.closed_on && (
+                <div className="kv-row">
+                  <dt className="muted">Closed on</dt>
+                  <dd>{formatDate(loan.closed_on)}</dd>
                 </div>
               )}
               {loan.type === 'gold' && goldLoanAccountId && (
@@ -287,8 +311,9 @@ export default function LoanDetailPage() {
                 <h2 className="serif">Payment schedule</h2>
                 {schedule.length === 0 ? (
                   <p className="muted schedule-note">
-                    This is a bullet loan, so there is no instalment schedule. Pay the principal or
-                    close the loan when it is settled.
+                    {loan.type === 'gold'
+                      ? `Gold loan — bullet repayment${loan.maturity_on ? `, closing ${formatDate(loan.maturity_on)}` : ''}. There is no EMI schedule; pay interest or close the loan when settled.`
+                      : 'This is a bullet loan, so there is no instalment schedule. Pay the principal or close the loan when it is settled.'}
                   </p>
                 ) : remainingSchedule.length === 0 ? (
                   <p className="muted schedule-note">
@@ -374,10 +399,11 @@ function EditLoanForm({
   onSaved: (loan: Loan) => void;
   onCancel: () => void;
 }) {
-  const isBullet = loan.tenure_months === 0;
   const { data: owners } = useApi(() => api.listOwners(), []);
-  const [name, setName] = useState(loan.name);
   const [type, setType] = useState<LoanType>(loan.type as LoanType);
+  const isGold = type === 'gold';
+  const isBullet = !isGold && loan.type !== 'gold' && loan.tenure_months === 0;
+  const [name, setName] = useState(loan.name);
   const [lender, setLender] = useState(loan.lender ?? '');
   const [owner, setOwner] = useState(loan.owner ?? '');
   const [loanAccountId, setLoanAccountId] = useState(
@@ -394,6 +420,8 @@ function EditLoanForm({
   const [tenure, setTenure] = useState(String(loan.tenure_months));
   const [emi, setEmi] = useState(loan.emi_paise > 0 ? paiseToRupeesInput(loan.emi_paise) : '');
   const [firstDue, setFirstDue] = useState(loan.first_due_on ?? '');
+  const [goldStart, setGoldStart] = useState(loan.start_on ?? '');
+  const [goldClosing, setGoldClosing] = useState(loan.maturity_on ?? '');
   const [openingPaid, setOpeningPaid] = useState(String(loan.opening_paid_instalments));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -443,18 +471,40 @@ function EditLoanForm({
         return;
       }
       body.principal_paise = principalPaise;
-      if (isBullet) {
-        body.annual_rate_pct = '0';
+      const rateText = rate.trim();
+      if (!/^\d+(\.\d+)?$/.test(rateText)) {
+        setError('Enter the annual interest rate as a number, for example 9.5.');
+        return;
+      }
+      if (isGold) {
+        if (!goldStart) {
+          setError('Enter the start (pledging) date.');
+          return;
+        }
+        if (!goldClosing) {
+          setError('Enter the closing date.');
+          return;
+        }
+        if (goldClosing <= goldStart) {
+          setError('Closing date must be after the start date.');
+          return;
+        }
+        body.annual_rate_pct = rateText;
         body.tenure_months = 0;
         body.emi_paise = null;
         body.first_due_on = null;
         body.opening_paid_instalments = 0;
+        body.start_on = goldStart;
+        body.maturity_on = goldClosing;
+      } else if (isBullet) {
+        body.annual_rate_pct = '0';
+        body.tenure_months = 0;
+        body.emi_paise = null;
+        body.first_due_on = null;
+        body.start_on = null;
+        body.maturity_on = null;
+        body.opening_paid_instalments = 0;
       } else {
-        const rateText = rate.trim();
-        if (!/^\d+(\.\d+)?$/.test(rateText)) {
-          setError('Enter the annual interest rate as a number, for example 9.5.');
-          return;
-        }
         const tenureText = tenure.trim();
         if (!/^\d+$/.test(tenureText) || Number(tenureText) < 1) {
           setError('Enter the tenure in months as a whole number, for example 24.');
@@ -485,6 +535,8 @@ function EditLoanForm({
         body.tenure_months = Number(tenureText);
         body.emi_paise = emiPaise;
         body.first_due_on = firstDue || null;
+        body.start_on = null;
+        body.maturity_on = null;
         body.opening_paid_instalments = openingPaidCount;
       }
     }
@@ -504,8 +556,8 @@ function EditLoanForm({
     <section className="panel">
       <h2 className="serif">Edit loan</h2>
       <p className="panel-intro">
-        Update the loan's name, type, lender or owner. Principal, rate, tenure, EMI, first EMI date
-        and EMIs already paid can be corrected until the first payment is recorded.
+        Update the loan&apos;s name, type, lender, owner or terms. Terms (including gold-loan start
+        and closing dates and rate) can be corrected until the first payment is recorded.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -611,7 +663,48 @@ function EditLoanForm({
                   autoComplete="off"
                 />
               </Field>
-              {!isBullet && (
+              {isGold && (
+                <>
+                  <Field label="Start date (pledging)" htmlFor="edit-loan-gold-start">
+                    <input
+                      id="edit-loan-gold-start"
+                      className="input"
+                      type="date"
+                      value={goldStart}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setGoldStart(value);
+                        if (value) setGoldClosing(addMonthsIso(value, 11));
+                      }}
+                    />
+                  </Field>
+                  <Field
+                    label="Closing date"
+                    htmlFor="edit-loan-gold-closing"
+                    hint="Usually 11 months from the start date."
+                  >
+                    <input
+                      id="edit-loan-gold-closing"
+                      className="input"
+                      type="date"
+                      value={goldClosing}
+                      onChange={(event) => setGoldClosing(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Annual interest rate (% p.a.)" htmlFor="edit-loan-rate">
+                    <input
+                      id="edit-loan-rate"
+                      className="input fig"
+                      type="text"
+                      inputMode="decimal"
+                      value={rate}
+                      onChange={(event) => setRate(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                </>
+              )}
+              {!isGold && !isBullet && (
                 <>
                   <Field label="Annual interest rate (% p.a.)" htmlFor="edit-loan-rate">
                     <input
@@ -682,9 +775,9 @@ function EditLoanForm({
           </>
         ) : (
           <p className="hint form-hint">
-            Payments have been recorded (or the loan is closed), so principal, rate, tenure, EMI,
-            first EMI date and EMIs already paid are locked. Name, type, lender and owner can still
-            be edited. Close and re-add the loan to change its structure.
+            Payments have been recorded (or the loan is closed), so principal, rate, dates, tenure,
+            EMI and EMIs already paid are locked. Name, type, lender and owner can still be edited.
+            Close and re-add the loan to change its structure.
           </p>
         )}
 
@@ -870,7 +963,9 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
           </Field>
         </div>
         <p className="hint form-hint">
-          Leave both split fields blank to use the scheduled split for the next instalment.
+          {loan.tenure_months > 0
+            ? 'Leave both split fields blank to use the scheduled split for the next instalment.'
+            : 'For a gold/bullet loan, enter principal and interest parts to split the payment; if left blank, the payment reduces principal first.'}
         </p>
         <Field label="Payment mode" htmlFor="pay-mode">
           <select
@@ -1008,6 +1103,7 @@ function CloseLoanForm({
 }) {
   const [finalPayment, setFinalPayment] = useState('');
   const [closureType, setClosureType] = useState('normal');
+  const [closeDate, setCloseDate] = useState(todayISO());
   const [note, setNote] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1024,6 +1120,7 @@ function CloseLoanForm({
       if (parsed > 0) finalPaise = parsed;
     }
     const body: CloseLoanInput = { closure_type: closureType };
+    if (closeDate) body.on = closeDate;
     if (finalPaise !== undefined) body.final_payment_paise = finalPaise;
     if (note.trim()) body.note = note.trim();
     return body;
@@ -1064,6 +1161,18 @@ function CloseLoanForm({
         counting towards your liabilities.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
+        <Field label="Closed on" htmlFor="close-date" hint="Actual date the loan was closed.">
+          <input
+            id="close-date"
+            className="input"
+            type="date"
+            value={closeDate}
+            onChange={(event) => {
+              setCloseDate(event.target.value);
+              setConfirming(false);
+            }}
+          />
+        </Field>
         <Field
           label="Final payment (₹)"
           htmlFor="close-final"

@@ -357,12 +357,8 @@ export default function AssetDetailPage() {
           )}
 
           {asset.status === 'active' &&
-            (isBusinessAsset ? (
-              <p className="state-note">
-                Businesses are not valued or sold here. Record capital withdrawals in the
-                statement above; use Remove to archive the business when it is no longer active.
-              </p>
-            ) : isInvestmentAsset ? (
+            !isBusinessAsset &&
+            (isInvestmentAsset ? (
               <p className="state-note">
                 Contributions, redemptions and value updates are recorded in the investment
                 account above. Use Remove to archive the account when it is no longer active.
@@ -885,13 +881,6 @@ function BusinessPanel({
   return (
     <section className="section">
       <h2 className="serif">Business capital account</h2>
-      <p className="section-intro muted">
-        A business has no manual valuation. Its value is the capital held in it: what family
-        members invested plus profit they left in (reinvested), minus capital they withdrew.
-        This is the shared business page — all members&apos; investments, profit and withdrawals
-        are shown below. Record profit when it is earned and split how much stays in the business
-        versus how much is taken out.
-      </p>
 
       {loading && !summary && <Loading label="Loading business activity…" />}
       {error && <ErrorBlock message={error} onRetry={reload} />}
@@ -929,7 +918,7 @@ function BusinessPanel({
           <div id="business-statement" className="statement-head">
             <h3 className="serif form-subhead">Statement</h3>
             <span className="muted statement-caption">
-              Newest first · balance after each entry · profit split into reinvested and taken out
+              Newest first · shared by all members · balance after each entry
             </span>
           </div>
 
@@ -1408,11 +1397,6 @@ function BusinessPanel({
           {active && (
             <section className="panel">
               <h3 className="serif form-subhead">Add a ledger entry</h3>
-              <p className="panel-intro">
-                Invest more capital, record profit when it is earned (split between reinvested and
-                taken out), or withdraw part of a member's capital. Withdrawals and profit taken
-                out reduce the capital balance; reinvested profit increases it.
-              </p>
               <form className="form" onSubmit={handleSubmit} noValidate>
                 <div className="form-grid">
                   <Field label="Entry type" htmlFor="business-kind">
@@ -2225,6 +2209,7 @@ function EditAssetForm({
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
   const isInvestment = isInvestmentLedgerCategory(category);
+  const isCash = category === 'cash';
   const categoryLocked =
     asset.category === 'business' || isInvestmentLedgerCategory(asset.category);
   const categoryOptions = categoryLocked
@@ -2339,6 +2324,15 @@ function EditAssetForm({
       }
       body.invested_paise = purchasePaise;
       body.details = { grams: gramsValue, purity };
+    } else if (isCash) {
+      const cashPaise = current.trim() === '' ? 0 : rupeesToPaise(current);
+      if (cashPaise === null || cashPaise < 0) {
+        setError('Enter the cash balance in rupees, for example 5000.');
+        return;
+      }
+      body.invested_paise = cashPaise;
+      body.current_value_paise = cashPaise;
+      body.details = {};
     } else if (!isBusiness && !isInvestment) {
       const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
       if (investedPaise === null || investedPaise < 0) {
@@ -2460,7 +2454,7 @@ function EditAssetForm({
               idPrefix="edit-asset-metal"
             />
           )}
-          {!isBusiness && !isInvestment && (
+          {!isBusiness && !isInvestment && !isCash && (
             <Field label="Acquired on" htmlFor="edit-asset-acquired" hint="Optional.">
               <input
                 id="edit-asset-acquired"
@@ -2530,27 +2524,10 @@ function EditAssetForm({
 
           {!isBusiness && !isInvestment && (
             <>
-              {!isRealEstate && (
-                <Field
-                  label={isMetal ? 'Purchase price (₹)' : 'Invested amount (₹)'}
-                  htmlFor="edit-asset-invested"
-                  hint={isMetal ? 'What you paid for this gold or silver.' : undefined}
-                >
+              {isCash ? (
+                <Field label="Cash balance (₹)" htmlFor="edit-asset-cash">
                   <input
-                    id="edit-asset-invested"
-                    className="input fig"
-                    type="text"
-                    inputMode="decimal"
-                    value={invested}
-                    onChange={(event) => setInvested(event.target.value)}
-                    autoComplete="off"
-                  />
-                </Field>
-              )}
-              {!isMetal && (
-                <Field label="Current value (₹)" htmlFor="edit-asset-current">
-                  <input
-                    id="edit-asset-current"
+                    id="edit-asset-cash"
                     className="input fig"
                     type="text"
                     inputMode="decimal"
@@ -2559,6 +2536,39 @@ function EditAssetForm({
                     autoComplete="off"
                   />
                 </Field>
+              ) : (
+                <>
+                  {!isRealEstate && (
+                    <Field
+                      label={isMetal ? 'Purchase price (₹)' : 'Invested amount (₹)'}
+                      htmlFor="edit-asset-invested"
+                      hint={isMetal ? 'What you paid for this gold or silver.' : undefined}
+                    >
+                      <input
+                        id="edit-asset-invested"
+                        className="input fig"
+                        type="text"
+                        inputMode="decimal"
+                        value={invested}
+                        onChange={(event) => setInvested(event.target.value)}
+                        autoComplete="off"
+                      />
+                    </Field>
+                  )}
+                  {!isMetal && (
+                    <Field label="Current value (₹)" htmlFor="edit-asset-current">
+                      <input
+                        id="edit-asset-current"
+                        className="input fig"
+                        type="text"
+                        inputMode="decimal"
+                        value={current}
+                        onChange={(event) => setCurrent(event.target.value)}
+                        autoComplete="off"
+                      />
+                    </Field>
+                  )}
+                </>
               )}
             </>
           )}

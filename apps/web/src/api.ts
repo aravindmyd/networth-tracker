@@ -149,7 +149,8 @@ export type AssetCategory =
   | 'silver'
   | 'stocks'
   | 'mutual_funds'
-  | 'bank_cash'
+  | 'bank'
+  | 'cash'
   | 'other';
 
 export type AssetStatusFilter = 'active' | 'sold' | 'archived' | 'all';
@@ -310,10 +311,14 @@ export interface Loan {
   tenure_months: number;
   emi_paise: number;
   first_due_on: string | null;
+  start_on: string | null;
+  maturity_on: string | null;
   opening_paid_instalments: number;
   outstanding_principal_paise: number;
   remaining_total_paise: number;
   status: string;
+  closed_on: string | null;
+  closure_type: string | null;
   collateral: Record<string, unknown>;
 }
 
@@ -327,6 +332,8 @@ export interface LoanCreateInput {
   tenure_months: number;
   emi_paise?: number;
   first_due_on?: string;
+  start_on?: string;
+  maturity_on?: string;
   opening_paid_instalments?: number;
   collateral?: Record<string, unknown>;
 }
@@ -356,6 +363,7 @@ export interface PrepaymentInput {
 }
 
 export interface CloseLoanInput {
+  on?: string;
   final_payment_paise?: number;
   closure_type?: string;
   note?: string;
@@ -371,6 +379,8 @@ export interface LoanUpdateInput {
   tenure_months?: number;
   emi_paise?: number | null;
   first_due_on?: string | null;
+  start_on?: string | null;
+  maturity_on?: string | null;
   opening_paid_instalments?: number | null;
   collateral?: Record<string, unknown>;
 }

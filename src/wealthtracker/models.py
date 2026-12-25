@@ -118,6 +118,9 @@ class Loan(Base):
     tenure_months: Mapped[int] = mapped_column(default=0)
     emi_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     first_due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Gold loans: pledge (start) date and closing/maturity date (usually start + 11 months).
+    start_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    maturity_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     opening_paid_instalments: Mapped[int] = mapped_column(default=0)
     outstanding_principal_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     remaining_total_paise: Mapped[int] = mapped_column(BigInteger, default=0)

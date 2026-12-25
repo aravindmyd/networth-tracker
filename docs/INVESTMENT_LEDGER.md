@@ -13,14 +13,15 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
 | N2 | Ledger entry types | **A** — monthly investment, redemption and value update (interest/market growth). Statement shows Date, Type, Amount, Invested, Value after and Note; the running value reconciles to the current value. |
 | N3 | Redemption | **A** — partial or full, any amount up to the value available on that date. Value drops by the redeemed amount; invested cost is reduced proportionally; realised gain/loss is tracked; contributions can continue afterwards. |
 | N4 | Monthly investment UX | **A** — manual "Add a ledger entry" form each month; date defaults to today and any non-future date works; entries can be edited or removed. No automatic recurring transactions. |
-| N5 | Scope | **B** — **NPS, EPF, Stocks and Mutual funds** all use this ledger. Gold/silver, real estate, bank/cash, other and business do not. (Business keeps its own capital-account ledger in `docs/BUSINESS_LEDGER.md`.) |
+| N5 | Scope | **B** — **NPS, EPF, Stocks and Mutual funds** all use this ledger. Gold/silver, real estate, bank, cash, other and business do not. (Business keeps its own capital-account ledger in `docs/BUSINESS_LEDGER.md`.) |
 | N6 | Returns shown | **A** — current value, invested, gain, XIRR and simple return, plus a statement filtered by entry type and month. |
 
 ## 2. Categories and migration
 
 - `AssetCategory` enum: `business`, `real_estate`, `nps`, `epf`, `gold`, `silver`, `stocks`,
-  `mutual_funds`, `bank_cash`, `other`. `retirement` is removed from the API enum (creating or
-  updating to `retirement` returns 422).
+  `mutual_funds`, `bank`, `cash`, `other`. `retirement` is removed from the API enum (creating or
+  updating to `retirement` returns 422); `bank_cash` was later split into `bank` and `cash`
+  (migration `97500caf4cc6` maps existing `bank_cash` rows to `bank`).
 - Migration `5483abce7074`:
   1. creates `investment_transactions` and adds nullable `insurance_policies.owner`;
   2. maps any existing `assets.category = 'retirement'` rows to `'nps'`;

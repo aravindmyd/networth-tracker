@@ -442,3 +442,122 @@ async def test_update_loan_opening_paid_turns_it_into_an_in_progress_loan(sessio
         .all()
     )
     assert [item.number for item in items] == [11, 12]
+
+
+async def test_gold_loan_start_closing_dates_and_rate(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Gold pledge",
+            type="gold",
+            principal_paise=10_000_000,
+            annual_rate_pct="11.5",
+            tenure_months=0,
+            start_on=date(2026, 1, 15),
+        ),
+    )
+    assert loan.tenure_months == 0
+    assert loan.emi_paise == 0
+    assert loan.first_due_on is None
+    assert loan.start_on == date(2026, 1, 15)
+    assert loan.maturity_on == date(2026, 12, 15)  # 11 months after pledging
+    assert loan.annual_rate_pct == Decimal("11.5")
+    assert loan.remaining_total_paise == 10_000_000
+    items = (
+        (await session.execute(select(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id)))
+        .scalars()
+        .all()
+    )
+    assert items == []
+
+    # A tenure passed for a gold loan is ignored: gold loans stay bullet (no EMI schedule).
+    bullet = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Gold pledge 2",
+            type="gold",
+            principal_paise=5_000_000,
+            annual_rate_pct="10",
+            tenure_months=12,
+            start_on=date(2026, 3, 31),
+            maturity_on=date(2027, 2, 28),
+        ),
+    )
+    assert bullet.tenure_months == 0
+    assert bullet.emi_paise == 0
+    assert bullet.start_on == date(2026, 3, 31)
+    assert bullet.maturity_on == date(2027, 2, 28)
+    items = (
+        (
+            await session.execute(
+                select(LoanScheduleItem).where(LoanScheduleItem.loan_id == bullet.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert items == []
+
+    with pytest.raises(DomainError, match="closing date must be after start date"):
+        await loans_service.create_loan(
+            session,
+            LoanCreate(
+                household_id=1,
+                name="Bad gold loan",
+                type="gold",
+                principal_paise=5_000_000,
+                annual_rate_pct="10",
+                start_on=date(2026, 3, 31),
+                maturity_on=date(2026, 3, 31),
+            ),
+        )
+
+    # Edit terms before any payment: changing start date re-derives closing (+11 months).
+    updated = await loans_service.update_loan(
+        session,
+        loan.id,
+        1,
+        LoanUpdate(
+            principal_paise=9_000_000,
+            annual_rate_pct="12.25",
+            start_on=date(2026, 2, 10),
+        ),
+    )
+    assert updated.principal_paise == 9_000_000
+    assert updated.remaining_total_paise == 9_000_000
+    assert updated.annual_rate_pct == Decimal("12.25")
+    assert updated.start_on == date(2026, 2, 10)
+    assert updated.maturity_on == date(2027, 1, 10)
+
+    # Explicit closing date is respected.
+    updated = await loans_service.update_loan(
+        session,
+        loan.id,
+        1,
+        LoanUpdate(start_on=date(2026, 4, 1), maturity_on=date(2027, 3, 31)),
+    )
+    assert updated.start_on == date(2026, 4, 1)
+    assert updated.maturity_on == date(2027, 3, 31)
+
+    with pytest.raises(DomainError, match="closing date must be after start date"):
+        await loans_service.update_loan(
+            session,
+            loan.id,
+            1,
+            LoanUpdate(start_on=date(2026, 4, 1), maturity_on=date(2026, 3, 31)),
+        )
+
+    # Closing records the actual closing date.
+    closed = await loans_service.close_loan(
+        session,
+        loan.id,
+        CloseLoanRequest(on=date(2027, 1, 5), closure_type="foreclosed"),
+    )
+    assert closed.status == "closed"
+    assert closed.closed_on == date(2027, 1, 5)
+    assert closed.closure_type == "foreclosed"
