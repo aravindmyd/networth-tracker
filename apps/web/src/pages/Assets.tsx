@@ -185,11 +185,30 @@ function AddAssetForm({
   const [owner, setOwner] = useState('');
   const [invested, setInvested] = useState('');
   const [current, setCurrent] = useState('');
+  const [registration, setRegistration] = useState('');
+  const [brokerage, setBrokerage] = useState('');
+  const [area, setArea] = useState('');
   const [acquiredOn, setAcquiredOn] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { data: owners } = useApi(() => api.listOwners(), []);
+  const isRealEstate = category === 'real_estate';
+  const isBusiness = category === 'business';
+
+  // Live total cost for real estate: property price + registration charges + brokerage.
+  const parsedBase = invested.trim() === '' ? null : rupeesToPaise(invested);
+  const parsedRegistration = registration.trim() === '' ? 0 : rupeesToPaise(registration);
+  const parsedBrokerage = brokerage.trim() === '' ? 0 : rupeesToPaise(brokerage);
+  const totalCostPaise =
+    parsedBase !== null &&
+    parsedBase >= 0 &&
+    parsedRegistration !== null &&
+    parsedRegistration >= 0 &&
+    parsedBrokerage !== null &&
+    parsedBrokerage >= 0
+      ? parsedBase + parsedRegistration + parsedBrokerage
+      : null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -200,11 +219,44 @@ function AddAssetForm({
       return;
     }
     const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
-    if (investedPaise === null || investedPaise < 0) {
-      setError('Enter the invested amount in rupees, for example 500000.');
+    if (investedPaise === null || investedPaise < (isRealEstate ? 1 : 0)) {
+      setError(
+        isRealEstate
+          ? 'Enter the property price in rupees, for example 4500000.'
+          : isBusiness
+            ? 'Enter the opening investment in rupees, for example 1000000.'
+            : 'Enter the invested amount in rupees, for example 500000.',
+      );
       return;
     }
-    const currentPaise = current.trim() === '' ? investedPaise : rupeesToPaise(current);
+
+    let totalInvestedPaise = investedPaise;
+    const details: Record<string, unknown> = {};
+    if (isRealEstate) {
+      if (parsedRegistration === null || parsedRegistration < 0) {
+        setError('Enter registration charges in rupees, or leave the field blank.');
+        return;
+      }
+      if (parsedBrokerage === null || parsedBrokerage < 0) {
+        setError('Enter brokerage in rupees, or leave the field blank.');
+        return;
+      }
+      let areaValue: number | null = null;
+      if (area.trim() !== '') {
+        if (!/^\d+(\.\d+)?$/.test(area.trim()) || Number(area.trim()) <= 0) {
+          setError('Enter the area in sq.ft as a positive number, or leave it blank.');
+          return;
+        }
+        areaValue = Number(area.trim());
+      }
+      totalInvestedPaise = investedPaise + parsedRegistration + parsedBrokerage;
+      details.base_price_paise = investedPaise;
+      details.registration_paise = parsedRegistration;
+      details.brokerage_paise = parsedBrokerage;
+      if (areaValue !== null) details.area_sqft = areaValue;
+    }
+
+    const currentPaise = current.trim() === '' ? totalInvestedPaise : rupeesToPaise(current);
     if (currentPaise === null || currentPaise < 0) {
       setError('Enter the current value in rupees, for example 650000.');
       return;
@@ -213,10 +265,11 @@ function AddAssetForm({
     const body: AssetCreateInput = {
       category,
       name: trimmedName,
-      invested_paise: investedPaise,
+      invested_paise: totalInvestedPaise,
       current_value_paise: currentPaise,
     };
     if (owner) body.owner_allocations = { [owner]: 100 };
+    if (isRealEstate) body.details = details;
     if (acquiredOn) body.acquired_on = acquiredOn;
     if (notes.trim()) body.notes = notes.trim();
 
@@ -235,8 +288,9 @@ function AddAssetForm({
     <section className="panel">
       <h2 className="serif">Add asset</h2>
       <p className="panel-intro">
-        Record something the household owns. Invested amount is what it cost; current value is
-        what it is worth today.
+        Record something the household owns. For real estate, add registration charges and
+        brokerage and the ledger works out the total cost. For a business, the opening investment
+        is the first entry — add more investments and profits from the business page.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -286,7 +340,23 @@ function AddAssetForm({
                 ))}
             </select>
           </Field>
-          <Field label="Invested amount (₹)" htmlFor="asset-invested" hint="What it cost, including purchase costs.">
+          <Field
+            label={
+              isRealEstate
+                ? 'Property price (₹)'
+                : isBusiness
+                  ? 'Opening investment (₹)'
+                  : 'Invested amount (₹)'
+            }
+            htmlFor="asset-invested"
+            hint={
+              isRealEstate
+                ? 'Base purchase price, before registration and brokerage.'
+                : isBusiness
+                  ? 'First capital you put into this business. Add more later on the business page.'
+                  : 'What it cost, including purchase costs.'
+            }
+          >
             <input
               id="asset-invested"
               className="input fig"
@@ -298,7 +368,17 @@ function AddAssetForm({
               autoComplete="off"
             />
           </Field>
-          <Field label="Current value (₹)" htmlFor="asset-current" hint="Leave blank to use the invested amount.">
+          <Field
+            label="Current value (₹)"
+            htmlFor="asset-current"
+            hint={
+              isRealEstate
+                ? 'Leave blank to use the total cost.'
+                : isBusiness
+                  ? 'Leave blank to use the opening investment.'
+                  : 'Leave blank to use the invested amount.'
+            }
+          >
             <input
               id="asset-current"
               className="input fig"
@@ -310,7 +390,59 @@ function AddAssetForm({
               autoComplete="off"
             />
           </Field>
-          <Field label="Acquired on" htmlFor="asset-acquired" hint="Optional.">
+          {isRealEstate && (
+            <>
+              <Field label="Area (sq.ft)" htmlFor="asset-area-sqft" hint="Optional.">
+                <input
+                  id="asset-area-sqft"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={area}
+                  onChange={(event) => setArea(event.target.value)}
+                  placeholder="e.g. 1200"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Registration charges (₹)"
+                htmlFor="asset-registration"
+                hint="Optional. Added to the total cost."
+              >
+                <input
+                  id="asset-registration"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={registration}
+                  onChange={(event) => setRegistration(event.target.value)}
+                  placeholder="e.g. 150000"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Brokerage (₹)"
+                htmlFor="asset-brokerage"
+                hint="Optional. Added to the total cost."
+              >
+                <input
+                  id="asset-brokerage"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={brokerage}
+                  onChange={(event) => setBrokerage(event.target.value)}
+                  placeholder="e.g. 50000"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
+          <Field
+            label={isBusiness ? 'Opening investment date' : 'Acquired on'}
+            htmlFor="asset-acquired"
+            hint={isBusiness ? 'Optional. Defaults to today.' : 'Optional.'}
+          >
             <input
               id="asset-acquired"
               className="input"
@@ -330,6 +462,12 @@ function AddAssetForm({
             />
           </Field>
         </div>
+        {isRealEstate && (
+          <p className="hint form-hint">
+            <strong>Total cost: {totalCostPaise !== null ? formatInr(totalCostPaise) : '—'}</strong>{' '}
+            (property price + registration charges + brokerage)
+          </p>
+        )}
         {error && <ErrorNote message={error} />}
         <div className="form-actions">
           <button type="submit" className="btn" disabled={busy}>

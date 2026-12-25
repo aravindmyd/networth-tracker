@@ -64,6 +64,14 @@ export default function LoanDetailPage() {
   const payments = data?.payments ?? [];
   const isActive = loan?.status === 'active';
   const isBullet = loan ? loan.tenure_months === 0 : false;
+  const collateral = loan?.collateral ?? {};
+  const goldLoanAccountId =
+    typeof collateral.loan_id === 'string' ? collateral.loan_id.trim() : '';
+  const goldGrossWeight =
+    typeof collateral.gross_weight_g === 'number' ||
+    (typeof collateral.gross_weight_g === 'string' && collateral.gross_weight_g.trim())
+      ? String(collateral.gross_weight_g)
+      : '';
 
   function handleClosed(message: string) {
     setCloseNotice(message);
@@ -171,6 +179,18 @@ export default function LoanDetailPage() {
                   <dd>{loan.owner}</dd>
                 </div>
               )}
+              {loan.type === 'gold' && goldLoanAccountId && (
+                <div className="kv-row">
+                  <dt className="muted">Loan / account ID</dt>
+                  <dd className="fig">{goldLoanAccountId}</dd>
+                </div>
+              )}
+              {loan.type === 'gold' && goldGrossWeight && (
+                <div className="kv-row">
+                  <dt className="muted">Gross weight</dt>
+                  <dd className="fig num">{goldGrossWeight} g</dd>
+                </div>
+              )}
             </dl>
           </section>
 
@@ -237,6 +257,15 @@ function EditLoanForm({
   const [type, setType] = useState<LoanType>(loan.type as LoanType);
   const [lender, setLender] = useState(loan.lender ?? '');
   const [owner, setOwner] = useState(loan.owner ?? '');
+  const [loanAccountId, setLoanAccountId] = useState(
+    typeof loan.collateral?.loan_id === 'string' ? loan.collateral.loan_id : '',
+  );
+  const [grossWeight, setGrossWeight] = useState(
+    typeof loan.collateral?.gross_weight_g === 'number' ||
+      typeof loan.collateral?.gross_weight_g === 'string'
+      ? String(loan.collateral.gross_weight_g)
+      : '',
+  );
   const [principal, setPrincipal] = useState(paiseToRupeesInput(loan.principal_paise));
   const [rate, setRate] = useState(formatRateNumber(loan.annual_rate_pct));
   const [tenure, setTenure] = useState(String(loan.tenure_months));
@@ -268,6 +297,21 @@ function EditLoanForm({
       lender: lender.trim(),
       owner,
     };
+
+    if (type === 'gold') {
+      const collateral: Record<string, unknown> = {};
+      if (loanAccountId.trim()) collateral.loan_id = loanAccountId.trim();
+      if (grossWeight.trim() !== '') {
+        if (!/^\d+(\.\d+)?$/.test(grossWeight.trim()) || Number(grossWeight.trim()) <= 0) {
+          setError('Enter the gross weight in grams as a positive number, or leave it blank.');
+          return;
+        }
+        collateral.gross_weight_g = Number(grossWeight.trim());
+      }
+      body.collateral = collateral;
+    } else if (loan.type === 'gold') {
+      body.collateral = {};
+    }
 
     if (canEditTerms) {
       const principalPaise = rupeesToPaise(principal);
@@ -392,6 +436,41 @@ function EditLoanForm({
               ))}
             </select>
           </Field>
+          {type === 'gold' && (
+            <>
+              <Field
+                label="Loan / account ID"
+                htmlFor="edit-loan-account-id"
+                hint="As printed on the bank receipt."
+              >
+                <input
+                  id="edit-loan-account-id"
+                  className="input"
+                  type="text"
+                  value={loanAccountId}
+                  onChange={(event) => setLoanAccountId(event.target.value)}
+                  placeholder="e.g. 8323980030"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Gross weight (g)"
+                htmlFor="edit-loan-gross-weight"
+                hint="Weight of the gold pledged."
+              >
+                <input
+                  id="edit-loan-gross-weight"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={grossWeight}
+                  onChange={(event) => setGrossWeight(event.target.value)}
+                  placeholder="e.g. 82.9"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
         </div>
 
         {canEditTerms ? (

@@ -161,3 +161,132 @@ async def test_metal_rate_override(client):
     assert latest.status_code == 200
     assert latest.json()["gold24k_per_gram"] == 13750.0
     assert latest.json()["silver999_per_gram"] == 170.0
+
+
+async def test_business_investments_profits_and_return(client):
+    await register(client)
+    headers = csrf(client)
+
+    created = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "business",
+            "name": "OTK Shop",
+            "invested_paise": 100_000_000,
+            "current_value_paise": 100_000_000,
+            "acquired_on": "2026-01-10",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    business_id = created.json()["id"]
+
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert len(summary["transactions"]) == 1
+    assert summary["transactions"][0]["kind"] == "investment"
+    assert summary["transactions"][0]["amount_paise"] == 100_000_000
+    assert summary["total_invested_paise"] == 100_000_000
+    assert summary["total_profit_paise"] == 0
+    assert summary["return_pct"] == "0.0%"
+
+    invest = await client.post(
+        f"/api/v1/assets/{business_id}/business-transactions",
+        json={"kind": "investment", "amount_paise": 250_000_000, "on": "2026-06-15", "note": "Second capital"},
+        headers=headers,
+    )
+    assert invest.status_code == 200, invest.text
+
+    profit = await client.post(
+        f"/api/v1/assets/{business_id}/business-transactions",
+        json={"kind": "profit", "amount_paise": 35_000_000, "on": "2026-09-30", "note": "Quarterly profit"},
+        headers=headers,
+    )
+    assert profit.status_code == 200, profit.text
+
+    asset = (await client.get(f"/api/v1/assets/{business_id}")).json()
+    assert asset["invested_paise"] == 350_000_000
+    assert asset["current_value_paise"] == 350_000_000
+
+    summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
+    assert [item["kind"] for item in summary["transactions"]] == ["investment", "investment", "profit"]
+    assert summary["total_invested_paise"] == 350_000_000
+    assert summary["total_profit_paise"] == 35_000_000
+    assert summary["return_pct"] == "10.0%"
+
+    networth = (await client.get("/api/v1/networth")).json()
+    assert networth["assets_paise"] == 350_000_000
+
+
+async def test_business_transactions_are_only_for_business_assets(client):
+    await register(client)
+    headers = csrf(client)
+
+    gold = await client.post(
+        "/api/v1/assets",
+        json={"category": "gold", "name": "Gold", "current_value_paise": 1_000_000},
+        headers=headers,
+    )
+    gold_id = gold.json()["id"]
+    bad = await client.post(
+        f"/api/v1/assets/{gold_id}/business-transactions",
+        json={"kind": "investment", "amount_paise": 1_000_000},
+        headers=headers,
+    )
+    assert bad.status_code == 400
+    bad_summary = await client.get(f"/api/v1/assets/{gold_id}/business")
+    assert bad_summary.status_code == 400
+
+    business = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "business",
+            "name": "Shop",
+            "invested_paise": 100_000_000,
+            "current_value_paise": 100_000_000,
+        },
+        headers=headers,
+    )
+    business_id = business.json()["id"]
+    zero = await client.post(
+        f"/api/v1/assets/{business_id}/business-transactions",
+        json={"kind": "profit", "amount_paise": 0},
+        headers=headers,
+    )
+    assert zero.status_code == 400
+    negative = await client.post(
+        f"/api/v1/assets/{business_id}/business-transactions",
+        json={"kind": "investment", "amount_paise": -500},
+        headers=headers,
+    )
+    assert negative.status_code == 400
+
+
+async def test_real_estate_details_roundtrip(client):
+    await register(client)
+    headers = csrf(client)
+
+    details = {
+        "area_sqft": 3017,
+        "base_price_paise": 450_000_000,
+        "registration_paise": 15_000_000,
+        "brokerage_paise": 5_000_000,
+    }
+    created = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "real_estate",
+            "name": "OTK Ram Nagar",
+            "invested_paise": 470_000_000,
+            "current_value_paise": 603_400_000,
+            "details": details,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["invested_paise"] == 470_000_000
+    assert created.json()["details"] == details
+
+    fetched = await client.get(f"/api/v1/assets/{created.json()['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["details"] == details
+    assert fetched.json()["current_value_paise"] == 603_400_000

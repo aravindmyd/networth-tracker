@@ -58,6 +58,7 @@ class Asset(Base):
     valuation_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / sold / archived
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)  # category-specific fields (e.g. real-estate costs)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
 
 
@@ -257,3 +258,17 @@ class UserSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class BusinessTransaction(Base):
+    """Capital invested in, or profit received from, a business asset."""
+
+    __tablename__ = "business_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # investment / profit
+    on: Mapped[date] = mapped_column(Date, default=date.today)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())

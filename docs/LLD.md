@@ -149,11 +149,15 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **owners** — `id`, `household_id→households`, `name`, `active`. Defaults: Aravindh, Jothika, Joint.
 
-**assets** — `id`, `household_id`, `category` (business, real_estate, retirement, gold, silver, stocks, mutual_funds, bank_cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `created_at`.
+**assets** — `id`, `household_id`, `category` (business, real_estate, retirement, gold, silver, stocks, mutual_funds, bank_cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`.
+
+**details (real estate)** — `assets.details` stores optional `area_sqft`, `base_price_paise`, `registration_paise`, `brokerage_paise`. Total cost = base price + registration + brokerage and is what gets stored in `invested_paise` (the SPA computes it live; backend stores both).
 
 **asset_valuations** — `id`, `asset_id→assets`, `on`, `value_paise`, `source` (manual/live/import), `note`.
 
 **disposals** — `id`, `asset_id→assets`, `on`, `quantity_sold` Numeric nullable, `proceeds_paise`, `expenses_paise`, `cost_basis_paise`, `note`.
+
+**business_transactions** — `id`, `asset_id→assets` (indexed), `kind` (investment/profit), `on`, `amount_paise`, `note`, `created_at`.
 
 **loans** — `id`, `household_id`, `type` (personal/shop/gold/other), `name`, `lender`, `owner`, `principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `opening_paid_instalments`, `outstanding_principal_paise`, `remaining_total_paise`, `status` (active/closed), `closed_on`, `closure_type` (normal/foreclosed), `collateral` JSON (gold metadata only), `created_at`.
 
@@ -227,7 +231,19 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - `realised_gain = proceeds − selling_expenses − cost_basis`.
 - v1: full disposal (cost basis = invested); proportional basis for partial disposals is `[planned]` with quantity fields.
 
-### 6.6 Snapshots `[planned]`
+### 6.6 Business activity `[built]`
+- Each business/shop is a separate asset of category `business`. `invested_paise` = total capital invested; `current_value_paise` = current business value.
+- Creating a business asset with an opening investment records the first `investment` transaction (`note="Opening investment"`, dated `acquired_on` or today).
+- `POST /assets/{id}/business-transactions`:
+  - `kind=investment` → adds to capital: `invested_paise += amount`, `current_value_paise += amount`.
+  - `kind=profit` → realised profit received: does not change the asset value; total profit received increases.
+  - amount must be > 0; only allowed on `business` assets.
+- `GET /assets/{id}/business` returns transactions (date order), `total_invested_paise`, `total_profit_paise`, and `return_pct = total_profit / total_invested × 100` (1 decimal; `null` when invested is 0). Multiple shops are simply multiple business assets.
+
+### 6.7 Gold-loan collateral `[built]`
+- `loans.collateral` (JSON) carries reference-only gold metadata: `loan_id` (bank loan/account ID) and `gross_weight_g` (grams). Entered when adding/editing a gold loan and shown on the loan detail; never auto-linked to a gold asset.
+
+### 6.8 Snapshots `[planned]`
 - Month-end (IST) job computes net worth + per-category lines and upserts `monthly_snapshots` (`source=auto`).
 - Imported months are `locked=true`; auto months recalculate on backdated changes; manual corrections recorded as notes + audit.
 
@@ -273,6 +289,8 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | GET | `/assets/{id}/valuations` | valuation history `[built]` |
 | POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` |
 | POST | `/assets/{id}/disposals` | sell (full; partial `[planned]`) |
+| GET | `/assets/{id}/business` | business summary: transactions, invested, profit received, return % `[built]` |
+| POST | `/assets/{id}/business-transactions` | add an investment or profit received `[built]` |
 
 **Loans** `[built]`
 | Method | Path | Purpose |
@@ -442,10 +460,11 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income,
 history/activity and metal-rate** services + REST; MCP server (13 tools + resources); SQLite/Postgres config;
-Docker/Compose/Just/Alembic; **66 backend tests**; React SPA in `apps/web` (see §16) with family-member
+Docker/Compose/Just/Alembic; **69 backend tests**; React SPA in `apps/web` (see §16) with family-member
 (owner) management in Settings, real owner tabs on the Dashboard and owner-filtered net worth, owner
-selection when adding assets/loans, and an **Edit loan** panel (metadata always; terms until the first
-payment, with schedule rebuild).
+selection when adding assets/loans, an **Edit loan** panel (metadata always; terms until the first
+payment, with schedule rebuild), **real-estate cost fields** (area, registration, brokerage → total cost),
+**business investments/profits/return %** and **gold-loan collateral** (loan ID, gross weight).
 
 **Next (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints.

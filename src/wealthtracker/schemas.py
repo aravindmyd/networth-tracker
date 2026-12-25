@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,6 +55,7 @@ class AssetCreate(BaseModel):
     current_value_paise: int = 0
     valuation_on: date | None = None
     notes: str | None = None
+    details: dict = Field(default_factory=dict)
 
 
 class AssetOut(BaseModel):
@@ -68,6 +70,7 @@ class AssetOut(BaseModel):
     status: str
     valuation_on: date | None
     notes: str | None
+    details: dict = Field(default_factory=dict)
 
 
 class ValuationCreate(BaseModel):
@@ -381,6 +384,7 @@ class AssetUpdate(BaseModel):
     current_value_paise: int | None = None
     valuation_on: date | None = None
     notes: str | None = None
+    details: dict | None = None
 
 
 class LoanUpdate(BaseModel):
@@ -444,3 +448,30 @@ class PremiumPaymentOut(BaseModel):
     amount_paise: int
     period_covered: str | None
     note: str | None
+
+
+# --- Business activity ---
+
+
+class BusinessTransactionCreate(BaseModel):
+    kind: Literal["investment", "profit"]
+    amount_paise: int
+    on: date | None = None
+    note: str | None = None
+
+
+class BusinessTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    on: date
+    amount_paise: int
+    note: str | None
+
+
+class BusinessSummaryOut(BaseModel):
+    transactions: list[BusinessTransactionOut]
+    total_invested_paise: int
+    total_profit_paise: int
+    return_pct: str | None

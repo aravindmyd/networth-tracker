@@ -9,10 +9,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.disposal import realised_gain
-from wealthtracker.models import Asset, AssetValuation, Disposal
-from wealthtracker.schemas import AssetCreate, AssetUpdate, DisposalCreate, ValuationCreate
+from wealthtracker.domain.formatting import format_inr, format_percent
+from wealthtracker.models import Asset, AssetValuation, BusinessTransaction, Disposal
+from wealthtracker.schemas import (
+    AssetCreate,
+    AssetUpdate,
+    BusinessTransactionCreate,
+    DisposalCreate,
+    ValuationCreate,
+)
 from wealthtracker.services.audit import record_activity
-from wealthtracker.services.errors import NotFoundError
+from wealthtracker.services.errors import DomainError, NotFoundError
 
 
 async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
@@ -26,9 +33,21 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
         current_value_paise=payload.current_value_paise,
         valuation_on=payload.valuation_on or payload.acquired_on,
         notes=payload.notes,
+        details=payload.details or {},
     )
     session.add(asset)
     await session.flush()
+    if asset.category == "business" and asset.invested_paise > 0:
+        # Opening capital is recorded as the first business transaction.
+        session.add(
+            BusinessTransaction(
+                asset_id=asset.id,
+                kind="investment",
+                on=asset.acquired_on or date.today(),
+                amount_paise=int(asset.invested_paise),
+                note="Opening investment",
+            )
+        )
     await record_activity(
         session,
         household_id=payload.household_id,
@@ -143,3 +162,74 @@ async def list_valuations(
         .order_by(AssetValuation.on.desc(), AssetValuation.id.desc())
     )
     return list((await session.execute(query)).scalars().all())
+
+
+async def add_business_transaction(
+    session: AsyncSession, asset_id: int, household_id: int, payload: BusinessTransactionCreate
+) -> BusinessTransaction:
+    """Log capital invested in, or profit received from, a business asset."""
+    asset = await _get_asset(session, asset_id, household_id)
+    if asset.category != "business":
+        raise DomainError("business transactions are only supported for business assets")
+    if payload.amount_paise <= 0:
+        raise DomainError("amount must be positive")
+
+    transaction = BusinessTransaction(
+        asset_id=asset.id,
+        kind=payload.kind,
+        on=payload.on or date.today(),
+        amount_paise=payload.amount_paise,
+        note=payload.note,
+    )
+    session.add(transaction)
+    if payload.kind == "investment":
+        # New capital increases both what is invested and what the business is worth.
+        asset.invested_paise = int(asset.invested_paise) + payload.amount_paise
+        asset.current_value_paise = int(asset.current_value_paise) + payload.amount_paise
+        summary = f"{format_inr(payload.amount_paise)} invested in {asset.name}"
+        action = "business.investment"
+    else:
+        # Profit received is a realised return; the business value is unchanged.
+        summary = f"Profit of {format_inr(payload.amount_paise)} received from {asset.name}"
+        action = "business.profit"
+    await record_activity(
+        session,
+        household_id=household_id,
+        action=action,
+        summary=summary,
+        entity_type="asset",
+        entity_id=asset.id,
+    )
+    await session.commit()
+    return transaction
+
+
+async def get_business_summary(session: AsyncSession, asset_id: int, household_id: int) -> dict:
+    """Transactions, capital invested, profit received and cash return on invested capital."""
+    asset = await _get_asset(session, asset_id, household_id)
+    if asset.category != "business":
+        raise DomainError("business transactions are only supported for business assets")
+    transactions = list(
+        (
+            await session.execute(
+                select(BusinessTransaction)
+                .where(BusinessTransaction.asset_id == asset.id)
+                .order_by(BusinessTransaction.on, BusinessTransaction.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    total_profit = sum(int(item.amount_paise) for item in transactions if item.kind == "profit")
+    total_invested = int(asset.invested_paise)
+    return_pct = (
+        format_percent(Decimal(total_profit) / Decimal(total_invested) * 100)
+        if total_invested > 0
+        else None
+    )
+    return {
+        "transactions": transactions,
+        "total_invested_paise": total_invested,
+        "total_profit_paise": total_profit,
+        "return_pct": return_pct,
+    }

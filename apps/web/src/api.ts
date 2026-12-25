@@ -163,6 +163,7 @@ export interface Asset {
   status: string;
   valuation_on: string | null;
   notes: string | null;
+  details: Record<string, unknown>;
 }
 
 export interface AssetCreateInput {
@@ -173,6 +174,31 @@ export interface AssetCreateInput {
   acquired_on?: string;
   notes?: string;
   owner_allocations?: Record<string, number>;
+  details?: Record<string, unknown>;
+}
+
+export type BusinessTransactionKind = 'investment' | 'profit';
+
+export interface BusinessTransaction {
+  id: number;
+  kind: BusinessTransactionKind;
+  on: string;
+  amount_paise: number;
+  note: string | null;
+}
+
+export interface BusinessSummary {
+  transactions: BusinessTransaction[];
+  total_invested_paise: number;
+  total_profit_paise: number;
+  return_pct: string | null;
+}
+
+export interface BusinessTransactionInput {
+  kind: BusinessTransactionKind;
+  amount_paise: number;
+  on?: string;
+  note?: string;
 }
 
 export interface ValuationInput {
@@ -264,6 +290,7 @@ export interface LoanUpdateInput {
   emi_paise?: number | null;
   first_due_on?: string | null;
   opening_paid_instalments?: number | null;
+  collateral?: Record<string, unknown>;
 }
 
 export interface LoanPayment {
@@ -408,6 +435,9 @@ export const api = {
     request<{ id: number; value_paise: number }>(`/assets/${id}/valuations`, { method: 'POST', body }),
   disposeAsset: (id: number, body: DisposalInput) =>
     request<{ id: number; cost_basis_paise: number }>(`/assets/${id}/disposals`, { method: 'POST', body }),
+  getBusinessSummary: (id: number) => request<BusinessSummary>(`/assets/${id}/business`),
+  addBusinessTransaction: (id: number, body: BusinessTransactionInput) =>
+    request<BusinessTransaction>(`/assets/${id}/business-transactions`, { method: 'POST', body }),
 
   // Loans
   listLoans: (status: LoanStatusFilter) => request<Loan[]>(`/loans?status=${status}`),

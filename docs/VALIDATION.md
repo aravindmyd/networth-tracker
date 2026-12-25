@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 66 passed
+just test        # pytest -q  → currently 69 passed
 just test-cov    # coverage report
 ```
 
-Expected after the loan-edit milestone: **66 passed**, `ruff` clean.
+Expected after the assets/business/gold-loan milestone: **69 passed**, `ruff` clean.
 
 ## Local run
 
@@ -113,7 +113,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment |
-| `tests/integration/test_modules_api.py` | insurance + premium advance, income + EMI ratio, history/activity, metal-rate override |
+| `tests/integration/test_modules_api.py` | insurance + premium advance, income + EMI ratio, history/activity, metal-rate override; business investments/profits/return %, business-only validation, real-estate details roundtrip |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
@@ -126,7 +126,7 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0).
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table.
 
 ## Milestone checklist
 
@@ -141,6 +141,9 @@ Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth use
 - [x] In-progress loans: opening paid instalments (explicit or auto-counted), original instalment numbering, prepayment recast
 - [x] Family members (owners): add/deactivate in Settings; real owner tabs + owner-filtered net worth on the Dashboard; owner on new assets/loans
 - [x] Edit loan: metadata always; terms (principal, rate, tenure, EMI, first due, opening paid) until first payment, with schedule rebuild; locked after payment
+- [x] Real estate: optional area (sq.ft), registration charges, brokerage; total cost computed live and stored; shown on detail
+- [x] Business/shops: multiple business assets, investment + profit transactions, capital invested, profit received, return % (profit ÷ invested)
+- [x] Gold loan: Loan / account ID and Gross weight captured on add/edit and shown in list/detail
 - [x] React + Vite SPA (`apps/web`) integrated with the API
 - [ ] OAuth 2.1 for MCP + scopes + agent-access API
 - [ ] User invites / multiple logins per household

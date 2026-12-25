@@ -12,6 +12,9 @@ from wealthtracker.schemas import (
     AssetCreate,
     AssetOut,
     AssetUpdate,
+    BusinessSummaryOut,
+    BusinessTransactionCreate,
+    BusinessTransactionOut,
     CloseLoanRequest,
     DisposalCreate,
     LoanCreate,
@@ -104,6 +107,25 @@ async def list_valuations(
     session: AsyncSession = Depends(get_session),
 ):
     return await assets_service.list_valuations(session, asset_id, household_id)
+
+
+@router.get("/assets/{asset_id}/business", response_model=BusinessSummaryOut)
+async def get_business_summary(
+    asset_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await assets_service.get_business_summary(session, asset_id, household_id)
+
+
+@router.post("/assets/{asset_id}/business-transactions", response_model=BusinessTransactionOut)
+async def add_business_transaction(
+    asset_id: int,
+    payload: BusinessTransactionCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+):
+    return await assets_service.add_business_transaction(session, asset_id, household_id, payload)
 
 
 @router.post("/assets/{asset_id}/valuations")

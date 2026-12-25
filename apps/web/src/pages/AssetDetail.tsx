@@ -1,7 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, ApiError, errorMessage, type Asset } from '../api';
 import {
+  api,
+  ApiError,
+  errorMessage,
+  type Asset,
+  type BusinessSummary,
+  type BusinessTransactionKind,
+} from '../api';
+import {
+  EmptyState,
   ErrorBlock,
   ErrorNote,
   Field,
@@ -12,6 +20,11 @@ import {
 import { formatDate, formatInr, rupeesToPaise, todayISO } from '../format';
 import { categoryLabel, statusLabel } from '../labels';
 import { useApi } from '../useApi';
+
+function detailNumber(details: Record<string, unknown> | undefined, key: string): number | null {
+  const value = details?.[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
 
 export default function AssetDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -39,6 +52,10 @@ export default function AssetDetailPage() {
 
   const gain = asset ? asset.current_value_paise - asset.invested_paise : 0;
   const owners = asset ? Object.entries(asset.owner_allocations ?? {}) : [];
+  const areaSqft = asset ? detailNumber(asset.details, 'area_sqft') : null;
+  const basePrice = asset ? detailNumber(asset.details, 'base_price_paise') : null;
+  const registrationCharges = asset ? detailNumber(asset.details, 'registration_paise') : null;
+  const brokerageCharges = asset ? detailNumber(asset.details, 'brokerage_paise') : null;
 
   return (
     <div className="page">
@@ -110,6 +127,32 @@ export default function AssetDetailPage() {
                   <dd>{asset.notes}</dd>
                 </div>
               )}
+              {asset.category === 'real_estate' && areaSqft !== null && (
+                <div className="kv-row">
+                  <dt className="muted">Area</dt>
+                  <dd className="fig num">{areaSqft.toLocaleString('en-IN')} sq.ft</dd>
+                </div>
+              )}
+              {asset.category === 'real_estate' && basePrice !== null && (
+                <div className="kv-row">
+                  <dt className="muted">Property price</dt>
+                  <dd className="fig num">{formatInr(basePrice)}</dd>
+                </div>
+              )}
+              {asset.category === 'real_estate' &&
+                registrationCharges !== null &&
+                registrationCharges > 0 && (
+                  <div className="kv-row">
+                    <dt className="muted">Registration charges</dt>
+                    <dd className="fig num">{formatInr(registrationCharges)}</dd>
+                  </div>
+                )}
+              {asset.category === 'real_estate' && brokerageCharges !== null && brokerageCharges > 0 && (
+                <div className="kv-row">
+                  <dt className="muted">Brokerage</dt>
+                  <dd className="fig num">{formatInr(brokerageCharges)}</dd>
+                </div>
+              )}
             </dl>
           </section>
 
@@ -124,6 +167,10 @@ export default function AssetDetailPage() {
             <p className="state-note">
               This asset is archived. It does not count towards net worth.
             </p>
+          )}
+
+          {asset.category === 'business' && (
+            <BusinessPanel asset={asset} active={asset.status === 'active'} onAssetChanged={reload} />
           )}
 
           {asset.status === 'active' && (
@@ -337,6 +384,185 @@ function DisposalForm({ asset, onDone }: { asset: Asset; onDone: (message: strin
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+function BusinessPanel({
+  asset,
+  active,
+  onAssetChanged,
+}: {
+  asset: Asset;
+  active: boolean;
+  onAssetChanged: () => void;
+}) {
+  const {
+    data: summary,
+    loading,
+    error,
+    reload,
+  } = useApi<BusinessSummary>(() => api.getBusinessSummary(asset.id), [asset.id]);
+  const [kind, setKind] = useState<BusinessTransactionKind>('investment');
+  const [amount, setAmount] = useState('');
+  const [onDate, setOnDate] = useState(todayISO());
+  const [note, setNote] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setNotice(null);
+    const paise = rupeesToPaise(amount);
+    if (paise === null || paise <= 0) {
+      setFormError('Enter the amount in rupees, for example 1000000.');
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    try {
+      const kindLabel = kind === 'investment' ? 'Investment' : 'Profit';
+      await api.addBusinessTransaction(asset.id, {
+        kind,
+        amount_paise: paise,
+        ...(onDate ? { on: onDate } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      setAmount('');
+      setNote('');
+      setNotice(`${kindLabel} of ${formatInr(paise)} recorded for ${asset.name}.`);
+      reload();
+      onAssetChanged();
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="section">
+      <h2 className="serif">Business activity</h2>
+      <p className="section-intro muted">
+        Log capital you put into {asset.name} and profit you receive from it. Return % is profit
+        received divided by total capital invested.
+      </p>
+
+      {loading && !summary && <Loading label="Loading business activity…" />}
+      {error && <ErrorBlock message={error} onRetry={reload} />}
+
+      {summary && (
+        <>
+          <div className="stat-strip stat-strip-3">
+            <div className="stat">
+              <div className="stat-fig serif fig">{formatInr(summary.total_invested_paise)}</div>
+              <p className="stat-caption muted">capital invested</p>
+            </div>
+            <div className="stat">
+              <div className="stat-fig serif fig credit">{formatInr(summary.total_profit_paise)}</div>
+              <p className="stat-caption muted">profit received</p>
+            </div>
+            <div className="stat">
+              <div className="stat-fig serif fig">{summary.return_pct ?? '—'}</div>
+              <p className="stat-caption muted">return on invested capital</p>
+            </div>
+          </div>
+
+          <h3 className="serif form-subhead">Investments and profits</h3>
+          {summary.transactions.length === 0 ? (
+            <EmptyState title="No business transactions yet">
+              Record an investment when you put capital in, and a profit when you receive one.
+            </EmptyState>
+          ) : (
+            <div className="ledger business-ledger">
+              {summary.transactions.map((item) => (
+                <div
+                  key={item.id}
+                  className="row"
+                  style={{ gridTemplateColumns: '100px minmax(0,1fr) auto' }}
+                >
+                  <span className="fig muted" style={{ fontSize: 14 }}>
+                    {formatDate(item.on)}
+                  </span>
+                  <span>
+                    {item.kind === 'investment' ? 'Investment' : 'Profit received'}
+                    {item.note ? ` — ${item.note}` : ''}
+                  </span>
+                  <span
+                    className={`fig ${item.kind === 'profit' ? 'credit' : ''}`}
+                    style={{ fontWeight: 600 }}
+                  >
+                    {item.kind === 'profit' ? '+' : ''}
+                    {formatInr(item.amount_paise)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {active && (
+            <section className="panel">
+              <h3 className="serif form-subhead">Add investment or profit</h3>
+              <form className="form" onSubmit={handleSubmit} noValidate>
+                <div className="form-grid">
+                  <Field label="Entry type" htmlFor="business-kind">
+                    <select
+                      id="business-kind"
+                      className="input"
+                      value={kind}
+                      onChange={(event) => setKind(event.target.value as BusinessTransactionKind)}
+                    >
+                      <option value="investment">Investment (capital in)</option>
+                      <option value="profit">Profit received</option>
+                    </select>
+                  </Field>
+                  <Field label="Amount (₹)" htmlFor="business-amount">
+                    <input
+                      id="business-amount"
+                      className="input fig"
+                      type="text"
+                      inputMode="decimal"
+                      value={amount}
+                      onChange={(event) => setAmount(event.target.value)}
+                      placeholder="e.g. 1000000"
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field label="Date" htmlFor="business-date" hint="Optional. Defaults to today.">
+                    <input
+                      id="business-date"
+                      className="input"
+                      type="date"
+                      value={onDate}
+                      onChange={(event) => setOnDate(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Note" htmlFor="business-note" hint="Optional.">
+                    <input
+                      id="business-note"
+                      className="input"
+                      type="text"
+                      value={note}
+                      onChange={(event) => setNote(event.target.value)}
+                      placeholder="e.g. Second capital, quarterly profit"
+                      autoComplete="off"
+                    />
+                  </Field>
+                </div>
+                {formError && <ErrorNote message={formError} />}
+                {notice && <Notice>{notice}</Notice>}
+                <div className="form-actions">
+                  <button type="submit" className="btn" disabled={busy}>
+                    {busy ? 'Recording…' : kind === 'investment' ? 'Add investment' : 'Record profit'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+        </>
+      )}
     </section>
   );
 }

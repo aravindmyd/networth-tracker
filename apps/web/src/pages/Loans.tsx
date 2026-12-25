@@ -199,6 +199,18 @@ function LoanRow({ loan }: { loan: Loan }) {
       : 0;
   const metaParts: string[] = [loanTypeLabel(loan.type)];
   if (loan.lender) metaParts.push(loan.lender);
+  if (loan.type === 'gold') {
+    const collateral = loan.collateral ?? {};
+    if (typeof collateral.loan_id === 'string' && collateral.loan_id.trim()) {
+      metaParts.push(`loan ID ${collateral.loan_id.trim()}`);
+    }
+    if (
+      typeof collateral.gross_weight_g === 'number' ||
+      (typeof collateral.gross_weight_g === 'string' && collateral.gross_weight_g.trim())
+    ) {
+      metaParts.push(`${collateral.gross_weight_g} g gold`);
+    }
+  }
   if (isActive) {
     if (isBullet) {
       metaParts.push('bullet repayment');
@@ -248,6 +260,8 @@ function AddLoanForm({
   const [emi, setEmi] = useState('');
   const [firstDue, setFirstDue] = useState('');
   const [openingPaid, setOpeningPaid] = useState('');
+  const [loanAccountId, setLoanAccountId] = useState('');
+  const [grossWeight, setGrossWeight] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isGold = type === 'gold';
@@ -314,6 +328,17 @@ function AddLoanForm({
       if (emiPaise !== undefined) body.emi_paise = emiPaise;
       if (firstDue) body.first_due_on = firstDue;
       if (openingPaidCount !== undefined) body.opening_paid_instalments = openingPaidCount;
+    } else {
+      const collateral: Record<string, unknown> = {};
+      if (loanAccountId.trim()) collateral.loan_id = loanAccountId.trim();
+      if (grossWeight.trim() !== '') {
+        if (!/^\d+(\.\d+)?$/.test(grossWeight.trim()) || Number(grossWeight.trim()) <= 0) {
+          setError('Enter the gross weight in grams as a positive number, or leave it blank.');
+          return;
+        }
+        collateral.gross_weight_g = Number(grossWeight.trim());
+      }
+      if (Object.keys(collateral).length > 0) body.collateral = collateral;
     }
 
     setBusy(true);
@@ -486,6 +511,41 @@ function AddLoanForm({
               autoComplete="off"
             />
           </Field>
+          {isGold && (
+            <>
+              <Field
+                label="Loan / account ID"
+                htmlFor="loan-account-id"
+                hint="As printed on the bank receipt."
+              >
+                <input
+                  id="loan-account-id"
+                  className="input"
+                  type="text"
+                  value={loanAccountId}
+                  onChange={(event) => setLoanAccountId(event.target.value)}
+                  placeholder="e.g. 8323980030"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Gross weight (g)"
+                htmlFor="loan-gross-weight"
+                hint="Weight of the gold pledged."
+              >
+                <input
+                  id="loan-gross-weight"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={grossWeight}
+                  onChange={(event) => setGrossWeight(event.target.value)}
+                  placeholder="e.g. 82.9"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
         </div>
         {error && <ErrorNote message={error} />}
         <div className="form-actions">
