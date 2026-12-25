@@ -8,10 +8,10 @@ import {
   type AssetCategory,
   type AssetCreateInput,
   type AssetStatusFilter,
-  type CustomView,
   type MetalRates,
 } from '../api';
 import {
+  ActionMenu,
   EmptyState,
   ErrorBlock,
   ErrorNote,
@@ -19,14 +19,29 @@ import {
   Loading,
   Notice,
   PageHead,
+  StatCard,
   Tabs,
   type TabOption,
 } from '../components/ui';
+import {
+  IconAssets,
+  IconBusiness,
+  IconChevronRight,
+  IconCoins,
+  IconFileText,
+  IconHome,
+  IconPlus,
+  IconTrendingUp,
+  IconWallet,
+} from '../components/icons';
 import { MetalFields } from '../components/MetalFields';
-import { formatDate, formatInr, formatRateValue, rupeesToPaise } from '../format';
+import { formatInr, formatRateValue, formatShortDate, rupeesToPaise } from '../format';
 import {
   ASSET_CATEGORIES,
+  ASSET_GROUPS,
+  assetGroup,
   categoryLabel,
+  isAssetGroup,
   isInvestmentLedgerCategory,
   purityLabel,
   purityOptions,
@@ -35,13 +50,6 @@ import {
 import { metalRateForPurity, metalValuePaise, parsePositiveNumber } from '../metals';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
-
-const STATUS_TABS: TabOption<AssetStatusFilter>[] = [
-  { value: 'active', label: 'Active' },
-  { value: 'sold', label: 'Sold' },
-  { value: 'archived', label: 'Archived' },
-  { value: 'all', label: 'All' },
-];
 
 const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
   active: {
@@ -58,26 +66,39 @@ const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
   },
   all: {
     title: 'No assets yet',
-    body: 'Use Add asset to record what the household owns.',
+    body: 'Use Add Asset to record what the household owns.',
   },
 };
 
-function assetsSubtitle(
-  count: number | undefined,
-  status: AssetStatusFilter,
-  owner: string | null,
-  category: AssetCategory | 'all',
-  view: CustomView | null,
-): string | undefined {
-  if (count === undefined) return undefined;
-  const countLabel =
-    status === 'all'
-      ? `${count} ${count === 1 ? 'asset' : 'assets'} in total`
-      : `${count} ${status} ${count === 1 ? 'asset' : 'assets'}`;
-  const parts = [category === 'all' ? null : categoryLabel(category), countLabel];
-  if (owner) parts.push(`${owner}'s share`);
-  if (view) parts.push(`${view.name} (${view.members.join(' + ')})`);
-  return parts.filter(Boolean).join(' · ');
+function AssetTypeIcon({ category }: { category: string }) {
+  if (category === 'real_estate') return <IconHome size={16} />;
+  if (category === 'business') return <IconBusiness size={16} />;
+  if (isInvestmentLedgerCategory(category)) return <IconTrendingUp size={16} />;
+  if (category === 'gold' || category === 'silver') return <IconCoins size={16} />;
+  if (category === 'bank' || category === 'cash') return <IconWallet size={16} />;
+  return <IconFileText size={16} />;
+}
+
+function assetDetailPath(asset: Asset): string {
+  return asset.category === 'business' ? `/businesses/${asset.id}` : `/assets/${asset.id}`;
+}
+
+function gainLoss(asset: Asset): { text: string; className: string } {
+  const gain = asset.current_value_paise - asset.invested_paise;
+  const pct = asset.invested_paise > 0 ? (gain / asset.invested_paise) * 100 : null;
+  if (gain > 0) {
+    return {
+      text: pct !== null ? `↑ +${pct.toFixed(1)}%` : `↑ +${formatInr(gain)}`,
+      className: 'gain',
+    };
+  }
+  if (gain < 0) {
+    return {
+      text: pct !== null ? `↓ ${pct.toFixed(1)}%` : `↓ ${formatInr(gain)}`,
+      className: 'loss',
+    };
+  }
+  return { text: '0.0%', className: 'flat' };
 }
 
 export default function AssetsPage() {
@@ -87,27 +108,18 @@ export default function AssetsPage() {
   const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const [params, setParams] = useSearchParams();
   const [status, setStatus] = useState<AssetStatusFilter>('active');
+  const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
   const categoryParam = params.get('category');
-  const categoryFilter: AssetCategory | 'all' = ASSET_CATEGORIES.some(
-    (option) => option.value === categoryParam,
-  )
-    ? (categoryParam as AssetCategory)
-    : 'all';
-  const { data: assets, loading, error, reload } = useApi(
-    () =>
-      api.listAssets(
-        status,
-        ownerParam,
-        categoryFilter === 'all' ? undefined : categoryFilter,
-        viewParam,
-      ),
-    [status, ownerParam, categoryFilter, viewParam, viewKey],
+  const group = isAssetGroup(categoryParam) ? categoryParam : 'all';
+
+  const { data: allAssets, loading, error, reload } = useApi(
+    () => api.listAssets(status, ownerParam, undefined, viewParam),
+    [status, ownerParam, viewParam, viewKey],
   );
 
-  // The mobile "Add new" sheet links to this page with ?new=1. Open the form even if the
-  // page is already mounted (for example when adding from the Assets tab).
+  // The mobile "Add new" sheet links here with ?new=1. Open the form even if already mounted.
   useEffect(() => {
     if (params.get('new') === '1') {
       setShowForm(true);
@@ -125,6 +137,7 @@ export default function AssetsPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function closeForm() {
@@ -132,48 +145,82 @@ export default function AssetsPage() {
     clearNewParam();
   }
 
-  function handleCreated(asset: Asset) {
-    setShowForm(false);
-    clearNewParam();
-    setNotice(`${asset.name} added.`);
-    if (categoryFilter !== 'all' && asset.category !== categoryFilter) {
-      // The new asset is outside the current type filter; show it by clearing the filter.
-      const next = new URLSearchParams(params);
-      next.delete('category');
-      next.delete('new');
-      setParams(next, { replace: true });
-    } else if (status !== 'active') {
-      setStatus('active');
-    } else {
-      reload();
-    }
-  }
-
-  function changeCategory(value: string) {
+  function changeGroup(value: string) {
     const next = new URLSearchParams(params);
     if (value === 'all') next.delete('category');
     else next.set('category', value);
+    next.delete('new');
     setParams(next, { replace: true });
     setNotice(null);
   }
 
+  function handleCreated(asset: Asset) {
+    setShowForm(false);
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    if (group !== 'all' && assetGroup(asset.category) !== group) next.delete('category');
+    setParams(next, { replace: true });
+    setNotice(`${asset.name} added.`);
+    if (status !== 'active') setStatus('active');
+    else reload();
+  }
+
+  const q = search.trim().toLowerCase();
+  const filtered = (allAssets ?? []).filter((asset) => {
+    if (group !== 'all' && assetGroup(asset.category) !== group) return false;
+    if (!q) return true;
+    const ownerNames = Object.keys(asset.owner_allocations ?? {}).join(' ');
+    return [asset.name, categoryLabel(asset.category), ownerNames, statusLabel(asset.status)]
+      .join(' ')
+      .toLowerCase()
+      .includes(q);
+  });
+
+  const totalValue = filtered.reduce((sum, asset) => sum + asset.current_value_paise, 0);
+  const totalInvested = filtered.reduce((sum, asset) => sum + asset.invested_paise, 0);
+
+  const groupOptions: TabOption<string>[] = ASSET_GROUPS.map((option) => {
+    const count =
+      option.value === 'all'
+        ? (allAssets ?? []).length
+        : (allAssets ?? []).filter((asset) => assetGroup(asset.category) === option.value).length;
+    return { value: option.value, label: `${option.label} (${count})` };
+  });
+
+  const activeCountTitle =
+    status === 'active'
+      ? 'Active Assets'
+      : status === 'all'
+        ? 'Assets Shown'
+        : `${statusLabel(status)} Assets`;
+
+  const subtitleParts = allAssets
+    ? [
+        `${filtered.length} ${filtered.length === 1 ? 'asset' : 'assets'}`,
+        `Total value ${formatInr(totalValue)}`,
+        owner ? `${owner}'s share` : view ? `${view.name} combined` : null,
+      ].filter(Boolean)
+    : [];
+
   const empty = EMPTY_COPY[status];
   const emptyTitle =
-    categoryFilter === 'all'
-      ? empty.title
-      : `No ${status === 'all' ? '' : `${status} `}assets in ${categoryLabel(categoryFilter)}`;
+    q && filtered.length === 0 && (allAssets ?? []).length > 0
+      ? 'No assets match your search'
+      : group === 'all'
+        ? empty.title
+        : `No ${status === 'all' ? '' : `${status} `}assets in ${ASSET_GROUPS.find((g) => g.value === group)?.label}`;
   const emptyBody =
-    categoryFilter === 'all'
-      ? empty.body
-      : `No assets in ${categoryLabel(categoryFilter)} match this filter. Choose All types to see everything.`;
-  const totalValue = (assets ?? []).reduce((sum, asset) => sum + asset.current_value_paise, 0);
-  const totalInvested = (assets ?? []).reduce((sum, asset) => sum + asset.invested_paise, 0);
+    q && filtered.length === 0 && (allAssets ?? []).length > 0
+      ? 'Try a different name or clear the search.'
+      : group === 'all'
+        ? empty.body
+        : 'No assets in this group match the current status filter. Choose All to see everything.';
 
   return (
-    <div className="page">
+    <div className="page assets-page">
       <PageHead
         title="Assets"
-        sub={assetsSubtitle(assets?.length, status, owner, categoryFilter, view)}
+        sub={subtitleParts.join(' · ')}
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>
@@ -181,7 +228,7 @@ export default function AssetsPage() {
             </button>
           ) : (
             <button type="button" className="btn" onClick={openForm}>
-              Add asset
+              <IconPlus size={16} /> Add Asset
             </button>
           )
         }
@@ -192,105 +239,193 @@ export default function AssetsPage() {
       {showForm && (
         <AddAssetForm
           defaultOwner={defaultOwnerName}
-          defaultCategory={categoryFilter === 'all' ? 'business' : categoryFilter}
+          defaultCategory={
+            group === 'business'
+              ? 'business'
+              : group === 'stocks'
+                ? 'stocks'
+                : group === 'other'
+                  ? 'gold'
+                  : 'real_estate'
+          }
           onCreated={handleCreated}
           onCancel={closeForm}
         />
       )}
 
-      <section className="section section-list">
-        <div className="filter-row">
-          <Tabs
-            label="Asset status"
-            value={status}
-            options={STATUS_TABS}
-            onChange={(value) => {
-              setStatus(value);
-              setNotice(null);
-            }}
-          />
-          <label className="type-filter">
-            <span className="field-label">Asset type</span>
-            <select
-              id="asset-type-filter"
-              className="input"
-              value={categoryFilter}
-              onChange={(event) => changeCategory(event.target.value)}
-              aria-label="Filter assets by type"
-            >
-              <option value="all">All types</option>
-              {ASSET_CATEGORIES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+      {loading && !allAssets ? (
+        <Loading label="Loading assets…" />
+      ) : error ? (
+        <ErrorBlock message={error} onRetry={reload} />
+      ) : allAssets ? (
+        <>
+          <div className="summary-cards summary-cards-3">
+            <StatCard
+              label="Total Assets"
+              value={formatInr(totalValue)}
+              icon={<IconWallet size={20} />}
+              tone="blue"
+            />
+            <StatCard
+              label="Total Invested"
+              value={formatInr(totalInvested)}
+              icon={<IconTrendingUp size={20} />}
+              tone="blue"
+            />
+            <StatCard
+              label={activeCountTitle}
+              value={filtered.length}
+              icon={<IconAssets size={20} />}
+              tone="blue"
+            />
+          </div>
 
-        {loading ? (
-          <Loading label="Loading assets…" />
-        ) : error ? (
-          <ErrorBlock message={error} onRetry={reload} />
-        ) : assets ? (
-          <div className="stat-strip stat-strip-3 section-stats">
-            <div className="stat">
-              <div className="stat-fig serif fig">{formatInr(totalValue)}</div>
-              <p className="stat-caption muted">
-                {categoryFilter === 'all'
-                  ? 'total value'
-                  : `${categoryLabel(categoryFilter).toLowerCase()} value`}
-                {owner ? ` · ${owner}'s share` : view ? ` · ${view.name}` : ''}
-              </p>
-            </div>
-            <div className="stat">
-              <div className="stat-fig serif fig">{formatInr(totalInvested)}</div>
-              <p className="stat-caption muted">
-                invested{categoryFilter === 'all' ? ' in total' : ''}
-              </p>
-            </div>
-            <div className="stat">
-              <div className="stat-fig serif fig">{assets.length}</div>
-              <p className="stat-caption muted">
-                {status === 'all'
-                  ? 'assets in total'
-                  : `${status} ${assets.length === 1 ? 'asset' : 'assets'}`}
-              </p>
+          <div className="filter-bar">
+            <Tabs
+              label="Asset group"
+              variant="pills"
+              value={group}
+              options={groupOptions}
+              onChange={changeGroup}
+              className="filter-pills"
+            />
+            <div className="filter-controls">
+              <label className="search-field">
+                <span className="sr-only">Search assets</span>
+                <input
+                  type="search"
+                  className="input"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search assets…"
+                  aria-label="Search assets"
+                />
+              </label>
+              <label className="status-select-wrap">
+                <span className="sr-only">Asset status</span>
+                <select
+                  className="input"
+                  value={status}
+                  onChange={(event) => {
+                    setStatus(event.target.value as AssetStatusFilter);
+                    setNotice(null);
+                  }}
+                  aria-label="Filter assets by status"
+                >
+                  <option value="active">Active</option>
+                  <option value="sold">Sold</option>
+                  <option value="archived">Archived</option>
+                  <option value="all">All statuses</option>
+                </select>
+              </label>
             </div>
           </div>
-        ) : null}
 
-        {loading ? null : error ? null : assets && assets.length === 0 ? (
-          <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
-        ) : assets ? (
-          <div className="ledger asset-ledger">
-            <div className="ledger-head asset-cols">
-              <span>Asset</span>
-              <span className="col-lastvalued">Last valued</span>
-              <span className="num">Value</span>
+          {filtered.length === 0 ? (
+            <div className="card empty-card">
+              <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
             </div>
-            {assets.map((asset) => (
-              <Link key={asset.id} to={`/assets/${asset.id}`} className="row row-link asset-cols">
-                <div className="row-main">
-                  <div className="row-title">
-                    {asset.name}
-                    {asset.status !== 'active' && (
-                      <span className="tag tag-gap">{statusLabel(asset.status)}</span>
-                    )}
-                  </div>
-                  <div className="row-meta muted">
-                    {categoryLabel(asset.category)}, invested {formatInr(asset.invested_paise)}
-                  </div>
-                </div>
-                <span className="col-lastvalued muted small">
-                  {asset.valuation_on ? formatDate(asset.valuation_on) : 'Not valued'}
-                </span>
-                <span className="num">{formatInr(asset.current_value_paise)}</span>
-              </Link>
-            ))}
-          </div>
-        ) : null}
-      </section>
+          ) : (
+            <>
+              <div className="table-card desktop-only">
+                <table className="data-table assets-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Asset ↑</th>
+                      <th scope="col">Type</th>
+                      <th scope="col" className="num">Invested</th>
+                      <th scope="col" className="num">Current Value</th>
+                      <th scope="col" className="num">Gain / Loss</th>
+                      <th scope="col" className="num">Last Valued</th>
+                      <th scope="col" aria-label="Actions" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((asset) => {
+                      const change = gainLoss(asset);
+                      const to = assetDetailPath(asset);
+                      return (
+                        <tr key={asset.id}>
+                          <td>
+                            <Link to={to} className="table-primary-link">
+                              {asset.name}
+                            </Link>
+                            {asset.status !== 'active' && (
+                              <span className="tag tag-gap">{statusLabel(asset.status)}</span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="type-cell">
+                              <span className="type-icon">
+                                <AssetTypeIcon category={asset.category} />
+                              </span>
+                              {categoryLabel(asset.category)}
+                            </span>
+                          </td>
+                          <td className="num fig">{formatInr(asset.invested_paise)}</td>
+                          <td className="num fig strong">{formatInr(asset.current_value_paise)}</td>
+                          <td className={`num fig gainloss ${change.className}`}>{change.text}</td>
+                          <td className="num muted">{formatShortDate(asset.valuation_on)}</td>
+                          <td className="cell-action">
+                            <ActionMenu
+                              label={`Actions for ${asset.name}`}
+                              actions={[
+                                {
+                                  label: asset.category === 'business' ? 'Open business' : 'View details',
+                                  icon: <IconChevronRight size={15} />,
+                                  to,
+                                },
+                              ]}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mobile-card-list assets-mobile-list">
+                {filtered.map((asset) => {
+                  const change = gainLoss(asset);
+                  return (
+                    <Link key={asset.id} to={assetDetailPath(asset)} className="mobile-card">
+                      <div className="mobile-card-row">
+                        <div className="mobile-card-main">
+                          <div className="mobile-card-title">{asset.name}</div>
+                          <div className="mobile-card-meta">
+                            <span className="type-cell">
+                              <span className="type-icon">
+                                <AssetTypeIcon category={asset.category} />
+                              </span>
+                              {categoryLabel(asset.category)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="mobile-card-side">
+                          <div className="mobile-card-value fig">
+                            {formatInr(asset.current_value_paise)}
+                          </div>
+                          <div className={`mobile-card-change fig ${change.className}`}>
+                            {change.text}
+                          </div>
+                        </div>
+                        <IconChevronRight size={18} className="mobile-card-chevron" />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {!showForm && (
+            <button type="button" className="fab" onClick={openForm} aria-label="Add asset">
+              <IconPlus size={24} />
+            </button>
+          )}
+        </>
+      ) : null}
     </div>
   );
 }

@@ -363,6 +363,7 @@ export interface ScheduleItem {
 
 export interface PaymentInput {
   amount_paise: number;
+  on?: string;
   principal_paise?: number;
   interest_paise?: number;
   mode?: string;
@@ -639,14 +640,14 @@ export const api = {
   listLoanPayments: (id: number) => request<LoanPayment[]>(`/loans/${id}/payments`),
   recordLoanPayment: (id: number, body: PaymentInput) =>
     request<{ id: number; amount_paise: number }>(`/loans/${id}/payments`, { method: 'POST', body }),
-  markEmiPaid: (id: number) =>
+  markEmiPaid: (id: number, on?: string) =>
     request<{
       id: number;
       on: string;
       amount_paise: number;
       principal_paise: number;
       interest_paise: number;
-    }>(`/loans/${id}/emi-paid`, { method: 'POST' }),
+    }>(`/loans/${id}/emi-paid`, { method: 'POST', body: on ? { on } : {} }),
   recordPrepayment: (id: number, body: PrepaymentInput) =>
     request<{ id: number; amount_paise: number }>(`/loans/${id}/prepayments`, { method: 'POST', body }),
   closeLoan: (id: number, body: CloseLoanInput) =>

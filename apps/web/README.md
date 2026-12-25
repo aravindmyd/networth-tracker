@@ -43,8 +43,9 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 - `src/components/` — shell (`Layout`), chart, activity feed, `ErrorBoundary`, metal fields,
   shared UI primitives
 - `src/pages/` — Login, Register, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
-  Insurance, History, Settings (owners, views, income, metal override, change password)
-- `src/styles.css` — ledger design system tokens and components (see
+  Insurance, Businesses, BusinessDetail, History, Settings (owners, views, income, metal
+  override, change password)
+- `src/styles.css` + `src/theme.css` — base primitives and the active clean theme (see
   [`docs/DESIGN_GUIDE.md`](../../docs/DESIGN_GUIDE.md))
 
 API types mirror `src/wealthtracker/schemas.py`; keep both in sync when adding fields.

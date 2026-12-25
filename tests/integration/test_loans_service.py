@@ -69,6 +69,47 @@ async def test_record_payment_reduces_outstanding(session):
     assert refreshed.remaining_total_paise == 11_000_000
 
 
+async def test_partial_payment_split_matches_amount(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Partial payment loan",
+            type="personal",
+            principal_paise=12_000_000,
+            annual_rate_pct="12",
+            tenure_months=12,
+            first_due_on=date(2026, 1, 5),
+            opening_paid_instalments=0,
+        ),
+    )
+    first = await session.scalar(
+        select(LoanScheduleItem).where(
+            LoanScheduleItem.loan_id == loan.id, LoanScheduleItem.number == 1
+        )
+    )
+    assert first is not None
+    partial = int(first.emi_paise) // 2
+    initial_remaining = int(loan.remaining_total_paise)
+
+    payment = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=partial, on=date(2026, 1, 3))
+    )
+
+    assert payment.on == date(2026, 1, 3)
+    assert payment.amount_paise == partial
+    assert payment.principal_paise + payment.interest_paise == partial
+    assert payment.principal_paise < int(first.principal_paise)
+    refreshed = await session.get(Loan, loan.id)
+    assert refreshed.outstanding_principal_paise == (
+        int(loan.principal_paise) - payment.principal_paise
+    )
+    assert refreshed.remaining_total_paise == initial_remaining - partial
+
+
 async def test_close_loan(session):
     session.add(Household(id=1, name="Test household"))
     await session.flush()

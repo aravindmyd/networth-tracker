@@ -125,6 +125,28 @@ export function formatDate(value: string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
+/** Short calendar date for compact tables, e.g. "05 Jan 2019". */
+export function formatShortDate(value: string | null | undefined): string {
+  if (!value) return '—';
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  let year: string;
+  let month: string;
+  let day: string;
+  if (dateOnly) {
+    year = dateOnly[1];
+    month = dateOnly[2];
+    day = dateOnly[3];
+  } else {
+    const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(value);
+    const date = new Date(hasZone ? value : `${value.replace(' ', 'T')}Z`);
+    if (Number.isNaN(date.getTime())) return value;
+    ({ year, month, day } = partsInKolkata(date));
+  }
+  const index = Number(month) - 1;
+  const name = MONTHS[index];
+  return name ? `${day} ${name.slice(0, 3)} ${year}` : value;
+}
+
 const MONTHS = [
   'January',
   'February',
@@ -156,6 +178,14 @@ export function formatMonthShort(month: string): string {
   const index = Number(m[2]) - 1;
   const name = MONTHS[index];
   return name ? `${name.slice(0, 3)} ${m[1]}` : month;
+}
+
+/** "2026-07" -> "Jul", for compact bar chart axes. */
+export function formatMonthTick(month: string): string {
+  const m = /^(\d{4})-(\d{2})/.exec(month);
+  if (!m) return month;
+  const name = MONTHS[Number(m[2]) - 1];
+  return name ? name.slice(0, 3) : month;
 }
 
 /** Days from today (Asia/Kolkata) until an ISO date. Negative means overdue. */

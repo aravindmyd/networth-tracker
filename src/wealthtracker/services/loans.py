@@ -23,6 +23,7 @@ from wealthtracker.domain.amortization import (
     recast_reduce_tenure,
 )
 from wealthtracker.domain.dates import add_months
+from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.money import paise
 from wealthtracker.models import Loan, LoanPayment, LoanScheduleItem
 from wealthtracker.schemas import (
@@ -215,8 +216,25 @@ async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCr
             )
         )
         if item is not None:
-            principal_part = int(item.principal_paise)
-            interest_part = int(item.interest_paise)
+            scheduled_emi = int(item.emi_paise)
+            scheduled_principal = int(item.principal_paise)
+            scheduled_interest = int(item.interest_paise)
+            if payload.amount_paise == scheduled_emi:
+                principal_part = scheduled_principal
+                interest_part = scheduled_interest
+            elif payload.amount_paise < scheduled_emi:
+                # Partial payment: split the amount received in the same proportion as the
+                # scheduled instalment so principal + interest always equals the payment.
+                principal_part = (
+                    round(scheduled_principal * payload.amount_paise / scheduled_emi)
+                    if scheduled_emi > 0
+                    else 0
+                )
+                interest_part = payload.amount_paise - principal_part
+            else:
+                # Extra amount paid with the instalment goes entirely to principal.
+                interest_part = scheduled_interest
+                principal_part = payload.amount_paise - interest_part
         else:
             principal_part = min(payload.amount_paise, int(loan.outstanding_principal_paise))
             interest_part = payload.amount_paise - principal_part
@@ -238,7 +256,7 @@ async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCr
         session,
         household_id=loan.household_id,
         action="loan.payment",
-        summary=f"Payment of {payload.amount_paise} paise on {loan.name}",
+        summary=f"Payment of {format_inr(paise(payload.amount_paise))} on {loan.name}",
         entity_type="loan",
         entity_id=loan.id,
     )
@@ -341,7 +359,7 @@ async def record_prepayment(session: AsyncSession, loan_id: int, payload: Prepay
         session,
         household_id=loan.household_id,
         action="loan.prepayment",
-        summary=f"Prepayment of {extra} paise on {loan.name}",
+        summary=f"Prepayment of {format_inr(paise(extra))} on {loan.name}",
         entity_type="loan",
         entity_id=loan.id,
     )

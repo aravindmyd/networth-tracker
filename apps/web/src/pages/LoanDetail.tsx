@@ -909,6 +909,7 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
   const [principal, setPrincipal] = useState('');
   const [interest, setInterest] = useState('');
   const [mode, setMode] = useState('');
+  const [paymentDate, setPaymentDate] = useState(todayISO());
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -921,6 +922,7 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
     setPrincipal('');
     setInterest('');
     setMode('');
+    setPaymentDate(todayISO());
     setNote('');
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -974,6 +976,7 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
       body.interest_paise = interestPaise;
     }
     if (mode) body.mode = mode;
+    if (paymentDate) body.on = paymentDate;
     if (note.trim()) body.note = note.trim();
 
     setBusy(true);
@@ -984,6 +987,7 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
       setPrincipal('');
       setInterest('');
       setMode('');
+      setPaymentDate(todayISO());
       setNote('');
       setSuccess(`Payment of ${formatInr(amountPaise)} recorded.`);
       onChanged();
@@ -1045,21 +1049,32 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
             ? 'Leave both split fields blank to use the scheduled split for the next instalment.'
             : 'For a gold/bullet loan, enter principal and interest parts to split the payment; if left blank, the payment reduces principal first.'}
         </p>
-        <Field label="Payment mode" htmlFor="pay-mode">
-          <select
-            id="pay-mode"
-            className="input"
-            value={mode}
-            onChange={(event) => setMode(event.target.value)}
-          >
-            <option value="">Not specified</option>
-            <option value="UPI">UPI</option>
-            <option value="Bank transfer">Bank transfer</option>
-            <option value="Cash">Cash</option>
-            <option value="Cheque">Cheque</option>
-            <option value="Auto debit">Auto debit</option>
-          </select>
-        </Field>
+        <div className="form-grid form-grid-2">
+          <Field label="Payment date" htmlFor="pay-date">
+            <input
+              id="pay-date"
+              className="input"
+              type="date"
+              value={paymentDate}
+              onChange={(event) => setPaymentDate(event.target.value)}
+            />
+          </Field>
+          <Field label="Payment mode" htmlFor="pay-mode">
+            <select
+              id="pay-mode"
+              className="input"
+              value={mode}
+              onChange={(event) => setMode(event.target.value)}
+            >
+              <option value="">Not specified</option>
+              <option value="UPI">UPI</option>
+              <option value="Bank transfer">Bank transfer</option>
+              <option value="Cash">Cash</option>
+              <option value="Cheque">Cheque</option>
+              <option value="Auto debit">Auto debit</option>
+            </select>
+          </Field>
+        </div>
         <Field label="Note" htmlFor="pay-note">
           <input
             id="pay-note"

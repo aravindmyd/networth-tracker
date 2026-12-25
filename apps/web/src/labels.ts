@@ -17,6 +17,28 @@ export const ASSET_CATEGORIES: { value: AssetCategory; label: string }[] = [
 /** Asset categories whose value and invested amount come from the investment ledger. */
 export const INVESTMENT_LEDGER_CATEGORIES = ['nps', 'epf', 'stocks', 'mutual_funds'];
 
+/** Broad groups used by the Assets filter pills and Dashboard allocation drill-downs. */
+export type AssetGroup = 'all' | 'real_estate' | 'business' | 'stocks' | 'other';
+
+export const ASSET_GROUPS: { value: AssetGroup; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'real_estate', label: 'Real Estate' },
+  { value: 'business', label: 'Business' },
+  { value: 'stocks', label: 'Stocks' },
+  { value: 'other', label: 'Other' },
+];
+
+export function assetGroup(category: string): Exclude<AssetGroup, 'all'> {
+  if (category === 'real_estate') return 'real_estate';
+  if (category === 'business') return 'business';
+  if (INVESTMENT_LEDGER_CATEGORIES.includes(category)) return 'stocks';
+  return 'other';
+}
+
+export function isAssetGroup(value: string | null): value is AssetGroup {
+  return ASSET_GROUPS.some((group) => group.value === value);
+}
+
 export function isInvestmentLedgerCategory(category: string): boolean {
   return INVESTMENT_LEDGER_CATEGORIES.includes(category);
 }

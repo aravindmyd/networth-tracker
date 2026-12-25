@@ -9,6 +9,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import add_months
+from wealthtracker.domain.formatting import format_inr
+from wealthtracker.domain.money import paise
 from wealthtracker.models import InsurancePolicy, PremiumPayment
 from wealthtracker.schemas import PolicyCreate, PolicyUpdate, PremiumCreate
 from wealthtracker.services.accounts import resolve_owner_name
@@ -102,7 +104,7 @@ async def record_premium(
         session,
         household_id=household_id,
         action="premium.paid",
-        summary=f"Premium of {payload.amount_paise} paise paid for {policy.name}",
+        summary=f"Premium of {format_inr(paise(payload.amount_paise))} paid for {policy.name}",
         entity_type="insurance_policy",
         entity_id=policy.id,
     )

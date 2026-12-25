@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -105,6 +105,11 @@ export default function AssetDetailPage() {
     } finally {
       setBusyArchive(false);
     }
+  }
+
+  // Businesses have their own capital-account workspace.
+  if (asset?.category === 'business') {
+    return <Navigate to={`/businesses/${asset.id}`} replace />;
   }
 
   const gain = asset ? asset.current_value_paise - asset.invested_paise : 0;
@@ -2352,7 +2357,7 @@ function InvestmentPanel({
   );
 }
 
-function EditAssetForm({
+export function EditAssetForm({
   asset,
   onSaved,
   onCancel,

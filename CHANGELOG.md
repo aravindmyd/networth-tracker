@@ -6,6 +6,19 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **UI refresh**: white canvas, `#387ED1` primary, Inter typography, bordered cards and a
+  responsive 220px sidebar / 56px header shell with mobile bottom navigation.
+- **Dashboard, Assets, Loans and Insurance** redesigned with summary cards, filter pills,
+  searchable tables, mobile cards and kebab action menus.
+- **Loans**: the row action is now a **Record Payment** dropdown with Mark as Paid, Record
+  Partial Payment, Add Payment with Date and View Payment History.
+- **Businesses**: dedicated `/businesses` list and `/businesses/:id` workspace with Overview,
+  Transactions, Profit History and Members tabs.
+- Partial loan payments now split principal and interest in proportion to the amount paid;
+  payment/premium activity summaries format amounts as rupees.
+
 ## [0.1.0] - 2026-12-25
 
 First public-ready milestone: a self-hostable household net-worth ledger with REST API, MCP

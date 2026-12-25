@@ -5,9 +5,11 @@ import {
   errorMessage,
   type Loan,
   type LoanCreateInput,
+  type LoanPayment,
   type LoanType,
 } from '../api';
 import {
+  ActionMenu,
   EmptyState,
   ErrorBlock,
   ErrorNote,
@@ -16,15 +18,37 @@ import {
   Meter,
   Notice,
   PageHead,
+  Sheet,
+  StatCard,
   Tabs,
+  type MenuAction,
   type TabOption,
 } from '../components/ui';
-import { addMonthsIso, formatDate, formatInr, formatRateNumber, rupeesToPaise, todayISO } from '../format';
-import { LOAN_TYPES, loanTypeLabel } from '../labels';
+import {
+  IconCalendar,
+  IconCheck,
+  IconChevronDown,
+  IconChevronRight,
+  IconCreditCard,
+  IconList,
+  IconLoans,
+  IconPlus,
+} from '../components/icons';
+import {
+  addMonthsIso,
+  formatDate,
+  formatInr,
+  formatShortDate,
+  paiseToRupeesInput,
+  rupeesToPaise,
+  todayISO,
+} from '../format';
+import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type LoanTab = 'active' | 'closed' | 'all';
+type PaymentMode = 'mark' | 'partial' | 'dated' | 'history';
 
 const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
   active: {
@@ -37,9 +61,19 @@ const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
   },
   all: {
     title: 'No loans yet',
-    body: 'Use Add loan to record a personal, shop or gold loan.',
+    body: 'Use Add Loan to record a personal, shop or gold loan.',
   },
 };
+
+function repaidPercent(loan: Loan): number {
+  if (loan.status !== 'active' || loan.principal_paise <= 0) {
+    return loan.status === 'closed' ? 100 : 0;
+  }
+  return Math.max(
+    0,
+    Math.min(100, (1 - loan.outstanding_principal_paise / loan.principal_paise) * 100),
+  );
+}
 
 export default function LoansPage() {
   const { owner, view, viewId, defaultOwnerName } = useOwnerFilter();
@@ -48,24 +82,20 @@ export default function LoansPage() {
   const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<LoanTab>('active');
+  const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
-  const [confirmEmiLoan, setConfirmEmiLoan] = useState<Loan | null>(null);
-  const [emiBusy, setEmiBusy] = useState(false);
-  const [emiError, setEmiError] = useState<string | null>(null);
+  const [paymentDialog, setPaymentDialog] = useState<{ loan: Loan; mode: PaymentMode } | null>(
+    null,
+  );
   const typeParam = params.get('type');
   const typeFilter: LoanType | 'all' = LOAN_TYPES.some((option) => option.value === typeParam)
     ? (typeParam as LoanType)
     : 'all';
+
   const { data: loans, loading, error, reload } = useApi(
-    () =>
-      api.listLoans(
-        'all',
-        ownerParam,
-        typeFilter === 'all' ? undefined : typeFilter,
-        viewParam,
-      ),
-    [ownerParam, typeFilter, viewParam, viewKey],
+    () => api.listLoans('all', ownerParam, undefined, viewParam),
+    [ownerParam, viewParam, viewKey],
   );
 
   // Open the form when the mobile "Add new" sheet sends us here with ?new=1.
@@ -76,9 +106,21 @@ export default function LoansPage() {
     }
   }, [params]);
 
-  const activeLoans = loans?.filter((loan) => loan.status === 'active') ?? [];
-  const closedLoans = loans?.filter((loan) => loan.status === 'closed') ?? [];
-  const visible = tab === 'active' ? activeLoans : tab === 'closed' ? closedLoans : (loans ?? []);
+  const loansInType = (loans ?? []).filter(
+    (loan) => typeFilter === 'all' || loan.type === typeFilter,
+  );
+  const activeLoans = loansInType.filter((loan) => loan.status === 'active');
+  const closedLoans = loansInType.filter((loan) => loan.status === 'closed');
+  const tabLoans = tab === 'active' ? activeLoans : tab === 'closed' ? closedLoans : loansInType;
+
+  const q = search.trim().toLowerCase();
+  const visible = tabLoans.filter((loan) => {
+    if (!q) return true;
+    return [loan.name, loan.lender, loanTypeLabel(loan.type), loan.owner]
+      .join(' ')
+      .toLowerCase()
+      .includes(q);
+  });
 
   const remainingTotal = activeLoans.reduce((sum, loan) => sum + loan.remaining_total_paise, 0);
   const principalOutstanding = activeLoans.reduce(
@@ -90,7 +132,7 @@ export default function LoansPage() {
   const tabOptions: TabOption<LoanTab>[] = [
     { value: 'active', label: loans ? `Active (${activeLoans.length})` : 'Active' },
     { value: 'closed', label: loans ? `Closed (${closedLoans.length})` : 'Closed' },
-    { value: 'all', label: loans ? `All (${loans.length})` : 'All' },
+    { value: 'all', label: loans ? `All (${loansInType.length})` : 'All' },
   ];
 
   function clearNewParam() {
@@ -103,6 +145,7 @@ export default function LoansPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function closeForm() {
@@ -114,10 +157,7 @@ export default function LoansPage() {
     setShowForm(false);
     const next = new URLSearchParams(params);
     next.delete('new');
-    if (typeFilter !== 'all' && loan.type !== typeFilter) {
-      // The new loan is outside the current type filter; show it by clearing the filter.
-      next.delete('type');
-    }
+    if (typeFilter !== 'all' && loan.type !== typeFilter) next.delete('type');
     setParams(next, { replace: true });
     setNotice(`${loan.name} added.`);
     if (tab !== 'active') setTab('active');
@@ -128,61 +168,73 @@ export default function LoansPage() {
     const next = new URLSearchParams(params);
     if (value === 'all') next.delete('type');
     else next.set('type', value);
+    next.delete('new');
     setParams(next, { replace: true });
     setNotice(null);
   }
 
-  function startMarkEmiPaid(loanToPay: Loan) {
+  function openPayment(loan: Loan, mode: PaymentMode) {
     setNotice(null);
-    setEmiError(null);
     setShowForm(false);
-    setConfirmEmiLoan(loanToPay);
-    window.scrollTo(0, 0);
+    setPaymentDialog({ loan, mode });
   }
 
-  async function markEmiPaid(loanToPay: Loan) {
-    if (emiBusy) return;
-    setEmiBusy(true);
-    setEmiError(null);
-    setNotice(null);
-    try {
-      const payment = await api.markEmiPaid(loanToPay.id);
-      setConfirmEmiLoan(null);
-      setNotice(`EMI of ${formatInr(payment.amount_paise)} marked paid for ${loanToPay.name}.`);
-      reload();
-    } catch (err) {
-      setEmiError(errorMessage(err));
-    } finally {
-      setEmiBusy(false);
-    }
+  function paymentActions(loan: Loan): MenuAction[] {
+    const isActive = loan.status === 'active';
+    return [
+      {
+        label: 'Mark as Paid',
+        icon: <IconCheck size={16} />,
+        onSelect: () => openPayment(loan, 'mark'),
+        disabled: !isActive || loan.tenure_months <= 0 || loan.emi_paise <= 0,
+      },
+      {
+        label: 'Record Partial Payment',
+        icon: <IconCreditCard size={16} />,
+        onSelect: () => openPayment(loan, 'partial'),
+        disabled: !isActive,
+      },
+      {
+        label: 'Add Payment with Date',
+        icon: <IconCalendar size={16} />,
+        onSelect: () => openPayment(loan, 'dated'),
+        disabled: !isActive,
+      },
+      {
+        label: 'View Payment History',
+        icon: <IconList size={16} />,
+        onSelect: () => openPayment(loan, 'history'),
+      },
+    ];
   }
 
   const empty = EMPTY_COPY[tab];
   const emptyTitle =
-    typeFilter === 'all'
-      ? empty.title
-      : `No ${tab === 'all' ? '' : `${tab} `}${loanTypeLabel(typeFilter).toLowerCase()} loans`;
+    q && visible.length === 0 && tabLoans.length > 0
+      ? 'No loans match your search'
+      : tabLoans.length === 0 && typeFilter !== 'all'
+        ? `No ${tab === 'all' ? '' : `${tab} `}${loanTypeLabel(typeFilter).toLowerCase()} loans`
+        : empty.title;
   const emptyBody =
-    typeFilter === 'all'
-      ? empty.body
-      : `No ${loanTypeLabel(typeFilter).toLowerCase()} loans match this filter. Choose All types to see everything.`;
+    q && visible.length === 0 && tabLoans.length > 0
+      ? 'Try a different name, lender or loan type.'
+      : tabLoans.length === 0 && typeFilter !== 'all'
+        ? `No ${loanTypeLabel(typeFilter).toLowerCase()} loans match this filter. Choose All types to see everything.`
+        : empty.body;
   const subtitleParts = loans
     ? [
-        `${activeLoans.length} active, ${closedLoans.length} closed`,
+        `${activeLoans.length} active ${activeLoans.length === 1 ? 'loan' : 'loans'}`,
+        `${closedLoans.length} closed`,
         typeFilter === 'all' ? null : `${loanTypeLabel(typeFilter)} loans`,
-        view
-          ? `${view.name} (${view.members.join(' + ')})`
-          : owner
-            ? `${owner}'s loans`
-            : null,
+        view ? `${view.name} (${view.members.join(' + ')})` : owner ? `${owner}'s loans` : null,
       ].filter(Boolean)
     : [];
 
   return (
-    <div className="page">
+    <div className="page loans-page">
       <PageHead
         title="Loans"
-        sub={loans ? subtitleParts.join(' · ') : undefined}
+        sub={subtitleParts.join(' · ')}
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>
@@ -190,80 +242,13 @@ export default function LoansPage() {
             </button>
           ) : (
             <button type="button" className="btn" onClick={openForm}>
-              Add loan
+              <IconPlus size={16} /> Add Loan
             </button>
           )
         }
       />
 
       {notice && <Notice>{notice}</Notice>}
-
-      {confirmEmiLoan && (
-        <section className="panel">
-          <h2 className="serif">Mark EMI paid?</h2>
-          <p className="panel-intro">
-            Record the next EMI of{' '}
-            <span className="fig">{formatInr(confirmEmiLoan.emi_paise)}</span> for{' '}
-            {confirmEmiLoan.name} as paid today, using the scheduled principal and interest split.
-          </p>
-          {emiError && <ErrorNote message={emiError} />}
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void markEmiPaid(confirmEmiLoan)}
-              disabled={emiBusy}
-            >
-              {emiBusy ? 'Recording…' : 'Confirm EMI paid'}
-            </button>
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => {
-                setConfirmEmiLoan(null);
-                setEmiError(null);
-              }}
-              disabled={emiBusy}
-            >
-              Cancel
-            </button>
-          </div>
-        </section>
-      )}
-
-      {loans && (
-        <section className="section section-flush">
-          <div className="stat-strip stat-strip-3">
-            <div className="stat">
-              <div className="label muted">Remaining total</div>
-              <div className="stat-fig serif fig debit">{formatInr(remainingTotal)}</div>
-              <p className="stat-caption muted">
-                Principal outstanding <span className="fig">{formatInr(principalOutstanding)}</span>
-              </p>
-            </div>
-            <div className="stat">
-              <div className="label muted">Monthly EMI</div>
-              <div className="stat-fig serif fig">{formatInr(totalEmi)}</div>
-              <p className="stat-caption muted">
-                {activeLoans.length === 0
-                  ? 'No active EMIs'
-                  : `Across ${activeLoans.length} active ${activeLoans.length === 1 ? 'loan' : 'loans'}`}
-              </p>
-            </div>
-            <div className="stat">
-              <div className="label muted">Closed</div>
-              <div className="stat-fig serif fig">{closedLoans.length}</div>
-              <p className="stat-caption muted">
-                {closedLoans.length === 0
-                  ? 'No closed loans yet'
-                  : closedLoans.length === 1
-                    ? 'Loan closed so far'
-                    : 'Loans closed so far'}
-              </p>
-            </div>
-          </div>
-        </section>
-      )}
 
       {showForm && (
         <AddLoanForm
@@ -274,141 +259,510 @@ export default function LoansPage() {
         />
       )}
 
-      <section className="section section-list">
-        <div className="filter-row">
-          <Tabs
-            label="Loan status"
-            value={tab}
-            options={tabOptions}
-            onChange={(value) => {
-              setTab(value);
-              setNotice(null);
-            }}
-          />
-          <label className="type-filter">
-            <span className="field-label">Loan type</span>
-            <select
-              id="loan-type-filter"
-              className="input"
-              value={typeFilter}
-              onChange={(event) => changeType(event.target.value)}
-              aria-label="Filter loans by type"
-            >
-              <option value="all">All types</option>
-              {LOAN_TYPES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {loading ? (
-          <Loading label="Loading loans…" />
-        ) : error ? (
-          <ErrorBlock message={error} onRetry={reload} />
-        ) : visible.length === 0 ? (
-          <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
-        ) : (
-          <div className="ledger loan-ledger">
-            <div className="ledger-head loan-cols">
-              <span>Loan</span>
-              <span className="col-progress">Progress</span>
-              <span className="num col-emi">EMI</span>
-              <span className="num">Remaining</span>
-              <span className="col-action" />
-            </div>
-            {visible.map((loan) => (
-              <LoanRow key={loan.id} loan={loan} onMarkPaid={startMarkEmiPaid} />
-            ))}
+      {loading && !loans ? (
+        <Loading label="Loading loans…" />
+      ) : error ? (
+        <ErrorBlock message={error} onRetry={reload} />
+      ) : loans ? (
+        <>
+          <div className="summary-cards summary-cards-3">
+            <StatCard
+              label="Outstanding Principal"
+              value={formatInr(principalOutstanding)}
+              hint={
+                remainingTotal !== principalOutstanding
+                  ? `Remaining total ${formatInr(remainingTotal)}`
+                  : undefined
+              }
+              icon={<IconCreditCard size={20} />}
+              tone="red"
+            />
+            <StatCard
+              label="Monthly EMI"
+              value={formatInr(totalEmi)}
+              icon={<IconLoans size={20} />}
+              tone="blue"
+            />
+            <StatCard
+              label="Active Loans"
+              value={activeLoans.length}
+              icon={<IconLoans size={20} />}
+              tone="green"
+            />
           </div>
-        )}
-      </section>
+
+          <div className="filter-bar">
+            <Tabs
+              label="Loan status"
+              value={tab}
+              options={tabOptions}
+              onChange={(value) => {
+                setTab(value);
+                setNotice(null);
+              }}
+              className="filter-tabs"
+            />
+            <div className="filter-controls">
+              <label className="search-field">
+                <span className="sr-only">Search loans</span>
+                <input
+                  type="search"
+                  className="input"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search loans…"
+                  aria-label="Search loans"
+                />
+              </label>
+              <label className="status-select-wrap">
+                <span className="sr-only">Loan type</span>
+                <select
+                  className="input"
+                  value={typeFilter}
+                  onChange={(event) => changeType(event.target.value)}
+                  aria-label="Filter loans by type"
+                >
+                  <option value="all">All types</option>
+                  {LOAN_TYPES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          {visible.length === 0 ? (
+            <div className="card empty-card">
+              <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
+            </div>
+          ) : (
+            <>
+              <div className="table-card desktop-only">
+                <table className="data-table loans-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Loan ↑</th>
+                      <th scope="col">Lender / Type</th>
+                      <th scope="col" className="num">Outstanding</th>
+                      <th scope="col" className="num">EMI</th>
+                      <th scope="col">Progress</th>
+                      <th scope="col" aria-label="Actions" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((loan) => (
+                      <tr key={loan.id}>
+                        <td>
+                          <Link to={`/loans/${loan.id}`} className="table-primary-link">
+                            {loan.name}
+                          </Link>
+                          {loan.status !== 'active' && (
+                            <span className="tag tag-gap">{statusLabel(loan.status)}</span>
+                          )}
+                        </td>
+                        <td className="muted">
+                          {loan.lender || '—'} · {loanTypeLabel(loan.type)}
+                        </td>
+                        <td className="num fig strong">
+                          {loan.status === 'active' ? (
+                            formatInr(loan.remaining_total_paise)
+                          ) : (
+                            <span className="muted">Closed</span>
+                          )}
+                        </td>
+                        <td className="num fig">
+                          {loan.status === 'active' && loan.emi_paise > 0 ? (
+                            formatInr(loan.emi_paise)
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td>
+                          <LoanProgress loan={loan} />
+                        </td>
+                        <td className="cell-actions">
+                          {loan.status === 'active' && (
+                            <ActionMenu
+                              label={`Record payment for ${loan.name}`}
+                              actions={paymentActions(loan)}
+                              buttonClassName="btn-outline btn-sm record-payment-btn"
+                              trigger={
+                                <>
+                                  Record Payment <IconChevronDown size={14} />
+                                </>
+                              }
+                              menuWidth={226}
+                            />
+                          )}
+                          <ActionMenu
+                            label={`More actions for ${loan.name}`}
+                            actions={[
+                              {
+                                label: 'View details',
+                                icon: <IconChevronRight size={15} />,
+                                to: `/loans/${loan.id}`,
+                              },
+                              {
+                                label: 'View Payment History',
+                                icon: <IconList size={15} />,
+                                onSelect: () => openPayment(loan, 'history'),
+                              },
+                            ]}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mobile-card-list loans-mobile-list">
+                {visible.map((loan) => (
+                  <LoanMobileCard
+                    key={loan.id}
+                    loan={loan}
+                    onOpenPayment={openPayment}
+                    paymentActions={paymentActions(loan)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+
+          {!showForm && (
+            <button type="button" className="fab" onClick={openForm} aria-label="Add loan">
+              <IconPlus size={24} />
+            </button>
+          )}
+        </>
+      ) : null}
+
+      {paymentDialog && (
+        <PaymentDialog
+          key={`${paymentDialog.loan.id}:${paymentDialog.mode}:${paymentDialog.loan.remaining_total_paise}`}
+          loan={paymentDialog.loan}
+          mode={paymentDialog.mode}
+          onClose={() => setPaymentDialog(null)}
+          onDone={(message) => {
+            setPaymentDialog(null);
+            setNotice(message);
+            setTab(paymentDialog.loan.status === 'active' ? 'active' : 'all');
+            reload();
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function LoanRow({
+function LoanProgress({ loan }: { loan: Loan }) {
+  const pct = repaidPercent(loan);
+  const label = `${Math.round(pct)}%`;
+  return (
+    <div className="loan-progress" title={`${label} repaid`}>
+      <Meter value={pct} label={`${label} repaid`} />
+      <span className="fig loan-progress-pct">{label}</span>
+    </div>
+  );
+}
+
+function LoanMobileCard({
   loan,
-  onMarkPaid,
+  onOpenPayment,
+  paymentActions,
 }: {
   loan: Loan;
-  onMarkPaid: (loan: Loan) => void;
+  onOpenPayment: (loan: Loan, mode: PaymentMode) => void;
+  paymentActions: MenuAction[];
 }) {
   const isActive = loan.status === 'active';
-  const isBullet = loan.tenure_months === 0;
-  const canMarkEmi = isActive && loan.tenure_months > 0 && loan.remaining_total_paise > 0;
-  const repaidPct =
-    isActive && loan.principal_paise > 0
-      ? Math.max(
-          0,
-          Math.min(100, (1 - loan.outstanding_principal_paise / loan.principal_paise) * 100),
-        )
-      : 0;
-  const repaidLabel = `${Math.round(repaidPct)}%`;
-  const metaParts: string[] = [loanTypeLabel(loan.type)];
-  if (loan.lender) metaParts.push(loan.lender);
-  if (loan.type === 'gold') {
-    const collateral = loan.collateral ?? {};
-    if (typeof collateral.loan_id === 'string' && collateral.loan_id.trim()) {
-      metaParts.push(`loan ID ${collateral.loan_id.trim()}`);
+  const pct = repaidPercent(loan);
+  return (
+    <div className="mobile-card loan-mobile-card">
+      <Link to={`/loans/${loan.id}`} className="mobile-card-row">
+        <div className="mobile-card-main">
+          <div className="mobile-card-title">{loan.name}</div>
+          {isActive && loan.emi_paise > 0 && (
+            <div className="mobile-card-meta">
+              EMI {formatInr(loan.emi_paise)} · {Math.round(pct)}%
+            </div>
+          )}
+          {!isActive && <div className="mobile-card-meta">Closed loan</div>}
+        </div>
+        <div className="mobile-card-side">
+          <div className="mobile-card-value fig">
+            {isActive ? formatInr(loan.remaining_total_paise) : 'Closed'}
+          </div>
+        </div>
+        <IconChevronRight size={18} className="mobile-card-chevron" />
+      </Link>
+      <div className="loan-mobile-progress">
+        <Meter value={pct} label={`${Math.round(pct)}% repaid`} />
+      </div>
+      <div className="loan-mobile-actions">
+        {isActive ? (
+          <ActionMenu
+            label={`Record payment for ${loan.name}`}
+            actions={paymentActions}
+            buttonClassName="btn-outline btn-sm record-payment-btn"
+            trigger={
+              <>
+                Record Payment <IconChevronDown size={14} />
+              </>
+            }
+            align="start"
+            menuWidth={226}
+          />
+        ) : (
+          <span className="muted small">No further payments</span>
+        )}
+        <ActionMenu
+          label={`More actions for ${loan.name}`}
+          actions={[
+            {
+              label: 'View details',
+              icon: <IconChevronRight size={15} />,
+              to: `/loans/${loan.id}`,
+            },
+            {
+              label: 'View Payment History',
+              icon: <IconList size={15} />,
+              onSelect: () => onOpenPayment(loan, 'history'),
+            },
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
+function PaymentDialog({
+  loan,
+  mode,
+  onClose,
+  onDone,
+}: {
+  loan: Loan;
+  mode: PaymentMode;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const { data: payments, loading, error, reload } = useApi<LoanPayment[]>(
+    () => (mode === 'history' ? api.listLoanPayments(loan.id) : Promise.resolve([])),
+    [loan.id, mode],
+  );
+  const [amount, setAmount] = useState(
+    mode === 'dated' && loan.emi_paise > 0 ? paiseToRupeesInput(loan.emi_paise) : '',
+  );
+  const [onDate, setOnDate] = useState(todayISO());
+  const [note, setNote] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function handleMarkPaid() {
+    if (busy) return;
+    setBusy(true);
+    setFormError(null);
+    try {
+      const payment = await api.markEmiPaid(loan.id);
+      onDone(`EMI of ${formatInr(payment.amount_paise)} marked paid for ${loan.name}.`);
+    } catch (err) {
+      setFormError(errorMessage(err));
+      setBusy(false);
     }
-    if (
-      typeof collateral.gross_weight_g === 'number' ||
-      (typeof collateral.gross_weight_g === 'string' && collateral.gross_weight_g.trim())
-    ) {
-      metaParts.push(`${collateral.gross_weight_g} g gold`);
-    }
-  }
-  if (isActive) {
-    if (loan.type === 'gold') {
-      if (loan.start_on) metaParts.push(`from ${formatDate(loan.start_on)}`);
-      if (loan.maturity_on) metaParts.push(`closes ${formatDate(loan.maturity_on)}`);
-      metaParts.push(`${formatRateNumber(loan.annual_rate_pct)}% p.a.`);
-    } else if (isBullet) {
-      metaParts.push('bullet repayment');
-    } else {
-      metaParts.push(`${formatRateNumber(loan.annual_rate_pct)}% p.a.`);
-    }
-    metaParts.push(`${repaidLabel} repaid`);
   }
 
-  return (
-    <div className="row loan-cols loan-row">
-      <Link to={`/loans/${loan.id}`} className="row-link loan-main-link">
-        <div className="row-title">
-          {loan.name}
-          {!isActive && <span className="tag tag-gap">Closed</span>}
-        </div>
-        <div className="row-meta muted">{metaParts.join(', ')}</div>
-      </Link>
-      <div className="col-progress">
-        {isActive ? (
-          <div className="loan-progress" title={`${repaidLabel} repaid`}>
-            <Meter value={repaidPct} label={`${repaidLabel} repaid`} />
-            <span className="fig loan-progress-pct">{repaidLabel}</span>
-          </div>
-        ) : null}
-      </div>
-      <span className="num col-emi">
-        {isActive && loan.emi_paise > 0 ? formatInr(loan.emi_paise) : <span className="muted">—</span>}
-      </span>
-      <span className="num">
-        {isActive ? (
-          <span className="debit">{formatInr(loan.remaining_total_paise)}</span>
-        ) : (
-          <span className="muted">Closed</span>
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setFormError(null);
+    const amountPaise = rupeesToPaise(amount);
+    if (amountPaise === null || amountPaise <= 0) {
+      setFormError('Enter the payment amount in rupees, for example 25000.');
+      return;
+    }
+    if (amountPaise > loan.remaining_total_paise) {
+      setFormError(`Amount cannot be more than the outstanding balance of ${formatInr(loan.remaining_total_paise)}.`);
+      return;
+    }
+    if (mode === 'dated' && !onDate) {
+      setFormError('Choose the date the payment was made.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.recordLoanPayment(loan.id, {
+        amount_paise: amountPaise,
+        ...(mode === 'dated' ? { on: onDate } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      const dateText = mode === 'dated' ? ` on ${formatDate(onDate)}` : '';
+      onDone(
+        mode === 'partial'
+          ? `Partial payment of ${formatInr(amountPaise)} recorded for ${loan.name}.`
+          : `Payment of ${formatInr(amountPaise)} recorded for ${loan.name}${dateText}.`,
+      );
+    } catch (err) {
+      setFormError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  if (mode === 'history') {
+    const ordered = [...(payments ?? [])].sort((a, b) => {
+      const byDate = b.on.localeCompare(a.on);
+      return byDate !== 0 ? byDate : b.id - a.id;
+    });
+    return (
+      <Sheet open title={`Payment History · ${loan.name}`} onClose={onClose} size="wide">
+        {loading && !payments && <Loading label="Loading payments…" />}
+        {error && <ErrorBlock message={error} onRetry={reload} />}
+        {payments && payments.length === 0 && (
+          <EmptyState title="No payments recorded yet">
+            Payments and prepayments recorded for this loan will appear here.
+          </EmptyState>
         )}
-      </span>
-      <span className="col-action">
-        {canMarkEmi ? (
-          <button type="button" className="lnk-btn" onClick={() => onMarkPaid(loan)}>
-            Mark EMI paid
+        {payments && payments.length > 0 && (
+          <>
+            <p className="sheet-lede">
+              {ordered.length} {ordered.length === 1 ? 'payment' : 'payments'} recorded for{' '}
+              {loan.name}.
+            </p>
+            <div className="table-scroll history-table-wrap">
+              <table className="data-table payment-history-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col" className="num">Amount</th>
+                    <th scope="col" className="num">Principal</th>
+                    <th scope="col" className="num">Interest</th>
+                    <th scope="col">Type</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ordered.map((payment) => (
+                    <tr key={payment.id}>
+                      <td>{formatShortDate(payment.on)}</td>
+                      <td className="num fig strong">{formatInr(payment.amount_paise)}</td>
+                      <td className="num fig">{formatInr(payment.principal_paise)}</td>
+                      <td className="num fig">{formatInr(payment.interest_paise)}</td>
+                      <td>
+                        {payment.is_prepayment ? 'Prepayment' : 'Payment'}
+                        {payment.note && (
+                          <div className="muted small payment-note">{payment.note}</div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Sheet>
+    );
+  }
+
+  if (mode === 'mark') {
+    return (
+      <Sheet open title="Mark as Paid" onClose={onClose}>
+        <p className="sheet-lede">
+          Record the next EMI of <strong className="fig">{formatInr(loan.emi_paise)}</strong> for{' '}
+          <strong>{loan.name}</strong> as paid today, using the scheduled principal and interest
+          split.
+        </p>
+        <dl className="sheet-kv">
+          <div>
+            <dt>Loan</dt>
+            <dd>{loan.name}</dd>
+          </div>
+          <div>
+            <dt>Amount</dt>
+            <dd className="fig">{formatInr(loan.emi_paise)}</dd>
+          </div>
+          <div>
+            <dt>Date</dt>
+            <dd>{formatDate(todayISO())}</dd>
+          </div>
+        </dl>
+        {formError && <ErrorNote message={formError} />}
+        <div className="form-actions sheet-actions">
+          <button type="button" className="btn" onClick={() => void handleMarkPaid()} disabled={busy}>
+            {busy ? 'Recording…' : 'Mark as Paid'}
           </button>
-        ) : null}
-      </span>
-    </div>
+          <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </Sheet>
+    );
+  }
+
+  const isPartial = mode === 'partial';
+  return (
+    <Sheet
+      open
+      title={isPartial ? 'Record Partial Payment' : 'Add Payment with Date'}
+      onClose={onClose}
+    >
+      <p className="sheet-lede">
+        {isPartial
+          ? `Record an amount received against ${loan.name}. The outstanding balance reduces by the principal part of the payment.`
+          : `Record a payment against ${loan.name} and choose the date it was made.`}
+      </p>
+      <form className="form" onSubmit={handleSubmit} noValidate>
+        <Field
+          label="Amount (₹)"
+          htmlFor="dialog-payment-amount"
+          hint={`Outstanding balance ${formatInr(loan.remaining_total_paise)}${loan.emi_paise > 0 ? ` · EMI ${formatInr(loan.emi_paise)}` : ''}`}
+        >
+          <input
+            id="dialog-payment-amount"
+            className="input fig"
+            type="text"
+            inputMode="decimal"
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+            placeholder={isPartial ? 'e.g. 25000' : 'e.g. 48117'}
+            autoComplete="off"
+            autoFocus
+          />
+        </Field>
+        {!isPartial && (
+          <Field label="Payment date" htmlFor="dialog-payment-date">
+            <input
+              id="dialog-payment-date"
+              className="input"
+              type="date"
+              value={onDate}
+              onChange={(event) => setOnDate(event.target.value)}
+            />
+          </Field>
+        )}
+        <Field label="Note" htmlFor="dialog-payment-note" hint="Optional.">
+          <input
+            id="dialog-payment-note"
+            className="input"
+            type="text"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="e.g. Part payment via UPI"
+            autoComplete="off"
+          />
+        </Field>
+        {formError && <ErrorNote message={formError} />}
+        <div className="form-actions sheet-actions">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Recording…' : 'Record payment'}
+          </button>
+          <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </Sheet>
   );
 }
 

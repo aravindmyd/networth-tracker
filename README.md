@@ -39,8 +39,9 @@ one private place you control.
   checks, login throttling, strict security headers/CSP, production config guardrails and
   HTTPS-first deployment. See [`docs/SECURITY.md`](docs/SECURITY.md).
 
-The UI follows a deliberate ledger design system (Newsreader + IBM Plex Sans, hairlines
-instead of cards); see [`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md).
+The UI uses a clean, compact design system (Inter, white canvas, `#387ED1` primary blue,
+minimal bordered cards and responsive mobile cards); see
+[`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md).
 
 ## Quick start (home lab)
 

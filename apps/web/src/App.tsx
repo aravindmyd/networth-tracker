@@ -5,6 +5,8 @@ import { Layout } from './components/Layout';
 import { OwnerFilterProvider } from './ownerFilter';
 import AssetDetailPage from './pages/AssetDetail';
 import AssetsPage from './pages/Assets';
+import BusinessDetailPage from './pages/BusinessDetail';
+import BusinessesPage from './pages/Businesses';
 import DashboardPage from './pages/Dashboard';
 import HistoryPage from './pages/History';
 import InsurancePage from './pages/Insurance';
@@ -54,6 +56,8 @@ export default function App() {
                 <Route path="/loans" element={<LoansPage />} />
                 <Route path="/loans/:id" element={<LoanDetailPage />} />
                 <Route path="/insurance" element={<InsurancePage />} />
+                <Route path="/businesses" element={<BusinessesPage />} />
+                <Route path="/businesses/:id" element={<BusinessDetailPage />} />
                 <Route path="/history" element={<HistoryPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>

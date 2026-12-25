@@ -1,19 +1,40 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { errorMessage } from '../api';
+import { api, errorMessage, type Activity } from '../api';
 import { useAuth } from '../auth';
 import { useOwnerFilter } from '../ownerFilter';
-import { ErrorNote, Sheet, Tabs, type TabOption } from './ui';
+import { useApi } from '../useApi';
+import { formatDate } from '../format';
+import {
+  IconAssets,
+  IconBell,
+  IconBusiness,
+  IconChevronDown,
+  IconDashboard,
+  IconHistory,
+  IconHome,
+  IconInsurance,
+  IconLoans,
+  IconLogout,
+  IconMoreHorizontal,
+  IconPlus,
+  IconSearch,
+  IconSettings,
+  LogoMark,
+} from './icons';
+import { SearchPalette } from './SearchPalette';
+import { EmptyState, Sheet } from './ui';
 
 const HOUSEHOLD_FILTER = '__household';
 
-const NAV_ITEMS: { to: string; label: string; end?: boolean }[] = [
-  { to: '/', label: 'Dashboard', end: true },
-  { to: '/assets', label: 'Assets' },
-  { to: '/loans', label: 'Loans' },
-  { to: '/insurance', label: 'Insurance' },
-  { to: '/history', label: 'History' },
-  { to: '/settings', label: 'Settings' },
+const NAV_ITEMS = [
+  { to: '/', label: 'Dashboard', Icon: IconDashboard, end: true },
+  { to: '/assets', label: 'Assets', Icon: IconAssets },
+  { to: '/loans', label: 'Loans', Icon: IconLoans },
+  { to: '/insurance', label: 'Insurance', Icon: IconInsurance },
+  { to: '/businesses', label: 'Businesses', Icon: IconBusiness },
+  { to: '/history', label: 'History', Icon: IconHistory },
+  { to: '/settings', label: 'Settings', Icon: IconSettings },
 ];
 
 function navClass({ isActive }: { isActive: boolean }): string {
@@ -24,56 +45,112 @@ function mobileClass({ isActive }: { isActive: boolean }): string {
   return `mnav-item${isActive ? ' current' : ''}`;
 }
 
-/**
- * Global owner selector shown above every page. Dashboard, Assets, Loans and Insurance read the
- * selected member from OwnerFilterProvider; Household is the default (no member filter).
- */
-function OwnerBar() {
-  const { owner, view, setOwner, setView, owners, views } = useOwnerFilter();
-  const options: TabOption<string>[] = [
-    { value: HOUSEHOLD_FILTER, label: 'Household' },
-    ...owners.filter((item) => item.active).map((item) => ({ value: item.name, label: item.name })),
-    ...views.map((item) => ({ value: `view:${item.id}`, label: item.name })),
-  ];
-  const current = view ? `view:${view.id}` : (owner ?? HOUSEHOLD_FILTER);
+function NotificationsPanel({ onNavigate }: { onNavigate: () => void }) {
+  const { data, loading, error, reload } = useApi<Activity[]>(() => api.listActivity(8), []);
   return (
-    <div className="page owner-bar">
-      <span className="label muted owner-bar-label">Viewing</span>
-      <div className="owner-bar-tabs">
-        <Tabs
-          label="Owner filter"
-          value={current}
-          options={options}
-          onChange={(value) => {
-            if (value === HOUSEHOLD_FILTER) setOwner(null);
-            else if (value.startsWith('view:')) setView(Number(value.slice('view:'.length)));
-            else setOwner(value);
-          }}
-          bare
-        />
+    <div className="popover-panel notif-panel" role="dialog" aria-label="Recent activity">
+      <div className="popover-head">
+        <strong>Recent activity</strong>
+        <Link to="/history" className="lnk small" onClick={onNavigate}>
+          View all
+        </Link>
       </div>
-      <Link to="/settings#views" className="lnk owner-bar-manage">
-        Manage views
-      </Link>
+      {loading && !data && <p className="popover-state muted">Loading activity…</p>}
+      {error && (
+        <div className="popover-state">
+          <p className="field-error">{error}</p>
+          <button type="button" className="lnk-btn" onClick={reload}>
+            Try again
+          </button>
+        </div>
+      )}
+      {data && data.length === 0 && (
+        <EmptyState title="No activity yet">
+          Changes to assets, loans and policies will appear here.
+        </EmptyState>
+      )}
+      {data && data.length > 0 && (
+        <div className="notif-list">
+          {data.map((item) => (
+            <div className="notif-item" key={item.id}>
+              <span className="notif-dot" aria-hidden="true" />
+              <div className="notif-text">
+                <div>{item.summary}</div>
+                <div className="notif-meta">
+                  {formatDate(item.occurred_at)}
+                  {item.source === 'agent' ? ` · ${item.actor || 'Agent'}` : ''}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-/** App shell: desktop sidebar, mobile top bar + bottom nav, and the More / Add sheets. */
+/** App shell: 220px desktop sidebar, 56px header, mobile top bar and bottom navigation. */
 export function Layout() {
   const { user, logout } = useAuth();
+  const { owner, view, setOwner, setView, owners, views } = useOwnerFilter();
   const location = useLocation();
   const navigate = useNavigate();
   const [moreOpen, setMoreOpen] = useState(false);
-  const [addOpen, setAddOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
 
-  // Close any open sheet after navigation.
+  const currentOwnerValue = view ? `view:${view.id}` : (owner ?? HOUSEHOLD_FILTER);
+  const moreActive = ['/businesses', '/history', '/settings'].some((path) =>
+    location.pathname.startsWith(path),
+  );
+  const initial = (user?.name?.trim().charAt(0) || user?.email?.charAt(0) || 'A').toUpperCase();
+
   useEffect(() => {
     setMoreOpen(false);
-    setAddOpen(false);
+    setNotifOpen(false);
+    setUserMenuOpen(false);
+    setSearchOpen(false);
   }, [location.pathname, location.search, location.hash]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setNotifOpen(false);
+        setUserMenuOpen(false);
+        setMoreOpen(false);
+        setSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!notifOpen && !userMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (notifOpen && !notifRef.current?.contains(target)) setNotifOpen(false);
+      if (userMenuOpen && !userMenuRef.current?.contains(target)) setUserMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNotifOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notifOpen, userMenuOpen]);
 
   async function handleSignOut() {
     if (signingOut) return;
@@ -89,119 +166,257 @@ export function Layout() {
     }
   }
 
+  function handleOwnerChange(value: string) {
+    if (value === HOUSEHOLD_FILTER) setOwner(null);
+    else if (value.startsWith('view:')) setView(Number(value.slice('view:'.length)));
+    else setOwner(value);
+  }
+
   return (
     <div className="layout">
       <aside className="sidebar">
-        <Link to="/" className="brand serif">
-          Wealth Tracker
+        <Link to="/" className="brand" aria-label="Wealth Tracker dashboard">
+          <LogoMark size={30} />
+          <span>Wealth Tracker</span>
         </Link>
         <nav className="nav" aria-label="Main">
-          {NAV_ITEMS.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} className={navClass}>
-              {item.label}
+          {NAV_ITEMS.map(({ to, label, Icon, end }) => (
+            <NavLink key={to} to={to} end={end} className={navClass}>
+              <Icon size={18} />
+              <span>{label}</span>
             </NavLink>
           ))}
         </nav>
         {user && (
           <div className="sidebar-foot">
-            <div className="sidebar-name">{user.name}</div>
-            <div className="muted">{user.email}</div>
+            <span className="sidebar-avatar" aria-hidden="true">
+              {initial}
+            </span>
+            <div className="sidebar-user">
+              <div className="sidebar-name">{user.name}</div>
+              <div className="sidebar-email">{user.email}</div>
+            </div>
           </div>
         )}
       </aside>
 
-      <div className="mobile-top">
-        <Link to="/" className="brand serif">
-          Wealth Tracker
-        </Link>
-        <button
-          type="button"
-          className="lnk-btn more-btn"
-          onClick={() => {
-            setAddOpen(false);
-            setSignOutError(null);
-            setMoreOpen(true);
-          }}
-          aria-haspopup="dialog"
-        >
-          More
-        </button>
-      </div>
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="topbar-left">
+            <Link to="/" className="topbar-brand" aria-label="Wealth Tracker dashboard">
+              <LogoMark size={26} />
+              <span>Wealth Tracker</span>
+            </Link>
+            <div className="owner-select-wrap">
+              <select
+                className="owner-select"
+                aria-label="Household view"
+                value={currentOwnerValue}
+                onChange={(event) => handleOwnerChange(event.target.value)}
+              >
+                <option value={HOUSEHOLD_FILTER}>Household</option>
+                {owners
+                  .filter((item) => item.active)
+                  .map((item) => (
+                    <option key={item.id} value={item.name}>
+                      {item.name}
+                    </option>
+                  ))}
+                {views.map((item) => (
+                  <option key={`view-${item.id}`} value={`view:${item.id}`}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              <IconChevronDown size={16} />
+            </div>
+          </div>
 
-      <main className="main">
-        <OwnerBar />
-        <Outlet />
-      </main>
+          <button
+            type="button"
+            className="topbar-search"
+            aria-label="Search"
+            onClick={() => {
+              setNotifOpen(false);
+              setUserMenuOpen(false);
+              setSearchOpen(true);
+            }}
+          >
+            <IconSearch size={16} />
+            <span>Search</span>
+            <kbd>⌘K</kbd>
+          </button>
+
+          <div className="topbar-actions">
+            <div className="notif-wrap" ref={notifRef}>
+              <button
+                type="button"
+                className={`topbar-icon${notifOpen ? ' is-open' : ''}`}
+                aria-label="Recent activity"
+                aria-haspopup="dialog"
+                aria-expanded={notifOpen}
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  setNotifOpen((open) => !open);
+                }}
+              >
+                <IconBell size={19} />
+              </button>
+              {notifOpen && (
+                <NotificationsPanel onNavigate={() => setNotifOpen(false)} />
+              )}
+            </div>
+
+            <div className="user-menu-wrap" ref={userMenuRef}>
+              <button
+                type="button"
+                className="avatar-btn"
+                aria-label="Account menu"
+                aria-haspopup="menu"
+                aria-expanded={userMenuOpen}
+                onClick={() => {
+                  setNotifOpen(false);
+                  setUserMenuOpen((open) => !open);
+                }}
+              >
+                {initial}
+              </button>
+              {userMenuOpen && (
+                <div className="popover-panel user-panel" role="menu" aria-label="Account">
+                  <div className="user-panel-head">
+                    <span className="avatar-btn avatar-large" aria-hidden="true">
+                      {initial}
+                    </span>
+                    <div className="user-panel-text">
+                      <strong>{user?.name ?? 'Account'}</strong>
+                      <span>{user?.email}</span>
+                    </div>
+                  </div>
+                  <Link to="/settings" className="user-panel-item" role="menuitem">
+                    <IconSettings size={16} /> Settings
+                  </Link>
+                  <Link to="/settings#views" className="user-panel-item" role="menuitem">
+                    <IconAssets size={16} /> Manage household views
+                  </Link>
+                  <button
+                    type="button"
+                    className="user-panel-item"
+                    role="menuitem"
+                    onClick={() => void handleSignOut()}
+                    disabled={signingOut}
+                  >
+                    <IconLogout size={16} /> {signingOut ? 'Signing out…' : 'Sign out'}
+                  </button>
+                  {signOutError && <p className="form-error">{signOutError}</p>}
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="main">
+          <Outlet />
+        </main>
+      </div>
 
       <nav className="mnav" aria-label="Primary">
         <NavLink to="/" end className={mobileClass}>
-          Home
+          <IconHome size={20} />
+          <span>Home</span>
         </NavLink>
         <NavLink to="/assets" className={mobileClass}>
-          Assets
+          <IconAssets size={20} />
+          <span>Assets</span>
+        </NavLink>
+        <NavLink to="/loans" className={mobileClass}>
+          <IconLoans size={20} />
+          <span>Loans</span>
+        </NavLink>
+        <NavLink to="/insurance" className={mobileClass}>
+          <IconInsurance size={20} />
+          <span>Insurance</span>
         </NavLink>
         <button
           type="button"
-          className="mnav-add"
-          aria-label="Add a new record"
+          className={`mnav-item mnav-more${moreActive || moreOpen ? ' current' : ''}`}
+          onClick={() => setMoreOpen(true)}
           aria-haspopup="dialog"
-          onClick={() => {
-            setMoreOpen(false);
-            setAddOpen(true);
-          }}
         >
-          +
+          <IconMoreHorizontal size={20} />
+          <span>More</span>
         </button>
-        <NavLink to="/loans" className={mobileClass}>
-          Loans
-        </NavLink>
-        <NavLink to="/history" className={mobileClass}>
-          History
-        </NavLink>
       </nav>
 
-      <Sheet open={addOpen} title="Add new" onClose={() => setAddOpen(false)}>
+      <Sheet open={moreOpen} title="More" onClose={() => setMoreOpen(false)}>
+        <div className="sheet-section-label">Add new</div>
         <div className="sheet-list">
-          <Link to="/assets?new=1" className="sheet-item" onClick={() => setAddOpen(false)}>
-            Add asset
+          <Link to="/assets?new=1" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconPlus size={17} /> Add asset
+            </span>
           </Link>
-          <Link to="/loans?new=1" className="sheet-item" onClick={() => setAddOpen(false)}>
-            Add loan
+          <Link to="/loans?new=1" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconPlus size={17} /> Add loan
+            </span>
           </Link>
-          <Link to="/insurance?new=1" className="sheet-item" onClick={() => setAddOpen(false)}>
-            Add insurance policy
+          <Link to="/insurance?new=1" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconPlus size={17} /> Add insurance policy
+            </span>
           </Link>
-          <Link to="/loans" className="sheet-item" onClick={() => setAddOpen(false)}>
-            Record a loan payment
+          <Link
+            to="/assets?category=business&new=1"
+            className="sheet-item"
+            onClick={() => setMoreOpen(false)}
+          >
+            <span className="sheet-item-main">
+              <IconPlus size={17} /> Add business
+            </span>
           </Link>
         </div>
-        <p className="sheet-note muted">
-          New records are added to your household ledger straight away.
-        </p>
-      </Sheet>
 
-      <Sheet open={moreOpen} title="More" onClose={() => setMoreOpen(false)}>
+        <div className="sheet-section-label">Explore</div>
         <div className="sheet-list">
-          <Link to="/insurance" className="sheet-item" onClick={() => setMoreOpen(false)}>
-            Insurance
+          <Link to="/businesses" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconBusiness size={17} /> Businesses
+            </span>
+          </Link>
+          <Link to="/history" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconHistory size={17} /> History
+            </span>
           </Link>
           <Link to="/settings" className="sheet-item" onClick={() => setMoreOpen(false)}>
-            Settings
+            <span className="sheet-item-main">
+              <IconSettings size={17} /> Settings
+            </span>
           </Link>
           <Link to="/settings#agent" className="sheet-item" onClick={() => setMoreOpen(false)}>
-            Agent access
-            <span className="muted small">MCP endpoint</span>
+            <span className="sheet-item-main">
+              <IconSettings size={17} /> Agent access
+              <span className="muted small">MCP endpoint</span>
+            </span>
           </Link>
-          <button type="button" className="sheet-item" disabled>
-            Import data
-            <span className="tag">Coming soon</span>
-          </button>
-          <button type="button" className="sheet-item" onClick={handleSignOut} disabled={signingOut}>
-            {signingOut ? 'Signing out…' : 'Sign out'}
+        </div>
+
+        <div className="sheet-list sheet-list-last">
+          <button
+            type="button"
+            className="sheet-item"
+            onClick={() => void handleSignOut()}
+            disabled={signingOut}
+          >
+            <span className="sheet-item-main">
+              <IconLogout size={17} /> {signingOut ? 'Signing out…' : 'Sign out'}
+            </span>
           </button>
         </div>
-        {signOutError && <ErrorNote message={signOutError} />}
+        {signOutError && <p className="form-error">{signOutError}</p>}
       </Sheet>
+
+      {searchOpen && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />}
     </div>
   );
 }
