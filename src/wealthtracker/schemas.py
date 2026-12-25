@@ -371,6 +371,24 @@ class OwnerOut(BaseModel):
     active: bool
 
 
+class CustomViewCreate(BaseModel):
+    name: str
+    members: list[str] = Field(default_factory=list)
+
+
+class CustomViewUpdate(BaseModel):
+    name: str | None = None
+    members: list[str] | None = None
+
+
+class CustomViewOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    members: list[str]
+
+
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str = Field(min_length=8)

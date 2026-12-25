@@ -133,6 +133,17 @@ export interface Owner {
   active: boolean;
 }
 
+export interface CustomView {
+  id: number;
+  name: string;
+  members: string[];
+}
+
+export interface CustomViewInput {
+  name: string;
+  members: string[];
+}
+
 export interface RegisterInput {
   household_name: string;
   name: string;
@@ -525,8 +536,13 @@ export const api = {
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
 
   // Net worth
-  netWorth: (owner?: string) =>
-    request<NetWorth>(owner ? `/networth?owner=${encodeURIComponent(owner)}` : '/networth'),
+  netWorth: (owner?: string, viewId?: number | null) => {
+    const query = new URLSearchParams();
+    if (owner) query.set('owner', owner);
+    if (viewId) query.set('view_id', String(viewId));
+    const suffix = query.toString();
+    return request<NetWorth>(suffix ? `/networth?${suffix}` : '/networth');
+  },
 
   // Owners (family members)
   listOwners: () => request<Owner[]>('/owners'),
@@ -535,15 +551,26 @@ export const api = {
   updateOwner: (id: number, body: { name?: string; active?: boolean }) =>
     request<Owner>(`/owners/${id}`, { method: 'PATCH', body }),
 
+  // Custom views (saved groups of family members)
+  listViews: () => request<CustomView[]>('/views'),
+  createView: (body: CustomViewInput) =>
+    request<CustomView>('/views', { method: 'POST', body }),
+  updateView: (id: number, body: Partial<CustomViewInput>) =>
+    request<CustomView>(`/views/${id}`, { method: 'PATCH', body }),
+  deleteView: (id: number) =>
+    request<{ status: string }>(`/views/${id}`, { method: 'DELETE' }),
+
   // Assets
   listAssets: (
     status: AssetStatusFilter,
     owner?: string | null,
     category?: AssetCategory | null,
+    viewId?: number | null,
   ) => {
     const query = new URLSearchParams({ status });
     if (owner) query.set('owner', owner);
     if (category) query.set('category', category);
+    if (viewId) query.set('view_id', String(viewId));
     return request<Asset[]>(`/assets?${query.toString()}`);
   },
   getAsset: (id: number) => request<Asset>(`/assets/${id}`),
@@ -587,10 +614,16 @@ export const api = {
     }),
 
   // Loans
-  listLoans: (status: LoanStatusFilter, owner?: string | null, type?: LoanType | null) => {
+  listLoans: (
+    status: LoanStatusFilter,
+    owner?: string | null,
+    type?: LoanType | null,
+    viewId?: number | null,
+  ) => {
     const query = new URLSearchParams({ status });
     if (owner) query.set('owner', owner);
     if (type) query.set('type', type);
+    if (viewId) query.set('view_id', String(viewId));
     return request<Loan[]>(`/loans?${query.toString()}`);
   },
   getLoan: (id: number) => request<Loan>(`/loans/${id}`),
@@ -608,9 +641,14 @@ export const api = {
   removeLoan: (id: number) => request<{ status: string }>(`/loans/${id}`, { method: 'DELETE' }),
 
   // Insurance
-  listPolicies: (status: 'active' | 'all' = 'active', owner?: string | null) => {
+  listPolicies: (
+    status: 'active' | 'all' = 'active',
+    owner?: string | null,
+    viewId?: number | null,
+  ) => {
     const query = new URLSearchParams({ status });
     if (owner) query.set('owner', owner);
+    if (viewId) query.set('view_id', String(viewId));
     return request<Policy[]>(`/insurance-policies?${query.toString()}`);
   },
   getPolicy: (id: number) => request<Policy>(`/insurance-policies/${id}`),

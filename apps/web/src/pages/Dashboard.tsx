@@ -4,6 +4,7 @@ import {
   api,
   type Activity,
   type Asset,
+  type CustomView,
   type Loan,
   type NetWorth,
   type Snapshot,
@@ -33,16 +34,18 @@ interface DashboardData {
 }
 
 export default function DashboardPage() {
-  const { owner } = useOwnerFilter();
+  const { owner, view, viewId } = useOwnerFilter();
   const ownerParam = owner ?? undefined;
+  const viewParam = viewId ?? undefined;
+  const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const { data, loading, error, reload } = useApi<DashboardData>(async () => {
     const [networth, activeLoans, closedLoans, soldAssets, activeAssets, activity, history] =
       await Promise.all([
-        api.netWorth(ownerParam),
-        api.listLoans('active', ownerParam),
-        api.listLoans('closed', ownerParam),
-        api.listAssets('sold', ownerParam),
-        api.listAssets('active', ownerParam),
+        api.netWorth(ownerParam, viewParam),
+        api.listLoans('active', ownerParam, undefined, viewParam),
+        api.listLoans('closed', ownerParam, undefined, viewParam),
+        api.listAssets('sold', ownerParam, undefined, viewParam),
+        api.listAssets('active', ownerParam, undefined, viewParam),
         api.listActivity(8),
         api.listHistory(),
       ]);
@@ -53,16 +56,22 @@ export default function DashboardPage() {
       soldAssets,
       businesses: activeAssets.filter((asset) => asset.category === 'business'),
       activity,
-      // Snapshots are household-level; hide the trend when a member filter is active.
-      history: ownerParam ? [] : history,
+      // Snapshots are household-level; hide the trend when a member/view filter is active.
+      history: ownerParam || viewParam ? [] : history,
     };
-  }, [ownerParam]);
+  }, [ownerParam, viewParam, viewKey]);
 
   return (
     <div className="page">
       <PageHead
         title="Dashboard"
-        sub={owner ? `Showing ${owner}'s share of assets and loans` : undefined}
+        sub={
+          owner
+            ? `Showing ${owner}'s share of assets and loans`
+            : view
+              ? `Showing ${view.name}: ${view.members.join(' + ')} combined`
+              : undefined
+        }
         actions={
           <Link to="/loans" className="btn">
             Record payment
@@ -72,7 +81,7 @@ export default function DashboardPage() {
 
       {loading && !data && <Loading label="Loading your ledger…" />}
       {error && <ErrorBlock message={error} onRetry={reload} />}
-      {data && <DashboardContent data={data} viewingOwner={owner} />}
+      {data && <DashboardContent data={data} viewingOwner={owner} viewingView={view} />}
     </div>
   );
 }
@@ -80,9 +89,11 @@ export default function DashboardPage() {
 function DashboardContent({
   data,
   viewingOwner,
+  viewingView,
 }: {
   data: DashboardData;
   viewingOwner: string | null;
+  viewingView: CustomView | null;
 }) {
   const { networth: nw, activeLoans, closedLoans, soldAssets, businesses, activity, history } =
     data;
@@ -283,7 +294,9 @@ function DashboardContent({
                   <div className="row-meta muted">
                     {viewingOwner
                       ? `${viewingOwner}'s capital balance · open shared business page`
-                      : 'Shared capital account · all members'}
+                      : viewingView
+                        ? `${viewingView.name} combined capital · open shared business page`
+                        : 'Shared capital account · all members'}
                   </div>
                 </div>
                 <span className="num fig">{formatInr(business.current_value_paise)}</span>

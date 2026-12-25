@@ -29,23 +29,32 @@ function mobileClass({ isActive }: { isActive: boolean }): string {
  * selected member from OwnerFilterProvider; Household is the default (no member filter).
  */
 function OwnerBar() {
-  const { owner, setOwner, owners } = useOwnerFilter();
+  const { owner, view, setOwner, setView, owners, views } = useOwnerFilter();
   const options: TabOption<string>[] = [
     { value: HOUSEHOLD_FILTER, label: 'Household' },
     ...owners.filter((item) => item.active).map((item) => ({ value: item.name, label: item.name })),
+    ...views.map((item) => ({ value: `view:${item.id}`, label: item.name })),
   ];
+  const current = view ? `view:${view.id}` : (owner ?? HOUSEHOLD_FILTER);
   return (
     <div className="page owner-bar">
       <span className="label muted owner-bar-label">Viewing</span>
       <div className="owner-bar-tabs">
         <Tabs
           label="Owner filter"
-          value={owner ?? HOUSEHOLD_FILTER}
+          value={current}
           options={options}
-          onChange={(value) => setOwner(value === HOUSEHOLD_FILTER ? null : value)}
+          onChange={(value) => {
+            if (value === HOUSEHOLD_FILTER) setOwner(null);
+            else if (value.startsWith('view:')) setView(Number(value.slice('view:'.length)));
+            else setOwner(value);
+          }}
           bare
         />
       </div>
+      <Link to="/settings#views" className="lnk owner-bar-manage">
+        Manage views
+      </Link>
     </div>
   );
 }

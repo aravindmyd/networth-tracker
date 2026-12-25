@@ -1513,6 +1513,47 @@ select.input:disabled {
   gap: 4px 18px;
 }
 
+.owner-bar-manage {
+  margin-left: auto;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* --- Custom views --- */
+
+.settings-form.views-form {
+  max-width: 560px;
+}
+
+.view-members {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.owner-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-top: 6px;
+}
+
+.owner-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.owner-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--indigo);
+}
+
 /* --- Dashboard business list --- */
 
 .section-sub {

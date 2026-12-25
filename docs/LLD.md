@@ -149,6 +149,8 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **owners** — `id`, `household_id→households`, `name`, `active`. Defaults: Aravindh, Jothika, Joint.
 
+**custom_views** — `id`, `household_id→households` (indexed), `name` (varchar 80, unique per household case-insensitively in service), `members` JSON list of canonical owner names (non-empty), `created_at`. Saved groups for combined views; see `docs/CUSTOM_VIEWS.md`.
+
 **assets** — `id`, `household_id`, `category` (business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank, cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`. (`retirement` was removed and migrates to `nps`; old `bank_cash` was split into `bank` and `cash` and existing rows migrate to `bank`.) Cash assets have a single balance (`invested_paise = current_value_paise`; omitted current value defaults to the entered amount); the Assets form shows one "Cash balance" field, and Dashboard shows separate Bank and Cash lines.
 
 **details (real estate)** — `assets.details` stores optional `area_sqft`, `base_price_paise`, `registration_paise`, `brokerage_paise`. Total cost = base price + registration + brokerage and is what gets stored in `invested_paise` (the SPA computes it live; backend stores both).
@@ -230,6 +232,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - `emi_ratio = monthly_emi / monthly_income × 100`; `None` if income ≤ 0; `surplus = income − EMI`.
 - Only `status = active` records are included; sold/archived/closed are excluded from current totals and remain in history.
 - Owner view (`?owner=<name>`): non-business assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); a **business** asset contributes that owner's **capital balance** from `business_transactions` (investments + reinvested profit − capital withdrawals assigned to them) and their out-of-pocket investments as `invested_paise` (owner_allocations is ignored for business in the owner view); loans are limited to loans tagged with that owner; income for the EMI ratio is that owner's latest month; household view sums all members' income in the latest month that has any income. With no `owner`, household totals use full asset values (a business's `current_value_paise` is its total capital balance) and all active loans. Owner matching is case-insensitive. The same owner selector is global in the UI and also filters asset/loan/insurance lists — see `docs/OWNER_FILTER.md`.
+- **Custom view (multi-owner) view** (`?view_id=<id>` or `compute_net_worth(..., owners=[...])`): selected members' non-business `owner_allocations` shares are summed (e.g. 30% + 30% = 60%; other members' shares excluded); business assets use the sum of selected members' ledger capital and contributed investments; loans include only loans owned by selected members; income is the sum of each selected owner's latest recorded month. Asset lines aggregate categories and `share_pct` is relative to the view's assets. Household/owner behaviour is unchanged when no view is given. Full spec: `docs/CUSTOM_VIEWS.md`.
 
 ### 6.5 Disposal `[built]`
 - `realised_gain = proceeds − selling_expenses − cost_basis`.
@@ -275,6 +278,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - A global Household / member selector in the app shell (persisted per household in localStorage, falls back to Household when a member is deactivated) filters Dashboard, Assets, Loans and Insurance; Settings and History stay household-level. New asset/loan/policy forms default the owner to the selected member.
 - `GET /assets?owner=` returns only assets the member owns, valued at their share: non-business assets use `owner_allocations` percentages; business assets use the member's ledger capital balance and contributed investments (included when capital > 0). `GET /loans?owner=` and `GET /insurance-policies?owner=` filter case-insensitively by `owner`; detail endpoints remain full records.
 - Business pages are shared: clicking a business from Household or a member-filtered Assets list opens the full business page with all members' entries. The Dashboard has a Businesses list (owner-scoped values in member view) linking to that shared page.
+- **Custom views** (saved groups of members, e.g. "Me + Spouse") are managed in Settings → Custom views (`/settings#views`) and appear in the Viewing bar alongside Household/members. Selecting one filters Dashboard/Assets/Loans/Insurance with combined calculations (`view_id` query param) and persists like a member selection; removing it falls back to Household. Full spec: `docs/CUSTOM_VIEWS.md`.
 
 ---
 
@@ -302,16 +306,17 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | GET/DELETE | `/auth/sessions` `[built]` | list / revoke sessions |
 | GET/PATCH | `/household` `[built]` | read/update household name, timezone, FY start |
 | GET/POST | `/owners` · PATCH `/owners/{id}` `[built]` | owner list, add, edit/deactivate |
+| GET/POST | `/views` · PATCH/DELETE `/views/{id}` `[built]` | custom views (saved member groups): list, create, update name/members, remove; validated names/members, audit `view.*` |
 
 **Net worth** `[built]`
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/networth?basis=remaining_total\|principal&owner=` | summary: assets, liabilities, net worth, invested, monthly EMI, income, EMI ratio, category lines; `owner` shows that owner's share |
+| GET | `/networth?basis=remaining_total\|principal&owner=&view_id=` | summary: assets, liabilities, net worth, invested, monthly EMI, income, EMI ratio, category lines; `owner` shows that owner's share; `view_id` shows a custom view's combined totals (`owner` and `view_id` are mutually exclusive) |
 
 **Assets** `[built]` (list pagination/filters `[planned]`)
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/assets?status=active\|sold\|archived\|all&category=&owner=` | list; `category` filters by asset type; with `owner` returns only the member's assets valued at their share (business = ledger capital) `[built]` |
+| GET | `/assets?status=active\|sold\|archived\|all&category=&owner=&view_id=` | list; `category` filters by asset type; `owner` or `view_id` (mutually exclusive) returns only that member's/custom view's assets valued at their combined share (business = combined ledger capital) `[built]` |
 | POST | `/assets` | create (category, name, owners, invested, current value, dates, notes) |
 | GET | `/assets/{id}` | detail |
 | PATCH | `/assets/{id}` | edit fields; archive/restore via `status` (sold only through disposal) `[built]` |
@@ -330,7 +335,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 **Loans** `[built]`
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/loans?status=active\|closed\|all&type=&owner=` | list; `type` (personal/shop/gold/other) and `owner` (case-insensitive) filters combine with status `[built]` |
+| GET | `/loans?status=active\|closed\|all&type=&owner=&view_id=` | list; `type` (personal/shop/gold/other) and `owner` (case-insensitive) or `view_id` (mutually exclusive with owner) filters combine with status `[built]` |
 | POST | `/loans` | create + generate schedule |
 | GET | `/loans/{id}` | detail |
 | PATCH | `/loans/{id}` | edit metadata any time; edit and rebuild terms (principal, rate, tenure, EMI, first due, opening paid) while active with no payments `[built]` |
@@ -342,7 +347,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | DELETE | `/loans/{id}` | permanently remove the loan + its schedule + payment history `[built]` |
 
 **Insurance** `[built]`
-`GET /insurance-policies?status=&owner=` (owner filter case-insensitive), `POST /insurance-policies` (validated `owner`), `GET/PATCH/DELETE /insurance-policies/{id}` (PATCH can reassign or clear owner; DELETE removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (advances next due).
+`GET /insurance-policies?status=&owner=&view_id=` (owner filter case-insensitive; `view_id` matches any member in a custom view, mutually exclusive with owner), `POST /insurance-policies` (validated `owner`), `GET/PATCH/DELETE /insurance-policies/{id}` (PATCH can reassign or clear owner; DELETE removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (advances next due).
 
 **Income** `[built]`
 `GET /income` (all records: month, owner, take_home_paise), `GET /income/latest` (latest record per owner + unassigned), `PUT /income/{month}` `{take_home_paise, owner?}` (owner must be an existing family member or null).
@@ -490,16 +495,17 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + eight migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split);
+**Built & tested:** scaffold/tooling; domain layer; models + nine migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split, custom views);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **103 backend tests**;
-React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member selector** across
-Dashboard, Assets, Loans and Insurance (persisted; owner-scoped asset values, owner-filtered loans/policies, owner
-defaults on new forms; `docs/OWNER_FILTER.md`), **Dashboard Businesses list opening the shared business page**,
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **104 backend tests**;
+React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member/custom-view
+selector** across Dashboard, Assets, Loans and Insurance (persisted; owner- or view-scoped asset values, loans/policies,
+combined net worth for saved groups of members; `docs/OWNER_FILTER.md`, `docs/CUSTOM_VIEWS.md`), **Settings → Custom
+views** (create/edit/remove saved member groups, e.g. Me + Spouse), **Dashboard Businesses list opening the shared business page**,
 owner-filtered net worth, owner selection on assets/loans, an **Edit loan** panel
 (metadata always; terms until the first payment, with schedule rebuild), **edit / archive / restore assets**,
 **remove loans**, **real-estate cost fields** (area, registration, brokerage → total cost), **business capital-account

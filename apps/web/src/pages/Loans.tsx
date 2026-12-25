@@ -42,8 +42,10 @@ const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
 };
 
 export default function LoansPage() {
-  const { owner } = useOwnerFilter();
+  const { owner, view, viewId, defaultOwnerName } = useOwnerFilter();
   const ownerParam = owner ?? undefined;
+  const viewParam = viewId ?? undefined;
+  const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<LoanTab>('active');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
@@ -53,8 +55,14 @@ export default function LoansPage() {
     ? (typeParam as LoanType)
     : 'all';
   const { data: loans, loading, error, reload } = useApi(
-    () => api.listLoans('all', ownerParam, typeFilter === 'all' ? undefined : typeFilter),
-    [ownerParam, typeFilter],
+    () =>
+      api.listLoans(
+        'all',
+        ownerParam,
+        typeFilter === 'all' ? undefined : typeFilter,
+        viewParam,
+      ),
+    [ownerParam, typeFilter, viewParam, viewKey],
   );
 
   // Open the form when the mobile "Add new" sheet sends us here with ?new=1.
@@ -134,7 +142,11 @@ export default function LoansPage() {
     ? [
         `${activeLoans.length} active, ${closedLoans.length} closed`,
         typeFilter === 'all' ? null : `${loanTypeLabel(typeFilter)} loans`,
-        owner ? `${owner}'s loans` : null,
+        view
+          ? `${view.name} (${view.members.join(' + ')})`
+          : owner
+            ? `${owner}'s loans`
+            : null,
       ].filter(Boolean)
     : [];
 
@@ -194,7 +206,7 @@ export default function LoansPage() {
 
       {showForm && (
         <AddLoanForm
-          defaultOwner={owner ?? ''}
+          defaultOwner={defaultOwnerName}
           defaultType={typeFilter === 'all' ? 'personal' : typeFilter}
           onCreated={handleCreated}
           onCancel={closeForm}

@@ -8,6 +8,7 @@ import {
   type AssetCategory,
   type AssetCreateInput,
   type AssetStatusFilter,
+  type CustomView,
   type MetalRates,
 } from '../api';
 import {
@@ -66,6 +67,7 @@ function assetsSubtitle(
   status: AssetStatusFilter,
   owner: string | null,
   category: AssetCategory | 'all',
+  view: CustomView | null,
 ): string | undefined {
   if (count === undefined) return undefined;
   const countLabel =
@@ -74,12 +76,15 @@ function assetsSubtitle(
       : `${count} ${status} ${count === 1 ? 'asset' : 'assets'}`;
   const parts = [category === 'all' ? null : categoryLabel(category), countLabel];
   if (owner) parts.push(`${owner}'s share`);
+  if (view) parts.push(`${view.name} (${view.members.join(' + ')})`);
   return parts.filter(Boolean).join(' · ');
 }
 
 export default function AssetsPage() {
-  const { owner } = useOwnerFilter();
+  const { owner, view, viewId, defaultOwnerName } = useOwnerFilter();
   const ownerParam = owner ?? undefined;
+  const viewParam = viewId ?? undefined;
+  const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const [params, setParams] = useSearchParams();
   const [status, setStatus] = useState<AssetStatusFilter>('active');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
@@ -96,8 +101,9 @@ export default function AssetsPage() {
         status,
         ownerParam,
         categoryFilter === 'all' ? undefined : categoryFilter,
+        viewParam,
       ),
-    [status, ownerParam, categoryFilter],
+    [status, ownerParam, categoryFilter, viewParam, viewKey],
   );
 
   // The mobile "Add new" sheet links to this page with ?new=1. Open the form even if the
@@ -167,7 +173,7 @@ export default function AssetsPage() {
     <div className="page">
       <PageHead
         title="Assets"
-        sub={assetsSubtitle(assets?.length, status, owner, categoryFilter)}
+        sub={assetsSubtitle(assets?.length, status, owner, categoryFilter, view)}
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>
@@ -185,7 +191,7 @@ export default function AssetsPage() {
 
       {showForm && (
         <AddAssetForm
-          defaultOwner={owner ?? ''}
+          defaultOwner={defaultOwnerName}
           defaultCategory={categoryFilter === 'all' ? 'business' : categoryFilter}
           onCreated={handleCreated}
           onCancel={closeForm}
@@ -234,7 +240,7 @@ export default function AssetsPage() {
                 {categoryFilter === 'all'
                   ? 'total value'
                   : `${categoryLabel(categoryFilter).toLowerCase()} value`}
-                {owner ? ` · ${owner}'s share` : ''}
+                {owner ? ` · ${owner}'s share` : view ? ` · ${view.name}` : ''}
               </p>
             </div>
             <div className="stat">

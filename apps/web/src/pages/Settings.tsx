@@ -9,6 +9,7 @@ import {
   api,
   ApiError,
   errorMessage,
+  type CustomView,
   type Income,
   type MetalRateKey,
   type MetalRates,
@@ -64,9 +65,8 @@ export default function SettingsPage() {
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (location.hash === '#agent') {
-      document.getElementById('agent')?.scrollIntoView({ block: 'start' });
-    }
+    if (!location.hash) return;
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'start' });
   }, [location.hash]);
 
   async function handleLogout() {
@@ -109,6 +109,7 @@ export default function SettingsPage() {
       </section>
 
       <OwnersSection />
+      <CustomViewsSection />
       <IncomeSection />
       <MetalRatesSection />
 
@@ -218,7 +219,8 @@ function OwnersSection() {
       <p className="section-intro muted">
         Owners are the people (or “Joint”) you can assign assets, loans, insurance policies and
         income to. Active owners appear in the global Household / member selector shown above
-        every page. Separate sign-in accounts for family members are not available yet.
+        every page; group a few members in Custom views below for a combined view. Separate
+        sign-in accounts for family members are not available yet.
       </p>
       {loading ? (
         <Loading label="Loading family members…" />
@@ -271,6 +273,264 @@ function OwnersSection() {
               <button type="submit" className="btn" disabled={busy}>
                 {busy ? 'Adding…' : 'Add family member'}
               </button>
+            </div>
+          </form>
+        </>
+      )}
+    </section>
+  );
+}
+
+function CustomViewsSection() {
+  const { data, loading, error, reload } = useApi<{ owners: Owner[]; views: CustomView[] }>(
+    async () => {
+      const [owners, views] = await Promise.all([api.listOwners(), api.listViews()]);
+      return { owners, views };
+    },
+    [],
+  );
+  const [name, setName] = useState('');
+  const [members, setMembers] = useState<string[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [rowBusy, setRowBusy] = useState<number | null>(null);
+
+  const owners = data?.owners ?? [];
+  const views = data?.views ?? [];
+  const selectableOwners = owners.filter((owner) => owner.active || members.includes(owner.name));
+  const confirmView = views.find((view) => view.id === confirmId) ?? null;
+
+  useEffect(() => {
+    const onChange = () => reload();
+    window.addEventListener('wt:owners-changed', onChange);
+    return () => window.removeEventListener('wt:owners-changed', onChange);
+  }, [reload]);
+
+  function resetForm() {
+    setName('');
+    setMembers([]);
+    setEditingId(null);
+    setFormError(null);
+  }
+
+  function startEdit(view: CustomView) {
+    setNotice(null);
+    setRowError(null);
+    setConfirmId(null);
+    setEditingId(view.id);
+    setName(view.name);
+    setMembers([...view.members]);
+    setFormError(null);
+  }
+
+  function toggleMember(memberName: string) {
+    setMembers((previous) =>
+      previous.includes(memberName)
+        ? previous.filter((item) => item !== memberName)
+        : [...previous, memberName],
+    );
+    setFormError(null);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setNotice(null);
+    setRowError(null);
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setFormError('Enter a name for the view.');
+      return;
+    }
+    if (members.length === 0) {
+      setFormError('Choose at least one family member for this view.');
+      return;
+    }
+    // Keep owner order for a predictable member list.
+    const orderedMembers = owners
+      .map((owner) => owner.name)
+      .filter((ownerName) => members.includes(ownerName));
+    setBusy(true);
+    setFormError(null);
+    try {
+      if (editingId !== null) {
+        const updated = await api.updateView(editingId, {
+          name: trimmed,
+          members: orderedMembers,
+        });
+        setNotice(`View "${updated.name}" updated.`);
+      } else {
+        const created = await api.createView({ name: trimmed, members: orderedMembers });
+        setNotice(`View "${created.name}" added. Pick it in the Viewing bar above.`);
+      }
+      resetForm();
+      reload();
+      window.dispatchEvent(new Event('wt:views-changed'));
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeView(view: CustomView) {
+    if (rowBusy !== null) return;
+    setRowBusy(view.id);
+    setRowError(null);
+    setNotice(null);
+    try {
+      await api.deleteView(view.id);
+      setConfirmId(null);
+      if (editingId === view.id) resetForm();
+      setNotice(`View "${view.name}" removed.`);
+      reload();
+      window.dispatchEvent(new Event('wt:views-changed'));
+    } catch (err) {
+      setRowError(errorMessage(err));
+    } finally {
+      setRowBusy(null);
+    }
+  }
+
+  return (
+    <section className="section" id="views">
+      <h2 className="serif">Custom views</h2>
+      <p className="section-intro muted">
+        Save a group of family members — for example you and your spouse — and pick it in the
+        Viewing bar above every page to see their combined net worth, assets, loans and insurance.
+        A member&apos;s own share and business capital are added together.
+      </p>
+      {loading ? (
+        <Loading label="Loading custom views…" />
+      ) : error ? (
+        <ErrorBlock message={error} onRetry={reload} />
+      ) : (
+        <>
+          {views.length === 0 ? (
+            <p className="muted">No custom views yet.</p>
+          ) : (
+            <div className="ledger views-list">
+              {views.map((view) => (
+                <div
+                  key={view.id}
+                  className="row"
+                  style={{ gridTemplateColumns: 'minmax(0,1fr) auto', alignItems: 'center' }}
+                >
+                  <div className="row-main">
+                    <div className="row-title">{view.name}</div>
+                    <div className="row-meta muted">{view.members.join(' + ')}</div>
+                  </div>
+                  <span style={{ display: 'flex', gap: 14, whiteSpace: 'nowrap' }}>
+                    <button type="button" className="lnk-btn" onClick={() => startEdit(view)}>
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="lnk-btn"
+                      onClick={() => {
+                        setNotice(null);
+                        setRowError(null);
+                        setConfirmId(view.id);
+                        setEditingId(null);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {confirmView && (
+            <section className="panel">
+              <h3 className="serif form-subhead">Remove view &ldquo;{confirmView.name}&rdquo;?</h3>
+              <p className="panel-intro">
+                This removes the saved view only. Family members and their records are unchanged.
+              </p>
+              {rowError && <ErrorNote message={rowError} />}
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void removeView(confirmView)}
+                  disabled={rowBusy !== null}
+                >
+                  {rowBusy !== null ? 'Removing…' : 'Remove view'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => {
+                    setConfirmId(null);
+                    setRowError(null);
+                  }}
+                  disabled={rowBusy !== null}
+                >
+                  Cancel
+                </button>
+              </div>
+            </section>
+          )}
+
+          <form className="form settings-form views-form" onSubmit={handleSubmit} noValidate>
+            <h3 className="serif form-subhead">
+              {editingId !== null ? 'Edit view' : 'Add a view'}
+            </h3>
+            <Field
+              label="View name"
+              htmlFor="view-name"
+              hint="For example Me + Spouse, Our family, Parents."
+            >
+              <input
+                id="view-name"
+                className="input"
+                type="text"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="e.g. Me + Spouse"
+                autoComplete="off"
+              />
+            </Field>
+            <fieldset className="view-members">
+              <legend className="field-label">Family members</legend>
+              <div className="owner-checks">
+                {selectableOwners.length === 0 ? (
+                  <span className="muted">Add family members above first.</span>
+                ) : (
+                  selectableOwners.map((owner) => (
+                    <label key={owner.id} className="owner-check">
+                      <input
+                        type="checkbox"
+                        checked={members.includes(owner.name)}
+                        onChange={() => toggleMember(owner.name)}
+                      />
+                      <span>{owner.name}</span>
+                      {!owner.active && <span className="tag">Inactive</span>}
+                    </label>
+                  ))
+                )}
+              </div>
+              <p className="hint">
+                Pick one or more members. Their ownership shares, business capital, loans and
+                policies are combined in this view.
+              </p>
+            </fieldset>
+            {formError && <ErrorNote message={formError} />}
+            {notice && <Notice>{notice}</Notice>}
+            <div className="form-actions">
+              <button type="submit" className="btn" disabled={busy}>
+                {busy ? 'Saving…' : editingId !== null ? 'Update view' : 'Add view'}
+              </button>
+              {editingId !== null && (
+                <button type="button" className="btn-quiet" onClick={resetForm} disabled={busy}>
+                  Cancel
+                </button>
+              )}
             </div>
           </form>
         </>

@@ -27,7 +27,7 @@ interface HistoryData {
 }
 
 export default function HistoryPage() {
-  const { owner } = useOwnerFilter();
+  const { owner, view } = useOwnerFilter();
   const [showForm, setShowForm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const { data, loading, error, reload } = useApi<HistoryData>(async () => {
@@ -68,10 +68,10 @@ export default function HistoryPage() {
         }
       />
 
-      {owner && (
+      {(owner || view) && (
         <p className="state-note">
-          Monthly snapshots and activity are household-level. The member filter applies to
-          Dashboard, Assets, Loans and Insurance.
+          Monthly snapshots and activity are household-level. The member or custom view filter
+          applies to Dashboard, Assets, Loans and Insurance.
         </p>
       )}
 

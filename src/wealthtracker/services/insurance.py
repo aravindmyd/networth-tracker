@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 
 from sqlalchemy import delete, func, select
@@ -60,11 +61,17 @@ async def list_policies(
     household_id: int,
     status: str = "active",
     owner: str | None = None,
+    owners: Sequence[str] | None = None,
 ) -> list[InsurancePolicy]:
     query = select(InsurancePolicy).where(InsurancePolicy.household_id == household_id)
     if status != "all":
         query = query.where(InsurancePolicy.status == status)
-    if owner and owner.strip():
+    if owners is not None:
+        lowered = [name.strip().lower() for name in owners if name and name.strip()]
+        if not lowered:
+            return []
+        query = query.where(func.lower(InsurancePolicy.owner).in_(lowered))
+    elif owner and owner.strip():
         query = query.where(func.lower(InsurancePolicy.owner) == owner.strip().lower())
     query = query.order_by(InsurancePolicy.next_due_on)
     return list((await session.execute(query)).scalars().all())

@@ -7,8 +7,12 @@ the business page that is always shared across all members.
 
 - A single **Viewing: Household / <member> …** bar is rendered in `Layout` above every page
   (desktop and mobile). It is the only owner selector; the Dashboard no longer has a local one.
-- The selected member is stored in `localStorage` key `wt.ownerFilter.<household_id>` (per
-  household) and restored on navigation/reload. Choosing **Household** clears the entry.
+- **Custom views** (saved groups of members, e.g. "Me + Spouse") also appear as options in this
+  bar after active members; selecting one requests `view_id=<id>` from the API for combined
+  totals. Managed in Settings → Custom views; see `docs/CUSTOM_VIEWS.md`.
+- The selected member or custom view is stored in `localStorage` key
+  `wt.ownerFilter.<household_id>` (per household) and restored on navigation/reload (owner name
+  for a member, `view:<id>` for a custom view). Choosing **Household** clears the entry.
 - Active owners come from `GET /api/v1/owners` via `OwnerFilterProvider`. Settings dispatches
   `wt:owners-changed` when a member is added/deactivated, which reloads the list. If the selected
   member is deactivated or missing, the filter falls back to Household automatically.
@@ -29,9 +33,10 @@ the business page that is always shared across all members.
 | `GET /api/v1/loans?status=&owner=` | Only loans whose `owner` matches case-insensitively; unassigned loans excluded. Status filter still applies. |
 | `GET /api/v1/insurance-policies?status=&owner=` | Only policies whose `owner` matches case-insensitively; unassigned excluded. |
 | `GET /api/v1/assets?status=&owner=` | Owner-scoped list (see §3). |
+| Any of the above with `view_id=<id>` | Custom view: members resolved from the saved view and combined (see `docs/CUSTOM_VIEWS.md`). `owner` and `view_id` are mutually exclusive (400 if both sent). |
 
-Without `owner`, all endpoints return the household view of everything, including unassigned
-records.
+Without `owner` or `view_id`, all endpoints return the household view of everything, including
+unassigned records.
 
 ### Insurance owner
 

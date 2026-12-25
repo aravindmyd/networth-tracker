@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -108,31 +109,47 @@ async def latest_income_per_owner(session: AsyncSession, household_id: int) -> l
     return latest
 
 
+async def _owner_latest_income(
+    session: AsyncSession, household_id: int, owner: str
+) -> int:
+    owner_filter = func.lower(IncomeRecord.owner) == owner.strip().lower()
+    latest_month = await session.scalar(
+        select(func.max(IncomeRecord.month)).where(
+            IncomeRecord.household_id == household_id, owner_filter
+        )
+    )
+    if latest_month is None:
+        return 0
+    total = await session.scalar(
+        select(func.coalesce(func.sum(IncomeRecord.take_home_paise), 0)).where(
+            IncomeRecord.household_id == household_id,
+            IncomeRecord.month == latest_month,
+            owner_filter,
+        )
+    )
+    return int(total or 0)
+
+
 async def income_for_networth(
-    session: AsyncSession, household_id: int, owner: str | None = None
+    session: AsyncSession,
+    household_id: int,
+    owner: str | None = None,
+    owners: Sequence[str] | None = None,
 ) -> int:
     """Take-home income used for the EMI ratio.
 
     Household view: sum of all records in the latest month that has any income.
     Owner view: that owner's total in their latest month with income.
+    Multi-owner view: sum of each selected owner's latest recorded month income.
     """
+    if owners is not None:
+        total = 0
+        for name in owners:
+            if name and name.strip():
+                total += await _owner_latest_income(session, household_id, name)
+        return total
     if owner is not None:
-        owner_filter = func.lower(IncomeRecord.owner) == owner.strip().lower()
-        latest_month = await session.scalar(
-            select(func.max(IncomeRecord.month)).where(
-                IncomeRecord.household_id == household_id, owner_filter
-            )
-        )
-        if latest_month is None:
-            return 0
-        total = await session.scalar(
-            select(func.coalesce(func.sum(IncomeRecord.take_home_paise), 0)).where(
-                IncomeRecord.household_id == household_id,
-                IncomeRecord.month == latest_month,
-                owner_filter,
-            )
-        )
-        return int(total or 0)
+        return await _owner_latest_income(session, household_id, owner)
 
     latest_month = await session.scalar(
         select(func.max(IncomeRecord.month)).where(IncomeRecord.household_id == household_id)

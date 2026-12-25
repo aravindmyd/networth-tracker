@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 103 passed
+just test        # pytest -q  → currently 104 passed
 just test-cov    # coverage report
 ```
 
-Expected after the type-filter milestone: **103 passed**, `ruff` clean.
+Expected after the custom-views milestone: **104 passed**, `ruff` clean.
 
 ## Local run
 
@@ -195,6 +195,19 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
   with values; clicking Personal loans opens `/loans?type=personal` showing Car loan + Jothika personal and the
   same remaining total (₹13,698.14); switching type to Shop/Gold shows only that type with matching stats; All
   types shows 4 loans. Screens tested at 390px width.
+- **Custom views UI smoke** (headless Chromium, desktop + 390px mobile, 0 page errors): Manage views link ->
+  Settings → Custom views; name without members validation; created "Me + Spouse" (Aravindh + Jothika) via
+  checkbox form and the tab appeared in the global Viewing bar without reload. Selected view Dashboard: subtitle
+  "Showing Me + Spouse: Aravindh + Jothika combined"; assets ₹25,000, liabilities ₹3,000, net worth ₹22,000,
+  invested ₹22,700, income ₹80,000; balance sheet Business ₹16,000 (64%), Real estate ₹6,000 (24%), Stocks
+  ₹2,000 (8%), Mutual funds ₹1,000 (4%) with Joint gold/cash excluded; loan types Personal (1) ₹1,000 + Shop (1)
+  ₹2,000; Businesses row "Me + Spouse combined capital" ₹16,000 and opening it still shows the shared business
+  page with ₹19,000 and all members' entries. Assets under view: OTK Shop ₹16,000, Shared plot ₹6,000, A stocks
+  ₹2,000, J MF ₹1,000 (stats ₹25,000 / ₹22,700 / 4); Real estate filter → Shared plot ₹6,000 / invested ₹5,400.
+  Loans under view: J shop + A personal, remaining ₹3,000; Personal filter → A personal ₹1,000. Insurance under
+  view: A policy + J policy. Edited view to "Spouse" (Jothika only): selector tab updated, Dashboard ₹9,000
+  assets / ₹2,000 liabilities / ₹7,000 net worth / ₹30,000 income; persisted after reload. Removed view: tab gone,
+  selection fell back to Household (assets ₹32,600, net worth ₹28,850). Full example: `docs/CUSTOM_VIEWS.md`.
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
@@ -217,6 +230,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_metals_service.py` | GoodReturns Chennai gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), spot payload parsing, source labels for goodreturns/spot/custom city, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, daily 10:00 IST scheduler job |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 | `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
+| `tests/integration/test_views_api.py` | custom view CRUD + validation (name/members/duplicate/unknown/remove), owner+view conflict 400 across endpoints, combined net worth (summed shares, business ledger capital, loans, per-owner latest income, asset lines/share %), combined assets with category filter, combined loans with type filter, combined insurance, view update re-derived owner equivalence, removed view 404 |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
 separately against SQLite (and will be run against Postgres via `just migrate`).
@@ -228,9 +242,9 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only).
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at).
 
-Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched.
+Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified).
 
 ## Milestone checklist
 
@@ -257,6 +271,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Business detail page text trimmed (no long intro/add-form paragraph or bottom note; shared-page hint in statement caption)
 - [x] Type filters and type-level values: Assets category filter (`?category=`, default in Add form) with total value / invested / count stats; Loans type filter (`?type=`, default in Add form) with stats for the selected type, status and owner; empty states per type
 - [x] Dashboard type drill-down: balance-sheet category rows link to filtered Assets; liabilities show per-loan-type counts and remaining totals, each linking to filtered Loans
+- [x] **Custom views**: Settings → Custom views to create/edit/remove saved member groups (e.g. Me + Spouse); views appear in the global Viewing bar; selecting one filters Dashboard/Assets/Loans/Insurance with combined net worth, asset shares, business capital, loans, policies and income; selection persists and falls back to Household if removed; type/category filters combine (`docs/CUSTOM_VIEWS.md`)
 - [x] Business ledger entries: investment, profit (total profit split into reinvested and taken out), capital withdrawal; edit/remove with non-negative member balances enforced; valuation/disposal rejected for business
 - [x] Business per family member: every entry carries a family member (or Unassigned); per-member capital balance, invested, profit, reinvested/taken out, withdrawn, XIRR and simple return; owner-filtered net worth uses ledger capital
 - [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries

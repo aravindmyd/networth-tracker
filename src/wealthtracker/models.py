@@ -44,6 +44,18 @@ class Owner(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class CustomView(Base):
+    """Saved group of family members for a combined net-worth/list view."""
+
+    __tablename__ = "custom_views"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    members: Mapped[list] = mapped_column(JSON, default=list)  # canonical owner names
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
 class Asset(Base):
     __tablename__ = "assets"
 

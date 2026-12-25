@@ -10,6 +10,7 @@ from wealthtracker.api.routes import (
     income,
     insurance,
     metal_rates,
+    views,
 )
 
 router = APIRouter()
@@ -20,3 +21,4 @@ router.include_router(insurance.router)
 router.include_router(income.router)
 router.include_router(history.router)
 router.include_router(metal_rates.router)
+router.include_router(views.router)

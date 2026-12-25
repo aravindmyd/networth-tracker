@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
@@ -599,17 +600,19 @@ async def list_assets_for_owner(
     session: AsyncSession,
     household_id: int,
     status: str,
-    owner: str,
+    owner: str = "",
     category: str | None = None,
+    owners: Sequence[str] | None = None,
 ) -> list[AssetOut]:
-    """List assets visible to ``owner``, valued at that member's share.
+    """List assets visible to selected members, valued at their combined share.
 
-    Non-business assets use their ``owner_allocations`` percentages (only assets where the
-    member has a positive share are included, with current value and invested scaled).
-    Business assets use the member's capital-account balance and contributed investments
-    from the business ledger (included only when the member's capital balance is positive,
-    matching the owner-filtered net worth). An optional ``category`` filters by asset type.
-    The full asset record remains available from the detail endpoint; this is a list view only.
+    Members come from ``owners`` (custom view) or a single ``owner`` name; with neither the
+    full household list is returned. Non-business assets use the sum of the selected members'
+    ``owner_allocations`` percentages (only positive total share included, value and invested
+    scaled). Business assets use the sum of the selected members' capital-account balances and
+    contributed investments (included when their combined capital balance is positive). An
+    optional ``category`` filters by asset type. The full asset record remains available from
+    the detail endpoint; this is a list view only.
     """
     query = select(Asset).where(Asset.household_id == household_id)
     if status != "all":
@@ -618,8 +621,16 @@ async def list_assets_for_owner(
         query = query.where(Asset.category == category.strip())
     query = query.order_by(Asset.current_value_paise.desc(), Asset.id)
     assets = list((await session.execute(query)).scalars().all())
-    target = owner_key(owner)
-    if not target:
+    selected = {
+        key
+        for key in (
+            [owner_key(str(name)) for name in owners if name and str(name).strip()]
+            if owners is not None
+            else ([owner_key(owner)] if owner_key(owner) else [])
+        )
+        if key
+    }
+    if not selected:
         return [AssetOut.model_validate(asset) for asset in assets]
 
     visible: list[AssetOut] = []
@@ -639,7 +650,7 @@ async def list_assets_for_owner(
             capital = 0
             contributed = 0
             for txn in transactions:
-                if owner_key(txn.owner) != target:
+                if owner_key(txn.owner) not in selected:
                     continue
                 amount = int(txn.amount_paise)
                 if txn.kind == KIND_INVESTMENT:
@@ -662,17 +673,10 @@ async def list_assets_for_owner(
             )
             continue
 
-        raw_share = next(
-            (
-                value
-                for key, value in (asset.owner_allocations or {}).items()
-                if owner_key(str(key)) == target
-            ),
-            None,
-        )
-        if raw_share in (None, ""):
-            continue
-        share = Decimal(str(raw_share))
+        share = Decimal(0)
+        for key, value in (asset.owner_allocations or {}).items():
+            if owner_key(str(key)) in selected and value not in (None, ""):
+                share += Decimal(str(value))
         if share <= 0:
             continue
         value = int(round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100)))

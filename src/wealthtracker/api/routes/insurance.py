@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_household, get_session
@@ -15,6 +15,7 @@ from wealthtracker.schemas import (
     PremiumPaymentOut,
 )
 from wealthtracker.services import insurance as insurance_service
+from wealthtracker.services import views as views_service
 
 router = APIRouter(prefix="/api/v1/insurance-policies", tags=["insurance"])
 
@@ -23,9 +24,17 @@ router = APIRouter(prefix="/api/v1/insurance-policies", tags=["insurance"])
 async def list_policies(
     status: str = "active",
     owner: str | None = None,
+    view_id: int | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[InsurancePolicy]:
+    if owner and owner.strip() and view_id is not None:
+        raise HTTPException(status_code=400, detail="use either owner or view_id, not both")
+    if view_id is not None:
+        members = await views_service.view_members(session, view_id, household_id)
+        return await insurance_service.list_policies(
+            session, household_id, status, owners=members
+        )
     return await insurance_service.list_policies(session, household_id, status, owner)
 
 

@@ -35,6 +35,7 @@ from wealthtracker.services import assets as assets_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import loans as loans_service
 from wealthtracker.services import networth as networth_service
+from wealthtracker.services import views as views_service
 
 router = APIRouter(prefix="/api/v1")
 
@@ -53,12 +54,22 @@ async def _get_loan(session: AsyncSession, loan_id: int, household_id: int) -> L
     return loan
 
 
+def _reject_owner_and_view(owner: str | None, view_id: int | None) -> None:
+    if owner and owner.strip() and view_id is not None:
+        raise HTTPException(status_code=400, detail="use either owner or view_id, not both")
+
+
 @router.get("/networth", response_model=NetWorthOut)
 async def get_networth(
     owner: str | None = None,
+    view_id: int | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
+    _reject_owner_and_view(owner, view_id)
+    if view_id is not None:
+        members = await views_service.view_members(session, view_id, household_id)
+        return await networth_service.compute_net_worth(session, household_id, owners=members)
     return await networth_service.compute_net_worth(session, household_id, owner=owner)
 
 
@@ -67,9 +78,16 @@ async def list_assets(
     status: str = "active",
     owner: str | None = None,
     category: str | None = None,
+    view_id: int | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[AssetOut]:
+    _reject_owner_and_view(owner, view_id)
+    if view_id is not None:
+        members = await views_service.view_members(session, view_id, household_id)
+        return await assets_service.list_assets_for_owner(
+            session, household_id, status, "", category, owners=members
+        )
     return await assets_service.list_assets_for_owner(
         session, household_id, status, owner or "", category
     )
@@ -244,14 +262,23 @@ async def list_loans(
     status: str = "active",
     owner: str | None = None,
     type: str | None = None,
+    view_id: int | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[Loan]:
+    _reject_owner_and_view(owner, view_id)
+    owner_names: list[str] | None = None
+    if view_id is not None:
+        owner_names = [
+            name.lower() for name in await views_service.view_members(session, view_id, household_id)
+        ]
+    elif owner and owner.strip():
+        owner_names = [owner.strip().lower()]
     query = select(Loan).where(Loan.household_id == household_id)
     if status != "all":
         query = query.where(Loan.status == status)
-    if owner and owner.strip():
-        query = query.where(func.lower(Loan.owner) == owner.strip().lower())
+    if owner_names is not None:
+        query = query.where(func.lower(Loan.owner).in_(owner_names))
     if type and type.strip():
         query = query.where(Loan.type == type.strip().lower())
     query = query.order_by(Loan.remaining_total_paise.desc())

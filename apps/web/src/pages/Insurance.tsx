@@ -37,8 +37,11 @@ import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 export default function InsurancePage() {
-  const { owner } = useOwnerFilter();
+  const { owner, view, viewId, defaultOwnerName } = useOwnerFilter();
   const ownerParam = owner ?? undefined;
+  const viewParam = viewId ?? undefined;
+  const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
+  const filterName = view ? view.name : owner;
   const [params, setParams] = useSearchParams();
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
@@ -47,8 +50,8 @@ export default function InsurancePage() {
   const [editingPolicy, setEditingPolicy] = useState<Policy | null>(null);
   const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
   const { data: policies, loading, error, reload } = useApi(
-    () => api.listPolicies('all', ownerParam),
-    [ownerParam],
+    () => api.listPolicies('all', ownerParam, viewParam),
+    [ownerParam, viewParam, viewKey],
   );
 
   const activeCount = policies?.filter((policy) => policy.status === 'active').length ?? 0;
@@ -148,7 +151,13 @@ export default function InsurancePage() {
         title="Insurance"
         sub={
           policies
-            ? `${activeCount} active ${activeCount === 1 ? 'policy' : 'policies'}${owner ? ` · ${owner}'s policies` : ''}`
+            ? `${activeCount} active ${activeCount === 1 ? 'policy' : 'policies'}${
+                view
+                  ? ` · ${view.name} (${view.members.join(' + ')})`
+                  : owner
+                    ? ` · ${owner}'s policies`
+                    : ''
+              }`
             : undefined
         }
         actions={
@@ -204,7 +213,11 @@ export default function InsurancePage() {
       )}
 
       {showForm && (
-        <AddPolicyForm defaultOwner={owner ?? ''} onCreated={handleCreated} onCancel={closeForm} />
+        <AddPolicyForm
+          defaultOwner={defaultOwnerName}
+          onCreated={handleCreated}
+          onCancel={closeForm}
+        />
       )}
 
       <section className="section section-list">
@@ -213,9 +226,11 @@ export default function InsurancePage() {
         ) : error ? (
           <ErrorBlock message={error} onRetry={reload} />
         ) : policies && policies.length === 0 ? (
-          <EmptyState title={owner ? `No insurance policies for ${owner}` : 'No insurance policies yet'}>
-            {owner
-              ? `Add a policy for ${owner}, or switch the filter to Household to see all policies.`
+          <EmptyState
+            title={filterName ? `No insurance policies for ${filterName}` : 'No insurance policies yet'}
+          >
+            {filterName
+              ? `Add a policy for ${filterName}, or switch the filter to Household to see all policies.`
               : 'Add a policy to keep track of premiums, due dates and who is covered.'}
           </EmptyState>
         ) : policies ? (

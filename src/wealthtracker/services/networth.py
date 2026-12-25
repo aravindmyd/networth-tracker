@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -15,10 +16,15 @@ from wealthtracker.services import income as income_service
 
 
 async def _asset_rows(
-    session: AsyncSession, household_id: int, owner: str | None
+    session: AsyncSession, household_id: int, owners: Sequence[str] | None
 ) -> list[tuple[str, int, int]]:
-    """Return ``(category, value_paise, invested_paise)`` rows, optionally allocated to an owner."""
-    if owner is None:
+    """Return ``(category, value_paise, invested_paise)`` rows.
+
+    ``owners`` is ``None`` for the whole household. Otherwise rows cover only the selected
+    members: non-business assets at the sum of their ``owner_allocations`` shares; business
+    assets at the sum of their ledger capital balances / contributed investments.
+    """
+    if owners is None:
         rows = (
             await session.execute(
                 select(
@@ -33,6 +39,9 @@ async def _asset_rows(
         ).all()
         return [(category, int(value), int(invested)) for category, value, invested in rows]
 
+    selected = {name.strip().lower() for name in owners if name and name.strip()}
+    if not selected:
+        return []
     assets = (
         (
             await session.execute(
@@ -43,10 +52,9 @@ async def _asset_rows(
         .all()
     )
     aggregated: dict[str, tuple[int, int]] = {}
-    owner_key = owner.strip().lower()
     for asset in assets:
         if asset.category == "business":
-            # Business value for an owner is their capital balance in its ledger.
+            # Business value for selected members is the sum of their ledger capital balances.
             transactions = (
                 (
                     await session.execute(
@@ -61,7 +69,7 @@ async def _asset_rows(
             capital = 0
             contributed = 0
             for txn in transactions:
-                if (txn.owner or "").strip().lower() != owner_key:
+                if (txn.owner or "").strip().lower() not in selected:
                     continue
                 amount = int(txn.amount_paise)
                 if txn.kind == "investment":
@@ -78,17 +86,11 @@ async def _asset_rows(
                     previous_invested + contributed,
                 )
             continue
-        raw_share = next(
-            (
-                value
-                for key, value in (asset.owner_allocations or {}).items()
-                if str(key).strip().lower() == owner_key
-            ),
-            None,
-        )
-        if raw_share in (None, ""):
-            continue
-        share = Decimal(str(raw_share))
+
+        share = Decimal(0)
+        for key, value in (asset.owner_allocations or {}).items():
+            if str(key).strip().lower() in selected and value not in (None, ""):
+                share += Decimal(str(value))
         if share <= 0:
             continue
         value = int(
@@ -109,13 +111,22 @@ async def compute_net_worth(
     household_id: int,
     basis: LiabilityBasis = LiabilityBasis.REMAINING_TOTAL,
     owner: str | None = None,
+    owners: Sequence[str] | None = None,
 ) -> dict:
     """Aggregate active assets and loans into a net-worth summary.
 
-    With ``owner``, assets are included at that owner's share (from ``owner_allocations``)
-    and loans are limited to loans tagged with that owner. Income stays household-level.
+    With ``owner`` or ``owners`` (a custom view), assets are included at the selected members'
+    shares (non-business ``owner_allocations``; business ledger capital), loans are limited to
+    loans tagged to those members, and income is the sum of each selected owner's latest
+    recorded month. With neither, the whole household is used (unassigned records included).
     """
-    rows = await _asset_rows(session, household_id, owner)
+    selected_owners: list[str] | None = None
+    if owners is not None:
+        selected_owners = [str(name).strip() for name in owners if str(name).strip()] or None
+    elif owner is not None and owner.strip():
+        selected_owners = [owner.strip()]
+
+    rows = await _asset_rows(session, household_id, selected_owners)
     assets_paise = sum(value for _, value, _ in rows)
     invested_paise = sum(invested for _, _, invested in rows)
 
@@ -132,8 +143,9 @@ async def compute_net_worth(
         )
 
     loan_query = select(Loan).where(Loan.household_id == household_id, Loan.status == "active")
-    if owner is not None:
-        loan_query = loan_query.where(func.lower(Loan.owner) == owner.strip().lower())
+    if selected_owners is not None:
+        lowered = [name.lower() for name in selected_owners]
+        loan_query = loan_query.where(func.lower(Loan.owner).in_(lowered))
     loans = (await session.execute(loan_query)).scalars().all()
     liabilities = [
         Liability(principal=loan.outstanding_principal_paise, remaining_total=loan.remaining_total_paise)
@@ -142,7 +154,12 @@ async def compute_net_worth(
     liabilities_paise = int(liability_total(liabilities, basis))
     monthly_emi_paise = sum(int(loan.emi_paise) for loan in loans)
 
-    income_paise = await income_service.income_for_networth(session, household_id, owner)
+    if selected_owners is None:
+        income_paise = await income_service.income_for_networth(session, household_id)
+    else:
+        income_paise = await income_service.income_for_networth(
+            session, household_id, owners=selected_owners
+        )
 
     ratio = emi_ratio(monthly_emi_paise, income_paise)
 
