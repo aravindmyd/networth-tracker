@@ -22,10 +22,11 @@ router = APIRouter(prefix="/api/v1/insurance-policies", tags=["insurance"])
 @router.get("", response_model=list[PolicyOut])
 async def list_policies(
     status: str = "active",
+    owner: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[InsurancePolicy]:
-    return await insurance_service.list_policies(session, household_id, status)
+    return await insurance_service.list_policies(session, household_id, status, owner)
 
 
 @router.post("", response_model=PolicyOut)

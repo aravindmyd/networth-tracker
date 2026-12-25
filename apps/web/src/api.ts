@@ -143,7 +143,8 @@ export interface RegisterInput {
 export type AssetCategory =
   | 'business'
   | 'real_estate'
-  | 'retirement'
+  | 'nps'
+  | 'epf'
   | 'gold'
   | 'silver'
   | 'stocks'
@@ -247,6 +248,39 @@ export interface BusinessTransactionInput {
   on?: string;
   note?: string;
   owner?: string | null;
+}
+
+export type InvestmentTransactionKind = 'investment' | 'redemption' | 'value_update';
+
+export interface InvestmentTransaction {
+  id: number;
+  kind: InvestmentTransactionKind;
+  on: string;
+  amount_paise: number;
+  note: string | null;
+  invested_after_paise: number;
+  value_after_paise: number;
+  amount_delta_paise: number;
+  realised_gain_paise: number;
+}
+
+export interface InvestmentSummary {
+  transactions: InvestmentTransaction[];
+  total_contributions_paise: number;
+  total_redemptions_paise: number;
+  total_realised_gain_paise: number;
+  invested_paise: number;
+  current_value_paise: number;
+  gain_paise: number;
+  simple_return_pct: string | null;
+  xirr_pct: string | null;
+}
+
+export interface InvestmentTransactionInput {
+  kind: InvestmentTransactionKind;
+  amount_paise: number;
+  on?: string;
+  note?: string;
 }
 
 export interface ValuationInput {
@@ -379,6 +413,7 @@ export interface Policy {
   id: number;
   category: string;
   name: string;
+  owner: string | null;
   insurer: string | null;
   policy_no: string | null;
   covered: string | null;
@@ -392,6 +427,7 @@ export interface Policy {
 export interface PolicyCreateInput {
   name: string;
   category: PolicyCategory;
+  owner?: string | null;
   insurer?: string;
   policy_no?: string;
   covered?: string;
@@ -403,6 +439,7 @@ export interface PolicyCreateInput {
 export interface PolicyUpdateInput {
   name?: string;
   category?: PolicyCategory;
+  owner?: string | null;
   insurer?: string;
   policy_no?: string;
   covered?: string;
@@ -489,7 +526,11 @@ export const api = {
     request<Owner>(`/owners/${id}`, { method: 'PATCH', body }),
 
   // Assets
-  listAssets: (status: AssetStatusFilter) => request<Asset[]>(`/assets?status=${status}`),
+  listAssets: (status: AssetStatusFilter, owner?: string | null) => {
+    const query = new URLSearchParams({ status });
+    if (owner) query.set('owner', owner);
+    return request<Asset[]>(`/assets?${query.toString()}`);
+  },
   getAsset: (id: number) => request<Asset>(`/assets/${id}`),
   createAsset: (body: AssetCreateInput) => request<Asset>('/assets', { method: 'POST', body }),
   updateAsset: (id: number, body: AssetUpdateInput) =>
@@ -510,9 +551,32 @@ export const api = {
     request<{ status: string }>(`/assets/${assetId}/business-transactions/${transactionId}`, {
       method: 'DELETE',
     }),
+  getInvestmentSummary: (id: number) => request<InvestmentSummary>(`/assets/${id}/investment`),
+  addInvestmentTransaction: (id: number, body: InvestmentTransactionInput) =>
+    request<InvestmentTransaction>(`/assets/${id}/investment-transactions`, {
+      method: 'POST',
+      body,
+    }),
+  updateInvestmentTransaction: (
+    assetId: number,
+    transactionId: number,
+    body: InvestmentTransactionInput,
+  ) =>
+    request<InvestmentTransaction>(`/assets/${assetId}/investment-transactions/${transactionId}`, {
+      method: 'PATCH',
+      body,
+    }),
+  removeInvestmentTransaction: (assetId: number, transactionId: number) =>
+    request<{ status: string }>(`/assets/${assetId}/investment-transactions/${transactionId}`, {
+      method: 'DELETE',
+    }),
 
   // Loans
-  listLoans: (status: LoanStatusFilter) => request<Loan[]>(`/loans?status=${status}`),
+  listLoans: (status: LoanStatusFilter, owner?: string | null) => {
+    const query = new URLSearchParams({ status });
+    if (owner) query.set('owner', owner);
+    return request<Loan[]>(`/loans?${query.toString()}`);
+  },
   getLoan: (id: number) => request<Loan>(`/loans/${id}`),
   createLoan: (body: LoanCreateInput) => request<Loan>('/loans', { method: 'POST', body }),
   updateLoan: (id: number, body: LoanUpdateInput) =>
@@ -528,8 +592,11 @@ export const api = {
   removeLoan: (id: number) => request<{ status: string }>(`/loans/${id}`, { method: 'DELETE' }),
 
   // Insurance
-  listPolicies: (status: 'active' | 'all' = 'active') =>
-    request<Policy[]>(`/insurance-policies?status=${status}`),
+  listPolicies: (status: 'active' | 'all' = 'active', owner?: string | null) => {
+    const query = new URLSearchParams({ status });
+    if (owner) query.set('owner', owner);
+    return request<Policy[]>(`/insurance-policies?${query.toString()}`);
+  },
   getPolicy: (id: number) => request<Policy>(`/insurance-policies/${id}`),
   createPolicy: (body: PolicyCreateInput) =>
     request<Policy>('/insurance-policies', { method: 'POST', body }),

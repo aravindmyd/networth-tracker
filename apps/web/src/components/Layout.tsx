@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { useAuth } from '../auth';
-import { ErrorNote, Sheet } from './ui';
+import { useOwnerFilter } from '../ownerFilter';
+import { ErrorNote, Sheet, Tabs, type TabOption } from './ui';
+
+const HOUSEHOLD_FILTER = '__household';
 
 const NAV_ITEMS: { to: string; label: string; end?: boolean }[] = [
   { to: '/', label: 'Dashboard', end: true },
@@ -19,6 +22,32 @@ function navClass({ isActive }: { isActive: boolean }): string {
 
 function mobileClass({ isActive }: { isActive: boolean }): string {
   return `mnav-item${isActive ? ' current' : ''}`;
+}
+
+/**
+ * Global owner selector shown above every page. Dashboard, Assets, Loans and Insurance read the
+ * selected member from OwnerFilterProvider; Household is the default (no member filter).
+ */
+function OwnerBar() {
+  const { owner, setOwner, owners } = useOwnerFilter();
+  const options: TabOption<string>[] = [
+    { value: HOUSEHOLD_FILTER, label: 'Household' },
+    ...owners.filter((item) => item.active).map((item) => ({ value: item.name, label: item.name })),
+  ];
+  return (
+    <div className="page owner-bar">
+      <span className="label muted owner-bar-label">Viewing</span>
+      <div className="owner-bar-tabs">
+        <Tabs
+          label="Owner filter"
+          value={owner ?? HOUSEHOLD_FILTER}
+          options={options}
+          onChange={(value) => setOwner(value === HOUSEHOLD_FILTER ? null : value)}
+          bare
+        />
+      </div>
+    </div>
+  );
 }
 
 /** App shell: desktop sidebar, mobile top bar + bottom nav, and the More / Add sheets. */
@@ -91,6 +120,7 @@ export function Layout() {
       </div>
 
       <main className="main">
+        <OwnerBar />
         <Outlet />
       </main>
 

@@ -78,7 +78,14 @@ async def _asset_rows(
                     previous_invested + contributed,
                 )
             continue
-        raw_share = (asset.owner_allocations or {}).get(owner)
+        raw_share = next(
+            (
+                value
+                for key, value in (asset.owner_allocations or {}).items()
+                if str(key).strip().lower() == owner_key
+            ),
+            None,
+        )
         if raw_share in (None, ""):
             continue
         share = Decimal(str(raw_share))
@@ -126,7 +133,7 @@ async def compute_net_worth(
 
     loan_query = select(Loan).where(Loan.household_id == household_id, Loan.status == "active")
     if owner is not None:
-        loan_query = loan_query.where(Loan.owner == owner)
+        loan_query = loan_query.where(func.lower(Loan.owner) == owner.strip().lower())
     loans = (await session.execute(loan_query)).scalars().all()
     liabilities = [
         Liability(principal=loan.outstanding_principal_paise, remaining_total=loan.remaining_total_paise)

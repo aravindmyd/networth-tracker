@@ -216,9 +216,9 @@ function OwnersSection() {
     <section className="section">
       <h2 className="serif">Family members</h2>
       <p className="section-intro muted">
-        Owners are the people (or “Joint”) you can assign assets and loans to. Active owners appear
-        as tabs on the dashboard. Separate sign-in accounts for family members are not available
-        yet.
+        Owners are the people (or “Joint”) you can assign assets, loans, insurance policies and
+        income to. Active owners appear in the global Household / member selector shown above
+        every page. Separate sign-in accounts for family members are not available yet.
       </p>
       {loading ? (
         <Loading label="Loading family members…" />
@@ -310,7 +310,7 @@ function IncomeSection() {
       <h2 className="serif">Monthly income</h2>
       <p className="section-intro muted">
         Take-home pay for each family member. Household figures sum everyone&apos;s latest month;
-        choosing a member on the dashboard shows that member&apos;s income and EMI ratio.
+        choosing a member in the global selector shows that member&apos;s income and EMI ratio.
       </p>
       {loading ? (
         <Loading label="Loading income…" />

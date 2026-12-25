@@ -26,11 +26,13 @@ import { formatDate, formatInr, formatRateValue, rupeesToPaise } from '../format
 import {
   ASSET_CATEGORIES,
   categoryLabel,
+  isInvestmentLedgerCategory,
   purityLabel,
   purityOptions,
   statusLabel,
 } from '../labels';
 import { metalRateForPurity, metalValuePaise, parsePositiveNumber } from '../metals';
+import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 const STATUS_TABS: TabOption<AssetStatusFilter>[] = [
@@ -59,18 +61,30 @@ const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
   },
 };
 
-function assetsSubtitle(count: number | undefined, status: AssetStatusFilter): string | undefined {
+function assetsSubtitle(
+  count: number | undefined,
+  status: AssetStatusFilter,
+  owner: string | null,
+): string | undefined {
   if (count === undefined) return undefined;
-  if (status === 'all') return `${count} ${count === 1 ? 'asset' : 'assets'} in total`;
-  return `${count} ${status} ${count === 1 ? 'asset' : 'assets'}`;
+  const countLabel =
+    status === 'all'
+      ? `${count} ${count === 1 ? 'asset' : 'assets'} in total`
+      : `${count} ${status} ${count === 1 ? 'asset' : 'assets'}`;
+  return owner ? `${countLabel} · ${owner}'s share` : countLabel;
 }
 
 export default function AssetsPage() {
+  const { owner } = useOwnerFilter();
+  const ownerParam = owner ?? undefined;
   const [params, setParams] = useSearchParams();
   const [status, setStatus] = useState<AssetStatusFilter>('active');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
-  const { data: assets, loading, error, reload } = useApi(() => api.listAssets(status), [status]);
+  const { data: assets, loading, error, reload } = useApi(
+    () => api.listAssets(status, ownerParam),
+    [status, ownerParam],
+  );
 
   // The mobile "Add new" sheet links to this page with ?new=1. Open the form even if the
   // page is already mounted (for example when adding from the Assets tab).
@@ -115,7 +129,7 @@ export default function AssetsPage() {
     <div className="page">
       <PageHead
         title="Assets"
-        sub={assetsSubtitle(assets?.length, status)}
+        sub={assetsSubtitle(assets?.length, status, owner)}
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>
@@ -131,7 +145,13 @@ export default function AssetsPage() {
 
       {notice && <Notice>{notice}</Notice>}
 
-      {showForm && <AddAssetForm onCreated={handleCreated} onCancel={closeForm} />}
+      {showForm && (
+        <AddAssetForm
+          defaultOwner={owner ?? ''}
+          onCreated={handleCreated}
+          onCancel={closeForm}
+        />
+      )}
 
       <section className="section section-list">
         <Tabs
@@ -184,15 +204,17 @@ export default function AssetsPage() {
 }
 
 function AddAssetForm({
+  defaultOwner,
   onCreated,
   onCancel,
 }: {
+  defaultOwner: string;
   onCreated: (asset: Asset) => void;
   onCancel: () => void;
 }) {
   const [category, setCategory] = useState<AssetCategory>('business');
   const [name, setName] = useState('');
-  const [owner, setOwner] = useState('');
+  const [owner, setOwner] = useState(defaultOwner);
   const [invested, setInvested] = useState('');
   const [current, setCurrent] = useState('');
   const [registration, setRegistration] = useState('');
@@ -216,6 +238,7 @@ function AddAssetForm({
   const isRealEstate = category === 'real_estate';
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
+  const isInvestment = isInvestmentLedgerCategory(category);
 
   useEffect(() => {
     if (isMetal && !purityOptions(category).some((option) => option.value === purity)) {
@@ -261,7 +284,9 @@ function AddAssetForm({
             ? 'Enter the purchase price in rupees, for example 84000.'
             : isBusiness
               ? 'Enter the opening investment in rupees, for example 1000000.'
-              : 'Enter the invested amount in rupees, for example 500000.',
+              : isInvestment
+                ? 'Enter the opening contribution in rupees, for example 50000.'
+                : 'Enter the invested amount in rupees, for example 500000.',
       );
       return;
     }
@@ -345,7 +370,8 @@ function AddAssetForm({
         ledger values it from the latest metal rates. For real estate, add registration charges and
         brokerage and the total cost is worked out for you. For a business, the opening investment
         is the first ledger entry — add more capital, profit and withdrawals from its capital
-        account.
+        account. For NPS, EPF, stocks and mutual funds, the opening amount starts an investment
+        account where you can log monthly investments, redemptions and value updates.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -413,7 +439,9 @@ function AddAssetForm({
                   ? 'Purchase price (₹)'
                   : isBusiness
                     ? 'Opening investment (₹)'
-                    : 'Invested amount (₹)'
+                    : isInvestment
+                      ? 'Opening contribution (₹)'
+                      : 'Invested amount (₹)'
             }
             htmlFor="asset-invested"
             hint={
@@ -423,7 +451,9 @@ function AddAssetForm({
                   ? 'What you paid for this gold or silver.'
                   : isBusiness
                     ? 'First capital you put into this business. Add more later on the business page.'
-                    : 'What it cost, including purchase costs.'
+                    : isInvestment
+                      ? 'First amount put in. Add monthly investments, redemptions and value updates on its investment page.'
+                      : 'What it cost, including purchase costs.'
             }
           >
             <input
@@ -444,7 +474,9 @@ function AddAssetForm({
               hint={
                 isRealEstate
                   ? 'Leave blank to use the total cost.'
-                  : 'Leave blank to use the invested amount.'
+                  : isInvestment
+                    ? 'Optional. Leave blank to equal the opening amount; a different amount is recorded as an opening value update.'
+                    : 'Leave blank to use the invested amount.'
               }
             >
               <input
@@ -508,9 +540,9 @@ function AddAssetForm({
             </>
           )}
           <Field
-            label={isBusiness ? 'Opening investment date' : 'Acquired on'}
+            label={isBusiness || isInvestment ? 'Opening investment date' : 'Acquired on'}
             htmlFor="asset-acquired"
-            hint={isBusiness ? 'Optional. Defaults to today.' : 'Optional.'}
+            hint={isBusiness || isInvestment ? 'Optional. Defaults to today.' : 'Optional.'}
           >
             <input
               id="asset-acquired"

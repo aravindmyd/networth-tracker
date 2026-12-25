@@ -33,9 +33,12 @@ import {
   policyCategoryLabel,
   statusLabel,
 } from '../labels';
+import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 export default function InsurancePage() {
+  const { owner } = useOwnerFilter();
+  const ownerParam = owner ?? undefined;
   const [params, setParams] = useSearchParams();
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,7 +46,10 @@ export default function InsurancePage() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [editingPolicy, setEditingPolicy] = useState<Policy | null>(null);
   const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
-  const { data: policies, loading, error, reload } = useApi(() => api.listPolicies('all'), []);
+  const { data: policies, loading, error, reload } = useApi(
+    () => api.listPolicies('all', ownerParam),
+    [ownerParam],
+  );
 
   const activeCount = policies?.filter((policy) => policy.status === 'active').length ?? 0;
   const confirmPolicy = policies?.find((policy) => policy.id === confirmPolicyId) ?? null;
@@ -142,7 +148,7 @@ export default function InsurancePage() {
         title="Insurance"
         sub={
           policies
-            ? `${activeCount} active ${activeCount === 1 ? 'policy' : 'policies'}`
+            ? `${activeCount} active ${activeCount === 1 ? 'policy' : 'policies'}${owner ? ` · ${owner}'s policies` : ''}`
             : undefined
         }
         actions={
@@ -197,7 +203,9 @@ export default function InsurancePage() {
         />
       )}
 
-      {showForm && <AddPolicyForm onCreated={handleCreated} onCancel={closeForm} />}
+      {showForm && (
+        <AddPolicyForm defaultOwner={owner ?? ''} onCreated={handleCreated} onCancel={closeForm} />
+      )}
 
       <section className="section section-list">
         {loading ? (
@@ -205,8 +213,10 @@ export default function InsurancePage() {
         ) : error ? (
           <ErrorBlock message={error} onRetry={reload} />
         ) : policies && policies.length === 0 ? (
-          <EmptyState title="No insurance policies yet">
-            Add a policy to keep track of premiums, due dates and who is covered.
+          <EmptyState title={owner ? `No insurance policies for ${owner}` : 'No insurance policies yet'}>
+            {owner
+              ? `Add a policy for ${owner}, or switch the filter to Household to see all policies.`
+              : 'Add a policy to keep track of premiums, due dates and who is covered.'}
           </EmptyState>
         ) : policies ? (
           <div className="ledger insurance-ledger">
@@ -221,6 +231,7 @@ export default function InsurancePage() {
               const overdue = days !== null && days < 0;
               const metaParts = [
                 policyCategoryLabel(policy.category),
+                policy.owner ? `for ${policy.owner}` : null,
                 policy.insurer,
                 policy.policy_no ? `Policy ${policy.policy_no}` : null,
                 policy.covered ? `Covers ${policy.covered}` : null,
@@ -307,14 +318,18 @@ export default function InsurancePage() {
 }
 
 function AddPolicyForm({
+  defaultOwner,
   onCreated,
   onCancel,
 }: {
+  defaultOwner: string;
   onCreated: (policy: Policy) => void;
   onCancel: () => void;
 }) {
+  const { data: owners } = useApi(() => api.listOwners(), []);
   const [category, setCategory] = useState<PolicyCategory>('life');
   const [name, setName] = useState('');
+  const [owner, setOwner] = useState(defaultOwner);
   const [insurer, setInsurer] = useState('');
   const [policyNo, setPolicyNo] = useState('');
   const [covered, setCovered] = useState('');
@@ -342,6 +357,7 @@ function AddPolicyForm({
       category,
       premium_paise: premiumPaise,
       frequency,
+      owner: owner || null,
     };
     if (insurer.trim()) body.insurer = insurer.trim();
     if (policyNo.trim()) body.policy_no = policyNo.trim();
@@ -392,6 +408,27 @@ function AddPolicyForm({
               placeholder="e.g. Term life cover"
               autoComplete="off"
             />
+          </Field>
+          <Field
+            label="Family member"
+            htmlFor="policy-owner"
+            hint="Whose policy this is. Filters with the global member selector."
+          >
+            <select
+              id="policy-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {(owners ?? [])
+                .filter((option) => option.active)
+                .map((option) => (
+                  <option key={option.id} value={option.name}>
+                    {option.name}
+                  </option>
+                ))}
+            </select>
           </Field>
           <Field label="Insurer" htmlFor="policy-insurer" hint="Optional.">
             <input
@@ -485,8 +522,10 @@ function EditPolicyForm({
   onSaved: (policy: Policy) => void;
   onCancel: () => void;
 }) {
+  const { data: owners } = useApi(() => api.listOwners(), []);
   const [category, setCategory] = useState<PolicyCategory>(policy.category as PolicyCategory);
   const [name, setName] = useState(policy.name);
+  const [owner, setOwner] = useState(policy.owner ?? '');
   const [insurer, setInsurer] = useState(policy.insurer ?? '');
   const [policyNo, setPolicyNo] = useState(policy.policy_no ?? '');
   const [covered, setCovered] = useState(policy.covered ?? '');
@@ -512,6 +551,7 @@ function EditPolicyForm({
     const body: PolicyUpdateInput = {
       name: trimmedName,
       category,
+      owner: owner || null,
       insurer: insurer.trim(),
       policy_no: policyNo.trim(),
       covered: covered.trim(),
@@ -563,6 +603,27 @@ function EditPolicyForm({
               onChange={(event) => setName(event.target.value)}
               autoComplete="off"
             />
+          </Field>
+          <Field
+            label="Family member"
+            htmlFor="edit-policy-owner"
+            hint="Whose policy this is."
+          >
+            <select
+              id="edit-policy-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {(owners ?? [])
+                .filter((option) => option.active || option.name === policy.owner)
+                .map((option) => (
+                  <option key={option.id} value={option.name}>
+                    {option.name}
+                  </option>
+                ))}
+            </select>
           </Field>
           <Field label="Insurer" htmlFor="edit-policy-insurer" hint="Optional.">
             <input

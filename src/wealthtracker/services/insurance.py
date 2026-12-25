@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import add_months
 from wealthtracker.models import InsurancePolicy, PremiumPayment
 from wealthtracker.schemas import PolicyCreate, PolicyUpdate, PremiumCreate
+from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import NotFoundError
 
@@ -24,10 +25,12 @@ _FREQ_MONTHS = {
 
 
 async def create_policy(session: AsyncSession, payload: PolicyCreate) -> InsurancePolicy:
+    owner = await resolve_owner_name(session, payload.household_id, payload.owner)
     policy = InsurancePolicy(
         household_id=payload.household_id,
         category=payload.category,
         name=payload.name,
+        owner=owner,
         insurer=payload.insurer,
         policy_no=payload.policy_no,
         covered=payload.covered,
@@ -53,11 +56,16 @@ async def create_policy(session: AsyncSession, payload: PolicyCreate) -> Insuran
 
 
 async def list_policies(
-    session: AsyncSession, household_id: int, status: str = "active"
+    session: AsyncSession,
+    household_id: int,
+    status: str = "active",
+    owner: str | None = None,
 ) -> list[InsurancePolicy]:
     query = select(InsurancePolicy).where(InsurancePolicy.household_id == household_id)
     if status != "all":
         query = query.where(InsurancePolicy.status == status)
+    if owner and owner.strip():
+        query = query.where(func.lower(InsurancePolicy.owner) == owner.strip().lower())
     query = query.order_by(InsurancePolicy.next_due_on)
     return list((await session.execute(query)).scalars().all())
 
@@ -99,7 +107,10 @@ async def update_policy(
     session: AsyncSession, policy_id: int, household_id: int, payload: PolicyUpdate
 ) -> InsurancePolicy:
     policy = await get_policy(session, policy_id, household_id)
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if "owner" in data:
+        policy.owner = await resolve_owner_name(session, household_id, data.pop("owner"))
+    for key, value in data.items():
         if value is not None:
             setattr(policy, key, value)
     await record_activity(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_household, get_session
@@ -17,6 +17,9 @@ from wealthtracker.schemas import (
     BusinessTransactionOut,
     CloseLoanRequest,
     DisposalCreate,
+    InvestmentSummaryOut,
+    InvestmentTransactionCreate,
+    InvestmentTransactionOut,
     LoanCreate,
     LoanOut,
     LoanUpdate,
@@ -29,6 +32,7 @@ from wealthtracker.schemas import (
     ValuationOut,
 )
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services import investments as investments_service
 from wealthtracker.services import loans as loans_service
 from wealthtracker.services import networth as networth_service
 
@@ -61,14 +65,13 @@ async def get_networth(
 @router.get("/assets", response_model=list[AssetOut])
 async def list_assets(
     status: str = "active",
+    owner: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> list[Asset]:
-    query = select(Asset).where(Asset.household_id == household_id)
-    if status != "all":
-        query = query.where(Asset.status == status)
-    query = query.order_by(Asset.current_value_paise.desc())
-    return list((await session.execute(query)).scalars().all())
+) -> list[AssetOut]:
+    return await assets_service.list_assets_for_owner(
+        session, household_id, status, owner or ""
+    )
 
 
 @router.post("/assets", response_model=AssetOut)
@@ -155,6 +158,62 @@ async def delete_business_transaction(
     return {"status": "removed"}
 
 
+@router.get("/assets/{asset_id}/investment", response_model=InvestmentSummaryOut)
+async def get_investment_summary(
+    asset_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await investments_service.get_investment_summary(session, asset_id, household_id)
+
+
+@router.post(
+    "/assets/{asset_id}/investment-transactions", response_model=InvestmentTransactionOut
+)
+async def add_investment_transaction(
+    asset_id: int,
+    payload: InvestmentTransactionCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+):
+    transaction = await investments_service.add_investment_transaction(
+        session, asset_id, household_id, payload
+    )
+    summary = await investments_service.get_investment_summary(session, asset_id, household_id)
+    return next(row for row in summary["transactions"] if row["id"] == transaction.id)
+
+
+@router.patch(
+    "/assets/{asset_id}/investment-transactions/{transaction_id}",
+    response_model=InvestmentTransactionOut,
+)
+async def update_investment_transaction(
+    asset_id: int,
+    transaction_id: int,
+    payload: InvestmentTransactionCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+):
+    transaction = await investments_service.update_investment_transaction(
+        session, asset_id, transaction_id, household_id, payload
+    )
+    summary = await investments_service.get_investment_summary(session, asset_id, household_id)
+    return next(row for row in summary["transactions"] if row["id"] == transaction.id)
+
+
+@router.delete("/assets/{asset_id}/investment-transactions/{transaction_id}")
+async def delete_investment_transaction(
+    asset_id: int,
+    transaction_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    await investments_service.remove_investment_transaction(
+        session, asset_id, transaction_id, household_id
+    )
+    return {"status": "removed"}
+
+
 @router.post("/assets/{asset_id}/valuations")
 async def record_valuation(
     asset_id: int,
@@ -182,12 +241,15 @@ async def dispose_asset(
 @router.get("/loans", response_model=list[LoanOut])
 async def list_loans(
     status: str = "active",
+    owner: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[Loan]:
     query = select(Loan).where(Loan.household_id == household_id)
     if status != "all":
         query = query.where(Loan.status == status)
+    if owner and owner.strip():
+        query = query.where(func.lower(Loan.owner) == owner.strip().lower())
     query = query.order_by(Loan.remaining_total_paise.desc())
     return list((await session.execute(query)).scalars().all())
 

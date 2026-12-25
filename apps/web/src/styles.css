@@ -1426,6 +1426,45 @@ select.input:disabled {
   font-size: 13px;
 }
 
+/* --- Global owner filter bar --- */
+
+.owner-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 18px;
+  margin-bottom: 26px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.owner-bar-label {
+  flex: 0 0 auto;
+}
+
+.owner-bar-tabs {
+  min-width: 0;
+}
+
+.owner-bar-tabs .tabs {
+  gap: 4px 18px;
+}
+
+/* --- Dashboard business list --- */
+
+.section-sub {
+  margin: 6px 0 0;
+}
+
+.dash-business-ledger {
+  margin-top: 18px;
+}
+
+.dash-business-cols {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+}
+
 /* --- Business capital-account statement --- */
 
 .business-tally {

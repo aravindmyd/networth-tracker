@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 85 passed
+just test        # pytest -q  → currently 95 passed
 just test-cov    # coverage report
 ```
 
-Expected after the business-ledger milestone: **85 passed**, `ruff` clean.
+Expected after the global-owner-filter + investment-ledger milestone: **95 passed**, `ruff` clean.
 
 ## Local run
 
@@ -65,6 +65,27 @@ curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/assets/1/busines
   -d '{"kind":"capital_withdrawal","amount_paise":30000000,"owner":"Aravindh","on":"2026-10-15"}'
 curl -s -b /tmp/wt.cookies http://localhost:8000/api/v1/assets/1/business
 
+# 3c. Investment account (NPS, EPF, stocks, mutual funds): opening investment + opening value,
+#     a monthly contribution, a value update and a partial redemption, then read the statement.
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/assets \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"category":"nps","name":"NPS Tier 1","invested_paise":5000000,"current_value_paise":6000000,"acquired_on":"2026-01-05","owner_allocations":{"Aravindh":100}}'
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/assets/2/investment-transactions \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"kind":"investment","amount_paise":1000000,"on":"2026-02-05","note":"Monthly SIP"}'
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/assets/2/investment-transactions \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"kind":"value_update","amount_paise":8000000,"on":"2026-06-30","note":"Annual statement"}'
+curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/assets/2/investment-transactions \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"kind":"redemption","amount_paise":2000000,"on":"2026-10-15","note":"Partial withdrawal"}'
+curl -s -b /tmp/wt.cookies http://localhost:8000/api/v1/assets/2/investment
+
+# 3d. Owner-filtered lists (global selector in the UI calls these with ?owner=<member>).
+curl -s -b /tmp/wt.cookies 'http://localhost:8000/api/v1/assets?owner=Aravindh'
+curl -s -b /tmp/wt.cookies 'http://localhost:8000/api/v1/loans?status=all&owner=Aravindh'
+curl -s -b /tmp/wt.cookies 'http://localhost:8000/api/v1/insurance-policies?status=all&owner=Aravindh'
+
 # 4. Create a loan (schedule auto-generated)
 curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/loans \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
@@ -78,7 +99,7 @@ curl -s -b /tmp/wt.cookies -X PUT http://localhost:8000/api/v1/income/2026-12 \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"take_home_paise":23843400}'
 curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/insurance-policies \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
-  -d '{"name":"Tata AIA Life","category":"life","premium_paise":5261200,"frequency":"annual","next_due_on":"2027-01-10"}'
+  -d '{"name":"Tata AIA Life","category":"life","owner":"Aravindh","premium_paise":5261200,"frequency":"annual","next_due_on":"2027-01-10"}'
 curl -s -b /tmp/wt.cookies -X POST http://localhost:8000/api/v1/history/snapshots \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"month":"2026-12"}'
 curl -s -b /tmp/wt.cookies http://localhost:8000/api/v1/activity
@@ -120,6 +141,26 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
   client validation (reinvested > profit); server error on over-withdrawal ("Jothika's capital balance cannot go
   below zero"). Statement table fits the desktop content width (936px, no horizontal overflow) and scrolls
   horizontally on mobile. Full model and worked example: `docs/BUSINESS_LEDGER.md`.
+- **Global owner filter + investment ledger UI smoke** (headless Chromium, 1280px and 390px, 0 page errors):
+  - Global Household/Aravindh/Jothika bar visible on Dashboard, Assets, Loans, Insurance, History and
+    Settings; selecting Jothika persists across navigation and full page reload; selecting Aravindh then
+    opening Loans shows only his loan; new loan/policy forms default to the selected member; policy owner
+    edit: Jothika health → Unassigned removes it from Jothika's Insurance list. Insurance owner field on
+    add/edit; Assets list Aravindh = OTK Shop ₹1,00,000, NPS ₹50,000, EPF ₹40,000, Aravindh bike ₹30,000
+    (no Jothika assets); Jothika list = Jothika jewellery ₹50,000, OTK Shop ₹50,000, Index ETF ₹36,000.
+  - Clicking OTK Shop in Aravindh- or Jothika-filtered Assets or in the Dashboard Businesses list opens the
+    shared business page showing full capital ₹1,50,000 and both members' entries; Dashboard Jothika
+    balance sheet shows Business ₹50,000, Stocks ₹36,000, Other ₹50,000, total assets ₹1,36,000; History
+    shows the household-level note under a member filter.
+  - Investment categories list: Business, Real estate, NPS, EPF, Stocks, Mutual funds, Gold, Silver, Bank
+    and cash, Other (no retirement). NPS creation with opening ₹50,000 + current ₹60,000; EPF opening
+    ₹40,000 with blank current → value ₹40,000 and one ledger row; stocks opening ₹30,000/current ₹36,000
+    shows opening investment + value update. NPS: monthly investment ₹10,000 → value ₹70,000/16.7%; value
+    update ₹80,000 → value ₹80,000/33.3%; redemption ₹20,000 → invested ₹45,000, value ₹60,000, realised
+    gain ₹5,000, "Unrealised gain ₹15,000 on remaining cost"; type/month filters and clear; invalid edit
+    (value update to ₹10,000) and over-redemption (₹70,000) show server errors; valid redemption edit to
+    ₹30,000 → invested ₹37,500, value ₹50,000, realised gain ₹7,500. No valuation/sale forms on investment
+    assets. Full model: `docs/INVESTMENT_LEDGER.md`; owner filter: `docs/OWNER_FILTER.md`.
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
@@ -133,12 +174,14 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/unit/domain/test_networth.py` | liability basis (1A), net worth, EMI ratio, surplus |
 | `tests/unit/domain/test_disposal.py` | realised gain/loss, proportional cost basis |
 | `tests/unit/domain/test_business.py` | XIRR (10% one-year, same-day, no sign change), member balances, business totals, by-owner, monthly profit/return rows |
+| `tests/unit/domain/test_investments.py` | investment ledger replay (contribution, value update, partial/full redemption, proportional cost basis + rounding, loss), gain/simple return/XIRR, over-redemption and invalid amount/kind errors |
 | `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
 | `tests/integration/test_metals_service.py` | spot payload parsing, per-purity rate helpers, live refresh stores non-override rate + revalues assets, daily 10:00 IST scheduler job |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
+| `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
 separately against SQLite (and will be run against Postgres via `just migrate`).
@@ -150,9 +193,9 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A).
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets.
 
-The last migration was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold is untouched.
+Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column.
 
 ## Milestone checklist
 
@@ -165,7 +208,9 @@ The last migration was verified against SQLite with seeded data: a business asse
 - [x] PATCH + list endpoints for assets (valuations), loans (payments), insurance (premiums)
 - [x] Insurance, income, history/activity, metal-rate modules + API
 - [x] In-progress loans: opening paid instalments (explicit or auto-counted), original instalment numbering, prepayment recast
-- [x] Family members (owners): add/deactivate in Settings; real owner tabs + owner-filtered net worth on the Dashboard; owner on new assets/loans
+- [x] Family members (owners): add/deactivate in Settings; **global Household / member selector** in the app shell (persisted per household) filtering Dashboard, Assets, Loans and Insurance; owner-filtered net worth; new asset/loan/policy forms default to the selected member (`docs/OWNER_FILTER.md`)
+- [x] Insurance policies carry a validated family-member owner; list/owner filter; reassign/clear owner; shown in list meta
+- [x] Owner-scoped Assets list values (non-business owner_allocations share; business ledger capital; detail pages stay full); Dashboard Businesses list links to the shared business page with all members' entries
 - [x] Edit loan: metadata always; terms (principal, rate, tenure, EMI, first due, opening paid) until first payment, with schedule rebuild; locked after payment
 - [x] Assets: Edit asset (name, category, owner, values, real-estate cost fields, notes); Remove → Archived (excluded from net worth) + Restore; sold assets only via disposal
 - [x] Loans: Remove loan permanently (deletes loan, schedule, payment history; audit `loan.removed`)
@@ -174,10 +219,12 @@ The last migration was verified against SQLite with seeded data: a business asse
 - [x] Gold loan: Loan / account ID and Gross weight captured on add/edit and shown in list/detail
 - [x] Business ledger entries: investment, profit (total profit split into reinvested and taken out), capital withdrawal; edit/remove with non-negative member balances enforced; valuation/disposal rejected for business
 - [x] Business per family member: every entry carries a family member (or Unassigned); per-member capital balance, invested, profit, reinvested/taken out, withdrawn, XIRR and simple return; owner-filtered net worth uses ledger capital
-- [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview
+- [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries
 - [x] Business returns: XIRR overall and per member (dated cash flows, terminal capital today), simple return, monthly return = month's profit ÷ opening capital
 - [x] Gold/silver assets: weight (g), purity (gold 999/916/750; silver 999/925), purchase price → auto current value from latest metal rates; revalued on rate change
 - [x] Daily metal-rate refresh at 10:00 Asia/Kolkata (APScheduler) from gold-api.com spot × USD/INR + on-demand "Refresh live rates now"
+- [x] Investment accounts for NPS, EPF, stocks and mutual funds (`docs/INVESTMENT_LEDGER.md`): retirement category removed (existing assets mapped to NPS); monthly investments, redemptions with proportional cost basis + realised gain, value updates; ledger-synced invested/current value; validation (over-redemption, future dates, replay after edit/remove); valuation/disposal/PATCH/category-change blocked
+- [x] Investment account UI: stats (account value, invested cost, total gain + simple return, XIRR), newest-first statement with running Invested/Value after, type/month filters, add/edit/remove forms, opening investment/value handling, hiding generic valuation/sale forms
 - [x] Monthly income per family member; household total vs per-owner income in the EMI ratio
 - [x] Insurance policies: edit and remove (removes premium history, audit `policy.removed`)
 - [x] Loan detail: payments table; paid instalments hidden from the remaining schedule
@@ -186,7 +233,7 @@ The last migration was verified against SQLite with seeded data: a business asse
 - [ ] User invites / multiple logins per household; password reset; session-management UI; 2FA
 - [ ] Month-end auto snapshots; email reminders + `/upcoming` + Dashboard "Coming up"; optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
-- [ ] Category-specific asset forms for the rest: stocks/MF quantity+price, RD/FD/NPS/EPF, bank/cash; real-estate current rate per sq.ft.
+- [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank/cash accounts; real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
 - [ ] Import of existing sheet data + export/backup + import UI
 - [ ] PWA/offline, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push

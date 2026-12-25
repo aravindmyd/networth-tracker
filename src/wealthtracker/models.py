@@ -86,6 +86,24 @@ class Disposal(Base):
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
+class InvestmentTransaction(Base):
+    """Investment-account ledger entry for nps, epf, stocks and mutual_funds assets.
+
+    ``kind`` is ``investment`` (contribution), ``redemption`` (withdrawal) or ``value_update``
+    (``amount_paise`` = new total current value as of ``on``).
+    """
+
+    __tablename__ = "investment_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # investment / redemption / value_update
+    on: Mapped[date] = mapped_column(Date, default=date.today)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
 class Loan(Base):
     __tablename__ = "loans"
 
@@ -145,6 +163,7 @@ class InsurancePolicy(Base):
     household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
     category: Mapped[str] = mapped_column(String(20), default="life")  # life/health/vehicle/other
     name: Mapped[str] = mapped_column(String(160))
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)  # family member
     insurer: Mapped[str | None] = mapped_column(String(160), nullable=True)
     policy_no: Mapped[str | None] = mapped_column(String(120), nullable=True)
     covered: Mapped[str | None] = mapped_column(String(200), nullable=True)

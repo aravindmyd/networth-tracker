@@ -20,6 +20,7 @@ from wealthtracker.domain.business import (
 from wealthtracker.domain.disposal import realised_gain
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
+from wealthtracker.domain.money import round_paise
 from wealthtracker.models import (
     Asset,
     AssetValuation,
@@ -29,14 +30,17 @@ from wealthtracker.models import (
 )
 from wealthtracker.schemas import (
     AssetCreate,
+    AssetOut,
     AssetUpdate,
     BusinessTransactionCreate,
     DisposalCreate,
     ValuationCreate,
 )
+from wealthtracker.services import investments as investments_service
 from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
+from wealthtracker.services.investments import is_investment_category
 
 _METAL_CATEGORIES = ("gold", "silver")
 
@@ -213,7 +217,7 @@ async def _sync_business_asset(session: AsyncSession, asset: Asset) -> None:
 
 async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
     if (
-        payload.category.value == "business"
+        (payload.category.value == "business" or is_investment_category(payload.category.value))
         and payload.acquired_on is not None
         and payload.acquired_on > date.today()
     ):
@@ -251,6 +255,13 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
             await session.flush()
         # Business value comes from the capital account, never from a manual current value.
         await _sync_business_asset(session, asset)
+    elif is_investment_category(asset.category):
+        await investments_service.record_opening_entries(
+            session,
+            asset,
+            int(payload.invested_paise),
+            int(payload.current_value_paise),
+        )
     if asset.category in _METAL_CATEGORIES:
         rate = await _latest_metal_rate(session)
         computed = _computed_metal_value(asset, rate)
@@ -278,6 +289,10 @@ async def record_valuation(session: AsyncSession, asset_id: int, payload: Valuat
     if asset.category == "business":
         raise DomainError(
             "business value comes from its capital account; record investments, profits or withdrawals instead"
+        )
+    if is_investment_category(asset.category):
+        raise DomainError(
+            "record a value update in the investment ledger instead of a valuation"
         )
     valuation = AssetValuation(
         asset_id=asset.id,
@@ -311,6 +326,10 @@ async def dispose_asset(session: AsyncSession, asset_id: int, payload: DisposalC
         raise DomainError(
             "businesses are not sold through disposal; record capital withdrawals in the "
             "statement and archive the asset when done"
+        )
+    if is_investment_category(asset.category):
+        raise DomainError(
+            "record a redemption in the investment ledger instead of a disposal"
         )
 
     total_cost = asset.invested_paise
@@ -358,17 +377,25 @@ async def update_asset(
     if data.get("category") is not None:
         data["category"] = data["category"].value
     new_category = data.get("category")
-    if (
-        new_category is not None
-        and new_category != asset.category
-        and (asset.category == "business" or new_category == "business")
-    ):
-        raise DomainError("business assets cannot be changed to or from another category")
+    if new_category is not None and new_category != asset.category:
+        if asset.category == "business" or new_category == "business":
+            raise DomainError("business assets cannot be changed to or from another category")
+        if is_investment_category(asset.category) or is_investment_category(new_category):
+            raise DomainError(
+                "investment account assets cannot be changed to or from another category"
+            )
     if asset.category == "business":
         for field in ("invested_paise", "current_value_paise", "valuation_on"):
             if data.get(field) is not None:
                 raise DomainError(
                     "business value comes from its capital account; record investments, profits or withdrawals instead"
+                )
+    if is_investment_category(asset.category):
+        for field in ("invested_paise", "current_value_paise", "valuation_on"):
+            if data.get(field) is not None:
+                raise DomainError(
+                    "investment values come from the investment ledger; record investments, "
+                    "redemptions or value updates instead"
                 )
     if "status" in data and data["status"] is not None:
         new_status = data["status"].value if hasattr(data["status"], "value") else str(data["status"])
@@ -563,3 +590,88 @@ async def remove_business_transaction(
         entity_id=asset.id,
     )
     await session.commit()
+
+
+async def list_assets_for_owner(
+    session: AsyncSession, household_id: int, status: str, owner: str
+) -> list[AssetOut]:
+    """List assets visible to ``owner``, valued at that member's share.
+
+    Non-business assets use their ``owner_allocations`` percentages (only assets where the
+    member has a positive share are included, with current value and invested scaled).
+    Business assets use the member's capital-account balance and contributed investments
+    from the business ledger (included only when the member's capital balance is positive,
+    matching the owner-filtered net worth). The full asset record remains available from the
+    detail endpoint; this is a list view only.
+    """
+    query = select(Asset).where(Asset.household_id == household_id)
+    if status != "all":
+        query = query.where(Asset.status == status)
+    query = query.order_by(Asset.current_value_paise.desc(), Asset.id)
+    assets = list((await session.execute(query)).scalars().all())
+    target = owner_key(owner)
+    if not target:
+        return [AssetOut.model_validate(asset) for asset in assets]
+
+    visible: list[AssetOut] = []
+    for asset in assets:
+        if asset.category == "business":
+            transactions = (
+                (
+                    await session.execute(
+                        select(BusinessTransaction).where(
+                            BusinessTransaction.asset_id == asset.id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            capital = 0
+            contributed = 0
+            for txn in transactions:
+                if owner_key(txn.owner) != target:
+                    continue
+                amount = int(txn.amount_paise)
+                if txn.kind == KIND_INVESTMENT:
+                    capital += amount
+                    contributed += amount
+                elif txn.kind == KIND_PROFIT:
+                    capital += int(txn.reinvested_paise or 0)
+                elif txn.kind == KIND_WITHDRAWAL:
+                    capital -= amount
+            if capital <= 0:
+                continue
+            visible.append(
+                AssetOut.model_validate(asset).model_copy(
+                    update={
+                        "current_value_paise": capital,
+                        "invested_paise": contributed,
+                        "valuation_on": None,
+                    }
+                )
+            )
+            continue
+
+        raw_share = next(
+            (
+                value
+                for key, value in (asset.owner_allocations or {}).items()
+                if owner_key(str(key)) == target
+            ),
+            None,
+        )
+        if raw_share in (None, ""):
+            continue
+        share = Decimal(str(raw_share))
+        if share <= 0:
+            continue
+        value = int(round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100)))
+        invested = int(round_paise(Decimal(int(asset.invested_paise)) * share / Decimal(100)))
+        visible.append(
+            AssetOut.model_validate(asset).model_copy(
+                update={"current_value_paise": value, "invested_paise": invested}
+            )
+        )
+    visible.sort(key=lambda item: (-item.current_value_paise, item.name.lower()))
+    return visible

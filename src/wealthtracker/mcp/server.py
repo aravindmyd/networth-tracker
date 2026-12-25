@@ -138,7 +138,7 @@ async def create_asset(
 ) -> dict:
     """Add an asset.
 
-    category: business, real_estate, retirement, gold, silver, stocks, mutual_funds, bank_cash, other.
+    category: business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank_cash, other.
     """
     payload = AssetCreate(
         household_id=household_id,

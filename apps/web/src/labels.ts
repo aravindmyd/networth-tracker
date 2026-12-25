@@ -3,14 +3,22 @@ import type { AssetCategory, LoanType, PolicyCategory, PremiumFrequency } from '
 export const ASSET_CATEGORIES: { value: AssetCategory; label: string }[] = [
   { value: 'business', label: 'Business' },
   { value: 'real_estate', label: 'Real estate' },
-  { value: 'retirement', label: 'Retirement and FI' },
-  { value: 'gold', label: 'Gold' },
-  { value: 'silver', label: 'Silver' },
+  { value: 'nps', label: 'NPS' },
+  { value: 'epf', label: 'EPF' },
   { value: 'stocks', label: 'Stocks' },
   { value: 'mutual_funds', label: 'Mutual funds' },
+  { value: 'gold', label: 'Gold' },
+  { value: 'silver', label: 'Silver' },
   { value: 'bank_cash', label: 'Bank and cash' },
   { value: 'other', label: 'Other' },
 ];
+
+/** Asset categories whose value and invested amount come from the investment ledger. */
+export const INVESTMENT_LEDGER_CATEGORIES = ['nps', 'epf', 'stocks', 'mutual_funds'];
+
+export function isInvestmentLedgerCategory(category: string): boolean {
+  return INVESTMENT_LEDGER_CATEGORIES.includes(category);
+}
 
 const ASSET_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
   ASSET_CATEGORIES.map((c) => [c.value, c.label]),

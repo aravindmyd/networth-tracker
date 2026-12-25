@@ -10,6 +10,9 @@ import {
   type BusinessSummary,
   type BusinessTransaction,
   type BusinessTransactionKind,
+  type InvestmentSummary,
+  type InvestmentTransaction,
+  type InvestmentTransactionKind,
   type MetalRates,
 } from '../api';
 import {
@@ -33,6 +36,7 @@ import {
 import {
   ASSET_CATEGORIES,
   categoryLabel,
+  isInvestmentLedgerCategory,
   purityLabel,
   purityOptions,
   statusLabel,
@@ -113,6 +117,7 @@ export default function AssetDetailPage() {
     asset && typeof asset.details?.purity === 'string' ? asset.details.purity : null;
   const isMetalAsset = asset ? asset.category === 'gold' || asset.category === 'silver' : false;
   const isBusinessAsset = asset ? asset.category === 'business' : false;
+  const isInvestmentAsset = asset ? isInvestmentLedgerCategory(asset.category) : false;
 
   return (
     <div className="page">
@@ -221,6 +226,18 @@ export default function AssetDetailPage() {
                     Capital currently in the business — investments + reinvested profit −
                     withdrawals
                   </p>
+                ) : isInvestmentAsset ? (
+                  <p
+                    className={`detail-change ${
+                      gain > 0 ? 'credit' : gain < 0 ? 'debit' : 'muted'
+                    }`}
+                  >
+                    {gain === 0
+                      ? 'At cost of the remaining investment'
+                      : gain > 0
+                        ? `Unrealised gain ${formatInr(gain)} on remaining cost`
+                        : `Unrealised loss ${formatInr(Math.abs(gain))} on remaining cost`}
+                  </p>
                 ) : (
                   <p
                     className={`detail-change ${
@@ -259,8 +276,16 @@ export default function AssetDetailPage() {
               </div>
               {!isBusinessAsset && (
                 <div className="kv-row">
-                  <dt className="muted">Last valued</dt>
-                  <dd>{asset.valuation_on ? formatDate(asset.valuation_on) : 'Not yet valued'}</dd>
+                  <dt className="muted">
+                    {isInvestmentAsset ? 'Last value update' : 'Last valued'}
+                  </dt>
+                  <dd>
+                    {asset.valuation_on
+                      ? formatDate(asset.valuation_on)
+                      : isInvestmentAsset
+                        ? 'No value update yet'
+                        : 'Not yet valued'}
+                  </dd>
                 </div>
               )}
               <div className="kv-row">
@@ -327,11 +352,20 @@ export default function AssetDetailPage() {
             <BusinessPanel asset={asset} active={asset.status === 'active'} onAssetChanged={reload} />
           )}
 
+          {isInvestmentAsset && (
+            <InvestmentPanel asset={asset} active={asset.status === 'active'} onAssetChanged={reload} />
+          )}
+
           {asset.status === 'active' &&
             (isBusinessAsset ? (
               <p className="state-note">
                 Businesses are not valued or sold here. Record capital withdrawals in the
                 statement above; use Remove to archive the business when it is no longer active.
+              </p>
+            ) : isInvestmentAsset ? (
+              <p className="state-note">
+                Contributions, redemptions and value updates are recorded in the investment
+                account above. Use Remove to archive the account when it is no longer active.
               </p>
             ) : (
               <div className="detail-forms">
@@ -854,8 +888,9 @@ function BusinessPanel({
       <p className="section-intro muted">
         A business has no manual valuation. Its value is the capital held in it: what family
         members invested plus profit they left in (reinvested), minus capital they withdrew.
-        Record profit when it is earned and split how much stays in the business versus how much
-        is taken out.
+        This is the shared business page — all members&apos; investments, profit and withdrawals
+        are shown below. Record profit when it is earned and split how much stays in the business
+        versus how much is taken out.
       </p>
 
       {loading && !summary && <Loading label="Loading business activity…" />}
@@ -1523,6 +1558,613 @@ function BusinessPanel({
   );
 }
 
+function investmentKindLabel(kind: InvestmentTransactionKind): string {
+  if (kind === 'investment') return 'Investment';
+  if (kind === 'redemption') return 'Redemption';
+  return 'Value update';
+}
+
+function investmentAmountFieldLabel(kind: InvestmentTransactionKind): string {
+  if (kind === 'investment') return 'Investment amount (₹)';
+  if (kind === 'redemption') return 'Redemption amount (₹)';
+  return 'New current value (₹)';
+}
+
+function investmentAmountHint(kind: InvestmentTransactionKind): string {
+  if (kind === 'investment') return 'New money put into the account.';
+  if (kind === 'redemption') return 'Cash taken out of the account.';
+  return 'Total account value as of this date. The statement shows the gain or loss vs the previous value.';
+}
+
+function parseInvestmentEntry(
+  kind: InvestmentTransactionKind,
+  amountInput: string,
+): { amountPaise: number } | { error: string } {
+  const amountPaise = rupeesToPaise(amountInput);
+  if (kind === 'value_update') {
+    if (amountPaise === null || amountPaise < 0) {
+      return { error: 'Enter the new current value in rupees, for example 125000.' };
+    }
+    return { amountPaise };
+  }
+  if (amountPaise === null || amountPaise <= 0) {
+    return {
+      error:
+        kind === 'redemption'
+          ? 'Enter the redemption amount in rupees, for example 25000.'
+          : 'Enter the investment amount in rupees, for example 10000.',
+    };
+  }
+  return { amountPaise };
+}
+
+function InvestmentPanel({
+  asset,
+  active,
+  onAssetChanged,
+}: {
+  asset: Asset;
+  active: boolean;
+  onAssetChanged: () => void;
+}) {
+  const {
+    data: summary,
+    loading,
+    error,
+    reload,
+  } = useApi<InvestmentSummary>(() => api.getInvestmentSummary(asset.id), [asset.id]);
+  const [kind, setKind] = useState<InvestmentTransactionKind>('investment');
+  const [amount, setAmount] = useState('');
+  const [onDate, setOnDate] = useState(todayISO());
+  const [note, setNote] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formNotice, setFormNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editingTxn, setEditingTxn] = useState<InvestmentTransaction | null>(null);
+  const [editKind, setEditKind] = useState<InvestmentTransactionKind>('investment');
+  const [editAmount, setEditAmount] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [confirmTxnId, setConfirmTxnId] = useState<number | null>(null);
+  const [rowBusy, setRowBusy] = useState<number | null>(null);
+  const [typeFilter, setTypeFilter] = useState<'all' | InvestmentTransactionKind>('all');
+  const [monthFilter, setMonthFilter] = useState('all');
+
+  const monthOptions = Array.from(
+    new Set((summary?.transactions ?? []).map((item) => item.on.slice(0, 7))),
+  )
+    .sort()
+    .reverse();
+  const filtersActive = typeFilter !== 'all' || monthFilter !== 'all';
+  const statementRows = (summary?.transactions ?? [])
+    .filter(
+      (item) =>
+        (typeFilter === 'all' || item.kind === typeFilter) &&
+        (monthFilter === 'all' || item.on.slice(0, 7) === monthFilter),
+    )
+    .slice()
+    .reverse();
+
+  function resetFilters() {
+    setTypeFilter('all');
+    setMonthFilter('all');
+  }
+
+  function changeKind(next: InvestmentTransactionKind) {
+    setKind(next);
+    setFormError(null);
+    setFormNotice(null);
+  }
+
+  function startEdit(item: InvestmentTransaction) {
+    setNotice(null);
+    setConfirmTxnId(null);
+    setEditError(null);
+    setEditingTxn(item);
+    setEditKind(item.kind);
+    setEditAmount(paiseToRupeesInput(item.amount_paise));
+    setEditDate(item.on);
+    setEditNote(item.note ?? '');
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingTxn || editBusy) return;
+    const parsed = parseInvestmentEntry(editKind, editAmount);
+    if ('error' in parsed) {
+      setEditError(parsed.error);
+      return;
+    }
+    setEditBusy(true);
+    setEditError(null);
+    setNotice(null);
+    try {
+      await api.updateInvestmentTransaction(asset.id, editingTxn.id, {
+        kind: editKind,
+        amount_paise: parsed.amountPaise,
+        ...(editDate ? { on: editDate } : {}),
+        note: editNote.trim(),
+      });
+      setNotice('Ledger entry updated.');
+      setEditingTxn(null);
+      reload();
+      onAssetChanged();
+    } catch (err) {
+      setEditError(errorMessage(err));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function removeTxn(item: InvestmentTransaction) {
+    if (rowBusy !== null) return;
+    setRowBusy(item.id);
+    setNotice(null);
+    setEditError(null);
+    try {
+      await api.removeInvestmentTransaction(asset.id, item.id);
+      setConfirmTxnId(null);
+      if (editingTxn?.id === item.id) setEditingTxn(null);
+      setNotice('Ledger entry removed. Invested cost, value and returns were recalculated.');
+      reload();
+      onAssetChanged();
+    } catch (err) {
+      setEditError(errorMessage(err));
+    } finally {
+      setRowBusy(null);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setFormNotice(null);
+    setNotice(null);
+    const parsed = parseInvestmentEntry(kind, amount);
+    if ('error' in parsed) {
+      setFormError(parsed.error);
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    try {
+      await api.addInvestmentTransaction(asset.id, {
+        kind,
+        amount_paise: parsed.amountPaise,
+        ...(onDate ? { on: onDate } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      const message =
+        kind === 'investment'
+          ? `Investment of ${formatInr(parsed.amountPaise)} recorded in ${asset.name}.`
+          : kind === 'redemption'
+            ? `Redemption of ${formatInr(parsed.amountPaise)} recorded from ${asset.name}.`
+            : `${asset.name} value updated to ${formatInr(parsed.amountPaise)}.`;
+      setAmount('');
+      setNote('');
+      setFormNotice(message);
+      reload();
+      onAssetChanged();
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="section">
+      <h2 className="serif">Investment account</h2>
+      <p className="section-intro muted">
+        Track monthly investments, redemptions and value updates for {asset.name}. The account
+        value is the latest value update, or contributions minus redemptions before any value
+        update. Every statement row shows the invested cost and account value after that entry.
+      </p>
+
+      {loading && !summary && <Loading label="Loading investment activity…" />}
+      {error && <ErrorBlock message={error} onRetry={reload} />}
+
+      {summary && (
+        <>
+          <div className="stat-strip">
+            <div className="stat">
+              <div className="stat-fig serif fig">{formatInr(summary.current_value_paise)}</div>
+              <p className="stat-caption muted">account value</p>
+            </div>
+            <div className="stat">
+              <div className="stat-fig serif fig">{formatInr(summary.invested_paise)}</div>
+              <p className="stat-caption muted">
+                invested cost · {formatInr(summary.total_contributions_paise)} contributed
+              </p>
+            </div>
+            <div className="stat">
+              <div
+                className={`stat-fig serif fig${
+                  summary.gain_paise > 0 ? ' credit' : summary.gain_paise < 0 ? ' debit' : ''
+                }`}
+              >
+                {formatInr(summary.gain_paise)}
+              </div>
+              <p className="stat-caption muted">
+                total gain · simple return {summary.simple_return_pct ?? '—'}
+              </p>
+            </div>
+            <div className="stat">
+              <div className="stat-fig serif fig">{summary.xirr_pct ?? '—'}</div>
+              <p className="stat-caption muted">XIRR — annualised, money-weighted</p>
+            </div>
+          </div>
+          <p className="hint business-tally">
+            Contributed {formatInr(summary.total_contributions_paise)} · redeemed{' '}
+            {formatInr(summary.total_redemptions_paise)} · realised gain{' '}
+            {formatInr(summary.total_realised_gain_paise)} · remaining cost{' '}
+            {formatInr(summary.invested_paise)}
+          </p>
+          {notice && <Notice>{notice}</Notice>}
+
+          <div id="investment-statement" className="statement-head">
+            <h3 className="serif form-subhead">Statement</h3>
+            <span className="muted statement-caption">
+              Newest first · value and cost after each entry · value updates show the change from
+              the previous value
+            </span>
+          </div>
+
+          <div className="statement-filters">
+            <label className="statement-filter">
+              <span className="field-label">Entry type</span>
+              <select
+                className="input"
+                value={typeFilter}
+                onChange={(event) =>
+                  setTypeFilter(event.target.value as 'all' | InvestmentTransactionKind)
+                }
+                aria-label="Filter investments by entry type"
+              >
+                <option value="all">All types</option>
+                <option value="investment">Investment</option>
+                <option value="redemption">Redemption</option>
+                <option value="value_update">Value update</option>
+              </select>
+            </label>
+            <label className="statement-filter">
+              <span className="field-label">Month</span>
+              <select
+                className="input"
+                value={monthFilter}
+                onChange={(event) => setMonthFilter(event.target.value)}
+                aria-label="Filter investments by month"
+              >
+                <option value="all">All months</option>
+                {monthOptions.map((month) => (
+                  <option key={month} value={month}>
+                    {businessMonthLabel(month)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {filtersActive && (
+              <button type="button" className="lnk-btn statement-clear" onClick={resetFilters}>
+                Clear filters
+              </button>
+            )}
+          </div>
+
+          {summary.transactions.length === 0 ? (
+            <EmptyState title="No investment entries yet">
+              Add the first monthly investment, or a value update if you are tracking an existing
+              balance.
+            </EmptyState>
+          ) : statementRows.length === 0 ? (
+            <p className="state-note">
+              No entries match these filters.{' '}
+              <button type="button" className="lnk-btn" onClick={resetFilters}>
+                Clear filters
+              </button>
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table
+                className="ledger-table statement-table"
+                aria-label="Investment account statement"
+              >
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Entry</th>
+                    <th className="num">Amount</th>
+                    <th className="num">Invested</th>
+                    <th className="num">Value after</th>
+                    {active && <th aria-label="Actions" />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {statementRows.map((item) => {
+                    const delta = item.amount_delta_paise;
+                    const amountClass =
+                      item.kind === 'redemption' || (item.kind === 'value_update' && delta < 0)
+                        ? 'debit'
+                        : item.kind === 'value_update' && delta > 0
+                          ? 'credit'
+                          : '';
+                    const amountText =
+                      delta > 0
+                        ? `+${formatInr(delta)}`
+                        : delta < 0
+                          ? `−${formatInr(Math.abs(delta))}`
+                          : formatInr(0);
+                    return (
+                      <tr key={item.id}>
+                        <td className="fig">{formatDate(item.on)}</td>
+                        <td className="statement-entry">
+                          <div>{investmentKindLabel(item.kind)}</div>
+                          {item.kind === 'value_update' && (
+                            <div className="muted statement-note">
+                              new value {formatInr(item.amount_paise)}
+                            </div>
+                          )}
+                          {item.kind === 'redemption' && item.realised_gain_paise !== 0 && (
+                            <div className="muted statement-note">
+                              realised {item.realised_gain_paise > 0 ? 'gain' : 'loss'}{' '}
+                              {formatInr(Math.abs(item.realised_gain_paise))}
+                            </div>
+                          )}
+                          {item.note && <div className="muted statement-note">{item.note}</div>}
+                        </td>
+                        <td className={`fig num ${amountClass}`}>{amountText}</td>
+                        <td className="fig num">{formatInr(item.invested_after_paise)}</td>
+                        <td className="fig num" style={{ fontWeight: 600 }}>
+                          {formatInr(item.value_after_paise)}
+                        </td>
+                        {active && (
+                          <td className="statement-actions">
+                            <button
+                              type="button"
+                              className="lnk-btn"
+                              onClick={() => startEdit(item)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="lnk-btn"
+                              onClick={() => {
+                                setNotice(null);
+                                setEditError(null);
+                                setEditingTxn(null);
+                                setConfirmTxnId(item.id);
+                                setFormNotice(null);
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {statementRows.length > 0 && (
+            <p className="hint statement-count">
+              Showing {statementRows.length} of {summary.transactions.length} entries.
+            </p>
+          )}
+
+          {active && confirmTxnId !== null && (
+            <section className="panel">
+              <h3 className="serif form-subhead">Remove this ledger entry?</h3>
+              <p className="panel-intro">
+                Its effect on invested cost, account value and returns will be reversed, and later
+                entries rechecked. This cannot be undone.
+              </p>
+              {editError && <ErrorNote message={editError} />}
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    const item = summary.transactions.find((txn) => txn.id === confirmTxnId);
+                    if (item) void removeTxn(item);
+                  }}
+                  disabled={rowBusy !== null}
+                >
+                  {rowBusy !== null ? 'Removing…' : 'Remove entry'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => {
+                    setConfirmTxnId(null);
+                    setEditError(null);
+                  }}
+                  disabled={rowBusy !== null}
+                >
+                  Cancel
+                </button>
+              </div>
+            </section>
+          )}
+
+          {active && editingTxn && (
+            <section className="panel">
+              <h3 className="serif form-subhead">Edit ledger entry</h3>
+              <form className="form" onSubmit={saveEdit} noValidate>
+                <div className="form-grid">
+                  <Field label="Entry type" htmlFor="investment-edit-kind">
+                    <select
+                      id="investment-edit-kind"
+                      className="input"
+                      value={editKind}
+                      onChange={(event) => {
+                        setEditKind(event.target.value as InvestmentTransactionKind);
+                        setEditError(null);
+                      }}
+                    >
+                      <option value="investment">Investment (contribution)</option>
+                      <option value="redemption">Redemption (withdrawal)</option>
+                      <option value="value_update">Value update (interest / market growth)</option>
+                    </select>
+                  </Field>
+                  <Field
+                    label={investmentAmountFieldLabel(editKind)}
+                    htmlFor="investment-edit-amount"
+                    hint={investmentAmountHint(editKind)}
+                  >
+                    <input
+                      id="investment-edit-amount"
+                      className="input fig"
+                      type="text"
+                      inputMode="decimal"
+                      value={editAmount}
+                      onChange={(event) => setEditAmount(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field label="Date" htmlFor="investment-edit-date">
+                    <input
+                      id="investment-edit-date"
+                      className="input"
+                      type="date"
+                      value={editDate}
+                      onChange={(event) => setEditDate(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Note" htmlFor="investment-edit-note" hint="Optional.">
+                    <input
+                      id="investment-edit-note"
+                      className="input"
+                      type="text"
+                      value={editNote}
+                      onChange={(event) => setEditNote(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                </div>
+                {editError && <ErrorNote message={editError} />}
+                <div className="form-actions">
+                  <button type="submit" className="btn" disabled={editBusy}>
+                    {editBusy ? 'Saving…' : 'Save entry'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => {
+                      setEditingTxn(null);
+                      setEditError(null);
+                    }}
+                    disabled={editBusy}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {active && (
+            <section className="panel">
+              <h3 className="serif form-subhead">Add a ledger entry</h3>
+              <p className="panel-intro">
+                Invest each month, redeem part or all of the balance, or update the current value
+                when interest or market movement changes it. You can edit or remove entries later.
+              </p>
+              <form className="form" onSubmit={handleSubmit} noValidate>
+                <div className="form-grid">
+                  <Field label="Entry type" htmlFor="investment-kind">
+                    <select
+                      id="investment-kind"
+                      className="input"
+                      value={kind}
+                      onChange={(event) =>
+                        changeKind(event.target.value as InvestmentTransactionKind)
+                      }
+                    >
+                      <option value="investment">Investment (contribution)</option>
+                      <option value="redemption">Redemption (withdrawal)</option>
+                      <option value="value_update">Value update (interest / market growth)</option>
+                    </select>
+                  </Field>
+                  <Field
+                    label={investmentAmountFieldLabel(kind)}
+                    htmlFor="investment-amount"
+                    hint={investmentAmountHint(kind)}
+                  >
+                    <input
+                      id="investment-amount"
+                      className="input fig"
+                      type="text"
+                      inputMode="decimal"
+                      value={amount}
+                      onChange={(event) => setAmount(event.target.value)}
+                      placeholder={
+                        kind === 'investment'
+                          ? 'e.g. 10000'
+                          : kind === 'redemption'
+                            ? 'e.g. 25000'
+                            : 'e.g. 125000'
+                      }
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field
+                    label="Date"
+                    htmlFor="investment-date"
+                    hint="Optional. Defaults to today; cannot be in the future."
+                  >
+                    <input
+                      id="investment-date"
+                      className="input"
+                      type="date"
+                      value={onDate}
+                      onChange={(event) => setOnDate(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Note" htmlFor="investment-note" hint="Optional.">
+                    <input
+                      id="investment-note"
+                      className="input"
+                      type="text"
+                      value={note}
+                      onChange={(event) => setNote(event.target.value)}
+                      placeholder={
+                        kind === 'investment'
+                          ? 'e.g. Monthly contribution'
+                          : kind === 'redemption'
+                            ? 'e.g. Partial withdrawal'
+                            : 'e.g. Annual interest / statement value'
+                      }
+                      autoComplete="off"
+                    />
+                  </Field>
+                </div>
+                {formError && <ErrorNote message={formError} />}
+                {formNotice && <Notice>{formNotice}</Notice>}
+                <div className="form-actions">
+                  <button type="submit" className="btn" disabled={busy}>
+                    {busy
+                      ? 'Recording…'
+                      : kind === 'investment'
+                        ? 'Add investment'
+                        : kind === 'redemption'
+                          ? 'Redeem'
+                          : 'Update value'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function EditAssetForm({
   asset,
   onSaved,
@@ -1582,6 +2224,15 @@ function EditAssetForm({
   const isRealEstate = category === 'real_estate';
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
+  const isInvestment = isInvestmentLedgerCategory(category);
+  const categoryLocked =
+    asset.category === 'business' || isInvestmentLedgerCategory(asset.category);
+  const categoryOptions = categoryLocked
+    ? ASSET_CATEGORIES.filter((option) => option.value === asset.category)
+    : ASSET_CATEGORIES.filter(
+        (option) =>
+          option.value !== 'business' && !isInvestmentLedgerCategory(option.value),
+      );
 
   const gramsValue = parsePositiveNumber(grams);
   const selectedRate = isMetal ? metalRateForPurity(metalRates, category, purity) : null;
@@ -1688,7 +2339,7 @@ function EditAssetForm({
       }
       body.invested_paise = purchasePaise;
       body.details = { grams: gramsValue, purity };
-    } else if (!isBusiness) {
+    } else if (!isBusiness && !isInvestment) {
       const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
       if (investedPaise === null || investedPaise < 0) {
         setError('Enter the invested amount in rupees, for example 500000.');
@@ -1703,8 +2354,7 @@ function EditAssetForm({
       body.current_value_paise = currentPaise;
       body.details = {};
     } else {
-      // Business: invested and capital balance are derived from the capital-account ledger
-      // in Business activity, so the totals stay in step with its entries.
+      // Business and investment accounts derive invested/value from their ledgers.
       body.details = {};
     }
 
@@ -1739,11 +2389,20 @@ function EditAssetForm({
               autoComplete="off"
             />
           </Field>
-          <Field label="Category" htmlFor="edit-asset-category">
+          <Field
+            label="Category"
+            htmlFor="edit-asset-category"
+            hint={
+              categoryLocked
+                ? 'Ledger-backed categories (business and investment accounts) cannot be changed.'
+                : undefined
+            }
+          >
             <select
               id="edit-asset-category"
               className="input"
               value={category}
+              disabled={categoryLocked}
               onChange={(event) => {
                 const next = event.target.value as AssetCategory;
                 setCategory(next);
@@ -1755,7 +2414,7 @@ function EditAssetForm({
                 }
               }}
             >
-              {ASSET_CATEGORIES.map((option) => (
+              {categoryOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
@@ -1801,7 +2460,7 @@ function EditAssetForm({
               idPrefix="edit-asset-metal"
             />
           )}
-          {!isBusiness && (
+          {!isBusiness && !isInvestment && (
             <Field label="Acquired on" htmlFor="edit-asset-acquired" hint="Optional.">
               <input
                 id="edit-asset-acquired"
@@ -1869,7 +2528,7 @@ function EditAssetForm({
             </>
           )}
 
-          {!isBusiness && (
+          {!isBusiness && !isInvestment && (
             <>
               {!isRealEstate && (
                 <Field
@@ -1942,6 +2601,12 @@ function EditAssetForm({
             The business value and capital invested come from the capital-account statement in
             Business activity. Edit the opening investment entry there to change its date or
             amount.
+          </p>
+        )}
+        {isInvestment && (
+          <p className="hint form-hint">
+            The invested cost and current value come from the investment account ledger. Add,
+            edit or remove investments, redemptions and value updates there.
           </p>
         )}
         {error && <ErrorNote message={error} />}

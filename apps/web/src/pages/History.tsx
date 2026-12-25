@@ -18,6 +18,7 @@ import {
   formatMonthShort,
 } from '../format';
 import { sourceLabel } from '../labels';
+import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 interface HistoryData {
@@ -26,6 +27,7 @@ interface HistoryData {
 }
 
 export default function HistoryPage() {
+  const { owner } = useOwnerFilter();
   const [showForm, setShowForm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const { data, loading, error, reload } = useApi<HistoryData>(async () => {
@@ -65,6 +67,13 @@ export default function HistoryPage() {
           )
         }
       />
+
+      {owner && (
+        <p className="state-note">
+          Monthly snapshots and activity are household-level. The member filter applies to
+          Dashboard, Assets, Loans and Insurance.
+        </p>
+      )}
 
       {notice && <Notice>{notice}</Notice>}
 

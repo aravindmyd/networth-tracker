@@ -2,6 +2,7 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAuth, useAuth } from './auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
+import { OwnerFilterProvider } from './ownerFilter';
 import AssetDetailPage from './pages/AssetDetail';
 import AssetsPage from './pages/Assets';
 import DashboardPage from './pages/Dashboard';
@@ -40,7 +41,13 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route element={<RequireAuth />}>
-              <Route element={<Layout />}>
+              <Route
+                element={
+                  <OwnerFilterProvider>
+                    <Layout />
+                  </OwnerFilterProvider>
+                }
+              >
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/assets" element={<AssetsPage />} />
                 <Route path="/assets/:id" element={<AssetDetailPage />} />

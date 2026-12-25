@@ -21,6 +21,7 @@ import {
 } from '../components/ui';
 import { formatInr, formatRateNumber, rupeesToPaise } from '../format';
 import { LOAN_TYPES, loanTypeLabel } from '../labels';
+import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type LoanTab = 'active' | 'closed' | 'all';
@@ -41,11 +42,16 @@ const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
 };
 
 export default function LoansPage() {
+  const { owner } = useOwnerFilter();
+  const ownerParam = owner ?? undefined;
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<LoanTab>('active');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
-  const { data: loans, loading, error, reload } = useApi(() => api.listLoans('all'), []);
+  const { data: loans, loading, error, reload } = useApi(
+    () => api.listLoans('all', ownerParam),
+    [ownerParam],
+  );
 
   // Open the form when the mobile "Add new" sheet sends us here with ?new=1.
   useEffect(() => {
@@ -103,7 +109,11 @@ export default function LoansPage() {
     <div className="page">
       <PageHead
         title="Loans"
-        sub={loans ? `${activeLoans.length} active, ${closedLoans.length} closed` : undefined}
+        sub={
+          loans
+            ? `${activeLoans.length} active, ${closedLoans.length} closed${owner ? ` · ${owner}'s loans` : ''}`
+            : undefined
+        }
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>
@@ -153,7 +163,9 @@ export default function LoansPage() {
         </section>
       )}
 
-      {showForm && <AddLoanForm onCreated={handleCreated} onCancel={closeForm} />}
+      {showForm && (
+        <AddLoanForm defaultOwner={owner ?? ''} onCreated={handleCreated} onCancel={closeForm} />
+      )}
 
       <section className="section section-list">
         <Tabs
@@ -244,16 +256,18 @@ function LoanRow({ loan }: { loan: Loan }) {
 }
 
 function AddLoanForm({
+  defaultOwner,
   onCreated,
   onCancel,
 }: {
+  defaultOwner: string;
   onCreated: (loan: Loan) => void;
   onCancel: () => void;
 }) {
   const [type, setType] = useState<LoanType>('personal');
   const [name, setName] = useState('');
   const [lender, setLender] = useState('');
-  const [owner, setOwner] = useState('');
+  const [owner, setOwner] = useState(defaultOwner);
   const [principal, setPrincipal] = useState('');
   const [rate, setRate] = useState('');
   const [tenure, setTenure] = useState('');

@@ -264,6 +264,11 @@ XIRR values depend on `as_of = today`; the values above were observed with the s
 
 ## 6. UI (`apps/web/src/pages/AssetDetail.tsx` — `BusinessPanel`)
 
+The business detail page is the **shared business page**: it always shows every member's entries
+and the whole business's totals, even when opened from a member-filtered Assets list or the
+Dashboard (see `docs/OWNER_FILTER.md`). The global Household/member bar remains visible above it,
+but only the local Member filter inside the panel changes what the statement shows.
+
 For a business asset, the detail page shows:
 
 - **Header summary**: "Capital balance" (instead of "Current value") with the explanation

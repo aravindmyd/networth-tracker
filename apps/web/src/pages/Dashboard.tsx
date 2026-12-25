@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   api,
@@ -6,20 +6,11 @@ import {
   type Asset,
   type Loan,
   type NetWorth,
-  type Owner,
   type Snapshot,
 } from '../api';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { NetWorthChart } from '../components/Chart';
-import {
-  EmptyState,
-  ErrorBlock,
-  Loading,
-  Meter,
-  PageHead,
-  Tabs,
-  type TabOption,
-} from '../components/ui';
+import { EmptyState, ErrorBlock, Loading, Meter, PageHead } from '../components/ui';
 import {
   formatCompact,
   formatInr,
@@ -28,6 +19,7 @@ import {
   formatPercent,
 } from '../format';
 import { categoryLabel } from '../labels';
+import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 interface DashboardData {
@@ -35,86 +27,65 @@ interface DashboardData {
   activeLoans: Loan[];
   closedLoans: Loan[];
   soldAssets: Asset[];
+  businesses: Asset[];
   activity: Activity[];
   history: Snapshot[];
-  owners: Owner[];
 }
 
-const HOUSEHOLD = '__household';
-
 export default function DashboardPage() {
-  const [owner, setOwner] = useState(HOUSEHOLD);
+  const { owner } = useOwnerFilter();
+  const ownerParam = owner ?? undefined;
   const { data, loading, error, reload } = useApi<DashboardData>(async () => {
-    const ownerParam = owner === HOUSEHOLD ? undefined : owner;
-    const [networth, activeLoans, closedLoans, soldAssets, activity, history, owners] =
+    const [networth, activeLoans, closedLoans, soldAssets, activeAssets, activity, history] =
       await Promise.all([
         api.netWorth(ownerParam),
-        api.listLoans('active'),
-        api.listLoans('closed'),
-        api.listAssets('sold'),
+        api.listLoans('active', ownerParam),
+        api.listLoans('closed', ownerParam),
+        api.listAssets('sold', ownerParam),
+        api.listAssets('active', ownerParam),
         api.listActivity(8),
         api.listHistory(),
-        api.listOwners(),
       ]);
-    return { networth, activeLoans, closedLoans, soldAssets, activity, history, owners };
-  }, [owner]);
-
-  // If the selected owner is deactivated or renamed in Settings, fall back to the household view.
-  useEffect(() => {
-    if (owner !== HOUSEHOLD && data && !data.owners.some((o) => o.active && o.name === owner)) {
-      setOwner(HOUSEHOLD);
-    }
-  }, [data, owner]);
-
-  const filterOwner = owner === HOUSEHOLD ? null : owner;
-  const ownerOptions: TabOption<string>[] = [
-    { value: HOUSEHOLD, label: 'Household' },
-    ...(data?.owners ?? [])
-      .filter((o) => o.active)
-      .map((o) => ({ value: o.name, label: o.name })),
-  ];
-
-  let viewData: DashboardData | undefined;
-  if (data) {
-    viewData = filterOwner
-      ? {
-          ...data,
-          networth: data.networth,
-          activeLoans: data.activeLoans.filter((loan) => loan.owner === filterOwner),
-          closedLoans: data.closedLoans.filter((loan) => loan.owner === filterOwner),
-          soldAssets: data.soldAssets.filter((asset) => {
-            const share = (asset.owner_allocations ?? {})[filterOwner];
-            return share !== undefined && share !== null && Number(share) > 0;
-          }),
-          history: [],
-        }
-      : data;
-  }
+    return {
+      networth,
+      activeLoans,
+      closedLoans,
+      soldAssets,
+      businesses: activeAssets.filter((asset) => asset.category === 'business'),
+      activity,
+      // Snapshots are household-level; hide the trend when a member filter is active.
+      history: ownerParam ? [] : history,
+    };
+  }, [ownerParam]);
 
   return (
     <div className="page">
       <PageHead
         title="Dashboard"
-        sub={filterOwner ? `Showing ${filterOwner}'s share of assets and loans` : undefined}
+        sub={owner ? `Showing ${owner}'s share of assets and loans` : undefined}
         actions={
-          <>
-            <Tabs label="Owner" value={owner} options={ownerOptions} onChange={setOwner} bare />
-            <Link to="/loans" className="btn">
-              Record payment
-            </Link>
-          </>
+          <Link to="/loans" className="btn">
+            Record payment
+          </Link>
         }
       />
 
       {loading && !data && <Loading label="Loading your ledger…" />}
       {error && <ErrorBlock message={error} onRetry={reload} />}
-      {viewData && <DashboardContent data={viewData} />}
+      {data && <DashboardContent data={data} viewingOwner={owner} />}
     </div>
   );
 }
 
-function DashboardContent({ data }: { data: DashboardData }) {
-  const { networth: nw, activeLoans, closedLoans, soldAssets, activity, history } = data;
+function DashboardContent({
+  data,
+  viewingOwner,
+}: {
+  data: DashboardData;
+  viewingOwner: string | null;
+}) {
+  const { networth: nw, activeLoans, closedLoans, soldAssets, businesses, activity, history } =
+    data;
 
   const sortedHistory = [...history].sort((a, b) => a.month.localeCompare(b.month));
   const chartHistory = sortedHistory.slice(-12);
@@ -258,6 +229,40 @@ function DashboardContent({ data }: { data: DashboardData }) {
           <p className="muted liab-note">Total assets less total liabilities.</p>
         </div>
       </section>
+
+      {businesses.length > 0 && (
+        <section className="section">
+          <div className="section-head">
+            <h2 className="serif">Businesses</h2>
+            <Link to="/assets" className="lnk">
+              See all assets
+            </Link>
+          </div>
+          <p className="hint section-sub">
+            Open a business to see its shared capital account with every member&apos;s
+            investments.
+          </p>
+          <div className="ledger dash-business-ledger">
+            {businesses.map((business) => (
+              <Link
+                key={business.id}
+                to={`/assets/${business.id}`}
+                className="row row-link dash-business-cols"
+              >
+                <div className="row-main">
+                  <div className="row-title">{business.name}</div>
+                  <div className="row-meta muted">
+                    {viewingOwner
+                      ? `${viewingOwner}'s capital balance · open shared business page`
+                      : 'Shared capital account · all members'}
+                  </div>
+                </div>
+                <span className="num fig">{formatInr(business.current_value_paise)}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       {chartHistory.length > 0 && (
         <section className="section">

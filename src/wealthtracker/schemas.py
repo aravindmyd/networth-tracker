@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class AssetCategory(StrEnum):
     business = "business"
     real_estate = "real_estate"
-    retirement = "retirement"
+    nps = "nps"
+    epf = "epf"
     gold = "gold"
     silver = "silver"
     stocks = "stocks"
@@ -219,6 +220,7 @@ class PolicyCreate(BaseModel):
     household_id: int = 1
     category: str = "life"
     name: str
+    owner: str | None = None
     insurer: str | None = None
     policy_no: str | None = None
     covered: str | None = None
@@ -235,6 +237,7 @@ class PolicyOut(BaseModel):
     id: int
     category: str
     name: str
+    owner: str | None
     insurer: str | None
     policy_no: str | None
     covered: str | None
@@ -409,6 +412,7 @@ class LoanUpdate(BaseModel):
 class PolicyUpdate(BaseModel):
     category: str | None = None
     name: str | None = None
+    owner: str | None = None
     insurer: str | None = None
     policy_no: str | None = None
     covered: str | None = None
@@ -514,3 +518,39 @@ class BusinessSummaryOut(BaseModel):
     simple_return_pct: str | None
     by_owner: list[BusinessOwnerSummaryOut]
     monthly: list[BusinessMonthSummaryOut]
+
+
+# --- Investment account ledger (NPS, EPF, stocks, mutual funds) ---
+
+
+class InvestmentTransactionCreate(BaseModel):
+    kind: Literal["investment", "redemption", "value_update"]
+    amount_paise: int
+    on: date | None = None
+    note: str | None = None
+
+
+class InvestmentTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    on: date
+    amount_paise: int
+    note: str | None
+    invested_after_paise: int
+    value_after_paise: int
+    amount_delta_paise: int
+    realised_gain_paise: int
+
+
+class InvestmentSummaryOut(BaseModel):
+    transactions: list[InvestmentTransactionOut]
+    total_contributions_paise: int
+    total_redemptions_paise: int
+    total_realised_gain_paise: int
+    invested_paise: int
+    current_value_paise: int
+    gain_paise: int
+    simple_return_pct: str | None
+    xirr_pct: str | None

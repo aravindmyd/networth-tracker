@@ -149,7 +149,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **owners** — `id`, `household_id→households`, `name`, `active`. Defaults: Aravindh, Jothika, Joint.
 
-**assets** — `id`, `household_id`, `category` (business, real_estate, retirement, gold, silver, stocks, mutual_funds, bank_cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`.
+**assets** — `id`, `household_id`, `category` (business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank_cash, other), `name`, `owner_allocations` JSON (`{owner: pct}`), `acquired_on`, `invested_paise`, `current_value_paise`, `valuation_on`, `status` (active/sold/archived), `notes`, `details` JSON (category-specific fields), `created_at`. (`retirement` was removed; existing rows migrate to `nps`.)
 
 **details (real estate)** — `assets.details` stores optional `area_sqft`, `base_price_paise`, `registration_paise`, `brokerage_paise`. Total cost = base price + registration + brokerage and is what gets stored in `invested_paise` (the SPA computes it live; backend stores both).
 
@@ -159,13 +159,15 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **business_transactions** — `id`, `asset_id→assets` (indexed), `kind` (investment/profit/capital_withdrawal), `owner` (family member; nullable), `on`, `amount_paise`, `reinvested_paise` (profit entries only; default 0), `note`, `created_at`. See `docs/BUSINESS_LEDGER.md` for the full capital-account model.
 
+**investment_transactions** — `id`, `asset_id→assets` (indexed), `kind` (investment/redemption/value_update), `on`, `amount_paise` (contribution/redemption amount, or new total value for `value_update`), `note`, `created_at`. Ledger for categories nps, epf, stocks, mutual_funds; see `docs/INVESTMENT_LEDGER.md`.
+
 **loans** — `id`, `household_id`, `type` (personal/shop/gold/other), `name`, `lender`, `owner`, `principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `opening_paid_instalments`, `outstanding_principal_paise`, `remaining_total_paise`, `status` (active/closed), `closed_on`, `closure_type` (normal/foreclosed), `collateral` JSON (gold metadata only), `created_at`.
 
 **loan_schedule_items** — `id`, `loan_id`, `number`, `due_on`, `emi_paise`, `principal_paise`, `interest_paise`, `balance_paise`.
 
 **loan_payments** — `id`, `loan_id`, `on`, `amount_paise`, `principal_paise`, `interest_paise`, `fees_paise`, `mode`, `note`, `is_prepayment`.
 
-**insurance_policies** — `id`, `household_id`, `category` (life/health/vehicle/other), `name`, `insurer`, `policy_no`, `covered`, `sum_insured_paise`, `premium_paise`, `frequency`, `due_rule` JSON, `next_due_on`, `status`.
+**insurance_policies** — `id`, `household_id`, `category` (life/health/vehicle/other), `name`, `owner` (family member; nullable), `insurer`, `policy_no`, `covered`, `sum_insured_paise`, `premium_paise`, `frequency`, `due_rule` JSON, `next_due_on`, `status`.
 
 **premium_payments** — `id`, `policy_id`, `on`, `amount_paise`, `period_covered`, `note`.
 
@@ -225,7 +227,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - `net_worth = assets − liabilities`.
 - `emi_ratio = monthly_emi / monthly_income × 100`; `None` if income ≤ 0; `surplus = income − EMI`.
 - Only `status = active` records are included; sold/archived/closed are excluded from current totals and remain in history.
-- Owner view (`?owner=<name>`): non-business assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); a **business** asset contributes that owner's **capital balance** from `business_transactions` (investments + reinvested profit − capital withdrawals assigned to them) and their out-of-pocket investments as `invested_paise` (owner_allocations is ignored for business in the owner view); loans are limited to loans tagged with that owner; income for the EMI ratio is that owner's latest month; household view sums all members' income in the latest month that has any income. With no `owner`, household totals use full asset values (a business's `current_value_paise` is its total capital balance) and all active loans.
+- Owner view (`?owner=<name>`): non-business assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); a **business** asset contributes that owner's **capital balance** from `business_transactions` (investments + reinvested profit − capital withdrawals assigned to them) and their out-of-pocket investments as `invested_paise` (owner_allocations is ignored for business in the owner view); loans are limited to loans tagged with that owner; income for the EMI ratio is that owner's latest month; household view sums all members' income in the latest month that has any income. With no `owner`, household totals use full asset values (a business's `current_value_paise` is its total capital balance) and all active loans. Owner matching is case-insensitive. The same owner selector is global in the UI and also filters asset/loan/insurance lists — see `docs/OWNER_FILTER.md`.
 
 ### 6.5 Disposal `[built]`
 - `realised_gain = proceeds − selling_expenses − cost_basis`.
@@ -257,6 +259,20 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 ### 6.9 Snapshots `[planned]`
 - Month-end (IST) job computes net worth + per-category lines and upserts `monthly_snapshots` (`source=auto`).
 - Imported months are `locked=true`; auto months recalculate on backdated changes; manual corrections recorded as notes + audit.
+
+### 6.10 Investment-account ledger (NPS, EPF, stocks, mutual funds) `[built]`
+**Full specification: `docs/INVESTMENT_LEDGER.md`.**
+- Categories `nps`, `epf`, `stocks`, `mutual_funds` each have a dated `investment_transactions` ledger: `investment` (monthly contribution: cost and value +amount), `redemption` (partial/full withdrawal up to value available on that date: value −amount, cost basis reduced proportionally, realised gain tracked) and `value_update` (`amount_paise` = new total value; statement shows gain/loss vs previous value). Chronological replay by date then id validates redemptions; add/edit/remove replays and rejects changes that would make a later redemption exceed available value.
+- Ledger is the source of truth: `assets.invested_paise` = cost basis, `assets.current_value_paise` = account value, `assets.valuation_on` = latest value-update date. Valuation, disposal, direct PATCH of those values and category changes are rejected for ledger categories.
+- `GET /assets/{id}/investment` returns statement rows with `invested_after_paise`, `value_after_paise`, `amount_delta_paise`, `realised_gain_paise`, plus contributions, redemptions, realised gain, invested, current value, `gain_paise = value + redemptions − contributions`, simple return = gain ÷ contributions and XIRR (contributions out, redemptions in, terminal value today; value updates are not cash flows). `POST/PATCH/DELETE /assets/{id}/investment-transactions` manage entries.
+- Asset creation records the opening investment and, when the entered current value differs, an opening value update (`acquired_on` or today). Existing stocks/MF/retirement assets are backfilled by migration `5483abce7074`; `retirement` is removed and mapped to `nps`.
+- UI: investment asset detail shows an Investment account with stats (value, invested cost, total gain + simple return, XIRR), a newest-first statement with running Invested/Value after columns and type/month filters, and add/edit/remove forms (investment, redemption, value update). Business and investment assets hide the generic valuation/sale forms. Dashboard and Assets list row links open the full detail page.
+
+### 6.11 Global owner filter `[built]`
+**Full specification: `docs/OWNER_FILTER.md`.**
+- A global Household / member selector in the app shell (persisted per household in localStorage, falls back to Household when a member is deactivated) filters Dashboard, Assets, Loans and Insurance; Settings and History stay household-level. New asset/loan/policy forms default the owner to the selected member.
+- `GET /assets?owner=` returns only assets the member owns, valued at their share: non-business assets use `owner_allocations` percentages; business assets use the member's ledger capital balance and contributed investments (included when capital > 0). `GET /loans?owner=` and `GET /insurance-policies?owner=` filter case-insensitively by `owner`; detail endpoints remain full records.
+- Business pages are shared: clicking a business from Household or a member-filtered Assets list opens the full business page with all members' entries. The Dashboard has a Businesses list (owner-scoped values in member view) linking to that shared page.
 
 ---
 
@@ -293,7 +309,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 **Assets** `[built]` (list pagination/filters `[planned]`)
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/assets?status=active\|sold\|archived\|all` | list |
+| GET | `/assets?status=active\|sold\|archived\|all&owner=` | list; with `owner` returns only the member's assets valued at their share (business = ledger capital) `[built]` |
 | POST | `/assets` | create (category, name, owners, invested, current value, dates, notes) |
 | GET | `/assets/{id}` | detail |
 | PATCH | `/assets/{id}` | edit fields; archive/restore via `status` (sold only through disposal) `[built]` |
@@ -304,6 +320,10 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | POST | `/assets/{id}/business-transactions` | add `investment`, `profit` (with `reinvested_paise`) or `capital_withdrawal` `[built]` |
 | PATCH | `/assets/{id}/business-transactions/{txn_id}` | edit a ledger entry; asset totals recalculated `[built]` |
 | DELETE | `/assets/{id}/business-transactions/{txn_id}` | remove a ledger entry; asset totals recalculated `[built]` |
+| GET | `/assets/{id}/investment` | investment-account statement: rows with running cost/value, totals, gain, simple return, XIRR `[built]` |
+| POST | `/assets/{id}/investment-transactions` | add `investment`, `redemption` or `value_update` `[built]` |
+| PATCH | `/assets/{id}/investment-transactions/{txn_id}` | edit a ledger entry; replay validation + asset totals recalculated `[built]` |
+| DELETE | `/assets/{id}/investment-transactions/{txn_id}` | remove a ledger entry; replay validation + asset totals recalculated `[built]` |
 
 **Loans** `[built]`
 | Method | Path | Purpose |
@@ -320,7 +340,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | DELETE | `/loans/{id}` | permanently remove the loan + its schedule + payment history `[built]` |
 
 **Insurance** `[built]`
-`GET/POST /insurance-policies`, `GET/PATCH /insurance-policies/{id}`, `DELETE /insurance-policies/{id}` (removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (advances next due).
+`GET /insurance-policies?status=&owner=` (owner filter case-insensitive), `POST /insurance-policies` (validated `owner`), `GET/PATCH/DELETE /insurance-policies/{id}` (PATCH can reassign or clear owner; DELETE removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (advances next due).
 
 **Income** `[built]`
 `GET /income` (all records: month, owner, take_home_paise), `GET /income/latest` (latest record per owner + unassigned), `PUT /income/{month}` `{take_home_paise, owner?}` (owner must be an existing family member or null).
@@ -468,29 +488,34 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + six migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset);
+**Built & tested:** scaffold/tooling; domain layer; models + seven migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
-owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income
-(per family member), history/activity and metal-rate** services + REST; MCP server (13 tools + resources);
-SQLite/Postgres config; Docker/Compose/Just/Alembic; **85 backend tests**; React SPA in `apps/web` (see §16) with
-family-member (owner) management, owner-filtered net worth, owner selection on assets/loans, an **Edit loan** panel
+owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
+assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **95 backend tests**;
+React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member selector** across
+Dashboard, Assets, Loans and Insurance (persisted; owner-scoped asset values, owner-filtered loans/policies, owner
+defaults on new forms; `docs/OWNER_FILTER.md`), **Dashboard Businesses list opening the shared business page**,
+owner-filtered net worth, owner selection on assets/loans, an **Edit loan** panel
 (metadata always; terms until the first payment, with schedule rebuild), **edit / archive / restore assets**,
 **remove loans**, **real-estate cost fields** (area, registration, brokerage → total cost), **business capital-account
 ledger** (no valuation; investments, profit split into reinvested/taken out, capital withdrawals, bank-statement view
 with running balance and member/type/month filters, monthly profit history, per-member capital accounts, XIRR + simple
-return, edit/remove entries; `docs/BUSINESS_LEDGER.md`), **edit/remove insurance policies**,
-**gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid instalments hidden from the
-remaining schedule, **gold/silver valued from grams + purity** using rates refreshed daily at 10:00 IST, and
-**monthly income per family member**.
+return, edit/remove entries; shared across all members; `docs/BUSINESS_LEDGER.md`), **investment accounts for NPS, EPF,
+stocks and mutual funds** (monthly investments, redemptions with proportional cost basis, value updates, statement with
+running cost/value and type/month filters, gain/simple return/XIRR, edit/remove; `docs/INVESTMENT_LEDGER.md`),
+**edit/remove insurance policies**, **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid
+instalments hidden from the remaining schedule, **gold/silver valued from grams + purity** using rates refreshed daily
+at 10:00 IST, and **monthly income per family member**.
 
 **Next / known gaps (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
 3. Remaining automation: automatic month-end snapshots; EMI/premium/expiry reminder emails + `GET /upcoming` + Dashboard "Coming up". Live metal rates are spot-based (gold-api.com × USD/INR); add an optional Indian retail provider/markup if desired.
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
-5. Category-specific asset forms & valuation for the rest: stocks/MF (quantity + price/NAV), RD/FD/NPS/EPF fields, bank/cash accounts, real-estate current rate per sq.ft.
+5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank/cash accounts, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
 7. Import/export (CSV/Excel templates, JSON backup/restore, sheet-specific importer) + import UI.
 8. PWA/offline support, automated browser E2E in CI, production hosting/domain/TLS/backups, GitHub push.
