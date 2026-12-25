@@ -241,6 +241,7 @@ function AddLoanForm({
   const [type, setType] = useState<LoanType>('personal');
   const [name, setName] = useState('');
   const [lender, setLender] = useState('');
+  const [owner, setOwner] = useState('');
   const [principal, setPrincipal] = useState('');
   const [rate, setRate] = useState('');
   const [tenure, setTenure] = useState('');
@@ -250,6 +251,7 @@ function AddLoanForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isGold = type === 'gold';
+  const { data: owners } = useApi(() => api.listOwners(), []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -273,6 +275,7 @@ function AddLoanForm({
       tenure_months: 0,
     };
     if (lender.trim()) body.lender = lender.trim();
+    if (owner) body.owner = owner;
 
     if (!isGold) {
       const rateText = rate.trim();
@@ -375,6 +378,23 @@ function AddLoanForm({
               placeholder="e.g. HDFC Bank"
               autoComplete="off"
             />
+          </Field>
+          <Field label="Owner" htmlFor="loan-owner" hint="Whose loan this is. Add family members in Settings.">
+            <select
+              id="loan-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {(owners ?? [])
+                .filter((option) => option.active)
+                .map((option) => (
+                  <option key={option.id} value={option.name}>
+                    {option.name}
+                  </option>
+                ))}
+            </select>
           </Field>
           <Field label="Principal (₹)" htmlFor="loan-principal">
             <input

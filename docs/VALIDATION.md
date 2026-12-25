@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 61 passed
+just test        # pytest -q  → currently 62 passed
 just test-cov    # coverage report
 ```
 
-Expected after the auth + modules + account + in-progress-loans milestone: **61 passed**, `ruff` clean.
+Expected after the family-members/owner-filter milestone: **62 passed**, `ruff` clean.
 
 ## Local run
 
@@ -114,7 +114,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, income + EMI ratio, history/activity, metal-rate override |
-| `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke |
+| `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
 separately against SQLite (and will be run against Postgres via `just migrate`).
@@ -139,6 +139,7 @@ Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth use
 - [x] PATCH + list endpoints for assets (valuations), loans (payments), insurance (premiums)
 - [x] Insurance, income, history/activity, metal-rate modules + API
 - [x] In-progress loans: opening paid instalments (explicit or auto-counted), original instalment numbering, prepayment recast
+- [x] Family members (owners): add/deactivate in Settings; real owner tabs + owner-filtered net worth on the Dashboard; owner on new assets/loans
 - [x] React + Vite SPA (`apps/web`) integrated with the API
 - [ ] OAuth 2.1 for MCP + scopes + agent-access API
 - [ ] User invites / multiple logins per household

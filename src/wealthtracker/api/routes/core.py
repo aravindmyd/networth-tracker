@@ -48,10 +48,11 @@ async def _get_loan(session: AsyncSession, loan_id: int, household_id: int) -> L
 
 @router.get("/networth", response_model=NetWorthOut)
 async def get_networth(
+    owner: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    return await networth_service.compute_net_worth(session, household_id)
+    return await networth_service.compute_net_worth(session, household_id, owner=owner)
 
 
 @router.get("/assets", response_model=list[AssetOut])

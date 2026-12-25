@@ -13,6 +13,7 @@ import {
   type MetalRateKey,
   type MetalRates,
   type MetalOverrideInput,
+  type Owner,
 } from '../api';
 import { useAuth } from '../auth';
 import {
@@ -106,6 +107,7 @@ export default function SettingsPage() {
         </dl>
       </section>
 
+      <OwnersSection />
       <IncomeSection />
       <MetalRatesSection />
 
@@ -151,6 +153,126 @@ export default function SettingsPage() {
         {logoutError && <ErrorNote message={logoutError} />}
       </section>
     </div>
+  );
+}
+
+function OwnersSection() {
+  const { data: owners, loading, error, reload } = useApi(() => api.listOwners(), []);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [rowBusy, setRowBusy] = useState<number | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const activeCount = (owners ?? []).filter((owner) => owner.active).length;
+
+  async function handleAdd(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setNotice(null);
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setFormError('Enter a name for the family member.');
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    try {
+      const created = await api.createOwner(trimmed);
+      setName('');
+      setNotice(`${created.name} added. You can now assign assets and loans to ${created.name}.`);
+      reload();
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggle(owner: Owner) {
+    if (rowBusy !== null) return;
+    setNotice(null);
+    setFormError(null);
+    setRowBusy(owner.id);
+    try {
+      const updated = await api.updateOwner(owner.id, { active: !owner.active });
+      setNotice(
+        updated.active
+          ? `${updated.name} reactivated.`
+          : `${updated.name} deactivated. Their name stays on past records.`,
+      );
+      reload();
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setRowBusy(null);
+    }
+  }
+
+  return (
+    <section className="section">
+      <h2 className="serif">Family members</h2>
+      <p className="section-intro muted">
+        Owners are the people (or “Joint”) you can assign assets and loans to. Active owners appear
+        as tabs on the dashboard. Separate sign-in accounts for family members are not available
+        yet.
+      </p>
+      {loading ? (
+        <Loading label="Loading family members…" />
+      ) : error ? (
+        <ErrorBlock message={error} onRetry={reload} />
+      ) : (
+        <>
+          <div className="ledger owners-list">
+            {(owners ?? []).map((owner) => (
+              <div
+                key={owner.id}
+                className="row"
+                style={{ gridTemplateColumns: 'minmax(0,1fr) auto auto', alignItems: 'center' }}
+              >
+                <span>{owner.name}</span>
+                <span className="tag">{owner.active ? 'Active' : 'Inactive'}</span>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => void toggle(owner)}
+                  disabled={rowBusy === owner.id || (owner.active && activeCount <= 1)}
+                  title={
+                    owner.active && activeCount <= 1 ? 'At least one active owner is needed' : undefined
+                  }
+                >
+                  {rowBusy === owner.id ? 'Saving…' : owner.active ? 'Deactivate' : 'Reactivate'}
+                </button>
+              </div>
+            ))}
+          </div>
+          <form className="form settings-form" onSubmit={handleAdd} noValidate>
+            <Field
+              label="Add family member"
+              htmlFor="owner-name"
+              hint="For example a spouse, parent, or Joint for shared ownership."
+            >
+              <input
+                id="owner-name"
+                className="input"
+                type="text"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="e.g. Family member"
+                autoComplete="off"
+              />
+            </Field>
+            {formError && <ErrorNote message={formError} />}
+            {notice && <Notice>{notice}</Notice>}
+            <div className="form-actions">
+              <button type="submit" className="btn" disabled={busy}>
+                {busy ? 'Adding…' : 'Add family member'}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
+    </section>
   );
 }
 

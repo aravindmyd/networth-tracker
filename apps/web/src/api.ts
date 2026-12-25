@@ -127,6 +127,12 @@ export interface AuthOut {
   csrf_token: string;
 }
 
+export interface Owner {
+  id: number;
+  name: string;
+  active: boolean;
+}
+
 export interface RegisterInput {
   household_name: string;
   name: string;
@@ -358,7 +364,15 @@ export const api = {
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
 
   // Net worth
-  netWorth: () => request<NetWorth>('/networth'),
+  netWorth: (owner?: string) =>
+    request<NetWorth>(owner ? `/networth?owner=${encodeURIComponent(owner)}` : '/networth'),
+
+  // Owners (family members)
+  listOwners: () => request<Owner[]>('/owners'),
+  createOwner: (name: string) =>
+    request<Owner>('/owners', { method: 'POST', body: { name } }),
+  updateOwner: (id: number, body: { name?: string; active?: boolean }) =>
+    request<Owner>(`/owners/${id}`, { method: 'PATCH', body }),
 
   // Assets
   listAssets: (status: AssetStatusFilter) => request<Asset[]>(`/assets?status=${status}`),

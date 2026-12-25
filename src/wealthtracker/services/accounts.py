@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import hash_password, verify_password
@@ -44,7 +44,17 @@ async def list_owners(session: AsyncSession, household_id: int) -> list[Owner]:
 
 
 async def create_owner(session: AsyncSession, household_id: int, payload: OwnerCreate) -> Owner:
-    owner = Owner(household_id=household_id, name=payload.name, active=True)
+    name = payload.name.strip()
+    if not name:
+        raise DomainError("owner name is required")
+    existing = await session.scalar(
+        select(Owner).where(
+            Owner.household_id == household_id, func.lower(Owner.name) == name.lower()
+        )
+    )
+    if existing is not None:
+        raise DomainError("an owner with this name already exists")
+    owner = Owner(household_id=household_id, name=name, active=True)
     session.add(owner)
     await session.flush()
     await record_activity(
@@ -65,7 +75,22 @@ async def update_owner(
     owner = await session.get(Owner, owner_id)
     if owner is None or owner.household_id != household_id:
         raise NotFoundError("owner not found")
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("name") is not None:
+        name = str(data["name"]).strip()
+        if not name:
+            raise DomainError("owner name is required")
+        duplicate = await session.scalar(
+            select(Owner).where(
+                Owner.household_id == household_id,
+                func.lower(Owner.name) == name.lower(),
+                Owner.id != owner.id,
+            )
+        )
+        if duplicate is not None:
+            raise DomainError("an owner with this name already exists")
+        data["name"] = name
+    for key, value in data.items():
         if value is not None:
             setattr(owner, key, value)
     await session.commit()

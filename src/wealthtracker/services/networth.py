@@ -8,47 +8,91 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.formatting import format_percent
+from wealthtracker.domain.money import round_paise
 from wealthtracker.domain.networth import Liability, LiabilityBasis, emi_ratio, liability_total
 from wealthtracker.models import Asset, IncomeRecord, Loan
 
 
-async def compute_net_worth(
-    session: AsyncSession, household_id: int, basis: LiabilityBasis = LiabilityBasis.REMAINING_TOTAL
-) -> dict:
-    """Aggregate active assets and loans into a net-worth summary."""
-    asset_rows = (
-        await session.execute(
-            select(
-                Asset.category,
-                func.coalesce(func.sum(Asset.current_value_paise), 0),
-                func.coalesce(func.sum(Asset.invested_paise), 0),
+async def _asset_rows(
+    session: AsyncSession, household_id: int, owner: str | None
+) -> list[tuple[str, int, int]]:
+    """Return ``(category, value_paise, invested_paise)`` rows, optionally allocated to an owner."""
+    if owner is None:
+        rows = (
+            await session.execute(
+                select(
+                    Asset.category,
+                    func.coalesce(func.sum(Asset.current_value_paise), 0),
+                    func.coalesce(func.sum(Asset.invested_paise), 0),
+                )
+                .where(Asset.household_id == household_id, Asset.status == "active")
+                .group_by(Asset.category)
+                .order_by(func.sum(Asset.current_value_paise).desc())
             )
-            .where(Asset.household_id == household_id, Asset.status == "active")
-            .group_by(Asset.category)
-            .order_by(func.sum(Asset.current_value_paise).desc())
-        )
-    ).all()
+        ).all()
+        return [(category, int(value), int(invested)) for category, value, invested in rows]
 
-    assets_paise = sum(int(row[1]) for row in asset_rows)
-    invested_paise = sum(int(row[2]) for row in asset_rows)
+    assets = (
+        (
+            await session.execute(
+                select(Asset).where(Asset.household_id == household_id, Asset.status == "active")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    aggregated: dict[str, tuple[int, int]] = {}
+    for asset in assets:
+        raw_share = (asset.owner_allocations or {}).get(owner)
+        if raw_share in (None, ""):
+            continue
+        share = Decimal(str(raw_share))
+        if share <= 0:
+            continue
+        value = int(
+            round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100))
+        )
+        invested = int(round_paise(Decimal(int(asset.invested_paise)) * share / Decimal(100)))
+        previous_value, previous_invested = aggregated.get(asset.category, (0, 0))
+        aggregated[asset.category] = (previous_value + value, previous_invested + invested)
+    return sorted(
+        [(category, value, invested) for category, (value, invested) in aggregated.items()],
+        key=lambda row: row[1],
+        reverse=True,
+    )
+
+
+async def compute_net_worth(
+    session: AsyncSession,
+    household_id: int,
+    basis: LiabilityBasis = LiabilityBasis.REMAINING_TOTAL,
+    owner: str | None = None,
+) -> dict:
+    """Aggregate active assets and loans into a net-worth summary.
+
+    With ``owner``, assets are included at that owner's share (from ``owner_allocations``)
+    and loans are limited to loans tagged with that owner. Income stays household-level.
+    """
+    rows = await _asset_rows(session, household_id, owner)
+    assets_paise = sum(value for _, value, _ in rows)
+    invested_paise = sum(invested for _, _, invested in rows)
 
     asset_lines = []
-    for category, value, invested in asset_rows:
-        share = (Decimal(int(value)) / Decimal(assets_paise) * 100) if assets_paise else Decimal(0)
+    for category, value, invested in rows:
+        share = (Decimal(value) / Decimal(assets_paise) * 100) if assets_paise else Decimal(0)
         asset_lines.append(
             {
                 "category": category,
-                "value_paise": int(value),
-                "invested_paise": int(invested),
+                "value_paise": value,
+                "invested_paise": invested,
                 "share_pct": format_percent(share),
             }
         )
 
-    loans = (
-        (await session.execute(select(Loan).where(Loan.household_id == household_id, Loan.status == "active")))
-        .scalars()
-        .all()
-    )
+    loan_query = select(Loan).where(Loan.household_id == household_id, Loan.status == "active")
+    if owner is not None:
+        loan_query = loan_query.where(Loan.owner == owner)
+    loans = (await session.execute(loan_query)).scalars().all()
     liabilities = [
         Liability(principal=loan.outstanding_principal_paise, remaining_total=loan.remaining_total_paise)
         for loan in loans

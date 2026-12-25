@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   api,
@@ -6,6 +6,7 @@ import {
   type Asset,
   type Loan,
   type NetWorth,
+  type Owner,
   type Snapshot,
 } from '../api';
 import { ActivityFeed } from '../components/ActivityFeed';
@@ -36,37 +37,68 @@ interface DashboardData {
   soldAssets: Asset[];
   activity: Activity[];
   history: Snapshot[];
+  owners: Owner[];
 }
 
-// Owner tabs are a visual filter for now; the API returns household-wide figures.
-const OWNER_TABS: TabOption<string>[] = [
-  { value: 'household', label: 'Household' },
-  { value: 'aravindh', label: 'Aravindh' },
-  { value: 'jothika', label: 'Jothika' },
-  { value: 'joint', label: 'Joint' },
-];
+const HOUSEHOLD = '__household';
 
 export default function DashboardPage() {
-  const [owner, setOwner] = useState('household');
+  const [owner, setOwner] = useState(HOUSEHOLD);
   const { data, loading, error, reload } = useApi<DashboardData>(async () => {
-    const [networth, activeLoans, closedLoans, soldAssets, activity, history] = await Promise.all([
-      api.netWorth(),
-      api.listLoans('active'),
-      api.listLoans('closed'),
-      api.listAssets('sold'),
-      api.listActivity(8),
-      api.listHistory(),
-    ]);
-    return { networth, activeLoans, closedLoans, soldAssets, activity, history };
-  }, []);
+    const ownerParam = owner === HOUSEHOLD ? undefined : owner;
+    const [networth, activeLoans, closedLoans, soldAssets, activity, history, owners] =
+      await Promise.all([
+        api.netWorth(ownerParam),
+        api.listLoans('active'),
+        api.listLoans('closed'),
+        api.listAssets('sold'),
+        api.listActivity(8),
+        api.listHistory(),
+        api.listOwners(),
+      ]);
+    return { networth, activeLoans, closedLoans, soldAssets, activity, history, owners };
+  }, [owner]);
+
+  // If the selected owner is deactivated or renamed in Settings, fall back to the household view.
+  useEffect(() => {
+    if (owner !== HOUSEHOLD && data && !data.owners.some((o) => o.active && o.name === owner)) {
+      setOwner(HOUSEHOLD);
+    }
+  }, [data, owner]);
+
+  const filterOwner = owner === HOUSEHOLD ? null : owner;
+  const ownerOptions: TabOption<string>[] = [
+    { value: HOUSEHOLD, label: 'Household' },
+    ...(data?.owners ?? [])
+      .filter((o) => o.active)
+      .map((o) => ({ value: o.name, label: o.name })),
+  ];
+
+  let viewData: DashboardData | undefined;
+  if (data) {
+    viewData = filterOwner
+      ? {
+          ...data,
+          networth: data.networth,
+          activeLoans: data.activeLoans.filter((loan) => loan.owner === filterOwner),
+          closedLoans: data.closedLoans.filter((loan) => loan.owner === filterOwner),
+          soldAssets: data.soldAssets.filter((asset) => {
+            const share = (asset.owner_allocations ?? {})[filterOwner];
+            return share !== undefined && share !== null && Number(share) > 0;
+          }),
+          history: [],
+        }
+      : data;
+  }
 
   return (
     <div className="page">
       <PageHead
         title="Dashboard"
+        sub={filterOwner ? `Showing ${filterOwner}'s share of assets and loans` : undefined}
         actions={
           <>
-            <Tabs label="Owner" value={owner} options={OWNER_TABS} onChange={setOwner} bare />
+            <Tabs label="Owner" value={owner} options={ownerOptions} onChange={setOwner} bare />
             <Link to="/loans" className="btn">
               Record payment
             </Link>
@@ -76,7 +108,7 @@ export default function DashboardPage() {
 
       {loading && !data && <Loading label="Loading your ledger…" />}
       {error && <ErrorBlock message={error} onRetry={reload} />}
-      {data && <DashboardContent data={data} />}
+      {viewData && <DashboardContent data={viewData} />}
     </div>
   );
 }

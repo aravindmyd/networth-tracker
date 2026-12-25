@@ -182,12 +182,14 @@ function AddAssetForm({
 }) {
   const [category, setCategory] = useState<AssetCategory>('business');
   const [name, setName] = useState('');
+  const [owner, setOwner] = useState('');
   const [invested, setInvested] = useState('');
   const [current, setCurrent] = useState('');
   const [acquiredOn, setAcquiredOn] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { data: owners } = useApi(() => api.listOwners(), []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -214,6 +216,7 @@ function AddAssetForm({
       invested_paise: investedPaise,
       current_value_paise: currentPaise,
     };
+    if (owner) body.owner_allocations = { [owner]: 100 };
     if (acquiredOn) body.acquired_on = acquiredOn;
     if (notes.trim()) body.notes = notes.trim();
 
@@ -261,6 +264,27 @@ function AddAssetForm({
               placeholder="e.g. Family home"
               autoComplete="off"
             />
+          </Field>
+          <Field
+            label="Owner"
+            htmlFor="asset-owner"
+            hint="Who owns this asset. Add family members in Settings."
+          >
+            <select
+              id="asset-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {(owners ?? [])
+                .filter((option) => option.active)
+                .map((option) => (
+                  <option key={option.id} value={option.name}>
+                    {option.name}
+                  </option>
+                ))}
+            </select>
           </Field>
           <Field label="Invested amount (₹)" htmlFor="asset-invested" hint="What it cost, including purchase costs.">
             <input

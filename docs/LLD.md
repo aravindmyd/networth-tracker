@@ -220,6 +220,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - `net_worth = assets − liabilities`.
 - `emi_ratio = monthly_emi / monthly_income × 100`; `None` if income ≤ 0; `surplus = income − EMI`.
 - Only `status = active` records are included; sold/archived/closed are excluded from current totals and remain in history.
+- **Owner view** (`?owner=<name>`): assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); loans are limited to loans tagged with that owner; income stays household-level. With no `owner`, the household totals use full asset values and all active loans.
 
 ### 6.5 Disposal `[built]`
 - `realised_gain = proceeds − selling_expenses − cost_basis`.
@@ -259,7 +260,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 **Net worth** `[built]`
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/networth?basis=remaining_total\|principal` | summary: assets, liabilities, net worth, invested, monthly EMI, income, EMI ratio, category lines |
+| GET | `/networth?basis=remaining_total\|principal&owner=` | summary: assets, liabilities, net worth, invested, monthly EMI, income, EMI ratio, category lines; `owner` shows that owner's share |
 
 **Assets** `[built]` (list pagination/filters `[planned]`)
 | Method | Path | Purpose |
@@ -440,11 +441,13 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income,
 history/activity and metal-rate** services + REST; MCP server (13 tools + resources); SQLite/Postgres config;
-Docker/Compose/Just/Alembic; **61 backend tests**; React SPA in `apps/web` (see §16).
+Docker/Compose/Just/Alembic; **62 backend tests**; React SPA in `apps/web` (see §16) with family-member
+(owner) management in Settings, real owner tabs on the Dashboard and owner-filtered net worth, and owner
+selection when adding assets/loans.
 
 **Next (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints.
-2. User invites (multiple logins per household), TOTP 2FA.
+2. User invites (separate logins for family members; owners are labels, not logins), TOTP 2FA.
 3. Jobs + email + live metal-rate provider; reminders + `GET /upcoming`.
 4. Harden API: error envelope, `Idempotency-Key`, pagination, date filters, typed MCP output schemas.
 5. Partial disposals (quantity fields), loan term recast on PATCH, schedule/payment detail enhancements.
