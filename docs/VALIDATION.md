@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 95 passed
+just test        # pytest -q  → currently 99 passed
 just test-cov    # coverage report
 ```
 
-Expected after the global-owner-filter + investment-ledger milestone: **95 passed**, `ruff` clean.
+Expected after the GoodReturns metal-rate provider change: **99 passed**, `ruff` clean.
 
 ## Local run
 
@@ -161,6 +161,12 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
     (value update to ₹10,000) and over-redemption (₹70,000) show server errors; valid redemption edit to
     ₹30,000 → invested ₹37,500, value ₹50,000, realised gain ₹7,500. No valuation/sale forms on investment
     assets. Full model: `docs/INVESTMENT_LEDGER.md`; owner filter: `docs/OWNER_FILTER.md`.
+- **Metal-rate provider change**: live fetch from GoodReturns Chennai verified on 25 Dec 2026 —
+  `gold24k_per_gram=12726.00`, `gold22k_per_gram=11665.00`, `gold18k_per_gram=9545.00`,
+  `silver999_per_gram=165.00` (matches the Chennai gold/silver pages, source `goodreturns.in Chennai`);
+  spot provider still available via `WT_METAL_PROVIDER=spot` (`gold-api.com spot × USD/INR`).
+  See `docs/METAL_RATES.md`. Existing stored spot rates remain until "Refresh live rates now" or the
+  10:00 IST job runs.
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
@@ -179,7 +185,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
-| `tests/integration/test_metals_service.py` | spot payload parsing, per-purity rate helpers, live refresh stores non-override rate + revalues assets, daily 10:00 IST scheduler job |
+| `tests/integration/test_metals_service.py` | GoodReturns Chennai gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), spot payload parsing, source labels for goodreturns/spot/custom city, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, daily 10:00 IST scheduler job |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 | `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
 
@@ -222,7 +228,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries
 - [x] Business returns: XIRR overall and per member (dated cash flows, terminal capital today), simple return, monthly return = month's profit ÷ opening capital
 - [x] Gold/silver assets: weight (g), purity (gold 999/916/750; silver 999/925), purchase price → auto current value from latest metal rates; revalued on rate change
-- [x] Daily metal-rate refresh at 10:00 Asia/Kolkata (APScheduler) from gold-api.com spot × USD/INR + on-demand "Refresh live rates now"
+- [x] Daily metal-rate refresh at 10:00 Asia/Kolkata (APScheduler) from **GoodReturns Chennai retail rates** by default (Indian duty/premium included; indicative, excluding GST/TCS/making charges) + on-demand "Refresh live rates now"; `WT_METAL_PROVIDER=spot` still available for the old gold-api.com × USD/INR conversion; see `docs/METAL_RATES.md`
 - [x] Investment accounts for NPS, EPF, stocks and mutual funds (`docs/INVESTMENT_LEDGER.md`): retirement category removed (existing assets mapped to NPS); monthly investments, redemptions with proportional cost basis + realised gain, value updates; ledger-synced invested/current value; validation (over-redemption, future dates, replay after edit/remove); valuation/disposal/PATCH/category-change blocked
 - [x] Investment account UI: stats (account value, invested cost, total gain + simple return, XIRR), newest-first statement with running Invested/Value after, type/month filters, add/edit/remove forms, opening investment/value handling, hiding generic valuation/sale forms
 - [x] Monthly income per family member; household total vs per-owner income in the EMI ratio

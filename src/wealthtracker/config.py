@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False
     session_ttl_days: int = 14
 
+    # Live metal-rate provider: "goodreturns" (Indian retail rates, default) or "spot"
+    # (international spot converted with USD/INR; excludes Indian duty/GST/premiums).
+    metal_provider: str = "goodreturns"
+    metal_goodreturns_gold_url: str = "https://www.goodreturns.in/gold-rates/chennai.html"
+    metal_goodreturns_silver_url: str = "https://www.goodreturns.in/silver-rates/chennai.html"
+    # Spot provider endpoints (used only when WT_METAL_PROVIDER=spot).
     metal_rate_base_url: str = ""
     metal_rate_api_key: str = ""
     metal_rate_gold_url: str = "https://api.gold-api.com/price/XAU"

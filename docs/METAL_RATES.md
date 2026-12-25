@@ -1,0 +1,101 @@
+# Metal rates (gold and silver)
+
+This document describes how live gold/silver rates are fetched, why the previous spot-based
+refresh was lower than Indian rates and how to configure the provider.
+
+## 1. Why the old rate was wrong
+
+The previous live refresh used international spot prices (gold-api.com XAU/XAG in USD per troy
+ounce) converted with USD/INR (open.er-api.com). That produces a **landed spot** number with no
+Indian import duty, GST, local premium or making charges — so it was about 17% below the retail
+gold rate in India and about 29% below the silver rate.
+
+Observed on 25 December 2026:
+
+| Rate (₹/gram) | Old spot conversion | GoodReturns Chennai | Difference |
+|---|---|---|---|
+| Gold 24K (999) | 10,872.69 | 12,726 | +17.0% |
+| Gold 22K (916) | 9,969.35 | 11,665 | +17.0% |
+| Gold 18K (750) | 8,162.68 | 9,545 | +16.9% |
+| Silver 999 | 127.76 | 165 | +29.1% |
+
+Source: `https://www.goodreturns.in/gold-rates/chennai.html` and
+`https://www.goodreturns.in/silver-rates/chennai.html` (GoodReturns rates are indicative and
+exclude GST, TCS and other levies/making charges; the app applies the per-gram rate as published).
+
+## 2. Provider behaviour
+
+`WT_METAL_PROVIDER` selects the live provider (default **`goodreturns`**):
+
+### `goodreturns` (default)
+
+- Fetches two GoodReturns city pages concurrently:
+  - gold: `WT_METAL_GOODRETURNS_GOLD_URL`, default
+    `https://www.goodreturns.in/gold-rates/chennai.html`
+  - silver: `WT_METAL_GOODRETURNS_SILVER_URL`, default
+    `https://www.goodreturns.in/silver-rates/chennai.html`
+- Parses the gold page intro sentence ("₹12,726 per gram for 24 karat gold…, ₹11,665 for 22
+  karat…, ₹9,545 for 18 karat…"). If the intro is missing/partial it falls back to the first data
+  row of the "Today Gold Price Per Gram" table. If 22K/18K are still missing they are derived
+  from 24K using 916/999 and 750/999. Gold 24K is stored as `gold24k_per_gram`, 22K as
+  `gold22k_per_gram`, 18K as `gold18k_per_gram` (directly reported values, not derived, when
+  present).
+- Parses silver from the intro ("₹165 per gram and ₹1,65,000 per kilogram"), falling back to the
+  per-kilogram value ÷ 1000 or the "Today Silver Price Per Gram/Kg" table first row. Stored as
+  `silver999_per_gram`; 925 sterling is derived at valuation time as 999 × 925/999.
+- Stored `MetalRate.source` is derived from the gold URL city slug: `goodreturns.in Chennai`
+  (e.g. `.../gold-rates/mumbai.html` → `goodreturns.in Mumbai`).
+- Uses a 20 s timeout, follows redirects and sends `User-Agent: WealthTracker/0.1` (the site
+  returns 200 for this). Non-200 or unparseable pages raise, which the refresh endpoint returns
+  as 502 with a clear message; the scheduler logs the failure and the **last known rate is kept**
+  (it does not silently fall back to spot).
+
+### `spot` (optional)
+
+Set `WT_METAL_PROVIDER=spot` to use the old international spot conversion:
+`WT_METAL_RATE_GOLD_URL` (default `https://api.gold-api.com/price/XAU`),
+`WT_METAL_RATE_SILVER_URL` (`.../XAG`), `WT_METAL_RATE_FX_URL`
+(`https://open.er-api.com/v6/latest/USD`). Source label `gold-api.com spot × USD/INR`.
+Useful only for testing/comparison; it excludes Indian duty.
+
+Any other provider value raises `unknown metal rate provider`.
+
+## 3. Refresh triggers and revaluation (unchanged)
+
+- Daily APScheduler job `daily_metal_rate_refresh` at `WT_METAL_RATE_REFRESH_HOUR:00`
+  (default 10:00 Asia/Kolkata), started in the FastAPI lifespan unless
+  `WT_METAL_SCHEDULER_ENABLED=false`.
+- `POST /api/v1/metal-rates/refresh` and the Settings button **Refresh live rates now** run the
+  same flow immediately.
+- Each refresh stores a new `metal_rates` row (`override=false`, source as above) and recomputes
+  all active gold/silver assets with `details.grams` and `details.purity` (see LLD §6.8). Manual
+  overrides (`PUT /metal-rates/override`) still create an override row and revalue immediately.
+- Existing stored rates from the old spot provider remain until the next refresh; click
+  **Refresh live rates now** after upgrading or wait for the 10:00 IST job. Business and
+  investment-account ledgers are unaffected.
+
+## 4. Files and tests
+
+- `src/wealthtracker/config.py` — `metal_provider`, `metal_goodreturns_gold_url`,
+  `metal_goodreturns_silver_url` (plus the spot URLs).
+- `src/wealthtracker/services/metal_rates.py` — `parse_goodreturns_gold_html`,
+  `parse_goodreturns_silver_html`, `_fetch_goodreturns`, `_fetch_spot`, `fetch_live_rates`,
+  `rate_source`; `refresh_metal_rates` stores `source=rate_source(settings)`.
+- `.env.example` documents the new variables.
+- `tests/integration/test_metals_service.py` — GoodReturns intro parsing (HTML entity ₹), table
+  fallback, silver per-kg fallback/table fallback, derived 22K/18K when absent, unparseable page
+  errors, source labels (goodreturns default/Chennai, custom Mumbai URL, spot), unknown provider
+  rejection, refresh + revalue with fake fetcher, daily 10:00 IST job.
+- Live verification on 25 Dec 2026:
+  `fetch_live_rates(Settings())` returned `gold24k_per_gram=12726.00`,
+  `gold22k_per_gram=11665.00`, `gold18k_per_gram=9545.00`, `silver999_per_gram=165.00`,
+  `source="goodreturns.in Chennai"` — matching the GoodReturns Chennai pages.
+
+## 5. Known limits
+
+- Scraping depends on GoodReturns page structure; if they change markup the refresh fails and
+  keeps the last rate until the parser is updated or a manual override is saved.
+- City is selected by URL (defaults Chennai). There is no markup/duty calculator; retail rates
+  are used directly. Manual override remains available for jeweller-specific rates including
+  making charges/GST.
+- GoodReturns publishes a single silver rate (treated as 999 fine); 925 sterling derives from it.

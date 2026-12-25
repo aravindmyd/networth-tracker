@@ -253,7 +253,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - Gold/silver assets store `details.grams` and `details.purity` (gold: 999/916/750; silver: 999/925). Purchase price = `invested_paise`.
 - Per-gram rupee rate by purity: gold 999→`gold24k_per_gram`, 916→`gold22k_per_gram` (or derived 24K×916/999), 750→`gold18k_per_gram` (or 24K×750/999); silver 999→`silver999_per_gram`, 925→999×925/999.
 - Current value = round_half_up(grams × rupees_per_gram × 100) paise. It is set on create/edit and recomputed for all active metal assets whenever a new `metal_rates` row is stored (manual override or live refresh). Metal assets without grams/purity keep their manual value.
-- **Daily job:** APScheduler `AsyncIOScheduler` (Asia/Kolkata) started in FastAPI lifespan runs `run_metal_rate_refresh` at `WT_METAL_RATE_REFRESH_HOUR:00` (default 10:00). It fetches XAU/XAG spot (USD per troy ounce) from gold-api.com and USD→INR from open.er-api.com, converts to rupee-per-gram rates (24K, 22K = ×916/999, 18K = ×750/999, silver 999), stores a non-override `MetalRate` (`source="gold-api.com spot × USD/INR"`) and revalues holdings. Failures are logged and the last known rates stay. `POST /metal-rates/refresh` triggers the same flow on demand; `WT_METAL_SCHEDULER_ENABLED=false` disables the scheduler.
+- **Daily job:** APScheduler `AsyncIOScheduler` (Asia/Kolkata) started in FastAPI lifespan runs `run_metal_rate_refresh` at `WT_METAL_RATE_REFRESH_HOUR:00` (default 10:00). The live provider is selected by `WT_METAL_PROVIDER` (default `goodreturns`): it fetches the GoodReturns city gold and silver pages (Chennai default: 24K/22K/18K per gram and silver 999 per gram — Indian retail rates including duty/premiums, excluding GST/TCS/making charges), stores a non-override `MetalRate` with `source="goodreturns.in Chennai"` and revalues holdings. `WT_METAL_PROVIDER=spot` instead converts gold-api.com XAU/XAG spot (USD/oz) × USD/INR from open.er-api.com (`source="gold-api.com spot × USD/INR"`; excludes Indian duty, so lower than retail). Failures are logged and the last known rates stay. `POST /metal-rates/refresh` triggers the same flow on demand; `WT_METAL_SCHEDULER_ENABLED=false` disables the scheduler. See `docs/METAL_RATES.md`.
 - UI: Add/Edit gold/silver shows weight (g), purity and purchase price with a live computed current-value preview; Settings has a "Refresh live rates now" button.
 
 ### 6.9 Snapshots `[planned]`
@@ -349,7 +349,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 `GET /history` (snapshots), `POST /history/snapshots` (manual/auto upsert; locked months are not overwritten),
 `GET /activity?entity_type=&entity_id=&limit=`. `GET /upcoming` and full date/actor filters `[planned]`.
 
-**Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live spot rates now; revalues metal assets).
+**Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live rates from the configured provider now — GoodReturns Chennai retail by default; revalues metal assets).
 **Agent tokens, import/export** `[planned]`: `GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`; `GET /export`, `GET /export/{module}.csv`, `POST /import`.
 
 ---
@@ -494,7 +494,7 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **95 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **99 backend tests**;
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member selector** across
 Dashboard, Assets, Loans and Insurance (persisted; owner-scoped asset values, owner-filtered loans/policies, owner
 defaults on new forms; `docs/OWNER_FILTER.md`), **Dashboard Businesses list opening the shared business page**,
@@ -507,13 +507,14 @@ return, edit/remove entries; shared across all members; `docs/BUSINESS_LEDGER.md
 stocks and mutual funds** (monthly investments, redemptions with proportional cost basis, value updates, statement with
 running cost/value and type/month filters, gain/simple return/XIRR, edit/remove; `docs/INVESTMENT_LEDGER.md`),
 **edit/remove insurance policies**, **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid
-instalments hidden from the remaining schedule, **gold/silver valued from grams + purity** using rates refreshed daily
-at 10:00 IST, and **monthly income per family member**.
+instalments hidden from the remaining schedule, **gold/silver valued from grams + purity** using Indian retail rates
+from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL_PROVIDER=spot`) refreshed daily at
+10:00 IST, and **monthly income per family member**.
 
 **Next / known gaps (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
-3. Remaining automation: automatic month-end snapshots; EMI/premium/expiry reminder emails + `GET /upcoming` + Dashboard "Coming up". Live metal rates are spot-based (gold-api.com × USD/INR); add an optional Indian retail provider/markup if desired.
+3. Remaining automation: automatic month-end snapshots; EMI/premium/expiry reminder emails + `GET /upcoming` + Dashboard "Coming up". Metal rates use GoodReturns Chennai retail pages by default (spot fallback provider available via `WT_METAL_PROVIDER=spot`); add configurable city/markup if a different local market is needed.
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
 5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank/cash accounts, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.

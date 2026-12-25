@@ -1,10 +1,19 @@
-"""Metal rate service: latest rate, manual overrides and daily live refresh."""
+"""Metal rate service: latest rate, manual overrides and daily live refresh.
+
+Live rates default to Indian retail rates published by GoodReturns for a city (Chennai by
+default). ``WT_METAL_PROVIDER=spot`` switches to the international spot provider
+(gold-api.com XAU/XAG × USD/INR), which excludes Indian import duty/GST/premiums and is
+therefore lower than local retail rates. The provider used is recorded in ``MetalRate.source``.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import html as html_lib
+import re
 from collections.abc import Awaitable, Callable
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import select
@@ -17,6 +26,12 @@ from wealthtracker.schemas import MetalRateOverride
 from wealthtracker.services import assets as assets_service
 
 RatesFetcher = Callable[[Settings], Awaitable[dict[str, Decimal]]]
+_TWO_DP = Decimal("0.01")
+_HTTP_HEADERS = {"User-Agent": "WealthTracker/0.1"}
+_GOODRETURNS_HEADERS = {
+    "User-Agent": "WealthTracker/0.1",
+    "Accept": "text/html,application/xhtml+xml",
+}
 
 
 def _dec(value: str | None) -> Decimal | None:
@@ -33,11 +48,126 @@ def parse_spot_payloads(
     return rates_from_spot(gold_usd, silver_usd, usd_inr)
 
 
-async def fetch_live_rates(settings: Settings | None = None) -> dict[str, Decimal]:
-    """Fetch spot gold/silver (USD per troy ounce) and USD→INR, returning rupee per-gram rates."""
-    settings = settings or Settings()
-    headers = {"User-Agent": "WealthTracker/0.1"}
-    async with httpx.AsyncClient(timeout=20, headers=headers) as client:
+# --- GoodReturns (Indian city retail rates) HTML parsing ---
+
+
+def _plain_text(fragment: str) -> str:
+    """Strip tags/scripts, decode entities (e.g. ``&#x20b9;``) and collapse whitespace."""
+    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", fragment)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = html_lib.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _rupees(raw: str) -> Decimal:
+    return Decimal(raw.replace(",", "")).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+
+
+def _intro_section(html_text: str) -> str:
+    match = re.search(
+        r'(?is)<section[^>]*id="gr_top_intro_content"[^>]*>(.*?)</section>', html_text
+    )
+    return match.group(1) if match else ""
+
+
+def _table_first_row_cells(html_text: str, heading: str) -> list[str]:
+    """Plain-text cells of the first body row in the table following a section heading."""
+    table = re.search(rf"(?is){heading}.*?<tbody[^>]*>(.*?)</tbody>", html_text)
+    if not table:
+        return []
+    row = re.search(r"(?is)<tr[^>]*>(.*?)</tr>", table.group(1))
+    if not row:
+        return []
+    return [_plain_text(cell) for cell in re.findall(r"(?is)<td[^>]*>(.*?)</td>", row.group(1))]
+
+
+def parse_goodreturns_gold_html(html_text: str) -> dict[str, Decimal]:
+    """Parse a GoodReturns city gold page into 24K/22K/18K per-gram INR rates.
+
+    Primary source is the intro sentence ("₹12,726 per gram for 24 karat gold…"); fallback is
+    the first data row of the "Today Gold Price Per Gram" table. Missing 22K/18K rates are
+    derived from 24K using 916/999 and 750/999. Raises ``ValueError`` if 24K cannot be found.
+    """
+    rates: dict[str, Decimal] = {}
+    intro = _plain_text(_intro_section(html_text))
+    for key, karat in (
+        ("gold24k_per_gram", "24"),
+        ("gold22k_per_gram", "22"),
+        ("gold18k_per_gram", "18"),
+    ):
+        match = re.search(
+            rf"₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s+per gram for\s+{karat}\s+karat", intro, re.I
+        )
+        if match:
+            rates[key] = _rupees(match.group(1))
+
+    if len(rates) < 3:
+        cells = _table_first_row_cells(html_text, "Today Gold Price Per Gram")
+        for key, cell in zip(
+            ("gold24k_per_gram", "gold22k_per_gram", "gold18k_per_gram"), cells[1:4], strict=False
+        ):
+            amount = re.search(r"₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)", cell)
+            if amount:
+                rates[key] = _rupees(amount.group(1))
+
+    gold24 = rates.get("gold24k_per_gram")
+    if gold24 is None or gold24 <= 0:
+        raise ValueError("could not parse 24K gold rate from GoodReturns page")
+    rates.setdefault(
+        "gold22k_per_gram",
+        (gold24 * Decimal("916") / Decimal("999")).quantize(_TWO_DP, rounding=ROUND_HALF_UP),
+    )
+    rates.setdefault(
+        "gold18k_per_gram",
+        (gold24 * Decimal("750") / Decimal("999")).quantize(_TWO_DP, rounding=ROUND_HALF_UP),
+    )
+    return rates
+
+
+def parse_goodreturns_silver_html(html_text: str) -> Decimal:
+    """Parse a GoodReturns city silver page into the 999 per-gram INR rate."""
+    intro = _plain_text(_intro_section(html_text))
+    value: Decimal | None = None
+    per_gram = re.search(r"₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s+per gram", intro, re.I)
+    if per_gram:
+        value = _rupees(per_gram.group(1))
+    else:
+        per_kg = re.search(r"₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s+per kilogram", intro, re.I)
+        if per_kg:
+            value = (_rupees(per_kg.group(1)) / Decimal("1000")).quantize(
+                _TWO_DP, rounding=ROUND_HALF_UP
+            )
+        else:
+            cells = _table_first_row_cells(html_text, "Today Silver Price Per Gram")
+            if len(cells) > 1:
+                amount = re.search(r"₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)", cells[1])
+                if amount:
+                    value = _rupees(amount.group(1))
+    if value is None or value <= 0:
+        raise ValueError("could not parse silver rate from GoodReturns page")
+    return value
+
+
+async def _fetch_goodreturns(settings: Settings) -> dict[str, Decimal]:
+    async with httpx.AsyncClient(
+        timeout=20, headers=_GOODRETURNS_HEADERS, follow_redirects=True
+    ) as client:
+        gold_resp, silver_resp = await asyncio.gather(
+            client.get(settings.metal_goodreturns_gold_url),
+            client.get(settings.metal_goodreturns_silver_url),
+        )
+    for response, label in ((gold_resp, "gold"), (silver_resp, "silver")):
+        if response.status_code != 200:
+            raise RuntimeError(
+                f"GoodReturns returned {response.status_code} for {label} rates"
+            )
+    gold = parse_goodreturns_gold_html(gold_resp.text)
+    silver = parse_goodreturns_silver_html(silver_resp.text)
+    return {**gold, "silver999_per_gram": silver}
+
+
+async def _fetch_spot(settings: Settings) -> dict[str, Decimal]:
+    async with httpx.AsyncClient(timeout=20, headers=_HTTP_HEADERS) as client:
         gold_resp, silver_resp, fx_resp = await asyncio.gather(
             client.get(settings.metal_rate_gold_url),
             client.get(settings.metal_rate_silver_url),
@@ -47,6 +177,30 @@ async def fetch_live_rates(settings: Settings | None = None) -> dict[str, Decima
         if response.status_code != 200:
             raise RuntimeError(f"metal rate provider returned {response.status_code} for {label}")
     return parse_spot_payloads(gold_resp.json(), silver_resp.json(), fx_resp.json())
+
+
+async def fetch_live_rates(settings: Settings | None = None) -> dict[str, Decimal]:
+    """Fetch live per-gram INR rates from the configured provider."""
+    settings = settings or Settings()
+    provider = settings.metal_provider.strip().lower()
+    if provider == "goodreturns":
+        return await _fetch_goodreturns(settings)
+    if provider == "spot":
+        return await _fetch_spot(settings)
+    raise RuntimeError(f"unknown metal rate provider: {settings.metal_provider}")
+
+
+def rate_source(settings: Settings | None = None) -> str:
+    """Human-readable source label stored with a live rate."""
+    settings = settings or Settings()
+    provider = settings.metal_provider.strip().lower()
+    if provider == "spot":
+        return "gold-api.com spot × USD/INR"
+    if provider == "goodreturns":
+        slug = urlparse(settings.metal_goodreturns_gold_url).path.rstrip("/").rsplit("/", 1)[-1]
+        city = slug.removesuffix(".html").replace("-", " ").strip().title()
+        return f"goodreturns.in {city}" if city else "goodreturns.in"
+    return settings.metal_provider
 
 
 async def latest_rate(session: AsyncSession) -> MetalRate | None:
@@ -82,7 +236,7 @@ async def refresh_metal_rates(
         gold22k_per_gram=rates["gold22k_per_gram"],
         gold18k_per_gram=rates["gold18k_per_gram"],
         silver999_per_gram=rates["silver999_per_gram"],
-        source="gold-api.com spot × USD/INR",
+        source=rate_source(settings),
         override=False,
     )
     session.add(rate)

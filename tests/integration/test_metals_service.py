@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from wealthtracker.config import Settings
 from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
 from wealthtracker.jobs.scheduler import create_scheduler
@@ -7,6 +9,46 @@ from wealthtracker.models import Asset, Household
 from wealthtracker.schemas import AssetCreate, MetalRateOverride
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import metal_rates as metal_rates_service
+
+GOLD_INTRO_HTML = """
+<html><body>
+<section id="gr_top_intro_content">
+  <div><div class="gr-intro-content"><p>Today's gold price in Chennai stands at
+  <strong>&#x20b9;12,726</strong> per gram for 24 karat gold (99.9&percnt; purity),
+  <strong>&#x20b9;11,665</strong> per gram for 22 karat gold (91.6&percnt; purity), and
+  <strong>&#x20b9;9,545</strong> per gram for 18 karat gold (75&percnt; purity).</p></div></div>
+</section>
+</body></html>
+"""
+
+GOLD_TABLE_HTML = """
+<html><body>
+<h2>Today Gold Price Per Gram in Chennai (INR)</h2>
+<table class="gr-table"><tbody>
+  <tr><td>1</td><td>₹12,726 (+28)</td><td>₹11,665 (+25)</td><td>₹9,545 (+20)</td></tr>
+  <tr><td>10</td><td>₹1,27,260</td><td>₹1,16,650</td><td>₹95,450</td></tr>
+</tbody></table>
+</body></html>
+"""
+
+SILVER_INTRO_HTML = """
+<html><body>
+<section id="gr_top_intro_content">
+  <p>The price of silver in Chennai today is <strong>&#x20b9;165</strong> per gram and
+  <strong>&#x20b9;1,65,000</strong> per kilogram.</p>
+</section>
+</body></html>
+"""
+
+SILVER_TABLE_HTML = """
+<html><body>
+<h2>Today Silver Price Per Gram/Kg in Chennai (INR)</h2>
+<table class="gr-table"><tbody>
+  <tr><td>1</td><td>₹165</td><td>₹160</td><td>+ ₹5</td></tr>
+  <tr><td>1000</td><td>₹1,65,000</td><td>₹1,60,000</td><td>+ ₹5,000</td></tr>
+</tbody></table>
+</body></html>
+"""
 
 
 async def test_parse_spot_payloads():
@@ -17,6 +59,62 @@ async def test_parse_spot_payloads():
     assert Decimal("99") < rates["silver999_per_gram"] < Decimal("100")
     assert rates["gold22k_per_gram"] < rates["gold24k_per_gram"]
     assert rates["gold18k_per_gram"] < rates["gold22k_per_gram"]
+
+
+def test_parse_goodreturns_pages_from_intro():
+    gold = metal_rates_service.parse_goodreturns_gold_html(GOLD_INTRO_HTML)
+    assert gold == {
+        "gold24k_per_gram": Decimal("12726.00"),
+        "gold22k_per_gram": Decimal("11665.00"),
+        "gold18k_per_gram": Decimal("9545.00"),
+    }
+    assert metal_rates_service.parse_goodreturns_silver_html(SILVER_INTRO_HTML) == Decimal("165.00")
+
+
+def test_parse_goodreturns_pages_from_table_and_kg_fallback():
+    gold = metal_rates_service.parse_goodreturns_gold_html(GOLD_TABLE_HTML)
+    assert gold["gold24k_per_gram"] == Decimal("12726.00")
+    assert gold["gold22k_per_gram"] == Decimal("11665.00")
+    assert gold["gold18k_per_gram"] == Decimal("9545.00")
+    assert metal_rates_service.parse_goodreturns_silver_html(SILVER_TABLE_HTML) == Decimal("165.00")
+
+    # Silver intro with only the per-kilogram price converts to per-gram.
+    kg_only = (
+        '<section id="gr_top_intro_content"><p>Silver today is '
+        "<strong>₹1,65,000</strong> per kilogram.</p></section>"
+    )
+    assert metal_rates_service.parse_goodreturns_silver_html(kg_only) == Decimal("165.00")
+
+    # If 22K/18K are absent from the page they are derived from 24K.
+    only_24k = (
+        '<section id="gr_top_intro_content"><p>Today gold stands at '
+        "<strong>₹12,726</strong> per gram for 24 karat gold.</p></section>"
+    )
+    derived = metal_rates_service.parse_goodreturns_gold_html(only_24k)
+    assert derived["gold24k_per_gram"] == Decimal("12726.00")
+    assert derived["gold22k_per_gram"] == Decimal("11668.68")  # 12726 × 916 ÷ 999
+    assert derived["gold18k_per_gram"] == Decimal("9554.05")  # 12726 × 750 ÷ 999
+
+    with pytest.raises(ValueError, match="could not parse 24K gold rate"):
+        metal_rates_service.parse_goodreturns_gold_html("<html><body>blocked</body></html>")
+    with pytest.raises(ValueError, match="could not parse silver rate"):
+        metal_rates_service.parse_goodreturns_silver_html("<html><body>blocked</body></html>")
+
+
+def test_rate_source_labels():
+    assert metal_rates_service.rate_source(Settings()) == "goodreturns.in Chennai"
+    assert metal_rates_service.rate_source(Settings(metal_provider="spot")) == (
+        "gold-api.com spot × USD/INR"
+    )
+    custom = Settings(
+        metal_goodreturns_gold_url="https://www.goodreturns.in/gold-rates/mumbai.html"
+    )
+    assert metal_rates_service.rate_source(custom) == "goodreturns.in Mumbai"
+
+
+async def test_unknown_metal_provider_is_rejected():
+    with pytest.raises(RuntimeError, match="unknown metal rate provider"):
+        await metal_rates_service.fetch_live_rates(Settings(metal_provider="bogus"))
 
 
 def test_metal_value_helpers():
@@ -77,7 +175,7 @@ async def test_refresh_metal_rates_stores_rate_and_revalues(session):
     )
     assert rate.override is False
     assert rate.gold22k_per_gram == Decimal("9500.00")
-    assert rate.source and "gold-api.com" in rate.source
+    assert rate.source == "goodreturns.in Chennai"
 
     refreshed_asset = await session.get(Asset, gold.id)
     assert refreshed_asset.current_value_paise == 9_500_000
