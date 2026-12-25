@@ -65,13 +65,16 @@ function assetsSubtitle(
   count: number | undefined,
   status: AssetStatusFilter,
   owner: string | null,
+  category: AssetCategory | 'all',
 ): string | undefined {
   if (count === undefined) return undefined;
   const countLabel =
     status === 'all'
       ? `${count} ${count === 1 ? 'asset' : 'assets'} in total`
       : `${count} ${status} ${count === 1 ? 'asset' : 'assets'}`;
-  return owner ? `${countLabel} · ${owner}'s share` : countLabel;
+  const parts = [category === 'all' ? null : categoryLabel(category), countLabel];
+  if (owner) parts.push(`${owner}'s share`);
+  return parts.filter(Boolean).join(' · ');
 }
 
 export default function AssetsPage() {
@@ -81,9 +84,20 @@ export default function AssetsPage() {
   const [status, setStatus] = useState<AssetStatusFilter>('active');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
+  const categoryParam = params.get('category');
+  const categoryFilter: AssetCategory | 'all' = ASSET_CATEGORIES.some(
+    (option) => option.value === categoryParam,
+  )
+    ? (categoryParam as AssetCategory)
+    : 'all';
   const { data: assets, loading, error, reload } = useApi(
-    () => api.listAssets(status, ownerParam),
-    [status, ownerParam],
+    () =>
+      api.listAssets(
+        status,
+        ownerParam,
+        categoryFilter === 'all' ? undefined : categoryFilter,
+      ),
+    [status, ownerParam, categoryFilter],
   );
 
   // The mobile "Add new" sheet links to this page with ?new=1. Open the form even if the
@@ -116,20 +130,44 @@ export default function AssetsPage() {
     setShowForm(false);
     clearNewParam();
     setNotice(`${asset.name} added.`);
-    if (status !== 'active') {
+    if (categoryFilter !== 'all' && asset.category !== categoryFilter) {
+      // The new asset is outside the current type filter; show it by clearing the filter.
+      const next = new URLSearchParams(params);
+      next.delete('category');
+      next.delete('new');
+      setParams(next, { replace: true });
+    } else if (status !== 'active') {
       setStatus('active');
     } else {
       reload();
     }
   }
 
+  function changeCategory(value: string) {
+    const next = new URLSearchParams(params);
+    if (value === 'all') next.delete('category');
+    else next.set('category', value);
+    setParams(next, { replace: true });
+    setNotice(null);
+  }
+
   const empty = EMPTY_COPY[status];
+  const emptyTitle =
+    categoryFilter === 'all'
+      ? empty.title
+      : `No ${status === 'all' ? '' : `${status} `}assets in ${categoryLabel(categoryFilter)}`;
+  const emptyBody =
+    categoryFilter === 'all'
+      ? empty.body
+      : `No assets in ${categoryLabel(categoryFilter)} match this filter. Choose All types to see everything.`;
+  const totalValue = (assets ?? []).reduce((sum, asset) => sum + asset.current_value_paise, 0);
+  const totalInvested = (assets ?? []).reduce((sum, asset) => sum + asset.invested_paise, 0);
 
   return (
     <div className="page">
       <PageHead
         title="Assets"
-        sub={assetsSubtitle(assets?.length, status, owner)}
+        sub={assetsSubtitle(assets?.length, status, owner, categoryFilter)}
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>
@@ -148,28 +186,76 @@ export default function AssetsPage() {
       {showForm && (
         <AddAssetForm
           defaultOwner={owner ?? ''}
+          defaultCategory={categoryFilter === 'all' ? 'business' : categoryFilter}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
       )}
 
       <section className="section section-list">
-        <Tabs
-          label="Asset status"
-          value={status}
-          options={STATUS_TABS}
-          onChange={(value) => {
-            setStatus(value);
-            setNotice(null);
-          }}
-        />
+        <div className="filter-row">
+          <Tabs
+            label="Asset status"
+            value={status}
+            options={STATUS_TABS}
+            onChange={(value) => {
+              setStatus(value);
+              setNotice(null);
+            }}
+          />
+          <label className="type-filter">
+            <span className="field-label">Asset type</span>
+            <select
+              id="asset-type-filter"
+              className="input"
+              value={categoryFilter}
+              onChange={(event) => changeCategory(event.target.value)}
+              aria-label="Filter assets by type"
+            >
+              <option value="all">All types</option>
+              {ASSET_CATEGORIES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
 
         {loading ? (
           <Loading label="Loading assets…" />
         ) : error ? (
           <ErrorBlock message={error} onRetry={reload} />
-        ) : assets && assets.length === 0 ? (
-          <EmptyState title={empty.title}>{empty.body}</EmptyState>
+        ) : assets ? (
+          <div className="stat-strip stat-strip-3 section-stats">
+            <div className="stat">
+              <div className="stat-fig serif fig">{formatInr(totalValue)}</div>
+              <p className="stat-caption muted">
+                {categoryFilter === 'all'
+                  ? 'total value'
+                  : `${categoryLabel(categoryFilter).toLowerCase()} value`}
+                {owner ? ` · ${owner}'s share` : ''}
+              </p>
+            </div>
+            <div className="stat">
+              <div className="stat-fig serif fig">{formatInr(totalInvested)}</div>
+              <p className="stat-caption muted">
+                invested{categoryFilter === 'all' ? ' in total' : ''}
+              </p>
+            </div>
+            <div className="stat">
+              <div className="stat-fig serif fig">{assets.length}</div>
+              <p className="stat-caption muted">
+                {status === 'all'
+                  ? 'assets in total'
+                  : `${status} ${assets.length === 1 ? 'asset' : 'assets'}`}
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {loading ? null : error ? null : assets && assets.length === 0 ? (
+          <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
         ) : assets ? (
           <div className="ledger asset-ledger">
             <div className="ledger-head asset-cols">
@@ -205,14 +291,16 @@ export default function AssetsPage() {
 
 function AddAssetForm({
   defaultOwner,
+  defaultCategory,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
+  defaultCategory: AssetCategory;
   onCreated: (asset: Asset) => void;
   onCancel: () => void;
 }) {
-  const [category, setCategory] = useState<AssetCategory>('business');
+  const [category, setCategory] = useState<AssetCategory>(defaultCategory);
   const [name, setName] = useState('');
   const [owner, setOwner] = useState(defaultOwner);
   const [invested, setInvested] = useState('');

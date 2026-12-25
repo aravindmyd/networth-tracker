@@ -311,7 +311,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 **Assets** `[built]` (list pagination/filters `[planned]`)
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/assets?status=active\|sold\|archived\|all&owner=` | list; with `owner` returns only the member's assets valued at their share (business = ledger capital) `[built]` |
+| GET | `/assets?status=active\|sold\|archived\|all&category=&owner=` | list; `category` filters by asset type; with `owner` returns only the member's assets valued at their share (business = ledger capital) `[built]` |
 | POST | `/assets` | create (category, name, owners, invested, current value, dates, notes) |
 | GET | `/assets/{id}` | detail |
 | PATCH | `/assets/{id}` | edit fields; archive/restore via `status` (sold only through disposal) `[built]` |
@@ -330,7 +330,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 **Loans** `[built]`
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/loans?status=active\|closed\|all&type=&owner=` | list |
+| GET | `/loans?status=active\|closed\|all&type=&owner=` | list; `type` (personal/shop/gold/other) and `owner` (case-insensitive) filters combine with status `[built]` |
 | POST | `/loans` | create + generate schedule |
 | GET | `/loans/{id}` | detail |
 | PATCH | `/loans/{id}` | edit metadata any time; edit and rebuild terms (principal, rate, tenure, EMI, first due, opening paid) while active with no payments `[built]` |
@@ -496,7 +496,7 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **102 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **103 backend tests**;
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member selector** across
 Dashboard, Assets, Loans and Insurance (persisted; owner-scoped asset values, owner-filtered loans/policies, owner
 defaults on new forms; `docs/OWNER_FILTER.md`), **Dashboard Businesses list opening the shared business page**,
@@ -511,7 +511,10 @@ running cost/value and type/month filters, gain/simple return/XIRR, edit/remove;
 **edit/remove insurance policies**, **gold loans with start/closing dates, interest rate and actual closing date**
 plus **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid instalments hidden from the
 remaining schedule and **loan progress % visible on the bar (hover/aria) and in row meta**, **separate Bank and Cash
-asset categories** (single cash balance field), **gold/silver valued from grams + purity** using Indian retail rates
+asset categories** (single cash balance field), **asset type (category) filter and loan type filter** with
+**totals for the selected type/status/owner** on the Assets and Loans pages (URL params `?category=` and `?type=`,
+Add forms default to the active type), **clickable Dashboard balance-sheet category rows and loan-type liability
+breakdown** linking to the filtered Assets/Loans views, **gold/silver valued from grams + purity** using Indian retail rates
 from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL_PROVIDER=spot`) refreshed daily at
 10:00 IST, and **monthly income per family member**.
 

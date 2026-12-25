@@ -596,7 +596,11 @@ async def remove_business_transaction(
 
 
 async def list_assets_for_owner(
-    session: AsyncSession, household_id: int, status: str, owner: str
+    session: AsyncSession,
+    household_id: int,
+    status: str,
+    owner: str,
+    category: str | None = None,
 ) -> list[AssetOut]:
     """List assets visible to ``owner``, valued at that member's share.
 
@@ -604,12 +608,14 @@ async def list_assets_for_owner(
     member has a positive share are included, with current value and invested scaled).
     Business assets use the member's capital-account balance and contributed investments
     from the business ledger (included only when the member's capital balance is positive,
-    matching the owner-filtered net worth). The full asset record remains available from the
-    detail endpoint; this is a list view only.
+    matching the owner-filtered net worth). An optional ``category`` filters by asset type.
+    The full asset record remains available from the detail endpoint; this is a list view only.
     """
     query = select(Asset).where(Asset.household_id == household_id)
     if status != "all":
         query = query.where(Asset.status == status)
+    if category and category.strip():
+        query = query.where(Asset.category == category.strip())
     query = query.order_by(Asset.current_value_paise.desc(), Asset.id)
     assets = list((await session.execute(query)).scalars().all())
     target = owner_key(owner)

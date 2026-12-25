@@ -18,7 +18,7 @@ import {
   formatMonthShort,
   formatPercent,
 } from '../format';
-import { categoryLabel } from '../labels';
+import { LOAN_TYPES, categoryLabel } from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
@@ -86,6 +86,14 @@ function DashboardContent({
 }) {
   const { networth: nw, activeLoans, closedLoans, soldAssets, businesses, activity, history } =
     data;
+  const loanTypeBreakdown = LOAN_TYPES.map((option) => {
+    const items = activeLoans.filter((loan) => loan.type === option.value);
+    return {
+      ...option,
+      count: items.length,
+      total: items.reduce((sum, loan) => sum + loan.remaining_total_paise, 0),
+    };
+  }).filter((group) => group.count > 0);
 
   const sortedHistory = [...history].sort((a, b) => a.month.localeCompare(b.month));
   const chartHistory = sortedHistory.slice(-12);
@@ -174,7 +182,11 @@ function DashboardContent({
               {nw.asset_lines.map((line) => {
                 const share = Number.parseFloat(line.share_pct) || 0;
                 return (
-                  <div className="row bs-row" key={line.category}>
+                  <Link
+                    to={`/assets?category=${encodeURIComponent(line.category)}`}
+                    className="row row-link bs-row"
+                    key={line.category}
+                  >
                     <div className="bs-name">
                       <span>{categoryLabel(line.category)}</span>
                       <Meter value={share} className="bs-meter-m" />
@@ -183,7 +195,7 @@ function DashboardContent({
                     <span className="num d-only">{formatInr(line.value_paise)}</span>
                     <span className="num m-only">{formatCompact(line.value_paise)}</span>
                     <span className="num muted">{line.share_pct}</span>
-                  </div>
+                  </Link>
                 );
               })}
               <div className="row bs-row total">
@@ -204,6 +216,23 @@ function DashboardContent({
             <span className="num debit d-only">{formatInr(nw.liabilities_paise)}</span>
             <span className="num debit m-only">{formatCompact(nw.liabilities_paise)}</span>
           </div>
+          {loanTypeBreakdown.length > 0 && (
+            <div className="dash-loan-types">
+              {loanTypeBreakdown.map((group) => (
+                <Link
+                  key={group.value}
+                  to={`/loans?type=${group.value}`}
+                  className="row row-link liab-row liab-type-row"
+                >
+                  <span>
+                    {group.label} loans <span className="muted small">({group.count})</span>
+                  </span>
+                  <span className="num debit d-only">{formatInr(group.total)}</span>
+                  <span className="num debit m-only">{formatCompact(group.total)}</span>
+                </Link>
+              ))}
+            </div>
+          )}
           <p className="muted liab-note">
             {activeLoans.length > 0 ? (
               <>

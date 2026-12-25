@@ -536,9 +536,14 @@ export const api = {
     request<Owner>(`/owners/${id}`, { method: 'PATCH', body }),
 
   // Assets
-  listAssets: (status: AssetStatusFilter, owner?: string | null) => {
+  listAssets: (
+    status: AssetStatusFilter,
+    owner?: string | null,
+    category?: AssetCategory | null,
+  ) => {
     const query = new URLSearchParams({ status });
     if (owner) query.set('owner', owner);
+    if (category) query.set('category', category);
     return request<Asset[]>(`/assets?${query.toString()}`);
   },
   getAsset: (id: number) => request<Asset>(`/assets/${id}`),
@@ -582,9 +587,10 @@ export const api = {
     }),
 
   // Loans
-  listLoans: (status: LoanStatusFilter, owner?: string | null) => {
+  listLoans: (status: LoanStatusFilter, owner?: string | null, type?: LoanType | null) => {
     const query = new URLSearchParams({ status });
     if (owner) query.set('owner', owner);
+    if (type) query.set('type', type);
     return request<Loan[]>(`/loans?${query.toString()}`);
   },
   getLoan: (id: number) => request<Loan>(`/loans/${id}`),

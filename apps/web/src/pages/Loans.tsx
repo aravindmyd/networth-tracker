@@ -48,9 +48,13 @@ export default function LoansPage() {
   const [tab, setTab] = useState<LoanTab>('active');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
+  const typeParam = params.get('type');
+  const typeFilter: LoanType | 'all' = LOAN_TYPES.some((option) => option.value === typeParam)
+    ? (typeParam as LoanType)
+    : 'all';
   const { data: loans, loading, error, reload } = useApi(
-    () => api.listLoans('all', ownerParam),
-    [ownerParam],
+    () => api.listLoans('all', ownerParam, typeFilter === 'all' ? undefined : typeFilter),
+    [ownerParam, typeFilter],
   );
 
   // Open the form when the mobile "Add new" sheet sends us here with ?new=1.
@@ -97,23 +101,48 @@ export default function LoansPage() {
 
   function handleCreated(loan: Loan) {
     setShowForm(false);
-    clearNewParam();
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    if (typeFilter !== 'all' && loan.type !== typeFilter) {
+      // The new loan is outside the current type filter; show it by clearing the filter.
+      next.delete('type');
+    }
+    setParams(next, { replace: true });
     setNotice(`${loan.name} added.`);
     if (tab !== 'active') setTab('active');
     reload();
   }
 
+  function changeType(value: string) {
+    const next = new URLSearchParams(params);
+    if (value === 'all') next.delete('type');
+    else next.set('type', value);
+    setParams(next, { replace: true });
+    setNotice(null);
+  }
+
   const empty = EMPTY_COPY[tab];
+  const emptyTitle =
+    typeFilter === 'all'
+      ? empty.title
+      : `No ${tab === 'all' ? '' : `${tab} `}${loanTypeLabel(typeFilter).toLowerCase()} loans`;
+  const emptyBody =
+    typeFilter === 'all'
+      ? empty.body
+      : `No ${loanTypeLabel(typeFilter).toLowerCase()} loans match this filter. Choose All types to see everything.`;
+  const subtitleParts = loans
+    ? [
+        `${activeLoans.length} active, ${closedLoans.length} closed`,
+        typeFilter === 'all' ? null : `${loanTypeLabel(typeFilter)} loans`,
+        owner ? `${owner}'s loans` : null,
+      ].filter(Boolean)
+    : [];
 
   return (
     <div className="page">
       <PageHead
         title="Loans"
-        sub={
-          loans
-            ? `${activeLoans.length} active, ${closedLoans.length} closed${owner ? ` · ${owner}'s loans` : ''}`
-            : undefined
-        }
+        sub={loans ? subtitleParts.join(' · ') : undefined}
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>
@@ -164,26 +193,50 @@ export default function LoansPage() {
       )}
 
       {showForm && (
-        <AddLoanForm defaultOwner={owner ?? ''} onCreated={handleCreated} onCancel={closeForm} />
+        <AddLoanForm
+          defaultOwner={owner ?? ''}
+          defaultType={typeFilter === 'all' ? 'personal' : typeFilter}
+          onCreated={handleCreated}
+          onCancel={closeForm}
+        />
       )}
 
       <section className="section section-list">
-        <Tabs
-          label="Loan status"
-          value={tab}
-          options={tabOptions}
-          onChange={(value) => {
-            setTab(value);
-            setNotice(null);
-          }}
-        />
+        <div className="filter-row">
+          <Tabs
+            label="Loan status"
+            value={tab}
+            options={tabOptions}
+            onChange={(value) => {
+              setTab(value);
+              setNotice(null);
+            }}
+          />
+          <label className="type-filter">
+            <span className="field-label">Loan type</span>
+            <select
+              id="loan-type-filter"
+              className="input"
+              value={typeFilter}
+              onChange={(event) => changeType(event.target.value)}
+              aria-label="Filter loans by type"
+            >
+              <option value="all">All types</option>
+              {LOAN_TYPES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
 
         {loading ? (
           <Loading label="Loading loans…" />
         ) : error ? (
           <ErrorBlock message={error} onRetry={reload} />
         ) : visible.length === 0 ? (
-          <EmptyState title={empty.title}>{empty.body}</EmptyState>
+          <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
         ) : (
           <div className="ledger loan-ledger">
             <div className="ledger-head loan-cols">
@@ -273,14 +326,16 @@ function LoanRow({ loan }: { loan: Loan }) {
 
 function AddLoanForm({
   defaultOwner,
+  defaultType,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
+  defaultType: LoanType;
   onCreated: (loan: Loan) => void;
   onCancel: () => void;
 }) {
-  const [type, setType] = useState<LoanType>('personal');
+  const [type, setType] = useState<LoanType>(defaultType);
   const [name, setName] = useState('');
   const [lender, setLender] = useState('');
   const [owner, setOwner] = useState(defaultOwner);

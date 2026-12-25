@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 102 passed
+just test        # pytest -q  → currently 103 passed
 just test-cov    # coverage report
 ```
 
-Expected after the gold-loan dates / Bank-Cash split milestone: **102 passed**, `ruff` clean.
+Expected after the type-filter milestone: **103 passed**, `ruff` clean.
 
 ## Local run
 
@@ -185,6 +185,16 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
     p.a., Start date 15/03/2026, Closing date 15/02/2027, collateral and gold schedule note. Editing start to
     01/04/2026 auto-set closing 01/03/2027 and rate to 12%; closing with Closed on 10/03/2027 showed Status
     Closed, Closed on 10/03/2027, Start/Closing date intact.
+- **Type filters / filtered totals UI smoke** (headless Chromium, desktop + 390px mobile, 0 page errors): seeded
+  real estate (Flat ₹60,000 + Shared plot ₹40,000, shared 50/50), gold, cash, bank, business and personal/shop/gold
+  loans. Assets type selector has All types + all 11 categories; Real estate filter shows 2 rows, subtitle
+  "Real estate · 2 active assets", stats total value ₹1,00,000 / invested ₹80,000 / 2 active assets, URL
+  `?category=real_estate`; NPS shows "No active assets in NPS" with ₹0 stats; Jothika owner + Real estate shows
+  only Shared plot with ₹20,000 value (50%), ₹15,000 invested, subtitle "Jothika's share". Dashboard balance-sheet
+  rows are links (Real estate → filtered Assets page); Dashboard liabilities list Personal (2), Shop (1), Gold (1)
+  with values; clicking Personal loans opens `/loans?type=personal` showing Car loan + Jothika personal and the
+  same remaining total (₹13,698.14); switching type to Shop/Gold shows only that type with matching stats; All
+  types shows 4 loans. Screens tested at 390px width.
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
@@ -201,7 +211,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/unit/domain/test_investments.py` | investment ledger replay (contribution, value update, partial/full redemption, proportional cost basis + rounding, loss), gain/simple return/XIRR, over-redemption and invalid amount/kind errors |
 | `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit; gold loans: start/closing defaults (+11 months), bullet despite tenure, rate stored, edit dates/rate/principal, invalid closing date, close date |
-| `tests/integration/test_gold_loan_cash_api.py` | Gold loan API: start/closing dates default +11 months, rate, no schedule, edit terms and re-derived closing date, invalid closing/negative rate, close with closing date; separate Bank and Cash asset categories, cash single balance default, old `bank_cash` rejected, net worth lines |
+| `tests/integration/test_gold_loan_cash_api.py` | Gold loan API: start/closing dates default +11 months, rate, no schedule, edit terms and re-derived closing date, invalid closing/negative rate, close with closing date; separate Bank and Cash asset categories, cash single balance default, old `bank_cash` rejected, net worth lines; asset category filter (incl. owner share, status/empty/unknown) and loan type filter (combine with status/owner, totals) |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
 | `tests/integration/test_metals_service.py` | GoodReturns Chennai gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), spot payload parsing, source labels for goodreturns/spot/custom city, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, daily 10:00 IST scheduler job |
@@ -245,6 +255,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Loans list progress: visible `%` beside the bar, hover/aria title (`NN% repaid`) on the meter, and `% repaid` in row meta for mobile
 - [x] Separate **Bank** and **Cash** asset categories (old Bank and cash split; existing `bank_cash` assets migrate to Bank); Cash has a single "Cash balance" field and separate Dashboard line
 - [x] Business detail page text trimmed (no long intro/add-form paragraph or bottom note; shared-page hint in statement caption)
+- [x] Type filters and type-level values: Assets category filter (`?category=`, default in Add form) with total value / invested / count stats; Loans type filter (`?type=`, default in Add form) with stats for the selected type, status and owner; empty states per type
+- [x] Dashboard type drill-down: balance-sheet category rows link to filtered Assets; liabilities show per-loan-type counts and remaining totals, each linking to filtered Loans
 - [x] Business ledger entries: investment, profit (total profit split into reinvested and taken out), capital withdrawal; edit/remove with non-negative member balances enforced; valuation/disposal rejected for business
 - [x] Business per family member: every entry carries a family member (or Unassigned); per-member capital balance, invested, profit, reinvested/taken out, withdrawn, XIRR and simple return; owner-filtered net worth uses ledger capital
 - [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries

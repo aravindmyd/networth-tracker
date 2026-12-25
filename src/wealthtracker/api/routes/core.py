@@ -66,11 +66,12 @@ async def get_networth(
 async def list_assets(
     status: str = "active",
     owner: str | None = None,
+    category: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[AssetOut]:
     return await assets_service.list_assets_for_owner(
-        session, household_id, status, owner or ""
+        session, household_id, status, owner or "", category
     )
 
 
@@ -242,6 +243,7 @@ async def dispose_asset(
 async def list_loans(
     status: str = "active",
     owner: str | None = None,
+    type: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[Loan]:
@@ -250,6 +252,8 @@ async def list_loans(
         query = query.where(Loan.status == status)
     if owner and owner.strip():
         query = query.where(func.lower(Loan.owner) == owner.strip().lower())
+    if type and type.strip():
+        query = query.where(Loan.type == type.strip().lower())
     query = query.order_by(Loan.remaining_total_paise.desc())
     return list((await session.execute(query)).scalars().all())
 

@@ -212,3 +212,142 @@ async def test_cash_and_bank_are_separate_asset_categories(client):
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["current_value_paise"] == 650_000
+
+
+async def test_asset_category_and_loan_type_filters(client):
+    await register(client)
+    headers = csrf(client)
+    added = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
+    assert added.status_code == 200
+
+    async def create_asset(payload):
+        response = await client.post("/api/v1/assets", json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    flat = await create_asset(
+        {
+            "category": "real_estate",
+            "name": "Flat",
+            "invested_paise": 5_000_000,
+            "current_value_paise": 6_000_000,
+            "owner_allocations": {"Aravindh": 100},
+        }
+    )
+    await create_asset(
+        {
+            "category": "gold",
+            "name": "Gold coin",
+            "invested_paise": 900_000,
+            "current_value_paise": 1_000_000,
+            "owner_allocations": {"Jothika": 100},
+        }
+    )
+    cash = await create_asset(
+        {
+            "category": "cash",
+            "name": "Cash",
+            "invested_paise": 500_000,
+            "owner_allocations": {"Aravindh": 100},
+        }
+    )
+    await create_asset(
+        {
+            "category": "business",
+            "name": "Shop",
+            "invested_paise": 2_000_000,
+            "owner_allocations": {"Aravindh": 100},
+        }
+    )
+    shared = await create_asset(
+        {
+            "category": "real_estate",
+            "name": "Shared plot",
+            "invested_paise": 3_000_000,
+            "current_value_paise": 4_000_000,
+            "owner_allocations": {"Aravindh": 50, "Jothika": 50},
+        }
+    )
+
+    # Category filter (household).
+    real_estate = (await client.get("/api/v1/assets", params={"category": "real_estate"})).json()
+    assert {(row["name"], row["current_value_paise"]) for row in real_estate} == {
+        ("Flat", 6_000_000),
+        ("Shared plot", 4_000_000),
+    }
+    assert {row["id"] for row in real_estate} == {flat["id"], shared["id"]}
+    cash_rows = (await client.get("/api/v1/assets", params={"category": "cash"})).json()
+    assert [row["id"] for row in cash_rows] == [cash["id"]]
+    assert (await client.get("/api/v1/assets", params={"category": "nope"})).json() == []
+    assert len((await client.get("/api/v1/assets", params={"status": "all"})).json()) == 5
+
+    # Category + owner: owner's share of only that category.
+    aravindh_re = (
+        await client.get(
+            "/api/v1/assets", params={"category": "real_estate", "owner": "Aravindh"}
+        )
+    ).json()
+    assert [(row["name"], row["current_value_paise"], row["invested_paise"]) for row in aravindh_re] == [
+        ("Flat", 6_000_000, 5_000_000),
+        ("Shared plot", 2_000_000, 1_500_000),
+    ]
+    jothika_re = (
+        await client.get(
+            "/api/v1/assets", params={"category": "real_estate", "owner": "Jothika"}
+        )
+    ).json()
+    assert [(row["name"], row["current_value_paise"]) for row in jothika_re] == [
+        ("Shared plot", 2_000_000)
+    ]
+    assert (
+        await client.get(
+            "/api/v1/assets", params={"category": "real_estate", "owner": "Aravindh", "status": "sold"}
+        )
+    ).json() == []
+
+    async def create_loan(name, loan_type, owner, principal=1_000_000):
+        payload = {
+            "name": name,
+            "type": loan_type,
+            "owner": owner,
+            "principal_paise": principal,
+            "annual_rate_pct": "10",
+            "tenure_months": 0 if loan_type == "gold" else 12,
+        }
+        if loan_type == "gold":
+            payload["start_on"] = "2026-01-15"
+        response = await client.post("/api/v1/loans", json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    await create_loan("Aravindh personal", "personal", "Aravindh", 1_000_000)
+    await create_loan("Jothika personal", "personal", "Jothika", 2_000_000)
+    await create_loan("Aravindh shop", "shop", "Aravindh", 3_000_000)
+    await create_loan("Jothika gold", "gold", "Jothika", 4_000_000)
+
+    all_loans = (await client.get("/api/v1/loans", params={"status": "all"})).json()
+    assert len(all_loans) == 4
+    personal = (
+        await client.get("/api/v1/loans", params={"status": "all", "type": "personal"})
+    ).json()
+    assert {row["name"] for row in personal} == {"Aravindh personal", "Jothika personal"}
+    assert sum(row["outstanding_principal_paise"] for row in personal) == 3_000_000
+    shop = (await client.get("/api/v1/loans", params={"status": "all", "type": "shop"})).json()
+    assert [row["name"] for row in shop] == ["Aravindh shop"]
+    gold = (await client.get("/api/v1/loans", params={"status": "all", "type": "gold"})).json()
+    assert [row["name"] for row in gold] == ["Jothika gold"]
+    gold_owner = (
+        await client.get(
+            "/api/v1/loans", params={"status": "all", "type": "gold", "owner": "Aravindh"}
+        )
+    ).json()
+    assert gold_owner == []
+    personal_owner = (
+        await client.get(
+            "/api/v1/loans", params={"status": "active", "type": "personal", "owner": "Aravindh"}
+        )
+    ).json()
+    assert [row["name"] for row in personal_owner] == ["Aravindh personal"]
+    assert (
+        await client.get("/api/v1/loans", params={"status": "all", "type": "other"})
+    ).json() == []
