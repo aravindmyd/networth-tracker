@@ -171,6 +171,7 @@ Start at **[`docs/README.md`](docs/README.md)** for the full index. Highlights:
 | [`docs/API_AND_MCP.md`](docs/API_AND_MCP.md) | API authentication examples, MCP setup and client config |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Security model, implemented controls, production checklist, remaining gaps |
 | [`docs/LLD.md`](docs/LLD.md) | Detailed backend low-level design, data model, endpoint/tool catalogue, roadmap |
+| [`docs/TODO.md`](docs/TODO.md) | Prioritised backlog/handoff: planned-but-unimplemented features, MCP tools, endpoints, jobs, constraints and gotchas |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | Verification checklist, test map and UI smoke history |
 | [`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md) | Visual design system |
 | [`docs/TECH_STACK.md`](docs/TECH_STACK.md) | Chosen stack and layout |

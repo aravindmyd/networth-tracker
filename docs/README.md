@@ -25,6 +25,7 @@ This page indexes everything else.
 | [TECH_STACK.md](TECH_STACK.md) | Chosen technologies, current implementation notes and layout |
 | [LLD.md](LLD.md) | Detailed low-level design: domain rules, data model, endpoint and MCP catalogues, jobs, error handling, roadmap |
 | [VALIDATION.md](VALIDATION.md) | Automated checks, manual API smoke script, frontend/UI verification history and test map |
+| [TODO.md](TODO.md) | Prioritised backlog/handoff: planned-but-unimplemented features, MCP tools/resources/prompts, endpoints, jobs, constraints and gotchas |
 | [DESIGN_GUIDE.md](DESIGN_GUIDE.md) | Ledger visual design system (type, colour, spacing, components) |
 | [CHANGELOG.md](../CHANGELOG.md) | Release history |
 

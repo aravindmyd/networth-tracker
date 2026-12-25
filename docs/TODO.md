@@ -1,0 +1,421 @@
+# Roadmap & TODO
+
+**Last updated:** 2026-12-25 (after the open-source/security/packaging milestone, commit
+`6bfbaed`).
+
+This is the handoff list for the next agent/contributor. It records what is already built,
+what is only planned, and the order/constraints we agreed on. Keep this file updated as items
+land (tick boxes or remove completed items and add the change to `CHANGELOG.md`).
+
+---
+
+## Current baseline (done — do not redo)
+
+- FastAPI backend (async SQLAlchemy 2, Alembic, PostgreSQL; SQLite fallback/tests), React 19 +
+  TypeScript + Vite SPA, MCP Streamable HTTP server at `/mcp/`.
+- Domain + REST features: net worth, assets (including real estate cost fields, gold/silver
+  by grams + purity, Bank/Cash split), loans (EMI schedules, payments, prepayments, closing,
+  gold loans with dates/rate, edit, quick "Mark EMI paid", progress, filters), insurance,
+  income, history/snapshots/activity, owners, global owner filter, custom views, business
+  capital-account ledger (XIRR/simple returns/statements), investment ledger for
+  NPS/EPF/stocks/mutual funds (contributions/redemptions/value updates, monthly investment
+  plan), GoodReturns Chennai metal rates with scheduler/override/spot fallback.
+- Security baseline: Argon2id explicit params + password policy (12–128 chars for new/change;
+  legacy short passwords can still log in), `SecretStr` auth payloads, rehash on login,
+  dummy-hash unknown-user verify, login throttling, `HttpOnly`/`SameSite`/`Secure`(prod)
+  cookies, CSRF constant-time compare + Origin allowlist, HTTPS redirect/HSTS/CSP/security
+  headers/no-store, production fail-closed guardrails, interim MCP bearer-token gate, Settings
+  change-password UI.
+- Packaging/deployment: MIT license, `wealth-tracker serve|migrate` CLI, wheel/sdist bundles
+  built SPA + migrations, multi-stage non-root Dockerfile + healthcheck + startup migrations,
+  `compose.yaml` (app + PostgreSQL 16 + Caddy HTTPS), `compose.dev.yaml`, `scripts/bootstrap.sh`,
+  `backup.sh`, `restore.sh`, docs (`README.md`, `docs/README.md`, `DEPLOYMENT.md`,
+  `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
+  CI (backend/frontend/wheel/Docker), issue/PR templates.
+- Verification baseline: **126 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
+
+---
+
+## How to use this file
+
+1. Read the linked doc for the area before changing code (start with `docs/DEVELOPMENT.md`,
+   `docs/LLD.md`, `docs/ARCHITECTURE.md`, and the feature doc for the module).
+2. Prefer one focused PR per item; include tests, migration (if schema changes), docs and
+   `CHANGELOG.md` updates. Run `just check` before committing.
+3. Do not weaken existing security defaults or break the locked decisions at the end of this
+   file.
+4. **MCP OAuth is pending:** do not expose `/mcp/` to untrusted networks until OAuth 2.1 with
+   per-token household binding is implemented. The static `WT_MCP_AUTH_TOKEN` is interim and
+   shared by all callers.
+
+---
+
+## Priority order (suggested; dependencies noted)
+
+1. **UI/UX pass** (was planned next after security; independent of backend changes)
+2. **Import/export/backup** (Excel/CSV import from the original sheet, JSON backup, export UI)
+3. **Auth/OAuth + security follow-ups** (OAuth 2.1 for MCP is the largest security gap)
+4. **Asset-depth gaps** (units/NAV, RD/FD, bank/cash ledgers, real-estate rate, partial
+   disposals, owner-split edits, attachments)
+5. **Automation & reminders** (month-end snapshots, upcoming reminders/email, recurring
+   monthly investments, gold-loan interest auto-calculation)
+6. **API/MCP hardening + planned MCP tools/resources/prompts**
+7. **PWA/offline, automated browser E2E, monitoring and release housekeeping**
+
+Security/auth item 3 can be pulled ahead if MCP will be exposed sooner; do not enable public
+MCP before it.
+
+---
+
+## 1. UI/UX pass (next)
+
+- [ ] Walk every screen at desktop/tablet/mobile widths (at least 1280px, 1024px, 768px,
+  390px): Dashboard, Assets, Asset detail, Loans, Loan detail, Insurance, History, Settings,
+  Login, Register, NotFound, forms/dialogs. Fix overflow, cramped grids, touch targets and
+  inconsistent spacing.
+- [ ] Re-check against `docs/DESIGN_GUIDE.md`: ledger rows/hairlines/double rules, no cards
+  or shadows, Newsreader + IBM Plex Sans, colour meanings, right-aligned tabular figures,
+  sentence-case labels. No regressions to the insurance grid or mobile tables.
+- [ ] Audit forms and feedback: labels, validation messages, submit/loading/disabled states,
+  success notices, confirmation dialogs, empty states, API error presentation, focus
+  management after dialogs/route changes, keyboard navigation, aria labels for charts/meters.
+- [ ] Add a **Settings → Sessions** UI (the API `GET /auth/sessions`,
+  `DELETE /auth/sessions/{id}` already exists) so users can review/revoke devices.
+- [ ] Improve Settings information architecture if needed (Owners, Custom views, Income,
+  Metal rates, Change password, Sessions; later Agent access/Import-Export).
+- [ ] Re-run headless Chromium UI smoke (desktop + 390px, 0 page errors) and record in
+  `docs/VALIDATION.md`. Automated Playwright E2E is a separate later item.
+- [ ] Check login/register UX copy for password policy and rate-limit feedback; ensure
+  legacy short-password users can still sign in and are guided to change it.
+- [ ] Fix any bugs found without hiding them (add regression notes/tests where possible).
+
+**Done when:** all screens pass the responsive/accessibility/design checklist, headless smoke
+has 0 page errors, and `docs/VALIDATION.md` records the pass.
+
+---
+
+## 2. Import, export & backup
+
+The database backup scripts (`scripts/backup.sh` / `restore.sh`) exist, but application-level
+import/export and the original spreadsheet import are not implemented.
+
+- [ ] **Original Excel sheet importer**: inspect the user's workbook structure and add a
+  sheet-specific importer (household/owners/assets/loans/insurance/income/gold/business/
+  investments as applicable). Support preview/dry-run, mapping, validation, duplicate
+  handling, and clear row-level errors; write an `import.completed` audit event.
+- [ ] **CSV import** for main modules (assets, loans, insurance, income, transactions/ledgers
+  where sensible) with downloadable templates matching the API schemas/money conventions.
+  Upload size/type limits; reject unexpected columns safely.
+- [ ] **Planned REST endpoints** (from `docs/LLD.md` §7):
+  - [ ] `GET /api/v1/export` — full JSON household export (household, owners, assets,
+    valuations, disposals, loans/payments/schedules, insurance/premiums, income, business +
+    investment transactions, custom views, metal overrides/snapshots/activity as appropriate).
+  - [ ] `GET /api/v1/export/{module}.csv` — CSV exports per module.
+  - [ ] `POST /api/v1/import` — JSON restore/import with validation (define merge vs replace
+    behavior explicitly; default to safe/non-destructive or clearly confirmed replace).
+- [ ] **Import/Export UI** in Settings: download export, upload import with preview/errors,
+  explicit confirmation for destructive operations, link to backup docs for server-side DB
+  backups.
+- [ ] Tests: round-trip export/import, invalid files, permission/tenant isolation, large-ish
+  sample, audit events; document formats in a new `docs/IMPORT_EXPORT.md` (and link in
+  `docs/README.md`); update `LLD.md` endpoint catalogue.
+
+**Done when:** a user can migrate their existing sheet via a tested path and can download a
+portable JSON/CSV backup and restore it safely.
+
+---
+
+## 3. Auth, OAuth & security follow-ups
+
+- [ ] **OAuth 2.1 for MCP** (major pending security item; `authlib` already a dependency, OAuth
+  tables are specified in `LLD.md` §5.3 but not created):
+  - [ ] Protected Resource Metadata endpoint (e.g.
+    `/.well-known/oauth-protected-resource`) with canonical `/mcp/` resource, authorization
+    server metadata, scopes.
+  - [ ] Authorization-code flow with **PKCE (S256)**, redirect URI validation, consent/approve
+    UI and token endpoint; OAuth client registration/management.
+  - [ ] Hashed access/refresh tokens, TTLs (`WT_ACCESS_TOKEN_TTL_MIN=30`,
+    `WT_REFRESH_TOKEN_TTL_DAYS=30` planned), audience binding, revocation;
+    `401 WWW-Authenticate` with `resource_metadata`/`scope`, `403 insufficient_scope`.
+  - [ ] Scopes `wealth:read` / `wealth:write`: filter `tools/list` and enforce per-call;
+    MCP tools must bind to the token's `household_id` instead of trusting a `household_id`
+    argument.
+  - [ ] Agent-access API + Settings UI to list/create/revoke OAuth clients/tokens; audit
+    (`agent.token_created` etc.); keep the interim static `WT_MCP_AUTH_TOKEN` only as a
+    documented fallback/disable switch, or retire it once OAuth works.
+  - [ ] Migrations for `oauth_clients`, `oauth_auth_codes`, `oauth_tokens` (and any consent/
+    idempotency tables); tests for PKCE, scopes, token expiry/revocation, cross-household
+    denial; update `docs/SECURITY.md`, `docs/API_AND_MCP.md`, `docs/LLD.md`.
+- [ ] **REST agent tokens** (planned endpoints; `agent_tokens` table already exists):
+  - [ ] `GET /api/v1/agent-tokens`, `POST /api/v1/agent-tokens`,
+    `DELETE /api/v1/agent-tokens/{id}` with hashed tokens, scopes, last-used/revoked state,
+    and UI; decide whether they authenticate REST/MCP before or alongside OAuth.
+- [ ] **User invites / multiple logins per household**: invite flow, accept/register separate
+  users, roles (`owner`/`member`) and authorization enforcement beyond current single owner.
+- [ ] **Password reset / forgot password** using the email settings (email delivery still
+  needs to be implemented), secure single-use expiring tokens, rate limiting, no account
+  enumeration; also consider forced rotation for legacy weak passwords.
+- [ ] **TOTP 2FA + recovery codes** (enrollment, verification at login, disable/regenerate,
+  audit; UI in Settings).
+- [ ] **Session-management UI** (tracked under UI/UX; keep API integration).
+- [ ] **Shared rate-limit store** for multi-worker deployments (Redis/Postgres) and optional
+  per-account lockout/notification; current limiter is in-process single-worker only.
+- [ ] Dependency/security scanning in CI (e.g. pip/npm audit or Dependabot), SBOM/image
+  scanning, and production monitoring notes; no secrets in logs/repo.
+- [ ] Review whether CSRF/Origin/SameSite behavior needs extra hardening after invites/OAuth
+  and document decisions in `docs/SECURITY.md`.
+
+**Done when:** MCP can be safely exposed to trusted remote agents via OAuth 2.1 with scoped,
+revocable, household-bound tokens, and family members can each have their own login.
+
+---
+
+## 4. Asset-depth gaps
+
+These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap and
+`docs/VALIDATION.md`).
+
+- [ ] **Stocks & mutual funds: units + NAV** (currently only rupee ledger; no quantity/NAV
+  tracking). Add quantity/unit fields and transactions or valuation inputs; compute value as
+  units × NAV where appropriate while keeping the existing rupee ledger working/backfilled.
+- [ ] **RD/FD fields** (principal, rate, start/maturity dates, interest compounding/payout,
+  maturity value) and category-specific forms/calculations.
+- [ ] **Bank account transaction tracking / cash ledger** (opening balance, transactions,
+  reconciliation; current Bank/Cash assets are balances only).
+- [ ] **Real estate current rate per sq.ft.** (area exists and cost fields exist; add
+  rate-based current valuation and optionally track historical rates).
+- [ ] **Partial disposals (quantity-aware)**: `assets.quantity_total` / `quantity_unit`
+  (planned schema), disposal quantity/proportional cost basis/realized gain, UI and ledger
+  updates; keep current full-disposal path working; migration/backfill.
+- [ ] **Edit multi-owner split percentages** on existing assets (and any related owner
+  allocation edit gaps), with validation that shares sum correctly and net-worth updates.
+- [ ] **Document attachments** for assets/loans/insurance (storage location/retention,
+  access control, size/type limits, backups) — choose local/volume storage vs object store
+  and document deployment impact.
+- [ ] **Per-member investment sub-ledgers** and optional **recurring monthly investment
+  automation** (current monthly plan is manual one-click; schema/UI/history for scheduled
+  contributions).
+- [ ] Category-specific asset forms/valuations for any remaining categories after the above;
+  update `OWNER_FILTER`/`CUSTOM_VIEWS`/`BUSINESS_LEDGER`/`INVESTMENT_LEDGER` docs as needed.
+- [ ] If you add metric/quantity columns, keep money integer paise, use `Numeric` for rates/
+  units, add Alembic migration tested on PostgreSQL + SQLite, and update exports/imports.
+
+**Done when:** the listed categories have accurate tracking and valuation, partial disposals
+work with correct cost basis, and owner splits/attachments are safely editable.
+
+---
+
+## 5. Automation, jobs & reminders
+
+Only the daily metal-rate refresh job is currently built. Planned jobs/settings:
+
+- [ ] **Month-end auto snapshots** (last day ~23:55 IST): compute net worth + lines, upsert
+  auto snapshot, skip locked months, idempotent; test with frozen time/date.
+- [ ] **Reminder emails + in-app notifications** (`WT_EMAIL_FROM`, `WT_EMAIL_API_URL`,
+  `WT_EMAIL_API_KEY` already reserved; Resend-compatible `httpx` client):
+  - EMIs (e.g. 3 days before due), insurance premiums (30/7/1 days), loan/gold-loan maturity
+    or closure dates, monthly valuation reminders.
+  - Deduplicate per period; log/audit; graceful failure when email is unconfigured; tests
+    mock email transport.
+- [ ] **`GET /api/v1/upcoming`** and **Dashboard "Coming up"** section for upcoming EMIs,
+  premiums, expiries and reminders.
+- [ ] **Automatic recurring monthly investment** for NPS/EPF/stocks/MF (extend the existing
+  `monthly_investment_paise` plan: scheduled creation/postponed month logic, idempotency,
+  UI state).
+- [ ] **Gold-loan interest auto-calculation** (simple interest over start/closing dates or
+  configurable convention; surface accrued/closure amounts while preserving manual close
+  input).
+- [ ] **Stale valuation flag job** (`WT_STALE_VALUATION_DAYS=45` planned setting) and UI
+  indicator on manual valuations.
+- [ ] Optional: configurable GoodReturns city/markup or other retail metal providers
+  (`WT_METAL_PROVIDER` currently `goodreturns` Chennai or `spot`); document and add tests
+  if added.
+- [ ] Add new settings to `docs/CONFIGURATION.md`, `.env.example` and production guardrails
+  if sensitive; update `LLD.md` §11 job/reminder semantics and docs.
+- [ ] Add `GET /upcoming` to endpoint catalogue and MCP tool catalogue (see below).
+
+**Done when:** jobs are idempotent, tested without real network/email, and visible in the UI
+(upcoming list, triggers, notification/alerts as designed).
+
+---
+
+## 6. API/MCP hardening and planned tools
+
+### 6.1 REST API hardening (planned in `docs/LLD.md` §7)
+
+- [ ] Consistent error envelope: `{"error": {"code": "...", "message": "...", "details": {...},
+  "request_id": "..."}}` with 400/401/403/404/409/422/429/500; include request id/logging.
+- [ ] `Idempotency-Key` support on unsafe requests with storage table (planned
+  `idempotency_keys`) and replay detection.
+- [ ] Cursor pagination (`?limit=&cursor=` → `{"items": [...], "next_cursor": ...}`) and
+  date/actor/search filters where useful; update UI clients/tests.
+- [ ] Agent token endpoints (listed under Auth) and general API/agent rate limiting.
+- [ ] OpenAPI-generated TypeScript client (`openapi-typescript`/`orval`) or equivalent CI
+  sync check (currently `apps/web/src/api.ts` is hand-maintained).
+- [ ] Typed MCP output schemas + structured content/error contract for every tool, with
+  `isError: true` actionable errors and audit events (`source=agent`, `actor=client_name`).
+
+### 6.2 MCP tools/resources/prompts planned but NOT implemented
+
+**Currently implemented MCP tools (13):**
+`get_net_worth`, `list_assets`, `get_asset`, `list_loans`, `get_loan`, `list_transactions`,
+`create_asset`, `record_valuation`, `dispose_asset`, `create_loan`, `record_loan_payment`,
+`record_prepayment`, `close_loan`.
+**Currently implemented resources:** `wealth://household/summary`,
+`wealth://assets/{asset_id}`, `wealth://loans/{loan_id}`.
+
+**Planned tools (documented in `docs/LLD.md` §8.1, not yet implemented):**
+
+- [ ] `get_net_worth_history` — historical net-worth/snapshot series
+- [ ] `get_upcoming_obligations` — upcoming EMIs/premiums/expiries (depends on `GET /upcoming` / reminders)
+- [ ] `list_insurance_policies` — list policies (read)
+- [ ] `create_insurance_policy` — create policy (write)
+- [ ] `record_premium_payment` — record premium payment (write)
+- [ ] `update_monthly_income` — set/update monthly take-home income (write)
+
+**Planned resources (not implemented):**
+
+- [ ] `wealth://networth/history`
+- [ ] `wealth://insurance/{policy_id}`
+- [ ] `wealth://activity/recent`
+
+**Planned prompts (none implemented):**
+
+- [ ] `monthly_net_worth_review`
+- [ ] `loan_payment_plan`
+- [ ] `insurance_renewal_review`
+
+**Feature-parity coverage gaps to add when implementing MCP hardening (not yet listed as
+locked tool names — propose names in the PR/LLD):**
+
+- [ ] Business capital-account ledger: read statement/summary and controlled add/edit/remove
+  transactions (mirroring service validations and audit).
+- [ ] Investment ledger (NPS/EPF/stocks/MF): read statement and controlled
+  investment/redemption/value-update operations; maybe record the monthly plan contribution.
+- [ ] Insurance/income/owners/custom views parity (read at minimum; writes where safe and
+  scoped). Keep hard deletes/import/user-token management out of MCP unless explicitly
+  designed.
+- [ ] Replace MCP `household_id` parameters with authenticated tenant binding once OAuth
+  lands; keep `idempotency_key` on write tools; filter/enforce scopes.
+
+**MCP acceptance criteria:** each new tool/resource has a typed schema, tests (success,
+validation, scope/permission, cross-household denial, audit), appears in the LLD catalogue,
+and does not trust client-provided household ids once OAuth is in place.
+
+### 6.3 Other planned endpoints/settings (not implemented)
+
+| Planned item | Where documented | Status |
+|---|---|---|
+| `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | not implemented (`agent_tokens` table exists) |
+| `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import` | LLD §7.2 | not implemented (see Import/Export) |
+| `GET /api/v1/upcoming` | LLD §7.2 | not implemented (see Automation) |
+| OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
+| `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_STALE_VALUATION_DAYS` | LLD §4 | settings not added yet |
+| `WT_EMAIL_*`, `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`, `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
+| Month-end snapshot, reminders, stale-valuation jobs | LLD §11 | not implemented (only metal-rate refresh exists) |
+
+---
+
+## 7. PWA, automated E2E, ops & release housekeeping
+
+- [ ] **PWA/offline support**: web manifest, icons, service worker with safe offline/cache
+  strategy (do not cache authenticated API data; respect `no-store`); installability and
+  Lighthouse check; update docs to stop calling it PWA only if not implemented.
+- [ ] **Automated browser E2E in CI** (Playwright + headless Chromium; current smoke checks
+  are manual): register/login, change password, assets/loans/insurance/income basics,
+  business/investment ledgers, custom views, MCP? (API), mobile viewport; run against
+  single-port build; upload traces/screenshots on failure.
+- [ ] **Observability/ops**: structured logs with request id, readiness/DB health check,
+  error tracking hook, alerts for failed backups/jobs, Docker image health/release workflow.
+- [ ] **Deployment validation**: CI currently builds the Docker image; add a Compose smoke
+  test (e.g. spin up app+db+Caddy or app+db with healthcheck) where feasible; verify
+  restore-from-backup procedure; document PostgreSQL major-upgrade path.
+- [ ] **GitHub/release setup** (maintainer action outside code where needed): push repo,
+  enable Actions CI, private vulnerability reporting/security advisories, branch protection,
+  topics/description, release tags + attach wheel/sdist, maybe README screenshots/demo.
+- [ ] **Public hosting/staging** smoke once a target environment is chosen; keep MCP private
+  until OAuth 2.1 lands.
+- [ ] Consider a lightweight UI/UX follow-up after E2E (component tests, visual regression)
+  if the project grows.
+
+---
+
+## Locked decisions & constraints (keep these)
+
+- **Money:** integer paise everywhere (`BigInteger`/JSON integers); never floats; use
+  `Decimal`/`Numeric` for rates, percentages, weights, units; Indian rupee formatting.
+- **Locale/domain:** built for Indian households — `Asia/Kolkata`, INR, NSE-style
+  NPS/EPF/stocks/MF, gold/silver retail rates, business capital accounts.
+- **Single source of truth:** REST API, UI and MCP are adapters over `services/` + `domain/`.
+  Money math/rules belong in pure `domain/`; transactions + `activity_events` audit in
+  services. No raw SQL with user input.
+- **Tenant isolation:** REST household comes from authenticated user; never trust
+  client-supplied `household_id` for REST. MCP currently passes `household_id` (temporary
+  beta) — bind to OAuth token when OAuth lands.
+- **Passwords/transport:** passwords are sent once over HTTPS JSON and hashed server-side
+  with Argon2id; **do not** add client-side password hashing. Keep production HTTPS/secure
+  cookies/CSP guardrails fail-closed. Legacy short passwords must still be able to sign in;
+  new/changed passwords follow the 12–128 char policy.
+- **MCP interim auth:** static `WT_MCP_AUTH_TOKEN` is temporary/shared; production requires
+  ≥32 chars or `WT_MCP_ENABLED=false`; OAuth 2.1 is the real target. `/mcp` redirects 307 to
+  `/mcp/`; clients should use the trailing slash.
+- **UI design system:** `docs/DESIGN_GUIDE.md` — ledger aesthetic (Newsreader + IBM Plex Sans,
+  hairlines/double rules, no cards/shadows, colour meanings, mobile-first). Do not add a UI
+  kit/state library without agreement.
+- **Data safety:** avoid hard deletes where history matters; use archive/restore/close/sale
+  and explicit corrections; keep `activity_events`; never commit `.env`, databases,
+  certificates, backups or secrets.
+- **Deployment:** Compose stack is production-oriented (`WT_ENVIRONMENT=production` in app,
+  Postgres, Caddy HTTPS); `compose.dev.yaml` is local Postgres only. `.env` generated by
+  `scripts/bootstrap.sh`; do not deploy example defaults. App runs as non-root in Docker.
+- **Migrations:** Alembic only in production (`WT_AUTO_CREATE_TABLES=false`); new schema
+  changes need a migration compatible with PostgreSQL and SQLite tests; don't edit applied
+  revisions. Existing head: `0475fd7ba6ba`.
+- **Quality gates:** `just check` = ruff + mypy (strict checks on domain) + pytest + SPA
+  build/typecheck. Add tests for behavior/security changes; update docs (`LLD.md`,
+  `CONFIGURATION.md`, feature docs, `VALIDATION.md`, `CHANGELOG.md`) when relevant.
+- **Dependencies:** use `uv` (`uv.lock`) for Python and `npm` (`apps/web/package-lock.json`)
+  for frontend; update locks with dependency changes.
+
+---
+
+## Gotchas discovered so far (save time)
+
+- `WT_ENVIRONMENT=production` forces `Secure` cookies and HTTPS redirect: logging in over
+  plain `http://<lan-ip>` fails by design. Compose serves HTTPS via Caddy; for LAN hostnames
+  use `WT_CADDYFILE=./deploy/caddy/Caddyfile.internal` (internal CA) and trust `root.crt`.
+- `WT_FORCE_HTTPS` can be blank in `.env`; a validator maps blank to `None` (production
+  default true). `WT_SESSION_COOKIE_SAMESITE` is a `Literal["lax","strict","none"]`.
+- Dev Vite proxies `/api` and `/mcp` with `changeOrigin`; backend allows localhost/127.0.0.1
+  Vite origins in development plus `WT_ALLOWED_ORIGINS` (needed for custom dev origins).
+  Non-browser clients without `Origin` rely on cookie+CSRF or MCP bearer.
+- Login throttling is in-process; if you add multiple workers, replace it with a shared store.
+- `main.py` registers the SPA fallback at import time only if a build exists
+  (`WT_STATIC_DIR` > wheel `wealthtracker/static` > repo `apps/web/dist`).
+- Hatch build hook (`hatch_build.py`) builds the SPA and bundles static + migrations into the
+  wheel; `WT_SKIP_WEB_BUILD=1` is used by the Dockerfile after the web stage. Sdist uses an
+  explicit include/exclude list (don't let `node_modules`/`dist` back in).
+- mypy uses explicit per-module flags for `wealthtracker.domain.*` instead of `strict = true`
+  in overrides (mypy 2.5 in this repo treats a meta `strict` override oddly and reports global
+  strict errors). Keep `just typecheck` passing.
+- Docker/Compose is unavailable in some dev sandboxes; validate YAML/scripts and rely on the
+  CI Docker job or a real Docker host for end-to-end container checks.
+- GitHub remote push may require maintainer access from outside the sandbox; repository URLs
+  in `pyproject.toml`/badges assume `aravindmyd/networth-tracker` — update if renamed.
+- No PWA manifest/service worker yet; `index.html` currently only has metadata/favicon/fonts.
+
+---
+
+## Definition of done for TODO items
+
+- [ ] Behavior implemented with validation/error handling matching existing patterns.
+- [ ] Tests added/updated (domain unit where pure math; integration for API/services/security;
+      SQLite-compatible; no real network/email in tests).
+- [ ] Migration added/reviewed if schema changes (PostgreSQL + SQLite).
+- [ ] Docs updated (`docs/LLD.md`, feature/config/deployment docs, `.env.example`,
+      `docs/VALIDATION.md`, `CHANGELOG.md`, `docs/README.md` index if new doc).
+- [ ] `just check` passes; UI smoke/E2E for UI changes; packaging/Docker checks if deployment
+      changed.
+- [ ] Security impact reviewed (auth, scopes, tenant isolation, money math, production
+      fail-closed defaults); no secrets or personal data committed.
