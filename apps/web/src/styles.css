@@ -1426,6 +1426,113 @@ select.input:disabled {
   font-size: 13px;
 }
 
+/* --- Business capital-account statement --- */
+
+.business-tally {
+  margin: 18px 0 0;
+}
+
+.statement-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-top: 36px;
+}
+
+.statement-head .form-subhead {
+  margin: 0;
+}
+
+.statement-caption {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.statement-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 20px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.statement-filter {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 260px;
+}
+
+.statement-filter .input {
+  min-height: 38px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  font-size: 14px;
+}
+
+.statement-clear {
+  min-height: 38px;
+  align-self: flex-end;
+}
+
+.business-member-summary {
+  margin: 14px 0 0;
+}
+
+.statement-table {
+  min-width: 820px;
+}
+
+.statement-table th,
+.statement-table td,
+.statement-table th.num,
+.statement-table td.num {
+  padding-top: 13px;
+  padding-right: 8px;
+  padding-bottom: 13px;
+  padding-left: 8px;
+  vertical-align: top;
+}
+
+.statement-table th:first-child,
+.statement-table td:first-child {
+  padding-left: 0;
+}
+
+.statement-table th:last-child,
+.statement-table td:last-child {
+  padding-right: 0;
+}
+
+.statement-entry {
+  min-width: 160px;
+  white-space: normal;
+}
+
+.statement-note {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.statement-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.statement-actions .lnk-btn + .lnk-btn {
+  margin-left: 12px;
+}
+
+.statement-count {
+  margin-top: 10px;
+}
+
 /* --- Responsive --- */
 
 @media (max-width: 1180px) {
@@ -1753,6 +1860,11 @@ select.input:disabled {
 
   .ledger-head {
     column-gap: 12px;
+  }
+
+  .statement-filter {
+    flex-basis: 100%;
+    max-width: none;
   }
 }
 

@@ -112,6 +112,7 @@ export default function AssetDetailPage() {
   const metalPurity =
     asset && typeof asset.details?.purity === 'string' ? asset.details.purity : null;
   const isMetalAsset = asset ? asset.category === 'gold' || asset.category === 'silver' : false;
+  const isBusinessAsset = asset ? asset.category === 'business' : false;
 
   return (
     <div className="page">
@@ -210,21 +211,29 @@ export default function AssetDetailPage() {
         <>
           <section className="section detail-summary">
             <div className="detail-figure">
-              <p className="label muted">Current value</p>
+              <p className="label muted">
+                {isBusinessAsset ? 'Capital balance' : 'Current value'}
+              </p>
               <p className="detail-big serif fig">{formatInr(asset.current_value_paise)}</p>
-              {asset.status === 'active' && (
-                <p
-                  className={`detail-change ${
-                    gain > 0 ? 'credit' : gain < 0 ? 'debit' : 'muted'
-                  }`}
-                >
-                  {gain === 0
-                    ? 'Worth the same as invested'
-                    : gain > 0
-                      ? `Up ${formatInr(gain)} since purchase`
-                      : `Down ${formatInr(Math.abs(gain))} since purchase`}
-                </p>
-              )}
+              {asset.status === 'active' &&
+                (isBusinessAsset ? (
+                  <p className="detail-change muted">
+                    Capital currently in the business — investments + reinvested profit −
+                    withdrawals
+                  </p>
+                ) : (
+                  <p
+                    className={`detail-change ${
+                      gain > 0 ? 'credit' : gain < 0 ? 'debit' : 'muted'
+                    }`}
+                  >
+                    {gain === 0
+                      ? 'Worth the same as invested'
+                      : gain > 0
+                        ? `Up ${formatInr(gain)} since purchase`
+                        : `Down ${formatInr(Math.abs(gain))} since purchase`}
+                  </p>
+                ))}
             </div>
 
             <dl className="kv">
@@ -248,10 +257,12 @@ export default function AssetDetailPage() {
                 <dt className="muted">Invested</dt>
                 <dd className="fig num">{formatInr(asset.invested_paise)}</dd>
               </div>
-              <div className="kv-row">
-                <dt className="muted">Last valued</dt>
-                <dd>{asset.valuation_on ? formatDate(asset.valuation_on) : 'Not yet valued'}</dd>
-              </div>
+              {!isBusinessAsset && (
+                <div className="kv-row">
+                  <dt className="muted">Last valued</dt>
+                  <dd>{asset.valuation_on ? formatDate(asset.valuation_on) : 'Not yet valued'}</dd>
+                </div>
+              )}
               <div className="kv-row">
                 <dt className="muted">Status</dt>
                 <dd>
@@ -316,12 +327,18 @@ export default function AssetDetailPage() {
             <BusinessPanel asset={asset} active={asset.status === 'active'} onAssetChanged={reload} />
           )}
 
-          {asset.status === 'active' && (
-            <div className="detail-forms">
-              <ValuationForm asset={asset} onDone={handleDone} />
-              <DisposalForm asset={asset} onDone={handleDone} />
-            </div>
-          )}
+          {asset.status === 'active' &&
+            (isBusinessAsset ? (
+              <p className="state-note">
+                Businesses are not valued or sold here. Record capital withdrawals in the
+                statement above; use Remove to archive the business when it is no longer active.
+              </p>
+            ) : (
+              <div className="detail-forms">
+                <ValuationForm asset={asset} onDone={handleDone} />
+                <DisposalForm asset={asset} onDone={handleDone} />
+              </div>
+            ))}
         </>
       )}
     </div>
@@ -531,6 +548,64 @@ function DisposalForm({ asset, onDone }: { asset: Asset; onDone: (message: strin
   );
 }
 
+const ALL_MEMBERS = '__all__';
+const UNASSIGNED_MEMBER = '__unassigned__';
+
+function businessKindLabel(kind: BusinessTransactionKind): string {
+  if (kind === 'investment') return 'Investment';
+  if (kind === 'profit') return 'Profit earned';
+  return 'Capital withdrawal';
+}
+
+function businessCapitalEffect(item: BusinessTransaction): number {
+  if (item.kind === 'investment') return item.amount_paise;
+  if (item.kind === 'profit') return item.reinvested_paise;
+  return -item.amount_paise;
+}
+
+function businessProfitTaken(item: BusinessTransaction): number {
+  return item.kind === 'profit' ? item.amount_paise - item.reinvested_paise : 0;
+}
+
+function businessMonthLabel(month: string): string {
+  const [year, monthNumber] = month.split('-').map(Number);
+  if (!year || !monthNumber) return month;
+  return new Date(year, monthNumber - 1, 1).toLocaleDateString('en-IN', {
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function parseBusinessEntry(
+  kind: BusinessTransactionKind,
+  amountInput: string,
+  reinvestedInput: string,
+): { amountPaise: number; reinvestedPaise: number } | { error: string } {
+  const amountPaise = rupeesToPaise(amountInput);
+  if (amountPaise === null || amountPaise <= 0) {
+    return {
+      error:
+        kind === 'profit'
+          ? 'Enter the total profit in rupees, for example 200000.'
+          : kind === 'capital_withdrawal'
+            ? 'Enter the withdrawal amount in rupees, for example 50000.'
+            : 'Enter the investment amount in rupees, for example 1000000.',
+    };
+  }
+  let reinvestedPaise = 0;
+  if (kind === 'profit' && reinvestedInput.trim() !== '') {
+    const parsed = rupeesToPaise(reinvestedInput);
+    if (parsed === null || parsed < 0) {
+      return { error: 'Enter the reinvested amount in rupees, or leave it blank for 0.' };
+    }
+    reinvestedPaise = parsed;
+  }
+  if (reinvestedPaise > amountPaise) {
+    return { error: 'Reinvested amount cannot be more than the total profit.' };
+  }
+  return { amountPaise, reinvestedPaise };
+}
+
 function BusinessPanel({
   asset,
   active,
@@ -550,26 +625,97 @@ function BusinessPanel({
   const [kind, setKind] = useState<BusinessTransactionKind>('investment');
   const [member, setMember] = useState('');
   const [amount, setAmount] = useState('');
+  const [reinvested, setReinvested] = useState('');
   const [onDate, setOnDate] = useState(todayISO());
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formNotice, setFormNotice] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editingTxn, setEditingTxn] = useState<BusinessTransaction | null>(null);
   const [editKind, setEditKind] = useState<BusinessTransactionKind>('investment');
   const [editOwner, setEditOwner] = useState('');
   const [editAmount, setEditAmount] = useState('');
+  const [editReinvested, setEditReinvested] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [editBusy, setEditBusy] = useState(false);
   const [confirmTxnId, setConfirmTxnId] = useState<number | null>(null);
   const [rowBusy, setRowBusy] = useState<number | null>(null);
+  const [memberFilter, setMemberFilter] = useState(ALL_MEMBERS);
+  const [typeFilter, setTypeFilter] = useState<'all' | BusinessTransactionKind>('all');
+  const [monthFilter, setMonthFilter] = useState('all');
 
   const activeOwnerOptions = (owners ?? []).filter((owner) => owner.active);
   const editOwnerOptions = [...activeOwnerOptions];
   if (editOwner && !editOwnerOptions.some((owner) => owner.name === editOwner)) {
     editOwnerOptions.push({ id: -1, name: editOwner, active: false });
+  }
+
+  // Statement filter members: active owners plus anyone present in the ledger.
+  const statementOwners: string[] = [];
+  for (const owner of activeOwnerOptions) {
+    if (!statementOwners.includes(owner.name)) statementOwners.push(owner.name);
+  }
+  for (const row of summary?.by_owner ?? []) {
+    if (row.owner && !statementOwners.includes(row.owner)) statementOwners.push(row.owner);
+  }
+  const hasUnassigned = (summary?.by_owner ?? []).some((row) => row.owner === null);
+  const monthOptions = Array.from(
+    new Set((summary?.transactions ?? []).map((item) => item.on.slice(0, 7))),
+  )
+    .sort()
+    .reverse();
+
+  // Running capital balance computed chronologically within the selected member scope
+  // (before type/month filters), so "Balance after" is the true capital balance.
+  let runningBalance = 0;
+  const scopedRows: Array<{ item: BusinessTransaction; balanceAfter: number }> = [];
+  for (const item of summary?.transactions ?? []) {
+    if (memberFilter !== ALL_MEMBERS) {
+      const key = item.owner ?? UNASSIGNED_MEMBER;
+      if (key !== memberFilter) continue;
+    }
+    runningBalance += businessCapitalEffect(item);
+    scopedRows.push({ item, balanceAfter: runningBalance });
+  }
+  const statementRows = scopedRows
+    .filter(
+      ({ item }) =>
+        (typeFilter === 'all' || item.kind === typeFilter) &&
+        (monthFilter === 'all' || item.on.slice(0, 7) === monthFilter),
+    )
+    .slice()
+    .reverse();
+  const memberRow = (summary?.by_owner ?? []).find(
+    (row) => (row.owner ?? UNASSIGNED_MEMBER) === memberFilter,
+  );
+  const filtersActive =
+    memberFilter !== ALL_MEMBERS || typeFilter !== 'all' || monthFilter !== 'all';
+
+  function resetFilters() {
+    setMemberFilter(ALL_MEMBERS);
+    setTypeFilter('all');
+    setMonthFilter('all');
+  }
+
+  function showMemberStatement(owner: string | null) {
+    setMemberFilter(owner ?? UNASSIGNED_MEMBER);
+    setTypeFilter('all');
+    setMonthFilter('all');
+    window.setTimeout(() => {
+      document
+        .getElementById('business-statement')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 0);
+  }
+
+  function changeKind(next: BusinessTransactionKind) {
+    setKind(next);
+    if (next !== 'profit') setReinvested('');
+    setFormError(null);
+    setFormNotice(null);
   }
 
   function startEdit(item: BusinessTransaction) {
@@ -580,6 +726,11 @@ function BusinessPanel({
     setEditKind(item.kind);
     setEditOwner(item.owner ?? '');
     setEditAmount(paiseToRupeesInput(item.amount_paise));
+    setEditReinvested(
+      item.kind === 'profit' && item.reinvested_paise > 0
+        ? paiseToRupeesInput(item.reinvested_paise)
+        : '',
+    );
     setEditDate(item.on);
     setEditNote(item.note ?? '');
   }
@@ -587,22 +738,24 @@ function BusinessPanel({
   async function saveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingTxn || editBusy) return;
-    const paise = rupeesToPaise(editAmount);
-    if (paise === null || paise <= 0) {
-      setEditError('Enter the amount in rupees, for example 1000000.');
+    const parsed = parseBusinessEntry(editKind, editAmount, editReinvested);
+    if ('error' in parsed) {
+      setEditError(parsed.error);
       return;
     }
     setEditBusy(true);
     setEditError(null);
+    setNotice(null);
     try {
       await api.updateBusinessTransaction(asset.id, editingTxn.id, {
         kind: editKind,
-        amount_paise: paise,
+        amount_paise: parsed.amountPaise,
+        reinvested_paise: editKind === 'profit' ? parsed.reinvestedPaise : 0,
         owner: editOwner || null,
         ...(editDate ? { on: editDate } : {}),
         note: editNote.trim(),
       });
-      setNotice('Transaction updated.');
+      setNotice('Ledger entry updated.');
       setEditingTxn(null);
       reload();
       onAssetChanged();
@@ -622,7 +775,7 @@ function BusinessPanel({
       await api.removeBusinessTransaction(asset.id, item.id);
       setConfirmTxnId(null);
       if (editingTxn?.id === item.id) setEditingTxn(null);
-      setNotice('Transaction removed.');
+      setNotice('Ledger entry removed. Capital, profit and returns were recalculated.');
       reload();
       onAssetChanged();
     } catch (err) {
@@ -635,26 +788,37 @@ function BusinessPanel({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    setFormNotice(null);
     setNotice(null);
-    const paise = rupeesToPaise(amount);
-    if (paise === null || paise <= 0) {
-      setFormError('Enter the amount in rupees, for example 1000000.');
+    const parsed = parseBusinessEntry(kind, amount, reinvested);
+    if ('error' in parsed) {
+      setFormError(parsed.error);
       return;
     }
     setBusy(true);
     setFormError(null);
     try {
-      const kindLabel = kind === 'investment' ? 'Investment' : 'Profit';
       await api.addBusinessTransaction(asset.id, {
         kind,
-        amount_paise: paise,
+        amount_paise: parsed.amountPaise,
+        reinvested_paise: kind === 'profit' ? parsed.reinvestedPaise : 0,
         owner: member || null,
         ...(onDate ? { on: onDate } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
+      const ownerLabel = member || 'Unassigned';
+      let message: string;
+      if (kind === 'investment') {
+        message = `Investment of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel} in ${asset.name}.`;
+      } else if (kind === 'profit') {
+        message = `Profit of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel} — ${formatInr(parsed.reinvestedPaise)} reinvested, ${formatInr(parsed.amountPaise - parsed.reinvestedPaise)} taken out.`;
+      } else {
+        message = `Capital withdrawal of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel} from ${asset.name}.`;
+      }
       setAmount('');
+      setReinvested('');
       setNote('');
-      setNotice(`${kindLabel} of ${formatInr(paise)} recorded for ${asset.name}.`);
+      setFormNotice(message);
       reload();
       onAssetChanged();
     } catch (err) {
@@ -664,12 +828,34 @@ function BusinessPanel({
     }
   }
 
+  const addAmountPaise = rupeesToPaise(amount);
+  const addReinvestedPaise = reinvested.trim() === '' ? 0 : rupeesToPaise(reinvested);
+  const addTakenPaise =
+    kind === 'profit' &&
+    addAmountPaise !== null &&
+    addReinvestedPaise !== null &&
+    addReinvestedPaise <= addAmountPaise
+      ? addAmountPaise - addReinvestedPaise
+      : null;
+
+  const editAmountPaise = rupeesToPaise(editAmount);
+  const editReinvestedPaise = editReinvested.trim() === '' ? 0 : rupeesToPaise(editReinvested);
+  const editTakenPaise =
+    editKind === 'profit' &&
+    editAmountPaise !== null &&
+    editReinvestedPaise !== null &&
+    editReinvestedPaise <= editAmountPaise
+      ? editAmountPaise - editReinvestedPaise
+      : null;
+
   return (
     <section className="section">
-      <h2 className="serif">Business activity</h2>
+      <h2 className="serif">Business capital account</h2>
       <p className="section-intro muted">
-        Log capital each family member puts into {asset.name} and profit each receives. Return % is
-        profit received divided by total capital invested, shown overall and per member.
+        A business has no manual valuation. Its value is the capital held in it: what family
+        members invested plus profit they left in (reinvested), minus capital they withdrew.
+        Record profit when it is earned and split how much stays in the business versus how much
+        is taken out.
       </p>
 
       {loading && !summary && <Loading label="Loading business activity…" />}
@@ -677,129 +863,353 @@ function BusinessPanel({
 
       {summary && (
         <>
-          <div className="stat-strip stat-strip-3">
+          <div className="stat-strip">
             <div className="stat">
-              <div className="stat-fig serif fig">{formatInr(summary.total_invested_paise)}</div>
-              <p className="stat-caption muted">capital invested</p>
+              <div className="stat-fig serif fig">{formatInr(summary.capital_balance_paise)}</div>
+              <p className="stat-caption muted">capital balance — value in net worth</p>
             </div>
             <div className="stat">
-              <div className="stat-fig serif fig credit">{formatInr(summary.total_profit_paise)}</div>
-              <p className="stat-caption muted">profit received</p>
+              <div className="stat-fig serif fig credit">
+                {formatInr(summary.total_profit_paise)}
+              </div>
+              <p className="stat-caption muted">profit earned to date</p>
             </div>
             <div className="stat">
-              <div className="stat-fig serif fig">{summary.return_pct ?? '—'}</div>
-              <p className="stat-caption muted">return on invested capital</p>
+              <div className="stat-fig serif fig">{summary.xirr_pct ?? '—'}</div>
+              <p className="stat-caption muted">XIRR — annualised, money-weighted</p>
+            </div>
+            <div className="stat">
+              <div className="stat-fig serif fig">{summary.simple_return_pct ?? '—'}</div>
+              <p className="stat-caption muted">simple return — profit ÷ invested</p>
             </div>
           </div>
+          <p className="hint business-tally">
+            Invested {formatInr(summary.total_invested_paise)} · reinvested profit{' '}
+            {formatInr(summary.total_reinvested_paise)} · withdrawn{' '}
+            {formatInr(summary.total_withdrawn_paise)} · profit taken out{' '}
+            {formatInr(summary.total_profit_taken_paise)}
+          </p>
+          {notice && <Notice>{notice}</Notice>}
 
-          {summary.by_owner.length > 0 && (
-            <>
-              <h3 className="serif form-subhead">By family member</h3>
-              <div className="ledger business-owners">
-                <div
-                  className="row"
-                  style={{
-                    gridTemplateColumns: 'minmax(0,1fr) 140px 140px 80px',
-                    fontSize: 14,
-                    color: 'var(--muted)',
-                  }}
-                >
-                  <span>Member</span>
-                  <span className="num" style={{ textAlign: 'right' }}>
-                    Invested
-                  </span>
-                  <span className="num" style={{ textAlign: 'right' }}>
-                    Profit
-                  </span>
-                  <span className="num" style={{ textAlign: 'right' }}>
-                    Return
-                  </span>
-                </div>
-                {summary.by_owner.map((entry) => (
-                  <div
-                    key={entry.owner ?? '__unassigned'}
-                    className="row"
-                    style={{ gridTemplateColumns: 'minmax(0,1fr) 140px 140px 80px' }}
-                  >
-                    <span>{entry.owner ?? 'Unassigned'}</span>
-                    <span className="fig num" style={{ textAlign: 'right' }}>
-                      {formatInr(entry.invested_paise)}
-                    </span>
-                    <span className="fig num credit" style={{ textAlign: 'right' }}>
-                      {formatInr(entry.profit_paise)}
-                    </span>
-                    <span className="fig num" style={{ textAlign: 'right' }}>
-                      {entry.return_pct ?? '—'}
-                    </span>
-                  </div>
+          <div id="business-statement" className="statement-head">
+            <h3 className="serif form-subhead">Statement</h3>
+            <span className="muted statement-caption">
+              Newest first · balance after each entry · profit split into reinvested and taken out
+            </span>
+          </div>
+
+          <div className="statement-filters">
+            <label className="statement-filter">
+              <span className="field-label">Member</span>
+              <select
+                className="input"
+                value={memberFilter}
+                onChange={(event) => setMemberFilter(event.target.value)}
+                aria-label="Filter statement by family member"
+              >
+                <option value={ALL_MEMBERS}>All members (whole business)</option>
+                {statementOwners.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
                 ))}
+                {hasUnassigned && <option value={UNASSIGNED_MEMBER}>Unassigned</option>}
+              </select>
+            </label>
+            <label className="statement-filter">
+              <span className="field-label">Entry type</span>
+              <select
+                className="input"
+                value={typeFilter}
+                onChange={(event) =>
+                  setTypeFilter(event.target.value as 'all' | BusinessTransactionKind)
+                }
+                aria-label="Filter statement by entry type"
+              >
+                <option value="all">All types</option>
+                <option value="investment">Investment</option>
+                <option value="profit">Profit earned</option>
+                <option value="capital_withdrawal">Capital withdrawal</option>
+              </select>
+            </label>
+            <label className="statement-filter">
+              <span className="field-label">Month</span>
+              <select
+                className="input"
+                value={monthFilter}
+                onChange={(event) => setMonthFilter(event.target.value)}
+                aria-label="Filter statement by month"
+              >
+                <option value="all">All months</option>
+                {monthOptions.map((month) => (
+                  <option key={month} value={month}>
+                    {businessMonthLabel(month)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {filtersActive && (
+              <button type="button" className="lnk-btn statement-clear" onClick={resetFilters}>
+                Clear filters
+              </button>
+            )}
+          </div>
+
+          {memberFilter !== ALL_MEMBERS && memberRow && (
+            <p className="hint business-member-summary">
+              <strong>{memberRow.owner ?? 'Unassigned'}</strong> — capital balance{' '}
+              {formatInr(memberRow.capital_balance_paise)} · profit earned{' '}
+              {formatInr(memberRow.profit_paise)} · XIRR {memberRow.xirr_pct ?? '—'} · simple
+              return {memberRow.simple_return_pct ?? '—'}
+            </p>
+          )}
+
+          {summary.transactions.length === 0 ? (
+            <EmptyState title="No business entries yet">
+              Start with an investment when capital goes in. Later add profit earned (how much was
+              reinvested versus taken out) and any capital withdrawals.
+            </EmptyState>
+          ) : statementRows.length === 0 ? (
+            <p className="state-note">
+              No entries match these filters.{' '}
+              <button type="button" className="lnk-btn" onClick={resetFilters}>
+                Clear filters
+              </button>
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table
+                className="ledger-table statement-table"
+                aria-label="Capital account statement"
+              >
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Entry</th>
+                    <th>Member</th>
+                    <th className="num">Investment</th>
+                    <th className="num" title="Profit reinvested in the business">
+                      Reinvested
+                    </th>
+                    <th className="num" title="Profit taken out by the member">
+                      Taken out
+                    </th>
+                    <th className="num" title="Capital withdrawn by the member">
+                      Withdrawn
+                    </th>
+                    <th className="num">Balance after</th>
+                    {active && <th aria-label="Actions" />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {statementRows.map(({ item, balanceAfter }) => (
+                    <tr key={item.id}>
+                      <td className="fig">{formatDate(item.on)}</td>
+                      <td className="statement-entry">
+                        <div>{businessKindLabel(item.kind)}</div>
+                        {item.kind === 'profit' && (
+                          <div className="muted statement-note">
+                            total profit {formatInr(item.amount_paise)}
+                          </div>
+                        )}
+                        {item.note && <div className="muted statement-note">{item.note}</div>}
+                      </td>
+                      <td>{item.owner ?? 'Unassigned'}</td>
+                      <td className="fig num">
+                        {item.kind === 'investment' ? formatInr(item.amount_paise) : ''}
+                      </td>
+                      <td className="fig num">
+                        {item.kind === 'profit' && item.reinvested_paise > 0
+                          ? formatInr(item.reinvested_paise)
+                          : ''}
+                      </td>
+                      <td className="fig num">
+                        {item.kind === 'profit' && businessProfitTaken(item) > 0
+                          ? formatInr(businessProfitTaken(item))
+                          : ''}
+                      </td>
+                      <td className="fig num">
+                        {item.kind === 'capital_withdrawal' ? formatInr(item.amount_paise) : ''}
+                      </td>
+                      <td className="fig num" style={{ fontWeight: 600 }}>
+                        {formatInr(balanceAfter)}
+                      </td>
+                      {active && (
+                        <td className="statement-actions">
+                          <button
+                            type="button"
+                            className="lnk-btn"
+                            onClick={() => startEdit(item)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="lnk-btn"
+                            onClick={() => {
+                              setNotice(null);
+                              setEditError(null);
+                              setEditingTxn(null);
+                              setConfirmTxnId(item.id);
+                              setFormNotice(null);
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {statementRows.length > 0 && (
+            <p className="hint statement-count">
+              Showing {statementRows.length} of {scopedRows.length} entries
+              {memberFilter === ALL_MEMBERS ? ' · whole business' : ' · selected member'}.
+            </p>
+          )}
+
+          {summary.monthly.length > 0 && (
+            <>
+              <div className="statement-head">
+                <h3 className="serif form-subhead">Monthly profit history</h3>
+                <span className="muted statement-caption">
+                  Whole business · return = month's profit ÷ opening capital
+                </span>
+              </div>
+              <div className="table-scroll">
+                <table
+                  className="ledger-table statement-table"
+                  aria-label="Monthly profit history"
+                >
+                  <thead>
+                    <tr>
+                      <th>Month</th>
+                      <th className="num">Opening capital</th>
+                      <th className="num">Investment in</th>
+                      <th className="num">Profit earned</th>
+                      <th className="num">Reinvested</th>
+                      <th className="num">Taken out</th>
+                      <th className="num">Withdrawn</th>
+                      <th className="num">Closing capital</th>
+                      <th className="num">Return</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.monthly
+                      .slice()
+                      .reverse()
+                      .map((row) => (
+                        <tr key={row.month}>
+                          <td>{businessMonthLabel(row.month)}</td>
+                          <td className="fig num">{formatInr(row.opening_capital_paise)}</td>
+                          <td className="fig num">
+                            {row.invested_paise ? formatInr(row.invested_paise) : ''}
+                          </td>
+                          <td className="fig num credit">
+                            {row.profit_paise ? formatInr(row.profit_paise) : ''}
+                          </td>
+                          <td className="fig num">
+                            {row.reinvested_paise ? formatInr(row.reinvested_paise) : ''}
+                          </td>
+                          <td className="fig num">
+                            {row.profit_taken_paise ? formatInr(row.profit_taken_paise) : ''}
+                          </td>
+                          <td className="fig num">
+                            {row.withdrawn_paise ? formatInr(row.withdrawn_paise) : ''}
+                          </td>
+                          <td className="fig num" style={{ fontWeight: 600 }}>
+                            {formatInr(row.closing_capital_paise)}
+                          </td>
+                          <td className="fig num">{row.return_pct ?? '—'}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
               </div>
             </>
           )}
 
-          <h3 className="serif form-subhead">Investments and profits</h3>
-          {summary.transactions.length === 0 ? (
-            <EmptyState title="No business transactions yet">
-              Record an investment when you put capital in, and a profit when you receive one.
-            </EmptyState>
-          ) : (
-            <div className="ledger business-ledger">
-              {summary.transactions.map((item) => (
-                <div
-                  key={item.id}
-                  className="row"
-                  style={{
-                    gridTemplateColumns: active
-                      ? '100px minmax(0,1fr) auto auto'
-                      : '100px minmax(0,1fr) auto',
-                    alignItems: 'center',
-                  }}
+          {summary.by_owner.length > 0 && (
+            <>
+              <div className="statement-head">
+                <h3 className="serif form-subhead">By family member</h3>
+                <span className="muted statement-caption">
+                  Each member's capital account · XIRR includes capital still in the business
+                </span>
+              </div>
+              <div className="table-scroll">
+                <table
+                  className="ledger-table statement-table"
+                  aria-label="Capital account by family member"
                 >
-                  <span className="fig muted" style={{ fontSize: 14 }}>
-                    {formatDate(item.on)}
-                  </span>
-                  <span>
-                    {item.kind === 'investment' ? 'Investment' : 'Profit received'}
-                    {item.owner ? ` (${item.owner})` : ''}
-                    {item.note ? ` — ${item.note}` : ''}
-                  </span>
-                  <span
-                    className={`fig ${item.kind === 'profit' ? 'credit' : ''}`}
-                    style={{ fontWeight: 600 }}
-                  >
-                    {item.kind === 'profit' ? '+' : ''}
-                    {formatInr(item.amount_paise)}
-                  </span>
-                  {active && (
-                    <span style={{ display: 'flex', gap: 10, whiteSpace: 'nowrap' }}>
-                      <button type="button" className="lnk-btn" onClick={() => startEdit(item)}>
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="lnk-btn"
-                        onClick={() => {
-                          setNotice(null);
-                          setEditError(null);
-                          setEditingTxn(null);
-                          setConfirmTxnId(item.id);
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
+                  <thead>
+                    <tr>
+                      <th>Member</th>
+                      <th className="num">Capital balance</th>
+                      <th className="num">Invested</th>
+                      <th className="num">Profit earned</th>
+                      <th className="num">Reinvested</th>
+                      <th className="num">Taken out</th>
+                      <th className="num">Withdrawn</th>
+                      <th className="num">XIRR</th>
+                      <th className="num">Simple return</th>
+                      <th aria-label="Statement" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.by_owner.map((entry) => {
+                      const rowKey = entry.owner ?? UNASSIGNED_MEMBER;
+                      const selected = memberFilter === rowKey;
+                      return (
+                        <tr key={rowKey}>
+                          <td>{entry.owner ?? 'Unassigned'}</td>
+                          <td className="fig num" style={{ fontWeight: 600 }}>
+                            {formatInr(entry.capital_balance_paise)}
+                          </td>
+                          <td className="fig num">{formatInr(entry.invested_paise)}</td>
+                          <td className="fig num credit">{formatInr(entry.profit_paise)}</td>
+                          <td className="fig num">
+                            {entry.reinvested_paise ? formatInr(entry.reinvested_paise) : ''}
+                          </td>
+                          <td className="fig num">
+                            {entry.profit_taken_paise ? formatInr(entry.profit_taken_paise) : ''}
+                          </td>
+                          <td className="fig num">
+                            {entry.withdrawn_paise ? formatInr(entry.withdrawn_paise) : ''}
+                          </td>
+                          <td className="fig num">{entry.xirr_pct ?? '—'}</td>
+                          <td className="fig num">{entry.simple_return_pct ?? '—'}</td>
+                          <td className="statement-actions">
+                            {selected ? (
+                              <span className="muted">Showing</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="lnk-btn"
+                                onClick={() => showMemberStatement(entry.owner)}
+                              >
+                                View statement
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {active && confirmTxnId !== null && (
             <section className="panel">
-              <h3 className="serif form-subhead">Remove this transaction?</h3>
+              <h3 className="serif form-subhead">Remove this ledger entry?</h3>
               <p className="panel-intro">
-                Its effect on capital invested, profit received and return % will be reversed. This
-                cannot be undone.
+                Its effect on capital, profit and returns will be reversed, and the running balance
+                recalculated. This cannot be undone.
               </p>
               {editError && <ErrorNote message={editError} />}
               <div className="form-actions">
@@ -812,7 +1222,7 @@ function BusinessPanel({
                   }}
                   disabled={rowBusy !== null}
                 >
-                  {rowBusy !== null ? 'Removing…' : 'Remove transaction'}
+                  {rowBusy !== null ? 'Removing…' : 'Remove entry'}
                 </button>
                 <button
                   type="button"
@@ -831,7 +1241,7 @@ function BusinessPanel({
 
           {active && editingTxn && (
             <section className="panel">
-              <h3 className="serif form-subhead">Edit transaction</h3>
+              <h3 className="serif form-subhead">Edit ledger entry</h3>
               <form className="form" onSubmit={saveEdit} noValidate>
                 <div className="form-grid">
                   <Field label="Entry type" htmlFor="business-edit-kind">
@@ -839,12 +1249,15 @@ function BusinessPanel({
                       id="business-edit-kind"
                       className="input"
                       value={editKind}
-                      onChange={(event) =>
-                        setEditKind(event.target.value as BusinessTransactionKind)
-                      }
+                      onChange={(event) => {
+                        const next = event.target.value as BusinessTransactionKind;
+                        setEditKind(next);
+                        if (next !== 'profit') setEditReinvested('');
+                      }}
                     >
                       <option value="investment">Investment (capital in)</option>
-                      <option value="profit">Profit received</option>
+                      <option value="profit">Profit earned</option>
+                      <option value="capital_withdrawal">Capital withdrawal (capital out)</option>
                     </select>
                   </Field>
                   <Field
@@ -866,7 +1279,16 @@ function BusinessPanel({
                       ))}
                     </select>
                   </Field>
-                  <Field label="Amount (₹)" htmlFor="business-edit-amount">
+                  <Field
+                    label={
+                      editKind === 'profit'
+                        ? 'Total profit (₹)'
+                        : editKind === 'capital_withdrawal'
+                          ? 'Amount withdrawn (₹)'
+                          : 'Investment amount (₹)'
+                    }
+                    htmlFor="business-edit-amount"
+                  >
                     <input
                       id="business-edit-amount"
                       className="input fig"
@@ -877,6 +1299,24 @@ function BusinessPanel({
                       autoComplete="off"
                     />
                   </Field>
+                  {editKind === 'profit' && (
+                    <Field
+                      label="Reinvested profit (₹)"
+                      htmlFor="business-edit-reinvested"
+                      hint="Left in the business. Leave blank if all of it was taken out."
+                    >
+                      <input
+                        id="business-edit-reinvested"
+                        className="input fig"
+                        type="text"
+                        inputMode="decimal"
+                        value={editReinvested}
+                        onChange={(event) => setEditReinvested(event.target.value)}
+                        placeholder="0"
+                        autoComplete="off"
+                      />
+                    </Field>
+                  )}
                   <Field label="Date" htmlFor="business-edit-date">
                     <input
                       id="business-edit-date"
@@ -897,10 +1337,22 @@ function BusinessPanel({
                     />
                   </Field>
                 </div>
+                {editKind === 'profit' && (
+                  <p className="hint form-hint">
+                    <strong>
+                      Taken out: {editTakenPaise !== null ? formatInr(editTakenPaise) : '—'}
+                    </strong>
+                    {editTakenPaise !== null &&
+                    editAmountPaise !== null &&
+                    editReinvestedPaise !== null
+                      ? ` (${formatInr(editAmountPaise)} total profit − ${formatInr(editReinvestedPaise)} reinvested)`
+                      : ' — enter the total profit and reinvested amount.'}
+                  </p>
+                )}
                 {editError && <ErrorNote message={editError} />}
                 <div className="form-actions">
                   <button type="submit" className="btn" disabled={editBusy}>
-                    {editBusy ? 'Saving…' : 'Save transaction'}
+                    {editBusy ? 'Saving…' : 'Save entry'}
                   </button>
                   <button
                     type="button"
@@ -920,7 +1372,12 @@ function BusinessPanel({
 
           {active && (
             <section className="panel">
-              <h3 className="serif form-subhead">Add investment or profit</h3>
+              <h3 className="serif form-subhead">Add a ledger entry</h3>
+              <p className="panel-intro">
+                Invest more capital, record profit when it is earned (split between reinvested and
+                taken out), or withdraw part of a member's capital. Withdrawals and profit taken
+                out reduce the capital balance; reinvested profit increases it.
+              </p>
               <form className="form" onSubmit={handleSubmit} noValidate>
                 <div className="form-grid">
                   <Field label="Entry type" htmlFor="business-kind">
@@ -928,16 +1385,25 @@ function BusinessPanel({
                       id="business-kind"
                       className="input"
                       value={kind}
-                      onChange={(event) => setKind(event.target.value as BusinessTransactionKind)}
+                      onChange={(event) =>
+                        changeKind(event.target.value as BusinessTransactionKind)
+                      }
                     >
                       <option value="investment">Investment (capital in)</option>
-                      <option value="profit">Profit received</option>
+                      <option value="profit">Profit earned</option>
+                      <option value="capital_withdrawal">Capital withdrawal (capital out)</option>
                     </select>
                   </Field>
                   <Field
                     label="Family member"
                     htmlFor="business-owner"
-                    hint="Who made this investment or received this profit."
+                    hint={
+                      kind === 'profit'
+                        ? 'Who earned this profit.'
+                        : kind === 'capital_withdrawal'
+                          ? 'Whose capital is being withdrawn.'
+                          : 'Who put this capital in.'
+                    }
                   >
                     <select
                       id="business-owner"
@@ -953,7 +1419,16 @@ function BusinessPanel({
                       ))}
                     </select>
                   </Field>
-                  <Field label="Amount (₹)" htmlFor="business-amount">
+                  <Field
+                    label={
+                      kind === 'profit'
+                        ? 'Total profit (₹)'
+                        : kind === 'capital_withdrawal'
+                          ? 'Amount withdrawn (₹)'
+                          : 'Investment amount (₹)'
+                    }
+                    htmlFor="business-amount"
+                  >
                     <input
                       id="business-amount"
                       className="input fig"
@@ -961,11 +1436,33 @@ function BusinessPanel({
                       inputMode="decimal"
                       value={amount}
                       onChange={(event) => setAmount(event.target.value)}
-                      placeholder="e.g. 1000000"
+                      placeholder={kind === 'investment' ? 'e.g. 1000000' : 'e.g. 200000'}
                       autoComplete="off"
                     />
                   </Field>
-                  <Field label="Date" htmlFor="business-date" hint="Optional. Defaults to today.">
+                  {kind === 'profit' && (
+                    <Field
+                      label="Reinvested profit (₹)"
+                      htmlFor="business-reinvested"
+                      hint="Left in the business. Leave blank if all of it was taken out."
+                    >
+                      <input
+                        id="business-reinvested"
+                        className="input fig"
+                        type="text"
+                        inputMode="decimal"
+                        value={reinvested}
+                        onChange={(event) => setReinvested(event.target.value)}
+                        placeholder="0"
+                        autoComplete="off"
+                      />
+                    </Field>
+                  )}
+                  <Field
+                    label="Date"
+                    htmlFor="business-date"
+                    hint="Optional. Defaults to today; cannot be in the future."
+                  >
                     <input
                       id="business-date"
                       className="input"
@@ -981,16 +1478,40 @@ function BusinessPanel({
                       type="text"
                       value={note}
                       onChange={(event) => setNote(event.target.value)}
-                      placeholder="e.g. Second capital, quarterly profit"
+                      placeholder={
+                        kind === 'profit'
+                          ? 'e.g. Quarterly profit, Q2'
+                          : kind === 'capital_withdrawal'
+                            ? 'e.g. Pulled out part of capital'
+                            : 'e.g. Second capital infusion'
+                      }
                       autoComplete="off"
                     />
                   </Field>
                 </div>
+                {kind === 'profit' && (
+                  <p className="hint form-hint">
+                    <strong>
+                      Taken out: {addTakenPaise !== null ? formatInr(addTakenPaise) : '—'}
+                    </strong>
+                    {addTakenPaise !== null &&
+                    addAmountPaise !== null &&
+                    addReinvestedPaise !== null
+                      ? ` (${formatInr(addAmountPaise)} total profit − ${formatInr(addReinvestedPaise)} reinvested)`
+                      : ' — enter the total profit and reinvested amount.'}
+                  </p>
+                )}
                 {formError && <ErrorNote message={formError} />}
-                {notice && <Notice>{notice}</Notice>}
+                {formNotice && <Notice>{formNotice}</Notice>}
                 <div className="form-actions">
                   <button type="submit" className="btn" disabled={busy}>
-                    {busy ? 'Recording…' : kind === 'investment' ? 'Add investment' : 'Record profit'}
+                    {busy
+                      ? 'Recording…'
+                      : kind === 'investment'
+                        ? 'Add investment'
+                        : kind === 'profit'
+                          ? 'Record profit'
+                          : 'Withdraw capital'}
                   </button>
                 </div>
               </form>
@@ -1182,8 +1703,8 @@ function EditAssetForm({
       body.current_value_paise = currentPaise;
       body.details = {};
     } else {
-      // Business: capital invested and current value are managed from Business activity
-      // and Update valuation, so the totals stay in step with the transaction ledger.
+      // Business: invested and capital balance are derived from the capital-account ledger
+      // in Business activity, so the totals stay in step with its entries.
       body.details = {};
     }
 
@@ -1280,19 +1801,17 @@ function EditAssetForm({
               idPrefix="edit-asset-metal"
             />
           )}
-          <Field
-            label={isBusiness ? 'Opening investment date' : 'Acquired on'}
-            htmlFor="edit-asset-acquired"
-            hint="Optional."
-          >
-            <input
-              id="edit-asset-acquired"
-              className="input"
-              type="date"
-              value={acquiredOn}
-              onChange={(event) => setAcquiredOn(event.target.value)}
-            />
-          </Field>
+          {!isBusiness && (
+            <Field label="Acquired on" htmlFor="edit-asset-acquired" hint="Optional.">
+              <input
+                id="edit-asset-acquired"
+                className="input"
+                type="date"
+                value={acquiredOn}
+                onChange={(event) => setAcquiredOn(event.target.value)}
+              />
+            </Field>
+          )}
 
           {isRealEstate && (
             <>
@@ -1420,8 +1939,9 @@ function EditAssetForm({
         )}
         {isBusiness && (
           <p className="hint form-hint">
-            Capital invested and current value for a business are managed from Business activity
-            and Update valuation.
+            The business value and capital invested come from the capital-account statement in
+            Business activity. Edit the opening investment entry there to change its date or
+            amount.
           </p>
         )}
         {error && <ErrorNote message={error} />}

@@ -190,7 +190,7 @@ export interface AssetCreateInput {
   details?: Record<string, unknown>;
 }
 
-export type BusinessTransactionKind = 'investment' | 'profit';
+export type BusinessTransactionKind = 'investment' | 'profit' | 'capital_withdrawal';
 
 export interface BusinessTransaction {
   id: number;
@@ -198,6 +198,7 @@ export interface BusinessTransaction {
   owner: string | null;
   on: string;
   amount_paise: number;
+  reinvested_paise: number;
   note: string | null;
 }
 
@@ -205,6 +206,23 @@ export interface BusinessOwnerSummary {
   owner: string | null;
   invested_paise: number;
   profit_paise: number;
+  reinvested_paise: number;
+  profit_taken_paise: number;
+  withdrawn_paise: number;
+  capital_balance_paise: number;
+  xirr_pct: string | null;
+  simple_return_pct: string | null;
+}
+
+export interface BusinessMonthSummary {
+  month: string;
+  opening_capital_paise: number;
+  invested_paise: number;
+  profit_paise: number;
+  reinvested_paise: number;
+  profit_taken_paise: number;
+  withdrawn_paise: number;
+  closing_capital_paise: number;
   return_pct: string | null;
 }
 
@@ -212,13 +230,20 @@ export interface BusinessSummary {
   transactions: BusinessTransaction[];
   total_invested_paise: number;
   total_profit_paise: number;
-  return_pct: string | null;
+  total_reinvested_paise: number;
+  total_profit_taken_paise: number;
+  total_withdrawn_paise: number;
+  capital_balance_paise: number;
+  xirr_pct: string | null;
+  simple_return_pct: string | null;
   by_owner: BusinessOwnerSummary[];
+  monthly: BusinessMonthSummary[];
 }
 
 export interface BusinessTransactionInput {
   kind: BusinessTransactionKind;
   amount_paise: number;
+  reinvested_paise?: number;
   on?: string;
   note?: string;
   owner?: string | null;

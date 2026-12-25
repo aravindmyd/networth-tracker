@@ -239,8 +239,8 @@ async def test_owner_creation_and_owner_filtered_networth(client):
     shared = await client.post(
         "/api/v1/assets",
         json={
-            "category": "business",
-            "name": "Shared shop",
+            "category": "other",
+            "name": "Shared asset",
             "invested_paise": 10_000_000,
             "current_value_paise": 10_000_000,
             "owner_allocations": {"Aravindh": 60, "Jothika": 40},
@@ -284,7 +284,7 @@ async def test_owner_creation_and_owner_filtered_networth(client):
     assert aravindh["net_worth_paise"] == 4_000_000
     assert aravindh["asset_lines"] == [
         {
-            "category": "business",
+            "category": "other",
             "value_paise": 6_000_000,
             "invested_paise": 6_000_000,
             "share_pct": "100.0%",

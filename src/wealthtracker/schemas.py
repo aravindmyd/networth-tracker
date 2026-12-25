@@ -458,8 +458,9 @@ class PremiumPaymentOut(BaseModel):
 
 
 class BusinessTransactionCreate(BaseModel):
-    kind: Literal["investment", "profit"]
+    kind: Literal["investment", "profit", "capital_withdrawal"]
     amount_paise: int
+    reinvested_paise: int = 0
     on: date | None = None
     note: str | None = None
     owner: str | None = None
@@ -472,6 +473,7 @@ class BusinessTransactionOut(BaseModel):
     kind: str
     on: date
     amount_paise: int
+    reinvested_paise: int
     note: str | None
     owner: str | None
 
@@ -480,6 +482,23 @@ class BusinessOwnerSummaryOut(BaseModel):
     owner: str | None
     invested_paise: int
     profit_paise: int
+    reinvested_paise: int
+    profit_taken_paise: int
+    withdrawn_paise: int
+    capital_balance_paise: int
+    xirr_pct: str | None
+    simple_return_pct: str | None
+
+
+class BusinessMonthSummaryOut(BaseModel):
+    month: str
+    opening_capital_paise: int
+    invested_paise: int
+    profit_paise: int
+    reinvested_paise: int
+    profit_taken_paise: int
+    withdrawn_paise: int
+    closing_capital_paise: int
     return_pct: str | None
 
 
@@ -487,5 +506,11 @@ class BusinessSummaryOut(BaseModel):
     transactions: list[BusinessTransactionOut]
     total_invested_paise: int
     total_profit_paise: int
-    return_pct: str | None
+    total_reinvested_paise: int
+    total_profit_taken_paise: int
+    total_withdrawn_paise: int
+    capital_balance_paise: int
+    xirr_pct: str | None
+    simple_return_pct: str | None
     by_owner: list[BusinessOwnerSummaryOut]
+    monthly: list[BusinessMonthSummaryOut]

@@ -8,8 +8,17 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.business import (
+    KIND_INVESTMENT,
+    KIND_PROFIT,
+    KIND_WITHDRAWAL,
+    BusinessEntry,
+    member_balances,
+    owner_key,
+    summarize_business,
+)
 from wealthtracker.domain.disposal import realised_gain
-from wealthtracker.domain.formatting import format_inr, format_percent
+from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
 from wealthtracker.models import (
     Asset,
@@ -112,7 +121,103 @@ async def revalue_metal_assets(session: AsyncSession, rate: MetalRate | None = N
     return updated
 
 
+# --- Business capital-account ledger helpers ---
+
+
+def _to_entry(transaction: BusinessTransaction) -> BusinessEntry:
+    return BusinessEntry(
+        kind=transaction.kind,
+        owner=transaction.owner,
+        on=transaction.on,
+        amount_paise=int(transaction.amount_paise),
+        reinvested_paise=int(transaction.reinvested_paise or 0),
+    )
+
+
+async def _business_transactions(
+    session: AsyncSession, asset_id: int
+) -> list[BusinessTransaction]:
+    return list(
+        (
+            await session.execute(
+                select(BusinessTransaction)
+                .where(BusinessTransaction.asset_id == asset_id)
+                .order_by(BusinessTransaction.on, BusinessTransaction.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _owner_display(entries: list[BusinessEntry]) -> dict[str | None, str | None]:
+    display: dict[str | None, str | None] = {}
+    for entry in entries:
+        key = owner_key(entry.owner)
+        if key not in display or display[key] is None:
+            display[key] = entry.owner
+    return display
+
+
+def _ensure_non_negative(entries: list[BusinessEntry]) -> None:
+    display = _owner_display(entries)
+    for key, balance in member_balances(entries).items():
+        if balance < 0:
+            label = display.get(key) or "Unassigned"
+            raise DomainError(f"{label}'s capital balance cannot go below zero")
+
+
+def _validated_reinvested(kind: str, amount_paise: int, reinvested_paise: int) -> int:
+    if kind == KIND_PROFIT:
+        if reinvested_paise < 0 or reinvested_paise > amount_paise:
+            raise DomainError("reinvested amount must be between 0 and the profit amount")
+        return reinvested_paise
+    if reinvested_paise:
+        raise DomainError("reinvested amount only applies to profit entries")
+    return 0
+
+
+def _transaction_action(kind: str) -> str:
+    if kind == KIND_INVESTMENT:
+        return "business.investment"
+    if kind == KIND_PROFIT:
+        return "business.profit"
+    if kind == KIND_WITHDRAWAL:
+        return "business.capital_withdrawal"
+    return "business.transaction"
+
+
+def _transaction_summary(
+    kind: str, owner: str | None, amount_paise: int, reinvested_paise: int, name: str
+) -> str:
+    who = owner or "Unassigned"
+    if kind == KIND_INVESTMENT:
+        return f"{who} invested {format_inr(amount_paise)} in {name}"
+    if kind == KIND_PROFIT:
+        taken = amount_paise - reinvested_paise
+        return (
+            f"Profit of {format_inr(amount_paise)} recorded for {who} from {name} "
+            f"({format_inr(reinvested_paise)} reinvested, {format_inr(taken)} taken out)"
+        )
+    return f"{who} withdrew {format_inr(amount_paise)} capital from {name}"
+
+
+async def _sync_business_asset(session: AsyncSession, asset: Asset) -> None:
+    """Business value = capital balance; invested = out-of-pocket investments."""
+    entries = [_to_entry(t) for t in await _business_transactions(session, asset.id)]
+    summary = summarize_business(entries, date.today())
+    asset.invested_paise = summary["total_invested_paise"]
+    asset.current_value_paise = summary["capital_balance_paise"]
+    asset.valuation_on = None
+
+
 async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
+    if (
+        payload.category.value == "business"
+        and payload.acquired_on is not None
+        and payload.acquired_on > date.today()
+    ):
+        raise DomainError("opening investment date cannot be in the future")
     asset = Asset(
         household_id=payload.household_id,
         category=payload.category.value,
@@ -127,21 +232,25 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
     )
     session.add(asset)
     await session.flush()
-    if asset.category == "business" and asset.invested_paise > 0:
-        # Opening capital is recorded as the first business transaction. When the business
-        # has a single owner, attribute the opening investment to that family member.
-        allocations = asset.owner_allocations or {}
-        opening_owner = next(iter(allocations)) if len(allocations) == 1 else None
-        session.add(
-            BusinessTransaction(
-                asset_id=asset.id,
-                kind="investment",
-                owner=opening_owner,
-                on=asset.acquired_on or date.today(),
-                amount_paise=int(asset.invested_paise),
-                note="Opening investment",
+    if asset.category == "business":
+        opening_amount = int(asset.invested_paise)
+        if opening_amount > 0:
+            allocations = asset.owner_allocations or {}
+            opening_owner = next(iter(allocations)) if len(allocations) == 1 else None
+            session.add(
+                BusinessTransaction(
+                    asset_id=asset.id,
+                    kind=KIND_INVESTMENT,
+                    owner=opening_owner,
+                    on=asset.acquired_on or date.today(),
+                    amount_paise=opening_amount,
+                    reinvested_paise=0,
+                    note="Opening investment",
+                )
             )
-        )
+            await session.flush()
+        # Business value comes from the capital account, never from a manual current value.
+        await _sync_business_asset(session, asset)
     if asset.category in _METAL_CATEGORIES:
         rate = await _latest_metal_rate(session)
         computed = _computed_metal_value(asset, rate)
@@ -166,6 +275,10 @@ async def record_valuation(session: AsyncSession, asset_id: int, payload: Valuat
     asset = await session.get(Asset, asset_id)
     if asset is None:
         raise NotFoundError("asset not found")
+    if asset.category == "business":
+        raise DomainError(
+            "business value comes from its capital account; record investments, profits or withdrawals instead"
+        )
     valuation = AssetValuation(
         asset_id=asset.id,
         on=payload.on or date.today(),
@@ -194,6 +307,11 @@ async def dispose_asset(session: AsyncSession, asset_id: int, payload: DisposalC
         raise NotFoundError("asset not found")
     if asset.status != "active":
         raise NotFoundError("asset is not active")
+    if asset.category == "business":
+        raise DomainError(
+            "businesses are not sold through disposal; record capital withdrawals in the "
+            "statement and archive the asset when done"
+        )
 
     total_cost = asset.invested_paise
     quantity = Decimal(payload.quantity_sold) if payload.quantity_sold else None
@@ -239,6 +357,19 @@ async def update_asset(
     data = payload.model_dump(exclude_unset=True)
     if data.get("category") is not None:
         data["category"] = data["category"].value
+    new_category = data.get("category")
+    if (
+        new_category is not None
+        and new_category != asset.category
+        and (asset.category == "business" or new_category == "business")
+    ):
+        raise DomainError("business assets cannot be changed to or from another category")
+    if asset.category == "business":
+        for field in ("invested_paise", "current_value_paise", "valuation_on"):
+            if data.get(field) is not None:
+                raise DomainError(
+                    "business value comes from its capital account; record investments, profits or withdrawals instead"
+                )
     if "status" in data and data["status"] is not None:
         new_status = data["status"].value if hasattr(data["status"], "value") else str(data["status"])
         if new_status == "sold":
@@ -278,38 +409,49 @@ async def list_valuations(
 async def add_business_transaction(
     session: AsyncSession, asset_id: int, household_id: int, payload: BusinessTransactionCreate
 ) -> BusinessTransaction:
-    """Log capital invested in, or profit received from, a business asset."""
+    """Record an investment, profit (reinvested / taken out) or capital withdrawal."""
     asset = await _get_asset(session, asset_id, household_id)
     if asset.category != "business":
         raise DomainError("business transactions are only supported for business assets")
+    if asset.status != "active":
+        raise DomainError("transactions can only be added to an active business")
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
+    on_date = payload.on or date.today()
+    if on_date > date.today():
+        raise DomainError("transaction date cannot be in the future")
     owner = await resolve_owner_name(session, asset.household_id, payload.owner)
+    reinvested = _validated_reinvested(payload.kind, payload.amount_paise, payload.reinvested_paise)
+
+    existing = [_to_entry(t) for t in await _business_transactions(session, asset.id)]
+    candidate = BusinessEntry(
+        kind=payload.kind,
+        owner=owner,
+        on=on_date,
+        amount_paise=payload.amount_paise,
+        reinvested_paise=reinvested,
+    )
+    _ensure_non_negative([*existing, candidate])
 
     transaction = BusinessTransaction(
         asset_id=asset.id,
         kind=payload.kind,
         owner=owner,
-        on=payload.on or date.today(),
+        on=on_date,
         amount_paise=payload.amount_paise,
+        reinvested_paise=reinvested,
         note=payload.note,
     )
     session.add(transaction)
-    if payload.kind == "investment":
-        # New capital increases both what is invested and what the business is worth.
-        asset.invested_paise = int(asset.invested_paise) + payload.amount_paise
-        asset.current_value_paise = int(asset.current_value_paise) + payload.amount_paise
-        summary = f"{format_inr(payload.amount_paise)} invested in {asset.name}"
-        action = "business.investment"
-    else:
-        # Profit received is a realised return; the business value is unchanged.
-        summary = f"Profit of {format_inr(payload.amount_paise)} received from {asset.name}"
-        action = "business.profit"
+    await session.flush()
+    await _sync_business_asset(session, asset)
     await record_activity(
         session,
         household_id=household_id,
-        action=action,
-        summary=summary,
+        action=_transaction_action(payload.kind),
+        summary=_transaction_summary(
+            payload.kind, owner, payload.amount_paise, reinvested, asset.name
+        ),
         entity_type="asset",
         entity_id=asset.id,
     )
@@ -318,75 +460,14 @@ async def add_business_transaction(
 
 
 async def get_business_summary(session: AsyncSession, asset_id: int, household_id: int) -> dict:
-    """Transactions, capital invested, profit received and cash return on invested capital."""
+    """Statement totals: capital, profits, XIRR, per-member and monthly summaries."""
     asset = await _get_asset(session, asset_id, household_id)
     if asset.category != "business":
         raise DomainError("business transactions are only supported for business assets")
-    transactions = list(
-        (
-            await session.execute(
-                select(BusinessTransaction)
-                .where(BusinessTransaction.asset_id == asset.id)
-                .order_by(BusinessTransaction.on, BusinessTransaction.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    total_profit = sum(int(item.amount_paise) for item in transactions if item.kind == "profit")
-    total_invested = int(asset.invested_paise)
-    return_pct = (
-        format_percent(Decimal(total_profit) / Decimal(total_invested) * 100)
-        if total_invested > 0
-        else None
-    )
-
-    # Per-family-member breakdown: investments and profits grouped by owner.
-    groups: dict[str | None, list[int]] = {}
-
-    def bucket(key: str | None) -> list[int]:
-        if key not in groups:
-            groups[key] = [0, 0]
-        return groups[key]
-
-    transaction_invested = 0
-    for item in transactions:
-        entry = bucket(item.owner)
-        if item.kind == "investment":
-            entry[0] += int(item.amount_paise)
-            transaction_invested += int(item.amount_paise)
-        else:
-            entry[1] += int(item.amount_paise)
-    # Capital recorded before transactions existed is kept as unassigned capital.
-    unbacked = total_invested - transaction_invested
-    if unbacked > 0:
-        bucket(None)[0] += unbacked
-
-    by_owner = []
-    for owner_name, (invested, profit) in groups.items():
-        if invested == 0 and profit == 0:
-            continue
-        by_owner.append(
-            {
-                "owner": owner_name,
-                "invested_paise": invested,
-                "profit_paise": profit,
-                "return_pct": (
-                    format_percent(Decimal(profit) / Decimal(invested) * 100)
-                    if invested > 0
-                    else None
-                ),
-            }
-        )
-    by_owner.sort(key=lambda row: (row["owner"] is None, (row["owner"] or "").lower()))
-
-    return {
-        "transactions": transactions,
-        "total_invested_paise": total_invested,
-        "total_profit_paise": total_profit,
-        "return_pct": return_pct,
-        "by_owner": by_owner,
-    }
+    transactions = await _business_transactions(session, asset.id)
+    entries = [_to_entry(t) for t in transactions]
+    summary = summarize_business(entries, date.today())
+    return {"transactions": transactions, **summary}
 
 
 async def _get_business_transaction(
@@ -408,31 +489,41 @@ async def update_business_transaction(
     household_id: int,
     payload: BusinessTransactionCreate,
 ) -> BusinessTransaction:
-    """Edit a business transaction and apply the net change to capital invested/value."""
+    """Edit a ledger entry; capital balances must stay non-negative."""
     asset, transaction = await _get_business_transaction(
         session, asset_id, transaction_id, household_id
     )
+    if asset.status != "active":
+        raise DomainError("transactions can only be edited on an active business")
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
+    on_date = payload.on or transaction.on
+    if on_date > date.today():
+        raise DomainError("transaction date cannot be in the future")
     owner = await resolve_owner_name(session, asset.household_id, payload.owner)
+    reinvested = _validated_reinvested(payload.kind, payload.amount_paise, payload.reinvested_paise)
 
-    old_effect = int(transaction.amount_paise) if transaction.kind == "investment" else 0
-    new_effect = payload.amount_paise if payload.kind == "investment" else 0
-    delta = new_effect - old_effect
-    new_invested = int(asset.invested_paise) + delta
-    new_current = int(asset.current_value_paise) + delta
-    if new_invested < 0 or new_current < 0:
-        raise DomainError("this change would make invested capital or current value negative")
-    asset.invested_paise = new_invested
-    asset.current_value_paise = new_current
+    others = [
+        _to_entry(t)
+        for t in await _business_transactions(session, asset.id)
+        if t.id != transaction.id
+    ]
+    updated_entry = BusinessEntry(
+        kind=payload.kind,
+        owner=owner,
+        on=on_date,
+        amount_paise=payload.amount_paise,
+        reinvested_paise=reinvested,
+    )
+    _ensure_non_negative([*others, updated_entry])
 
     transaction.kind = payload.kind
     transaction.owner = owner
+    transaction.on = on_date
     transaction.amount_paise = payload.amount_paise
-    if payload.on is not None:
-        transaction.on = payload.on
+    transaction.reinvested_paise = reinvested
     transaction.note = payload.note
-
+    await _sync_business_asset(session, asset)
     await record_activity(
         session,
         household_id=household_id,
@@ -448,21 +539,21 @@ async def update_business_transaction(
 async def remove_business_transaction(
     session: AsyncSession, asset_id: int, transaction_id: int, household_id: int
 ) -> None:
-    """Delete a business transaction and reverse its effect on capital invested/value."""
+    """Remove a ledger entry if capital balances stay non-negative, then re-sync."""
     asset, transaction = await _get_business_transaction(
         session, asset_id, transaction_id, household_id
     )
-    if transaction.kind == "investment":
-        new_invested = int(asset.invested_paise) - int(transaction.amount_paise)
-        new_current = int(asset.current_value_paise) - int(transaction.amount_paise)
-        if new_invested < 0 or new_current < 0:
-            raise DomainError(
-                "removing this investment would make invested capital or current value negative"
-            )
-        asset.invested_paise = new_invested
-        asset.current_value_paise = new_current
-
+    if asset.status != "active":
+        raise DomainError("transactions can only be removed from an active business")
+    remaining = [
+        _to_entry(t)
+        for t in await _business_transactions(session, asset.id)
+        if t.id != transaction.id
+    ]
+    _ensure_non_negative(remaining)
     await session.delete(transaction)
+    await session.flush()
+    await _sync_business_asset(session, asset)
     await record_activity(
         session,
         household_id=household_id,

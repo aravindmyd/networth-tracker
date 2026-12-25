@@ -303,7 +303,12 @@ function AddAssetForm({
       details.purity = purity;
     }
 
-    const currentPaise = current.trim() === '' ? totalInvestedPaise : rupeesToPaise(current);
+    // Business value comes from its capital ledger, never from a manual current value.
+    const currentPaise = isBusiness
+      ? totalInvestedPaise
+      : current.trim() === ''
+        ? totalInvestedPaise
+        : rupeesToPaise(current);
     if (currentPaise === null || currentPaise < 0) {
       setError('Enter the current value in rupees, for example 650000.');
       return;
@@ -313,8 +318,8 @@ function AddAssetForm({
       category,
       name: trimmedName,
       invested_paise: totalInvestedPaise,
-      current_value_paise: currentPaise,
     };
+    if (!isBusiness) body.current_value_paise = currentPaise;
     if (owner) body.owner_allocations = { [owner]: 100 };
     if (isRealEstate || isMetal) body.details = details;
     if (isMetal) body.current_value_paise = metalPreviewPaise ?? totalInvestedPaise;
@@ -339,7 +344,8 @@ function AddAssetForm({
         Record something the household owns. For gold and silver, enter grams and purity and the
         ledger values it from the latest metal rates. For real estate, add registration charges and
         brokerage and the total cost is worked out for you. For a business, the opening investment
-        is the first entry — add more investments and profits from the business page.
+        is the first ledger entry — add more capital, profit and withdrawals from its capital
+        account.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -431,16 +437,14 @@ function AddAssetForm({
               autoComplete="off"
             />
           </Field>
-          {!isMetal && (
+          {!isMetal && !isBusiness && (
             <Field
               label="Current value (₹)"
               htmlFor="asset-current"
               hint={
                 isRealEstate
                   ? 'Leave blank to use the total cost.'
-                  : isBusiness
-                    ? 'Leave blank to use the opening investment.'
-                    : 'Leave blank to use the invested amount.'
+                  : 'Leave blank to use the invested amount.'
               }
             >
               <input

@@ -262,15 +262,20 @@ class UserSession(Base):
 
 
 class BusinessTransaction(Base):
-    """Capital invested in, or profit received from, a business asset."""
+    """Member capital-account ledger entry for a business asset.
+
+    ``kind`` is ``investment``, ``profit`` (``reinvested_paise`` stays in capital,
+    the rest is profit taken out) or ``capital_withdrawal``.
+    """
 
     __tablename__ = "business_transactions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # investment / profit
+    kind: Mapped[str] = mapped_column(String(20))  # investment / profit / capital_withdrawal
     owner: Mapped[str | None] = mapped_column(String(80), nullable=True)  # family member
     on: Mapped[date] = mapped_column(Date, default=date.today)
     amount_paise: Mapped[int] = mapped_column(BigInteger)
+    reinvested_paise: Mapped[int] = mapped_column(BigInteger, default=0)  # profit entries only
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())

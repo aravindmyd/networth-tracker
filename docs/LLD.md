@@ -157,7 +157,7 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 
 **disposals** — `id`, `asset_id→assets`, `on`, `quantity_sold` Numeric nullable, `proceeds_paise`, `expenses_paise`, `cost_basis_paise`, `note`.
 
-**business_transactions** — `id`, `asset_id→assets` (indexed), `kind` (investment/profit), `owner` (family member; nullable), `on`, `amount_paise`, `note`, `created_at`.
+**business_transactions** — `id`, `asset_id→assets` (indexed), `kind` (investment/profit/capital_withdrawal), `owner` (family member; nullable), `on`, `amount_paise`, `reinvested_paise` (profit entries only; default 0), `note`, `created_at`. See `docs/BUSINESS_LEDGER.md` for the full capital-account model.
 
 **loans** — `id`, `household_id`, `type` (personal/shop/gold/other), `name`, `lender`, `owner`, `principal_paise`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `opening_paid_instalments`, `outstanding_principal_paise`, `remaining_total_paise`, `status` (active/closed), `closed_on`, `closure_type` (normal/foreclosed), `collateral` JSON (gold metadata only), `created_at`.
 
@@ -225,23 +225,24 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 - `net_worth = assets − liabilities`.
 - `emi_ratio = monthly_emi / monthly_income × 100`; `None` if income ≤ 0; `surplus = income − EMI`.
 - Only `status = active` records are included; sold/archived/closed are excluded from current totals and remain in history.
-- Owner view (`?owner=<name>`): assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); loans are limited to loans tagged with that owner; income for the EMI ratio is that owner's latest month; household view sums all members' income in the latest month that has any income. With no `owner`, the household totals use full asset values and all active loans.
+- Owner view (`?owner=<name>`): non-business assets are counted at that owner's share from `owner_allocations` (unassigned assets are excluded); a **business** asset contributes that owner's **capital balance** from `business_transactions` (investments + reinvested profit − capital withdrawals assigned to them) and their out-of-pocket investments as `invested_paise` (owner_allocations is ignored for business in the owner view); loans are limited to loans tagged with that owner; income for the EMI ratio is that owner's latest month; household view sums all members' income in the latest month that has any income. With no `owner`, household totals use full asset values (a business's `current_value_paise` is its total capital balance) and all active loans.
 
 ### 6.5 Disposal `[built]`
 - `realised_gain = proceeds − selling_expenses − cost_basis`.
 - v1: full disposal (cost basis = invested); proportional basis for partial disposals is `[planned]` with quantity fields.
 - **Editing / removing assets**: `PATCH /assets/{id}` edits metadata, owner allocation, value fields, details and status. `status` toggles `active ↔ archived` (archive removes it from active assets and net worth; restore brings it back). Marking an asset `sold` via PATCH is rejected — that must go through a disposal. Sold assets cannot be restored via status edit. Removing a loan (`DELETE /loans/{id}`) hard-deletes the loan, schedule items and payment history and writes `loan.removed` to activity.
 
-### 6.6 Business activity `[built]`
-- Each business/shop is a separate asset of category `business`. `invested_paise` = total capital invested; `current_value_paise` = current business value.
-- Creating a business asset with an opening investment records the first `investment` transaction (`note="Opening investment"`, dated `acquired_on` or today).
-- `POST /assets/{id}/business-transactions`:
-  - `kind=investment` → adds to capital: `invested_paise += amount`, `current_value_paise += amount`.
-  - `kind=profit` → realised profit received: does not change the asset value; total profit received increases.
-  - amount must be > 0; only allowed on `business` assets.
-- `GET /assets/{id}/business` returns transactions (date order), `total_invested_paise`, `total_profit_paise`, and `return_pct = total_profit / total_invested × 100` (1 decimal; `null` when invested is 0). Multiple shops are simply multiple business assets.
-- `PATCH /assets/{id}/business-transactions/{txn_id}` edits a transaction (kind, amount, date, note, owner) and applies only the **net** change in investment effect to `invested_paise`/`current_value_paise`; returns are recomputed. `DELETE` removes the transaction and reverses its investment effect (if any). Both are rejected if they would make invested capital or current value negative. Only active business assets expose add/edit/remove in the UI.
-- `owner` on a transaction is a validated family member (or `null`). The opening investment is attributed to the single owner when the business has one. The summary also returns `by_owner`: for each member → invested (their investment transactions; capital not backed by transactions becomes "Unassigned"), profit (their profit transactions), and return % (profit ÷ invested).
+### 6.6 Business capital-account ledger `[built]`
+**Full specification: `docs/BUSINESS_LEDGER.md`** (schema, formulas, API example, UI, worked example).
+- Each business/shop is a separate asset of category `business`. It has **no manual valuation**: value = total capital balance. `business_transactions` is a dated member capital-account ledger; kinds are `investment` (out-of-pocket capital in), `profit` (`amount_paise` = total profit earned; `reinvested_paise` stays in capital, the remainder is profit taken out) and `capital_withdrawal` (member pulls capital out).
+- `assets.invested_paise` = Σ investment amounts; `assets.current_value_paise` = Σ investment + Σ reinvested profit − Σ capital withdrawals; `valuation_on = null`. These are recomputed from the ledger after every add/edit/remove; business assets reject `POST /valuations`, PATCH of invested/current/valuation_on, disposal, and category changes to/from business.
+- Creating a business with an opening investment records the first `investment` entry (`note="Opening investment"`, dated `acquired_on` or today), attributed to the single owner if the business has one. Amount > 0, dates not in the future, and every owner's capital balance must stay ≥ 0 after any change (over-withdrawals and removals that would go negative are rejected with 400).
+- `GET /assets/{id}/business` returns transactions (date, id ascending) plus totals, XIRR, simple return, per-member `by_owner` rows and whole-business `monthly` rows. Totals: invested, profit, reinvested, profit taken out, withdrawn, capital balance. `simple_return_pct = profit ÷ invested`; monthly `return_pct = month's profit ÷ opening capital`; both `null` when the denominator ≤ 0 (1 decimal, half-up).
+- **XIRR** (`domain/returns.py`, ACT/365, bisection): cash flows = investments as outflows, profit taken out and capital withdrawn as inflows, and current capital balance (per scope) as terminal value today. `null` when no solution (e.g. no outflows).
+- `PATCH/DELETE /assets/{id}/business-transactions/{txn_id}` edit/remove entries and re-sync asset totals, owner summaries, monthly history and XIRR. Only active business assets accept ledger changes.
+- `owner` is a validated family member (or `null` = Unassigned), canonicalised case-insensitively. Owner-filtered net worth uses the ledger capital assigned to that owner (§6.4).
+- UI: Business detail shows a **capital account** (stats, bank-statement table with running balance and member/type/month filters, monthly profit history, per-member account table with "View statement", add/edit/remove ledger entry forms with reinvested/taken-out split). Add/Edit asset hide current value/invested/valuation for business; opening investment is edited as a ledger entry.
+- Migration `83e80a78197a` adds `reinvested_paise` and (per decision 7A) resets prior business ledger rows and business asset values to 0.
 
 ### 6.7 Gold-loan collateral `[built]`
 - `loans.collateral` (JSON) carries reference-only gold metadata: `loan_id` (bank loan/account ID) and `gross_weight_g` (grams). Entered when adding/editing a gold loan and shown on the loan detail; never auto-linked to a gold asset.
@@ -299,10 +300,10 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | GET | `/assets/{id}/valuations` | valuation history `[built]` |
 | POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` |
 | POST | `/assets/{id}/disposals` | sell (full; partial `[planned]`) |
-| GET | `/assets/{id}/business` | business summary: transactions, invested, profit received, return % `[built]` |
-| POST | `/assets/{id}/business-transactions` | add an investment or profit received `[built]` |
-| PATCH | `/assets/{id}/business-transactions/{txn_id}` | edit a transaction; net effect applied to capital/value `[built]` |
-| DELETE | `/assets/{id}/business-transactions/{txn_id}` | remove a transaction; reverse its effect `[built]` |
+| GET | `/assets/{id}/business` | capital-account statement: transactions, totals, XIRR, simple return, `by_owner`, `monthly` `[built]` |
+| POST | `/assets/{id}/business-transactions` | add `investment`, `profit` (with `reinvested_paise`) or `capital_withdrawal` `[built]` |
+| PATCH | `/assets/{id}/business-transactions/{txn_id}` | edit a ledger entry; asset totals recalculated `[built]` |
+| DELETE | `/assets/{id}/business-transactions/{txn_id}` | remove a ledger entry; asset totals recalculated `[built]` |
 
 **Loans** `[built]`
 | Method | Path | Purpose |
@@ -467,17 +468,19 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + five migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners);
+**Built & tested:** scaffold/tooling; domain layer; models + six migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance; **insurance, income
 (per family member), history/activity and metal-rate** services + REST; MCP server (13 tools + resources);
-SQLite/Postgres config; Docker/Compose/Just/Alembic; **79 backend tests**; React SPA in `apps/web` (see §16) with
+SQLite/Postgres config; Docker/Compose/Just/Alembic; **85 backend tests**; React SPA in `apps/web` (see §16) with
 family-member (owner) management, owner-filtered net worth, owner selection on assets/loans, an **Edit loan** panel
 (metadata always; terms until the first payment, with schedule rebuild), **edit / archive / restore assets**,
-**remove loans**, **real-estate cost fields** (area, registration, brokerage → total cost), **business investments /
-profits / return % per family member** (with edit/remove and a per-member breakdown), **edit/remove insurance policies**,
+**remove loans**, **real-estate cost fields** (area, registration, brokerage → total cost), **business capital-account
+ledger** (no valuation; investments, profit split into reinvested/taken out, capital withdrawals, bank-statement view
+with running balance and member/type/month filters, monthly profit history, per-member capital accounts, XIRR + simple
+return, edit/remove entries; `docs/BUSINESS_LEDGER.md`), **edit/remove insurance policies**,
 **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid instalments hidden from the
 remaining schedule, **gold/silver valued from grams + purity** using rates refreshed daily at 10:00 IST, and
 **monthly income per family member**.

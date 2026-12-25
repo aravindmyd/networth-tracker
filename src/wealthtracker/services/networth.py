@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wealthtracker.domain.formatting import format_percent
 from wealthtracker.domain.money import round_paise
 from wealthtracker.domain.networth import Liability, LiabilityBasis, emi_ratio, liability_total
-from wealthtracker.models import Asset, Loan
+from wealthtracker.models import Asset, BusinessTransaction, Loan
 from wealthtracker.services import income as income_service
 
 
@@ -43,7 +43,41 @@ async def _asset_rows(
         .all()
     )
     aggregated: dict[str, tuple[int, int]] = {}
+    owner_key = owner.strip().lower()
     for asset in assets:
+        if asset.category == "business":
+            # Business value for an owner is their capital balance in its ledger.
+            transactions = (
+                (
+                    await session.execute(
+                        select(BusinessTransaction).where(
+                            BusinessTransaction.asset_id == asset.id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            capital = 0
+            contributed = 0
+            for txn in transactions:
+                if (txn.owner or "").strip().lower() != owner_key:
+                    continue
+                amount = int(txn.amount_paise)
+                if txn.kind == "investment":
+                    capital += amount
+                    contributed += amount
+                elif txn.kind == "profit":
+                    capital += int(txn.reinvested_paise or 0)
+                elif txn.kind == "capital_withdrawal":
+                    capital -= amount
+            if capital > 0:
+                previous_value, previous_invested = aggregated.get("business", (0, 0))
+                aggregated["business"] = (
+                    previous_value + capital,
+                    previous_invested + contributed,
+                )
+            continue
         raw_share = (asset.owner_allocations or {}).get(owner)
         if raw_share in (None, ""):
             continue
