@@ -9,7 +9,9 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from wealthtracker.auth.passwords import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
 
 
 class AssetCategory(StrEnum):
@@ -201,15 +203,15 @@ class NetWorthOut(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    household_name: str = "Household"
-    name: str
-    email: str
-    password: str = Field(min_length=8)
+    household_name: str = Field(default="Household", max_length=120)
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(max_length=254)
+    password: SecretStr = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: SecretStr = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
 
 
 class UserOut(BaseModel):
@@ -396,8 +398,8 @@ class CustomViewOut(BaseModel):
 
 
 class PasswordChange(BaseModel):
-    current_password: str
-    new_password: str = Field(min_length=8)
+    current_password: SecretStr = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+    new_password: SecretStr = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
 
 
 class SessionOut(BaseModel):

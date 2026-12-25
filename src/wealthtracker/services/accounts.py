@@ -7,7 +7,11 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.auth.passwords import hash_password, verify_password
+from wealthtracker.auth.passwords import (
+    hash_password,
+    validate_password_strength,
+    verify_password,
+)
 from wealthtracker.models import Household, Owner, User, UserSession
 from wealthtracker.schemas import HouseholdUpdate, OwnerCreate, OwnerUpdate
 from wealthtracker.services.audit import record_activity
@@ -125,6 +129,12 @@ async def change_password(
 ) -> None:
     if not verify_password(current_password, user.password_hash):
         raise DomainError("current password is incorrect")
+    if new_password == current_password:
+        raise DomainError("new password must be different from the current password")
+    try:
+        validate_password_strength(new_password, email=user.email, name=user.name)
+    except ValueError as exc:
+        raise DomainError(str(exc)) from exc
     user.password_hash = hash_password(new_password)
     now = datetime.now(UTC)
     others = (

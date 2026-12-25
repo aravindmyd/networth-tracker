@@ -119,14 +119,18 @@ All settings are read from env vars prefixed `WT_` (or `.env`). `[built]` unless
 | `WT_ENVIRONMENT` | development | dev/prod switches |
 | `WT_DATABASE_URL` | sqlite+aiosqlite:///./wealthtracker.db | `just dev` uses Postgres from compose; prod uses managed Postgres (`postgresql+asyncpg://…`) |
 | `WT_AUTO_CREATE_TABLES` | true | dev/SQLite only; **false** for Postgres (Alembic owns schema) |
-| `WT_SECRET_KEY` | change-me | session/OAuth signing |
-| `WT_SESSION_COOKIE_SECURE` | false | true behind HTTPS |
-| `WT_METAL_RATE_BASE_URL` / `_API_KEY` | empty | live gold/silver provider |
+| `WT_SECRET_KEY` | change-me | session/OAuth signing; production requires ≥32 random characters |
+| `WT_SESSION_COOKIE_SECURE` | false | forced true in production |
+| `WT_SESSION_TTL_DAYS` | 14 `[built]` | web session lifetime |
+| `WT_FORCE_HTTPS` | unset | blank = true in production, false otherwise; HTTPS redirect + HSTS |
+| `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins allowed for unsafe API requests |
+| `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` | 5 / 300 `[built]` | failed-login throttle per IP+email (in-process) |
+| `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | true / empty `[built]` | interim MCP bearer-token gate; production requires token ≥32 chars unless disabled |
+| `WT_METAL_RATE_BASE_URL` / `_API_KEY` | empty | live gold/silver provider (spot fallback) |
 | `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | — | reminder/reset email |
 | `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write | OAuth scopes |
 | `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[planned]` | OAuth access token lifetime |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[planned]` | refresh token lifetime |
-| `WT_SESSION_TTL_DAYS` | 14 `[planned]` | web session lifetime |
 | `WT_STALE_VALUATION_DAYS` | 45 `[planned]` | stale-valuation threshold |
 
 ---
@@ -406,15 +410,30 @@ Not exposed: hard delete, import, settings, user/token management.
 
 ---
 
-## 9. Auth & security `[planned]`
+## 9. Auth & security `[built baseline; OAuth 2.1 / invites / 2FA planned]`
 
-**Web session**
-- Email + password; argon2id hashing; constant-time verify; login throttling.
-- Session token (random 256-bit) stored hashed in `sessions`; cookie `HttpOnly`, `Secure` (prod), `SameSite=Lax`; TTL 14 days; revocable.
-- CSRF double-submit token for unsafe methods (`X-CSRF-Token`).
-- First-run registration only when no user exists (or via env-seeded admin).
+**Full security documentation: `docs/SECURITY.md`.** The web-session baseline is built:
+- Email + password; **Argon2id** (time=3, memory=64 MiB, parallel=4); secrets masked via Pydantic
+  `SecretStr`; password fields 12–128 chars for new registrations/changes (existing short
+  passwords can still log in); common/name/email containment checks; rehash on login if needed;
+  dummy-hash verify for unknown users; login failed-attempt throttling per IP+email
+  (in-process sliding window, 429 + `Retry-After`).
+- Session token (256-bit random) stored hashed in `user_sessions`; cookie `HttpOnly`,
+  `SameSite=Lax`, `Secure` in production (forced), TTL 14 days, revocable. Logout revokes and
+  clears cookies; password change revokes other sessions. Change-password UI in Settings.
+- CSRF double-submit token (`X-CSRF-Token`, constant-time compare) for unsafe API methods plus
+  an **Origin** check on all unsafe `/api/v1/*` requests (same Host, dev Vite origins, or
+  `WT_ALLOWED_ORIGINS`).
+- Security middleware: production HTTPS→307 redirect, HSTS on secure responses, strict CSP in
+  production, `nosniff`/`DENY`/`Referrer-Policy`/`Permissions-Policy`/COOP/noindex, and
+  `Cache-Control: no-store` for `/api`, `/mcp` and HTML. Production config guardrails fail
+  closed on weak secret, `auto_create_tables=true`, or missing MCP token.
+- First-run registration only when no user exists (409 after).
+- **MCP interim gate**: `WT_MCP_AUTH_TOKEN` bearer token (constant-time check) when set;
+  disabled via `WT_MCP_ENABLED=false`; production requires a ≥32-char token unless disabled
+  (development allows local unauthenticated use). OAuth 2.1 below is still pending.
 
-**OAuth 2.1 for MCP**
+**OAuth 2.1 for MCP `[planned]`**
 - Resource server metadata: `/.well-known/oauth-protected-resource` (resource = canonical `/mcp` URI, authorization servers, scopes).
 - Authorization code + PKCE (S256) with consent screen; refresh tokens; access tokens JWT or opaque (hashed at rest), audience-bound, short TTL.
 - Scopes `wealth:read`, `wealth:write`; least-privilege consent; revocation in Settings → Agent access.
@@ -504,7 +523,10 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **107 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **120 backend tests**;
+security baseline (Argon2id policy + SecretStr masking + login throttling, secure cookies, CSRF +
+Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
+interim MCP bearer gate; `docs/SECURITY.md`);
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member/custom-view
 selector** across Dashboard, Assets, Loans and Insurance (persisted; owner- or view-scoped asset values, loans/policies,
 combined net worth for saved groups of members; `docs/OWNER_FILTER.md`, `docs/CUSTOM_VIEWS.md`), **Settings → Custom

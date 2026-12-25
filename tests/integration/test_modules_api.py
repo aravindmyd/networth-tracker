@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PASSWORD = "password123"
+PASSWORD = "WealthLedger#2026"
 
 
 async def register(client):

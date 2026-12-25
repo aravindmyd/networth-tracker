@@ -10,7 +10,13 @@ CSRF_HEADER = "X-CSRF-Token"
 
 
 def set_auth_cookies(
-    response: Response, *, session_token: str, csrf_token: str, max_age: int, secure: bool
+    response: Response,
+    *,
+    session_token: str,
+    csrf_token: str,
+    max_age: int,
+    secure: bool,
+    samesite: str = "lax",
 ) -> None:
     response.set_cookie(
         SESSION_COOKIE,
@@ -18,7 +24,7 @@ def set_auth_cookies(
         max_age=max_age,
         httponly=True,
         secure=secure,
-        samesite="lax",
+        samesite=samesite,
         path="/",
     )
     response.set_cookie(
@@ -27,11 +33,15 @@ def set_auth_cookies(
         max_age=max_age,
         httponly=False,
         secure=secure,
-        samesite="lax",
+        samesite=samesite,
         path="/",
     )
 
 
-def clear_auth_cookies(response: Response) -> None:
-    response.delete_cookie(SESSION_COOKIE, path="/")
-    response.delete_cookie(CSRF_COOKIE, path="/")
+def clear_auth_cookies(response: Response, *, secure: bool = False, samesite: str = "lax") -> None:
+    response.delete_cookie(
+        SESSION_COOKIE, path="/", secure=secure, httponly=True, samesite=samesite
+    )
+    response.delete_cookie(
+        CSRF_COOKIE, path="/", secure=secure, httponly=False, samesite=samesite
+    )

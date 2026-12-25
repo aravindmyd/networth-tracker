@@ -1,0 +1,380 @@
+"""Security hardening tests: credentials, cookies, CSRF/Origin, headers, rate limiting, MCP gate."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from wealthtracker.auth.passwords import hash_password, validate_password_strength
+from wealthtracker.auth.rate_limit import login_rate_limiter
+from wealthtracker.config import Settings
+from wealthtracker.models import Household, User
+from wealthtracker.schemas import LoginRequest, PasswordChange, RegisterRequest
+from wealthtracker.security import mcp_auth_app, security_middleware
+
+STRONG_PASSWORD = "WealthLedger#2026"
+
+
+async def register(client, email="security@example.com", password=STRONG_PASSWORD):
+    return await client.post(
+        "/api/v1/auth/register",
+        json={
+            "household_name": "Our household",
+            "name": "Aravindh",
+            "email": email,
+            "password": password,
+        },
+    )
+
+
+def csrf(client) -> dict[str, str]:
+    token = client.cookies.get("wt_csrf")
+    assert token
+    return {"X-CSRF-Token": token}
+
+
+def test_password_policy_validator():
+    validate_password_strength(STRONG_PASSWORD, email="a@example.com", name="Aravindh")
+    with pytest.raises(ValueError, match="at least 12"):
+        validate_password_strength("Short#2026")
+    with pytest.raises(ValueError, match="at most 128"):
+        validate_password_strength("A#1" + "x" * 130)
+    with pytest.raises(ValueError, match="stronger"):
+        validate_password_strength("password1234")
+    with pytest.raises(ValueError, match="more variety"):
+        validate_password_strength("aaaaaaaaaaaa")
+    with pytest.raises(ValueError, match="email address"):
+        validate_password_strength("AliceStrong#2026", email="alice@example.com")
+    with pytest.raises(ValueError, match="your name"):
+        validate_password_strength("RobertStrong#2026", email="bob@example.com", name="Robert")
+    with pytest.raises(ValueError, match="blank"):
+        validate_password_strength(" WealthLedger#2026 ")
+
+
+def test_password_fields_are_masked_in_models():
+    register_payload = RegisterRequest(
+        household_name="H", name="A", email="a@example.com", password=STRONG_PASSWORD
+    )
+    login_payload = LoginRequest(email="a@example.com", password=STRONG_PASSWORD)
+    change_payload = PasswordChange(
+        current_password=STRONG_PASSWORD, new_password="AnotherStrong#2026"
+    )
+    for model in (register_payload, login_payload, change_payload):
+        assert STRONG_PASSWORD not in repr(model)
+        assert STRONG_PASSWORD not in str(model)
+        assert STRONG_PASSWORD not in str(model.model_dump())
+    assert register_payload.password.get_secret_value() == STRONG_PASSWORD
+
+
+async def test_register_password_policy_and_existing_short_password_login(client, session: AsyncSession):
+    short = await register(client, password="Short#2026")
+    assert short.status_code == 422
+    too_long = await register(client, password="A#1" + "x" * 130)
+    assert too_long.status_code == 422
+    common = await register(client, email="common@example.com", password="password1234")
+    assert common.status_code == 400
+    assert "stronger" in common.json()["detail"]
+    contains_name = await register(client, email="new@example.com", password="Aravindh#2026!")
+    assert contains_name.status_code == 400
+    assert "name" in contains_name.json()["detail"]
+    contains_email = await register(client, email="alice@example.com", password="AliceStrong#2026")
+    assert contains_email.status_code == 400
+    assert "email" in contains_email.json()["detail"]
+
+    ok = await register(client, email="ok@example.com")
+    assert ok.status_code == 200, ok.text
+
+    # Existing users with an older, shorter password can still sign in.
+    household = Household(name="Legacy")
+    session.add(household)
+    await session.flush()
+    session.add(
+        User(
+            household_id=household.id,
+            email="legacy@example.com",
+            name="Legacy",
+            password_hash=hash_password("shortpass1"),
+            role="owner",
+        )
+    )
+    await session.commit()
+    login = await client.post(
+        "/api/v1/auth/login", json={"email": "legacy@example.com", "password": "shortpass1"}
+    )
+    assert login.status_code == 200, login.text
+
+
+async def test_change_password_enforces_policy(client):
+    assert (await register(client)).status_code == 200
+    headers = csrf(client)
+    wrong_current = await client.post(
+        "/api/v1/auth/password",
+        json={"current_password": "WrongPassword#1", "new_password": "AnotherStrong#2026"},
+        headers=headers,
+    )
+    assert wrong_current.status_code == 400
+    weak = await client.post(
+        "/api/v1/auth/password",
+        json={"current_password": STRONG_PASSWORD, "new_password": "password1234"},
+        headers=headers,
+    )
+    assert weak.status_code == 400
+    same = await client.post(
+        "/api/v1/auth/password",
+        json={"current_password": STRONG_PASSWORD, "new_password": STRONG_PASSWORD},
+        headers=headers,
+    )
+    assert same.status_code == 400
+    short = await client.post(
+        "/api/v1/auth/password",
+        json={"current_password": STRONG_PASSWORD, "new_password": "short"},
+        headers=headers,
+    )
+    assert short.status_code == 422
+    changed = await client.post(
+        "/api/v1/auth/password",
+        json={"current_password": STRONG_PASSWORD, "new_password": "AnotherStrong#2026"},
+        headers=headers,
+    )
+    assert changed.status_code == 200, changed.text
+
+
+async def test_cookie_flags(client):
+    response = await register(client, email="cookies@example.com")
+    assert response.status_code == 200
+    cookies = response.headers.get_list("set-cookie")
+    session_cookie = next(c for c in cookies if c.startswith("wt_session="))
+    csrf_cookie = next(c for c in cookies if c.startswith("wt_csrf="))
+    assert "HttpOnly" in session_cookie
+    assert "SameSite=lax" in session_cookie
+    assert "Path=/" in session_cookie
+    assert "HttpOnly" not in csrf_cookie
+    assert "SameSite=lax" in csrf_cookie
+    assert "Secure" not in session_cookie  # plain-HTTP development
+
+
+async def test_secure_cookie_setting_marks_both_cookies_secure(client, monkeypatch):
+    import wealthtracker.api.routes.auth as auth_routes
+
+    # Securing cookies (as production forces) marks both cookies Secure.
+    monkeypatch.setattr(auth_routes.settings, "session_cookie_secure", True)
+    response = await register(client, email="secure@example.com")
+    assert response.status_code == 200, response.text
+    cookies = response.headers.get_list("set-cookie")
+    secure_cookies = [c for c in cookies if c.startswith(("wt_session=", "wt_csrf="))]
+    assert len(secure_cookies) == 2
+    assert all("Secure" in c for c in secure_cookies)
+
+
+async def test_login_rate_limiting(client):
+    login_rate_limiter.clear_all()
+    try:
+        assert (await register(client, email="ratelimit@example.com")).status_code == 200
+        for _ in range(5):
+            failed = await client.post(
+                "/api/v1/auth/login",
+                json={"email": "ratelimit@example.com", "password": "WrongPassword#1"},
+            )
+            assert failed.status_code == 401
+        blocked = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "ratelimit@example.com", "password": STRONG_PASSWORD},
+        )
+        assert blocked.status_code == 429
+        assert "retry-after" in blocked.headers
+        assert "Too many sign-in attempts" in blocked.json()["detail"]
+
+        # A different account is unaffected; clearing the limiter restores access.
+        login_rate_limiter.clear_all()
+        allowed = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "ratelimit@example.com", "password": STRONG_PASSWORD},
+        )
+        assert allowed.status_code == 200
+    finally:
+        login_rate_limiter.clear_all()
+
+
+async def test_csrf_token_and_origin_checks(client):
+    assert (await register(client)).status_code == 200
+    headers = csrf(client)
+    payload = {"category": "other", "name": "Cash", "invested_paise": 1000, "current_value_paise": 1000}
+
+    # Missing/wrong CSRF token is rejected.
+    assert (await client.post("/api/v1/assets", json=payload)).status_code == 403
+    assert (
+        await client.post("/api/v1/assets", json=payload, headers={"X-CSRF-Token": "wrong"})
+    ).status_code == 403
+
+    # Cross-site Origin is rejected even with a valid CSRF token; same-origin and dev Vite work.
+    evil = await client.post(
+        "/api/v1/assets",
+        json=payload,
+        headers={**headers, "Origin": "https://evil.example"},
+    )
+    assert evil.status_code == 403
+    assert "Origin not allowed" in evil.json()["detail"]
+    same_origin = await client.post(
+        "/api/v1/assets", json=payload, headers={**headers, "Origin": "http://test"}
+    )
+    assert same_origin.status_code == 200, same_origin.text
+    vite_origin = await client.post(
+        "/api/v1/assets", json=payload, headers={**headers, "Origin": "http://localhost:5173"}
+    )
+    assert vite_origin.status_code == 200, vite_origin.text
+
+    # Login/register are CSRF-token exempt but still reject cross-site Origin.
+    evil_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "security@example.com", "password": STRONG_PASSWORD},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert evil_login.status_code == 403
+    good_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "security@example.com", "password": STRONG_PASSWORD},
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert good_login.status_code == 200
+
+
+async def test_security_headers_and_no_store_cache(client):
+    # 401 from a protected endpoint still carries the headers.
+    response = await client.get("/api/v1/networth")
+    assert response.status_code == 401
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert "camera=()" in response.headers["permissions-policy"]
+    assert response.headers["x-robots-tag"] == "noindex, nofollow"
+    assert response.headers["cache-control"] == "no-store"
+    # No HSTS or CSP in plain-HTTP development requests.
+    assert "strict-transport-security" not in response.headers
+    assert "content-security-policy" not in response.headers
+
+    assert (await register(client, email="headers@example.com")).status_code == 200
+    me = await client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    assert me.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in me.headers
+
+
+def test_production_settings_validation_and_flags():
+    assert Settings(environment="development").enforce_https is False
+    prod = Settings(
+        environment="production",
+        secret_key="s" * 40,
+        auto_create_tables=False,
+        mcp_auth_token="t" * 40,
+    )
+    assert prod.enforce_https is True
+    assert prod.cookies_secure is True
+    prod.validate_production_security()
+    assert Settings(environment="development", session_cookie_secure=False).cookies_secure is False
+    assert Settings(environment="development", force_https=True).enforce_https is True
+    assert Settings(environment="production", force_https=False).enforce_https is False
+
+    with pytest.raises(RuntimeError, match="WT_SECRET_KEY"):
+        Settings(
+            environment="production",
+            secret_key="change-me",
+            auto_create_tables=False,
+            mcp_auth_token="t" * 40,
+        ).validate_production_security()
+    with pytest.raises(RuntimeError, match="WT_AUTO_CREATE_TABLES"):
+        Settings(
+            environment="production",
+            secret_key="s" * 40,
+            auto_create_tables=True,
+            mcp_auth_token="t" * 40,
+        ).validate_production_security()
+    with pytest.raises(RuntimeError, match="WT_MCP_AUTH_TOKEN"):
+        Settings(
+            environment="production",
+            secret_key="s" * 40,
+            auto_create_tables=False,
+            mcp_auth_token="",
+        ).validate_production_security()
+    # MCP can be deliberately disabled in production without a token.
+    Settings(
+        environment="production",
+        secret_key="s" * 40,
+        auto_create_tables=False,
+        mcp_enabled=False,
+        mcp_auth_token="",
+    ).validate_production_security()
+
+
+async def test_security_middleware_https_redirect_hsts_and_csp():
+    prod = Settings(environment="production", secret_key="s" * 40, force_https=True)
+    app = FastAPI()
+    app.middleware("http")(security_middleware(prod))
+
+    @app.get("/ping")
+    async def ping() -> dict[str, str]:
+        return {"status": "ok"}
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
+        redirected = await http_client.get("/ping?x=1")
+        assert redirected.status_code == 307
+        assert redirected.headers["location"] == "https://test/ping?x=1"
+
+    async with httpx.AsyncClient(transport=transport, base_url="https://test") as https_client:
+        secure = await https_client.get("/ping")
+        assert secure.status_code == 200
+        assert secure.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
+        csp = secure.headers["content-security-policy"]
+        assert "default-src 'self'" in csp
+        assert "frame-ancestors 'none'" in csp
+        assert "script-src 'self'" in csp
+        assert secure.headers["x-frame-options"] == "DENY"
+
+
+async def test_mcp_bearer_token_gate():
+    from starlette.responses import JSONResponse
+
+    async def dummy_app(scope, receive, send):
+        response = JSONResponse({"mcp": "ok"})
+        await response(scope, receive, send)
+
+    async def call(app, headers=None):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            return await c.post("/mcp", headers=headers or {})
+
+    token = "m" * 40
+    guarded = mcp_auth_app(dummy_app, Settings(environment="development", mcp_auth_token=token))
+    missing = await call(guarded)
+    assert missing.status_code == 401
+    assert missing.headers["www-authenticate"] == "Bearer"
+    wrong = await call(guarded, {"Authorization": "Bearer wrong"})
+    assert wrong.status_code == 401
+    ok = await call(guarded, {"Authorization": f"Bearer {token}"})
+    assert ok.status_code == 200
+
+    # Development without a token remains usable locally.
+    dev_open = mcp_auth_app(dummy_app, Settings(environment="development", mcp_auth_token=""))
+    assert (await call(dev_open)).status_code == 200
+    # Production without a token fails closed.
+    prod_missing = mcp_auth_app(
+        dummy_app, Settings(environment="production", mcp_auth_token="")
+    )
+    assert (await call(prod_missing)).status_code == 503
+    # Disabled endpoint returns 404 even with a token.
+    disabled = mcp_auth_app(
+        dummy_app, Settings(environment="development", mcp_enabled=False, mcp_auth_token=token)
+    )
+    assert (await call(disabled, {"Authorization": f"Bearer {token}"})).status_code == 404
+
+
+async def test_actual_mcp_endpoint_requires_configured_token(client, monkeypatch):
+    import wealthtracker.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "mcp_auth_token", "z" * 40)
+    unauthenticated = await client.post("/mcp/", json={})
+    assert unauthenticated.status_code == 401
+    wrong = await client.post("/mcp/", json={}, headers={"Authorization": "Bearer wrong"})
+    assert wrong.status_code == 401

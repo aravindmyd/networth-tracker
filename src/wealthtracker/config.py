@@ -17,8 +17,54 @@ class Settings(BaseSettings):
     auto_create_tables: bool = True  # create tables on startup (dev). Use Alembic in production.
 
     secret_key: str = "change-me"
-    session_cookie_secure: bool = False
+    session_cookie_secure: bool = False  # forced True in production (see cookies_secure)
     session_ttl_days: int = 14
+
+    # Transport / browser security. `force_https` defaults to True in production and False in
+    # development (override with WT_FORCE_HTTPS=true/false); HTTPS is expected to terminate at
+    # the reverse proxy with uvicorn `--proxy-headers` configured.
+    force_https: bool | None = None
+    session_cookie_samesite: str = "lax"
+    auth_max_login_attempts: int = 5
+    auth_login_window_seconds: int = 300
+    # Comma-separated extra origins allowed for unsafe API requests; development also allows
+    # the local Vite dev/preview origins.
+    allowed_origins: str = ""
+
+    # MCP interim bearer-token gate until OAuth 2.1 lands. In production MCP requires a token
+    # (>= 32 chars) unless WT_MCP_ENABLED=false; in development an empty token allows local use.
+    mcp_enabled: bool = True
+    mcp_auth_token: str = ""
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.strip().lower() in {"production", "prod"}
+
+    @property
+    def enforce_https(self) -> bool:
+        return self.is_production if self.force_https is None else self.force_https
+
+    @property
+    def cookies_secure(self) -> bool:
+        return self.session_cookie_secure or self.is_production
+
+    def validate_production_security(self) -> None:
+        """Fail closed on insecure production configuration (called at startup)."""
+        if not self.is_production:
+            return
+        if self.secret_key in {"", "change-me"} or len(self.secret_key) < 32:
+            raise RuntimeError(
+                "In production WT_SECRET_KEY must be set to a random value of at least 32 characters"
+            )
+        if self.auto_create_tables:
+            raise RuntimeError(
+                "In production set WT_AUTO_CREATE_TABLES=false and apply migrations (just migrate)"
+            )
+        if self.mcp_enabled and len(self.mcp_auth_token.strip()) < 32:
+            raise RuntimeError(
+                "In production set WT_MCP_AUTH_TOKEN to a random value of at least 32 characters "
+                "(temporary gate until OAuth 2.1) or set WT_MCP_ENABLED=false"
+            )
 
     # Live metal-rate provider: "goodreturns" (Indian retail rates, default) or "spot"
     # (international spot converted with USD/INR; excludes Indian duty/GST/premiums).

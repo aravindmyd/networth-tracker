@@ -7,7 +7,7 @@ from httpx import ASGITransport
 
 from wealthtracker.main import app
 
-PASSWORD = "password123"
+PASSWORD = "WealthLedger#2026"
 
 
 async def register(client, email="a@example.com"):
@@ -177,14 +177,14 @@ async def test_change_password_and_revoke_other_sessions(client, session):
 
     wrong = await client.post(
         "/api/v1/auth/password",
-        json={"current_password": "nope", "new_password": "newpassword123"},
+        json={"current_password": "nope", "new_password": "NewWealthLedger#2026"},
         headers=headers,
     )
     assert wrong.status_code == 400
 
     changed = await client.post(
         "/api/v1/auth/password",
-        json={"current_password": PASSWORD, "new_password": "newpassword123"},
+        json={"current_password": PASSWORD, "new_password": "NewWealthLedger#2026"},
         headers=headers,
     )
     assert changed.status_code == 200
@@ -197,7 +197,7 @@ async def test_change_password_and_revoke_other_sessions(client, session):
     )
     assert old_login.status_code == 401
     new_login = await client.post(
-        "/api/v1/auth/login", json={"email": "a@example.com", "password": "newpassword123"}
+        "/api/v1/auth/login", json={"email": "a@example.com", "password": "NewWealthLedger#2026"}
     )
     assert new_login.status_code == 200
 

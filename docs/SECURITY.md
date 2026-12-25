@@ -1,0 +1,181 @@
+# Security
+
+This document records the security model, the hardening implemented so far, how to deploy
+securely, and what is still pending (OAuth 2.1 for MCP, invites, password reset, 2FA).
+
+## 1. Passwords in sign-in / sign-up requests
+
+The browser sends the password as a string inside the JSON body of `POST /api/v1/auth/login`
+and `POST /api/v1/auth/register`. You will see it in browser DevTools on localhost because
+local development runs over plain HTTP. That is expected and is not by itself a vulnerability
+**provided the connection is HTTPS in any real deployment**:
+
+- **Transport security is TLS/HTTPS.** In production the app redirects HTTP→HTTPS, sends HSTS,
+  and marks both auth cookies `Secure`. Terminate TLS at a reverse proxy and run uvicorn with
+  `--proxy-headers` (trusted proxy) so the app sees `https`.
+- **Client-side password hashing is deliberately not used.** Hashing the password in JS would
+  just make the hash the replayable credential in the request, does not remove it from DevTools,
+  and weakens the server-side password hashing. Passwords are sent once over TLS and immediately
+  hashed server-side with **Argon2id** (never stored/logged in plain text).
+- **Request models mask secrets.** `RegisterRequest`, `LoginRequest` and `PasswordChange` use
+  Pydantic `SecretStr`, so `repr`/`model_dump` never print the password; no code logs request
+  bodies (uvicorn access logs contain method/path/status only). Passwords are never written to
+  the audit/activity log or responses.
+- **Limits:** password fields cap at 128 characters to avoid hashing-cost abuse; email caps at
+  254; names at 120.
+- Local `just dev` is HTTP on localhost; do not expose it on an untrusted network without TLS.
+
+## 2. Implemented controls
+
+### Password storage and policy
+- Argon2id via `argon2-cffi`, explicit parameters: time_cost=3, memory_cost=65536 (64 MiB),
+  parallelism=4, hash_len=32, salt_len=16 (`auth/passwords.py`).
+- New registrations and password changes require: 12–128 characters, no leading/trailing
+  whitespace, at least 5 distinct characters, not in a small common-password list, and not
+  containing the user's name or email local part (4+ chars). Pydantic enforces length limits
+  (422); policy failures return 400 with a user-facing message.
+- **Existing accounts with older shorter passwords can still sign in** (login has only a
+  1–128 length check); new policy applies to new registrations and password changes.
+- Hashes are transparently re-hashed with current parameters on successful login when
+  `needs_rehash` is true.
+- Unknown-user login verifies against a dummy Argon2id hash so failed-login timing does not
+  reveal whether an email exists; wrong password/inactive/unknown all return the same generic
+  401 `"Invalid email or password"`.
+
+### Login throttling
+- Sliding-window limiter (`auth/rate_limit.py`, in-process, thread-safe) keyed by client IP +
+  lowercased email: after `WT_AUTH_MAX_LOGIN_ATTEMPTS` (default 5) failed logins within
+  `WT_AUTH_LOGIN_WINDOW_SECONDS` (default 300), further attempts get HTTP 429 with
+  `Retry-After` — even with the correct password until the window clears. Successful login
+  clears the key. Bound to 10k keys to limit memory abuse.
+- Single-process only; use a shared store (Redis/DB) if running multiple workers.
+- Unknown-user attempts consume the same limit (no enumeration advantage).
+
+### Sessions and cookies
+- Opaque 256-bit random session token (`secrets.token_urlsafe(32)`), only SHA-256 hash stored
+  in `user_sessions`; CSRF token 256-bit random stored with the session.
+- `wt_session` cookie: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` in production (forced by
+  `cookies_secure` when `WT_ENVIRONMENT=production` or `WT_SESSION_COOKIE_SECURE=true`), TTL
+  `WT_SESSION_TTL_DAYS` (14). `wt_csrf` is readable by JS for the double-submit header.
+- Logout revokes the server-side session and clears both cookies with matching attributes.
+- Changing password revokes all other active sessions and keeps the current device signed in.
+- Sessions expire server-side; revoked/expired sessions → 401. `/auth/me` returns CSRF token;
+  `/auth/sessions` lists and revokes sessions; `DELETE /auth/sessions/{id}` is ownership-checked.
+- First-run registration closes after the first user (409 thereafter).
+
+### CSRF and cross-origin protection
+- Unsafe `/api/v1/*` requests with a session cookie require `X-CSRF-Token` to equal the
+  `wt_csrf` cookie using `hmac.compare_digest` (login/register are token-exempt but still
+  Origin-checked).
+- **Origin check:** any unsafe API request that carries an `Origin` header must match the Host
+  (http/https) or an allowed origin. Development allows the local Vite origins
+  `http://localhost:5173`, `http://127.0.0.1:5173`, `:4173`; add extras with
+  `WT_ALLOWED_ORIGINS` (comma-separated). Non-browser clients without `Origin` continue to
+  rely on the CSRF token / auth. Cross-site browser requests are rejected 403 `"Origin not
+  allowed"`.
+- No CORS middleware is installed: the SPA is same-origin. Keep the API same-origin in
+  production (or add an explicit allowlist if ever needed).
+
+### HTTPS, headers and caching
+- `WT_ENVIRONMENT=production` (or `WT_FORCE_HTTPS=true`) redirects plain HTTP requests to
+  `https://` with 307. `Strict-Transport-Security: max-age=31536000; includeSubDomains` is added
+  on secure responses. Rely on uvicorn `--proxy-headers` with a trusted proxy at TLS
+  termination so `request.url.scheme` is `https`.
+- All responses: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/mic/geo/payment
+  disabled), `Cross-Origin-Opener-Policy: same-origin`, `X-Robots-Tag: noindex, nofollow`.
+- In production, a strict `Content-Security-Policy` is sent: `default-src 'self'; script-src
+  'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self'
+  https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none';
+  base-uri 'self'; form-action 'self'; object-src 'none'`. (In development the CSP is omitted
+  so Vite HMR works.)
+- `/api/*`, `/mcp*` and HTML responses get `Cache-Control: no-store` so authenticated data and
+  the app shell are not cached by browsers/proxies.
+
+### Production configuration guardrails
+At startup, `WT_ENVIRONMENT=production` fails closed unless:
+- `WT_SECRET_KEY` is set to a non-default value of at least 32 characters;
+- `WT_AUTO_CREATE_TABLES=false` (apply migrations with `just migrate`);
+- `WT_MCP_AUTH_TOKEN` is at least 32 characters if MCP is enabled, or `WT_MCP_ENABLED=false`.
+Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECURE`.
+
+### MCP endpoint (interim gate)
+OAuth 2.1 is still pending. Until then:
+- If `WT_MCP_AUTH_TOKEN` is set, every `/mcp/...` request must send
+  `Authorization: Bearer <token>` (constant-time compare). Missing/wrong token → 401 with
+  `WWW-Authenticate: Bearer`.
+- If empty: development allows local unauthenticated MCP use; production fails closed (startup
+  error; requests return 503 if reached).
+- `WT_MCP_ENABLED=false` disables the endpoint (404).
+- MCP tools currently take `household_id` arguments and assume a single-household deployment;
+  OAuth tokens and tenant binding are part of the pending OAuth milestone. Do not expose MCP
+  to untrusted networks until OAuth 2.1 is implemented.
+
+### Other
+- Tenant isolation: every REST query scopes by the authenticated user's `household_id` (except
+  explicitly shared/metal-rate data); cross-household IDs return 404. View/asset/loan/insurance
+  IDs are checked against the household.
+- SQL uses SQLAlchemy parameter binding; no raw string SQL with user input (data-migration
+  SQL is static).
+- SPA static serving checks resolved paths stay under the built dist directory.
+- `ErrorBoundary` renders a fallback instead of blank page; backend errors return `detail`
+  without stack traces.
+- Change-password UI in Settings calls `POST /auth/password` (current password required,
+  policy enforced, other sessions revoked).
+
+## 3. Configuration reference (security)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `WT_ENVIRONMENT` | development | `production` enables HTTPS redirect, HSTS, CSP, secure cookies and startup checks |
+| `WT_FORCE_HTTPS` | unset | blank → true in production / false otherwise; explicit true/false overrides |
+| `WT_SECRET_KEY` | change-me | production requires ≥32 random chars |
+| `WT_SESSION_COOKIE_SECURE` | false | forced true in production |
+| `WT_SESSION_TTL_DAYS` | 14 | session lifetime |
+| `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins for unsafe requests |
+| `WT_AUTH_MAX_LOGIN_ATTEMPTS` | 5 | failed attempts per IP+email per window |
+| `WT_AUTH_LOGIN_WINDOW_SECONDS` | 300 | throttling window |
+| `WT_MCP_ENABLED` | true | false disables `/mcp` |
+| `WT_MCP_AUTH_TOKEN` | empty | interim Bearer token; required ≥32 chars in production if MCP enabled |
+| `WT_AUTO_CREATE_TABLES` | true | production must be false |
+
+## 4. Production checklist
+
+1. Put the app behind a TLS reverse proxy (Caddy/Nginx/ALB) with HTTPS only; forward
+   `X-Forwarded-Proto` and run uvicorn with `--proxy-headers` and a trusted forwarded-IP list.
+2. Set `WT_ENVIRONMENT=production`, a random 32+ character `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES=false`,
+   `WT_FORCE_HTTPS=true` (default in prod), and your real `WT_DATABASE_URL`.
+3. Choose MCP: set a random `WT_MCP_AUTH_TOKEN` (≥32 chars) and give it only to trusted agents,
+   or set `WT_MCP_ENABLED=false` until OAuth 2.1 is ready.
+4. Run `just migrate` against Postgres as a release step; back up the database (PITR) and
+   protect `.env`/secrets outside the repo.
+5. Set email provider keys if/when reminders/password reset are implemented; do not deploy
+   local `.env.example` defaults.
+6. Use strong unique household passwords (12+ chars); change any existing short password via
+   Settings → Change password.
+
+## 5. Tests
+
+`tests/integration/test_security.py` covers: password policy validation, SecretStr masking,
+register/login/change-password policy and compatibility for existing short passwords, cookie
+flags (`HttpOnly`, `SameSite=Lax`, Secure option, non-HttpOnly CSRF), login rate limiting (429 +
+Retry-After, clear on success), CSRF token + Origin rejection (evil origin, same-origin, dev Vite
+origin, cross-site login), security headers/no-store/HSTS/CSP, HTTPS redirect in middleware,
+production configuration guardrails, MCP bearer-token gate (401/404/503/200 wrapper + actual
+`/mcp/` endpoint), and password change policy.
+
+## 6. Still pending (security-focused auth milestones)
+
+- OAuth 2.1 resource server for MCP (metadata, PKCE authorization-code flow, scopes
+  `wealth:read`/`wealth:write`, agent-access UI, token revocation, per-token household binding).
+  The static `WT_MCP_AUTH_TOKEN` gate is only an interim measure and is shared across all MCP
+  callers.
+- User invites / separate logins for family members; role enforcement beyond `owner`.
+- Password reset / forgot-password flow (requires email) and forced rotation for legacy weak
+  passwords.
+- TOTP 2FA and recovery codes.
+- Session-management UI in Settings (API already lists/revokes sessions; UI still pending).
+- Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
+- Dependency/security scanning in CI, automated browser E2E in CI, backups, monitoring, and
+  secret management for deployment.
+- Password hashes remain the only credential store; there is no MFA yet.

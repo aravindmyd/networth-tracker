@@ -62,6 +62,9 @@ export default function LoginPage() {
               className="input"
               type="email"
               autoComplete="email"
+              maxLength={254}
+              spellCheck={false}
+              autoCapitalize="none"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="you@example.com"
@@ -73,6 +76,7 @@ export default function LoginPage() {
               className="input"
               type="password"
               autoComplete="current-password"
+              maxLength={128}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />

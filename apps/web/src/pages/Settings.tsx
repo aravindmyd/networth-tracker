@@ -142,6 +142,8 @@ export default function SettingsPage() {
         </p>
       </section>
 
+      <ChangePasswordSection />
+
       <section className="section session-section">
         <h2 className="serif">Session</h2>
         <p className="section-intro muted">
@@ -155,6 +157,113 @@ export default function SettingsPage() {
         {logoutError && <ErrorNote message={logoutError} />}
       </section>
     </div>
+  );
+}
+
+function ChangePasswordSection() {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError(null);
+    setNotice(null);
+    if (!currentPassword) {
+      setError('Enter your current password.');
+      return;
+    }
+    if (newPassword.length < 12) {
+      setError('Use at least 12 characters for the new password.');
+      return;
+    }
+    if (newPassword.length > 128) {
+      setError('Use at most 128 characters for the new password.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('The new password and confirmation do not match.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setError('The new password must be different from the current password.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setNotice('Password changed. Other signed-in sessions have been signed out.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="section" id="change-password">
+      <h2 className="serif">Change password</h2>
+      <p className="section-intro muted">
+        Use at least 12 characters and avoid your name or email. Changing your password signs out
+        all other sessions; this device stays signed in.
+      </p>
+      <form className="form settings-form" onSubmit={handleSubmit} noValidate>
+        <Field label="Current password" htmlFor="current-password">
+          <input
+            id="current-password"
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            maxLength={128}
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+          />
+        </Field>
+        <Field
+          label="New password"
+          htmlFor="new-password"
+          hint="At least 12 characters."
+        >
+          <input
+            id="new-password"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            maxLength={128}
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+          />
+        </Field>
+        <Field label="Confirm new password" htmlFor="confirm-password">
+          <input
+            id="confirm-password"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            maxLength={128}
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+          />
+        </Field>
+        {error && <ErrorNote message={error} />}
+        {notice && <Notice>{notice}</Notice>}
+        <div className="form-actions">
+          <button type="submit" className="btn-quiet" disabled={busy}>
+            {busy ? 'Changing…' : 'Change password'}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 

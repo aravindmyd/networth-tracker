@@ -5,7 +5,7 @@ from __future__ import annotations
 from wealthtracker.auth.passwords import hash_password
 from wealthtracker.models import Household, User
 
-PASSWORD = "password123"
+PASSWORD = "WealthLedger#2026"
 
 
 async def register(client, email="aravindh@example.com", name="Aravindh"):

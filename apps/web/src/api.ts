@@ -537,6 +537,8 @@ export const api = {
   register: (body: RegisterInput) =>
     request<AuthOut>('/auth/register', { method: 'POST', body, handle401: false }),
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<{ status: string }>('/auth/password', { method: 'POST', body }),
 
   // Net worth
   netWorth: (owner?: string, viewId?: number | null) => {

@@ -30,8 +30,12 @@ export default function RegisterPage() {
       setError('Enter a valid email address.');
       return;
     }
-    if (password.length < 8) {
-      setError('Use at least 8 characters for your password.');
+    if (password.length < 12) {
+      setError('Use at least 12 characters for your password.');
+      return;
+    }
+    if (password.length > 128) {
+      setError('Use at most 128 characters for your password.');
       return;
     }
     setBusy(true);
@@ -84,6 +88,7 @@ export default function RegisterPage() {
               className="input"
               type="text"
               autoComplete="name"
+              maxLength={120}
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="e.g. Aravindh"
@@ -95,17 +100,25 @@ export default function RegisterPage() {
               className="input"
               type="email"
               autoComplete="email"
+              maxLength={254}
+              spellCheck={false}
+              autoCapitalize="none"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="you@example.com"
             />
           </Field>
-          <Field label="Password" htmlFor="register-password" hint="At least 8 characters.">
+          <Field
+            label="Password"
+            htmlFor="register-password"
+            hint="At least 12 characters. Avoid your name or email."
+          >
             <input
               id="register-password"
               className="input"
               type="password"
               autoComplete="new-password"
+              maxLength={128}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />

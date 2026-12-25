@@ -7,11 +7,11 @@ How to build, run and verify each milestone. Keep this file updated as features 
 ```sh
 just install     # uv sync --extra dev
 just lint        # ruff check .
-just test        # pytest -q  → currently 107 passed
+just test        # pytest -q  → currently 120 passed
 just test-cov    # coverage report
 ```
 
-Expected after the quick-EMI/monthly-investment milestone: **107 passed**, `ruff` clean.
+Expected after the security-hardening milestone: **120 passed**, `ruff` clean.
 
 ## Local run
 
@@ -228,6 +228,13 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
   breakpoint to 1180px. Verified with seeded policies at 1280px (4-column), 1024px (stacked 3-row) and 390px
   mobile with bounding-box overlap checks: no child overlaps or collapsed widths in any row; Mark premium paid
   still advances the due date.
+- **Security UI smoke** (headless Chromium, Vite dev proxy, 0 page errors): Register blocks an 11-character
+  password client-side, accepts `WealthLedger#2026`; response has `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cache-Control: no-store`;
+  session cookie `HttpOnly` + `SameSite=Lax` (Secure off in dev), CSRF cookie readable; Settings → Change
+  password rejects mismatch, succeeds with a strong new password (Vite Origin passes the Origin check),
+  clears fields, shows notice; sign out, old password rejected, new password signs in and returns to
+  `/settings`. See `docs/SECURITY.md` for the transport/password explanation and full control list.
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
@@ -252,6 +259,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
 | `tests/integration/test_views_api.py` | custom view CRUD + validation (name/members/duplicate/unknown/remove), owner+view conflict 400 across endpoints, combined net worth (summed shares, business ledger capital, loans, per-owner latest income, asset lines/share %), combined assets with category filter, combined loans with type filter, combined insurance, view update re-derived owner equivalence, removed view 404 |
 | `tests/integration/test_convenience_api.py` | Quick mark EMI paid API: scheduled split, outstanding/remaining/payment updates, sequential EMIs, no pending EMI, gold/no schedule and closed loan rejection; monthly investment setting on assets (PATCH/create validation, non-ledger rejected, quick contribution via investment transaction) |
+| `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails; MCP bearer-token gate (wrapper and actual `/mcp/`) |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
 separately against SQLite (and will be run against Postgres via `just migrate`).
@@ -295,6 +303,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] **Custom views**: Settings → Custom views to create/edit/remove saved member groups (e.g. Me + Spouse); views appear in the global Viewing bar; selecting one filters Dashboard/Assets/Loans/Insurance with combined net worth, asset shares, business capital, loans, policies and income; selection persists and falls back to Household if removed; type/category filters combine (`docs/CUSTOM_VIEWS.md`)
 - [x] **Quick Mark EMI paid**: one-click action with confirmation on active scheduled loans in the Loans list and loan detail; records the next unpaid EMI with its scheduled principal/interest split (`POST /loans/{id}/emi-paid`); button disappears after the final EMI; gold/bullet and closed loans excluded
 - [x] **Monthly investment plan** for NPS/EPF/stocks/mutual funds: save a fixed monthly amount on the asset (`monthly_investment_paise`), one-click “Invest ₹X for <Month>” with confirmation, recorded state for the current month, change/clear amount; regular ledger entries remain available (`docs/INVESTMENT_LEDGER.md` §5.1)
+- [x] Security baseline (`docs/SECURITY.md`): Argon2id explicit parameters, SecretStr password fields, 12–128 char password policy for new/changed passwords (legacy short passwords still sign in), rehash-on-login, timing-equalized unknown-user login, login throttling, secure cookie flags (forced in production), CSRF constant-time compare + Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails, interim MCP bearer-token gate
+- [x] Change-password UI in Settings (current password required, policy enforced, other sessions revoked)
 - [x] Business ledger entries: investment, profit (total profit split into reinvested and taken out), capital withdrawal; edit/remove with non-negative member balances enforced; valuation/disposal rejected for business
 - [x] Business per family member: every entry carries a family member (or Unassigned); per-member capital balance, invested, profit, reinvested/taken out, withdrawn, XIRR and simple return; owner-filtered net worth uses ledger capital
 - [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries

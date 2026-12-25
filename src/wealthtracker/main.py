@@ -19,6 +19,7 @@ from wealthtracker.config import Settings
 from wealthtracker.db import Base, get_engine, init_db
 from wealthtracker.jobs.scheduler import create_scheduler
 from wealthtracker.mcp.server import server as mcp_server
+from wealthtracker.security import mcp_auth_app, security_middleware
 from wealthtracker.services.errors import DomainError, NotFoundError
 
 settings = Settings()
@@ -28,6 +29,7 @@ _SPA_DIST = _PROJECT_ROOT / "apps" / "web" / "dist"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    settings.validate_production_security()
     init_db()
     if settings.auto_create_tables:
         async with get_engine().begin() as conn:
@@ -45,11 +47,13 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.middleware("http")(csrf_middleware)
+# Added after CSRF so it is the outermost middleware (redirects/errors still get headers).
+app.middleware("http")(security_middleware(settings))
 
 app.include_router(api_router)
 
-# MCP (Streamable HTTP). OAuth 2.1 auth is wired in the auth milestone.
-app.mount("/mcp", mcp_server.streamable_http_app())
+# MCP (Streamable HTTP). Interim bearer-token gate; OAuth 2.1 is still pending.
+app.mount("/mcp", mcp_auth_app(mcp_server.streamable_http_app(), settings))
 
 
 @app.exception_handler(NotFoundError)
