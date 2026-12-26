@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from fastapi.responses import RedirectResponse
 
 from wealthtracker.config import Settings
@@ -10,11 +12,14 @@ from wealthtracker.mcp.auth import mcp_auth_app
 __all__ = [
     "ImportBodyLimitMiddleware",
     "OAuthBodyLimitMiddleware",
+    "UploadBodyLimitMiddleware",
     "mcp_auth_app",
     "security_middleware",
 ]
 
 _BODY_TOO_LARGE = b'{"detail":"Request body too large"}'
+_UPLOAD_PATH_RE = re.compile(r"^/api/v1/assets/[0-9]+/images/?$")
+_UPLOAD_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _OAUTH_BODY_TOO_LARGE = b'{"error":"invalid_request","error_description":"Request body too large"}'
 
 
@@ -46,6 +51,9 @@ class _BodyLimitMiddleware:
     def _matches(self, method: str, path: str) -> bool:
         raise NotImplementedError
 
+    def _current_limit(self) -> int:
+        return self.max_bytes
+
     async def __call__(self, scope, receive, send) -> None:
         if (
             scope.get("type") != "http"
@@ -55,6 +63,7 @@ class _BodyLimitMiddleware:
         ):
             await self.app(scope, receive, send)
             return
+        limit = self._current_limit()
         headers = {
             key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in (scope.get("headers") or [])
@@ -62,7 +71,7 @@ class _BodyLimitMiddleware:
         declared = headers.get("content-length")
         if declared:
             try:
-                if int(declared) > self.max_bytes:
+                if int(declared) > limit:
                     await self._reject(send)
                     return
             except ValueError:
@@ -77,7 +86,7 @@ class _BodyLimitMiddleware:
             message = await receive()
             if message.get("type") == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > limit:
                     too_large = True
                     raise _BodyTooLargeError
             return message
@@ -142,6 +151,22 @@ class OAuthBodyLimitMiddleware(_BodyLimitMiddleware):
 
     def _matches(self, method: str, path: str) -> bool:
         return method == "POST" and path in self._paths
+
+
+class UploadBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Cap multipart image upload bodies before Starlette parses them to temp files."""
+
+    payload = _BODY_TOO_LARGE
+
+    def _matches(self, method: str, path: str) -> bool:
+        return method == "POST" and bool(_UPLOAD_PATH_RE.fullmatch(path))
+
+    def _current_limit(self) -> int:
+        settings = Settings()
+        return (
+            settings.upload_max_images_per_asset * settings.upload_max_image_bytes
+            + _UPLOAD_MULTIPART_OVERHEAD_BYTES
+        )
 
 
 _SENSITIVE_SPA_PATHS = frozenset(

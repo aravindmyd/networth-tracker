@@ -8,26 +8,102 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 416 passed
+just test        # pytest -q  → currently 453 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26): **416 passed** (`pytest -q`), `ruff check
-src tests` clean, `mypy src` clean (73 source files), `npm run typecheck` clean, `npm run build`
+Current combined baseline (verified 2026-12-26 after issue #64 + review hardening): **453 passed** (`pytest -q`), `ruff check
+src tests` clean, `mypy src` clean (76 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests) and `npm run test:donut` passes (23 Node tests). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
-multi-worker PostgreSQL race test. Latest migration head is `b6d1f4a9c8e2` (13 revisions; 24
+multi-worker PostgreSQL race test. Latest migration head is `c4a7e2f1d9b3` (14 revisions; 25
 application tables). See the validation sections below for exact feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **416 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **453 passed** (plus 4
 navigation, 14 SW, 12 chart and 23 donut Node tests).
+
+### Jewellery inventory + live metal valuation + asset images validation (2026-12-26, issue #64)
+
+Actual results after adding category `jewellery`, platinum/silver-800 rates, `asset_images` uploads
+and migration `c4a7e2f1d9b3`:
+
+- **Automated checks:** `.venv/bin/ruff check src tests` clean; `.venv/bin/mypy src` clean
+  (76 source files); `.venv/bin/pytest -q` → **453 passed**; `npm --prefix apps/web run typecheck`
+  clean; `npm --prefix apps/web run build` succeeded (only the existing chunk-size advisory);
+  `npm --prefix apps/web run test:navigation` (4), `test:sw` (14), `test:chart` (12),
+  `test:donut` (23) all pass; `git diff --check` clean.
+- **New automated coverage:** `tests/unit/domain/test_metals.py` (gold direct/derived,
+  silver 925/800, platinum 999/950/900 derived + missing, jewellery quality mapping/defaults,
+  value rounding); `tests/integration/test_jewellery_api.py` (create/quality combos/validation,
+  server-computed value + update revalue, manual current value/valuation rejected, missing
+  platinum/gold-silver unavailable state and exclusion from net worth/owner share/snapshots,
+  re-enable on override, archive/restore, category filter, audit, XIRR, no misleading reminder,
+  JSON export/merge, CSV export/import round-trip, unavailable clear/revalue);
+  `tests/integration/test_jewellery_rates.py` (platinum GoodReturns parser intro/table/error,
+  URL derivation/override, optional platinum fetch tolerance, refresh revalue and clearing);
+  `tests/integration/test_asset_images_api.py` (upload/list/serve headers/delete + file removal,
+  SVG/HTML/mismatch/empty/too-large/count-limit validation and atomic failures, tenant isolation,
+  CSRF/unauthenticated, bearer read/write scope checks, traversal-corrupt DB filename 404, orphan
+  cleanup, export metadata without binaries, merge skip count, replace cleanup of rows/files);
+  `tests/integration/test_jewellery_migration.py` (fresh upgrade, existing data preservation,
+  batch downgrade to `b6d1f4a9c8e2`, re-upgrade, FK/index/unique checks, PostgreSQL/SQLite model
+  DDL compile; `asset_images` also enforces unique `(asset_id, sort_order)`). Existing OAuth/password-reset/loan-recast migration tests now target head
+  `c4a7e2f1d9b3`; CSV/export/reminders/net-worth suites still pass unchanged. Review-hardening
+  tests cover archive→rate change/missing→restore revaluation, partial details PATCH merge +
+  explicit asset_class clear, owner/view filtered unavailable flags and aggregate exclusion,
+  invalid override values (blank/zero/negative/non-numeric/NaN/Infinity/over-precision),
+  weight decimal-string precision/rounding, disposal-without-buy-price rejection, sold-jewellery
+  import preserved at 0/no date, strict GoodReturns platinum fixtures (950-only, mixed metal,
+  per-10g, ambiguous table) + fetch-exception tolerance, MCP serializer/create_asset signature
+  parity, upload body cap (declared + streamed 413), capacity preflight, `0700`/`0600`
+  permissions, uploads-dir file startup validation, safe archive restore (traversal/absolute/
+  symlink/corrupt rejection + staging swap/rollback/permissions), CLI `uploads-restore` and
+  `cleanup-uploads`, and backup/restore script syntax/safe-helper checks.
+- **Headless Chromium smoke** (`/usr/bin/chromium`, production SPA build served by FastAPI with
+  temp SQLite DB + temp `WT_UPLOADS_DIR`; temp script under `/tmp/opencode` not committed,
+  **67 checks passed** after review hardening, 0 page/console errors): Assets Jewellery filter pill + count; dashboard
+  Gold & Silver allocation; add-jewellery dependent quality options/defaults (gold 22K/24K/18K
+  default 22K; silver 999/925/800 default 999; platinum 950/999/900 default 950), weight hint
+  ("excluding stones and other materials"), live value/gain preview, create; detail fields/
+  gallery empty state; unsupported file client error (text rejected before upload); two-PNG
+  multi-upload with notice/remaining slots/content rendering; preview `Sheet` + Escape focus
+  restore; delete + reload persistence; edit prefill + metal change resetting quality + live
+  revaluation/loss display; Settings Platinum 999 override; clearing platinum shows detail/list
+  "Unavailable" + explanatory message + "Rate unavailable" (no ₹0, no stale badge) and restoring
+  ₹2,700 revalues to ₹10,270.27; archive → change rate while archived → Restore recomputes
+  the live value (₹11,100 → ₹22,222.22) and persists; dynamic upload limits load from
+  `/api/v1/uploads/config`; overflow checks at 1440/1280/1024/768/390 on Assets list,
+  detail with gallery, restored detail and edit form; axe-core 0 WCAG A/AA violations at 1440
+  and 390 on list, add form, detail/gallery, preview sheet, edit form and restored detail.
+  Screenshots stored only under `/tmp/opencode/jewellery-ui/shots`.
+- **Migration:** SQLite fresh upgrade/downgrade/re-upgrade + existing data preservation tested;
+  PostgreSQL/SQLite model DDL compiled (Numeric(12,2), FK/unique/indexes) and offline
+  `alembic upgrade b6d1f4a9c8e2:c4a7e2f1d9b3 --sql` against a PostgreSQL URL generated valid
+  static DDL (ALTER TABLE/Numeric, CREATE TABLE asset_images, indexes, unique/fks incl.
+  unique `(asset_id, sort_order)`). Live PostgreSQL execution was not run (no PostgreSQL
+  service in this sandbox).
+- **Caveats / not verified here:** no live GoodReturns platinum page fetch was attempted (network
+  provider parsing tested with fixtures; optional platinum failure/unparseable/ambiguity
+  tolerance tested and documented); Docker Compose volume mount and `scripts/backup.sh`/
+  `restore.sh` runtime flow were validated by YAML/docs/`sh -n` syntax, script content checks,
+  and host-temp-dir tests of the Python archive validation/staging/swap helper plus
+  fake-`docker` temp-root tests of `scripts/backup.sh`/`restore.sh` (backup stops/dumps/archives/
+  restarts in order; restore validates before stopping/changing anything, restores valid
+  archives, and leaves uploads/database untouched on tar-slip/corrupt archives), not by running
+  real Docker/pg_dump/restore in this sandbox; upload tests use magic-byte payloads while Chromium
+  used a real 1×1 PNG; image upload uses XHR progress UI (progressbar verified in code; local
+  upload completed too fast to capture an intermediate percentage assertion); concurrent
+  upload limit protection is enforced by PostgreSQL row locking + unique `(asset_id, sort_order)`
+  but not exercised against live PostgreSQL; HEIC/GIF/PDF attachments, image captions/reordering
+  and object storage remain follow-ups. No automated browser E2E was added to CI (smoke script
+  was temporary).
 
 ### Asset allocation donut interaction validation (2026-12-26, issue #60, review hardening included)
 
@@ -836,9 +912,11 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `apps/web/tests/sw.test.mjs` | Service worker policy via Node VM: root/subpath canonical app-relative path normalization + encoded/dot-segment exclusions, API/MCP/OAuth/health/docs/cross-origin/non-GET/range/auth exclusions, allowlisted static-only cache policy, `no-store`/`private`/comma-list `Vary`/opaque cacheability, shell extraction skipping HTML/other links, install precache + prune + HTML rejection, first-install vs update waiting `skipWaiting` semantics, cache-first static vs network-first manifest/navigation validated-shell update (never offline/error/sensitive poisoning) + root-index normalization + offline shell/`offline.html`/503 fallbacks, subpath scope caching, activate old-cache cleanup + claim |
 | `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management (incl. token listing fields and revoke-all-for-client with audit), 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
 | `tests/integration/test_agent_tokens.py` | Settings/REST agent-token lifecycle: create/list/revoke, one-time plaintext and SHA-256-at-rest checks, name/scope trim/dedupe/validation and least-privilege default, CSRF on cookie management, bearer read/write scope enforcement, CSRF-exempt bearer (cookie ignored when Authorization present), malformed/duplicate/non-ASCII/oversized/wrong-prefix/revoked 401s, `last_used_at` unchanged on 401/403 and atomic update on success, household isolation/cross-household 404, cookie-only endpoint-family bearer rejection, `source=agent` audit attribution |
-| `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `b6d1f4a9c8e2`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
+| `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `c4a7e2f1d9b3`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
 | `tests/integration/test_password_reset.py` | Password reset API/security: enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
-| `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d` (updated to current head `b6d1f4a9c8e2`): fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
+| `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d` (updated to current head `c4a7e2f1d9b3`): fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
+| `tests/integration/test_jewellery_migration.py` | Alembic jewellery migration `c4a7e2f1d9b3`: platinum column + asset_images table, downgrade/re-upgrade with existing data preservation, FK/index/unique checks, PostgreSQL/SQLite model DDL compilation |
+| `tests/integration/test_jewellery_api.py` / `test_jewellery_rates.py` / `test_asset_images_api.py` | Jewellery validation/live valuation/net worth/allocation/snapshots/reminders/archive/export/CSV, platinum provider parsing/tolerance, image upload/serve/delete validation/limits/tenant/CSRF/bearer/traversal/orphan cleanup/export metadata |
 | `tests/unit/test_password_reset_service.py` | Reset base-URL selection/validation (configured public origin, loopback-only dev fallback, non-loopback/malformed rejection, production missing), reset link/email content, mocked Resend payload/headers/log hygiene, unconfigured skip, password payload masking |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
@@ -851,10 +929,11 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26) is **416 passed**. `ruff check src tests` clean,
-  `mypy src` clean (73 source files), `npm run typecheck` and `npm run build` clean for
-  `apps/web`, `npm run test:navigation` (4 Node tests) and `npm run test:sw` (14 Node tests)
-  pass, migration tests pass.
+  combined baseline (verified 2026-12-26 after issue #64 + review hardening) is **453 passed**. `ruff check
+  src tests` clean, `mypy src` clean (76 source files), `npm run typecheck` and `npm run build`
+  clean for `apps/web`, `npm run test:navigation` (4 Node tests), `npm run test:sw` (14 Node
+  tests), `test:chart` (12 Node tests) and `test:donut` (23 Node tests) pass, migration tests
+  pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).
@@ -919,13 +998,15 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Current head: `b6d1f4a9c8e2` (13 revisions).
+Current head: `c4a7e2f1d9b3` (14 revisions).
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes) → `9f4c2a7b1e5d` password_reset_tokens (unique SHA-256 token_hash, user/household FKs, expires_at, used_at, revoked_at, created_at) → `b6d1f4a9c8e2` loans.base_tenure_months/base_emi_paise (non-null, server default 0 + backfill from current terms) and loan_payments.recast_snapshot (nullable JSON none-as-null) + split_explicit (Boolean non-null server default false), with batch-table downgrade.
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes) → `9f4c2a7b1e5d` password_reset_tokens (unique SHA-256 token_hash, user/household FKs, expires_at, used_at, revoked_at, created_at) → `b6d1f4a9c8e2` loans.base_tenure_months/base_emi_paise (non-null, server default 0 + backfill from current terms) and loan_payments.recast_snapshot (nullable JSON none-as-null) + split_explicit (Boolean non-null server default false), with batch-table downgrade → `c4a7e2f1d9b3` metal_rates.platinum999_per_gram (Numeric(12,2) nullable, batch add/drop) + asset_images metadata table (asset/household FKs, unique UUID filename, unique (asset_id, sort_order), content type/size/order/created_at, indexes).
 
 Migration `9f4c2a7b1e5d` adds `password_reset_tokens`; verified via `tests/integration/test_password_reset_migration.py` (fresh upgrade/downgrade/re-upgrade, existing-data preservation on SQLite, PostgreSQL/SQLite DDL compile); live PostgreSQL execution remains a deploy/CI check.
 
 Migration `b6d1f4a9c8e2` adds loan recast/base-term columns; verified via `tests/integration/test_loan_recast_migration.py` (fresh upgrade/downgrade/re-upgrade, existing loan/payment preservation + backfill on SQLite, PostgreSQL/SQLite model DDL compile); live PostgreSQL execution remains a deploy/CI check.
+
+Migration `c4a7e2f1d9b3` adds `metal_rates.platinum999_per_gram` and `asset_images`; verified via `tests/integration/test_jewellery_migration.py` (fresh upgrade/downgrade/re-upgrade with existing household/rate/asset data preservation on SQLite, FK/index/unique checks, PostgreSQL/SQLite model DDL compile); live PostgreSQL execution remains a deploy/CI check.
 
 Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified). Migration `0475fd7ba6ba` adds `assets.monthly_investment_paise` with server default 0 (verified via fresh `alembic upgrade head` and existing rows default to 0). Migration `3c9f2a7b1d4e` adds the three OAuth 2.1 tables; verified via `tests/integration/test_oauth_migration.py` (fresh upgrade/downgrade/re-upgrade and populated pre-upgrade database preservation on SQLite); PostgreSQL execution remains a deploy/CI check.
 
@@ -963,7 +1044,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Business per family member: every entry carries a family member (or Unassigned); per-member capital balance, invested, profit, reinvested/taken out, withdrawn, XIRR and simple return; owner-filtered net worth uses ledger capital
 - [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries
 - [x] Business returns: XIRR overall and per member (dated cash flows, terminal capital today), simple return, monthly return = month's profit ÷ opening capital
-- [x] Gold/silver assets: weight (g), purity (gold 999/916/750; silver 999/925), purchase price → auto current value from latest metal rates; revalued on rate change
+- [x] Gold/silver assets: weight (g), purity (gold 999/916/750; silver 999/925/800), purchase price → auto current value from latest metal rates; revalued on rate change
+- [x] Jewellery inventory with live metal valuation + asset images (issue #64, migration `c4a7e2f1d9b3`): jewellery Assets category/filter, metal/quality/weight/buy price/date/notes/owner/archive, server-computed values with explicit missing-rate unavailable state excluded from net worth/snapshots, platinum provider/override/UI, multi-image upload/gallery/preview/delete with validation/limits/tenant/auth/audit, backups/docs/tests
 - [x] Daily metal-rate refresh at 10:00 Asia/Kolkata (APScheduler) from **GoodReturns retail rates for the configured city** (`WT_METAL_GOODRETURNS_CITY`, default `chennai`; explicit gold/silver URL overrides take precedence; Indian duty/premium included; indicative, excluding GST/TCS/making charges) + on-demand "Refresh live rates now"; `WT_METAL_PROVIDER=spot` still available for the old gold-api.com × USD/INR conversion; see `docs/METAL_RATES.md`
 - [x] Investment accounts for NPS, EPF, stocks and mutual funds (`docs/INVESTMENT_LEDGER.md`): retirement category removed (existing assets mapped to NPS); monthly investments, redemptions with proportional cost basis + realised gain, value updates; ledger-synced invested/current value; validation (over-redemption, future dates, replay after edit/remove); valuation/disposal/PATCH/category-change blocked
 - [x] Investment account UI: stats (account value, invested cost, total gain + simple return, XIRR), newest-first statement with running Invested/Value after, type/month filters, add/edit/remove forms, opening investment/value handling, hiding generic valuation/sale forms

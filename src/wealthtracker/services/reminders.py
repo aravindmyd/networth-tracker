@@ -39,6 +39,7 @@ from wealthtracker.domain.upcoming import MAX_UPCOMING_DAYS
 from wealthtracker.domain.valuations import (
     DEFAULT_STALE_VALUATION_DAYS,
     LEDGER_ONLY_CATEGORIES,
+    LIVE_PRICED_CATEGORIES,
 )
 from wealthtracker.models import ActivityEvent, Asset, Household, User
 from wealthtracker.schemas import NotificationOut, ReminderKind, UpcomingItemOut, UpcomingKind
@@ -157,6 +158,10 @@ def _candidate_for_asset(
 ) -> ReminderCandidate | None:
     if asset.status != "active" or asset.category in LEDGER_ONLY_CATEGORIES:
         return None
+    if asset.category == "jewellery":
+        # Live-priced from global metal rates; never nudge for a manual valuation or label
+        # it stale when the only fix is refreshing the shared rate in Settings.
+        return None
     age_days, stale = assets_service.asset_staleness(
         asset, today=today, stale_days=stale_days
     )
@@ -176,6 +181,10 @@ def _candidate_for_asset(
             asset_id=asset.id,
         )
 
+    if asset.category in LIVE_PRICED_CATEGORIES and asset.valuation_on is None:
+        # Live-priced holdings with no rate are shown as unavailable in the asset UI; a
+        # "no valuation recorded" reminder would mislabel them as manually valued assets.
+        return None
     month_start = today.replace(day=1)
     if asset.valuation_on is not None and asset.valuation_on >= month_start:
         return None

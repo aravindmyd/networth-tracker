@@ -11,6 +11,7 @@ export const ASSET_CATEGORIES: { value: AssetCategory; label: string }[] = [
   { value: 'rd', label: 'RD' },
   { value: 'gold', label: 'Gold' },
   { value: 'silver', label: 'Silver' },
+  { value: 'jewellery', label: 'Jewellery' },
   { value: 'bank', label: 'Bank' },
   { value: 'cash', label: 'Cash' },
   { value: 'other', label: 'Other' },
@@ -52,7 +53,7 @@ export function defaultAssetClass(category: string): AssetClass {
   if (category === 'real_estate') return 'real_estate';
   if (category === 'stocks' || category === 'mutual_funds') return 'equity';
   if (['nps', 'epf', 'fd', 'rd'].includes(category)) return 'debt';
-  if (category === 'gold' || category === 'silver') return 'gold';
+  if (category === 'gold' || category === 'silver' || category === 'jewellery') return 'gold';
   if (category === 'bank' || category === 'cash') return 'cash';
   return 'other';
 }
@@ -73,7 +74,14 @@ export function assetClassLabel(value: string): string {
 }
 
 /** Broad groups used by the Assets filter pills. */
-export type AssetGroup = 'all' | 'real_estate' | 'business' | 'equity' | 'debt' | 'other';
+export type AssetGroup =
+  | 'all'
+  | 'real_estate'
+  | 'business'
+  | 'equity'
+  | 'debt'
+  | 'jewellery'
+  | 'other';
 
 export const ASSET_GROUPS: { value: AssetGroup; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -81,6 +89,7 @@ export const ASSET_GROUPS: { value: AssetGroup; label: string }[] = [
   { value: 'business', label: 'Business' },
   { value: 'equity', label: 'Equity' },
   { value: 'debt', label: 'Debt' },
+  { value: 'jewellery', label: 'Jewellery' },
   { value: 'other', label: 'Other' },
 ];
 
@@ -89,6 +98,7 @@ export function assetGroup(category: string): Exclude<AssetGroup, 'all'> {
   if (category === 'business') return 'business';
   if (category === 'stocks' || category === 'mutual_funds') return 'equity';
   if (['nps', 'epf', 'fd', 'rd'].includes(category)) return 'debt';
+  if (category === 'jewellery') return 'jewellery';
   return 'other';
 }
 
@@ -142,10 +152,76 @@ export const GOLD_PURITY_OPTIONS: { value: string; label: string }[] = [
 export const SILVER_PURITY_OPTIONS: { value: string; label: string }[] = [
   { value: '999', label: '999 · fine silver' },
   { value: '925', label: '925 · sterling silver' },
+  { value: '800', label: '800 · 80 touch silver' },
+];
+
+export const PLATINUM_PURITY_OPTIONS: { value: string; label: string }[] = [
+  { value: '999', label: '999 · fine platinum' },
+  { value: '950', label: '950 · platinum' },
+  { value: '900', label: '900 · platinum' },
 ];
 
 export function purityOptions(category: string): { value: string; label: string }[] {
-  return category === 'silver' ? SILVER_PURITY_OPTIONS : GOLD_PURITY_OPTIONS;
+  if (category === 'silver') return SILVER_PURITY_OPTIONS;
+  if (category === 'platinum') return PLATINUM_PURITY_OPTIONS;
+  return GOLD_PURITY_OPTIONS;
+}
+
+export const JEWELLERY_METAL_TYPES: { value: string; label: string }[] = [
+  { value: 'gold', label: 'Gold' },
+  { value: 'silver', label: 'Silver' },
+  { value: 'platinum', label: 'Platinum' },
+];
+
+export const JEWELLERY_QUALITIES: Record<string, { value: string; label: string }[]> = {
+  gold: [
+    { value: '22K', label: '22K' },
+    { value: '24K', label: '24K' },
+    { value: '18K', label: '18K' },
+  ],
+  silver: [
+    { value: '999', label: '999' },
+    { value: '925', label: '925' },
+    { value: '800', label: '800 (80 touch)' },
+  ],
+  platinum: [
+    { value: '950', label: '950' },
+    { value: '999', label: '999' },
+    { value: '900', label: '900' },
+  ],
+};
+
+export const JEWELLERY_DEFAULT_QUALITY: Record<string, string> = {
+  gold: '22K',
+  silver: '999',
+  platinum: '950',
+};
+
+export function jewelleryQualities(metal: string): { value: string; label: string }[] {
+  return JEWELLERY_QUALITIES[metal] ?? JEWELLERY_QUALITIES.gold;
+}
+
+export function jewelleryMetalLabel(metal: string): string {
+  return JEWELLERY_METAL_TYPES.find((item) => item.value === metal)?.label ?? titleCase(metal);
+}
+
+export function jewelleryQualityLabel(metal: string, quality: string): string {
+  const match = jewelleryQualities(metal).find((item) => item.value === quality);
+  return match ? match.label : quality;
+}
+
+/** Purity key understood by metalRateForPurity for a jewellery metal + quality. */
+export function jewelleryPurity(metal: string, quality: string): string | null {
+  if (metal === 'gold') {
+    if (quality === '24K') return '999';
+    if (quality === '22K') return '916';
+    if (quality === '18K') return '750';
+    return null;
+  }
+  if (metal === 'silver' || metal === 'platinum') {
+    return jewelleryQualities(metal).some((item) => item.value === quality) ? quality : null;
+  }
+  return null;
 }
 
 export function purityLabel(category: string, purity: string): string {

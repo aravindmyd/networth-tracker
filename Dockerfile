@@ -37,7 +37,8 @@ COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
     && WT_SKIP_WEB_BUILD=1 uv sync --frozen --no-dev \
-    && chown -R wealthtracker:wealthtracker /app
+    && mkdir -p /data/uploads \
+    && chown -R wealthtracker:wealthtracker /app /data/uploads
 
 USER wealthtracker
 

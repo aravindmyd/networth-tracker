@@ -24,12 +24,14 @@ import json
 import re
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.config import Settings
 from wealthtracker.domain.amortization import (
     MAX_LOAN_TENURE_MONTHS,
     ScheduleLine,
@@ -40,6 +42,7 @@ from wealthtracker.domain.money import paise
 from wealthtracker.models import (
     ActivityEvent,
     Asset,
+    AssetImage,
     AssetValuation,
     BusinessTransaction,
     CustomView,
@@ -51,6 +54,7 @@ from wealthtracker.models import (
     Loan,
     LoanPayment,
     LoanScheduleItem,
+    MetalRate,
     MonthlySnapshot,
     Owner,
     PremiumPayment,
@@ -60,6 +64,7 @@ from wealthtracker.schemas import (
     EXPORT_VERSION,
     ExportActivity,
     ExportAsset,
+    ExportAssetImage,
     ExportBusinessTransaction,
     ExportCustomView,
     ExportDisposal,
@@ -77,6 +82,8 @@ from wealthtracker.schemas import (
     ExportValuation,
     ImportResult,
 )
+from wealthtracker.services import asset_images as asset_images_service
+from wealthtracker.services import assets as assets_service
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -93,6 +100,7 @@ _ASSET_CATEGORIES = {
     "rd",
     "gold",
     "silver",
+    "jewellery",
     "stocks",
     "mutual_funds",
     "bank",
@@ -120,6 +128,7 @@ _LIST_LIMITS = {
 }
 _PER_ASSET_LIMITS = {
     "owner_allocations": 100,
+    "images": 50,
     "valuations": 10000,
     "disposals": 2000,
     "business_transactions": 50000,
@@ -335,6 +344,13 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         asset_ids,
         [InvestmentTransaction.on, InvestmentTransaction.id],
     )
+    asset_images = await _rows_by_key(
+        session,
+        AssetImage,
+        AssetImage.asset_id,
+        asset_ids,
+        [AssetImage.sort_order, AssetImage.id],
+    )
 
     export_assets: list[ExportAsset] = []
     for asset in assets:
@@ -351,6 +367,16 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 status=asset.status,
                 notes=asset.notes,
                 details=dict(asset.details or {}),
+                images=[
+                    ExportAssetImage(
+                        original_name=row.original_name,
+                        content_type=row.content_type,
+                        size_bytes=int(row.size_bytes or 0),
+                        sort_order=int(row.sort_order or 0),
+                        created_at=row.created_at,
+                    )
+                    for row in asset_images.get(asset.id, [])
+                ],
                 valuations=[
                     ExportValuation(
                         on=row.on,
@@ -1083,6 +1109,27 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             raise DomainError(f"{path}.status: must be active, sold or archived")
         if asset.notes is not None:
             _text(asset.notes, f"{path}.notes", 1000, required=False)
+        if category == "jewellery":
+            assets_service.validate_jewellery_fields(
+                name=asset.name,
+                notes=asset.notes,
+                invested_paise=int(asset.invested_paise),
+                acquired_on=asset.acquired_on,
+                current_value_paise=0,
+                valuation_on=None,
+            )
+            normalised = assets_service.normalise_jewellery_details(asset.details)
+            asset.details = normalised
+        for image_index, image in enumerate(asset.images):
+            i_path = f"{path}.images[{image_index}]"
+            _text(image.original_name, f"{i_path}.original_name", 255)
+            _text(image.content_type, f"{i_path}.content_type", 50)
+            if image.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+                raise DomainError(
+                    f"{i_path}.content_type: must be image/jpeg, image/png or image/webp"
+                )
+            _non_negative(image.size_bytes, f"{i_path}.size_bytes")
+            _non_negative(image.sort_order, f"{i_path}.sort_order")
         for field in ("invested_paise", "current_value_paise", "monthly_investment_paise"):
             _non_negative(getattr(asset, field), f"{path}.{field}")
         if asset.monthly_investment_paise and category not in _INVESTMENT_CATEGORIES:
@@ -1413,6 +1460,7 @@ async def _delete_household_ledger(session: AsyncSession, household_id: int) -> 
     await session.execute(
         delete(InvestmentTransaction).where(InvestmentTransaction.asset_id.in_(asset_ids))
     )
+    await session.execute(delete(AssetImage).where(AssetImage.asset_id.in_(asset_ids)))
     await session.execute(delete(Asset).where(Asset.household_id == household_id))
     await session.execute(delete(PremiumPayment).where(PremiumPayment.policy_id.in_(policy_ids)))
     await session.execute(
@@ -1437,6 +1485,7 @@ async def import_payload(
     *,
     mode: ImportMode = "merge",
     actor: str | None = None,
+    uploads_dir: str | Path | None = None,
 ) -> ImportResult:
     """Validate and import an export into the current household.
 
@@ -1626,8 +1675,22 @@ async def import_payload(
     imported: dict[str, int] = {}
     skipped: dict[str, int] = {}
     household_updated = False
+    removed_image_files: list[Path] = []
+    resolved_uploads_dir = uploads_dir or Settings().uploads_dir
     try:
         if mode == "replace":
+            old_asset_ids = list(
+                (
+                    await session.execute(
+                        select(Asset.id).where(Asset.household_id == household_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            removed_image_files = await asset_images_service.collect_asset_image_files(
+                session, old_asset_ids, uploads_dir=resolved_uploads_dir
+            )
             await _delete_household_ledger(session, household_id)
             household.name = payload.household.name.strip()
             household.timezone = payload.household.timezone.strip() or "Asia/Kolkata"
@@ -1651,7 +1714,15 @@ async def import_payload(
             _row_count(imported, "custom_views")
 
         # Assets and nested history
+        latest_rate = await session.scalar(
+            select(MetalRate).order_by(MetalRate.id.desc()).limit(1)
+        )
         for asset, allocations in prepared_assets:
+            asset_details = (
+                assets_service.normalise_jewellery_details(asset.details)
+                if asset.category == "jewellery"
+                else asset.details
+            )
             orm_asset = Asset(
                 household_id=household_id,
                 category=asset.category,
@@ -1664,11 +1735,20 @@ async def import_payload(
                 valuation_on=asset.valuation_on,
                 status=asset.status,
                 notes=asset.notes,
-                details=asset.details,
+                details=asset_details,
             )
+            if asset.category == "jewellery":
+                if asset.status == "sold":
+                    # Sold jewellery keeps its explicit 0 value and no live valuation date.
+                    orm_asset.current_value_paise = 0
+                    orm_asset.valuation_on = None
+                else:
+                    assets_service.apply_jewellery_valuation(orm_asset, latest_rate)
             session.add(orm_asset)
             await session.flush()
             _row_count(imported, "assets")
+            if asset.images:
+                skipped["asset_images"] = skipped.get("asset_images", 0) + len(asset.images)
             for val in asset.valuations:
                 session.add(
                     AssetValuation(
@@ -1897,6 +1977,8 @@ async def import_payload(
     except Exception as exc:  # noqa: BLE001
         await session.rollback()
         raise DomainError("import failed; no changes were saved") from exc
+    if removed_image_files:
+        asset_images_service.remove_files(removed_image_files)
 
     mode_text = "Merge" if mode == "merge" else "Replace"
     message = (

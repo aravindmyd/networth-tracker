@@ -147,34 +147,37 @@ export function hasSessionHint(): boolean {
   return readCookie('wt_csrf') !== null || readLocalHint();
 }
 
-async function extractError(response: Response, fallback: string): Promise<string> {
-  try {
-    const body: unknown = await response.json();
-    if (body && typeof body === 'object' && 'detail' in body) {
-      const detail = (body as { detail: unknown }).detail;
-      if (typeof detail === 'string' && detail.trim()) return detail;
-      if (Array.isArray(detail)) {
-        const parts = detail.map((item) => {
-          if (item && typeof item === 'object') {
-            const record = item as { loc?: unknown; msg?: unknown };
-            const loc = Array.isArray(record.loc)
-              ? record.loc
-                  .filter((part) => part !== 'body')
-                  .map(String)
-                  .join('.')
-              : '';
-            const msg = typeof record.msg === 'string' ? record.msg : 'Invalid value';
-            return loc ? `${loc}: ${msg}` : msg;
-          }
-          return String(item);
-        });
-        if (parts.length > 0) return parts.join('. ');
-      }
+function extractDetailPayload(body: unknown, fallback: string): string {
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+    if (Array.isArray(detail)) {
+      const parts = detail.map((item) => {
+        if (item && typeof item === 'object') {
+          const record = item as { loc?: unknown; msg?: unknown };
+          const loc = Array.isArray(record.loc)
+            ? record.loc
+                .filter((part) => part !== 'body')
+                .map(String)
+                .join('.')
+            : '';
+          const msg = typeof record.msg === 'string' ? record.msg : 'Invalid value';
+          return loc ? `${loc}: ${msg}` : msg;
+        }
+        return String(item);
+      });
+      if (parts.length > 0) return parts.join('. ');
     }
-  } catch {
-    // Not JSON: use the fallback below.
   }
   return fallback;
+}
+
+async function extractError(response: Response, fallback: string): Promise<string> {
+  try {
+    return extractDetailPayload(await response.json(), fallback);
+  } catch {
+    return fallback;
+  }
 }
 
 interface RequestOptions {
@@ -366,6 +369,7 @@ export type AssetCategory =
   | 'rd'
   | 'gold'
   | 'silver'
+  | 'jewellery'
   | 'stocks'
   | 'mutual_funds'
   | 'bank'
@@ -387,9 +391,27 @@ export interface Asset {
   valuation_on: string | null;
   valuation_age_days: number | null;
   valuation_stale: boolean;
+  current_value_available: boolean;
+  valuation_message: string | null;
   notes: string | null;
   details: Record<string, unknown>;
   xirr_pct: string | null;
+}
+
+export interface AssetImage {
+  id: number;
+  asset_id: number;
+  original_name: string;
+  content_type: string;
+  size_bytes: number;
+  sort_order: number;
+  created_at: string;
+  url: string;
+}
+
+export interface UploadConfig {
+  upload_max_images_per_asset: number;
+  upload_max_image_bytes: number;
 }
 
 export interface AssetUpdateInput {
@@ -813,6 +835,7 @@ export interface MetalRates {
   gold22k_per_gram: number | null;
   gold18k_per_gram: number | null;
   silver999_per_gram: number | null;
+  platinum999_per_gram: number | null;
   source: string | null;
   override: boolean;
 }
@@ -821,7 +844,8 @@ export type MetalRateKey =
   | 'gold24k_per_gram'
   | 'gold22k_per_gram'
   | 'gold18k_per_gram'
-  | 'silver999_per_gram';
+  | 'silver999_per_gram'
+  | 'platinum999_per_gram';
 
 export type MetalOverrideInput = Partial<Record<MetalRateKey, string>>;
 
@@ -952,6 +976,53 @@ export const api = {
     request<Asset>(`/assets/${id}/metal-purchases`, { method: 'POST', body }),
   removeMetalPurchase: (id: number, purchaseId: number) =>
     request<Asset>(`/assets/${id}/metal-purchases/${purchaseId}`, { method: 'DELETE' }),
+  uploadConfig: () => request<UploadConfig>('/uploads/config'),
+  listAssetImages: (assetId: number) =>
+    request<AssetImage[]>(`/assets/${assetId}/images`),
+  uploadAssetImages: (
+    assetId: number,
+    files: File[],
+    onProgress?: (percent: number) => void,
+  ): Promise<AssetImage[]> => {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/assets/${assetId}/images`);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Accept', 'application/json');
+      const csrf = readCookie('wt_csrf');
+      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+      xhr.onerror = () => {
+        notifyNetworkFailure();
+        reject(new ApiError(0, 'Could not reach the server. Check your connection and try again.'));
+      };
+      xhr.onload = () => {
+        notifyNetworkSuccess();
+        let payload: unknown = null;
+        try {
+          payload = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch {
+          payload = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve((payload as AssetImage[]) ?? []);
+          return;
+        }
+        if (xhr.status === 401) unauthorizedHandler?.();
+        const detail = extractDetailPayload(payload, `Upload failed (${xhr.status}).`);
+        reject(new ApiError(xhr.status, detail));
+      };
+      const form = new FormData();
+      for (const file of files) form.append('files', file, file.name);
+      xhr.send(form);
+    });
+  },
+  deleteAssetImage: (assetId: number, imageId: number) =>
+    request<{ status: string }>(`/assets/${assetId}/images/${imageId}`, { method: 'DELETE' }),
   getBusinessSummary: (id: number) => request<BusinessSummary>(`/assets/${id}/business`),
   addBusinessTransaction: (id: number, body: BusinessTransactionInput) =>
     request<BusinessTransaction>(`/assets/${id}/business-transactions`, { method: 'POST', body }),

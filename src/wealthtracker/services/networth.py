@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.formatting import format_percent
@@ -35,6 +35,17 @@ async def _asset_rows(
                     func.coalesce(func.sum(Asset.invested_paise), 0),
                 )
                 .where(Asset.household_id == household_id, Asset.status == "active")
+                # Never sum negative values (e.g. legacy bad rate overrides).
+                .where(Asset.current_value_paise >= 0)
+                # Live-priced jewellery with a missing metal rate is explicitly unavailable
+                # (current_value_paise = 0) and excluded from net worth, snapshots and
+                # allocation instead of reporting a misleading buy-price or zero value.
+                .where(
+                    or_(
+                        Asset.category != "jewellery",
+                        Asset.current_value_paise > 0,
+                    )
+                )
                 .group_by(Asset.category)
                 .order_by(func.sum(Asset.current_value_paise).desc())
             )
@@ -94,6 +105,10 @@ async def _asset_rows(
             if str(key).strip().lower() in selected and value not in (None, ""):
                 share += Decimal(str(value))
         if share <= 0:
+            continue
+        if int(asset.current_value_paise or 0) < 0:
+            continue
+        if asset.category == "jewellery" and int(asset.current_value_paise or 0) <= 0:
             continue
         value = int(
             round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100))

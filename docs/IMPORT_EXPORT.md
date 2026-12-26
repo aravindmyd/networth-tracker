@@ -15,6 +15,21 @@ login credentials, password hashes, sessions or agent tokens.
 
 ## JSON export
 
+> **Uploaded images:** JSON backups include asset image **metadata only** (original name,
+> content type, size, sort order, created time under each asset's `images` array) — never the
+> binary files. The image files live in `WT_UPLOADS_DIR` (Docker Compose volume
+> `wealthtracker_uploads` at `/data/uploads`). Back up that directory/volume separately
+> (`scripts/backup.sh` writes `backups/wealthtracker-uploads-<stamp>.tar.gz` alongside the
+> SQL dump; `scripts/restore.sh` restores it automatically when present or when passed as the
+> second argument; restore validates the archive before touching Postgres and swaps through a
+> staging directory with rollback, so a corrupt/tar-slip archive leaves current uploads
+> untouched). JSON import validates `images` metadata then **skips** it (counted in
+> `skipped.asset_images`) because binaries are not in the JSON; existing images on merge are
+> untouched, and replace import deletes the household's old image rows/files before restoring
+> assets (so uploads must be restored from the uploads archive). CSV exports do not include
+> images.
+
+
 `GET /api/v1/export` returns a downloadable, versioned JSON document with
 `Content-Disposition: attachment; filename="wealth-tracker-backup-YYYYMMDD-HHMMSS.json"`.
 
@@ -48,6 +63,13 @@ curl -sS -b /tmp/wt.cookies \
 ```
 
 ## CSV exports
+
+The `assets` CSV includes jewellery rows naturally: `category=jewellery` with
+`details` JSON carrying `metal_type`/`quality`/`weight_gms` (weight is normalized to a
+canonical decimal string); `invested_paise` is the optional buy price and `acquired_on` the
+purchase date. Importing assets CSV runs the same jewellery validation and live valuation as
+the API (missing rates produce an unavailable item, not a guessed value).
+
 
 `GET /api/v1/export/{module}.csv` returns a UTF-8 CSV with a header row. Nested values
 (`owner_allocations`, `details`, `collateral`, `due_rule`, `members`) are compact JSON strings.
@@ -278,6 +300,13 @@ recast by the loan service rather than imported directly. Use JSON import for fu
 restore of all history, and CSV exports for analysis.
 
 ## JSON import
+
+Jewellery assets are validated (metal/quality combination, weight > 0, non-negative buy
+price, non-future purchase date, notes length) and their live value/valuation date are
+recomputed from the latest stored metal rate on import; sold jewellery is **not** revalued and
+stays at value 0 with no valuation date. Invalid `images` metadata is rejected, valid metadata
+is skipped with `skipped.asset_images` as described above.
+
 
 `POST /api/v1/import` accepts a JSON export document as the request body. It requires the
 normal authenticated session cookie **and** the `X-CSRF-Token` header, like every other unsafe

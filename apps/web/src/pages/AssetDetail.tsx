@@ -26,6 +26,8 @@ import {
   StaleValuationBadge,
 } from '../components/ui';
 import { MetalFields } from '../components/MetalFields';
+import { JewelleryFields } from '../components/JewelleryFields';
+import { AssetImages } from '../components/AssetImages';
 import {
   formatDate,
   formatInr,
@@ -45,6 +47,10 @@ import {
   categoryLabel,
   defaultAssetClass,
   isInvestmentLedgerCategory,
+  jewelleryMetalLabel,
+  jewelleryPurity,
+  jewelleryQualityLabel,
+  jewelleryQualities,
   purityLabel,
   purityOptions,
   statusLabel,
@@ -54,7 +60,12 @@ import { useApi } from '../useApi';
 
 function detailNumber(details: Record<string, unknown> | undefined, key: string): number | null {
   const value = details?.[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
 }
 
 export default function AssetDetailPage() {
@@ -128,7 +139,13 @@ export default function AssetDetailPage() {
   const metalGrams = asset ? detailNumber(asset.details, 'grams') : null;
   const metalPurity =
     asset && typeof asset.details?.purity === 'string' ? asset.details.purity : null;
+  const jewelleryWeight = asset ? detailNumber(asset.details, 'weight_gms') : null;
+  const jewelleryMetal =
+    asset && typeof asset.details?.metal_type === 'string' ? asset.details.metal_type : null;
+  const jewelleryQuality =
+    asset && typeof asset.details?.quality === 'string' ? asset.details.quality : null;
   const isMetalAsset = asset ? asset.category === 'gold' || asset.category === 'silver' : false;
+  const isJewelleryAsset = asset ? asset.category === 'jewellery' : false;
   const isBusinessAsset = asset ? asset.category === 'business' : false;
   const isInvestmentAsset = asset ? isInvestmentLedgerCategory(asset.category) : false;
 
@@ -232,9 +249,21 @@ export default function AssetDetailPage() {
               <p className="label muted">
                 {isBusinessAsset ? 'Capital balance' : 'Current value'}
               </p>
-              <p className="detail-big serif fig">{formatInr(asset.current_value_paise)}</p>
+              <p className="detail-big serif fig">
+                {asset.current_value_available ? formatInr(asset.current_value_paise) : 'Unavailable'}
+              </p>
               {asset.status === 'active' &&
-                (isBusinessAsset ? (
+                (isJewelleryAsset && !asset.current_value_available ? (
+                  <p className="detail-change debit">
+                    {asset.valuation_message ??
+                      'Metal rate unavailable. Refresh live metal rates or save a manual override in Settings.'}
+                  </p>
+                ) : isJewelleryAsset && asset.invested_paise <= 0 ? (
+                  <p className="detail-change muted">
+                    Live value from weight, quality and metal rates. Add a buy price to track gain
+                    or loss.
+                  </p>
+                ) : isBusinessAsset ? (
                   <p className="detail-change muted">
                     Capital currently in the business — investments + reinvested profit −
                     withdrawals
@@ -287,9 +316,31 @@ export default function AssetDetailPage() {
                   <dd>{purityLabel(asset.category, metalPurity)}</dd>
                 </div>
               )}
+              {isJewelleryAsset && jewelleryMetal && (
+                <div className="kv-row">
+                  <dt className="muted">Metal type</dt>
+                  <dd>{jewelleryMetalLabel(jewelleryMetal)}</dd>
+                </div>
+              )}
+              {isJewelleryAsset && jewelleryMetal && jewelleryQuality && (
+                <div className="kv-row">
+                  <dt className="muted">Quality</dt>
+                  <dd>{jewelleryQualityLabel(jewelleryMetal, jewelleryQuality)}</dd>
+                </div>
+              )}
+              {isJewelleryAsset && jewelleryWeight !== null && (
+                <div className="kv-row">
+                  <dt className="muted">Weight</dt>
+                  <dd className="fig num">{jewelleryWeight} g</dd>
+                </div>
+              )}
               <div className="kv-row">
-                <dt className="muted">Invested</dt>
-                <dd className="fig num">{formatInr(asset.invested_paise)}</dd>
+                <dt className="muted">{isJewelleryAsset ? 'Buy price' : 'Invested'}</dt>
+                <dd className="fig num">
+                  {isJewelleryAsset && asset.invested_paise <= 0
+                    ? '—'
+                    : formatInr(asset.invested_paise)}
+                </dd>
               </div>
               <div className="kv-row">
                 <dt className="muted">XIRR</dt>
@@ -313,14 +364,20 @@ export default function AssetDetailPage() {
               {!isBusinessAsset && (
                 <div className="kv-row">
                   <dt className="muted">
-                    {isInvestmentAsset ? 'Last value update' : 'Last valued'}
+                    {isInvestmentAsset
+                      ? 'Last value update'
+                      : isJewelleryAsset
+                        ? 'Rate date'
+                        : 'Last valued'}
                   </dt>
                   <dd>
                     {asset.valuation_on
                       ? formatDate(asset.valuation_on)
                       : isInvestmentAsset
                         ? 'No value update yet'
-                        : 'Not yet valued'}
+                        : isJewelleryAsset
+                          ? 'Rate unavailable'
+                          : 'Not yet valued'}
                   </dd>
                 </div>
               )}
@@ -371,6 +428,8 @@ export default function AssetDetailPage() {
             </dl>
           </section>
 
+          <AssetImages assetId={asset.id} canEdit={asset.status !== 'sold'} />
+
           {asset.valuation_stale && (
             <div className="state-note stale-note">
               <StaleValuationBadge
@@ -381,7 +440,7 @@ export default function AssetDetailPage() {
               <p className="stale-note-hint">
                 {isInvestmentAsset
                   ? 'Record a value update in the investment account below to refresh it.'
-                  : isMetalAsset
+                  : isMetalAsset || isJewelleryAsset
                     ? 'Refresh live metal rates in Settings to revalue this holding.'
                     : 'Record a fresh valuation below to bring it up to date.'}
               </p>
@@ -416,6 +475,19 @@ export default function AssetDetailPage() {
                 Contributions, redemptions and value updates are recorded in the investment
                 account above. Use Remove to archive the account when it is no longer active.
               </p>
+            ) : isJewelleryAsset ? (
+              <>
+                <p className="state-note">
+                  Jewellery is valued automatically from net weight, quality and live metal rates.
+                  Use Edit asset to update its details
+                  {asset.invested_paise <= 0
+                    ? '; add a buy price before recording a sale so gain/loss can be calculated'
+                    : ', or record a sale below when it is sold'}.
+                </p>
+                <div className="detail-forms">
+                  <DisposalForm asset={asset} onDone={handleDone} />
+                </div>
+              </>
             ) : isMetalAsset ? (
               <div className="detail-forms">
                 <MetalPurchasePanel asset={asset} onDone={handleDone} />
@@ -2760,8 +2832,33 @@ export function EditAssetForm({
   const [owner, setOwner] = useState(initialOwner);
   const [acquiredOn, setAcquiredOn] = useState(asset.acquired_on ?? '');
   const [notes, setNotes] = useState(asset.notes ?? '');
-  const [invested, setInvested] = useState(paiseToRupeesInput(asset.invested_paise));
+  const [invested, setInvested] = useState(
+    asset.category === 'jewellery' && asset.invested_paise <= 0
+      ? ''
+      : paiseToRupeesInput(asset.invested_paise),
+  );
   const [current, setCurrent] = useState(paiseToRupeesInput(asset.current_value_paise));
+  const [metalType, setMetalType] = useState(() => {
+    const value = asset.details?.metal_type;
+    return typeof value === 'string' && ['gold', 'silver', 'platinum'].includes(value)
+      ? value
+      : 'gold';
+  });
+  const [quality, setQuality] = useState(() => {
+    const initialMetal =
+      typeof asset.details?.metal_type === 'string' &&
+      ['gold', 'silver', 'platinum'].includes(asset.details.metal_type)
+        ? asset.details.metal_type
+        : 'gold';
+    const value = asset.details?.quality;
+    const allowed = jewelleryQualities(initialMetal);
+    if (typeof value === 'string' && allowed.some((option) => option.value === value)) {
+      return value;
+    }
+    return initialMetal === 'gold' ? '22K' : initialMetal === 'silver' ? '999' : '950';
+  });
+  const initialWeight = detailNumber(asset.details, 'weight_gms');
+  const [weight, setWeight] = useState(initialWeight !== null ? String(initialWeight) : '');
   const [basePrice, setBasePrice] = useState(
     paiseToRupeesInput(detailNumber(asset.details, 'base_price_paise') ?? asset.invested_paise),
   );
@@ -2792,6 +2889,7 @@ export function EditAssetForm({
   const isRealEstate = category === 'real_estate';
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
+  const isJewellery = category === 'jewellery';
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
   const metalLots = Array.isArray(asset.details?.metal_purchases)
@@ -2820,11 +2918,27 @@ export function EditAssetForm({
       );
 
   const gramsValue = parsePositiveNumber(grams);
-  const selectedRate = isMetal ? metalRateForPurity(metalRates, category, purity) : null;
-  const metalPreviewPaise =
-    isMetal && gramsValue !== null && selectedRate !== null
+  const weightValue = parsePositiveNumber(weight);
+  const jewelleryPurityKey = isJewellery ? jewelleryPurity(metalType, quality) : null;
+  const selectedRate = isJewellery
+    ? jewelleryPurityKey
+      ? metalRateForPurity(metalRates, metalType, jewelleryPurityKey)
+      : null
+    : isMetal
+      ? metalRateForPurity(metalRates, category, purity)
+      : null;
+  const metalPreviewPaise = isJewellery
+    ? weightValue !== null && selectedRate !== null
+      ? metalValuePaise(weightValue, selectedRate)
+      : null
+    : isMetal && gramsValue !== null && selectedRate !== null
       ? metalValuePaise(gramsValue, selectedRate)
       : null;
+  const jewelleryBuyPaise = isJewellery
+    ? invested.trim() === ''
+      ? 0
+      : rupeesToPaise(invested)
+    : null;
 
   const parsedBase = basePrice.trim() === '' ? null : rupeesToPaise(basePrice);
   const parsedRegistration = registration.trim() === '' ? 0 : rupeesToPaise(registration);
@@ -2912,6 +3026,28 @@ export function EditAssetForm({
       body.invested_paise = total;
       body.current_value_paise = currentPaise;
       body.details = details;
+    } else if (isJewellery) {
+      if (weightValue === null) {
+        setError('Enter the weight in grams as a positive number, for example 10.');
+        return;
+      }
+      if (!jewelleryQualities(metalType).some((option) => option.value === quality)) {
+        setError('Choose a quality for the selected metal.');
+        return;
+      }
+      const buyPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
+      if (buyPaise === null || buyPaise < 0 || (invested.trim() !== '' && buyPaise <= 0)) {
+        setError('Enter the buy price in rupees, or leave it blank.');
+        return;
+      }
+      body.invested_paise = buyPaise;
+      body.details = {
+        ...classDetails,
+        asset_class: assetClassOverride || null,
+        metal_type: metalType,
+        quality,
+        weight_gms: weightValue,
+      };
     } else if (isMetal) {
       if (gramsValue === null) {
         setError('Enter the weight in grams as a positive number, for example 10.');
@@ -2973,7 +3109,8 @@ export function EditAssetForm({
       <p className="panel-intro">
         Update the asset's details. For real estate, the total cost is recalculated from property
         price, registration charges and brokerage. For gold and silver, grams and purity set the
-        value from the latest metal rates.
+        value from the latest metal rates. For jewellery, metal, quality and net weight set the
+        live value; buy price and purchase date are optional.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -3009,6 +3146,12 @@ export function EditAssetForm({
                   !purityOptions(next).some((option) => option.value === purity)
                 ) {
                   setPurity('999');
+                }
+                if (next === 'jewellery') {
+                  const nextQualities = jewelleryQualities(metalType);
+                  if (!nextQualities.some((option) => option.value === quality)) {
+                    setQuality(metalType === 'silver' ? '999' : metalType === 'platinum' ? '950' : '22K');
+                  }
                 }
               }}
             >
@@ -3069,6 +3212,17 @@ export function EditAssetForm({
               ))}
             </select>
           </Field>
+          {isJewellery && (
+            <JewelleryFields
+              metalType={metalType}
+              onMetalTypeChange={setMetalType}
+              quality={quality}
+              onQualityChange={setQuality}
+              weight={weight}
+              onWeightChange={setWeight}
+              idPrefix="edit-asset-jewellery"
+            />
+          )}
           {isMetal && (
             <MetalFields
               category={category}
@@ -3087,12 +3241,14 @@ export function EditAssetForm({
           )}
           {!isBusiness && !isInvestment && !isCash && !hasMultipleMetalLots && (
             <Field
-              label="Acquired on"
+              label={isJewellery ? 'Purchase date' : 'Acquired on'}
               htmlFor="edit-asset-acquired"
               hint={
-                needsAcquiredDate
-                  ? 'Needed for XIRR. Enter the original purchase date.'
-                  : 'Optional.'
+                isJewellery
+                  ? 'Optional. Used for XIRR when a buy price is also entered.'
+                  : needsAcquiredDate
+                    ? 'Needed for XIRR. Enter the original purchase date.'
+                    : 'Optional.'
               }
             >
               <input
@@ -3179,9 +3335,21 @@ export function EditAssetForm({
                 <>
                   {!isRealEstate && !hasMultipleMetalLots && (
                     <Field
-                      label={isMetal ? 'Purchase price (₹)' : 'Invested amount (₹)'}
+                      label={
+                        isJewellery
+                          ? 'Buy price (₹)'
+                          : isMetal
+                            ? 'Purchase price (₹)'
+                            : 'Invested amount (₹)'
+                      }
                       htmlFor="edit-asset-invested"
-                      hint={isMetal ? 'What you paid for this gold or silver.' : undefined}
+                      hint={
+                        isJewellery
+                          ? 'Optional total paid including making charges and GST.'
+                          : isMetal
+                            ? 'What you paid for this gold or silver.'
+                            : undefined
+                      }
                     >
                       <input
                         id="edit-asset-invested"
@@ -3194,7 +3362,7 @@ export function EditAssetForm({
                       />
                     </Field>
                   )}
-                  {!isMetal && (
+                  {!isMetal && !isJewellery && (
                     <Field label="Current value (₹)" htmlFor="edit-asset-current">
                       <input
                         id="edit-asset-current"
@@ -3224,6 +3392,33 @@ export function EditAssetForm({
           </Field>
         </div>
 
+        {isJewellery && (
+          <p className="hint form-hint">
+            {metalPreviewPaise !== null && selectedRate !== null ? (
+              <>
+                <strong>Current value: {formatInr(metalPreviewPaise)}</strong> ({weightValue} g ×{' '}
+                {formatRateValue(selectedRate)}/g, {jewelleryMetalLabel(metalType)}{' '}
+                {jewelleryQualityLabel(metalType, quality)}). Updates automatically with live metal
+                rates.
+                {jewelleryBuyPaise !== null && jewelleryBuyPaise > 0 ? (
+                  <>
+                    {' '}
+                    {metalPreviewPaise >= jewelleryBuyPaise
+                      ? `Gain ${formatInr(metalPreviewPaise - jewelleryBuyPaise)} vs buy price.`
+                      : `Loss ${formatInr(jewelleryBuyPaise - metalPreviewPaise)} vs buy price.`}
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <strong>Current value unavailable.</strong>{' '}
+                {jewelleryMetalLabel(metalType)} {quality} rate is not set. Refresh live metal rates
+                or save a manual override in Settings; this item will not count towards net worth
+                until a rate is available.
+              </>
+            )}
+          </p>
+        )}
         {isMetal && (
           <p className="hint form-hint">
             {metalPreviewPaise !== null && selectedRate !== null ? (

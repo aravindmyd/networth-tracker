@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Numeric,
     String,
+    UniqueConstraint,
     false,
     func,
     text,
@@ -75,6 +76,25 @@ class Asset(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / sold / archived
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)  # category-specific fields (e.g. real-estate costs)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class AssetImage(Base):
+    """Metadata for an uploaded asset image; bytes live under WT_UPLOADS_DIR."""
+
+    __tablename__ = "asset_images"
+    __table_args__ = (
+        UniqueConstraint("asset_id", "sort_order", name="uq_asset_images_asset_sort"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(120), unique=True)
+    original_name: Mapped[str] = mapped_column(String(255), default="image")
+    content_type: Mapped[str] = mapped_column(String(50))
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    sort_order: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
 
 
@@ -252,6 +272,7 @@ class MetalRate(Base):
     gold22k_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     gold18k_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     silver999_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    platinum999_per_gram: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     source: Mapped[str | None] = mapped_column(String(120), nullable=True)
     override: Mapped[bool] = mapped_column(Boolean, default=False)
 

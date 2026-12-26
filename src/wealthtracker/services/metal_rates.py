@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import html as html_lib
+import logging
 import re
 from collections.abc import Awaitable, Callable
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 import httpx
@@ -26,6 +27,7 @@ from wealthtracker.domain.metals import rates_from_spot
 from wealthtracker.models import MetalRate
 from wealthtracker.schemas import MetalRateOverride
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services.errors import DomainError
 
 RatesFetcher = Callable[[Settings], Awaitable[dict[str, Decimal]]]
 _TWO_DP = Decimal("0.01")
@@ -34,10 +36,29 @@ _GOODRETURNS_HEADERS = {
     "User-Agent": "WealthTracker/0.1",
     "Accept": "text/html,application/xhtml+xml",
 }
+logger = logging.getLogger(__name__)
 
 
-def _dec(value: str | None) -> Decimal | None:
-    return Decimal(value) if value is not None else None
+def _parse_override_rate(value: str | None, label: str) -> Decimal | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise DomainError(f"{label} must be a positive number in rupees per gram")
+    raw = value.strip()
+    if not raw:
+        raise DomainError(f"{label} must be a positive number in rupees per gram")
+    try:
+        parsed = Decimal(raw)
+    except InvalidOperation as exc:
+        raise DomainError(f"{label} must be a positive number in rupees per gram") from exc
+    if not parsed.is_finite() or parsed <= 0:
+        raise DomainError(f"{label} must be greater than zero")
+    if parsed > Decimal("9999999999.99"):
+        raise DomainError(f"{label} is too large")
+    exponent = parsed.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -2:
+        raise DomainError(f"{label} can have at most 2 decimal places")
+    return parsed.quantize(_TWO_DP, rounding=ROUND_HALF_UP)
 
 
 def parse_spot_payloads(
@@ -150,14 +171,80 @@ def parse_goodreturns_silver_html(html_text: str) -> Decimal:
     return value
 
 
+def parse_goodreturns_platinum_html(html_text: str) -> Decimal:
+    """Parse a GoodReturns platinum page into the 999 per-gram INR rate.
+
+    Only explicit 999-platinum-per-gram context is accepted. Ambiguous pages (950-only,
+    other metals, per-10-gram prices, or tables without a 999-platinum label) are rejected
+    so the caller treats platinum as unavailable instead of storing a wrong rate.
+    """
+    intro = _plain_text(_intro_section(html_text))
+    amount = r"([0-9][0-9,]*(?:\.[0-9]+)?)"
+    value: Decimal | None = None
+    patterns = (
+        rf"₹\s*{amount}\s+per gram for\s+999(?:\s*\([^)]*\))?\s*(?:purity\s*)?(?:fine\s+)?platinum\b",
+        rf"₹\s*{amount}\s+per gram for\s+platinum\s*\(?\s*999\s*\)?",
+        rf"999(?:\s*\([^)]*\))?\s*(?:purity\s*)?(?:fine\s+)?platinum\b"
+        rf"(?:(?!\b(?:gold|silver)\b)[^₹.]){{0,80}}?₹\s*{amount}\s+per gram\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, intro, re.I)
+        if match:
+            value = _rupees(match.group(1))
+            break
+    if value is None:
+        value = _platinum_999_from_table(html_text)
+    if value is None or value <= 0:
+        raise ValueError("could not parse 999 platinum rate from GoodReturns page")
+    return value
+
+
+def _platinum_999_from_table(html_text: str) -> Decimal | None:
+    """Parse a explicitly labelled 999-platinum cell from a per-gram platinum table."""
+    section = re.search(
+        r"(?is)(?:Today\s+)?Platinum\s+Price\s+Per\s+Gram.*?<table[^>]*>(.*?)</table>",
+        html_text,
+    )
+    if not section:
+        return None
+    rows = re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", section.group(1))
+    for row in rows:
+        cells = [
+            _plain_text(cell)
+            for cell in re.findall(r"(?is)<t[hd][^>]*>(.*?)</t[hd]>", row)
+        ]
+        lowered_row = " ".join(cells).lower()
+        if re.search(r"\bper\s+10\s*(?:g|gram)|\b10\s*(?:g|gram)\b", lowered_row):
+            continue
+        for index, cell in enumerate(cells):
+            low = cell.lower()
+            if "999" not in low or "platinum" not in low:
+                continue
+            candidates = [cell, *cells[index + 1 :]]
+            for candidate in candidates:
+                candidate_low = candidate.lower()
+                if re.search(r"\bper\s+10\s*(?:g|gram)|\b10\s*(?:g|gram)\b", candidate_low):
+                    return None
+                match = re.search(r"₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)", candidate)
+                if match:
+                    return _rupees(match.group(1))
+    return None
+
+
 async def _fetch_goodreturns(settings: Settings) -> dict[str, Decimal]:
     async with httpx.AsyncClient(
         timeout=20, headers=_GOODRETURNS_HEADERS, follow_redirects=True
     ) as client:
-        gold_resp, silver_resp = await asyncio.gather(
+        gold_resp, silver_resp, platinum_resp = await asyncio.gather(
             client.get(settings.metal_goodreturns_gold_url),
             client.get(settings.metal_goodreturns_silver_url),
+            client.get(settings.metal_goodreturns_platinum_url),
+            return_exceptions=True,
         )
+    if isinstance(gold_resp, BaseException):
+        raise RuntimeError("GoodReturns request failed for gold rates") from gold_resp
+    if isinstance(silver_resp, BaseException):
+        raise RuntimeError("GoodReturns request failed for silver rates") from silver_resp
     for response, label in ((gold_resp, "gold"), (silver_resp, "silver")):
         if response.status_code != 200:
             raise RuntimeError(
@@ -165,7 +252,24 @@ async def _fetch_goodreturns(settings: Settings) -> dict[str, Decimal]:
             )
     gold = parse_goodreturns_gold_html(gold_resp.text)
     silver = parse_goodreturns_silver_html(silver_resp.text)
-    return {**gold, "silver999_per_gram": silver}
+    rates: dict[str, Decimal] = {**gold, "silver999_per_gram": silver}
+    # Platinum is optional: if GoodReturns has no page/rate, gold/silver still refresh and
+    # platinum jewellery stays explicitly unavailable until a manual override is saved.
+    platinum: Decimal | None = None
+    if isinstance(platinum_resp, BaseException):
+        logger.warning("GoodReturns platinum request failed: %s", type(platinum_resp).__name__)
+    elif platinum_resp.status_code != 200:
+        logger.warning(
+            "GoodReturns platinum rates unavailable (HTTP %s)", platinum_resp.status_code
+        )
+    else:
+        try:
+            platinum = parse_goodreturns_platinum_html(platinum_resp.text)
+        except ValueError:
+            logger.warning("Could not parse platinum rate from GoodReturns page")
+    if platinum is not None:
+        rates["platinum999_per_gram"] = platinum
+    return rates
 
 
 async def _fetch_spot(settings: Settings) -> dict[str, Decimal]:
@@ -222,10 +326,13 @@ async def latest_rate(session: AsyncSession) -> MetalRate | None:
 
 async def set_override(session: AsyncSession, payload: MetalRateOverride) -> MetalRate:
     rate = MetalRate(
-        gold24k_per_gram=_dec(payload.gold24k_per_gram),
-        gold22k_per_gram=_dec(payload.gold22k_per_gram),
-        gold18k_per_gram=_dec(payload.gold18k_per_gram),
-        silver999_per_gram=_dec(payload.silver999_per_gram),
+        gold24k_per_gram=_parse_override_rate(payload.gold24k_per_gram, "gold24k_per_gram"),
+        gold22k_per_gram=_parse_override_rate(payload.gold22k_per_gram, "gold22k_per_gram"),
+        gold18k_per_gram=_parse_override_rate(payload.gold18k_per_gram, "gold18k_per_gram"),
+        silver999_per_gram=_parse_override_rate(payload.silver999_per_gram, "silver999_per_gram"),
+        platinum999_per_gram=_parse_override_rate(
+            payload.platinum999_per_gram, "platinum999_per_gram"
+        ),
         source="manual override",
         override=True,
     )
@@ -249,6 +356,7 @@ async def refresh_metal_rates(
         gold22k_per_gram=rates["gold22k_per_gram"],
         gold18k_per_gram=rates["gold18k_per_gram"],
         silver999_per_gram=rates["silver999_per_gram"],
+        platinum999_per_gram=rates.get("platinum999_per_gram"),
         source=rate_source(settings),
         override=False,
     )

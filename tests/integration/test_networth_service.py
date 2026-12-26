@@ -74,3 +74,27 @@ async def test_networth_principal_basis(session):
     principal = await networth_service.compute_net_worth(session, 1, LiabilityBasis.PRINCIPAL)
     assert remaining["liabilities_paise"] == 110_000_000
     assert principal["liabilities_paise"] == 90_000_000
+
+
+async def test_networth_excludes_negative_asset_values(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    session.add(
+        Asset(
+            household_id=1,
+            category="gold",
+            name="Bad negative gold",
+            invested_paise=500_000,
+            current_value_paise=-100_000,
+            status="active",
+            owner_allocations={"Asha": 100},
+        )
+    )
+    await session.commit()
+    result = await networth_service.compute_net_worth(session, 1)
+    assert result["assets_paise"] == 0
+    assert result["invested_paise"] == 0
+    assert result["asset_lines"] == []
+    filtered = await networth_service.compute_net_worth(session, 1, owner="Asha")
+    assert filtered["assets_paise"] == 0
+    assert filtered["invested_paise"] == 0

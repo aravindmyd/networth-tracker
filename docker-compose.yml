@@ -48,8 +48,12 @@ x-app-env: &app-env
   WT_METAL_GOODRETURNS_CITY: ${WT_METAL_GOODRETURNS_CITY:-chennai}
   WT_METAL_GOODRETURNS_GOLD_URL: ${WT_METAL_GOODRETURNS_GOLD_URL:-}
   WT_METAL_GOODRETURNS_SILVER_URL: ${WT_METAL_GOODRETURNS_SILVER_URL:-}
+  WT_METAL_GOODRETURNS_PLATINUM_URL: ${WT_METAL_GOODRETURNS_PLATINUM_URL:-}
   WT_METAL_RATE_REFRESH_HOUR: ${WT_METAL_RATE_REFRESH_HOUR:-10}
   WT_METAL_SCHEDULER_ENABLED: ${WT_METAL_SCHEDULER_ENABLED:-true}
+  WT_UPLOADS_DIR: ${WT_UPLOADS_DIR:-/data/uploads}
+  WT_UPLOAD_MAX_IMAGES_PER_ASSET: ${WT_UPLOAD_MAX_IMAGES_PER_ASSET:-5}
+  WT_UPLOAD_MAX_IMAGE_BYTES: ${WT_UPLOAD_MAX_IMAGE_BYTES:-5242880}
   WT_EMAIL_FROM: ${WT_EMAIL_FROM:-wealth@example.com}
   WT_EMAIL_API_URL: ${WT_EMAIL_API_URL:-https://api.resend.com/emails}
   WT_EMAIL_API_KEY: ${WT_EMAIL_API_KEY:-}
@@ -67,6 +71,8 @@ services:
       db:
         condition: service_healthy
     environment: *app-env
+    volumes:
+      - wealthtracker_uploads:/data/uploads
     ports:
       # Loopback-only raw app port for an external reverse proxy or debugging.
       # Browsers should use the Caddy HTTPS endpoint (https://localhost:8443 by default).
@@ -126,5 +132,6 @@ services:
 
 volumes:
   wealthtracker_pgdata:
+  wealthtracker_uploads:
   caddy_data:
   caddy_config:

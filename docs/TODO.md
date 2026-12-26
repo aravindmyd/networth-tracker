@@ -54,10 +54,10 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **416 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut Node tests). Latest migration head: `b6d1f4a9c8e2` (13 revisions; OAuth clients/auth
-  codes/tokens + password_reset_tokens + loan recast snapshots/base terms). REST agent tokens use existing `agent_tokens` table
-  (no migration).
+- Verification baseline: **453 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck + navigation/SW/chart/donut Node tests). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
+  codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
+  existing `agent_tokens` table (no migration).
 
 ---
 
@@ -659,7 +659,7 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   `scripts/bootstrap.sh`; do not deploy example defaults. App runs as non-root in Docker.
 - **Migrations:** Alembic only in production (`WT_AUTO_CREATE_TABLES=false`); new schema
   changes need a migration compatible with PostgreSQL and SQLite tests; don't edit applied
-  revisions. Existing head: `b6d1f4a9c8e2`.
+  revisions. Existing head: `c4a7e2f1d9b3`.
 - **Quality gates:** `just check` = ruff + mypy (strict checks on domain) + pytest + SPA
   build/typecheck. Add tests for behavior/security changes; update docs (`LLD.md`,
   `CONFIGURATION.md`, feature docs, `VALIDATION.md`, `CHANGELOG.md`) when relevant.
