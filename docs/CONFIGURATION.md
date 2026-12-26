@@ -51,14 +51,15 @@ the user's name or email local part. Existing shorter passwords can still sign i
 
 ### Metal rates
 
-Default provider uses Indian retail rates published on GoodReturns for Chennai. See
-[`METAL_RATES.md`](METAL_RATES.md).
+Default provider uses Indian retail rates published on GoodReturns for the configured city
+(`chennai` by default). See [`METAL_RATES.md`](METAL_RATES.md).
 
 | Variable | Default | Description |
 |---|---|---|
 | `WT_METAL_PROVIDER` | `goodreturns` | `goodreturns` (Indian retail, indicative; excludes GST/TCS/making charges) or `spot` (international spot × USD/INR; excludes Indian duty/premiums). |
-| `WT_METAL_GOODRETURNS_GOLD_URL` | `https://www.goodreturns.in/gold-rates/chennai.html` | GoodReturns page for 24K/22K/18K per-gram rates. |
-| `WT_METAL_GOODRETURNS_SILVER_URL` | `https://www.goodreturns.in/silver-rates/chennai.html` | GoodReturns page for silver 999 per-gram rate. |
+| `WT_METAL_GOODRETURNS_CITY` | `chennai` | GoodReturns city slug (e.g. `chennai`, `mumbai`, `new-delhi`). Lowercased; whitespace/underscores become hyphens; repeated hyphens collapse and leading/trailing hyphens are stripped; only ASCII letters, digits and single hyphens are accepted (blank resets to `chennai`). Derives the gold/silver URLs unless explicitly overridden. |
+| `WT_METAL_GOODRETURNS_GOLD_URL` | derived from city (`https://www.goodreturns.in/gold-rates/{city}.html`) | Optional explicit page for 24K/22K/18K per-gram rates. Takes precedence over the city-derived URL. The stored `MetalRate.source` label follows this URL (no trailing whitespace; surrounding whitespace is trimmed). |
+| `WT_METAL_GOODRETURNS_SILVER_URL` | derived from city (`https://www.goodreturns.in/silver-rates/{city}.html`) | Optional explicit page for silver 999 per-gram rate. Takes precedence over the city-derived URL; a silver-only override does not change the `MetalRate.source` label, which follows the gold URL. |
 | `WT_METAL_RATE_BASE_URL` | empty | Optional base URL for a custom spot rate endpoint (reserved). |
 | `WT_METAL_RATE_API_KEY` | empty | Optional API key for custom spot endpoints (reserved). |
 | `WT_METAL_RATE_GOLD_URL` | `https://api.gold-api.com/price/XAU` | Spot provider gold endpoint. |
@@ -66,6 +67,19 @@ Default provider uses Indian retail rates published on GoodReturns for Chennai. 
 | `WT_METAL_RATE_FX_URL` | `https://open.er-api.com/v6/latest/USD` | Spot provider USD/INR endpoint. |
 | `WT_METAL_RATE_REFRESH_HOUR` | `10` | Daily refresh hour in `Asia/Kolkata` (0–23). |
 | `WT_METAL_SCHEDULER_ENABLED` | `true` | Start the in-process APScheduler daily refresh job. Set `false` when offline (manual refresh/override still works). |
+
+The stored `MetalRate.source` label follows the gold URL: GoodReturns hosts are shown as
+`goodreturns.in <City>` (e.g. `goodreturns.in Mumbai`, `goodreturns.in New Delhi`), while a
+non-GoodReturns gold URL override uses its hostname (e.g. `rates.example.test`).
+
+**Upgrade note (legacy `.env` files):** older `.env` files copied from the previous
+`.env.example` may contain explicit
+`WT_METAL_GOODRETURNS_GOLD_URL=https://www.goodreturns.in/gold-rates/chennai.html` and
+`WT_METAL_GOODRETURNS_SILVER_URL=https://www.goodreturns.in/silver-rates/chennai.html`.
+Because explicit URL overrides take precedence, setting `WT_METAL_GOODRETURNS_CITY=mumbai`
+alone will still fetch Chennai. Delete or blank both legacy URL lines, restart the app, click
+**Refresh live rates now**, and confirm the `Source:` label in Settings shows
+`goodreturns.in Mumbai` (or the intended city).
 
 ### Email (reserved)
 

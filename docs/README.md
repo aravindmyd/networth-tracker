@@ -39,7 +39,7 @@ installer. This page indexes the detailed docs.
 | [CUSTOM_VIEWS.md](CUSTOM_VIEWS.md) | Saved groups of family members and combined calculations |
 | [BUSINESS_LEDGER.md](BUSINESS_LEDGER.md) | Business capital-account ledger, profit splits, withdrawals, XIRR, statements |
 | [INVESTMENT_LEDGER.md](INVESTMENT_LEDGER.md) | NPS/EPF/stocks/mutual-fund contribution, redemption, value updates and monthly plan |
-| [METAL_RATES.md](METAL_RATES.md) | Gold/silver valuation, GoodReturns Chennai retail rates, spot fallback, overrides, scheduler |
+| [METAL_RATES.md](METAL_RATES.md) | Gold/silver valuation, GoodReturns city retail rates (Chennai default, configurable), spot fallback, overrides, scheduler |
 | [apps/web/README.md](../apps/web/README.md) | Frontend-specific quick reference |
 
 ## Screenshots

@@ -29,11 +29,17 @@ exclude GST, TCS and other levies/making charges; the app applies the per-gram r
 
 ### `goodreturns` (default)
 
-- Fetches two GoodReturns city pages concurrently:
-  - gold: `WT_METAL_GOODRETURNS_GOLD_URL`, default
-    `https://www.goodreturns.in/gold-rates/chennai.html`
-  - silver: `WT_METAL_GOODRETURNS_SILVER_URL`, default
-    `https://www.goodreturns.in/silver-rates/chennai.html`
+- Fetches two GoodReturns city pages concurrently. The city is selected with
+  `WT_METAL_GOODRETURNS_CITY` (default `chennai`), normalised to a safe slug (trimmed,
+  lowercased; whitespace/underscores → hyphens; repeated hyphens collapsed and leading/trailing
+  hyphens stripped; only ASCII letters, digits and single hyphens accepted; blank resets to
+  `chennai`), which derives both URLs:
+  - gold: `https://www.goodreturns.in/gold-rates/{city}.html`
+  - silver: `https://www.goodreturns.in/silver-rates/{city}.html`
+- Explicit overrides take precedence per metal: `WT_METAL_GOODRETURNS_GOLD_URL` and
+  `WT_METAL_GOODRETURNS_SILVER_URL` replace the derived URL for gold or silver only (surrounding
+  whitespace is trimmed). Blank override values fall back to the city-derived URL (so e.g.
+  overriding gold leaves silver derived from the configured city).
 - Parses the gold page intro sentence ("₹12,726 per gram for 24 karat gold…, ₹11,665 for 22
   karat…, ₹9,545 for 18 karat…"). If the intro is missing/partial it falls back to the first data
   row of the "Today Gold Price Per Gram" table. If 22K/18K are still missing they are derived
@@ -43,12 +49,27 @@ exclude GST, TCS and other levies/making charges; the app applies the per-gram r
 - Parses silver from the intro ("₹165 per gram and ₹1,65,000 per kilogram"), falling back to the
   per-kilogram value ÷ 1000 or the "Today Silver Price Per Gram/Kg" table first row. Stored as
   `silver999_per_gram`; 925 sterling is derived at valuation time as 999 × 925/999.
-- Stored `MetalRate.source` is derived from the gold URL city slug: `goodreturns.in Chennai`
-  (e.g. `.../gold-rates/mumbai.html` → `goodreturns.in Mumbai`).
+- Stored `MetalRate.source` follows the gold URL: standard GoodReturns hosts are labelled
+  `goodreturns.in <City>` (e.g. `WT_METAL_GOODRETURNS_CITY=mumbai` or
+  `.../gold-rates/mumbai.html` → `goodreturns.in Mumbai`, `new-delhi` → `goodreturns.in New
+  Delhi`), while a non-GoodReturns gold URL override uses its hostname (e.g.
+  `https://rates.example.test/...` → `rates.example.test`). Silver-only URL overrides do not
+  change the label. The Settings screen shows the latest stored source.
 - Uses a 20 s timeout, follows redirects and sends `User-Agent: WealthTracker/0.1` (the site
   returns 200 for this). Non-200 or unparseable pages raise, which the refresh endpoint returns
   as 502 with a clear message; the scheduler logs the failure and the **last known rate is kept**
   (it does not silently fall back to spot).
+
+**Upgrade note for existing `.env` files:** deployments created from the previous
+`.env.example` (including copies made by `scripts/bootstrap.sh`) may still pin both URLs to
+Chennai:
+`WT_METAL_GOODRETURNS_GOLD_URL=https://www.goodreturns.in/gold-rates/chennai.html` and
+`WT_METAL_GOODRETURNS_SILVER_URL=https://www.goodreturns.in/silver-rates/chennai.html`.
+Explicit URL overrides win over `WT_METAL_GOODRETURNS_CITY`, so setting the city alone keeps
+fetching Chennai. Delete or blank both legacy URL lines, restart the app, click **Refresh live
+rates now**, and check the `Source:` label in Settings shows the intended city (for example
+`goodreturns.in Mumbai`). New installs from the updated `.env.example` and
+`scripts/bootstrap.sh` do not pin Chennai URLs; `install.sh` does not write metal URL settings.
 
 ### `spot` (optional)
 
@@ -76,16 +97,20 @@ Any other provider value raises `unknown metal rate provider`.
 
 ## 4. Files and tests
 
-- `src/wealthtracker/config.py` — `metal_provider`, `metal_goodreturns_gold_url`,
-  `metal_goodreturns_silver_url` (plus the spot URLs).
+- `src/wealthtracker/config.py` — `metal_provider`, `metal_goodreturns_city` (slug
+  validation/normalisation), `metal_goodreturns_gold_url` / `metal_goodreturns_silver_url`
+  (explicit overrides, default derived from the city), plus the spot URLs.
 - `src/wealthtracker/services/metal_rates.py` — `parse_goodreturns_gold_html`,
   `parse_goodreturns_silver_html`, `_fetch_goodreturns`, `_fetch_spot`, `fetch_live_rates`,
   `rate_source`; `refresh_metal_rates` stores `source=rate_source(settings)`.
 - `.env.example` documents the new variables.
 - `tests/integration/test_metals_service.py` — GoodReturns intro parsing (HTML entity ₹), table
   fallback, silver per-kg fallback/table fallback, derived 22K/18K when absent, unparseable page
-  errors, source labels (goodreturns default/Chennai, custom Mumbai URL, spot), unknown provider
-  rejection, refresh + revalue with fake fetcher, daily 10:00 IST job.
+  errors, isolated env handling, city validation/normalisation and URL derivation, blank and
+  whitespace override handling, invalid city via env, explicit/legacy URL override precedence,
+  source labels (goodreturns default/Chennai, configured city, custom GoodReturns URL, custom
+  host, silver-only override, spot), unknown provider rejection, refresh + revalue with fake
+  fetcher (including configured-city source), daily 10:00 IST job.
 - Live verification on 25 Dec 2026:
   `fetch_live_rates(Settings())` returned `gold24k_per_gram=12726.00`,
   `gold22k_per_gram=11665.00`, `gold18k_per_gram=9545.00`, `silver999_per_gram=165.00`,
@@ -95,7 +120,9 @@ Any other provider value raises `unknown metal rate provider`.
 
 - Scraping depends on GoodReturns page structure; if they change markup the refresh fails and
   keeps the last rate until the parser is updated or a manual override is saved.
-- City is selected by URL (defaults Chennai). There is no markup/duty calculator; retail rates
-  are used directly. Manual override remains available for jeweller-specific rates including
-  making charges/GST.
+- City is selected by `WT_METAL_GOODRETURNS_CITY` (defaults Chennai) or explicit gold/silver
+  URL overrides; legacy `.env` files that pin the old Chennai URLs must blank/delete them first
+  (see the upgrade note above). There is no markup/duty calculator; retail rates are used
+  directly. Manual override remains available for jeweller-specific rates including making
+  charges/GST.
 - GoodReturns publishes a single silver rate (treated as 999 fine); 925 sterling derives from it.

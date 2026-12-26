@@ -899,9 +899,11 @@ function MetalRatesSection() {
       <h2 className="serif">Metal rates</h2>
       <p className="section-intro muted">
         Latest rates per gram in rupees, used to value gold and silver assets from their grams and
-        purity. Live rates come from GoodReturns Chennai retail rates by default (indicative,
-        excluding GST, TCS and making charges) and refresh automatically every day at 10:00 IST. A
-        manual override is saved as a new rate entry and revalues holdings immediately.
+        purity. Live rates default to GoodReturns retail rates for the configured city (indicative,
+        excluding GST, TCS and making charges) and refresh automatically every day at 10:00 IST; if
+        the spot provider is enabled, international spot × USD/INR is used instead. The source of
+        the latest rate is shown below. A manual override is saved as a new rate entry and revalues
+        holdings immediately.
       </p>
 
       {initialLoading ? (
