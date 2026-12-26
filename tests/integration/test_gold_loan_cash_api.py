@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import date
+
+from wealthtracker.domain.gold_loan import gold_interest_paise
+
 PASSWORD = "WealthLedger#2026"
+
+
+def gold_remaining(principal: int, rate: str, start: date) -> int:
+    days = max((date.today() - start).days, 0)
+    return principal + gold_interest_paise(principal, rate, days)
 
 
 async def register(client, email="a@example.com"):
@@ -54,7 +63,9 @@ async def test_gold_loan_dates_rate_edit_and_close(client):
     assert loan["first_due_on"] is None
     assert loan["closed_on"] is None
     assert loan["closure_type"] is None
-    assert loan["remaining_total_paise"] == 10_000_000
+    assert loan["remaining_total_paise"] == gold_remaining(
+        10_000_000, "11.5", date(2026, 1, 15)
+    )
     assert loan["outstanding_principal_paise"] == 10_000_000
     schedule = await client.get(f"/api/v1/loans/{loan_id}/schedule")
     assert schedule.status_code == 200
@@ -76,7 +87,9 @@ async def test_gold_loan_dates_rate_edit_and_close(client):
     assert body["start_on"] == "2026-02-10"
     assert body["maturity_on"] == "2027-01-10"
     assert body["annual_rate_pct"] == 12.0
-    assert body["remaining_total_paise"] == 9_000_000
+    assert body["remaining_total_paise"] == gold_remaining(
+        9_000_000, "12", date(2026, 2, 10)
+    )
 
     # Changing start date without a closing date re-derives closing = start + 11 months.
     rederived = await client.patch(

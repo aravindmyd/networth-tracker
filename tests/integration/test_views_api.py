@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
+
+from wealthtracker.domain.gold_loan import gold_interest_paise
+
 PASSWORD = "WealthLedger#2026"
 
 
@@ -239,11 +243,16 @@ async def test_custom_views_crud_validation_and_combined_views(client):
     assert lines["stocks"]["value_paise"] == 200_000
     assert lines["mutual_funds"]["value_paise"] == 100_000
 
-    # Household net worth still includes Joint and unassigned records.
+    # Household net worth still includes Joint and unassigned records. The Joint gold loan
+    # includes simple interest accrued from its pledge date through today.
+    joint_gold_total = 50_000 + gold_interest_paise(
+        50_000, "11", max((date.today() - date(2026, 1, 15)).days, 0)
+    )
+    expected_liabilities = 375_000 - 50_000 + joint_gold_total
     household_nw = (await client.get("/api/v1/networth")).json()
     assert household_nw["assets_paise"] == 3_260_000
-    assert household_nw["liabilities_paise"] == 375_000
-    assert household_nw["net_worth_paise"] == 2_885_000
+    assert household_nw["liabilities_paise"] == expected_liabilities
+    assert household_nw["net_worth_paise"] == 3_260_000 - expected_liabilities
     assert household_nw["invested_paise"] == 2_990_000
     assert household_nw["monthly_income_paise"] == 10_000_000
 

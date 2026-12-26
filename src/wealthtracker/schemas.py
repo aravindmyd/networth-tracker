@@ -19,6 +19,8 @@ class AssetCategory(StrEnum):
     real_estate = "real_estate"
     nps = "nps"
     epf = "epf"
+    fd = "fd"
+    rd = "rd"
     gold = "gold"
     silver = "silver"
     stocks = "stocks"
@@ -78,6 +80,9 @@ class AssetOut(BaseModel):
     valuation_on: date | None
     notes: str | None
     details: dict = Field(default_factory=dict)
+    # Annualised money-weighted return. Computed for list/detail responses; None when there
+    # are not enough dated cash flows to calculate it.
+    xirr_pct: str | None = None
 
 
 class ValuationCreate(BaseModel):

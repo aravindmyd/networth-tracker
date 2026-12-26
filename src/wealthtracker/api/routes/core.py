@@ -109,8 +109,12 @@ async def get_asset(
     asset_id: int,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> Asset:
-    return await _get_asset(session, asset_id, household_id)
+) -> AssetOut:
+    asset = await _get_asset(session, asset_id, household_id)
+    out = AssetOut.model_validate(asset)
+    return out.model_copy(
+        update={"xirr_pct": await assets_service.asset_xirr_pct(session, asset)}
+    )
 
 
 @router.patch("/assets/{asset_id}", response_model=AssetOut)
@@ -283,7 +287,11 @@ async def list_loans(
     if type and type.strip():
         query = query.where(Loan.type == type.strip().lower())
     query = query.order_by(Loan.remaining_total_paise.desc())
-    return list((await session.execute(query)).scalars().all())
+    loans = list((await session.execute(query)).scalars().all())
+    for loan in loans:
+        await loans_service.refresh_loan_remaining(session, loan)
+    loans.sort(key=lambda loan: -int(loan.remaining_total_paise))
+    return loans
 
 
 @router.post("/loans", response_model=LoanOut)
@@ -302,7 +310,9 @@ async def get_loan(
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> Loan:
-    return await _get_loan(session, loan_id, household_id)
+    loan = await _get_loan(session, loan_id, household_id)
+    await loans_service.refresh_loan_remaining(session, loan)
+    return loan
 
 
 @router.patch("/loans/{loan_id}", response_model=LoanOut)

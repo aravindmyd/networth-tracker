@@ -13,6 +13,7 @@ from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.networth import Liability, LiabilityBasis, emi_ratio, liability_total
 from wealthtracker.models import Asset, BusinessTransaction, Loan
 from wealthtracker.services import income as income_service
+from wealthtracker.services import loans as loans_service
 
 
 async def _asset_rows(
@@ -146,7 +147,9 @@ async def compute_net_worth(
     if selected_owners is not None:
         lowered = [name.lower() for name in selected_owners]
         loan_query = loan_query.where(func.lower(Loan.owner).in_(lowered))
-    loans = (await session.execute(loan_query)).scalars().all()
+    loans = list((await session.execute(loan_query)).scalars().all())
+    for loan in loans:
+        await loans_service.refresh_loan_remaining(session, loan)
     liabilities = [
         Liability(
             principal=paise(loan.outstanding_principal_paise),

@@ -186,12 +186,16 @@ async def test_refresh_metal_rates_stores_rate_and_revalues(session):
     assert latest.id == rate.id
 
 
-def test_daily_metal_rate_job_is_scheduled_for_10am_kolkata():
+def test_background_jobs_are_scheduled_in_kolkata_time():
     scheduler = create_scheduler(Settings(metal_rate_refresh_hour=10))
-    jobs = scheduler.get_jobs()
-    assert len(jobs) == 1
-    job = jobs[0]
-    assert job.id == "daily_metal_rate_refresh"
-    trigger_text = str(job.trigger)
-    assert "hour='10'" in trigger_text
-    assert "minute='0'" in trigger_text
+    jobs = {job.id: job for job in scheduler.get_jobs()}
+    assert set(jobs) == {"daily_metal_rate_refresh", "month_end_snapshot"}
+
+    metal_trigger = str(jobs["daily_metal_rate_refresh"].trigger)
+    assert "hour='10'" in metal_trigger
+    assert "minute='0'" in metal_trigger
+
+    snapshot_trigger = str(jobs["month_end_snapshot"].trigger)
+    assert "day='last'" in snapshot_trigger
+    assert "hour='23'" in snapshot_trigger
+    assert "minute='55'" in snapshot_trigger

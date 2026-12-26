@@ -54,7 +54,11 @@ export default function HistoryPage() {
     <div className="page">
       <PageHead
         title="History"
-        sub={data ? `${data.snapshots.length} monthly ${data.snapshots.length === 1 ? 'snapshot' : 'snapshots'}` : undefined}
+        sub={
+          data
+            ? `${data.snapshots.length} monthly ${data.snapshots.length === 1 ? 'snapshot' : 'snapshots'} · Auto-saved at month end (23:55 IST)`
+            : undefined
+        }
         actions={
           showForm ? (
             <button type="button" className="btn-quiet" onClick={closeForm}>

@@ -208,10 +208,10 @@ work with correct cost basis, and owner splits/attachments are safely editable.
 
 ## 5. Automation, jobs & reminders
 
-Only the daily metal-rate refresh job is currently built. Planned jobs/settings:
+Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/settings:
 
-- [ ] **Month-end auto snapshots** (last day ~23:55 IST): compute net worth + lines, upsert
-  auto snapshot, skip locked months, idempotent; test with frozen time/date.
+- [x] **Month-end auto snapshots** (last day ~23:55 IST): compute net worth + lines, upsert
+  auto snapshot, skip locked months; tested via the scheduler and history service.
 - [ ] **Reminder emails + in-app notifications** (`WT_EMAIL_FROM`, `WT_EMAIL_API_URL`,
   `WT_EMAIL_API_KEY` already reserved; Resend-compatible `httpx` client):
   - EMIs (e.g. 3 days before due), insurance premiums (30/7/1 days), loan/gold-loan maturity
@@ -223,9 +223,9 @@ Only the daily metal-rate refresh job is currently built. Planned jobs/settings:
 - [ ] **Automatic recurring monthly investment** for NPS/EPF/stocks/MF (extend the existing
   `monthly_investment_paise` plan: scheduled creation/postponed month logic, idempotency,
   UI state).
-- [ ] **Gold-loan interest auto-calculation** (simple interest over start/closing dates or
-  configurable convention; surface accrued/closure amounts while preserving manual close
-  input).
+- [x] **Gold-loan interest auto-calculation**: simple interest (actual days / 365) accrues on
+  the outstanding principal, payments clear accrued interest first, and remaining total
+  includes interest accrued to date. Closure amount input remains manual.
 - [ ] **Stale valuation flag job** (`WT_STALE_VALUATION_DAYS=45` planned setting) and UI
   indicator on manual valuations.
 - [ ] Optional: configurable GoodReturns city/markup or other retail metal providers
@@ -313,7 +313,7 @@ and does not trust client-provided household ids once OAuth is in place.
 | OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
 | `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_STALE_VALUATION_DAYS` | LLD §4 | settings not added yet |
 | `WT_EMAIL_*`, `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`, `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
-| Month-end snapshot, reminders, stale-valuation jobs | LLD §11 | not implemented (only metal-rate refresh exists) |
+| Reminder emails, stale-valuation job | LLD §11 | not implemented (metal-rate refresh and month-end snapshots exist) |
 
 ---
 

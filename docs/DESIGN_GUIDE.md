@@ -48,12 +48,18 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
 
 ## Page coverage
 
-1. **Dashboard** — net worth change, total assets, liabilities and invested capital; asset
-   allocation donut; loan summary; net worth trend and recent activity.
-2. **Assets** — summary cards, grouped filter pills, search, status filter, desktop table
-   and mobile cards with gain/loss colouring.
-3. **Loans** — outstanding principal, monthly EMI and active-loan summary; active/closed
-   tabs; search and type filter; progress; **Record Payment** dropdown.
+1. **Dashboard** — Net Worth, Total Assets, Total Liabilities and Total Invested, each
+   compared with the previous month-end snapshot; high-level asset allocation donut
+   (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other); loan summary; net worth
+   trend and recent activity. Month-end snapshots save automatically on the last day of each
+   month at 23:55 IST.
+2. **Assets** — summary cards, grouped filter pills (All, Real Estate, Business, Equity,
+   Debt, Other), search, status filter, desktop table and mobile cards. Gain/Loss is shown in
+   rupees and XIRR as an annualised percentage; each asset also shows its high-level class.
+   FD and RD categories are available, and any asset can override its chart class.
+3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
+   monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
+   **Record Payment** dropdown.
 4. **Insurance** — policy summary, category pills, annualised premium, next-due countdown,
    status pills, renewal reminders and row actions.
 5. **Businesses** — business list with capital, invested, profit and XIRR; business detail
@@ -73,6 +79,13 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
 
 Each option opens a focused dialog or bottom sheet; history is read-only. The loan detail
 page keeps direct payment, prepayment, close and edit workflows.
+
+### Gold loan payments
+
+Gold loans use simple interest on the outstanding principal for the days since the previous
+payment (or pledge date), using an actual-days / 365 convention. A payment clears accrued
+interest first; only the remainder reduces principal, and subsequent interest is calculated
+on the lower principal. Remaining Total = outstanding principal + accrued unpaid interest.
 
 ## Writing and data rules
 

@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   api,
   type Activity,
+  type Asset,
   type CustomView,
   type Loan,
   type NetWorth,
@@ -27,6 +27,7 @@ import {
   StatCard,
 } from '../components/ui';
 import {
+  currentMonthKolkata,
   formatCompact,
   formatInr,
   formatMonth,
@@ -34,47 +35,61 @@ import {
   formatShortDate,
   todayKolkata,
 } from '../format';
-import { assetGroup, categoryLabel } from '../labels';
+import {
+  type AssetClass,
+  assetClass,
+  assetClassLabel,
+  assetGroupForClass,
+} from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 interface DashboardData {
   networth: NetWorth;
   activeLoans: Loan[];
+  assets: Asset[];
   activity: Activity[];
   history: Snapshot[];
 }
 
-const DONUT_COLORS = [
-  '#387ED1',
-  '#6BA6E8',
-  '#9BC2F0',
-  '#BFD9F6',
-  '#D8E8FB',
-  '#7FB2EC',
-  '#ABCDF2',
-];
+const CLASS_COLORS: Record<AssetClass, string> = {
+  business: '#387ED1',
+  equity: '#5B9BE3',
+  real_estate: '#8AB9ED',
+  debt: '#A8CEF4',
+  gold: '#C9A75C',
+  cash: '#D6E5F7',
+  other: '#B7C3D3',
+};
 
-function changeSummary(history: Snapshot[]): {
-  hint: ReactNode;
+interface Comparison {
+  hint?: string;
   hintTone: 'positive' | 'negative' | 'muted';
   title?: string;
-} {
-  if (history.length < 2) return { hint: 'No prior month to compare', hintTone: 'muted' };
-  const latest = history[history.length - 1];
-  const previous = history[history.length - 2];
-  const diff = latest.net_worth_paise - previous.net_worth_paise;
-  if (diff === 0) {
-    return { hint: `No change since ${formatMonth(previous.month)}`, hintTone: 'muted' };
+}
+
+function comparisonFor(
+  current: number,
+  previous: number | undefined,
+  month: string | undefined,
+  higherIsBetter = true,
+): Comparison {
+  if (previous === undefined || month === undefined) {
+    return { hintTone: 'muted' };
   }
-  const pct =
-    previous.net_worth_paise !== 0 ? (diff / previous.net_worth_paise) * 100 : null;
-  const arrow = diff > 0 ? '↑' : '↓';
-  const pctText = pct !== null ? ` ${Math.abs(pct).toFixed(1)}%` : '';
+  const diff = current - previous;
+  const monthLabel = formatMonthShort(month);
+  if (diff === 0) {
+    return { hint: `No change vs ${monthLabel}`, hintTone: 'muted' };
+  }
+  const pct = previous !== 0 ? (diff / previous) * 100 : null;
+  const sign = diff > 0 ? '+' : '−';
+  const magnitude =
+    pct !== null ? `${sign}${Math.abs(pct).toFixed(1)}%` : `${sign}${formatCompact(Math.abs(diff))}`;
   return {
-    hint: `${arrow} ${diff > 0 ? '+' : '−'}${pct !== null ? pctText.trim() : formatCompact(Math.abs(diff))}`,
-    hintTone: diff > 0 ? 'positive' : 'negative',
-    title: `${diff > 0 ? 'Up' : 'Down'} ${formatInr(Math.abs(diff))} since ${formatMonth(previous.month)}`,
+    hint: `${diff > 0 ? '↑' : '↓'} ${magnitude} vs ${monthLabel}`,
+    hintTone: (diff > 0) === higherIsBetter ? 'positive' : 'negative',
+    title: `${formatInr(Math.abs(diff))} ${diff > 0 ? 'higher' : 'lower'} than ${formatMonth(month)}`,
   };
 }
 
@@ -95,18 +110,20 @@ export default function DashboardPage() {
   const viewParam = viewId ?? undefined;
   const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const { data, loading, error, reload } = useApi<DashboardData>(async () => {
-    const [networth, activeLoans, activity, history] = await Promise.all([
+    const [networth, activeLoans, assets, activity, history] = await Promise.all([
       api.netWorth(ownerParam, viewParam),
       api.listLoans('active', ownerParam, undefined, viewParam),
+      api.listAssets('active', ownerParam, undefined, viewParam),
       api.listActivity(7),
       api.listHistory(),
     ]);
     return {
       networth,
       activeLoans,
+      assets,
       activity,
-      // Snapshots are household-level; hide the trend when a member/view filter is active.
-      history: ownerParam || viewParam ? [] : history,
+      // Snapshots are household-level; comparisons/trends use them only in household view.
+      history,
     };
   }, [ownerParam, viewParam, viewKey]);
 
@@ -136,34 +153,66 @@ function DashboardContent({
   viewingOwner: string | null;
   viewingView: CustomView | null;
 }) {
-  const { networth: nw, activeLoans, activity, history } = data;
+  const { networth: nw, activeLoans, assets, activity, history } = data;
   const sortedHistory = [...history].sort((a, b) => a.month.localeCompare(b.month));
-  const change = changeSummary(sortedHistory);
+  const filteredView = Boolean(viewingOwner || viewingView);
+  const currentMonth = currentMonthKolkata();
+  // Compare today's live figures with the latest snapshot from a completed month. The
+  // month-end job saves the current month's snapshot; the previous month remains the baseline.
+  const baseline = filteredView
+    ? null
+    : ([...sortedHistory].reverse().find((snapshot) => snapshot.month < currentMonth) ?? null);
 
-  const sortedLines = [...nw.asset_lines].sort((a, b) => b.value_paise - a.value_paise);
-  const topLines = sortedLines.slice(0, 6);
-  const restLines = sortedLines.slice(6);
-  const allocationLines = [...topLines];
-  if (restLines.length > 0) {
-    const restValue = restLines.reduce((sum, line) => sum + line.value_paise, 0);
-    const restShare =
-      nw.assets_paise > 0 ? (restValue / nw.assets_paise) * 100 : 0;
-    allocationLines.push({
-      category: 'other_assets',
-      value_paise: restValue,
-      invested_paise: 0,
-      share_pct: `${restShare.toFixed(1)}%`,
-    });
+  const netWorthChange = comparisonFor(
+    nw.net_worth_paise,
+    baseline?.net_worth_paise,
+    baseline?.month,
+  );
+  const assetsChange = comparisonFor(
+    nw.assets_paise,
+    baseline?.assets_paise,
+    baseline?.month,
+  );
+  const liabilitiesChange = comparisonFor(
+    nw.liabilities_paise,
+    baseline?.liabilities_paise,
+    baseline?.month,
+    false,
+  );
+  const investedChange = comparisonFor(
+    nw.invested_paise,
+    baseline?.invested_paise,
+    baseline?.month,
+  );
+
+  // High-level allocation: Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other.
+  // Each asset can override its class through details.asset_class.
+  const classTotals = new Map<AssetClass, number>();
+  for (const asset of assets) {
+    const key = assetClass(asset);
+    classTotals.set(key, (classTotals.get(key) ?? 0) + asset.current_value_paise);
   }
+  const allocationTotal =
+    nw.assets_paise > 0
+      ? nw.assets_paise
+      : [...classTotals.values()].reduce((sum, value) => sum + value, 0);
+  const allocationLines = [...classTotals.entries()]
+    .filter(([, value]) => value > 0)
+    .map(([key, value]) => ({
+      key,
+      value,
+      share: allocationTotal > 0 ? (value / allocationTotal) * 100 : 0,
+    }))
+    .sort((a, b) => b.value - a.value);
 
-  const segments: DonutSegment[] = allocationLines.map((line, index) => ({
-    label: categoryLabel(line.category),
-    value: line.value_paise,
-    share: Number.parseFloat(line.share_pct) || 0,
-    color: DONUT_COLORS[index % DONUT_COLORS.length],
+  const segments: DonutSegment[] = allocationLines.map((line) => ({
+    label: assetClassLabel(line.key),
+    value: line.value,
+    share: line.share,
+    color: CLASS_COLORS[line.key],
   }));
 
-  const chartHistory = sortedHistory.slice(-12);
+  const chartHistory = filteredView ? [] : sortedHistory.slice(-12);
   const chartPoints = chartHistory.map((snapshot) => ({
     label: formatMonthShort(snapshot.month),
     value: snapshot.net_worth_paise,
@@ -192,26 +241,48 @@ function DashboardContent({
           className="stat-card-networth"
           label="Net Worth"
           value={formatInr(nw.net_worth_paise)}
-          hint={<span title={change.title}>{change.hint}</span>}
-          hintTone={change.hintTone}
+          hint={
+            netWorthChange.hint ? (
+              <span title={netWorthChange.title}>{netWorthChange.hint}</span>
+            ) : undefined
+          }
+          hintTone={netWorthChange.hintTone}
           icon={<IconWallet size={20} />}
           tone="blue"
         />
         <StatCard
           label="Total Assets"
           value={formatInr(nw.assets_paise)}
+          hint={
+            assetsChange.hint ? (
+              <span title={assetsChange.title}>{assetsChange.hint}</span>
+            ) : undefined
+          }
+          hintTone={assetsChange.hintTone}
           icon={<IconAssets size={20} />}
           tone="blue"
         />
         <StatCard
           label="Total Liabilities"
           value={formatInr(nw.liabilities_paise)}
+          hint={
+            liabilitiesChange.hint ? (
+              <span title={liabilitiesChange.title}>{liabilitiesChange.hint}</span>
+            ) : undefined
+          }
+          hintTone={liabilitiesChange.hintTone}
           icon={<IconCreditCard size={20} />}
           tone={nw.liabilities_paise > 0 ? 'red' : 'neutral'}
         />
         <StatCard
           label="Total Invested"
           value={formatInr(nw.invested_paise)}
+          hint={
+            investedChange.hint ? (
+              <span title={investedChange.title}>{investedChange.hint}</span>
+            ) : undefined
+          }
+          hintTone={investedChange.hintTone}
           icon={<IconTrendingUp size={20} />}
           tone="blue"
         />
@@ -224,6 +295,29 @@ function DashboardContent({
         />
       </div>
 
+      <p className="dash-compare-note">
+        {filteredView ? (
+          <>Month-end comparisons are household-level. Switch to Household to compare.</>
+        ) : baseline ? (
+          <>
+            Compared with the {formatMonth(baseline.month)} month-end snapshot. Snapshots save
+            automatically on the last day of each month (23:55 IST).{' '}
+            <Link to="/history" className="lnk">
+              View history
+            </Link>
+          </>
+        ) : (
+          <>
+            No previous month snapshot yet. Snapshots save automatically on the last day of each
+            month (23:55 IST), or record one in{' '}
+            <Link to="/history" className="lnk">
+              History
+            </Link>
+            .
+          </>
+        )}
+      </p>
+
       <div className="dash-grid">
         <section className="card allocation-card" aria-label="Asset allocation">
           <div className="card-head">
@@ -235,7 +329,7 @@ function DashboardContent({
               View assets
             </Link>
           </div>
-          {nw.asset_lines.length === 0 ? (
+          {allocationLines.length === 0 ? (
             <EmptyState title="No active assets yet">
               Add what the household owns, such as a home, gold or mutual funds, to see the
               allocation.
@@ -244,27 +338,25 @@ function DashboardContent({
             <div className="allocation-body">
               <DonutChart
                 segments={segments}
-                centerValue={formatCompact(nw.assets_paise)}
+                centerValue={formatCompact(allocationTotal)}
                 centerLabel="Assets"
-                ariaLabel={`Asset allocation across ${allocationLines.length} categories, total ${formatInr(nw.assets_paise)}`}
+                ariaLabel={`Asset allocation across ${allocationLines.length} asset classes, total ${formatInr(allocationTotal)}`}
               />
               <div className="allocation-legend">
-                {allocationLines.map((line, index) => (
+                {allocationLines.map((line) => (
                   <Link
-                    key={line.category}
-                    to={`/assets?category=${
-                      line.category === 'other_assets' ? 'other' : assetGroup(line.category)
-                    }`}
+                    key={line.key}
+                    to={`/assets?category=${assetGroupForClass(line.key)}`}
                     className="legend-row"
-                    title={`${categoryLabel(line.category)}: ${formatInr(line.value_paise)}`}
+                    title={`${assetClassLabel(line.key)}: ${formatInr(line.value)}`}
                   >
                     <span
                       className="legend-dot"
-                      style={{ background: DONUT_COLORS[index % DONUT_COLORS.length] }}
+                      style={{ background: CLASS_COLORS[line.key] }}
                     />
-                    <span className="legend-label">{categoryLabel(line.category)}</span>
-                    <span className="legend-share fig">{line.share_pct}</span>
-                    <span className="legend-value fig">{formatInr(line.value_paise)}</span>
+                    <span className="legend-label">{assetClassLabel(line.key)}</span>
+                    <span className="legend-share fig">{line.share.toFixed(1)}%</span>
+                    <span className="legend-value fig">{formatInr(line.value)}</span>
                   </Link>
                 ))}
               </div>

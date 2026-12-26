@@ -3,10 +3,12 @@ import type { AssetCategory, LoanType, PolicyCategory, PremiumFrequency } from '
 export const ASSET_CATEGORIES: { value: AssetCategory; label: string }[] = [
   { value: 'business', label: 'Business' },
   { value: 'real_estate', label: 'Real estate' },
-  { value: 'nps', label: 'NPS' },
-  { value: 'epf', label: 'EPF' },
   { value: 'stocks', label: 'Stocks' },
   { value: 'mutual_funds', label: 'Mutual funds' },
+  { value: 'nps', label: 'NPS' },
+  { value: 'epf', label: 'EPF' },
+  { value: 'fd', label: 'FD' },
+  { value: 'rd', label: 'RD' },
   { value: 'gold', label: 'Gold' },
   { value: 'silver', label: 'Silver' },
   { value: 'bank', label: 'Bank' },
@@ -17,21 +19,88 @@ export const ASSET_CATEGORIES: { value: AssetCategory; label: string }[] = [
 /** Asset categories whose value and invested amount come from the investment ledger. */
 export const INVESTMENT_LEDGER_CATEGORIES = ['nps', 'epf', 'stocks', 'mutual_funds'];
 
-/** Broad groups used by the Assets filter pills and Dashboard allocation drill-downs. */
-export type AssetGroup = 'all' | 'real_estate' | 'business' | 'stocks' | 'other';
+/** High-level classes used by allocation charts and as a per-asset override. */
+export type AssetClass =
+  | 'business'
+  | 'equity'
+  | 'real_estate'
+  | 'debt'
+  | 'gold'
+  | 'cash'
+  | 'other';
+
+export const ASSET_CLASSES: { value: AssetClass; label: string }[] = [
+  { value: 'business', label: 'Business' },
+  { value: 'equity', label: 'Equity' },
+  { value: 'real_estate', label: 'Real Estate' },
+  { value: 'debt', label: 'Debt' },
+  { value: 'gold', label: 'Gold & Silver' },
+  { value: 'cash', label: 'Cash' },
+  { value: 'other', label: 'Other' },
+];
+
+const ASSET_CLASS_LABELS: Record<string, string> = Object.fromEntries(
+  ASSET_CLASSES.map((item) => [item.value, item.label]),
+);
+
+export function isAssetClass(value: string | null | undefined): value is AssetClass {
+  return Boolean(value && value in ASSET_CLASS_LABELS);
+}
+
+export function defaultAssetClass(category: string): AssetClass {
+  if (category === 'business') return 'business';
+  if (category === 'real_estate') return 'real_estate';
+  if (category === 'stocks' || category === 'mutual_funds') return 'equity';
+  if (['nps', 'epf', 'fd', 'rd'].includes(category)) return 'debt';
+  if (category === 'gold' || category === 'silver') return 'gold';
+  if (category === 'bank' || category === 'cash') return 'cash';
+  return 'other';
+}
+
+/** High-level asset class: explicit `details.asset_class` override, otherwise from category. */
+export function assetClass(asset: {
+  category: string;
+  details?: Record<string, unknown> | null;
+}): AssetClass {
+  const override = asset.details?.asset_class;
+  return isAssetClass(typeof override === 'string' ? override : null)
+    ? (override as AssetClass)
+    : defaultAssetClass(asset.category);
+}
+
+export function assetClassLabel(value: string): string {
+  return ASSET_CLASS_LABELS[value] ?? titleCase(value.replace(/_/g, ' '));
+}
+
+/** Broad groups used by the Assets filter pills. */
+export type AssetGroup = 'all' | 'real_estate' | 'business' | 'equity' | 'debt' | 'other';
 
 export const ASSET_GROUPS: { value: AssetGroup; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'real_estate', label: 'Real Estate' },
   { value: 'business', label: 'Business' },
-  { value: 'stocks', label: 'Stocks' },
+  { value: 'equity', label: 'Equity' },
+  { value: 'debt', label: 'Debt' },
   { value: 'other', label: 'Other' },
 ];
 
 export function assetGroup(category: string): Exclude<AssetGroup, 'all'> {
   if (category === 'real_estate') return 'real_estate';
   if (category === 'business') return 'business';
-  if (INVESTMENT_LEDGER_CATEGORIES.includes(category)) return 'stocks';
+  if (category === 'stocks' || category === 'mutual_funds') return 'equity';
+  if (['nps', 'epf', 'fd', 'rd'].includes(category)) return 'debt';
+  return 'other';
+}
+
+export function assetGroupForClass(value: AssetClass): Exclude<AssetGroup, 'all'> {
+  if (
+    value === 'real_estate' ||
+    value === 'business' ||
+    value === 'equity' ||
+    value === 'debt'
+  ) {
+    return value;
+  }
   return 'other';
 }
 

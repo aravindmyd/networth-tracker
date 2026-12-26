@@ -38,9 +38,14 @@ import { MetalFields } from '../components/MetalFields';
 import { formatInr, formatRateValue, formatShortDate, rupeesToPaise } from '../format';
 import {
   ASSET_CATEGORIES,
+  ASSET_CLASSES,
   ASSET_GROUPS,
-  assetGroup,
+  type AssetClass,
+  assetClass,
+  assetClassLabel,
+  assetGroupForClass,
   categoryLabel,
+  defaultAssetClass,
   isAssetGroup,
   isInvestmentLedgerCategory,
   purityLabel,
@@ -74,6 +79,7 @@ function AssetTypeIcon({ category }: { category: string }) {
   if (category === 'real_estate') return <IconHome size={16} />;
   if (category === 'business') return <IconBusiness size={16} />;
   if (isInvestmentLedgerCategory(category)) return <IconTrendingUp size={16} />;
+  if (category === 'fd' || category === 'rd') return <IconWallet size={16} />;
   if (category === 'gold' || category === 'silver') return <IconCoins size={16} />;
   if (category === 'bank' || category === 'cash') return <IconWallet size={16} />;
   return <IconFileText size={16} />;
@@ -83,22 +89,24 @@ function assetDetailPath(asset: Asset): string {
   return asset.category === 'business' ? `/businesses/${asset.id}` : `/assets/${asset.id}`;
 }
 
-function gainLoss(asset: Asset): { text: string; className: string } {
+function assetGroupOf(asset: Asset) {
+  return assetGroupForClass(assetClass(asset));
+}
+
+/** Absolute gain or loss in rupees (never a percentage, which is misleading for SIPs). */
+function gainLossValue(asset: Asset): { text: string; className: string } {
   const gain = asset.current_value_paise - asset.invested_paise;
-  const pct = asset.invested_paise > 0 ? (gain / asset.invested_paise) * 100 : null;
-  if (gain > 0) {
-    return {
-      text: pct !== null ? `↑ +${pct.toFixed(1)}%` : `↑ +${formatInr(gain)}`,
-      className: 'gain',
-    };
-  }
-  if (gain < 0) {
-    return {
-      text: pct !== null ? `↓ ${pct.toFixed(1)}%` : `↓ ${formatInr(gain)}`,
-      className: 'loss',
-    };
-  }
-  return { text: '0.0%', className: 'flat' };
+  if (gain > 0) return { text: `↑ +${formatInr(gain)}`, className: 'gain' };
+  if (gain < 0) return { text: `↓ −${formatInr(Math.abs(gain))}`, className: 'loss' };
+  return { text: '₹0', className: 'flat' };
+}
+
+function xirrDisplay(asset: Asset): { text: string; className: string } {
+  if (!asset.xirr_pct) return { text: '—', className: 'muted' };
+  return {
+    text: asset.xirr_pct,
+    className: asset.xirr_pct.startsWith('-') ? 'loss' : 'gain',
+  };
 }
 
 export default function AssetsPage() {
@@ -158,7 +166,7 @@ export default function AssetsPage() {
     setShowForm(false);
     const next = new URLSearchParams(params);
     next.delete('new');
-    if (group !== 'all' && assetGroup(asset.category) !== group) next.delete('category');
+    if (group !== 'all' && assetGroupOf(asset) !== group) next.delete('category');
     setParams(next, { replace: true });
     setNotice(`${asset.name} added.`);
     if (status !== 'active') setStatus('active');
@@ -167,10 +175,16 @@ export default function AssetsPage() {
 
   const q = search.trim().toLowerCase();
   const filtered = (allAssets ?? []).filter((asset) => {
-    if (group !== 'all' && assetGroup(asset.category) !== group) return false;
+    if (group !== 'all' && assetGroupOf(asset) !== group) return false;
     if (!q) return true;
     const ownerNames = Object.keys(asset.owner_allocations ?? {}).join(' ');
-    return [asset.name, categoryLabel(asset.category), ownerNames, statusLabel(asset.status)]
+    return [
+      asset.name,
+      categoryLabel(asset.category),
+      assetClassLabel(assetClass(asset)),
+      ownerNames,
+      statusLabel(asset.status),
+    ]
       .join(' ')
       .toLowerCase()
       .includes(q);
@@ -183,7 +197,7 @@ export default function AssetsPage() {
     const count =
       option.value === 'all'
         ? (allAssets ?? []).length
-        : (allAssets ?? []).filter((asset) => assetGroup(asset.category) === option.value).length;
+        : (allAssets ?? []).filter((asset) => assetGroupOf(asset) === option.value).length;
     return { value: option.value, label: `${option.label} (${count})` };
   });
 
@@ -242,11 +256,13 @@ export default function AssetsPage() {
           defaultCategory={
             group === 'business'
               ? 'business'
-              : group === 'stocks'
+              : group === 'equity'
                 ? 'stocks'
-                : group === 'other'
-                  ? 'gold'
-                  : 'real_estate'
+                : group === 'debt'
+                  ? 'fd'
+                  : group === 'other'
+                    ? 'gold'
+                    : 'real_estate'
           }
           onCreated={handleCreated}
           onCancel={closeForm}
@@ -336,13 +352,17 @@ export default function AssetsPage() {
                       <th scope="col" className="num">Invested</th>
                       <th scope="col" className="num">Current Value</th>
                       <th scope="col" className="num">Gain / Loss</th>
+                      <th scope="col" className="num">XIRR</th>
                       <th scope="col" className="num">Last Valued</th>
                       <th scope="col" aria-label="Actions" />
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.map((asset) => {
-                      const change = gainLoss(asset);
+                      const change = gainLossValue(asset);
+                      const xirr = xirrDisplay(asset);
+                      const cls = assetClass(asset);
+                      const classOverridden = cls !== defaultAssetClass(asset.category);
                       const to = assetDetailPath(asset);
                       return (
                         <tr key={asset.id}>
@@ -361,10 +381,19 @@ export default function AssetsPage() {
                               </span>
                               {categoryLabel(asset.category)}
                             </span>
+                            {classOverridden && (
+                              <span
+                                className="class-chip"
+                                title="Chart class override"
+                              >
+                                {assetClassLabel(cls)}
+                              </span>
+                            )}
                           </td>
                           <td className="num fig">{formatInr(asset.invested_paise)}</td>
                           <td className="num fig strong">{formatInr(asset.current_value_paise)}</td>
                           <td className={`num fig gainloss ${change.className}`}>{change.text}</td>
+                          <td className={`num fig gainloss ${xirr.className}`}>{xirr.text}</td>
                           <td className="num muted">{formatShortDate(asset.valuation_on)}</td>
                           <td className="cell-action">
                             <ActionMenu
@@ -387,7 +416,10 @@ export default function AssetsPage() {
 
               <div className="mobile-card-list assets-mobile-list">
                 {filtered.map((asset) => {
-                  const change = gainLoss(asset);
+                  const change = gainLossValue(asset);
+                  const xirr = xirrDisplay(asset);
+                  const cls = assetClass(asset);
+                  const classOverridden = cls !== defaultAssetClass(asset.category);
                   return (
                     <Link key={asset.id} to={assetDetailPath(asset)} className="mobile-card">
                       <div className="mobile-card-row">
@@ -399,6 +431,7 @@ export default function AssetsPage() {
                                 <AssetTypeIcon category={asset.category} />
                               </span>
                               {categoryLabel(asset.category)}
+                              {classOverridden ? ` · Class: ${assetClassLabel(cls)}` : ''}
                             </span>
                           </div>
                         </div>
@@ -408,6 +441,9 @@ export default function AssetsPage() {
                           </div>
                           <div className={`mobile-card-change fig ${change.className}`}>
                             {change.text}
+                          </div>
+                          <div className={`mobile-card-xirr fig ${xirr.className}`}>
+                            XIRR {xirr.text}
                           </div>
                         </div>
                         <IconChevronRight size={18} className="mobile-card-chevron" />
@@ -442,6 +478,7 @@ function AddAssetForm({
   onCancel: () => void;
 }) {
   const [category, setCategory] = useState<AssetCategory>(defaultCategory);
+  const [assetClassOverride, setAssetClassOverride] = useState<'' | AssetClass>('');
   const [name, setName] = useState('');
   const [owner, setOwner] = useState(defaultOwner);
   const [invested, setInvested] = useState('');
@@ -525,6 +562,7 @@ function AddAssetForm({
 
     let totalInvestedPaise = investedPaise;
     const details: Record<string, unknown> = {};
+    if (assetClassOverride) details.asset_class = assetClassOverride;
     if (isRealEstate) {
       if (parsedRegistration === null || parsedRegistration < 0) {
         setError('Enter registration charges in rupees, or leave the field blank.');
@@ -578,7 +616,7 @@ function AddAssetForm({
     };
     if (!isBusiness) body.current_value_paise = currentPaise;
     if (owner) body.owner_allocations = { [owner]: 100 };
-    if (isRealEstate || isMetal) body.details = details;
+    if (isRealEstate || isMetal || assetClassOverride) body.details = details;
     if (isMetal) body.current_value_paise = metalPreviewPaise ?? totalInvestedPaise;
     if (acquiredOn) body.acquired_on = acquiredOn;
     if (notes.trim()) body.notes = notes.trim();
@@ -615,6 +653,27 @@ function AddAssetForm({
               onChange={(event) => setCategory(event.target.value as AssetCategory)}
             >
               {ASSET_CATEGORIES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Asset class (for charts)"
+            htmlFor="asset-class"
+            hint="Used in allocation charts. Auto follows the category; override it when needed."
+          >
+            <select
+              id="asset-class"
+              className="input"
+              value={assetClassOverride}
+              onChange={(event) =>
+                setAssetClassOverride(event.target.value as '' | AssetClass)
+              }
+            >
+              <option value="">Auto · {assetClassLabel(defaultAssetClass(category))}</option>
+              {ASSET_CLASSES.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>

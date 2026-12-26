@@ -18,13 +18,18 @@ one private place you control.
 ## Features
 
 - **Household net worth** — assets, liabilities, invested capital, monthly EMI ratio, income
-  and category breakdowns; snapshots and activity history.
+  and high-level asset-class allocation (Business, Equity, Real Estate, Debt, Gold & Silver,
+  Cash, Other); month-end snapshots (auto-saved at 23:55 IST on the last day), previous-month
+  comparisons and activity history.
 - **Owners and custom views** — split assets/loans/policies between family members, filter
   every screen by member, or save combined views such as "Me + Spouse".
-- **Assets** — real estate, gold, silver, bank, cash and more; valuations, sale recording,
-  archive/restore, owner shares and per-owner filtering.
+- **Assets** — real estate, stocks, mutual funds, NPS, EPF, FD, RD, gold, silver, bank, cash
+  and more; valuations, XIRR, rupee gain/loss, sale recording, archive/restore, owner shares,
+  per-owner filtering and a per-asset chart class override.
 - **Loans** — EMI schedule generation, payments, prepayments (reduce tenure/EMI), closing,
-  one-click "Mark EMI paid", progress and loan-type/owner filters.
+  one-click "Mark EMI paid", progress and loan-type/owner filters. Gold loans accrue simple
+  interest on outstanding principal (actual days / 365); payments clear interest first and
+  then reduce principal.
 - **Business capital accounts** — investment/profit/withdrawal ledger, per-member capital
   accounts, XIRR, simple returns, statements and monthly profit history.
 - **Investment accounts** — NPS, EPF, stocks and mutual funds with contribution,

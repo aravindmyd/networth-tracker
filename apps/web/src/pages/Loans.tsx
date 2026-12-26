@@ -267,13 +267,9 @@ export default function LoansPage() {
         <>
           <div className="summary-cards summary-cards-3">
             <StatCard
-              label="Outstanding Principal"
-              value={formatInr(principalOutstanding)}
-              hint={
-                remainingTotal !== principalOutstanding
-                  ? `Remaining total ${formatInr(remainingTotal)}`
-                  : undefined
-              }
+              label="Remaining Total"
+              value={formatInr(remainingTotal)}
+              hint={`Outstanding Principal ${formatInr(principalOutstanding)}`}
               icon={<IconCreditCard size={20} />}
               tone="red"
             />
@@ -701,6 +697,7 @@ function PaymentDialog({
   }
 
   const isPartial = mode === 'partial';
+  const isGold = loan.type === 'gold';
   return (
     <Sheet
       open
@@ -709,8 +706,12 @@ function PaymentDialog({
     >
       <p className="sheet-lede">
         {isPartial
-          ? `Record an amount received against ${loan.name}. The outstanding balance reduces by the principal part of the payment.`
-          : `Record a payment against ${loan.name} and choose the date it was made.`}
+          ? isGold
+            ? `Record an amount received against ${loan.name}. Interest accrued for the days since the last payment is cleared first; only the remainder reduces the principal.`
+            : `Record an amount received against ${loan.name}. The outstanding balance reduces by the principal part of the payment.`
+          : isGold
+            ? `Record a payment against ${loan.name} and choose the date it was made. Interest is calculated on the outstanding principal for the days since the last payment, paid first, and the rest reduces principal.`
+            : `Record a payment against ${loan.name} and choose the date it was made.`}
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <Field

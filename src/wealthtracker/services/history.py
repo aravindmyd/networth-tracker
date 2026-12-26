@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.models import ActivityEvent, MonthlySnapshot
+from wealthtracker.models import ActivityEvent, Household, MonthlySnapshot
 from wealthtracker.services import networth as networth_service
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError
@@ -37,6 +40,42 @@ async def list_snapshots(session: AsyncSession, household_id: int) -> list[Month
         .order_by(MonthlySnapshot.month)
     )
     return list((await session.execute(query)).scalars().all())
+
+
+def current_month_ist() -> str:
+    """Current month in the business timezone, as YYYY-MM."""
+    return datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m")
+
+
+async def generate_auto_snapshots(
+    session: AsyncSession, month: str | None = None
+) -> int:
+    """Upsert the month-end snapshot for every household (skipping locked months).
+
+    Called by the month-end scheduler job. Returns the number of households written.
+    """
+    target_month = month or current_month_ist()
+    validate_month(target_month)
+    household_ids = list((await session.execute(select(Household.id))).scalars().all())
+    written = 0
+    for household_id in household_ids:
+        existing = await session.scalar(
+            select(MonthlySnapshot).where(
+                MonthlySnapshot.household_id == household_id,
+                MonthlySnapshot.month == target_month,
+            )
+        )
+        if existing is not None and existing.locked:
+            continue
+        await generate_snapshot(
+            session,
+            household_id,
+            month=target_month,
+            note=existing.note if existing is not None else None,
+            source="auto",
+        )
+        written += 1
+    return written
 
 
 async def generate_snapshot(

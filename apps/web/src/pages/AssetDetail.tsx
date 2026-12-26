@@ -36,7 +36,12 @@ import {
 } from '../format';
 import {
   ASSET_CATEGORIES,
+  ASSET_CLASSES,
+  type AssetClass,
+  assetClass,
+  assetClassLabel,
   categoryLabel,
+  defaultAssetClass,
   isInvestmentLedgerCategory,
   purityLabel,
   purityOptions,
@@ -263,6 +268,10 @@ export default function AssetDetailPage() {
               <div className="kv-row">
                 <dt className="muted">Category</dt>
                 <dd>{categoryLabel(asset.category)}</dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">Asset class</dt>
+                <dd>{assetClassLabel(assetClass(asset))}</dd>
               </div>
               {isMetalAsset && metalGrams !== null && (
                 <div className="kv-row">
@@ -2381,6 +2390,13 @@ export function EditAssetForm({
     ownerEntries.length === 1 ? ownerEntries[0][0] : multiOwner ? '__keep__' : '';
   const [name, setName] = useState(asset.name);
   const [category, setCategory] = useState<AssetCategory>(asset.category as AssetCategory);
+  const initialClassOverride = asset.details?.asset_class;
+  const [assetClassOverride, setAssetClassOverride] = useState<'' | AssetClass>(
+    typeof initialClassOverride === 'string' &&
+      ASSET_CLASSES.some((option) => option.value === initialClassOverride)
+      ? (initialClassOverride as AssetClass)
+      : '',
+  );
   const [owner, setOwner] = useState(initialOwner);
   const [acquiredOn, setAcquiredOn] = useState(asset.acquired_on ?? '');
   const [notes, setNotes] = useState(asset.notes ?? '');
@@ -2473,6 +2489,9 @@ export function EditAssetForm({
       acquired_on: acquiredOn || null,
       notes: notes.trim(),
     };
+    const classDetails: Record<string, unknown> = assetClassOverride
+      ? { asset_class: assetClassOverride }
+      : {};
     if (owner !== '__keep__') {
       body.owner_allocations = owner ? { [owner]: 100 } : {};
     }
@@ -2508,6 +2527,7 @@ export function EditAssetForm({
         return;
       }
       const details: Record<string, unknown> = {
+        ...classDetails,
         base_price_paise: base,
         registration_paise: reg,
         brokerage_paise: brok,
@@ -2531,7 +2551,7 @@ export function EditAssetForm({
         return;
       }
       body.invested_paise = purchasePaise;
-      body.details = { grams: gramsValue, purity };
+      body.details = { ...classDetails, grams: gramsValue, purity };
     } else if (isCash) {
       const cashPaise = current.trim() === '' ? 0 : rupeesToPaise(current);
       if (cashPaise === null || cashPaise < 0) {
@@ -2540,7 +2560,7 @@ export function EditAssetForm({
       }
       body.invested_paise = cashPaise;
       body.current_value_paise = cashPaise;
-      body.details = {};
+      body.details = { ...classDetails };
     } else if (!isBusiness && !isInvestment) {
       const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
       if (investedPaise === null || investedPaise < 0) {
@@ -2554,10 +2574,10 @@ export function EditAssetForm({
       }
       body.invested_paise = investedPaise;
       body.current_value_paise = currentPaise;
-      body.details = {};
+      body.details = { ...classDetails };
     } else {
       // Business and investment accounts derive invested/value from their ledgers.
-      body.details = {};
+      body.details = { ...classDetails };
     }
 
     setBusy(true);
@@ -2617,6 +2637,27 @@ export function EditAssetForm({
               }}
             >
               {categoryOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Asset class (for charts)"
+            htmlFor="edit-asset-class"
+            hint="Used in allocation charts. Auto follows the category."
+          >
+            <select
+              id="edit-asset-class"
+              className="input"
+              value={assetClassOverride}
+              onChange={(event) =>
+                setAssetClassOverride(event.target.value as '' | AssetClass)
+              }
+            >
+              <option value="">Auto · {assetClassLabel(defaultAssetClass(category))}</option>
+              {ASSET_CLASSES.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>

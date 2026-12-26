@@ -19,14 +19,17 @@ from wealthtracker.domain.business import (
     summarize_business,
 )
 from wealthtracker.domain.disposal import realised_gain
-from wealthtracker.domain.formatting import format_inr
+from wealthtracker.domain.formatting import format_inr, format_percent
+from wealthtracker.domain.investments import InvestmentEntry, summarize_investment
 from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
 from wealthtracker.domain.money import paise, round_paise
+from wealthtracker.domain.returns import xirr
 from wealthtracker.models import (
     Asset,
     AssetValuation,
     BusinessTransaction,
     Disposal,
+    InvestmentTransaction,
     MetalRate,
 )
 from wealthtracker.schemas import (
@@ -246,7 +249,9 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
         invested_paise=payload.invested_paise,
         current_value_paise=payload.current_value_paise,
         monthly_investment_paise=monthly_investment,
-        valuation_on=payload.valuation_on or payload.acquired_on,
+        # A newly entered current value is as of today unless the caller supplies a date.
+        # Ledger-backed assets overwrite this from their own entries below.
+        valuation_on=payload.valuation_on or date.today(),
         notes=payload.notes,
         details=payload.details or {},
     )
@@ -619,6 +624,59 @@ async def remove_business_transaction(
     await session.commit()
 
 
+async def asset_xirr_pct(
+    session: AsyncSession,
+    asset: Asset,
+    invested_paise: int | None = None,
+    current_value_paise: int | None = None,
+) -> str | None:
+    """Annualised money-weighted return for an asset.
+
+    Ledger-backed businesses and investment accounts use their full cash-flow history.
+    Simple assets use the purchase outflow and the latest valuation as the terminal inflow.
+    """
+    if asset.category == "business":
+        business_entries = [_to_entry(t) for t in await _business_transactions(session, asset.id)]
+        return summarize_business(business_entries, date.today())["xirr_pct"]
+    if is_investment_category(asset.category):
+        transactions = list(
+            (
+                await session.execute(
+                    select(InvestmentTransaction)
+                    .where(InvestmentTransaction.asset_id == asset.id)
+                    .order_by(InvestmentTransaction.on, InvestmentTransaction.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        investment_entries = [
+            InvestmentEntry(
+                kind=txn.kind,
+                on=txn.on,
+                amount_paise=int(txn.amount_paise),
+                note=txn.note,
+                id=txn.id,
+            )
+            for txn in transactions
+        ]
+        return summarize_investment(investment_entries, date.today())["xirr_pct"]
+
+    invested = int(asset.invested_paise if invested_paise is None else invested_paise)
+    current = int(
+        asset.current_value_paise if current_value_paise is None else current_value_paise
+    )
+    if invested <= 0 or current <= 0 or asset.acquired_on is None:
+        return None
+    as_of = asset.valuation_on or date.today()
+    if as_of < asset.acquired_on:
+        return None
+    rate = xirr([(asset.acquired_on, -invested), (as_of, current)])
+    if rate is None:
+        return None
+    return format_percent(Decimal(str(rate * 100)))
+
+
 async def list_assets_for_owner(
     session: AsyncSession,
     household_id: int,
@@ -654,7 +712,12 @@ async def list_assets_for_owner(
         if key
     }
     if not selected:
-        return [AssetOut.model_validate(asset) for asset in assets]
+        return [
+            AssetOut.model_validate(asset).model_copy(
+                update={"xirr_pct": await asset_xirr_pct(session, asset)}
+            )
+            for asset in assets
+        ]
 
     visible: list[AssetOut] = []
     for asset in assets:
@@ -691,6 +754,7 @@ async def list_assets_for_owner(
                         "current_value_paise": capital,
                         "invested_paise": contributed,
                         "valuation_on": None,
+                        "xirr_pct": await asset_xirr_pct(session, asset),
                     }
                 )
             )
@@ -706,7 +770,11 @@ async def list_assets_for_owner(
         invested = int(round_paise(Decimal(int(asset.invested_paise)) * share / Decimal(100)))
         visible.append(
             AssetOut.model_validate(asset).model_copy(
-                update={"current_value_paise": value, "invested_paise": invested}
+                update={
+                    "current_value_paise": value,
+                    "invested_paise": invested,
+                    "xirr_pct": await asset_xirr_pct(session, asset, invested, value),
+                }
             )
         )
     visible.sort(key=lambda item: (-item.current_value_paise, item.name.lower()))

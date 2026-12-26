@@ -6,8 +6,26 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Gold-loan interest accrual**: payments clear simple interest accrued on the outstanding
+  principal for the days since the last payment (actual/365) before reducing principal;
+  remaining total includes interest accrued to date, and lower principal is used thereafter.
+- **Automatic month-end snapshots**: a scheduler job at 23:55 IST on the last day of each
+  month saves an automatic snapshot for every household (locked months are skipped).
+- **High-level asset classes** for allocation charts: Business, Equity, Real Estate, Debt
+  (EPF, NPS, FD, RD), Gold & Silver, Cash and Other, with a per-asset override and new FD/RD
+  asset categories.
+- **FD & RD asset categories** for fixed and recurring deposits.
+
 ### Changed
 
+- **Dashboard** compares Net Worth, Total Assets, Total Liabilities and Total Invested with
+  the previous month-end snapshot, and groups asset allocation by high-level asset class.
+- **Assets** now shows Gain/Loss in rupees and XIRR instead of a misleading gain percentage;
+  the Assets table also shows each asset's high-level class.
+- **Loans** shows Remaining Total as the headline figure with Outstanding Principal below it;
+  gold-loan payment dialogs explain interest-first allocation.
 - **UI refresh**: white canvas, `#387ED1` primary, Inter typography, bordered cards and a
   responsive 220px sidebar / 56px header shell with mobile bottom navigation.
 - **Dashboard, Assets, Loans and Insurance** redesigned with summary cards, filter pills,

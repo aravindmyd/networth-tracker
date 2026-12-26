@@ -278,6 +278,11 @@ export default function LoanDetailPage() {
                 Outstanding principal{' '}
                 <span className="fig">{formatInr(loan.outstanding_principal_paise)}</span>
               </p>
+              {loan.type === 'gold' && (
+                <p className="muted small">
+                  Remaining total includes simple interest accrued to date.
+                </p>
+              )}
             </div>
 
             <dl className="kv">
@@ -914,6 +919,7 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const isGoldLoan = loan.type === 'gold';
 
   // Refresh the prefilled amount when the EMI or status changes (for example after a recast).
   const prefillKey = `${loan.id}:${loan.emi_paise}:${loan.status}`;
@@ -941,33 +947,35 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
     const interestText = interest.trim();
     let principalPaise: number | null = null;
     let interestPaise: number | null = null;
-    if (principalText !== '') {
-      principalPaise = rupeesToPaise(principalText);
-      if (principalPaise === null || principalPaise < 0) {
-        setError('Enter the principal part of the payment in rupees, for example 35000.');
+    if (!isGoldLoan) {
+      if (principalText !== '') {
+        principalPaise = rupeesToPaise(principalText);
+        if (principalPaise === null || principalPaise < 0) {
+          setError('Enter the principal part of the payment in rupees, for example 35000.');
+          return;
+        }
+      }
+      if (interestText !== '') {
+        interestPaise = rupeesToPaise(interestText);
+        if (interestPaise === null || interestPaise < 0) {
+          setError('Enter the interest part of the payment in rupees, for example 13117.');
+          return;
+        }
+      }
+      if ((principalPaise === null) !== (interestPaise === null)) {
+        setError(
+          'Enter both principal and interest to set a split, or leave both blank to use the schedule.',
+        );
         return;
       }
-    }
-    if (interestText !== '') {
-      interestPaise = rupeesToPaise(interestText);
-      if (interestPaise === null || interestPaise < 0) {
-        setError('Enter the interest part of the payment in rupees, for example 13117.');
+      if (
+        principalPaise !== null &&
+        interestPaise !== null &&
+        principalPaise + interestPaise !== amountPaise
+      ) {
+        setError('Principal and interest should add up to the payment amount.');
         return;
       }
-    }
-    if ((principalPaise === null) !== (interestPaise === null)) {
-      setError(
-        'Enter both principal and interest to set a split, or leave both blank to use the schedule.',
-      );
-      return;
-    }
-    if (
-      principalPaise !== null &&
-      interestPaise !== null &&
-      principalPaise + interestPaise !== amountPaise
-    ) {
-      setError('Principal and interest should add up to the payment amount.');
-      return;
     }
 
     const body: PaymentInput = { amount_paise: amountPaise };
@@ -1018,37 +1026,48 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
             autoComplete="off"
           />
         </Field>
-        <div className="form-grid form-grid-2">
-          <Field label="Principal part (₹)" htmlFor="pay-principal">
-            <input
-              id="pay-principal"
-              className="input fig"
-              type="text"
-              inputMode="decimal"
-              value={principal}
-              onChange={(event) => setPrincipal(event.target.value)}
-              placeholder="Optional"
-              autoComplete="off"
-            />
-          </Field>
-          <Field label="Interest part (₹)" htmlFor="pay-interest">
-            <input
-              id="pay-interest"
-              className="input fig"
-              type="text"
-              inputMode="decimal"
-              value={interest}
-              onChange={(event) => setInterest(event.target.value)}
-              placeholder="Optional"
-              autoComplete="off"
-            />
-          </Field>
-        </div>
-        <p className="hint form-hint">
-          {loan.tenure_months > 0
-            ? 'Leave both split fields blank to use the scheduled split for the next instalment.'
-            : 'For a gold/bullet loan, enter principal and interest parts to split the payment; if left blank, the payment reduces principal first.'}
-        </p>
+        {isGoldLoan ? (
+          <p className="hint form-hint">
+            Interest is calculated on the outstanding principal for the days since the last
+            payment (simple interest, actual days ÷ 365). The payment clears accrued interest
+            first; only the remainder reduces principal, and future interest is charged on that
+            lower principal.
+          </p>
+        ) : (
+          <>
+            <div className="form-grid form-grid-2">
+              <Field label="Principal part (₹)" htmlFor="pay-principal">
+                <input
+                  id="pay-principal"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={principal}
+                  onChange={(event) => setPrincipal(event.target.value)}
+                  placeholder="Optional"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Interest part (₹)" htmlFor="pay-interest">
+                <input
+                  id="pay-interest"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={interest}
+                  onChange={(event) => setInterest(event.target.value)}
+                  placeholder="Optional"
+                  autoComplete="off"
+                />
+              </Field>
+            </div>
+            <p className="hint form-hint">
+              {loan.tenure_months > 0
+                ? 'Leave both split fields blank to use the scheduled split for the next instalment.'
+                : 'For a bullet loan, enter principal and interest parts to split the payment; if left blank, the payment reduces principal first.'}
+            </p>
+          </>
+        )}
         <div className="form-grid form-grid-2">
           <Field label="Payment date" htmlFor="pay-date">
             <input

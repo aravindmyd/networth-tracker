@@ -156,6 +156,8 @@ export type AssetCategory =
   | 'real_estate'
   | 'nps'
   | 'epf'
+  | 'fd'
+  | 'rd'
   | 'gold'
   | 'silver'
   | 'stocks'
@@ -179,6 +181,7 @@ export interface Asset {
   valuation_on: string | null;
   notes: string | null;
   details: Record<string, unknown>;
+  xirr_pct: string | null;
 }
 
 export interface AssetUpdateInput {

@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from wealthtracker.domain.amortization import emi_amount
 from wealthtracker.domain.dates import add_months
+from wealthtracker.domain.gold_loan import gold_interest_paise
 from wealthtracker.models import Household, Loan, LoanScheduleItem
 from wealthtracker.schemas import (
     CloseLoanRequest,
@@ -16,6 +17,11 @@ from wealthtracker.schemas import (
 )
 from wealthtracker.services import loans as loans_service
 from wealthtracker.services.errors import DomainError
+
+
+def gold_remaining(principal: int, rate: str, start: date) -> int:
+    days = max((date.today() - start).days, 0)
+    return principal + gold_interest_paise(principal, rate, days)
 
 
 async def test_create_loan_builds_schedule(session):
@@ -108,6 +114,121 @@ async def test_partial_payment_split_matches_amount(session):
         int(loan.principal_paise) - payment.principal_paise
     )
     assert refreshed.remaining_total_paise == initial_remaining - partial
+
+
+async def test_gold_payment_clears_accrued_interest_then_principal(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+
+    start = date.today() - timedelta(days=365)
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Gold pledge",
+            type="gold",
+            principal_paise=10_000_000,  # ₹1,00,000
+            annual_rate_pct="10",
+            start_on=start,
+            maturity_on=start + timedelta(days=730),
+        ),
+    )
+    # One full year of accrued interest is included in the remaining total.
+    assert loan.remaining_total_paise == 11_000_000
+
+    first_date = start + timedelta(days=182)  # about six months later
+    first = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=5_000_000, on=first_date)
+    )
+    first_interest = gold_interest_paise(10_000_000, "10", 182)
+    assert first.interest_paise == first_interest
+    assert first.principal_paise == 5_000_000 - first_interest
+    principal_after_first = 10_000_000 - first.principal_paise
+    assert loan.outstanding_principal_paise == principal_after_first
+    assert loan.remaining_total_paise == principal_after_first
+
+    second_date = first_date + timedelta(days=60)
+    second = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=1_000_000, on=second_date)
+    )
+    second_interest = gold_interest_paise(principal_after_first, "10", 60)
+    assert second.interest_paise == second_interest
+    assert second.principal_paise == 1_000_000 - second_interest
+    principal_after_second = principal_after_first - second.principal_paise
+    assert loan.outstanding_principal_paise == principal_after_second
+
+    # Viewing the loan later refreshes remaining total with interest accrued since payment.
+    await loans_service.refresh_loan_remaining(session, loan)
+    days_since = (date.today() - second_date).days
+    assert loan.remaining_total_paise == principal_after_second + gold_interest_paise(
+        principal_after_second, "10", days_since
+    )
+
+    # A payment date before the last payment is rejected instead of rewriting history.
+    with pytest.raises(DomainError, match="before the last payment date"):
+        await loans_service.record_payment(
+            session,
+            loan.id,
+            PaymentCreate(amount_paise=100_000, on=second_date - timedelta(days=1)),
+        )
+
+
+async def test_gold_payment_below_accrued_interest_leaves_principal_unchanged(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    start = date.today() - timedelta(days=365)
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Gold pledge",
+            type="gold",
+            principal_paise=10_000_000,
+            annual_rate_pct="10",
+            start_on=start,
+            maturity_on=start + timedelta(days=730),
+        ),
+    )
+    payment_date = start + timedelta(days=365)
+    payment = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=500_000, on=payment_date)
+    )
+    # ₹5,000 paid against ₹10,000 accrued interest: all of it is interest, principal unchanged.
+    assert payment.interest_paise == 500_000
+    assert payment.principal_paise == 0
+    assert loan.outstanding_principal_paise == 10_000_000
+    assert loan.remaining_total_paise == 10_500_000
+
+
+async def test_gold_prepayment_also_clears_interest_first(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    start = date.today() - timedelta(days=365)
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Gold pledge",
+            type="gold",
+            principal_paise=10_000_000,
+            annual_rate_pct="10",
+            start_on=start,
+            maturity_on=start + timedelta(days=730),
+        ),
+    )
+    payment = await loans_service.record_prepayment(
+        session,
+        loan.id,
+        PrepaymentCreate(
+            amount_paise=2_000_000,
+            on=start + timedelta(days=365),
+            mode="reduce_tenure",
+        ),
+    )
+    assert payment.is_prepayment is True
+    assert payment.interest_paise == 1_000_000
+    assert payment.principal_paise == 1_000_000
+    assert loan.outstanding_principal_paise == 9_000_000
 
 
 async def test_close_loan(session):
@@ -507,7 +628,9 @@ async def test_gold_loan_start_closing_dates_and_rate(session):
     assert loan.start_on == date(2026, 1, 15)
     assert loan.maturity_on == date(2026, 12, 15)  # 11 months after pledging
     assert loan.annual_rate_pct == Decimal("11.5")
-    assert loan.remaining_total_paise == 10_000_000
+    assert loan.remaining_total_paise == gold_remaining(
+        10_000_000, "11.5", date(2026, 1, 15)
+    )
     items = (
         (await session.execute(select(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id)))
         .scalars()
@@ -570,7 +693,9 @@ async def test_gold_loan_start_closing_dates_and_rate(session):
         ),
     )
     assert updated.principal_paise == 9_000_000
-    assert updated.remaining_total_paise == 9_000_000
+    assert updated.remaining_total_paise == gold_remaining(
+        9_000_000, "12.25", date(2026, 2, 10)
+    )
     assert updated.annual_rate_pct == Decimal("12.25")
     assert updated.start_on == date(2026, 2, 10)
     assert updated.maturity_on == date(2027, 1, 10)
