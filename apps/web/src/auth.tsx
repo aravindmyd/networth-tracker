@@ -12,6 +12,9 @@ import {
   api,
   ApiError,
   errorMessage,
+  forgetSession,
+  hasSessionHint,
+  rememberSession,
   setUnauthorizedHandler,
   type RegisterInput,
   type User,
@@ -35,19 +38,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
 
-  // Any 401 from a protected endpoint clears the user; RequireAuth then redirects to /login.
+  // Any 401 from a protected endpoint clears the user and stale readable hints;
+  // RequireAuth then redirects to /login.
   useEffect(() => {
-    setUnauthorizedHandler(() => setUser(null));
+    setUnauthorizedHandler(() => {
+      forgetSession();
+      setUser(null);
+    });
     return () => setUnauthorizedHandler(null);
   }, []);
 
   const refresh = useCallback(async () => {
     try {
       const result = await api.me();
+      rememberSession(result.csrf_token);
       setUser(result.user);
       setBootError(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
+        forgetSession();
         setUser(null);
       } else {
         setBootError(errorMessage(err));
@@ -57,6 +66,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    const pathname = window.location.pathname;
+    const protectedRoute =
+      pathname === '/' ||
+      [
+        '/assets',
+        '/loans',
+        '/insurance',
+        '/businesses',
+        '/history',
+        '/notifications',
+        '/settings',
+        '/oauth/consent',
+      ].some((path) => pathname === path || pathname.startsWith(`${path}/`));
+    // Skip the /auth/me probe on public/auth/not-found pages with no readable
+    // hint. Known protected routes still probe so a valid HttpOnly session can
+    // recover even if both readable hints were cleared.
+    if (!protectedRoute && !hasSessionHint()) {
+      setLoading(false);
+      return;
+    }
     refresh().finally(() => {
       if (!cancelled) setLoading(false);
     });
@@ -67,22 +96,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const result = await api.login({ email, password });
+    rememberSession(result.csrf_token);
     setUser(result.user);
     setBootError(null);
   }, []);
 
   const register = useCallback(async (input: RegisterInput) => {
     const result = await api.register(input);
+    rememberSession(result.csrf_token);
     setUser(result.user);
     setBootError(null);
   }, []);
 
   const logout = useCallback(async () => {
     await api.logout();
+    forgetSession();
     setUser(null);
   }, []);
 
   const clearUser = useCallback(() => {
+    forgetSession();
     setUser(null);
   }, []);
 
@@ -108,13 +141,13 @@ function FullPageMessage({
   action?: ReactNode;
 }) {
   return (
-    <div className="center-page">
+    <main className="center-page">
       <div className="center-inner">
         <p className="serif auth-brand">Wealth Tracker</p>
         {children}
         {action && <div className="center-action">{action}</div>}
       </div>
-    </div>
+    </main>
   );
 }
 

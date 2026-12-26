@@ -263,7 +263,7 @@ export default function BusinessDetailPage() {
   const tabs: TabOption<BusinessTab>[] = [
     { value: 'overview', label: 'Overview' },
     { value: 'transactions', label: `Transactions (${summary.transactions.length})` },
-    { value: 'profit', label: 'Profit History' },
+    { value: 'profit', label: 'Profit history' },
     { value: 'members', label: `Members (${summary.by_owner.length})` },
   ];
 
@@ -325,19 +325,19 @@ export default function BusinessDetailPage() {
 
       <div className="summary-cards summary-cards-4 business-summary">
         <StatCard
-          label="Business Capital"
+          label="Business capital"
           value={formatInr(summary.capital_balance_paise)}
           icon={<IconBusiness size={20} />}
           tone="blue"
         />
         <StatCard
-          label="Total Invested"
+          label="Total invested"
           value={formatInr(summary.total_invested_paise)}
           icon={<IconWallet size={20} />}
           tone="blue"
         />
         <StatCard
-          label="Profit Earned"
+          label="Profit earned"
           value={formatInr(summary.total_profit_paise)}
           icon={<IconTrendingUp size={20} />}
           tone={summary.total_profit_paise < 0 ? 'red' : 'green'}
@@ -374,7 +374,7 @@ export default function BusinessDetailPage() {
           <section className="card contributions-card">
             <div className="card-head">
               <div>
-                <h2>Capital Contributions</h2>
+                <h2>Capital contributions</h2>
                 <p className="card-sub">Member capital accounts</p>
               </div>
             </div>
@@ -383,7 +383,12 @@ export default function BusinessDetailPage() {
                 Add an investment transaction to start member capital accounts.
               </EmptyState>
             ) : (
-              <div className="table-scroll in-card">
+              <div
+                className="table-scroll in-card"
+                role="region"
+                aria-label="Capital contributions"
+                tabIndex={0}
+              >
                 <table className="data-table compact-table contributions-table">
                   <thead>
                     <tr>
@@ -418,7 +423,7 @@ export default function BusinessDetailPage() {
           <section className="card profit-chart-card">
             <div className="card-head">
               <div>
-                <h2>Monthly Profit History</h2>
+                <h2>Monthly profit history</h2>
                 <p className="card-sub">
                   {chartMonths.length > 0
                     ? `Last ${chartMonths.length} ${chartMonths.length === 1 ? 'month' : 'months'}`
@@ -515,7 +520,7 @@ export default function BusinessDetailPage() {
                 setTxnSheet({ mode: 'add' });
               }}
             >
-              <IconPlus size={16} /> Add Transaction
+              <IconPlus size={16} /> Add transaction
             </button>
           </div>
 
@@ -544,7 +549,12 @@ export default function BusinessDetailPage() {
             </div>
           ) : (
             <>
-              <div className="table-card desktop-only">
+              <div
+                className="table-card desktop-only"
+                role="region"
+                aria-label="Business transactions table"
+                tabIndex={0}
+              >
                 <table className="data-table statement-table">
                   <thead>
                     <tr>
@@ -553,10 +563,12 @@ export default function BusinessDetailPage() {
                       <th scope="col">Member</th>
                       <th scope="col" className="num">Investment</th>
                       <th scope="col" className="num">Reinvested</th>
-                      <th scope="col" className="num">Taken Out</th>
+                      <th scope="col" className="num">Taken out</th>
                       <th scope="col" className="num">Withdrawn</th>
-                      <th scope="col" className="num">Balance After</th>
-                      <th scope="col" aria-label="Actions" />
+                      <th scope="col" className="num">Balance after</th>
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -637,7 +649,7 @@ export default function BusinessDetailPage() {
         <section className="card business-table-card">
           <div className="card-head">
             <div>
-              <h2>Profit History</h2>
+              <h2>Profit history</h2>
               <p className="card-sub">Monthly profit, capital movement and return</p>
             </div>
           </div>
@@ -646,18 +658,23 @@ export default function BusinessDetailPage() {
               Add transactions to build the month-by-month profit history.
             </EmptyState>
           ) : (
-            <div className="table-scroll in-card">
+            <div
+              className="table-scroll in-card"
+              role="region"
+              aria-label="Monthly profit history"
+              tabIndex={0}
+            >
               <table className="data-table statement-table">
                 <thead>
                   <tr>
                     <th scope="col">Month</th>
-                    <th scope="col" className="num">Opening Capital</th>
+                    <th scope="col" className="num">Opening capital</th>
                     <th scope="col" className="num">Invested</th>
-                    <th scope="col" className="num">Profit Earned</th>
+                    <th scope="col" className="num">Profit earned</th>
                     <th scope="col" className="num">Reinvested</th>
-                    <th scope="col" className="num">Taken Out</th>
+                    <th scope="col" className="num">Taken out</th>
                     <th scope="col" className="num">Withdrawn</th>
-                    <th scope="col" className="num">Closing Capital</th>
+                    <th scope="col" className="num">Closing capital</th>
                     <th scope="col" className="num">Return</th>
                   </tr>
                 </thead>
@@ -712,18 +729,25 @@ export default function BusinessDetailPage() {
               Members appear here once they have an investment, profit or withdrawal recorded.
             </EmptyState>
           ) : (
-            <div className="table-scroll in-card">
+            <div
+              className="table-scroll in-card"
+              role="region"
+              aria-label="Family member capital accounts"
+              tabIndex={0}
+            >
               <table className="data-table statement-table members-table">
                 <thead>
                   <tr>
                     <th scope="col">Member</th>
-                    <th scope="col" className="num">Capital Balance</th>
+                    <th scope="col" className="num">Capital balance</th>
                     <th scope="col" className="num">Invested</th>
-                    <th scope="col" className="num">Profit Earned</th>
+                    <th scope="col" className="num">Profit earned</th>
                     <th scope="col" className="num">Ownership</th>
                     <th scope="col" className="num">XIRR</th>
-                    <th scope="col" className="num">Simple Return</th>
-                    <th scope="col" aria-label="Actions" />
+                    <th scope="col" className="num">Simple return</th>
+                    <th scope="col">
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -911,7 +935,7 @@ function TransactionSheet({
   return (
     <Sheet
       open
-      title={initial ? 'Edit Transaction' : 'Add Transaction'}
+      title={initial ? 'Edit transaction' : 'Add transaction'}
       onClose={onClose}
     >
       <p className="sheet-lede">
@@ -972,7 +996,7 @@ function TransactionSheet({
               onChange={(event) => setAmount(event.target.value)}
               placeholder={kind === 'profit' ? 'e.g. 200000' : kind === 'capital_withdrawal' ? 'e.g. 50000' : 'e.g. 1000000'}
               autoComplete="off"
-              autoFocus
+              data-autofocus
             />
           </Field>
           <Field label="Date" htmlFor="txn-date">
@@ -1022,7 +1046,7 @@ function TransactionSheet({
         {error && <ErrorNote message={error} />}
         <div className="form-actions sheet-actions">
           <button type="submit" className="btn" disabled={busy}>
-            {busy ? 'Saving…' : initial ? 'Save changes' : 'Add Transaction'}
+            {busy ? 'Saving…' : initial ? 'Save changes' : 'Add transaction'}
           </button>
           <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
             Cancel

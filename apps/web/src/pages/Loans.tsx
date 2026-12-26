@@ -61,7 +61,7 @@ const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
   },
   all: {
     title: 'No loans yet',
-    body: 'Use Add Loan to record a personal, shop or gold loan.',
+    body: 'Use Add loan to record a personal, shop or gold loan.',
   },
 };
 
@@ -183,25 +183,25 @@ export default function LoansPage() {
     const isActive = loan.status === 'active';
     return [
       {
-        label: 'Mark as Paid',
+        label: 'Mark as paid',
         icon: <IconCheck size={16} />,
         onSelect: () => openPayment(loan, 'mark'),
         disabled: !isActive || loan.tenure_months <= 0 || loan.emi_paise <= 0,
       },
       {
-        label: 'Record Partial Payment',
+        label: 'Record partial payment',
         icon: <IconCreditCard size={16} />,
         onSelect: () => openPayment(loan, 'partial'),
         disabled: !isActive,
       },
       {
-        label: 'Add Payment with Date',
+        label: 'Add payment with date',
         icon: <IconCalendar size={16} />,
         onSelect: () => openPayment(loan, 'dated'),
         disabled: !isActive,
       },
       {
-        label: 'View Payment History',
+        label: 'View payment history',
         icon: <IconList size={16} />,
         onSelect: () => openPayment(loan, 'history'),
       },
@@ -242,7 +242,7 @@ export default function LoansPage() {
             </button>
           ) : (
             <button type="button" className="btn" onClick={openForm}>
-              <IconPlus size={16} /> Add Loan
+              <IconPlus size={16} /> Add loan
             </button>
           )
         }
@@ -267,7 +267,7 @@ export default function LoansPage() {
         <>
           <div className="summary-cards summary-cards-3">
             <StatCard
-              label="Remaining Total"
+              label="Remaining total"
               value={formatInr(remainingTotal)}
               hint={`Outstanding Principal ${formatInr(principalOutstanding)}`}
               icon={<IconCreditCard size={20} />}
@@ -280,7 +280,7 @@ export default function LoansPage() {
               tone="blue"
             />
             <StatCard
-              label="Active Loans"
+              label="Active loans"
               value={activeLoans.length}
               icon={<IconLoans size={20} />}
               tone="green"
@@ -335,17 +335,24 @@ export default function LoansPage() {
             </div>
           ) : (
             <>
-              <div className="table-card desktop-only">
+              <div
+                className="table-card desktop-only"
+                role="region"
+                aria-label="Loans table"
+                tabIndex={0}
+              >
                 <table className="data-table loans-table">
                   <thead>
                     <tr>
                       <th scope="col">Loan ↑</th>
-                      <th scope="col">Lender / Type</th>
+                      <th scope="col">Lender / type</th>
                       <th scope="col" className="num">Outstanding</th>
                       <th scope="col" className="num">EMI</th>
                       <th scope="col">Progress</th>
-                      <th scope="col">Last Payment / Closed</th>
-                      <th scope="col" aria-label="Actions" />
+                      <th scope="col">Last payment / closed</th>
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -405,7 +412,7 @@ export default function LoansPage() {
                               buttonClassName="btn-outline btn-sm record-payment-btn"
                               trigger={
                                 <>
-                                  Record Payment <IconChevronDown size={14} />
+                                  Record payment <IconChevronDown size={14} />
                                 </>
                               }
                               menuWidth={226}
@@ -420,7 +427,7 @@ export default function LoansPage() {
                                 to: `/loans/${loan.id}`,
                               },
                               {
-                                label: 'View Payment History',
+                                label: 'View payment history',
                                 icon: <IconList size={15} />,
                                 onSelect: () => openPayment(loan, 'history'),
                               },
@@ -534,7 +541,7 @@ function LoanMobileCard({
             buttonClassName="btn-outline btn-sm record-payment-btn"
             trigger={
               <>
-                Record Payment <IconChevronDown size={14} />
+                Record payment <IconChevronDown size={14} />
               </>
             }
             align="start"
@@ -552,7 +559,7 @@ function LoanMobileCard({
               to: `/loans/${loan.id}`,
             },
             {
-              label: 'View Payment History',
+              label: 'View payment history',
               icon: <IconList size={15} />,
               onSelect: () => onOpenPayment(loan, 'history'),
             },
@@ -641,7 +648,7 @@ function PaymentDialog({
       return byDate !== 0 ? byDate : b.id - a.id;
     });
     return (
-      <Sheet open title={`Payment History · ${loan.name}`} onClose={onClose} size="wide">
+      <Sheet open title={`Payment history · ${loan.name}`} onClose={onClose} size="wide">
         {loading && !payments && <Loading label="Loading payments…" />}
         {error && <ErrorBlock message={error} onRetry={reload} />}
         {payments && payments.length === 0 && (
@@ -655,7 +662,12 @@ function PaymentDialog({
               {ordered.length} {ordered.length === 1 ? 'payment' : 'payments'} recorded for{' '}
               {loan.name}.
             </p>
-            <div className="table-scroll history-table-wrap">
+            <div
+              className="table-scroll history-table-wrap"
+              role="region"
+              aria-label="Loan payment history"
+              tabIndex={0}
+            >
               <table className="data-table payment-history-table">
                 <thead>
                   <tr>
@@ -692,7 +704,7 @@ function PaymentDialog({
 
   if (mode === 'mark') {
     return (
-      <Sheet open title="Mark as Paid" onClose={onClose}>
+      <Sheet open title="Mark as paid" onClose={onClose}>
         <p className="sheet-lede">
           Record the next EMI of <strong className="fig">{formatInr(loan.emi_paise)}</strong> for{' '}
           <strong>{loan.name}</strong> as paid today, using the scheduled principal and interest
@@ -715,7 +727,7 @@ function PaymentDialog({
         {formError && <ErrorNote message={formError} />}
         <div className="form-actions sheet-actions">
           <button type="button" className="btn" onClick={() => void handleMarkPaid()} disabled={busy}>
-            {busy ? 'Recording…' : 'Mark as Paid'}
+            {busy ? 'Recording…' : 'Mark as paid'}
           </button>
           <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
             Cancel
@@ -730,7 +742,7 @@ function PaymentDialog({
   return (
     <Sheet
       open
-      title={isPartial ? 'Record Partial Payment' : 'Add Payment with Date'}
+      title={isPartial ? 'Record partial payment' : 'Add payment with date'}
       onClose={onClose}
     >
       <p className="sheet-lede">
@@ -757,7 +769,7 @@ function PaymentDialog({
             onChange={(event) => setAmount(event.target.value)}
             placeholder={isPartial ? 'e.g. 25000' : 'e.g. 48117'}
             autoComplete="off"
-            autoFocus
+            data-autofocus
           />
         </Field>
         {!isPartial && (

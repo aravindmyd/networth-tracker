@@ -72,7 +72,7 @@ export default function BusinessesPage() {
         sub={subtitleParts.join(' · ')}
         actions={
           <Link to="/assets?category=business&new=1" className="btn">
-            <IconPlus size={16} /> Add Business
+            <IconPlus size={16} /> Add business
           </Link>
         }
       />
@@ -85,19 +85,19 @@ export default function BusinessesPage() {
         <>
           <div className="summary-cards summary-cards-3">
             <StatCard
-              label="Total Capital"
+              label="Total capital"
               value={formatInr(totalCapital)}
               icon={<IconBusiness size={20} />}
               tone="blue"
             />
             <StatCard
-              label="Total Invested"
+              label="Total invested"
               value={formatInr(totalInvested)}
               icon={<IconUsers size={20} />}
               tone="blue"
             />
             <StatCard
-              label="Profit Earned"
+              label="Profit earned"
               value={formatInr(totalProfit)}
               icon={<IconTrendingUp size={20} />}
               tone="green"
@@ -116,7 +116,12 @@ export default function BusinessesPage() {
             </div>
           ) : (
             <>
-              <div className="table-card desktop-only">
+              <div
+                className="table-card desktop-only"
+                role="region"
+                aria-label="Businesses table"
+                tabIndex={0}
+              >
                 <table className="data-table businesses-table">
                   <thead>
                     <tr>
@@ -124,9 +129,11 @@ export default function BusinessesPage() {
                       <th scope="col" className="num">Members</th>
                       <th scope="col" className="num">Capital</th>
                       <th scope="col" className="num">Invested</th>
-                      <th scope="col" className="num">Profit Earned</th>
+                      <th scope="col" className="num">Profit earned</th>
                       <th scope="col" className="num">XIRR</th>
-                      <th scope="col" aria-label="Actions" />
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>

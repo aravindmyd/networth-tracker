@@ -55,7 +55,7 @@ interface DashboardData {
 }
 
 const CLASS_COLORS: Record<AssetClass, string> = {
-  business: '#387ED1',
+  business: '#2F6FBD',
   equity: '#5B9BE3',
   real_estate: '#8AB9ED',
   debt: '#A8CEF4',
@@ -364,6 +364,7 @@ function DashboardContent({
   const chartHistory = filteredView ? [] : sortedHistory.slice(-12);
   const chartPoints = chartHistory.map((snapshot) => ({
     label: formatMonthShort(snapshot.month),
+    fullLabel: formatMonth(snapshot.month),
     value: snapshot.net_worth_paise,
   }));
   const firstSnapshot = chartHistory[0];
@@ -388,7 +389,7 @@ function DashboardContent({
       <div className="dash-stats">
         <StatCard
           className="stat-card-networth"
-          label="Net Worth"
+          label="Net worth"
           value={formatInr(nw.net_worth_paise)}
           hint={
             netWorthChange.hint ? (
@@ -400,7 +401,7 @@ function DashboardContent({
           tone="blue"
         />
         <StatCard
-          label="Total Assets"
+          label="Total assets"
           value={formatInr(nw.assets_paise)}
           hint={
             assetsChange.hint ? (
@@ -412,7 +413,7 @@ function DashboardContent({
           tone="blue"
         />
         <StatCard
-          label="Total Liabilities"
+          label="Total liabilities"
           value={formatInr(nw.liabilities_paise)}
           hint={
             liabilitiesChange.hint ? (
@@ -424,7 +425,7 @@ function DashboardContent({
           tone={nw.liabilities_paise > 0 ? 'red' : 'neutral'}
         />
         <StatCard
-          label="Total Invested"
+          label="Total invested"
           value={formatInr(nw.invested_paise)}
           hint={
             investedChange.hint ? (
@@ -497,7 +498,7 @@ function DashboardContent({
         <section className="card allocation-card" aria-label="Asset allocation">
           <div className="card-head">
             <div>
-              <h2>Asset Allocation</h2>
+              <h2>Asset allocation</h2>
               <p className="card-sub">{scopeNote} · by current value</p>
             </div>
             <Link to="/assets" className="card-link">
@@ -542,7 +543,7 @@ function DashboardContent({
         <section className="card loan-summary-card" aria-label="Loan summary">
           <div className="card-head">
             <div>
-              <h2>Loan Summary</h2>
+              <h2>Loan summary</h2>
               <p className="card-sub">
                 {activeLoans.length === 0
                   ? 'No active loans'
@@ -595,7 +596,7 @@ function DashboardContent({
           <section className="card trend-card" aria-label="Net worth over time">
             <div className="card-head">
               <div>
-                <h2>Net Worth Trend</h2>
+                <h2>Net worth trend</h2>
                 <p className="card-sub">
                   {chartHistory.length === 1
                     ? 'One snapshot so far'
@@ -615,7 +616,7 @@ function DashboardContent({
         <section className="card activity-card" aria-label="Recent activity">
           <div className="card-head">
             <div>
-              <h2>Recent Activity</h2>
+              <h2>Recent activity</h2>
               <p className="card-sub">Latest changes across your household</p>
             </div>
             <Link to="/history" className="card-link">

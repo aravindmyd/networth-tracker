@@ -3,11 +3,14 @@ import {
   useId,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { formatDate } from '../format';
+import { focusAdjacentTabStop } from '../focus';
+import { isTopModal, pushModal, removeModal } from '../modalStack';
 import {
   IconChevronLeft,
   IconClose,
@@ -157,17 +160,36 @@ export function Field({
   );
 }
 
+function focusLostToBody(): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body || active === document.documentElement;
+}
+
 export function ErrorNote({ message }: { message: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // Only recover focus when a disabled submit dropped it to <body>; never
+    // steal focus from a field or button the user is still on. role=alert
+    // provides the announcement either way.
+    if (focusLostToBody()) ref.current?.focus();
+  }, [message]);
   return (
-    <p className="form-error" role="alert">
+    <p ref={ref} className="form-error" role="alert" tabIndex={-1}>
       {message}
     </p>
   );
 }
 
 export function Notice({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const contentKey =
+    typeof children === 'string' || typeof children === 'number' ? String(children) : '';
+  useEffect(() => {
+    if (!contentKey) return;
+    if (focusLostToBody()) ref.current?.focus();
+  }, [contentKey]);
   return (
-    <p className="notice" role="status">
+    <p ref={ref} className="notice" role="status" tabIndex={-1}>
       {children}
     </p>
   );
@@ -318,13 +340,45 @@ export function ActionMenu({
     document.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', close);
     window.addEventListener('scroll', close, true);
+    const focusFrame = window.requestAnimationFrame(() => {
+      menuRef.current
+        ?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+        ?.focus();
+    });
     return () => {
+      window.cancelAnimationFrame(focusFrame);
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', close);
       window.removeEventListener('scroll', close, true);
     };
   }, [open]);
+
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [],
+    );
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(index + 1 + items.length) % items.length].focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length].focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      const direction = event.shiftKey ? -1 : 1;
+      setOpen(false);
+      focusAdjacentTabStop(buttonRef.current, direction);
+    }
+  }
 
   return (
     <span className={`action-menu-wrap${className ? ` ${className}` : ''}`}>
@@ -348,6 +402,7 @@ export function ActionMenu({
             role="menu"
             aria-label={label}
             style={{ top: coords.top, left: coords.left, width: coords.width }}
+            onKeyDown={handleMenuKeyDown}
           >
             {actions.map((action) => {
               const content = (
@@ -378,8 +433,9 @@ export function ActionMenu({
                   className={itemClass}
                   disabled={action.disabled}
                   onClick={() => {
-                    setOpen(false);
+                    buttonRef.current?.focus();
                     action.onSelect?.();
+                    setOpen(false);
                   }}
                 >
                   {content}
@@ -387,7 +443,7 @@ export function ActionMenu({
               );
             })}
           </div>,
-          document.body,
+          document.getElementById('main-content') ?? document.body,
         )}
     </span>
   );
@@ -409,21 +465,75 @@ export function Sheet({
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
+    const modalToken = pushModal();
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusable = () => {
+      const root = sheetRef.current;
+      if (!root) return [] as HTMLElement[];
+      return Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCloseRef.current();
+      if (!isTopModal(modalToken)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !sheetRef.current?.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !sheetRef.current?.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    closeRef.current?.focus();
+    const root = sheetRef.current;
+    if (!root?.contains(document.activeElement)) {
+      const preferred = root?.querySelector<HTMLElement>('[data-autofocus]');
+      const field =
+        preferred ??
+        root?.querySelector<HTMLElement>(
+          'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
+        );
+      (field ?? closeRef.current)?.focus();
+    }
     return () => {
+      removeModal(modalToken);
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
+      const previous = previousFocusRef.current;
+      if (previous && previous.isConnected) {
+        previous.focus({ preventScroll: true });
+      } else {
+        document.getElementById('main-content')?.focus({ preventScroll: true });
+      }
+      previousFocusRef.current = null;
     };
   }, [open]);
 
@@ -432,6 +542,7 @@ export function Sheet({
   return (
     <div className="sheet-backdrop" onClick={() => onCloseRef.current()}>
       <div
+        ref={sheetRef}
         className={`sheet${size === 'wide' ? ' sheet-wide' : ''}`}
         role="dialog"
         aria-modal="true"

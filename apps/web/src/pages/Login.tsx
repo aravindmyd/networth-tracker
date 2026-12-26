@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
@@ -7,6 +7,7 @@ import { completeAuthNavigation, isBackendNavigationPath, safeNextPath } from '.
 
 interface LocationState {
   from?: { pathname?: string; search?: string };
+  signedOut?: boolean;
 }
 
 export default function LoginPage() {
@@ -21,6 +22,8 @@ export default function LoginPage() {
     ? `${fromPath}${state?.from?.search ?? ''}`
     : null;
   const target = nextPath ?? safeNextPath(statePath) ?? '/';
+  const justSignedOut = Boolean((location.state as LocationState | null)?.signedOut);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,6 +35,20 @@ export default function LoginPage() {
       window.location.replace(target);
     }
   }, [user, target]);
+
+  useEffect(() => {
+    if (user) return;
+    let intended = justSignedOut;
+    try {
+      if (window.sessionStorage.getItem('wt.justSignedOut') === '1') {
+        intended = true;
+        window.sessionStorage.removeItem('wt.justSignedOut');
+      }
+    } catch {
+      // Ignore storage failures; location state still covers the normal path.
+    }
+    if (intended) headingRef.current?.focus({ preventScroll: true });
+  }, [justSignedOut, user]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,10 +77,12 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="auth-page">
+    <main className="auth-page">
       <div className="auth-inner">
         <p className="serif auth-brand">Wealth Tracker</p>
-        <h1 className="serif auth-title">Sign in</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="serif auth-title">
+          Sign in
+        </h1>
         <p className="auth-lede muted">A household ledger for net worth, assets, loans and insurance.</p>
 
         <form className="form auth-form" onSubmit={handleSubmit} noValidate>
@@ -128,6 +147,6 @@ export default function LoginPage() {
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

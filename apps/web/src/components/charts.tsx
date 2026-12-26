@@ -144,7 +144,7 @@ export function ProfitBarChart({
                 width={barWidth}
                 height={Math.max(height, 0)}
                 rx="3"
-                fill="#387ED1"
+                fill="var(--primary)"
               >
                 <title>{`${formatMonthTick(point.month)}: ${formatCompact(value)}`}</title>
               </rect>

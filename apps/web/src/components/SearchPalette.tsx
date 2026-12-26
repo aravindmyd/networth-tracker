@@ -4,6 +4,7 @@ import { api, type Asset, type Loan, type Policy } from '../api';
 import { useApi } from '../useApi';
 import { formatInr } from '../format';
 import { categoryLabel, loanTypeLabel, policyCategoryLabel } from '../labels';
+import { isTopModal, pushModal, removeModal } from '../modalStack';
 import {
   IconAssets,
   IconBell,
@@ -40,6 +41,10 @@ export function SearchPalette({
 }) {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
+  const modalTokenRef = useRef<symbol | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const { data, loading, error } = useApi<SearchData>(
@@ -56,13 +61,30 @@ export function SearchPalette({
 
   useEffect(() => {
     if (!open) return;
+    const modalToken = pushModal();
+    modalTokenRef.current = modalToken;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery('');
     setActive(0);
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    window.setTimeout(() => inputRef.current?.focus(), 0);
+    const focusFrame = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => {
+      removeModal(modalToken);
+      if (modalTokenRef.current === modalToken) modalTokenRef.current = null;
+      window.cancelAnimationFrame(focusFrame);
       document.body.style.overflow = previous;
+      const previousFocus = previousFocusRef.current;
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      } else {
+        const fallback = Array.from(
+          document.querySelectorAll<HTMLElement>('.topbar-search, .mnav-more'),
+        ).find((element) => element.getClientRects().length > 0);
+        fallback?.focus({ preventScroll: true });
+      }
+      previousFocusRef.current = null;
     };
   }, [open]);
 
@@ -123,6 +145,13 @@ export function SearchPalette({
     setActive(0);
   }, [query]);
 
+  useEffect(() => {
+    const activeOption = listboxRef.current?.querySelector<HTMLElement>(
+      '[role="option"][aria-selected="true"]',
+    );
+    activeOption?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, results]);
+
   if (!open) return null;
 
   function go(item: ResultItem | undefined) {
@@ -131,10 +160,40 @@ export function SearchPalette({
     navigate(item.to);
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const modalToken = modalTokenRef.current;
+    if (modalToken && !isTopModal(modalToken)) return;
     if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
       onClose();
-    } else if (event.key === 'ArrowDown') {
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const items = Array.from(
+      panel.querySelectorAll<HTMLElement>(
+        'input:not([disabled]):not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.getClientRects().length > 0);
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || !panel.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !panel.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActive((index) => Math.min(index + 1, Math.max(results.length - 1, 0)));
     } else if (event.key === 'ArrowUp') {
@@ -147,21 +206,30 @@ export function SearchPalette({
   }
 
   let lastGroup = '';
+  const activeOptionId =
+    results[active] !== undefined ? `search-option-${results[active].key}` : undefined;
 
   return (
     <div className="command-backdrop" onMouseDown={onClose}>
       <div
+        ref={panelRef}
         className="command-panel"
         role="dialog"
         aria-modal="true"
         aria-label="Search Wealth Tracker"
         onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={handlePanelKeyDown}
       >
         <div className="command-input-row">
           <IconSearch size={18} />
           <input
             ref={inputRef}
             type="search"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="search-results"
+            aria-autocomplete="list"
+            aria-activedescendant={activeOptionId}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
@@ -171,7 +239,13 @@ export function SearchPalette({
           />
           <kbd>Esc</kbd>
         </div>
-        <div className="command-results">
+        <div
+          ref={listboxRef}
+          id="search-results"
+          className="command-results"
+          role="listbox"
+          aria-label="Search results"
+        >
           {loading && !data && <p className="command-state muted">Searching your ledger…</p>}
           {error && <p className="command-state field-error">{error}</p>}
           {data && results.length === 0 && (
@@ -181,10 +255,18 @@ export function SearchPalette({
             const showGroup = item.group !== lastGroup;
             lastGroup = item.group;
             return (
-              <div key={item.key}>
-                {showGroup && <div className="command-group">{item.group}</div>}
+              <div key={item.key} role="presentation">
+                {showGroup && (
+                  <div className="command-group" role="presentation">
+                    {item.group}
+                  </div>
+                )}
                 <button
                   type="button"
+                  role="option"
+                  id={`search-option-${item.key}`}
+                  aria-selected={index === active}
+                  tabIndex={-1}
                   className={`command-item${index === active ? ' is-active' : ''}`}
                   onMouseEnter={() => setActive(index)}
                   onClick={() => go(item)}

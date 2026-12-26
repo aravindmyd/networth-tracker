@@ -564,7 +564,12 @@ export default function LoanDetailPage() {
                   </div>
                 </section>
               )}
-              <div className="table-scroll">
+              <div
+                className="table-scroll"
+                role="region"
+                aria-label="Loan payment history"
+                tabIndex={0}
+              >
                 <table className="ledger-table">
                   <thead>
                     <tr>
@@ -1035,7 +1040,12 @@ function EditLoanForm({
 
 function ScheduleTable({ items }: { items: ScheduleItem[] }) {
   return (
-    <div className="table-scroll">
+    <div
+      className="table-scroll"
+      role="region"
+      aria-label="Payment schedule"
+      tabIndex={0}
+    >
       <table className="ledger-table">
         <thead>
           <tr>

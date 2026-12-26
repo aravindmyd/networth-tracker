@@ -144,10 +144,22 @@ export function AgentAccessSection() {
   const oauthHeadingRef = useRef<HTMLHeadingElement>(null);
   const agentHeadingRef = useRef<HTMLHeadingElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const secretInputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (confirm) cancelRef.current?.focus();
   }, [confirm]);
+
+  useEffect(() => {
+    if (!createdToken) return;
+    const frame = window.requestAnimationFrame(() => {
+      secretInputRef.current?.scrollIntoView({ block: 'nearest' });
+      secretInputRef.current?.focus();
+      secretInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [createdToken]);
 
   const groupedOAuth = useMemo(() => {
     const groups = new Map<
@@ -216,6 +228,8 @@ export function AgentAccessSection() {
     if (actionBusy !== null) return;
     setConfirm(null);
     setActionError(null);
+    const trigger = triggerRef.current;
+    window.requestAnimationFrame(() => trigger?.focus());
   }
 
   async function confirmRevoke() {
@@ -422,17 +436,18 @@ export function AgentAccessSection() {
                       <button
                         type="button"
                         className="btn-quiet btn-sm"
-                        onClick={() =>
+                        onClick={(event) => {
+                          triggerRef.current = event.currentTarget;
                           askOAuthClient(
                             group.clientId,
                             group.clientName,
                             activeTokens.length,
-                          )
-                        }
+                          );
+                        }}
                         disabled={actionBusy !== null}
                         aria-label={`Revoke all OAuth tokens for ${group.clientName}`}
                       >
-                        Revoke all for client
+                        Revoke all
                       </button>
                     )}
                   </div>
@@ -487,7 +502,10 @@ export function AgentAccessSection() {
                               <button
                                 type="button"
                                 className="lnk-btn"
-                                onClick={() => askOAuthToken(token)}
+                                onClick={(event) => {
+                                  triggerRef.current = event.currentTarget;
+                                  askOAuthToken(token);
+                                }}
                                 disabled={actionBusy !== null}
                                 aria-label={`Revoke ${tokenKindLabel(token.kind).toLowerCase()} for ${group.clientName}`}
                               >
@@ -579,6 +597,7 @@ export function AgentAccessSection() {
             </div>
             <div className="agent-secret-value">
               <input
+                ref={secretInputRef}
                 className="input agent-secret-input"
                 type="text"
                 readOnly
@@ -701,7 +720,10 @@ export function AgentAccessSection() {
                     <button
                       type="button"
                       className="lnk-btn"
-                      onClick={() => askAgentToken(token)}
+                      onClick={(event) => {
+                        triggerRef.current = event.currentTarget;
+                        askAgentToken(token);
+                      }}
                       disabled={actionBusy !== null}
                       aria-label={`Revoke agent token ${token.name}`}
                     >

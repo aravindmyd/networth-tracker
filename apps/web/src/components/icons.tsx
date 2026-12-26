@@ -41,10 +41,10 @@ export function LogoMark({ size = 28, className }: { size?: number; className?: 
       fill="none"
       aria-hidden="true"
     >
-      <rect width="32" height="32" rx="8" fill="#EEF5FD" />
+      <rect width="32" height="32" rx="8" fill="#EAF3FD" />
       <path
         d="M6.5 21.5 11.5 9.5l4.5 7.2 4.5-7.2 4.5 12"
-        stroke="#387ED1"
+        stroke="#2F6FBD"
         strokeWidth="3"
         strokeLinecap="round"
         strokeLinejoin="round"

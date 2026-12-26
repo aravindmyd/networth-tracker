@@ -266,7 +266,7 @@ export default function InsurancePage() {
     filterName && (policies ?? []).length === 0
       ? `Add a policy for ${filterName}, or switch the header to Household to see all policies.`
       : category === 'all'
-        ? 'Use Add Policy to keep track of premiums, due dates and who is covered.'
+        ? 'Use Add policy to keep track of premiums, due dates and who is covered.'
         : 'No policies match this category. Choose All to see every policy.';
 
   return (
@@ -281,7 +281,7 @@ export default function InsurancePage() {
             </button>
           ) : (
             <button type="button" className="btn" onClick={openForm}>
-              <IconPlus size={16} /> Add Policy
+              <IconPlus size={16} /> Add policy
             </button>
           )
         }
@@ -342,13 +342,13 @@ export default function InsurancePage() {
         <>
           <div className="summary-cards summary-cards-3 insurance-summary">
             <StatCard
-              label="Active Policies"
+              label="Active policies"
               value={activeCount}
               icon={<IconInsurance size={20} />}
               tone="blue"
             />
             <StatCard
-              label="Annual Premium"
+              label="Annual premium"
               value={formatInr(
                 activePolicies.reduce((sum, policy) => sum + annualPremium(policy), 0),
               )}
@@ -356,7 +356,7 @@ export default function InsurancePage() {
               tone="blue"
             />
             <StatCard
-              label="Renewals in 30 Days"
+              label="Renewals in 30 days"
               value={reminders.length}
               icon={<IconBell size={20} />}
               tone={reminders.some((policy) => (daysUntil(policy.next_due_on ?? '') ?? 1) < 0) ? 'red' : 'green'}
@@ -404,17 +404,24 @@ export default function InsurancePage() {
             </div>
           ) : (
             <>
-              <div className="table-card desktop-only">
+              <div
+                className="table-card desktop-only"
+                role="region"
+                aria-label="Insurance policies table"
+                tabIndex={0}
+              >
                 <table className="data-table insurance-table">
                   <thead>
                     <tr>
                       <th scope="col">Policy</th>
                       <th scope="col">Provider</th>
                       <th scope="col">Type</th>
-                      <th scope="col" className="num">Premium (Annual)</th>
-                      <th scope="col">Next Due</th>
+                      <th scope="col" className="num">Premium (annual)</th>
+                      <th scope="col">Next due</th>
                       <th scope="col">Status</th>
-                      <th scope="col" aria-label="Actions" />
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -502,13 +509,13 @@ export default function InsurancePage() {
                       </div>
                       <div className="policy-mobile-grid">
                         <div>
-                          <div className="mobile-kv-label">Premium (Annual)</div>
+                          <div className="mobile-kv-label">Premium (annual)</div>
                           <div className="fig strong">
                             {annual > 0 ? formatInr(annual) : 'Not set'}
                           </div>
                         </div>
                         <div>
-                          <div className="mobile-kv-label">Next Due</div>
+                          <div className="mobile-kv-label">Next due</div>
                           <div className="fig">
                             {policy.next_due_on ? formatShortDate(policy.next_due_on) : 'Not set'}
                           </div>

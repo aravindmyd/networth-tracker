@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (docs sync after OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens and PWA/offline shell support).
+**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips and review hardening).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -53,7 +53,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
 - Verification baseline: **383 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW Node tests). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
+  build/typecheck + navigation/SW/chart Node tests). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens). REST agent tokens use existing `agent_tokens` table
   (no migration).
 
@@ -82,11 +82,13 @@ Built and no longer backlog: OAuth 2.1 MCP + Settings Agent access UI, REST agen
 self-service password reset, Settings Sessions UI + Settings UX pass, JSON backup/restore +
 CSV exports/CSV import for the eight supported modules + Settings Import & export UI, loan
 payment removal, month-end snapshots, upcoming obligations, reminders/in-app notifications,
-stale valuations, gold-loan interest accrual and recurring monthly investments.
+stale valuations, gold-loan interest accrual, recurring monthly investments, the PWA/offline
+shell, the full UI/UX responsive + accessibility pass and the History net-worth chart
+focus/axis/interactive-tooltip fix (`#26`, `#59`).
 
 Remaining priority:
-1. **UI/UX polish & verification** (remaining responsive/accessibility pass, browser smoke
-   for new screens including reminders/notifications; independent of backend changes)
+1. **UI follow-ups** (Asset Allocation donut interactivity `#60`; remaining smoke and
+   browser E2E; independent of backend changes)
 2. **Import/export remaining** (original Excel workbook importer blocked on a real example;
    CSV import for `business_transactions`, `investment_transactions`, `snapshots`,
    `custom_views`)
@@ -106,16 +108,16 @@ registration exposure and grant lifecycle before broad public MCP exposure.
 
 ---
 
-## 1. UI/UX pass (next)
+## 1. UI/UX pass (built)
 
-- [ ] Walk every screen at desktop/tablet/mobile widths (at least 1280px, 1024px, 768px,
+- [x] Walk every screen at desktop/tablet/mobile widths (at least 1280px, 1024px, 768px,
   390px): Dashboard, Assets, Asset detail, Loans, Loan detail, Insurance, History, Settings,
   Login, Register, NotFound, forms/dialogs. Fix overflow, cramped grids, touch targets and
   inconsistent spacing.
-- [ ] Re-check against `docs/DESIGN_GUIDE.md`: ledger rows/hairlines/double rules, no cards
+- [x] Re-check against `docs/DESIGN_GUIDE.md`: ledger rows/hairlines/double rules, no cards
   Inter typography, clean blue tokens, bordered cards, colour meanings, right-aligned tabular
   figures, sentence-case labels. No regressions to the insurance grid or mobile tables.
-- [ ] Audit forms and feedback: labels, validation messages, submit/loading/disabled states,
+- [x] Audit forms and feedback: labels, validation messages, submit/loading/disabled states,
   success notices, confirmation dialogs, empty states, API error presentation, focus
   management after dialogs/route changes, keyboard navigation, aria labels for charts/meters.
 - [x] Add a **Settings → Sessions** UI (the API `GET /auth/sessions`,
@@ -126,11 +128,14 @@ registration exposure and grant lifecycle before broad public MCP exposure.
 - [x] Settings UX pass: section cards, single-row sticky section navigator with responsive
   mobile chips, deep-link offsets, scroll spy, styled accessible file pickers, two-step CSV
   import layout and neutral disabled controls; smoke recorded in `docs/VALIDATION.md`.
-- [ ] Re-run headless Chromium UI smoke (desktop + 390px, 0 page errors) and record in
+- [x] Re-run headless Chromium UI smoke (desktop + 390px, 0 page errors) and record in
   `docs/VALIDATION.md`. Automated Playwright E2E is a separate later item.
 - [x] Check login/register UX copy for password policy and rate-limit feedback; ensure
   legacy short-password users can still sign in and are guided to change it.
-- [ ] Fix any bugs found without hiding them (add regression notes/tests where possible).
+- [x] Fix any bugs found without hiding them (add regression notes/tests where possible).
+- [x] Review follow-up hardening: overflow-safe deduplicated chart scale, dense-chart nearest-x/roving-tabindex interaction with Escape dismissal, modal stack (Cmd/Ctrl+K guard, Escape/Tab ownership), menu Tab to next/previous tabbable, mobile 16px inputs/40px+ targets, conditional error/notice focus (only after lost focus), combobox/listbox search palette, session-hint recovery without weakening cookies/auth, sign-out focus.
+- [x] Fix tracked bug **#59**: History/Dashboard net-worth chart now renders compact INR Y-axis labels with aligned gridlines and hover/focus/touch tooltips for every snapshot (including dense 24-point charts at 390px, single/tiny/negative/huge-value scales, Escape dismissal and roving keyboard focus); regression tests in `apps/web/tests/chart.test.mjs` (`npm run test:chart`, wired into `just ui-test`/CI).
+- [ ] **Asset Allocation donut interactivity (#60, queued):** hover/focus highlight, tooltip with category/amount/share, keyboard/touch support and optional drill-down action; not started in this pass.
 
 **Done when:** all screens pass the responsive/accessibility/design checklist, headless smoke
 has 0 page errors, and `docs/VALIDATION.md` records the pass.
@@ -625,7 +630,7 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   (`wt_agent_`, hashed, scoped `wealth:read`/`wealth:write`, household-bound) are separate
   and authenticate domain `/api/v1` endpoints only; management is cookie + CSRF.
 - **UI design system:** `docs/DESIGN_GUIDE.md` — clean blue Inter theme (white canvas,
-  `#387ED1` primary, bordered cards, colour meanings, mobile-first). Do not add a UI
+  `#2F6FBD` primary, bordered cards, colour meanings, mobile-first). Do not add a UI
   kit/state library without agreement.
 - **Data safety:** avoid hard deletes where history matters; use archive/restore/close/sale
   and explicit corrections; keep `activity_events`; never commit `.env`, databases,
