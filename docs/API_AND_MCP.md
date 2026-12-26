@@ -152,6 +152,65 @@ curl -sS -b /tmp/wt.cookies -X PUT "$BASE/api/v1/metal-rates/override" \
        "gold18k_per_gram":"7500","silver999_per_gram":"999","platinum999_per_gram":"2700"}'
 ```
 
+### Real estate rate valuation
+
+Real estate can instead be valued from `details.area_sqft` and `details.rate_paise_per_sqft`
+(positive integer paise per sq.ft; both supplied together):
+
+```sh
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{
+    "category": "real_estate",
+    "name": "Lakeview flat",
+    "invested_paise": 520000000,
+    "acquired_on": "2020-04-01",
+    "details": {
+      "area_sqft": 1200,
+      "rate_paise_per_sqft": 500000,
+      "base_price_paise": 500000000,
+      "registration_paise": 15000000,
+      "brokerage_paise": 5000000
+    }
+  }'
+# -> current_value_paise is calculated as 600000000 (1200 × 500000 paise/sq.ft)
+```
+
+When both area and rate are present, `current_value_paise = round_half_up(area × rate)` is
+authoritative: leave `current_value_paise` omitted/`0` (or exactly equal) on create/update —
+a divergent manual value returns `400` and manual `POST /api/v1/assets/{id}/valuations` is
+rejected while rate-driven (legacy or no-rate assets keep manual values and valuations).
+Real-estate `PATCH /api/v1/assets/{id}` `details` **merges** supplied keys into stored
+details, so `{"details":{"area_sqft":1300}}` keeps the existing rate/cost fields and
+recomputes with the stored rate; send `null` to clear a key (for example
+`{"details":{"rate_paise_per_sqft":null},"current_value_paise":900000000}` returns to manual
+mode while retaining rate history). Future `valuation_on` is rejected (`400`) for rate-driven
+create/update; legacy no-rate assets keep the existing future-date behaviour. Changing the
+rate or explicit valuation date updates `valuation_on`, adds/replaces the dated
+`details.rate_history` entry (same-date replacement preserves an existing note unless a new
+note is supplied), appends an `asset_valuations` row with `source="rate"`, and audits
+`asset.updated` plus `asset.valued`; this applies to active **and archived** assets. Sold
+rate-driven assets keep `current_value_paise = 0`: PATCHes containing `details`,
+`current_value_paise` or `valuation_on` keys return `400` (even explicit `null`), while
+metadata-only edits (name, owner, acquired date, notes) remain allowed via API and the SPA
+sold Edit form. Switching a category into `real_estate` with no incoming `details`
+re-validates stored details (malformed stored rate fields return `400`), rejects a stored
+future `valuation_on` for rate-driven results, and otherwise recomputes from stored details
+and rejects a divergent manual value. Validation bounds: area finite >0 ≤10,000,000 sq.ft (≤6 decimals),
+rate positive integer paise 1–1,000,000,000, rate requires area, computed value ≤9e15 paise,
+and `details.rate_history` ≤500 unique non-future ISO dates with notes ≤200 chars; input
+order is flexible (the server sorts ascending), duplicates/future dates are rejected, and
+both explicit >500-entry payloads and automatic appends beyond 500 return `400`. Removing
+the rate via `details` returns the asset to manual valuation while retaining history. JSON
+export/import preserves sold rate-driven properties with `current_value_paise = 0`; rate-
+carrying real-estate details and computed values are validated (sold must have 0), while
+older backups with no rate/rate-history fields preserve raw legacy details and manual
+values. CSV export/import/templates carry `details.rate_paise_per_sqft` and
+`details.rate_history`; CSV rows go through the asset service and always get strict
+validation. The SPA Add/Edit forms and Asset detail Property rate panel expose the same
+inputs, computed value preview, validation, same-date note preservation and newest-first
+rate history.
+
 More examples (business/investment ledgers, loans, insurance, income, metal rates) are in
 [`VALIDATION.md`](VALIDATION.md#manual-api-smoke-test). Note that the example password there
 is `WealthLedger#2026`; the old short demo password is no longer accepted for new accounts.

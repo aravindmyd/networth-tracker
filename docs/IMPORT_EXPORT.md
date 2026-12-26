@@ -40,7 +40,7 @@ Top-level shape (`format: "wealthtracker.export"`, `version: 1`):
 | `household` | `name`, `timezone`, `financial_year_start_month` |
 | `owners` | Family members (`name`, `active`) |
 | `custom_views` | Saved views (`name`, `members`) |
-| `assets` | Assets, each with nested `valuations`, `disposals`, `business_transactions` and `investment_transactions` (gold/silver purchase lots live in `details.metal_purchases`) |
+| `assets` | Assets, each with nested `valuations`, `disposals`, `business_transactions` and `investment_transactions` (gold/silver purchase lots live in `details.metal_purchases`; real-estate area/rate/rate-history live in `details.area_sqft`/`details.rate_paise_per_sqft`/`details.rate_history`; sold rate-driven assets export with `current_value_paise: 0` and restore as 0) |
 | `loans` | Loans, each with nested `schedule` items and `payments` |
 | `insurance_policies` | Policies, each with nested `premiums` |
 | `income` | Monthly take-home records (`month`, `owner`, `take_home_paise`) |
@@ -88,7 +88,7 @@ and derived/snapshot columns and are not the same layout as the CSV import templ
 
 | Module | Columns |
 |---|---|
-| `assets` | `id, category, name, status, acquired_on, valuation_on, invested_paise, current_value_paise, monthly_investment_paise, owner_allocations, notes, details` |
+| `assets` | `id, category, name, status, acquired_on, valuation_on, invested_paise, current_value_paise, monthly_investment_paise, owner_allocations, notes, details` (`details` carries real-estate `area_sqft`, `rate_paise_per_sqft`, `rate_history`, and cost fields as JSON) |
 | `valuations` | `id, asset_id, asset_name, on, value_paise, source, note` |
 | `loans` | `id, type, name, lender, owner, principal_paise, annual_rate_pct, tenure_months, emi_paise, first_due_on, start_on, maturity_on, opening_paid_instalments, outstanding_principal_paise, remaining_total_paise, status, closed_on, closure_type, collateral` |
 | `loan_payments` | `id, loan_id, loan_name, on, amount_paise, principal_paise, interest_paise, fees_paise, mode, note, is_prepayment` |
@@ -138,7 +138,7 @@ example data.
 
 | Module | Template columns (required in **bold**) | Notes |
 |---|---|---|
-| `assets` | **category**, **name**, `owner_allocations`, `acquired_on`, `invested_paise`, `current_value_paise`, `monthly_investment_paise`, `valuation_on`, `notes`, `details` | `category` is one of `business`, `real_estate`, `nps`, `epf`, `fd`, `rd`, `gold`, `silver`, `stocks`, `mutual_funds`, `bank`, `cash`, `other`. `owner_allocations` is a JSON object of owner name → non-boolean integer percentage: blank/`{}` means Unassigned; a non-empty split must reference existing household members (active or inactive; canonicalized with Unicode casefold; ambiguous legacy matches rejected), have no duplicate owners (canonical or raw duplicates), at most 100 entries, positive whole-number shares 1–100 and total exactly 100; `details` is a JSON object. Imported assets start `active`. |
+| `assets` | **category**, **name**, `owner_allocations`, `acquired_on`, `invested_paise`, `current_value_paise`, `monthly_investment_paise`, `valuation_on`, `notes`, `details` | `category` is one of `business`, `real_estate`, `nps`, `epf`, `fd`, `rd`, `gold`, `silver`, `stocks`, `mutual_funds`, `bank`, `cash`, `other`. `owner_allocations` is a JSON object of owner name → non-boolean integer percentage: blank/`{}` means Unassigned; a non-empty split must reference existing household members (active or inactive; canonicalized with Unicode casefold; ambiguous legacy matches rejected), have no duplicate owners (canonical or raw duplicates), at most 100 entries, positive whole-number shares 1–100 and total exactly 100; `details` is a JSON object. For `real_estate`, `details` may include `area_sqft` (>0, finite, ≤10,000,000, max 6 decimals), `rate_paise_per_sqft` (positive integer paise, requires area) and optional `rate_history` (≤500 unique non-future dated entries; input order is flexible and the server sorts ascending; notes ≤200 chars). When area and rate are present the current value is computed as `round_half_up(area × rate)`, so `current_value_paise` may be blank/`0` or must equal the computed value; legacy/manual real estate without a rate keeps the supplied `current_value_paise`. CSV assets are validated by the asset service (strict area/rate checks always apply; duplicate/future rate dates and >500 explicit entries or automatic appends beyond 500 are row errors). Imported assets start `active`. |
 | `valuations` | **asset_name**, **value_paise**, `on`, `source`, `note` | `asset_name` must uniquely match an **active** asset in the current household (sold/archived assets are rejected). `on` defaults to today; `source` defaults to `manual` (max 20); `note` is max 500. Every row appends valuation history; the asset's current value and valuation date are updated only when it has no date or the row date is on/after the stored `valuation_on` (same-date rows use last-write order in the file). Older/backdated rows therefore never roll back a newer value/date. Business and investment-ledger assets reject valuations (use their ledgers instead). |
 | `loans` | **name**, **principal_paise**, `type`, `lender`, `owner`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `start_on`, `maturity_on`, `opening_paid_instalments`, `collateral` | `type` is one of `personal`, `shop`, `gold`, `other` (default `personal`). `annual_rate_pct` is a percentage (default `0`). `collateral` is a JSON object. The normal loan service generates the schedule; imported loans start `active`. |
 | `loan_payments` | **loan_name**, **amount_paise**, `on`, `principal_paise`, `interest_paise`, `fees_paise`, `mode`, `note`, `is_prepayment` | `loan_name` must uniquely match an **active** loan in the current household. `amount_paise` must be positive; `on` defaults to today and cannot be in the future. Rows for the same loan within the CSV file must have non-decreasing dates (and cannot precede the latest recorded payment date), so out-of-order rows are rejected instead of consuming/recasting instalments in file order. Supply `principal_paise` and `interest_paise` together, or leave both blank to let the loan service calculate the split; their sum must equal `amount_paise` when provided (explicit splits are marked `split_explicit` so later edits preserve them). **CSV exports always include the split columns, so re-importing an exported `loan_payments` CSV supplies splits for every regular row and imports all regular rows as explicit**; leave split columns blank to keep auto-derived replay. `fees_paise` defaults to `0`; `mode` is max 40 and `note` max 500. `is_prepayment` is `true`/`false` (default `false`); prepayments go through the prepayment service; regular-loan prepayments cannot exceed outstanding principal (regular-loan `principal_paise` must equal `amount_paise`, `interest_paise` must be `0`, fees must be blank/`0`, and `mode` is `reduce_tenure` default or `reduce_emi`; gold-loan prepayments clear accrued interest first). Rows update loan balances and regular prepayments recast the schedule. |
@@ -193,6 +193,7 @@ Example `assets.csv` (quoted fields support commas and newlines; JSON cells are 
 ```csv
 "category","name","owner_allocations","acquired_on","invested_paise","current_value_paise","monthly_investment_paise","valuation_on","notes","details"
 "real_estate","Family flat","{""Alex"": 100}","2020-04-01","500000000","650000000","0","2026-01-01","Near park, 2BHK","{""area_sqft"": 1200}"
+"real_estate","Rental flat","{""Alex"": 100}","2021-06-01","400000000","500000000","0","2026-01-01","","{""area_sqft"": 1000, ""rate_paise_per_sqft"": 500000}"
 "stocks","Index fund","{""Alex"": 60, ""Sam"": 40}","2024-01-10","10000000","12000000","500000","2026-06-30","","{}"
 ```
 
@@ -277,7 +278,9 @@ Example response (`dry_run=true` with one bad row):
   history preserved), active-loan payment rules (dates <= business day, no future/out-of-order
   payments, prepayments capped at outstanding principal), gold-loan interest allocation,
   regular-loan prepayment recast, active-policy premium rules (dates <= business day,
-  historical rows do not advance `next_due_on`) and owner name uniqueness are enforced.
+  historical rows do not advance `next_due_on`), real-estate area/rate/rate-history
+  validation and rate-driven computed-vs-supplied current-value consistency are enforced,
+  and owner name uniqueness is enforced.
   Rejected rows never partially create records. `tenure_months` is capped at 1,200 (100
   years) and total remaining CSV loan schedule rows are budgeted at 50,000 to avoid unbounded
   schedule generation in preview (gold/bullet loans and instalments already paid via
@@ -404,6 +407,17 @@ Response example:
   - non-negative paise amounts and rates within 0–1000% p.a.; `quantity_sold` non-negative;
   - known asset categories, loan types/statuses, policy categories/frequencies/statuses,
     transaction kinds, and a valid IANA `household.timezone`;
+  - real-estate `details` carrying `rate_paise_per_sqft` or `rate_history` is validated and
+    normalized: finite positive `area_sqft` ≤10,000,000 with ≤6 decimals, positive integer
+    `rate_paise_per_sqft` ≤1,000,000,000 requiring an area, computed value ≤9e15 paise,
+    optional `rate_history` ≤500 unique non-future ISO dates with notes ≤200 chars (input
+    order is flexible; the server sorts ascending). When area + rate drive a value, active
+    and archived assets require `current_value_paise == round_half_up(area × rate)`, while
+    **sold** rate-driven assets require `current_value_paise == 0` and import preserves 0
+    (does not override from details). Older backups with no rate/rate-history fields import
+    unchanged with raw legacy details (including legacy-invalid/over-precision/zero
+    `area_sqft`) and manual values; CSV input always goes through the asset service and is
+    strictly validated;
   - business transactions only on business assets, investment transactions only on
     NPS/EPF/stocks/mutual-funds assets, no valuations/disposals on business or
     investment-ledger assets, monthly investment only on investment accounts;

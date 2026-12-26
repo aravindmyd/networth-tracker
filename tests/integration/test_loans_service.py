@@ -20,7 +20,7 @@ from wealthtracker.services.errors import DomainError
 
 
 def gold_remaining(principal: int, rate: str, start: date) -> int:
-    days = max((date.today() - start).days, 0)
+    days = max((business_today() - start).days, 0)
     return principal + gold_interest_paise(principal, rate, days)
 
 
@@ -120,7 +120,7 @@ async def test_gold_payment_clears_accrued_interest_then_principal(session):
     session.add(Household(id=1, name="Test household"))
     await session.flush()
 
-    start = date.today() - timedelta(days=365)
+    start = business_today() - timedelta(days=365)
     loan = await loans_service.create_loan(
         session,
         LoanCreate(
@@ -159,7 +159,7 @@ async def test_gold_payment_clears_accrued_interest_then_principal(session):
 
     # Viewing the loan later refreshes remaining total with interest accrued since payment.
     await loans_service.refresh_loan_remaining(session, loan)
-    days_since = (date.today() - second_date).days
+    days_since = (business_today() - second_date).days
     assert loan.remaining_total_paise == principal_after_second + gold_interest_paise(
         principal_after_second, "10", days_since
     )
@@ -176,7 +176,7 @@ async def test_gold_payment_clears_accrued_interest_then_principal(session):
 async def test_present_loan_reads_gold_accrual_without_mutating_orm(session):
     session.add(Household(id=1, name="Test household"))
     await session.flush()
-    start = date.today() - timedelta(days=365)
+    start = business_today() - timedelta(days=365)
     loan = await loans_service.create_loan(
         session,
         LoanCreate(
@@ -205,7 +205,7 @@ async def test_present_loan_reads_gold_accrual_without_mutating_orm(session):
 async def test_gold_payment_below_accrued_interest_leaves_principal_unchanged(session):
     session.add(Household(id=1, name="Test household"))
     await session.flush()
-    start = date.today() - timedelta(days=365)
+    start = business_today() - timedelta(days=365)
     loan = await loans_service.create_loan(
         session,
         LoanCreate(
@@ -232,7 +232,7 @@ async def test_gold_payment_below_accrued_interest_leaves_principal_unchanged(se
 async def test_gold_prepayment_also_clears_interest_first(session):
     session.add(Household(id=1, name="Test household"))
     await session.flush()
-    start = date.today() - timedelta(days=365)
+    start = business_today() - timedelta(days=365)
     loan = await loans_service.create_loan(
         session,
         LoanCreate(
@@ -323,7 +323,7 @@ async def test_create_loan_auto_counts_past_due_instalments(session):
     session.add(Household(id=1, name="Test household"))
     await session.flush()
 
-    first_due = date.today() - timedelta(days=5)
+    first_due = business_today() - timedelta(days=5)
     loan = await loans_service.create_loan(
         session,
         LoanCreate(

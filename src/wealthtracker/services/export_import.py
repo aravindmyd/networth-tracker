@@ -38,7 +38,13 @@ from wealthtracker.domain.amortization import (
     StoredPaymentSplit,
     infer_legacy_explicit_splits,
 )
+from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.money import paise
+from wealthtracker.domain.real_estate import (
+    RealEstateValidationError,
+    normalize_real_estate_details,
+    real_estate_value_paise,
+)
 from wealthtracker.models import (
     ActivityEvent,
     Asset,
@@ -136,6 +142,15 @@ _PER_ASSET_LIMITS = {
 }
 _PER_LOAN_LIMITS = {"schedule": 5000, "payments": 50000}
 _PER_POLICY_LIMITS = {"premiums": 50000}
+
+
+def _has_real_estate_rate_details(details: object) -> bool:
+    """Whether details carry rate fields that require strict real-estate validation."""
+    if not isinstance(details, dict):
+        return False
+    return details.get("rate_paise_per_sqft") is not None or details.get(
+        "rate_history"
+    ) is not None
 
 CSV_EXPORT_MODULES = (
     "assets",
@@ -1132,6 +1147,25 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             _non_negative(image.sort_order, f"{i_path}.sort_order")
         for field in ("invested_paise", "current_value_paise", "monthly_investment_paise"):
             _non_negative(getattr(asset, field), f"{path}.{field}")
+        if category == "real_estate" and _has_real_estate_rate_details(asset.details):
+            try:
+                normalized_details = normalize_real_estate_details(
+                    asset.details or {}, today=business_today()
+                )
+            except RealEstateValidationError as exc:
+                raise DomainError(f"{path}.details: {exc}") from exc
+            computed_value = real_estate_value_paise(normalized_details)
+            if computed_value is not None:
+                if asset.status == "sold":
+                    if int(asset.current_value_paise) != 0:
+                        raise DomainError(
+                            f"{path}.current_value_paise must be 0 for a sold asset"
+                        )
+                elif int(asset.current_value_paise) != computed_value:
+                    raise DomainError(
+                        f"{path}.current_value_paise must equal area_sqft × "
+                        f"rate_paise_per_sqft ({computed_value} paise)"
+                    )
         if asset.monthly_investment_paise and category not in _INVESTMENT_CATEGORIES:
             raise DomainError(
                 f"{path}.monthly_investment_paise is only allowed for NPS/EPF/stocks/mutual funds"
@@ -1718,11 +1752,22 @@ async def import_payload(
             select(MetalRate).order_by(MetalRate.id.desc()).limit(1)
         )
         for asset, allocations in prepared_assets:
-            asset_details = (
-                assets_service.normalise_jewellery_details(asset.details)
-                if asset.category == "jewellery"
-                else asset.details
-            )
+            details = asset.details
+            current_value_paise = asset.current_value_paise
+            if asset.category == "jewellery":
+                details = assets_service.normalise_jewellery_details(asset.details)
+            if asset.category == "real_estate" and _has_real_estate_rate_details(
+                asset.details
+            ):
+                try:
+                    details = normalize_real_estate_details(
+                        asset.details or {}, today=business_today()
+                    )
+                except RealEstateValidationError as exc:
+                    raise DomainError(f"assets.details: {exc}") from exc
+                computed_value = real_estate_value_paise(details)
+                if computed_value is not None and asset.status != "sold":
+                    current_value_paise = computed_value
             orm_asset = Asset(
                 household_id=household_id,
                 category=asset.category,
@@ -1730,12 +1775,12 @@ async def import_payload(
                 owner_allocations=_plain_allocation(allocations),
                 acquired_on=asset.acquired_on,
                 invested_paise=asset.invested_paise,
-                current_value_paise=asset.current_value_paise,
+                current_value_paise=current_value_paise,
                 monthly_investment_paise=asset.monthly_investment_paise,
                 valuation_on=asset.valuation_on,
                 status=asset.status,
                 notes=asset.notes,
-                details=asset_details,
+                details=details,
             )
             if asset.category == "jewellery":
                 if asset.status == "sold":

@@ -103,6 +103,24 @@ blue/green/red fills; meaning and hue family stay unchanged.
      grams and amount paid. Total grams, invested cost and current metal value update from
      the lots, and XIRR uses each dated purchase as a cash outflow and the current value as
      the terminal inflow.
+   - Real estate can be valued from **area (sq.ft) × current rate (₹/sq.ft)**. Add/Edit
+     forms show a "Current rate (₹ per sq.ft)" field; when a rate is entered the current-value
+     field becomes read-only with a live exact (half-up) preview and hint, and validation
+     errors use `role="alert"` with busy/disabled submit states. Asset detail shows Area,
+     Current rate and Rate valuation in the summary (manual-value legacy assets omit the
+     rate rows and keep the Update valuation form), plus a responsive **Property rate**
+     panel with current rate, rate date, optional note (≤200), live "Area × rate" preview,
+     Update rate button (40px touch target, 16px mobile inputs) and newest-first Rate
+     history list (`DD/MM/YYYY`, ₹rate/sq.ft, optional note). Replacing a same-date rate
+     entry without a new note preserves its note; clearing the rate in Edit sends an explicit
+     clear and returns to manual value while keeping area/cost/history; the date resets to
+     today after save; the 500-entry history cap shows an alert rather than silently trimming
+     oldest entries. Sold assets show an explanatory metadata-only Edit form: name, owner,
+     acquired date and notes remain editable while category/value/property-detail fields are
+     hidden and the form PATCHes only allowed metadata. Area-missing properties show guidance
+     to add area first. Verified at
+     1440px and 390px with no horizontal overflow and axe 0 violations on detail/edit/add
+     views.
    - **Stale valuations** show an amber `Valuation stale · N days old · Last valued on
      <date>` badge on the Assets table/mobile cards and asset detail, plus one actionable
      hint on detail, when a known `valuation_on` exceeds `WT_STALE_VALUATION_DAYS`.

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from datetime import date
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.gold_loan import gold_interest_paise
 
 PASSWORD = "WealthLedger#2026"
 
 
 def gold_remaining(principal: int, rate: str, start: date) -> int:
-    days = max((date.today() - start).days, 0)
+    days = max((business_today() - start).days, 0)
     return principal + gold_interest_paise(principal, rate, days)
 
 
