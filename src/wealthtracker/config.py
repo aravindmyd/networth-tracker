@@ -1,12 +1,17 @@
 """Application configuration loaded from the environment."""
 
 import re
+from email.utils import parseaddr
 from typing import Any, Literal, Self
+from urllib.parse import urlparse
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _GOODRETURNS_CITY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_EMAIL_ADDRESS_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+DEFAULT_EMAIL_FROM = "wealth@example.com"
+DEFAULT_EMAIL_API_URL = "https://api.resend.com/emails"
 
 
 class Settings(BaseSettings):
@@ -106,9 +111,11 @@ class Settings(BaseSettings):
     metal_rate_refresh_hour: int = 10  # Asia/Kolkata
     metal_scheduler_enabled: bool = True
 
-    email_from: str = "wealth@example.com"
-    email_api_url: str = "https://api.resend.com/emails"
-    email_api_key: str = ""
+    # Resend-compatible email delivery (optional). Blank WT_EMAIL_API_KEY disables outbound
+    # email; in-app reminder notifications are still recorded by the daily reminders job.
+    email_from: str = DEFAULT_EMAIL_FROM
+    email_api_url: str = DEFAULT_EMAIL_API_URL
+    email_api_key: SecretStr = Field(default=SecretStr(""), repr=False)
 
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"
@@ -131,6 +138,60 @@ class Settings(BaseSettings):
                 "(letters, digits and single hyphens, e.g. chennai or new-delhi)"
             )
         return slug
+
+    @field_validator("email_from", mode="before")
+    @classmethod
+    def _normalise_email_from(cls, value: Any) -> str:
+        if value is None:
+            return DEFAULT_EMAIL_FROM
+        if not isinstance(value, str):
+            raise ValueError("WT_EMAIL_FROM must be a sender email address")
+        raw = value.strip()
+        if not raw:
+            return DEFAULT_EMAIL_FROM
+        if "\n" in raw or "\r" in raw:
+            raise ValueError("WT_EMAIL_FROM must be a single-line sender address")
+        _, address = parseaddr(raw)
+        if not address or not _EMAIL_ADDRESS_RE.fullmatch(address):
+            raise ValueError("WT_EMAIL_FROM must be a valid email address (e.g. wealth@example.com)")
+        return raw
+
+    @field_validator("email_api_url", mode="before")
+    @classmethod
+    def _normalise_email_api_url(cls, value: Any) -> str:
+        if value is None:
+            return DEFAULT_EMAIL_API_URL
+        if not isinstance(value, str):
+            raise ValueError("WT_EMAIL_API_URL must be an http(s) URL")
+        raw = value.strip()
+        if not raw:
+            return DEFAULT_EMAIL_API_URL
+        parsed = urlparse(raw)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or any(char.isspace() for char in raw)
+        ):
+            raise ValueError("WT_EMAIL_API_URL must be a valid http(s) URL")
+        return raw
+
+    @field_validator("email_api_key", mode="before")
+    @classmethod
+    def _normalise_email_api_key(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, SecretStr):
+            return value.get_secret_value().strip()
+        if not isinstance(value, str):
+            raise ValueError("WT_EMAIL_API_KEY must be a string")
+        return value.strip()
+
+    @property
+    def email_configured(self) -> bool:
+        """True only when the API key is present; blank key deliberately disables email."""
+        return bool(
+            self.email_api_key.get_secret_value() and self.email_from and self.email_api_url
+        )
 
     @model_validator(mode="after")
     def _derive_metal_goodreturns_urls(self) -> Self:

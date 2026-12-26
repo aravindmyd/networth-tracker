@@ -1,0 +1,25 @@
+"""Shared test isolation: never inherit real email/provider env during tests."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+_ISOLATED_ENV = (
+    "WT_EMAIL_FROM",
+    "WT_EMAIL_API_URL",
+    "WT_EMAIL_API_KEY",
+    "WT_STALE_VALUATION_DAYS",
+)
+
+# Root conftest is imported before test modules/subdirectory conftests (including module-level
+# Settings() instances), so scrub these immediately as well as per test.
+for _name in _ISOLATED_ENV:
+    os.environ.pop(_name, None)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_external_settings(monkeypatch):
+    for name in _ISOLATED_ENV:
+        monkeypatch.delenv(name, raising=False)

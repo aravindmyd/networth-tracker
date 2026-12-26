@@ -1,10 +1,11 @@
 """Upcoming obligations: a read-only household view of EMIs, premiums and maturities.
 
-The endpoint is the in-app source for the Dashboard "Coming up" section. Reminder emails
-are not implemented yet. ``next_due_on`` on an active insurance policy is authoritative;
-recording a premium advances it by the policy's frequency. For scheduled loans, the
-remaining schedule items after instalments already counted as paid are authoritative, and
-overdue unpaid items are included.
+The endpoint is the live in-app source for the Dashboard "Coming up" section. The scheduled
+``send_reminders`` job reuses this logic to persist in-app notifications and optional email
+digests (see ``services/reminders.py``). ``next_due_on`` on an active insurance policy is
+authoritative; recording a premium advances it by the policy's frequency. For scheduled
+loans, the remaining schedule items after instalments already counted as paid are
+authoritative, and overdue unpaid items are included.
 """
 
 from __future__ import annotations

@@ -400,7 +400,7 @@ async def test_refresh_metal_rates_source_reflects_configured_city(session):
 def test_background_jobs_are_scheduled_in_kolkata_time():
     scheduler = create_scheduler(Settings(_env_file=None, metal_rate_refresh_hour=10))
     jobs = {job.id: job for job in scheduler.get_jobs()}
-    assert set(jobs) == {"daily_metal_rate_refresh", "month_end_snapshot"}
+    assert set(jobs) == {"daily_metal_rate_refresh", "month_end_snapshot", "send_reminders"}
 
     metal_trigger = str(jobs["daily_metal_rate_refresh"].trigger)
     assert "hour='10'" in metal_trigger
@@ -410,3 +410,8 @@ def test_background_jobs_are_scheduled_in_kolkata_time():
     assert "day='last'" in snapshot_trigger
     assert "hour='23'" in snapshot_trigger
     assert "minute='55'" in snapshot_trigger
+
+    reminder_trigger = str(jobs["send_reminders"].trigger)
+    assert "hour='8'" in reminder_trigger
+    assert "minute='0'" in reminder_trigger
+    assert str(jobs["send_reminders"].trigger.timezone) == "Asia/Kolkata"

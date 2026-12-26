@@ -22,7 +22,11 @@ async def list_activity(
     entity_id: int | None = None,
 ) -> list[ActivityEvent]:
     bounded = min(max(limit, 1), 200)
-    query = select(ActivityEvent).where(ActivityEvent.household_id == household_id)
+    query = select(ActivityEvent).where(
+        ActivityEvent.household_id == household_id,
+        ~ActivityEvent.action.like("reminder.%"),
+        ~ActivityEvent.action.like("reminders.%"),
+    )
     if entity_type is not None:
         query = query.where(ActivityEvent.entity_type == entity_type)
     if entity_id is not None:

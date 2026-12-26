@@ -248,19 +248,28 @@ work with correct cost basis, and owner splits/attachments are safely editable.
 
 ## 5. Automation, jobs & reminders
 
-Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/settings:
+Daily metal-rate refresh, month-end auto snapshots and daily reminders/notifications are built. Planned jobs/settings:
 
 - [x] **Month-end auto snapshots** (last day ~23:55 IST): compute net worth + lines, upsert
   auto snapshot, skip locked months; tested via the scheduler and history service.
-- [ ] **Reminder emails + in-app notifications** (`WT_EMAIL_FROM`, `WT_EMAIL_API_URL`,
-  `WT_EMAIL_API_KEY` already reserved; Resend-compatible `httpx` client):
-  - EMIs (e.g. 3 days before due), insurance premiums (30/7/1 days), loan/gold-loan maturity
-    or closure dates, monthly valuation reminders.
-  - Deduplicate per period; log/audit; graceful failure when email is unconfigured; tests
-    mock email transport.
+- [x] **Reminder emails + in-app notifications**: daily `send_reminders` job at 08:00 IST
+  records in-app notifications (surfaced by `GET /api/v1/notifications`, header bell and
+  `/notifications` page) and an optional Resend-compatible `httpx` digest using
+  `WT_EMAIL_FROM`/`WT_EMAIL_API_URL`/`WT_EMAIL_API_KEY`.
+  - EMIs 3 days before due; insurance premiums and loan/gold-loan maturities 30/7/1 days
+    before; monthly valuation reminders for active non-business assets plus stale-valuation
+    alerts using `WT_STALE_VALUATION_DAYS`.
+  - Deduplicated per entity/period in `activity_events` (`reminder.<kind>` + `after_json`
+    `dedupe_key`, no migration); EMI catch-up for days 0–2 and overdue using the stable 3-day
+    key; descriptive `reminders.run` audit summary; per-household row lock (`FOR UPDATE` on
+    PostgreSQL) around detection/write/send/commit plus savepoint isolation; failed email
+    deliveries retry on later runs without duplicate in-app notifications; notifications are
+    reconciled/filtered when obligations resolve; system reminder events hidden from the normal
+    activity feed; serialized/logged safely without keys or bodies (`SecretStr` API key);
+    graceful skip (no HTTP) when unconfigured; tests mock `httpx` transport only.
 - [x] **`GET /api/v1/upcoming`** and **Dashboard "Coming up"** section for upcoming EMIs,
   premiums and loan/gold-loan maturities (read-only, overdue included, default 60-day window;
-  reminder emails/notifications remain planned above).
+  scheduled reminders/notifications are built above).
 - [ ] **Automatic recurring monthly investment** for NPS/EPF/stocks/MF (extend the existing
   `monthly_investment_paise` plan: scheduled creation/postponed month logic, idempotency,
   UI state).
@@ -275,8 +284,8 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
   date; sold/archived and ledger-only business assets are excluded, investment accounts use
   their latest value-update date, and metals use the applied rate's fetched date in IST
   with metadata-only edits leaving staleness intact. Staleness is computed on read (no
-  migration/DB flag/scheduled job); scheduled reminders and persistent stale flags remain
-  under the reminder-email item.
+  migration/DB flag column); the daily reminder job sends monthly stale-valuation
+  notifications using the same rule. Persistent stale flags remain unimplemented.
 - [x] Configurable GoodReturns city (`WT_METAL_GOODRETURNS_CITY`, default `chennai`;
   validated/normalised slug derives gold/silver URLs unless explicit
   `WT_METAL_GOODRETURNS_GOLD_URL`/`WT_METAL_GOODRETURNS_SILVER_URL` override them); source
@@ -284,8 +293,9 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
 - [ ] Optional: configurable retail markup/duty calculator (`WT_METAL_MARKUP_PCT` not added)
   or other retail metal providers (`WT_METAL_PROVIDER` currently supports `goodreturns` and
   `spot`); document and add tests if added.
-- [ ] Add new settings to `docs/CONFIGURATION.md`, `.env.example` and production guardrails
-  if sensitive; update `LLD.md` §11 job/reminder semantics and docs.
+- [x] Add new settings to `docs/CONFIGURATION.md`, `.env.example` and production guardrails
+  if sensitive; update `LLD.md` §11 job/reminder semantics and docs. (`WT_EMAIL_*` wired;
+  Compose env passthrough added; docs updated.)
 - [x] Add `GET /upcoming` to the endpoint catalogue (`docs/LLD.md` §7.2 and
   `docs/API_AND_MCP.md`).
 - [ ] Add the planned `get_upcoming_obligations` MCP tool (not implemented; see §6.2).
@@ -323,7 +333,7 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
 **Planned tools (documented in `docs/LLD.md` §8.1, not yet implemented):**
 
 - [ ] `get_net_worth_history` — historical net-worth/snapshot series
-- [ ] `get_upcoming_obligations` — upcoming EMIs/premiums/expiries (`GET /upcoming` is built; MCP tool not implemented and reminders remain planned)
+- [ ] `get_upcoming_obligations` — upcoming EMIs/premiums/expiries (`GET /upcoming` and reminders are built; MCP tool not implemented)
 - [ ] `list_insurance_policies` — list policies (read)
 - [ ] `create_insurance_policy` — create policy (write)
 - [ ] `record_premium_payment` — record premium payment (write)
@@ -364,12 +374,13 @@ and does not trust client-provided household ids once OAuth is in place.
 |---|---|---|
 | `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | not implemented (`agent_tokens` table exists) |
 | `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import`, `GET /api/v1/import/{module}/template.csv`, `POST /api/v1/import/{module}.csv` | LLD §7.2 | built (see Import/Export); Excel sheet importer and nested-module CSV import planned |
-| `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it; no email sending) |
+| `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it) |
+| `GET /api/v1/notifications` + reminder job | LLD §7.2/§11 | built (in-app notifications + optional email digest; deduped in `activity_events`) |
 | OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
 | `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS` | LLD §4 | settings not added yet |
-| `WT_STALE_VALUATION_DAYS` | CONFIGURATION, LLD §4/§6.12 | built (computed on read; no DB flag or scheduled job) |
-| `WT_EMAIL_*`, `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`, `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
-| Reminder emails, scheduled stale flags/notifications | LLD §11 | not implemented (metal-rate refresh and month-end snapshots exist; staleness computed on read) |
+| `WT_STALE_VALUATION_DAYS` | CONFIGURATION, LLD §4/§6.12 | built (computed on read; no DB flag; daily reminder job creates in-app stale alerts) |
+| `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`, `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
+| Reminder emails, scheduled stale/valuation notifications | LLD §11 | built for reminders/in-app + optional email; persistent stale flags remain unimplemented (staleness computed on read) |
 
 ---
 

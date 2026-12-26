@@ -4761,3 +4761,139 @@ a.upcoming-row:hover .upcoming-title {
   font-size: 12.5px;
   line-height: 1.45;
 }
+
+/* --- Reminder notifications --- */
+
+.reminder-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.reminder-item {
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.reminder-item:last-child {
+  border-bottom-color: var(--border);
+}
+
+.reminder-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  min-height: 54px;
+  padding: 10px 4px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.reminder-row:hover .reminder-title {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.reminder-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.reminder-icon-alert {
+  background: var(--negative-soft);
+  color: var(--negative);
+}
+
+.reminder-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.reminder-title {
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.reminder-summary {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.reminder-meta {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.reminder-amount {
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.notif-panel .reminder-list {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.notif-panel .reminder-row {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px 0;
+}
+
+.notif-panel .reminder-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.notif-panel .reminder-title {
+  font-size: 12.5px;
+}
+
+.notif-panel .reminder-meta {
+  font-size: 11px;
+}
+
+.reminder-list.is-compact .reminder-summary {
+  display: none;
+}
+
+.notifications-page .reminder-row {
+  padding-inline: 6px;
+}
+
+@media (max-width: 768px) {
+  .reminder-row {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    gap: 9px;
+    padding: 10px 2px;
+  }
+
+  .reminder-icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .reminder-amount {
+    font-size: 12.5px;
+  }
+}

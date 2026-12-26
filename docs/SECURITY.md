@@ -230,7 +230,9 @@ The fastest secure path is the bundled Compose stack (`./install.sh`, or
 4. Run migrations automatically via the container entrypoint (`WT_RUN_MIGRATIONS=true` in
    Compose) or `wealth-tracker migrate` / `just migrate`; schedule `scripts/backup.sh`
    (gzipped `pg_dump` with retention) and copy backups off-host.
-5. Set email provider keys if/when reminders/password reset are implemented; do not deploy
+5. Set email provider keys if reminders are enabled (blank key skips email while in-app
+   notifications still work); keep `WT_EMAIL_API_KEY` out of logs/repos; password reset remains
+   planned. Do not deploy
    local `.env.example` defaults.
 6. Use strong unique household passwords (12+ chars); change any existing short password via
    Settings → Change password.

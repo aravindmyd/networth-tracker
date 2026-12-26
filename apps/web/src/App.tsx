@@ -13,6 +13,7 @@ import InsurancePage from './pages/Insurance';
 import LoanDetailPage from './pages/LoanDetail';
 import LoansPage from './pages/Loans';
 import LoginPage from './pages/Login';
+import NotificationsPage from './pages/Notifications';
 import RegisterPage from './pages/Register';
 import SettingsPage from './pages/Settings';
 
@@ -59,6 +60,7 @@ export default function App() {
                 <Route path="/businesses" element={<BusinessesPage />} />
                 <Route path="/businesses/:id" element={<BusinessDetailPage />} />
                 <Route path="/history" element={<HistoryPage />} />
+                <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>
             </Route>

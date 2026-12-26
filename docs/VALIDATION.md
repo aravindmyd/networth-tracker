@@ -8,13 +8,16 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 126 passed
+just test        # pytest -q  → currently 268 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the open-source packaging milestone: **126 passed**, `ruff` clean, `mypy` clean,
-SPA build clean.
+Expected after the open-source packaging milestone: **268 passed**, `ruff` clean, `mypy` clean,
+SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
+email delivery is attempted in tests. Integration tests run against SQLite; the per-household
+`SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
+reruns, not by a multi-worker PostgreSQL race test.
 
 ## Local run
 
@@ -110,6 +113,14 @@ curl -s -b /tmp/wt.cookies -X PUT http://localhost:8000/api/v1/metal-rates/overr
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"gold24k_per_gram":"13750.00"}'
 ```
 
+Reminder notifications (recorded by the daily 08:00 IST `send_reminders` job; empty until the
+job runs or test events are seeded). With `WT_EMAIL_API_KEY` blank the job still records these
+in-app notifications and skips email:
+
+```sh
+curl -s -b /tmp/wt.cookies http://localhost:8000/api/v1/notifications
+```
+
 Expected security behaviour (also covered by tests):
 - `GET /api/v1/networth` without cookies → `401`.
 - `POST /api/v1/assets` with session cookie but no/incorrect `X-CSRF-Token` → `403`.
@@ -133,6 +144,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 - Headless Chromium smoke (Playwright + system Chromium) was run on both Vite dev and FastAPI single-port builds:
   register → dashboard, login → dashboard, every screen with empty and seeded data, detail pages, **0 page errors**.
   This is a manual smoke check, not yet wired into CI.
+- **Reminder notifications UI**: header bell popover and `/notifications` page (links, loading/empty/error states, responsive list styling) are covered by `npm run typecheck` and `npm run build`; a dedicated headless-browser smoke pass has not been recorded yet.
 - **Settings UX smoke** (headless Chromium, 1440 / 1280 / 1024 / 768 / 390 / 360 / 320px, plus
   1920×1080 bottom-nav check): section cards and single-row sticky nav render with zero horizontal
   overflow; nav height is 56px and clicking/deep-linking Import & export lands at 132px desktop
@@ -295,11 +307,16 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_gold_loan_cash_api.py` | Gold loan API: start/closing dates default +11 months, rate, no schedule, edit terms and re-derived closing date, invalid closing/negative rate, close with closing date; separate Bank and Cash asset categories, cash single balance default, old `bank_cash` rejected, net worth lines; asset category filter (incl. owner share, status/empty/unknown) and loan type filter (combine with status/owner, totals) |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
-| `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, daily 10:00 IST scheduler job |
+| `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, scheduler registration/time for 10:00 IST metal refresh, 23:55 month-end snapshot and 08:00 IST `send_reminders` (Asia/Kolkata) |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 | `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
 | `tests/integration/test_views_api.py` | custom view CRUD + validation (name/members/duplicate/unknown/remove), owner+view conflict 400 across endpoints, combined net worth (summed shares, business ledger capital, loans, per-owner latest income, asset lines/share %), combined assets with category filter, combined loans with type filter, combined insurance, view update re-derived owner equivalence, removed view 404 |
 | `tests/integration/test_convenience_api.py` | Quick mark EMI paid API: scheduled split, outstanding/remaining/payment updates, sequential EMIs, no pending EMI, gold/no schedule and closed loan rejection; monthly investment setting on assets (PATCH/create validation, non-ledger rejected, quick contribution via investment transaction) |
+| `tests/unit/domain/test_reminders.py` | reminder windows (EMI catch-up 0–3 days/overdue stable 3-day window; premiums/maturities exact 30/7/1) and monthly `YYYY-MM` period markers |
+| `tests/unit/test_config.py` | stale valuation bounds plus email settings defaults/blank normalization, address/URL validation, environment reading, `SecretStr` masking in repr/`model_dump()`/JSON |
+| `tests/unit/test_email_service.py` | mocked-transport Resend payload/headers, unconfigured/no-recipient skip without HTTP, provider/network/timeout failures, secret/body-free logs |
+| `tests/integration/test_reminders_service.py` | reminder due-date windows/kinds, per-period dedupe/new windows/months, EMI missed-window catch-up and overdue, resolved-obligation filtering (paid EMI, advanced premium, closed loan/policy, revalued/stale asset), failed-email retry without duplicate notifications and resolved-failure skip, savepoint SQL failure isolation, Postgres `FOR UPDATE` lock statement, unconfigured skip, mocked success/failure delivery, household/entity isolation, scheduler wrapper safety |
+| `tests/integration/test_notifications_api.py` | `GET /api/v1/notifications` auth, limit validation, field mapping/order, exclusion of run summaries, tenant isolation, and `/activity` filtering of system reminder rows |
 | `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails; MCP bearer-token gate (wrapper and actual `/mcp/`) |
 | `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite |
 
@@ -364,7 +381,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [ ] OAuth 2.1 for MCP + scopes + agent-access API/UI
 - [ ] User invites / multiple logins per household; password reset; session-management UI; 2FA
 - [x] Month-end auto snapshots; `GET /api/v1/upcoming` + Dashboard "Coming up"
-- [ ] Email reminders/notifications; optional Indian retail metal-rate provider/markup
+- [x] Daily reminder job, in-app notifications and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)
+- [ ] Optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
 - [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments

@@ -204,9 +204,74 @@ like:
 - Active insurance premiums use `next_due_on` (advanced by the policy frequency when a
   premium is recorded); policies without a next due date or with non-active status are
   excluded.
-- `amount_paise` is integer paise (nullable). Reminder emails and the planned
-  `get_upcoming_obligations` MCP tool are not implemented yet; the Dashboard "Coming up"
-  section consumes this endpoint.
+- `amount_paise` is integer paise (nullable). The Dashboard "Coming up" section consumes
+  this endpoint; the planned `get_upcoming_obligations` MCP tool is not implemented yet.
+- Scheduled reminders (daily 08:00 IST `send_reminders` job) run alongside this live view:
+  EMIs start 3 days before and catch up on days 0–2 or once when overdue (stable 3-day
+  dedupe key), insurance premiums and loan/gold-loan maturities at exact 30/7/1 days before,
+  and monthly valuation/stale-valuation checks. They are deduplicated per entity/period in
+  `activity_events` and surfaced in-app regardless of email configuration.
+
+### In-app notifications (reminder alerts)
+
+```sh
+# Reminder notifications recorded by the daily 08:00 IST job (default limit 50)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/notifications"
+
+# Optional limit (1–200; invalid values return 422)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/notifications?limit=20"
+```
+
+`GET /api/v1/notifications` is authenticated and scoped to the signed-in household. It
+returns persisted **unresolved** reminder events newest-first (not the live `/upcoming` list),
+reconciled against current entity state, shaped like:
+
+```json
+{
+  "id": 123,
+  "occurred_at": "2026-01-15T02:30:00Z",
+  "kind": "emi",
+  "title": "Car loan — EMI #4",
+  "summary": "Car loan — EMI #4 due in 3 days (18/01/2026) — ₹2,000",
+  "due_date": "2026-01-18",
+  "days_until": 3,
+  "overdue": false,
+  "amount_paise": 200000,
+  "source_type": "loan",
+  "source_id": 12,
+  "loan_id": 12,
+  "policy_id": null,
+  "asset_id": null,
+  "period": "2026-01-18"
+}
+```
+
+- `kind` is one of `emi`, `insurance_premium`, `loan_maturity`, `gold_loan_maturity`,
+  `valuation`, `stale_valuation`.
+- `days_until`/`overdue` are recomputed relative to the household-timezone today when read;
+  monthly valuation/stale reminders have `due_date: null` and `period: "YYYY-MM"`. Reminders
+  whose obligation is resolved are filtered out: paid EMIs, advanced premiums, closed
+  loans/policies, revalued assets and cleared stale warnings no longer appear.
+- Notifications are persisted without a schema migration as `activity_events` with action
+  `reminder.<kind>`, source `system`, structured metadata/dedupe marker and delivery metadata
+  (`email_status`, `email_attempts`, safe `email_error`) in `after_json`. Re-running the job
+  for the same entity and period is a no-op; a later reminder window (for example 30 → 7 → 1
+  days) or a new month creates a new notification.
+- Email delivery is optional: with `WT_EMAIL_API_KEY` blank the job skips email (and
+  logs/audits `reminders.run` with `email_status: "skipped"`); with a key configured it POSTs
+  one plain-text digest per household to active household users via the Resend-compatible API.
+  Provider/network failures are recorded as `failed`, never roll back in-app notifications,
+  never include keys or message bodies in logs, and are retried on later runs without creating
+  duplicate in-app notifications (resolved reminders are not retried). The `WT_EMAIL_API_KEY`
+  setting is a `SecretStr` masked in repr/dumps. No email is claimed to be delivered when
+  unconfigured.
+- System reminder rows (`reminder.*` and `reminders.run`) are excluded from `GET /api/v1/activity`
+  so the normal activity feed / Dashboard recent activity only shows user actions; they remain
+  available in the database for notifications/audit.
+- Reminder jobs serialize per household with a `SELECT ... FOR UPDATE` row lock on PostgreSQL
+  through detection/write/email/commit; SQLite ignores `FOR UPDATE` (use one process). Email is
+  at-least-once in the rare crash-after-provider-accept-before-commit window; see `docs/LLD.md`
+  §11 for exact guarantees/limits.
 
 ## MCP server
 

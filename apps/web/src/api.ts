@@ -633,6 +633,32 @@ export interface UpcomingItem {
   policy_id: number | null;
 }
 
+export type ReminderKind =
+  | 'emi'
+  | 'insurance_premium'
+  | 'loan_maturity'
+  | 'gold_loan_maturity'
+  | 'valuation'
+  | 'stale_valuation';
+
+export interface ReminderNotification {
+  id: number;
+  occurred_at: string;
+  kind: ReminderKind;
+  title: string;
+  summary: string;
+  due_date: string | null;
+  days_until: number | null;
+  overdue: boolean;
+  amount_paise: number | null;
+  source_type: string;
+  source_id: number | null;
+  loan_id: number | null;
+  policy_id: number | null;
+  asset_id: number | null;
+  period: string | null;
+}
+
 export interface MetalRates {
   fetched_at: string;
   gold24k_per_gram: number | null;
@@ -856,6 +882,8 @@ export const api = {
     const query = days === undefined ? '' : `?days=${days}`;
     return request<UpcomingItem[]>(`/upcoming${query}`);
   },
+  listNotifications: (limit = 50) =>
+    request<ReminderNotification[]>(`/notifications?limit=${limit}`),
 
   // Metal rates
   latestMetalRates: () => request<MetalRates>('/metal-rates/latest'),

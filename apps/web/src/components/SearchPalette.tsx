@@ -6,6 +6,7 @@ import { formatInr } from '../format';
 import { categoryLabel, loanTypeLabel, policyCategoryLabel } from '../labels';
 import {
   IconAssets,
+  IconBell,
   IconBusiness,
   IconDashboard,
   IconHistory,
@@ -78,6 +79,7 @@ export function SearchPalette({
       { key: 'page-insurance', group: 'Pages', title: 'Insurance', meta: 'Policies and renewals', to: '/insurance', icon: <IconInsurance size={17} /> },
       { key: 'page-businesses', group: 'Pages', title: 'Businesses', meta: 'Capital accounts and profit', to: '/businesses', icon: <IconBusiness size={17} /> },
       { key: 'page-history', group: 'Pages', title: 'History', meta: 'Monthly snapshots and activity', to: '/history', icon: <IconHistory size={17} /> },
+      { key: 'page-notifications', group: 'Pages', title: 'Notifications', meta: 'Persisted daily reminder alerts', to: '/notifications', icon: <IconBell size={17} /> },
       { key: 'page-settings', group: 'Pages', title: 'Settings', meta: 'Family, income and preferences', to: '/settings', icon: <IconSettings size={17} /> },
     ].filter((item) => match(item.title, item.meta));
 

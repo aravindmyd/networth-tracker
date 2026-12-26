@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { api, errorMessage, type Activity } from '../api';
+import { api, errorMessage, type ReminderNotification } from '../api';
 import { useAuth } from '../auth';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
-import { formatDate } from '../format';
 import {
   IconAssets,
   IconBell,
@@ -22,6 +21,7 @@ import {
   IconSettings,
   LogoMark,
 } from './icons';
+import { ReminderList } from './Reminders';
 import { SearchPalette } from './SearchPalette';
 import { EmptyState, Sheet } from './ui';
 
@@ -46,16 +46,23 @@ function mobileClass({ isActive }: { isActive: boolean }): string {
 }
 
 function NotificationsPanel({ onNavigate }: { onNavigate: () => void }) {
-  const { data, loading, error, reload } = useApi<Activity[]>(() => api.listActivity(8), []);
+  const { data, loading, error, reload } = useApi<ReminderNotification[]>(
+    () => api.listNotifications(8),
+    [],
+  );
   return (
-    <div className="popover-panel notif-panel" role="dialog" aria-label="Recent activity">
+    <div className="popover-panel notif-panel" role="dialog" aria-label="Notifications">
       <div className="popover-head">
-        <strong>Recent activity</strong>
-        <Link to="/history" className="lnk small" onClick={onNavigate}>
+        <strong>Notifications</strong>
+        <Link to="/notifications" className="lnk small" onClick={onNavigate}>
           View all
         </Link>
       </div>
-      {loading && !data && <p className="popover-state muted">Loading activity…</p>}
+      {loading && !data && (
+        <p className="popover-state muted" role="status">
+          Loading reminders…
+        </p>
+      )}
       {error && (
         <div className="popover-state">
           <p className="field-error">{error}</p>
@@ -65,25 +72,17 @@ function NotificationsPanel({ onNavigate }: { onNavigate: () => void }) {
         </div>
       )}
       {data && data.length === 0 && (
-        <EmptyState title="No activity yet">
-          Changes to assets, loans and policies will appear here.
+        <EmptyState title="No reminders yet">
+          Daily reminders appear here at 08:00 IST. Upcoming EMIs, premiums and maturities
+          are on the{' '}
+          <Link to="/" className="lnk" onClick={onNavigate}>
+            Dashboard
+          </Link>
+          .
         </EmptyState>
       )}
       {data && data.length > 0 && (
-        <div className="notif-list">
-          {data.map((item) => (
-            <div className="notif-item" key={item.id}>
-              <span className="notif-dot" aria-hidden="true" />
-              <div className="notif-text">
-                <div>{item.summary}</div>
-                <div className="notif-meta">
-                  {formatDate(item.occurred_at)}
-                  {item.source === 'agent' ? ` · ${item.actor || 'Agent'}` : ''}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <ReminderList items={data} compact onNavigate={onNavigate} />
       )}
     </div>
   );
@@ -252,7 +251,7 @@ export function Layout() {
               <button
                 type="button"
                 className={`topbar-icon${notifOpen ? ' is-open' : ''}`}
-                aria-label="Recent activity"
+                aria-label="Notifications"
                 aria-haspopup="dialog"
                 aria-expanded={notifOpen}
                 onClick={() => {
@@ -378,6 +377,11 @@ export function Layout() {
 
         <div className="sheet-section-label">Explore</div>
         <div className="sheet-list">
+          <Link to="/notifications" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconBell size={17} /> Notifications
+            </span>
+          </Link>
           <Link to="/businesses" className="sheet-item" onClick={() => setMoreOpen(false)}>
             <span className="sheet-item-main">
               <IconBusiness size={17} /> Businesses
