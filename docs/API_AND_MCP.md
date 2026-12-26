@@ -239,24 +239,61 @@ curl -sS -b /tmp/wt.cookies -X DELETE "$BASE/api/v1/agent-tokens/1" \
   existing tokens (name, scopes, status, last used) with confirmed revocation. Token creation
   and revocation require the normal cookie + CSRF session.
 
-### Loan payment correction
+### Loan payment editing and prepayment reversal
 
-If you accidentally record an EMI or payment, remove the most recent payment from an
-active loan (CSRF header required, like all unsafe requests):
+Recorded payments and prepayments on an active loan can be corrected or removed (latest or
+earlier) with cookie auth + `X-CSRF-Token`, or with a REST agent bearer token holding
+`wealth:write`. Closed loans reject edits and removals.
 
 ```sh
+# Edit a payment or prepayment: date, amount, mode, note (regular payments also accept
+# optional principal_paise + interest_paise together, and fees_paise)
+curl -sS -b /tmp/wt.cookies -X PATCH \
+  -H "Content-Type: application/json" -H "X-CSRF-Token: $CSRF" \
+  -d '{"on": "2026-01-10", "amount_paise": 200000, "mode": "reduce_emi", "note": "Corrected prepayment"}' \
+  "$BASE/api/v1/loans/12/payments/34"
+
+# Remove any payment or reverse a prepayment
 curl -sS -b /tmp/wt.cookies -X DELETE \
   -H "X-CSRF-Token: $CSRF" \
   "$BASE/api/v1/loans/12/payments/34"
+
+# Prepayment-only aliases (return 400 for regular payments)
+curl -sS -b /tmp/wt.cookies -X PATCH ... "$BASE/api/v1/loans/12/prepayments/34"
+curl -sS -b /tmp/wt.cookies -X DELETE ... "$BASE/api/v1/loans/12/prepayments/34"
 ```
 
-Only the latest payment recorded on that loan can be removed, and the loan must be
-active. Regular-loan prepayments cannot be removed because they recast the schedule;
-gold-loan payments are replayed safely. The response is the updated `LoanOut` with
-recalculated `outstanding_principal_paise` and `remaining_total_paise`; schedule rows
-are preserved, and an `activity_events` entry with action `loan.payment_removed` is
-recorded. Removing all payments (possible only if no prepayment remains) makes loan terms editable again. In the UI, open the
-loan detail → **Payments** → **Remove** on the latest eligible row and confirm.
+`PATCH .../payments/{payment_id}` returns the updated `PaymentOut` (including
+`split_explicit`); `DELETE` returns updated `LoanOut` (including `has_legacy_prepayment`) with
+recalculated `outstanding_principal_paise`, `remaining_total_paise`, `emi_paise`,
+`tenure_months` and `last_payment_on`. Validation: dates cannot be in the future and edits
+must remain between neighbouring payment dates (gold also on/after the pledge/start date);
+amounts must be positive; `note` is at most 500 chars and `mode` at most 40 chars (422 for
+schema overflow on POST/PATCH); regular-loan prepayments cannot exceed the outstanding
+principal at that date and must use `mode` `reduce_tenure` or `reduce_emi`; regular non-gold
+payments can set `principal_paise` + `interest_paise` together (non-negative, sum equal to
+`amount_paise`, principal <= outstanding principal). Explicit splits are marked
+`split_explicit=true` and preserved across replay of unrelated edits/deletes when still
+valid; setting a split via PATCH marks it explicit, while changing an explicit payment's
+amount without a new split clears the marker and derives a fresh schedule split. Gold-loan
+allocations are always recalculated from accrued simple interest; prepayments reject direct
+split/fee edits. Regular loans replay remaining history from base terms (creation/zero-
+payment term edits) and every regular prepayment keeps a pre-recast `recast_snapshot`;
+reversing or editing a prepayment rebuilds the pre-recast/recast schedule, EMI, tenure,
+balances and later payment allocations deterministically. Gold-loan payments replay accrued
+interest from the pledge date; bullet-loan prepayments replay principal. Audit events:
+`loan.payment_updated` for edits, `loan.payment_removed` for any deletion, and
+`loan.prepayment_reversed` additionally when a prepayment is reversed. Removing all payments
+unlocks term editing again. Legacy non-gold prepayments without a stored snapshot return
+HTTP 400 (`DomainError`) for edits/older removal/reversal while latest regular removal keeps
+the fallback; `PATCH /loans/{id}` now returns the presented `LoanOut` so
+`has_legacy_prepayment` matches GET/list. Loan create/update enforce a shared
+`tenure_months` 0–1200 cap (422/schema, 400 for direct service/import), matching CSV/JSON
+import limits. In the UI, open loan detail → **Payments** → **Edit** or **Remove** on any
+row; Edit opens an inline panel, Remove asks for confirmation (gold copy mentions accrued
+interest/balance, not recast), and both show busy/error/notice states with focus restored to
+the edited row trigger or removal notice. Closed and legacy-locked rows show eligibility
+notes/disabled controls. JSON export/import validates base terms and snapshot structure.
 
 ### CSV templates and import
 

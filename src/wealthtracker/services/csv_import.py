@@ -32,6 +32,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
 from wealthtracker.domain.dates import business_today
 from wealthtracker.models import Asset, IncomeRecord, InsurancePolicy, Loan
 from wealthtracker.schemas import (
@@ -70,7 +71,6 @@ CSV_IMPORT_MODULES = (
 MAX_CSV_IMPORT_ROWS = 5_000
 MAX_CSV_FIELDS_PER_ROW = 64
 MAX_JSON_NESTING_DEPTH = 32
-MAX_LOAN_TENURE_MONTHS = 1_200
 MAX_CSV_SCHEDULE_LINES = 50_000
 INT64_MAX = 2**63 - 1
 _MAX_ECHO_LENGTH = 60
@@ -680,11 +680,21 @@ def _prepare_loan_payment(
         amount is not None
         and principal is not None
         and interest is not None
-        and principal + interest > amount
     ):
-        problems.append(
-            ("principal_paise", "principal_paise + interest_paise cannot exceed amount_paise")
-        )
+        if principal + interest > amount:
+            problems.append(
+                (
+                    "principal_paise",
+                    "principal_paise + interest_paise cannot exceed amount_paise",
+                )
+            )
+        elif principal + interest < amount:
+            problems.append(
+                (
+                    "principal_paise",
+                    "principal_paise + interest_paise must equal amount_paise",
+                )
+            )
     if problems:
         return None, problems
     return {

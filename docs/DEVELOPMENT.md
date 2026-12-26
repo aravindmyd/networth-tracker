@@ -120,7 +120,7 @@ apps/web/              React 19 + TypeScript + Vite SPA
                        History, Notifications, Settings, OAuthConsent
   src/styles.css       base primitives (legacy reference)
   src/theme.css        active clean blue Inter design system tokens/components
-migrations/            Alembic environment + 12 revisions (PostgreSQL/SQLite)
+migrations/            Alembic environment + 13 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
@@ -172,7 +172,7 @@ feature specifications are in the other docs under `docs/`.
 ### Database migrations
 
 Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
-head is `9f4c2a7b1e5d` (12 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+head is `b6d1f4a9c8e2` (13 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
 
 ```sh
 just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."

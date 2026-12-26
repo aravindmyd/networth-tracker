@@ -569,6 +569,7 @@ export interface Loan {
   status: string;
   closed_on: string | null;
   last_payment_on: string | null;
+  has_legacy_prepayment: boolean;
   closure_type: string | null;
   collateral: Record<string, unknown>;
 }
@@ -614,6 +615,16 @@ export interface PrepaymentInput {
   mode: PrepaymentMode;
 }
 
+export interface LoanPaymentUpdateInput {
+  on?: string;
+  amount_paise?: number;
+  principal_paise?: number;
+  interest_paise?: number;
+  fees_paise?: number;
+  mode?: string | null;
+  note?: string | null;
+}
+
 export interface CloseLoanInput {
   on?: string;
   final_payment_paise?: number;
@@ -647,6 +658,7 @@ export interface LoanPayment {
   mode: string | null;
   note: string | null;
   is_prepayment: boolean;
+  split_explicit: boolean;
 }
 
 export interface NetWorthAssetLine {
@@ -1003,6 +1015,11 @@ export const api = {
     }>(`/loans/${id}/emi-paid`, { method: 'POST', body: on ? { on } : {} }),
   recordPrepayment: (id: number, body: PrepaymentInput) =>
     request<{ id: number; amount_paise: number }>(`/loans/${id}/prepayments`, { method: 'POST', body }),
+  updateLoanPayment: (loanId: number, paymentId: number, body: LoanPaymentUpdateInput) =>
+    request<LoanPayment>(`/loans/${loanId}/payments/${paymentId}`, {
+      method: 'PATCH',
+      body,
+    }),
   removeLoanPayment: (loanId: number, paymentId: number) =>
     request<Loan>(`/loans/${loanId}/payments/${paymentId}`, { method: 'DELETE' }),
   closeLoan: (id: number, body: CloseLoanInput) =>

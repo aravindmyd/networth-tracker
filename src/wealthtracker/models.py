@@ -18,7 +18,9 @@ from sqlalchemy import (
     ForeignKey,
     Numeric,
     String,
+    false,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -131,6 +133,11 @@ class Loan(Base):
     annual_rate_pct: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=0)
     tenure_months: Mapped[int] = mapped_column(default=0)
     emi_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Original (pre-recast) contractual terms; recasts mutate tenure_months/emi_paise.
+    base_tenure_months: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+    base_emi_paise: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default=text("0")
+    )
     first_due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # Gold loans: pledge (start) date and closing/maturity date (usually start + 11 months).
     start_on: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -171,6 +178,14 @@ class LoanPayment(Base):
     mode: Mapped[str | None] = mapped_column(String(40), nullable=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_prepayment: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Regular-loan prepayments store the pre-recast schedule/terms for safe reversal.
+    recast_snapshot: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+    # True when principal/interest were entered explicitly and must survive unrelated replay.
+    split_explicit: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
 
 
 class InsurancePolicy(Base):

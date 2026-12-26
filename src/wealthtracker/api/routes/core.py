@@ -29,6 +29,7 @@ from wealthtracker.schemas import (
     NetWorthOut,
     PaymentCreate,
     PaymentOut,
+    PaymentUpdate,
     PrepaymentCreate,
     ScheduleItemOut,
     ValuationCreate,
@@ -378,8 +379,10 @@ async def update_loan(
     payload: LoanUpdate,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> Loan:
-    return await loans_service.update_loan(session, loan_id, household_id, payload)
+) -> LoanOut:
+    loan = await loans_service.update_loan(session, loan_id, household_id, payload)
+    as_of = await loans_service.household_today(session, household_id)
+    return await loans_service.present_loan(session, loan, as_of)
 
 
 @router.get("/loans/{loan_id}/payments", response_model=list[PaymentOut])
@@ -411,6 +414,34 @@ async def loan_schedule(
     )
 
 
+@router.patch("/loans/{loan_id}/payments/{payment_id}", response_model=PaymentOut)
+async def update_loan_payment(
+    loan_id: int,
+    payment_id: int,
+    payload: PaymentUpdate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> PaymentOut:
+    payment = await loans_service.update_loan_payment(
+        session, loan_id, payment_id, household_id, payload
+    )
+    return PaymentOut.model_validate(payment)
+
+
+@router.patch("/loans/{loan_id}/prepayments/{payment_id}", response_model=PaymentOut)
+async def update_loan_prepayment(
+    loan_id: int,
+    payment_id: int,
+    payload: PaymentUpdate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> PaymentOut:
+    payment = await loans_service.update_loan_payment(
+        session, loan_id, payment_id, household_id, payload, prepayment_only=True
+    )
+    return PaymentOut.model_validate(payment)
+
+
 @router.delete("/loans/{loan_id}/payments/{payment_id}", response_model=LoanOut)
 async def delete_loan_payment(
     loan_id: int,
@@ -419,6 +450,20 @@ async def delete_loan_payment(
     session: AsyncSession = Depends(get_session),
 ) -> LoanOut:
     loan = await loans_service.remove_loan_payment(session, loan_id, payment_id, household_id)
+    as_of = await loans_service.household_today(session, household_id)
+    return await loans_service.present_loan(session, loan, as_of)
+
+
+@router.delete("/loans/{loan_id}/prepayments/{payment_id}", response_model=LoanOut)
+async def delete_loan_prepayment(
+    loan_id: int,
+    payment_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> LoanOut:
+    loan = await loans_service.remove_loan_payment(
+        session, loan_id, payment_id, household_id, prepayment_only=True
+    )
     as_of = await loans_service.household_today(session, household_id)
     return await loans_service.present_loan(session, loan, as_of)
 

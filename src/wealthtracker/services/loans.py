@@ -9,15 +9,18 @@ the next unpaid instalment number.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.amortization import (
+    MAX_LOAN_TENURE_MONTHS,
     ScheduleLine,
+    auto_payment_split,
     build_schedule,
     emi_amount,
     recast_reduce_tenure,
@@ -33,6 +36,7 @@ from wealthtracker.schemas import (
     LoanOut,
     LoanUpdate,
     PaymentCreate,
+    PaymentUpdate,
     PrepaymentCreate,
 )
 from wealthtracker.services.audit import record_activity
@@ -61,6 +65,10 @@ async def create_loan(
     start_on = payload.start_on
     maturity_on = payload.maturity_on
     tenure = payload.tenure_months
+    if tenure > MAX_LOAN_TENURE_MONTHS:
+        raise DomainError(
+            f"tenure_months must be at most {MAX_LOAN_TENURE_MONTHS}"
+        )
 
     if is_gold:
         # Gold loans are bullet loans (no EMI schedule) with a pledge date, a closing date
@@ -120,6 +128,8 @@ async def create_loan(
         annual_rate_pct=rate,
         tenure_months=tenure,
         emi_paise=emi,
+        base_tenure_months=tenure,
+        base_emi_paise=emi,
         first_due_on=None if is_gold else payload.first_due_on,
         start_on=start_on,
         maturity_on=maturity_on,
@@ -252,6 +262,13 @@ async def _validate_payment_date(
         )
 
 
+def _validate_payment_text(mode: str | None, note: str | None) -> None:
+    if mode is not None and len(mode) > 40:
+        raise DomainError("mode must be at most 40 characters")
+    if note is not None and len(note) > 500:
+        raise DomainError("note must be at most 500 characters")
+
+
 def _gold_principal_and_interest(
     loan: Loan, payments: list[LoanPayment], as_of: date
 ) -> tuple[int, int]:
@@ -326,6 +343,17 @@ async def present_loan(
             select(func.max(LoanPayment.on)).where(LoanPayment.loan_id == loan.id)
         )
     }
+    if loan.type != "gold":
+        legacy_count = await session.scalar(
+            select(func.count())
+            .select_from(LoanPayment)
+            .where(
+                LoanPayment.loan_id == loan.id,
+                LoanPayment.is_prepayment.is_(True),
+                LoanPayment.recast_snapshot.is_(None),
+            )
+        )
+        updates["has_legacy_prepayment"] = bool(legacy_count)
     if loan.type == "gold" and loan.status == "active":
         principal, remaining = await loan_balances(session, loan, as_of)
         updates["outstanding_principal_paise"] = principal
@@ -391,6 +419,7 @@ async def _record_gold_payment(
         mode=payload.mode,
         note=payload.note,
         is_prepayment=is_prepayment,
+        split_explicit=False,
     )
     loan.outstanding_principal_paise = principal_after
     loan.remaining_total_paise = principal_after + interest_after
@@ -423,6 +452,7 @@ async def record_payment(
     loan_id: int,
     payload: PaymentCreate,
     *,
+    explicit_split: bool | None = None,
     commit: bool = True,
     audit: bool = True,
     actor: str | None = None,
@@ -435,19 +465,30 @@ async def record_payment(
         raise DomainError("loan is closed")
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
+    _validate_payment_text(payload.mode, payload.note)
     if loan.type == "gold":
         return await _record_gold_payment(
             session, loan, payload, commit=commit, audit=audit, actor=actor, source=source
         )
+    if (payload.principal_paise is None) != (payload.interest_paise is None):
+        raise DomainError("principal_paise and interest_paise must be provided together")
 
     on_date = payload.on or business_today()
     await _validate_payment_date(session, loan, on_date)
     paid_before = int(loan.opening_paid_instalments) + await _applied_instalment_count(session, loan_id)
     next_number = paid_before + 1
 
+    split_is_explicit = False
     if payload.principal_paise is not None and payload.interest_paise is not None:
-        principal_part = payload.principal_paise
-        interest_part = payload.interest_paise
+        principal_part = int(payload.principal_paise)
+        interest_part = int(payload.interest_paise)
+        if principal_part < 0 or interest_part < 0:
+            raise DomainError("principal_paise and interest_paise cannot be negative")
+        if principal_part + interest_part != payload.amount_paise:
+            raise DomainError("principal_paise + interest_paise must equal amount_paise")
+        split_is_explicit = True if explicit_split is None else explicit_split
+        if split_is_explicit and principal_part > int(loan.outstanding_principal_paise):
+            raise DomainError("principal_paise cannot exceed outstanding principal")
     else:
         item = await session.scalar(
             select(LoanScheduleItem).where(
@@ -487,6 +528,7 @@ async def record_payment(
         fees_paise=payload.fees_paise,
         mode=payload.mode,
         note=payload.note,
+        split_explicit=split_is_explicit,
     )
     loan.outstanding_principal_paise = max(int(loan.outstanding_principal_paise) - principal_part, 0)
     loan.remaining_total_paise = max(int(loan.remaining_total_paise) - payload.amount_paise, 0)
@@ -538,6 +580,7 @@ async def mark_next_emi_paid(
             principal_paise=int(item.principal_paise),
             interest_paise=int(item.interest_paise),
         ),
+        explicit_split=False,
     )
 
 
@@ -601,16 +644,396 @@ async def _restore_regular_balances(
     )
 
 
-async def remove_loan_payment(
-    session: AsyncSession, loan_id: int, payment_id: int, household_id: int
-) -> Loan:
-    """Remove the most recently recorded payment and restore the loan's balances.
+async def _schedule_lines(session: AsyncSession, loan_id: int) -> list[ScheduleLine]:
+    items = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan_id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        ScheduleLine(
+            number=int(item.number),
+            emi=paise(int(item.emi_paise)),
+            principal=paise(int(item.principal_paise)),
+            interest=paise(int(item.interest_paise)),
+            balance=paise(int(item.balance_paise)),
+            due_date=item.due_on,
+        )
+        for item in items
+    ]
 
-    Safe correction rules: the loan must be active and the payment must be the latest
-    payment recorded on it. Regular-loan prepayments are rejected because reversing them
-    would require the pre-recast schedule; gold-loan payments replay from history and can
-    be removed. Balances are recalculated rather than naively added back so overpayment
-    and final-instalment clamping stay correct.
+
+def _snapshot_state(
+    emi_paise: int,
+    tenure_months: int,
+    outstanding_principal_paise: int,
+    remaining_total_paise: int,
+    lines: list[ScheduleLine],
+) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "emi_paise": int(emi_paise),
+        "tenure_months": int(tenure_months),
+        "outstanding_principal_paise": int(outstanding_principal_paise),
+        "remaining_total_paise": int(remaining_total_paise),
+        "schedule": [
+            {
+                "number": int(line.number),
+                "due_on": line.due_date.isoformat() if line.due_date else None,
+                "emi_paise": int(line.emi),
+                "principal_paise": int(line.principal),
+                "interest_paise": int(line.interest),
+                "balance_paise": int(line.balance),
+            }
+            for line in lines
+        ],
+    }
+
+
+def _make_recast_snapshot(loan: Loan, lines: list[ScheduleLine]) -> dict[str, Any]:
+    return _snapshot_state(
+        int(loan.emi_paise),
+        int(loan.tenure_months),
+        int(loan.outstanding_principal_paise),
+        int(loan.remaining_total_paise),
+        lines,
+    )
+
+
+@dataclass
+class _PaymentEvent:
+    payment: LoanPayment
+    on: date
+    amount_paise: int
+    is_prepayment: bool
+    mode: str | None
+    split_explicit: bool
+    principal_override: int | None = None
+    interest_override: int | None = None
+
+
+@dataclass
+class _RegularPlan:
+    schedule: list[ScheduleLine]
+    emi_paise: int
+    tenure_months: int
+    outstanding_principal_paise: int
+    remaining_total_paise: int
+    allocations: list[tuple[LoanPayment, int, int, bool]]
+    snapshots: list[tuple[LoanPayment, dict[str, Any]]]
+
+
+@dataclass
+class _GoldPlan:
+    allocations: list[tuple[LoanPayment, int, int]]
+    outstanding_principal_paise: int
+
+
+def _payment_events(
+    payments: list[LoanPayment], overrides: dict[int, dict[str, Any]] | None = None
+) -> list[_PaymentEvent]:
+    overrides = overrides or {}
+    events: list[_PaymentEvent] = []
+    for payment in payments:
+        values = overrides.get(int(payment.id or 0), {})
+        events.append(
+            _PaymentEvent(
+                payment=payment,
+                on=values.get("on", payment.on),
+                amount_paise=int(values.get("amount_paise", int(payment.amount_paise))),
+                is_prepayment=bool(payment.is_prepayment),
+                mode=values.get("mode", payment.mode),
+                split_explicit=bool(
+                    values.get("split_explicit", getattr(payment, "split_explicit", False))
+                ),
+                principal_override=values.get("principal_paise"),
+                interest_override=values.get("interest_paise"),
+            )
+        )
+    events.sort(key=lambda event: (event.on, int(event.payment.id or 0)))
+    return events
+
+
+def _base_regular_state(
+    loan: Loan, *, has_schedule: bool = False
+) -> tuple[int, int, int, int, list[ScheduleLine]]:
+    """Rebuild the pre-history baseline from original base terms.
+
+    Base terms are set at creation and refreshed by term edits while no payments exist.
+    If a corrupted/legacy row lacks base tenure but still has schedule rows, fall back to
+    the current loan tenure/EMI rather than treating the loan as a bullet loan.
+    """
+    principal = int(loan.principal_paise)
+    base_tenure = max(int(loan.base_tenure_months or 0), 0)
+    if base_tenure <= 0 and has_schedule and loan.type != "gold":
+        base_tenure = max(int(loan.tenure_months or 0), 0)
+    if base_tenure > 0:
+        base_emi = int(loan.base_emi_paise or 0)
+        if base_emi <= 0:
+            base_emi = int(loan.emi_paise or 0)
+        if base_emi <= 0:
+            base_emi = int(emi_amount(paise(principal), loan.annual_rate_pct, base_tenure))
+        full_schedule = build_schedule(
+            paise(principal),
+            loan.annual_rate_pct,
+            base_tenure,
+            emi=paise(base_emi),
+            first_due_date=loan.first_due_on,
+        )
+        opening = min(max(int(loan.opening_paid_instalments or 0), 0), base_tenure)
+        lines = list(full_schedule[opening:])
+        outstanding = int(lines[0].balance) + int(lines[0].principal) if lines else 0
+        remaining = sum(int(line.emi) for line in lines)
+        return base_emi, base_tenure, outstanding, remaining, lines
+    return 0, 0, principal, principal, []
+
+
+def _plan_regular_replay(
+    loan: Loan,
+    payments: list[LoanPayment],
+    overrides: dict[int, dict[str, Any]] | None = None,
+    *,
+    has_schedule: bool = False,
+) -> _RegularPlan:
+    """Deterministically replay regular-loan history from its original baseline.
+
+    Explicit principal/interest splits are retained when they remain valid against the
+    replayed outstanding principal; auto-derived splits are regenerated for each replay.
+    """
+    emi, tenure, outstanding, remaining, schedule = _base_regular_state(
+        loan, has_schedule=has_schedule
+    )
+    allocations: list[tuple[LoanPayment, int, int, bool]] = []
+    snapshots: list[tuple[LoanPayment, dict[str, Any]]] = []
+    regular_count = 0
+    today = business_today()
+
+    for event in _payment_events(payments, overrides):
+        if event.on > today:
+            raise DomainError("payment date cannot be in the future")
+        if event.amount_paise <= 0:
+            raise DomainError("amount must be positive")
+        amount = event.amount_paise
+        if event.is_prepayment:
+            if event.mode not in {"reduce_tenure", "reduce_emi"}:
+                raise DomainError("prepayment mode must be reduce_tenure or reduce_emi")
+            snapshots.append(
+                (
+                    event.payment,
+                    _snapshot_state(emi, tenure, outstanding, remaining, schedule),
+                )
+            )
+            if amount > outstanding:
+                raise DomainError(
+                    "prepayment cannot exceed outstanding principal at that payment date"
+                )
+            new_balance = outstanding - amount
+            paid_before = int(loan.opening_paid_instalments or 0) + regular_count
+            next_number = paid_before + 1
+            if tenure > 0:
+                if new_balance <= 0:
+                    schedule = []
+                    remaining = 0
+                else:
+                    next_due = next(
+                        (line.due_date for line in schedule if line.number == next_number),
+                        None,
+                    )
+                    if event.mode == "reduce_emi":
+                        months_left = tenure - paid_before
+                        if months_left <= 0:
+                            raise DomainError("no remaining instalments to recast")
+                        emi = int(
+                            emi_amount(paise(new_balance), loan.annual_rate_pct, months_left)
+                        )
+                        lines = recast_reduce_tenure(
+                            paise(new_balance),
+                            loan.annual_rate_pct,
+                            paise(emi),
+                            first_due_date=next_due,
+                        )
+                    else:
+                        lines = recast_reduce_tenure(
+                            paise(new_balance),
+                            loan.annual_rate_pct,
+                            paise(emi),
+                            first_due_date=next_due,
+                        )
+                    schedule = _renumber(lines, next_number)
+                    tenure = paid_before + len(schedule)
+                    remaining = sum(int(line.emi) for line in schedule)
+                outstanding = new_balance
+            else:
+                remaining = max(remaining - amount, 0)
+                outstanding = new_balance
+            allocations.append((event.payment, amount, 0, False))
+            continue
+
+        paid_before = int(loan.opening_paid_instalments or 0) + regular_count
+        next_number = paid_before + 1
+        explicit = False
+        if event.principal_override is not None or event.interest_override is not None:
+            if event.principal_override is None or event.interest_override is None:
+                raise DomainError("principal_paise and interest_paise must be provided together")
+            principal_part = int(event.principal_override)
+            interest_part = int(event.interest_override)
+            if principal_part < 0 or interest_part < 0:
+                raise DomainError("principal_paise and interest_paise cannot be negative")
+            if principal_part + interest_part != amount:
+                raise DomainError("principal_paise + interest_paise must equal amount_paise")
+            if principal_part > outstanding:
+                raise DomainError(
+                    "explicit principal_paise on payment dated "
+                    f"{event.on.isoformat()} exceeds outstanding principal at that date"
+                )
+            explicit = True
+        elif event.split_explicit:
+            principal_part = int(event.payment.principal_paise)
+            interest_part = int(event.payment.interest_paise)
+            if principal_part < 0 or interest_part < 0:
+                raise DomainError(
+                    "explicit split on payment dated "
+                    f"{event.on.isoformat()} cannot be negative"
+                )
+            if principal_part + interest_part != amount:
+                raise DomainError(
+                    "explicit split on payment dated "
+                    f"{event.on.isoformat()} must have principal_paise + interest_paise "
+                    "equal to amount_paise"
+                )
+            if principal_part > outstanding:
+                raise DomainError(
+                    "explicit principal_paise on payment dated "
+                    f"{event.on.isoformat()} exceeds outstanding principal at that date"
+                )
+            explicit = True
+        else:
+            item = next((line for line in schedule if line.number == next_number), None)
+            if item is not None:
+                principal_part, interest_part = auto_payment_split(
+                    amount,
+                    scheduled_emi=int(item.emi),
+                    scheduled_principal=int(item.principal),
+                    scheduled_interest=int(item.interest),
+                )
+            else:
+                principal_part, interest_part = auto_payment_split(
+                    amount, outstanding_principal=outstanding
+                )
+        outstanding = max(outstanding - principal_part, 0)
+        remaining = max(remaining - amount, 0)
+        allocations.append((event.payment, principal_part, interest_part, explicit))
+        regular_count += 1
+
+    return _RegularPlan(
+        schedule=schedule,
+        emi_paise=emi,
+        tenure_months=tenure,
+        outstanding_principal_paise=outstanding,
+        remaining_total_paise=remaining,
+        allocations=allocations,
+        snapshots=snapshots,
+    )
+
+
+def _plan_gold_replay(
+    loan: Loan,
+    payments: list[LoanPayment],
+    overrides: dict[int, dict[str, Any]] | None = None,
+) -> _GoldPlan:
+    """Replay gold-loan payments from the pledge date, recalculating interest splits."""
+    principal = int(loan.principal_paise)
+    last_date = loan.start_on or business_today()
+    interest_due = 0
+    allocations: list[tuple[LoanPayment, int, int]] = []
+    today = business_today()
+
+    for event in _payment_events(payments, overrides):
+        if event.on > today:
+            raise DomainError("payment date cannot be in the future")
+        if event.on < last_date:
+            label = "start date" if not allocations else "last payment date"
+            raise DomainError(
+                f"payment date cannot be before the {label} ({last_date.isoformat()})"
+            )
+        if event.amount_paise <= 0:
+            raise DomainError("amount must be positive")
+        days = (event.on - last_date).days
+        if days > 0:
+            interest_due += gold_interest_paise(principal, loan.annual_rate_pct, days)
+        total_due = principal + interest_due
+        if event.amount_paise > total_due:
+            raise DomainError(
+                "payment cannot exceed total outstanding of "
+                f"{format_inr(paise(total_due))} on {event.on.isoformat()}"
+            )
+        interest_part = min(event.amount_paise, interest_due)
+        principal_part = event.amount_paise - interest_part
+        principal -= principal_part
+        interest_due -= interest_part
+        last_date = event.on
+        allocations.append((event.payment, principal_part, interest_part))
+    return _GoldPlan(
+        allocations=allocations,
+        outstanding_principal_paise=principal,
+    )
+
+
+async def _apply_regular_plan(
+    session: AsyncSession, loan: Loan, plan: _RegularPlan
+) -> None:
+    await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id))
+    await _insert_schedule(session, loan.id, plan.schedule)
+    loan.emi_paise = plan.emi_paise
+    loan.tenure_months = plan.tenure_months
+    loan.outstanding_principal_paise = plan.outstanding_principal_paise
+    loan.remaining_total_paise = plan.remaining_total_paise
+    for payment, principal_part, interest_part, split_explicit in plan.allocations:
+        payment.principal_paise = principal_part
+        payment.interest_paise = interest_part
+        payment.split_explicit = split_explicit
+    for payment, snapshot in plan.snapshots:
+        if payment.recast_snapshot != snapshot:
+            payment.recast_snapshot = snapshot
+    await session.flush()
+
+
+def _apply_gold_plan(plan: _GoldPlan) -> None:
+    for payment, principal_part, interest_part in plan.allocations:
+        payment.principal_paise = principal_part
+        payment.interest_paise = interest_part
+        payment.split_explicit = False
+
+
+def _has_legacy_prepayment(loan: Loan, payments: list[LoanPayment]) -> bool:
+    return loan.type != "gold" and any(
+        payment.is_prepayment and not payment.recast_snapshot for payment in payments
+    )
+
+
+async def remove_loan_payment(
+    session: AsyncSession,
+    loan_id: int,
+    payment_id: int,
+    household_id: int,
+    *,
+    prepayment_only: bool = False,
+    audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
+) -> Loan:
+    """Remove any recorded payment on an active loan and replay remaining history.
+
+    Regular-loan edits/removals replay from the original pre-recast terms so downstream
+    recasts, schedules and balances stay consistent. Legacy prepayments without a stored
+    recast snapshot cannot be reversed; only latest regular-payment removal keeps the old
+    baseline fallback. Gold-loan payments replay accrued interest from the pledge date.
     """
     loan = await _lock_loan(session, loan_id)
     if loan is None or loan.household_id != household_id:
@@ -618,35 +1041,280 @@ async def remove_loan_payment(
     payment = await session.get(LoanPayment, payment_id)
     if payment is None or payment.loan_id != loan.id:
         raise NotFoundError("payment not found")
+    if prepayment_only and not payment.is_prepayment:
+        raise DomainError("payment is not a prepayment")
     if loan.status != "active":
         raise DomainError("payments on a closed loan cannot be removed")
-    latest_payment_id = await session.scalar(
-        select(func.max(LoanPayment.id)).where(LoanPayment.loan_id == loan.id)
-    )
-    if latest_payment_id != payment.id:
-        raise DomainError("only the most recent payment can be removed")
-    if loan.type != "gold" and payment.is_prepayment:
-        raise DomainError("prepayments cannot be removed because they recast the loan schedule")
 
+    payments = await _loan_payments(session, loan.id)
+    remaining = [entry for entry in payments if entry.id != payment.id]
     amount_paise = int(payment.amount_paise)
+    payment_on = payment.on
+    was_prepayment = bool(payment.is_prepayment)
+
     if loan.type == "gold":
+        gold_plan = _plan_gold_replay(loan, remaining)
         await session.delete(payment)
+        _apply_gold_plan(gold_plan)
         await session.flush()
         await refresh_loan_remaining(session, loan)
     else:
-        await _restore_regular_balances(session, loan, int(payment.id))
-        await session.delete(payment)
+        legacy = _has_legacy_prepayment(loan, payments)
+        if legacy:
+            if was_prepayment:
+                raise DomainError(
+                    "prepayment cannot be reversed because it was recorded before "
+                    "recast snapshots were stored"
+                )
+            latest_payment_id = max(int(entry.id) for entry in payments)
+            if latest_payment_id != int(payment.id):
+                raise DomainError(
+                    "only the latest payment can be removed on a loan with a legacy "
+                    "prepayment that has no recast snapshot"
+                )
+            await _restore_regular_balances(session, loan, int(payment.id))
+            await session.delete(payment)
+        else:
+            has_schedule = bool(
+                await session.scalar(
+                    select(LoanScheduleItem.id)
+                    .where(LoanScheduleItem.loan_id == loan.id)
+                    .limit(1)
+                )
+            )
+            regular_plan = _plan_regular_replay(
+                loan, remaining, has_schedule=has_schedule
+            )
+            await _apply_regular_plan(session, loan, regular_plan)
+            await session.delete(payment)
+            await session.flush()
 
-    await record_activity(
-        session,
-        household_id=household_id,
-        action="loan.payment_removed",
-        summary=f"Removed payment of {format_inr(paise(amount_paise))} on {loan.name}",
-        entity_type="loan",
-        entity_id=loan.id,
-    )
+    if audit:
+        action = "loan.payment_removed"
+        if was_prepayment:
+            summary = (
+                f"Removed payment (reversed prepayment) of "
+                f"{format_inr(paise(amount_paise))} on {payment_on.isoformat()} from "
+                f"{loan.name}"
+            )
+        else:
+            summary = f"Removed payment of {format_inr(paise(amount_paise))} on {loan.name}"
+        await record_activity(
+            session,
+            household_id=household_id,
+            action=action,
+            summary=summary,
+            entity_type="loan",
+            entity_id=loan.id,
+            actor=actor,
+            source=source,
+        )
+        if was_prepayment:
+            await record_activity(
+                session,
+                household_id=household_id,
+                action="loan.prepayment_reversed",
+                summary=(
+                    f"Prepayment of {format_inr(paise(amount_paise))} on "
+                    f"{payment_on.isoformat()} reversed on {loan.name}; balances and "
+                    "schedule recalculated"
+                ),
+                entity_type="loan",
+                entity_id=loan.id,
+                actor=actor,
+                source=source,
+            )
     await session.commit()
     return loan
+
+
+async def update_loan_payment(
+    session: AsyncSession,
+    loan_id: int,
+    payment_id: int,
+    household_id: int,
+    payload: PaymentUpdate,
+    *,
+    prepayment_only: bool = False,
+    commit: bool = True,
+    audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
+) -> LoanPayment:
+    """Edit a recorded payment/prepayment and deterministically replay later history."""
+    loan = await _lock_loan(session, loan_id)
+    if loan is None or loan.household_id != household_id:
+        raise NotFoundError("loan not found")
+    payment = await session.get(LoanPayment, payment_id)
+    if payment is None or payment.loan_id != loan.id:
+        raise NotFoundError("payment not found")
+    if prepayment_only and not payment.is_prepayment:
+        raise DomainError("payment is not a prepayment")
+    if loan.status != "active":
+        raise DomainError("payments on a closed loan cannot be edited")
+
+    fields = payload.model_dump(exclude_unset=True)
+    if not fields:
+        raise DomainError("no payment fields to update")
+    for key in ("on", "amount_paise", "principal_paise", "interest_paise", "fees_paise"):
+        if key in fields and fields[key] is None:
+            raise DomainError(f"{key} cannot be null")
+    if "amount_paise" in fields and int(fields["amount_paise"]) <= 0:
+        raise DomainError("amount must be positive")
+    if "principal_paise" in fields or "interest_paise" in fields:
+        if loan.type == "gold":
+            raise DomainError(
+                "gold-loan payment principal/interest are recalculated and cannot be set directly"
+            )
+        if payment.is_prepayment:
+            raise DomainError("prepayment principal/interest cannot be edited directly")
+        if ("principal_paise" in fields) != ("interest_paise" in fields):
+            raise DomainError("principal_paise and interest_paise must be provided together")
+        if int(fields["principal_paise"]) < 0 or int(fields["interest_paise"]) < 0:
+            raise DomainError("principal_paise and interest_paise cannot be negative")
+    if "fees_paise" in fields:
+        if payment.is_prepayment:
+            raise DomainError("prepayments do not support fees_paise")
+        if int(fields["fees_paise"]) < 0:
+            raise DomainError("fees_paise cannot be negative")
+    if "mode" in fields:
+        mode_value = fields["mode"]
+        if (
+            payment.is_prepayment
+            and loan.type != "gold"
+            and mode_value not in {"reduce_tenure", "reduce_emi"}
+        ):
+            raise DomainError("prepayment mode must be reduce_tenure or reduce_emi")
+        if mode_value is not None and len(str(mode_value)) > 40:
+            raise DomainError("mode must be at most 40 characters")
+    if "note" in fields and fields["note"] is not None and len(str(fields["note"])) > 500:
+        raise DomainError("note must be at most 500 characters")
+    explicit_split_supplied = (
+        "principal_paise" in fields and "interest_paise" in fields
+    )
+    if explicit_split_supplied:
+        effective_amount = int(fields.get("amount_paise", payment.amount_paise))
+        if int(fields["principal_paise"]) + int(fields["interest_paise"]) != effective_amount:
+            raise DomainError("principal_paise + interest_paise must equal amount_paise")
+
+    new_on = fields.get("on", payment.on)
+    if new_on > business_today():
+        raise DomainError("payment date cannot be in the future")
+    all_payments = await _loan_payments(session, loan.id)
+    ordered = sorted(all_payments, key=lambda entry: (entry.on, int(entry.id or 0)))
+    index = next(i for i, entry in enumerate(ordered) if entry.id == payment.id)
+    previous_payment = ordered[index - 1] if index > 0 else None
+    next_payment = ordered[index + 1] if index + 1 < len(ordered) else None
+    if loan.type == "gold":
+        start_on = loan.start_on or business_today()
+        if previous_payment is not None:
+            if new_on < previous_payment.on:
+                raise DomainError(
+                    "payment date cannot be before the previous payment date "
+                    f"({previous_payment.on.isoformat()})"
+                )
+        elif new_on < start_on:
+            raise DomainError(
+                f"payment date cannot be before the loan start date ({start_on.isoformat()})"
+            )
+    elif previous_payment is not None and new_on < previous_payment.on:
+        raise DomainError(
+            "payment date cannot be before the previous payment date "
+            f"({previous_payment.on.isoformat()})"
+        )
+    if next_payment is not None and new_on > next_payment.on:
+        raise DomainError(
+            "payment date cannot be after the next payment date "
+            f"({next_payment.on.isoformat()})"
+        )
+
+    old_amount = int(payment.amount_paise)
+    old_on = payment.on
+    financial_fields = {"on", "amount_paise", "principal_paise", "interest_paise"}
+    if payment.is_prepayment and loan.type != "gold":
+        financial_fields.add("mode")
+    needs_replay = bool(fields.keys() & financial_fields)
+
+    if needs_replay and loan.type != "gold" and _has_legacy_prepayment(loan, all_payments):
+        raise DomainError(
+            "this loan has a prepayment recorded before recast snapshots were stored; "
+            "payments cannot be recalculated safely"
+        )
+
+    if needs_replay:
+        if loan.type == "gold":
+            gold_override: dict[str, Any] = {
+                key: fields[key] for key in ("on", "amount_paise") if key in fields
+            }
+            gold_plan = _plan_gold_replay(
+                loan, all_payments, {int(payment.id): gold_override}
+            )
+            _apply_gold_plan(gold_plan)
+            loan.outstanding_principal_paise = gold_plan.outstanding_principal_paise
+        else:
+            regular_override: dict[str, Any] = {
+                key: fields[key]
+                for key in (
+                    "on",
+                    "amount_paise",
+                    "principal_paise",
+                    "interest_paise",
+                    "mode",
+                )
+                if key in fields
+            }
+            if explicit_split_supplied:
+                regular_override["split_explicit"] = True
+            elif (
+                "amount_paise" in fields
+                and not payment.is_prepayment
+                and int(fields["amount_paise"]) != old_amount
+            ):
+                regular_override["split_explicit"] = False
+            has_schedule = bool(
+                await session.scalar(
+                    select(LoanScheduleItem.id)
+                    .where(LoanScheduleItem.loan_id == loan.id)
+                    .limit(1)
+                )
+            )
+            regular_plan = _plan_regular_replay(
+                loan,
+                all_payments,
+                {int(payment.id): regular_override},
+                has_schedule=has_schedule,
+            )
+            await _apply_regular_plan(session, loan, regular_plan)
+
+    for key in ("on", "amount_paise", "fees_paise", "mode", "note"):
+        if key in fields:
+            setattr(payment, key, fields[key])
+    if loan.type == "gold" and needs_replay:
+        await session.flush()
+        await refresh_loan_remaining(session, loan)
+
+    if audit:
+        new_amount = int(fields.get("amount_paise", old_amount))
+        label = "Prepayment" if payment.is_prepayment else "Payment"
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="loan.payment_updated",
+            summary=(
+                f"{label} on {loan.name} updated from {format_inr(paise(old_amount))} on "
+                f"{old_on.isoformat()} to {format_inr(paise(new_amount))} on "
+                f"{new_on.isoformat()}"
+            ),
+            entity_type="loan",
+            entity_id=loan.id,
+            actor=actor,
+            source=source,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
+    return payment
 
 
 async def record_prepayment(
@@ -667,6 +1335,9 @@ async def record_prepayment(
     extra = payload.amount_paise
     if extra <= 0:
         raise DomainError("amount must be positive")
+    _validate_payment_text(payload.mode, payload.note)
+    if payload.mode not in {"reduce_tenure", "reduce_emi"}:
+        raise DomainError("prepayment mode must be reduce_tenure or reduce_emi")
     on_date = payload.on or business_today()
 
     if loan.type == "gold":
@@ -691,6 +1362,9 @@ async def record_prepayment(
     outstanding = int(loan.outstanding_principal_paise)
     if extra > outstanding:
         raise DomainError("prepayment cannot exceed outstanding principal")
+    recast_snapshot = _make_recast_snapshot(
+        loan, await _schedule_lines(session, loan.id)
+    )
     new_balance = outstanding - extra
     paid_before = int(loan.opening_paid_instalments) + await _applied_instalment_count(session, loan_id)
     next_number = paid_before + 1
@@ -740,6 +1414,8 @@ async def record_prepayment(
         mode=payload.mode,
         note=payload.note,
         is_prepayment=True,
+        recast_snapshot=recast_snapshot,
+        split_explicit=False,
     )
     session.add(payment)
     if audit:
@@ -913,6 +1589,8 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
         loan.annual_rate_pct = rate
         loan.tenure_months = 0
         loan.emi_paise = 0
+        loan.base_tenure_months = 0
+        loan.base_emi_paise = 0
         loan.first_due_on = None
         loan.start_on = start_on
         loan.maturity_on = maturity_on
@@ -924,6 +1602,10 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
     tenure = int(data["tenure_months"]) if data.get("tenure_months") is not None else loan.tenure_months
     if tenure < 0:
         raise DomainError("tenure_months cannot be negative")
+    if tenure > MAX_LOAN_TENURE_MONTHS:
+        raise DomainError(
+            f"tenure_months must be at most {MAX_LOAN_TENURE_MONTHS}"
+        )
     first_due = data.get("first_due_on", loan.first_due_on)
     opening_raw = (
         data.get("opening_paid_instalments", loan.opening_paid_instalments)
@@ -970,6 +1652,8 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
     loan.annual_rate_pct = rate
     loan.tenure_months = tenure
     loan.emi_paise = emi
+    loan.base_tenure_months = tenure
+    loan.base_emi_paise = emi
     loan.first_due_on = first_due
     loan.start_on = None
     loan.maturity_on = None

@@ -30,6 +30,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.amortization import (
+    MAX_LOAN_TENURE_MONTHS,
+    ScheduleLine,
+    StoredPaymentSplit,
+    infer_legacy_explicit_splits,
+)
+from wealthtracker.domain.money import paise
 from wealthtracker.models import (
     ActivityEvent,
     Asset,
@@ -421,6 +428,8 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
             annual_rate_pct=Decimal(loan.annual_rate_pct),
             tenure_months=int(loan.tenure_months),
             emi_paise=int(loan.emi_paise),
+            base_tenure_months=int(loan.base_tenure_months),
+            base_emi_paise=int(loan.base_emi_paise),
             first_due_on=loan.first_due_on,
             start_on=loan.start_on,
             maturity_on=loan.maturity_on,
@@ -452,6 +461,8 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                     mode=payment.mode,
                     note=payment.note,
                     is_prepayment=bool(payment.is_prepayment),
+                    recast_snapshot=payment.recast_snapshot,
+                    split_explicit=bool(payment.split_explicit),
                 )
                 for payment in payments.get(loan.id, [])
             ],
@@ -922,6 +933,53 @@ def _positive(value: int, path: str) -> None:
         raise DomainError(f"{path} must be positive")
 
 
+def _snapshot_int(
+    snapshot: dict[str, Any], key: str, path: str, *, positive: bool = False
+) -> int:
+    value = snapshot.get(key)
+    if type(value) is not int:
+        raise DomainError(f"{path}.{key} must be an integer")
+    if positive and value <= 0:
+        raise DomainError(f"{path}.{key} must be positive")
+    if value < 0:
+        raise DomainError(f"{path}.{key} cannot be negative")
+    return value
+
+
+def _validate_recast_snapshot(snapshot: dict[str, Any], path: str) -> None:
+    if type(snapshot.get("version")) is not int or snapshot.get("version") != 1:
+        raise DomainError(f"{path}.version must be 1")
+    for key in (
+        "emi_paise",
+        "tenure_months",
+        "outstanding_principal_paise",
+        "remaining_total_paise",
+    ):
+        _snapshot_int(snapshot, key, path)
+    schedule = snapshot.get("schedule")
+    if not isinstance(schedule, list):
+        raise DomainError(f"{path}.schedule must be a list")
+    if len(schedule) > _PER_LOAN_LIMITS["schedule"]:
+        raise DomainError(f"{path}.schedule: too many entries")
+    for index, line in enumerate(schedule):
+        line_path = f"{path}.schedule[{index}]"
+        if not isinstance(line, dict):
+            raise DomainError(f"{line_path} must be an object")
+        number = line.get("number")
+        if type(number) is not int or number < 1:
+            raise DomainError(f"{line_path}.number must be at least 1")
+        due_on = line.get("due_on")
+        if due_on is not None:
+            if not isinstance(due_on, str):
+                raise DomainError(f"{line_path}.due_on must be an ISO date or null")
+            try:
+                date.fromisoformat(due_on)
+            except ValueError as exc:
+                raise DomainError(f"{line_path}.due_on must be an ISO date") from exc
+        for key in ("emi_paise", "principal_paise", "interest_paise", "balance_paise"):
+            _snapshot_int(line, key, line_path)
+
+
 def _month_value(value: str, path: str) -> None:
     if not _MONTH_RE.fullmatch(value):
         raise DomainError(f"{path} must be in YYYY-MM format")
@@ -1123,6 +1181,43 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             "remaining_total_paise",
         ):
             _non_negative(getattr(loan, field), f"{path}.{field}")
+        for field in ("base_tenure_months", "base_emi_paise"):
+            value = getattr(loan, field)
+            if value is not None:
+                _non_negative(value, f"{path}.{field}")
+        if loan.tenure_months > MAX_LOAN_TENURE_MONTHS:
+            raise DomainError(
+                f"{path}.tenure_months must be at most {MAX_LOAN_TENURE_MONTHS}"
+            )
+        if (
+            loan.base_tenure_months is not None
+            and loan.base_tenure_months > MAX_LOAN_TENURE_MONTHS
+        ):
+            raise DomainError(
+                f"{path}.base_tenure_months must be at most {MAX_LOAN_TENURE_MONTHS}"
+            )
+        if (
+            loan_type != "gold"
+            and loan.tenure_months > 0
+            and loan.base_tenure_months is not None
+            and loan.base_tenure_months <= 0
+        ):
+            raise DomainError(
+                f"{path}.base_tenure_months must be positive for a scheduled non-gold loan"
+            )
+        effective_base_tenure = (
+            loan.base_tenure_months
+            if loan.base_tenure_months is not None
+            else loan.tenure_months
+        )
+        if (
+            effective_base_tenure > 0
+            and loan.base_emi_paise is not None
+            and loan.base_emi_paise <= 0
+        ):
+            raise DomainError(
+                f"{path}.base_emi_paise must be positive when base_tenure_months is positive"
+            )
         if loan.annual_rate_pct < 0 or loan.annual_rate_pct > 1000:
             raise DomainError(f"{path}.annual_rate_pct must be between 0 and 1000")
         if loan.status not in _LOAN_STATUSES:
@@ -1146,6 +1241,28 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             _text(payment.mode, f"{p_path}.mode", 40, required=False)
             if payment.note is not None:
                 _text(payment.note, f"{p_path}.note", 500, required=False)
+            if payment.split_explicit:
+                if loan_type == "gold":
+                    raise DomainError(
+                        f"{p_path}.split_explicit is not valid for gold-loan payments"
+                    )
+                if payment.is_prepayment:
+                    raise DomainError(
+                        f"{p_path}.split_explicit is not valid for prepayments"
+                    )
+                if payment.principal_paise + payment.interest_paise != payment.amount_paise:
+                    raise DomainError(
+                        f"{p_path}: explicit principal_paise + interest_paise must "
+                        "equal amount_paise"
+                    )
+            if payment.recast_snapshot is not None:
+                if not payment.is_prepayment or loan_type == "gold":
+                    raise DomainError(
+                        f"{p_path}.recast_snapshot is only valid for non-gold prepayments"
+                    )
+                _validate_recast_snapshot(
+                    payment.recast_snapshot, f"{p_path}.recast_snapshot"
+                )
 
     for p_index, policy in enumerate(payload.insurance_policies):
         path = f"insurance_policies[{p_index}]"
@@ -1222,6 +1339,61 @@ def _plain_allocation(allocations: dict[str, int | float]) -> dict[str, int | fl
 
 def _row_count(imported: dict[str, int], key: str, amount: int = 1) -> None:
     imported[key] = imported.get(key, 0) + amount
+
+
+def _resolved_payment_split_flags(loan: ExportLoan) -> list[bool]:
+    """Resolve split_explicit flags, inferring them for older backups missing the field."""
+    payments = loan.payments
+    flags = [bool(payment.split_explicit) for payment in payments]
+    missing = [
+        index
+        for index, payment in enumerate(payments)
+        if "split_explicit" not in payment.model_fields_set
+    ]
+    if not missing:
+        return flags
+    if loan.type == "gold":
+        for index in missing:
+            flags[index] = False
+        return flags
+    if any(payment.is_prepayment for payment in payments):
+        # Prepayment history cannot be auto-baselined safely here; preserve stored splits
+        # by marking missing regular payments explicit rather than rewriting them later.
+        for index in missing:
+            flags[index] = not payments[index].is_prepayment
+        return flags
+    schedule = [
+        ScheduleLine(
+            number=int(item.number),
+            emi=paise(int(item.emi_paise)),
+            principal=paise(int(item.principal_paise)),
+            interest=paise(int(item.interest_paise)),
+            balance=paise(int(item.balance_paise)),
+            due_date=item.due_on,
+        )
+        for item in loan.schedule
+    ]
+    order = sorted(
+        range(len(payments)), key=lambda index: (payments[index].on, index)
+    )
+    stored = [
+        StoredPaymentSplit(
+            amount_paise=int(payments[index].amount_paise),
+            principal_paise=int(payments[index].principal_paise),
+            interest_paise=int(payments[index].interest_paise),
+        )
+        for index in order
+    ]
+    inferred = infer_legacy_explicit_splits(
+        opening_paid_instalments=int(loan.opening_paid_instalments),
+        principal_paise=int(loan.principal_paise),
+        schedule=schedule,
+        payments=stored,
+    )
+    inferred_by_index = dict(zip(order, inferred, strict=True))
+    for index in missing:
+        flags[index] = inferred_by_index[index]
+    return flags
 
 
 async def _delete_household_ledger(session: AsyncSession, household_id: int) -> None:
@@ -1548,6 +1720,7 @@ async def import_payload(
 
         # Loans, schedules and payments
         for loan in prepared_loans:
+            split_flags = _resolved_payment_split_flags(loan)
             orm_loan = Loan(
                 household_id=household_id,
                 type=loan.type,
@@ -1558,6 +1731,16 @@ async def import_payload(
                 annual_rate_pct=loan.annual_rate_pct,
                 tenure_months=loan.tenure_months,
                 emi_paise=loan.emi_paise,
+                base_tenure_months=(
+                    loan.base_tenure_months
+                    if loan.base_tenure_months is not None
+                    else loan.tenure_months
+                ),
+                base_emi_paise=(
+                    loan.base_emi_paise
+                    if loan.base_emi_paise is not None
+                    else loan.emi_paise
+                ),
                 first_due_on=loan.first_due_on,
                 start_on=loan.start_on,
                 maturity_on=loan.maturity_on,
@@ -1585,7 +1768,7 @@ async def import_payload(
                     )
                 )
                 _row_count(imported, "loan_schedule_items")
-            for payment in loan.payments:
+            for p_index, payment in enumerate(loan.payments):
                 session.add(
                     LoanPayment(
                         loan_id=orm_loan.id,
@@ -1597,6 +1780,8 @@ async def import_payload(
                         mode=payment.mode,
                         note=payment.note,
                         is_prepayment=payment.is_prepayment,
+                        recast_snapshot=payment.recast_snapshot,
+                        split_explicit=split_flags[p_index],
                     )
                 )
                 _row_count(imported, "loan_payments")

@@ -254,7 +254,6 @@ async def test_payment_removal_rejects_unsafe_cases(client):
     await register(client)
     headers = csrf(client)
 
-    # Only the most recent payment can be removed.
     loan = await create_loan(client, headers, tenure_months=4, opening_paid_instalments=0)
     loan_id = loan["id"]
     await client.post(
@@ -262,39 +261,7 @@ async def test_payment_removal_rejects_unsafe_cases(client):
         json={"amount_paise": 100_000, "on": "2026-01-05"},
         headers=headers,
     )
-    await client.post(
-        f"/api/v1/loans/{loan_id}/payments",
-        json={"amount_paise": 100_000, "on": "2026-02-05"},
-        headers=headers,
-    )
     payments = (await client.get(f"/api/v1/loans/{loan_id}/payments")).json()
-    older = await client.delete(
-        f"/api/v1/loans/{loan_id}/payments/{payments[0]['id']}", headers=headers
-    )
-    assert older.status_code == 400
-    assert "only the most recent payment" in older.json()["detail"]
-
-    # Regular prepayments recast the schedule and cannot be removed here.
-    prepay_loan = await create_loan(
-        client, headers, tenure_months=6, opening_paid_instalments=0
-    )
-    prepay_loan_id = prepay_loan["id"]
-    prepayment = await client.post(
-        f"/api/v1/loans/{prepay_loan_id}/prepayments",
-        json={"amount_paise": 100_000, "on": "2026-01-05", "mode": "reduce_tenure"},
-        headers=headers,
-    )
-    assert prepayment.status_code == 200, prepayment.text
-    prepay_payment_id = prepayment.json()["id"]
-    before = (await client.get(f"/api/v1/loans/{prepay_loan_id}")).json()
-    schedule_before = (await client.get(f"/api/v1/loans/{prepay_loan_id}/schedule")).json()
-    rejected_prepay = await client.delete(
-        f"/api/v1/loans/{prepay_loan_id}/payments/{prepay_payment_id}", headers=headers
-    )
-    assert rejected_prepay.status_code == 400
-    assert "prepayments cannot be removed" in rejected_prepay.json()["detail"]
-    assert (await client.get(f"/api/v1/loans/{prepay_loan_id}")).json() == before
-    assert (await client.get(f"/api/v1/loans/{prepay_loan_id}/schedule")).json() == schedule_before
 
     # Closed loans reject payment removal.
     closed = await create_loan(client, headers, tenure_months=2, opening_paid_instalments=0)
@@ -314,9 +281,16 @@ async def test_payment_removal_rejects_unsafe_cases(client):
 
     # Payment must belong to the loan in the URL.
     wrong_loan = await client.delete(
-        f"/api/v1/loans/{loan_id}/payments/{prepay_payment_id}", headers=headers
+        f"/api/v1/loans/{loan_id}/payments/{closed_payments[0]['id']}", headers=headers
     )
     assert wrong_loan.status_code == 404
+
+    # Prepayment-only alias rejects regular payments.
+    alias_wrong = await client.delete(
+        f"/api/v1/loans/{loan_id}/prepayments/{payments[0]['id']}", headers=headers
+    )
+    assert alias_wrong.status_code == 400
+    assert "not a prepayment" in alias_wrong.json()["detail"]
 
 
 async def test_payment_removal_service_is_household_scoped(session):
@@ -497,7 +471,7 @@ async def test_remove_overpayment_clamped_to_zero_restores_initial(client):
     assert (await client.get(f"/api/v1/loans/{loan_id}/schedule")).json() == schedule
 
 
-async def test_full_prepayment_with_later_regular_payment_cannot_be_removed(client):
+async def test_full_prepayment_with_later_regular_payment_can_be_reversed(client):
     await register(client)
     headers = csrf(client)
     loan = await create_loan(
@@ -508,6 +482,8 @@ async def test_full_prepayment_with_later_regular_payment_cannot_be_removed(clie
         opening_paid_instalments=0,
     )
     loan_id = loan["id"]
+    initial = (await client.get(f"/api/v1/loans/{loan_id}")).json()
+    initial_schedule = (await client.get(f"/api/v1/loans/{loan_id}/schedule")).json()
     full = await client.post(
         f"/api/v1/loans/{loan_id}/prepayments",
         json={"amount_paise": 100_000, "on": "2026-01-05", "mode": "reduce_tenure"},
@@ -523,11 +499,34 @@ async def test_full_prepayment_with_later_regular_payment_cannot_be_removed(clie
     assert regular.status_code == 200, regular.text
     payments = (await client.get(f"/api/v1/loans/{loan_id}/payments")).json()
     assert len(payments) == 2
-    rejected = await client.delete(
-        f"/api/v1/loans/{loan_id}/payments/{payments[-1]['id']}", headers=headers
+
+    # Reversing the full prepayment restores the original schedule and keeps the later payment.
+    reversed_prepay = await client.delete(
+        f"/api/v1/loans/{loan_id}/payments/{payments[0]['id']}", headers=headers
     )
-    assert rejected.status_code == 400
-    assert "no schedule baseline" in rejected.json()["detail"]
+    assert reversed_prepay.status_code == 200, reversed_prepay.text
+    restored = reversed_prepay.json()
+    assert (await client.get(f"/api/v1/loans/{loan_id}/schedule")).json() == initial_schedule
+    remaining_payments = (
+        await client.get(f"/api/v1/loans/{loan_id}/payments")
+    ).json()
+    assert len(remaining_payments) == 1
+    regular_after = remaining_payments[0]
+    assert restored["outstanding_principal_paise"] == (
+        initial["outstanding_principal_paise"] - regular_after["principal_paise"]
+    )
+    assert restored["remaining_total_paise"] == (
+        initial["remaining_total_paise"] - regular_after["amount_paise"]
+    )
+
+    # Removing the later regular payment as well returns to the original baseline.
+    removed_regular = await client.delete(
+        f"/api/v1/loans/{loan_id}/payments/{regular_after['id']}", headers=headers
+    )
+    assert removed_regular.status_code == 200, removed_regular.text
+    final = removed_regular.json()
+    assert final["outstanding_principal_paise"] == initial["outstanding_principal_paise"]
+    assert final["remaining_total_paise"] == initial["remaining_total_paise"]
 
 
 async def test_payment_removal_http_tenant_isolation(client, session):

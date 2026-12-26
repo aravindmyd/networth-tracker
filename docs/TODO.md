@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction and review hardening; Docker Hub publishing/badges).
+**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, review hardening; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -54,9 +54,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **388 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut Node tests). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
-  codes/tokens + password_reset_tokens). REST agent tokens use existing `agent_tokens` table
+- Verification baseline: **416 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck + navigation/SW/chart/donut Node tests). Latest migration head: `b6d1f4a9c8e2` (13 revisions; OAuth clients/auth
+  codes/tokens + password_reset_tokens + loan recast snapshots/base terms). REST agent tokens use existing `agent_tokens` table
   (no migration).
 
 ---
@@ -99,7 +99,7 @@ Remaining priority:
    settings for Dependabot alerts/security updates and optional Code Scanning)
 4. **Asset-depth & loan gaps** (units/NAV, RD/FD fields, bank/cash ledgers, real-estate
    per-sq.ft. rate, partial disposals, owner-split edits, attachments, per-member investment
-   sub-ledgers; loan payment editing/prepayment reversal follow-ups)
+   sub-ledgers)
 5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
    `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
@@ -373,10 +373,20 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
   table Remove action): latest payment only on active loans, recalculated balances/schedule,
   gold-loan replay, regular-loan prepayment rejection, audit `loan.payment_removed`; terms
   unlock after all payments are removed when no prepayment remains.
-- [ ] **Loan payment editing / prepayment reversal follow-ups**: safe editing/removal of
-  older recorded payments and reversing/recasting regular-loan prepayments (currently
-  rejected because the pre-recast schedule is not retained), with deterministic balance/schedule
-  recalculation, audit events, API/UI and tests.
+- [x] **Loan payment editing / prepayment reversal follow-ups**: edit or remove any recorded
+  payment/prepayment on an active loan (`PATCH`/`DELETE /loans/{id}/payments/{payment_id}` +
+  `/loans/{id}/prepayments/{payment_id}` aliases); deterministic history replay from base terms
+  with per-prepayment recast snapshots and `split_explicit` persistence/backfill (migration
+  `b6d1f4a9c8e2` backfills historical custom splits for non-gold no-prepayment loans and import
+  infers old backups), shared 1200-month tenure cap, schema/EMI/tenure/balances/downstream allocations recalculated for recasts,
+  partial/extra, bullet and gold simple-interest payments; explicit principal/interest splits
+  persist across unrelated edits/deletes (PATCH override marks explicit; amount-only change
+  clears marker), note ≤500/mode ≤40 validation, import base/snapshot sanity checks with
+  fallback, legacy `has_legacy_prepayment` flag + 400 guard; audit
+  `loan.payment_updated`/`loan.payment_removed`/`loan.prepayment_reversed`; Payments table
+  Edit/Remove UI with confirmation, eligibility/locked controls, busy/error/notice states,
+  focus restoration and gold-accurate copy; JSON export/import preserves snapshots/splits;
+  API/service/migration/UI-smoke coverage and docs.
 
 **Done when:** the listed categories have accurate tracking and valuation, partial disposals
 work with correct cost basis, owner splits/attachments are safely editable, and loan payment
@@ -649,7 +659,7 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   `scripts/bootstrap.sh`; do not deploy example defaults. App runs as non-root in Docker.
 - **Migrations:** Alembic only in production (`WT_AUTO_CREATE_TABLES=false`); new schema
   changes need a migration compatible with PostgreSQL and SQLite tests; don't edit applied
-  revisions. Existing head: `9f4c2a7b1e5d`.
+  revisions. Existing head: `b6d1f4a9c8e2`.
 - **Quality gates:** `just check` = ruff + mypy (strict checks on domain) + pytest + SPA
   build/typecheck. Add tests for behavior/security changes; update docs (`LLD.md`,
   `CONFIGURATION.md`, feature docs, `VALIDATION.md`, `CHANGELOG.md`) when relevant.

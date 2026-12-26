@@ -16,6 +16,7 @@ from wealthtracker.domain.money import Paise, paise, round_paise
 
 _PERCENT = Decimal("100")
 _MONTHS = Decimal("12")
+MAX_LOAN_TENURE_MONTHS = 1_200
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,90 @@ class ScheduleLine:
     interest: Paise
     balance: Paise  # closing balance after this instalment
     due_date: date | None = None
+
+
+@dataclass(frozen=True)
+class StoredPaymentSplit:
+    """Stored principal/interest allocation for historical split inference."""
+
+    amount_paise: int
+    principal_paise: int
+    interest_paise: int
+
+
+def auto_payment_split(
+    amount_paise: int,
+    *,
+    scheduled_emi: int | None = None,
+    scheduled_principal: int | None = None,
+    scheduled_interest: int | None = None,
+    outstanding_principal: int = 0,
+) -> tuple[int, int]:
+    """Derive the default regular-payment ``(principal, interest)`` split."""
+    if (
+        scheduled_emi is not None
+        and scheduled_principal is not None
+        and scheduled_interest is not None
+    ):
+        if amount_paise == scheduled_emi:
+            return scheduled_principal, scheduled_interest
+        if amount_paise < scheduled_emi:
+            principal = (
+                round(scheduled_principal * amount_paise / scheduled_emi)
+                if scheduled_emi > 0
+                else 0
+            )
+            return principal, amount_paise - principal
+        return amount_paise - scheduled_interest, scheduled_interest
+    principal = min(amount_paise, max(outstanding_principal, 0))
+    return principal, amount_paise - principal
+
+
+def infer_legacy_explicit_splits(
+    *,
+    opening_paid_instalments: int,
+    principal_paise: int,
+    schedule: list[ScheduleLine],
+    payments: list[StoredPaymentSplit],
+) -> list[bool]:
+    """Infer ``split_explicit`` flags for legacy non-gold, no-prepayment history.
+
+    Replays auto-split rules chronologically. A stored split differing from the auto
+    derivation is marked explicit; the simulation then uses the stored split so later
+    rows are compared against the same baseline replay will use. Invalid legacy stored
+    splits are still marked explicit (no crash here); later replay raises a conflict.
+    """
+    if schedule:
+        outstanding = max(
+            int(schedule[0].balance) + int(schedule[0].principal), 0
+        )
+    else:
+        outstanding = max(int(principal_paise), 0)
+    flags: list[bool] = []
+    for regular_count, payment in enumerate(payments):
+        amount = int(payment.amount_paise)
+        next_number = max(int(opening_paid_instalments), 0) + regular_count + 1
+        item = next((line for line in schedule if line.number == next_number), None)
+        if item is not None:
+            auto_principal, auto_interest = auto_payment_split(
+                amount,
+                scheduled_emi=int(item.emi),
+                scheduled_principal=int(item.principal),
+                scheduled_interest=int(item.interest),
+            )
+        else:
+            auto_principal, auto_interest = auto_payment_split(
+                amount, outstanding_principal=outstanding
+            )
+        stored_principal = int(payment.principal_paise)
+        stored_interest = int(payment.interest_paise)
+        explicit = (
+            stored_principal != auto_principal or stored_interest != auto_interest
+        )
+        flags.append(explicit)
+        applied_principal = stored_principal if explicit else auto_principal
+        outstanding = max(outstanding - max(applied_principal, 0), 0)
+    return flags
 
 
 def _monthly_rate(annual_rate_pct: Decimal) -> Decimal:
