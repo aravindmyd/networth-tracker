@@ -12,6 +12,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.investments import (
     KIND_INVESTMENT,
@@ -49,7 +50,7 @@ def _sorted(entries: list[InvestmentEntry]) -> list[InvestmentEntry]:
 
 
 def _validate(kind: str, amount_paise: int, on_date: date) -> None:
-    if on_date > date.today():
+    if on_date > business_today():
         raise DomainError("transaction date cannot be in the future")
     if kind in (KIND_INVESTMENT, KIND_REDEMPTION):
         if amount_paise <= 0:
@@ -63,7 +64,7 @@ def _validate(kind: str, amount_paise: int, on_date: date) -> None:
 
 def _summarize(entries: list[InvestmentEntry]) -> dict:
     try:
-        return summarize_investment(entries, date.today())
+        return summarize_investment(entries, business_today())
     except ValueError as exc:
         raise DomainError(str(exc)) from exc
 
@@ -112,8 +113,8 @@ async def record_opening_entries(
     is added when the entered current value differs from the opening investment (blank/zero
     current value means "same as opening investment").
     """
-    on_date = asset.acquired_on or date.today()
-    if on_date > date.today():
+    on_date = asset.acquired_on or business_today()
+    if on_date > business_today():
         raise DomainError("opening investment date cannot be in the future")
     if opening_invested > 0:
         session.add(
@@ -155,7 +156,7 @@ async def add_investment_transaction(
     asset = await _get_asset(session, asset_id, household_id)
     if asset.status != "active":
         raise DomainError("entries can only be added to an active investment")
-    on_date = payload.on or date.today()
+    on_date = payload.on or business_today()
     _validate(payload.kind, payload.amount_paise, on_date)
 
     existing = [_to_entry(txn) for txn in await _transactions(session, asset.id)]

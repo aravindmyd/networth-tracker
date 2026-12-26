@@ -19,6 +19,7 @@ def test_env_example_is_a_valid_development_config():
     assert settings.force_https is None
     assert settings.enforce_https is False
     assert settings.cookies_secure is False
+    assert settings.stale_valuation_days == 45
 
 
 def test_blank_force_https_uses_environment_default():

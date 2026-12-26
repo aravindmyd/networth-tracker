@@ -33,7 +33,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **148 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **190 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
 
 ---
@@ -251,8 +251,16 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
 - [x] **Gold-loan interest auto-calculation**: simple interest (actual days / 365) accrues on
   the outstanding principal, payments clear accrued interest first, and remaining total
   includes interest accrued to date. Closure amount input remains manual.
-- [ ] **Stale valuation flag job** (`WT_STALE_VALUATION_DAYS=45` planned setting) and UI
-  indicator on manual valuations.
+- [x] **Stale valuation tracking** (`WT_STALE_VALUATION_DAYS`, default 45, bounds 1–3650):
+  active assets with a known `valuation_on` older than the threshold expose
+  `valuation_age_days`/`valuation_stale` on asset list/detail responses and an amber
+  "Valuation stale · N days old · Last valued on <date>" badge + actionable hint on Assets
+  and Asset detail. Recording a valuation or correcting the current value refreshes the
+  date; sold/archived and ledger-only business assets are excluded, investment accounts use
+  their latest value-update date, and metals use the applied rate's fetched date in IST
+  with metadata-only edits leaving staleness intact. Staleness is computed on read (no
+  migration/DB flag/scheduled job); scheduled reminders and persistent stale flags remain
+  under the reminder-email item.
 - [x] Configurable GoodReturns city (`WT_METAL_GOODRETURNS_CITY`, default `chennai`;
   validated/normalised slug derives gold/silver URLs unless explicit
   `WT_METAL_GOODRETURNS_GOLD_URL`/`WT_METAL_GOODRETURNS_SILVER_URL` override them); source
@@ -342,9 +350,10 @@ and does not trust client-provided household ids once OAuth is in place.
 | `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import` | LLD §7.2 | built (see Import/Export); CSV/Excel importers planned |
 | `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it; no email sending) |
 | OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
-| `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_STALE_VALUATION_DAYS` | LLD §4 | settings not added yet |
+| `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS` | LLD §4 | settings not added yet |
+| `WT_STALE_VALUATION_DAYS` | CONFIGURATION, LLD §4/§6.12 | built (computed on read; no DB flag or scheduled job) |
 | `WT_EMAIL_*`, `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`, `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
-| Reminder emails, stale-valuation job | LLD §11 | not implemented (metal-rate refresh and month-end snapshots exist) |
+| Reminder emails, scheduled stale flags/notifications | LLD §11 | not implemented (metal-rate refresh and month-end snapshots exist; staleness computed on read) |
 
 ---
 

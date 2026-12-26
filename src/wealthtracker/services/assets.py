@@ -18,12 +18,14 @@ from wealthtracker.domain.business import (
     owner_key,
     summarize_business,
 )
+from wealthtracker.domain.dates import business_date, business_today
 from wealthtracker.domain.disposal import realised_gain
 from wealthtracker.domain.formatting import format_inr, format_percent
 from wealthtracker.domain.investments import InvestmentEntry, summarize_investment
 from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
 from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.returns import xirr
+from wealthtracker.domain.valuations import DEFAULT_STALE_VALUATION_DAYS, valuation_status
 from wealthtracker.models import (
     Asset,
     AssetValuation,
@@ -53,6 +55,77 @@ _METAL_CATEGORIES = ("gold", "silver")
 MIN_XIRR_DAYS = 30
 
 
+def asset_staleness(
+    asset: Asset,
+    *,
+    today: date | None = None,
+    stale_days: int = DEFAULT_STALE_VALUATION_DAYS,
+) -> tuple[int | None, bool]:
+    """Return ``(valuation_age_days, valuation_stale)`` for an asset."""
+    status = valuation_status(
+        category=asset.category,
+        status=asset.status,
+        valuation_on=asset.valuation_on,
+        today=today or business_today(),
+        stale_days=stale_days,
+    )
+    return status.age_days, status.stale
+
+
+def present_asset(
+    asset: Asset,
+    *,
+    xirr_pct: str | None = None,
+    today: date | None = None,
+    stale_days: int = DEFAULT_STALE_VALUATION_DAYS,
+) -> AssetOut:
+    """Serialize an asset with XIRR and computed stale-valuation metadata."""
+    age_days, stale = asset_staleness(asset, today=today, stale_days=stale_days)
+    return AssetOut.model_validate(asset).model_copy(
+        update={
+            "xirr_pct": xirr_pct,
+            "valuation_age_days": age_days,
+            "valuation_stale": stale,
+        }
+    )
+
+
+def _decimal_key(value: object) -> str | None:
+    if value is None:
+        return None
+    try:
+        return str(Decimal(str(value)).normalize())
+    except Exception:  # noqa: BLE001
+        return str(value)
+
+
+def _metal_details_key(details: dict) -> tuple[object, ...]:
+    """Value-relevant normalization of metal details (ignore ids and asset_class)."""
+
+    def purchase_key(item: object) -> tuple[object, ...]:
+        if not isinstance(item, dict):
+            return ()
+        return (
+            str(item.get("on") or ""),
+            _decimal_key(item.get("grams")),
+            _decimal_key(item.get("amount_paise")),
+            str(item.get("note") or ""),
+        )
+
+    purchases = details.get("metal_purchases")
+    lot_keys = (
+        tuple(
+            sorted(
+                (purchase_key(item) for item in purchases),
+                key=lambda row: tuple(str(part) for part in row),
+            )
+        )
+        if isinstance(purchases, list)
+        else ()
+    )
+    return (_decimal_key(details.get("grams")), str(details.get("purity") or ""), lot_keys)
+
+
 def _metal_inputs(asset: Asset) -> tuple[Decimal, str] | None:
     details = asset.details or {}
     raw_grams = details.get("grams")
@@ -70,6 +143,11 @@ def _metal_inputs(asset: Asset) -> tuple[Decimal, str] | None:
 
 async def _latest_metal_rate(session: AsyncSession) -> MetalRate | None:
     return await session.scalar(select(MetalRate).order_by(MetalRate.id.desc()).limit(1))
+
+
+def _rate_effective_date(rate: MetalRate) -> date:
+    """Calendar date (Asia/Kolkata) when the metal rate was fetched."""
+    return business_date(rate.fetched_at)
 
 
 def _stored_metal_purchases(asset: Asset) -> list[dict]:
@@ -157,9 +235,9 @@ def _sync_metal_purchases(asset: Asset, purchases: list[dict]) -> None:
 async def _set_metal_value_from_latest_rate(session: AsyncSession, asset: Asset) -> None:
     rate = await _latest_metal_rate(session)
     computed = _computed_metal_value(asset, rate)
-    if computed is not None:
+    if rate is not None and computed is not None:
         asset.current_value_paise = computed
-        asset.valuation_on = date.today()
+        asset.valuation_on = _rate_effective_date(rate)
     else:
         asset.current_value_paise = int(asset.invested_paise)
 
@@ -190,9 +268,9 @@ async def apply_metal_valuation(session: AsyncSession, asset: Asset) -> None:
         return
     rate = await _latest_metal_rate(session)
     computed = _computed_metal_value(asset, rate)
-    if computed is not None:
+    if rate is not None and computed is not None:
         asset.current_value_paise = computed
-        asset.valuation_on = date.today()
+        asset.valuation_on = _rate_effective_date(rate)
 
 
 async def revalue_metal_assets(session: AsyncSession, rate: MetalRate | None = None) -> int:
@@ -214,13 +292,14 @@ async def revalue_metal_assets(session: AsyncSession, rate: MetalRate | None = N
         .scalars()
         .all()
     )
+    effective_on = _rate_effective_date(active_rate)
     updated = 0
     for asset in assets:
         computed = _computed_metal_value(asset, active_rate)
         if computed is None:
             continue
         asset.current_value_paise = computed
-        asset.valuation_on = date.today()
+        asset.valuation_on = effective_on
         updated += 1
     return updated
 
@@ -310,7 +389,7 @@ def _transaction_summary(
 async def _sync_business_asset(session: AsyncSession, asset: Asset) -> None:
     """Business value = capital balance; invested = out-of-pocket investments."""
     entries = [_to_entry(t) for t in await _business_transactions(session, asset.id)]
-    summary = summarize_business(entries, date.today())
+    summary = summarize_business(entries, business_today())
     asset.invested_paise = summary["total_invested_paise"]
     asset.current_value_paise = summary["capital_balance_paise"]
     asset.valuation_on = None
@@ -330,7 +409,7 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
     if (
         (payload.category.value == "business" or is_investment_category(payload.category.value))
         and payload.acquired_on is not None
-        and payload.acquired_on > date.today()
+        and payload.acquired_on > business_today()
     ):
         raise DomainError("opening investment date cannot be in the future")
     monthly_investment = _validate_monthly_investment(
@@ -347,7 +426,7 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
         monthly_investment_paise=monthly_investment,
         # A newly entered current value is as of today unless the caller supplies a date.
         # Ledger-backed assets overwrite this from their own entries below.
-        valuation_on=payload.valuation_on or date.today(),
+        valuation_on=payload.valuation_on or business_today(),
         notes=payload.notes,
         details=payload.details or {},
     )
@@ -363,7 +442,7 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
                     asset_id=asset.id,
                     kind=KIND_INVESTMENT,
                     owner=opening_owner,
-                    on=asset.acquired_on or date.today(),
+                    on=asset.acquired_on or business_today(),
                     amount_paise=opening_amount,
                     reinvested_paise=0,
                     note="Opening investment",
@@ -394,7 +473,7 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
             details["metal_purchases"] = [
                 {
                     "id": 1,
-                    "on": (asset.acquired_on or date.today()).isoformat(),
+                    "on": (asset.acquired_on or business_today()).isoformat(),
                     "grams": float(grams),
                     "amount_paise": int(asset.invested_paise),
                     "note": "Opening purchase",
@@ -403,9 +482,9 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
             asset.details = details
         rate = await _latest_metal_rate(session)
         computed = _computed_metal_value(asset, rate)
-        if computed is not None:
+        if rate is not None and computed is not None:
             asset.current_value_paise = computed
-            asset.valuation_on = date.today()
+            asset.valuation_on = _rate_effective_date(rate)
         elif asset.current_value_paise == 0:
             asset.current_value_paise = asset.invested_paise
     await record_activity(
@@ -434,7 +513,7 @@ async def record_valuation(session: AsyncSession, asset_id: int, payload: Valuat
         )
     valuation = AssetValuation(
         asset_id=asset.id,
-        on=payload.on or date.today(),
+        on=payload.on or business_today(),
         value_paise=payload.value_paise,
         source=payload.source,
         note=payload.note,
@@ -482,7 +561,7 @@ async def dispose_asset(session: AsyncSession, asset_id: int, payload: DisposalC
     )
     disposal = Disposal(
         asset_id=asset.id,
-        on=payload.on or date.today(),
+        on=payload.on or business_today(),
         quantity_sold=quantity,
         proceeds_paise=payload.proceeds_paise,
         expenses_paise=payload.expenses_paise,
@@ -556,6 +635,11 @@ async def update_asset(
             data["details"] = {**(asset.details or {}), "metal_purchases": [lot]}
         else:
             data["details"]["metal_purchases"] = [lot]
+    previous_category = asset.category
+    previous_current_value = int(asset.current_value_paise or 0)
+    previous_invested = int(asset.invested_paise or 0)
+    previous_acquired_on = asset.acquired_on
+    previous_details = dict(asset.details or {})
     if new_category is not None and new_category != asset.category:
         if asset.category == "business" or new_category == "business":
             raise DomainError("business assets cannot be changed to or from another category")
@@ -590,7 +674,21 @@ async def update_asset(
     for key, value in data.items():
         if value is not None:
             setattr(asset, key, value)
-    if asset.category in _METAL_CATEGORIES:
+    metal_inputs_changed = asset.category in _METAL_CATEGORIES and (
+        asset.category != previous_category
+        or int(asset.invested_paise or 0) != previous_invested
+        or int(asset.current_value_paise or 0) != previous_current_value
+        or asset.acquired_on != previous_acquired_on
+        or _metal_details_key(asset.details or {}) != _metal_details_key(previous_details)
+    )
+    if (
+        data.get("current_value_paise") is not None
+        and int(data["current_value_paise"]) != previous_current_value
+        and data.get("valuation_on") is None
+    ):
+        # Directly correcting the current value is a fresh valuation as of today.
+        asset.valuation_on = business_today()
+    if metal_inputs_changed:
         await apply_metal_valuation(session, asset)
     await record_activity(
         session,
@@ -621,8 +719,8 @@ async def add_metal_purchase(
         raise DomainError("grams must be positive")
     if payload.amount_paise <= 0:
         raise DomainError("purchase amount must be positive")
-    on_date = payload.on or date.today()
-    if on_date > date.today():
+    on_date = payload.on or business_today()
+    if on_date > business_today():
         raise DomainError("purchase date cannot be in the future")
 
     purchases = _stored_metal_purchases(asset)
@@ -714,8 +812,8 @@ async def add_business_transaction(
         raise DomainError("transactions can only be added to an active business")
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
-    on_date = payload.on or date.today()
-    if on_date > date.today():
+    on_date = payload.on or business_today()
+    if on_date > business_today():
         raise DomainError("transaction date cannot be in the future")
     owner = await resolve_owner_name(session, asset.household_id, payload.owner)
     reinvested = _validated_reinvested(payload.kind, payload.amount_paise, payload.reinvested_paise)
@@ -763,7 +861,7 @@ async def get_business_summary(session: AsyncSession, asset_id: int, household_i
         raise DomainError("business transactions are only supported for business assets")
     transactions = await _business_transactions(session, asset.id)
     entries = [_to_entry(t) for t in transactions]
-    summary = summarize_business(entries, date.today())
+    summary = summarize_business(entries, business_today())
     return {"transactions": transactions, **summary}
 
 
@@ -795,7 +893,7 @@ async def update_business_transaction(
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
     on_date = payload.on or transaction.on
-    if on_date > date.today():
+    if on_date > business_today():
         raise DomainError("transaction date cannot be in the future")
     owner = await resolve_owner_name(session, asset.household_id, payload.owner)
     reinvested = _validated_reinvested(payload.kind, payload.amount_paise, payload.reinvested_paise)
@@ -897,7 +995,7 @@ async def asset_xirr_pct(
     Returns ``None`` when dates/history are missing or cover less than 30 days, so a freshly
     entered asset never shows an absurd one-day annualised return.
     """
-    today = date.today()
+    today = business_today()
     if asset.category == "business":
         business_entries = [_to_entry(t) for t in await _business_transactions(session, asset.id)]
         if not business_entries or (today - min(e.on for e in business_entries)).days < MIN_XIRR_DAYS:
@@ -985,7 +1083,7 @@ async def portfolio_xirr(
         .scalars()
         .all()
     )
-    as_of = date.today()
+    as_of = business_today()
     flows: dict[date, int] = {}
     covered = 0
     visible = 0
@@ -1098,6 +1196,7 @@ async def list_assets_for_owner(
     owner: str = "",
     category: str | None = None,
     owners: Sequence[str] | None = None,
+    stale_days: int = DEFAULT_STALE_VALUATION_DAYS,
 ) -> list[AssetOut]:
     """List assets visible to selected members, valued at their combined share.
 
@@ -1125,10 +1224,14 @@ async def list_assets_for_owner(
         )
         if key
     }
+    today = business_today()
     if not selected:
         return [
-            AssetOut.model_validate(asset).model_copy(
-                update={"xirr_pct": await asset_xirr_pct(session, asset)}
+            present_asset(
+                asset,
+                xirr_pct=await asset_xirr_pct(session, asset),
+                today=today,
+                stale_days=stale_days,
             )
             for asset in assets
         ]
@@ -1162,6 +1265,7 @@ async def list_assets_for_owner(
                     capital -= amount
             if capital <= 0:
                 continue
+            age_days, stale = asset_staleness(asset, today=today, stale_days=stale_days)
             visible.append(
                 AssetOut.model_validate(asset).model_copy(
                     update={
@@ -1169,6 +1273,8 @@ async def list_assets_for_owner(
                         "invested_paise": contributed,
                         "valuation_on": None,
                         "xirr_pct": await asset_xirr_pct(session, asset),
+                        "valuation_age_days": age_days,
+                        "valuation_stale": stale,
                     }
                 )
             )
@@ -1182,12 +1288,15 @@ async def list_assets_for_owner(
             continue
         value = int(round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100)))
         invested = int(round_paise(Decimal(int(asset.invested_paise)) * share / Decimal(100)))
+        age_days, stale = asset_staleness(asset, today=today, stale_days=stale_days)
         visible.append(
             AssetOut.model_validate(asset).model_copy(
                 update={
                     "current_value_paise": value,
                     "invested_paise": invested,
                     "xirr_pct": await asset_xirr_pct(session, asset, invested, value),
+                    "valuation_age_days": age_days,
+                    "valuation_stale": stale,
                 }
             )
         )

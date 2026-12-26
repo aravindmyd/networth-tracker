@@ -1,4 +1,4 @@
-"""APScheduler wiring: daily metal-rate refresh at 10:00 Asia/Kolkata."""
+"""APScheduler wiring: daily metal-rate refresh and month-end snapshot (Asia/Kolkata)."""
 
 from __future__ import annotations
 

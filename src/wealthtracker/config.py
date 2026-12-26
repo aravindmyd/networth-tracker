@@ -3,7 +3,7 @@
 import re
 from typing import Any, Literal, Self
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _GOODRETURNS_CITY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Maximum JSON import request body size in bytes (protects the import endpoint from
     # oversized payloads before validation; default 10 MiB).
     import_max_bytes: int = 10 * 1024 * 1024
+    # Active assets with a known valuation_on older than this many days are flagged stale
+    # in asset API responses and the UI. Bounded to a sensible 1–3650 day range.
+    stale_valuation_days: int = Field(default=45, ge=1, le=3650)
 
     # MCP interim bearer-token gate until OAuth 2.1 lands. In production MCP requires a token
     # (>= 32 chars) unless WT_MCP_ENABLED=false; in development an empty token allows local use.

@@ -22,6 +22,14 @@ to production; production startup refuses insecure values.
 | `WT_ENVIRONMENT` | `development` | `development` or `production`. Production turns on HTTPS redirect, HSTS, strict CSP, forced `Secure` cookies and startup guardrails. |
 | `WT_STATIC_DIR` | empty | Optional path to a built SPA directory containing `index.html`. When empty the bundled wheel build (`wealthtracker/static`) or checkout build (`apps/web/dist`) is used automatically. |
 
+### Assets & valuations
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_STALE_VALUATION_DAYS` | `45` | Active assets with a known `valuation_on` older than this many days expose `valuation_stale: true` and `valuation_age_days` in asset list/detail responses (1–3650; blank, non-integer or out-of-range values fail startup validation). Computed on read relative to today in `Asia/Kolkata`; exactly this many days is still fresh. Missing valuation dates, sold/archived assets and ledger-only business assets never flag stale; investment accounts use their latest value-update date, and metals use the applied rate's fetched date. No DB flag or scheduled check job is used. |
+
+`tzdata` is a runtime dependency so `ZoneInfo("Asia/Kolkata")` works in slim images without OS tzdata packages.
+
 ### Database
 
 | Variable | Default | Description |

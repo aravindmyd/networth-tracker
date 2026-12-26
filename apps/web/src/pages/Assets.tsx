@@ -19,6 +19,7 @@ import {
   Loading,
   Notice,
   PageHead,
+  StaleValuationBadge,
   StatCard,
   Tabs,
   type TabOption,
@@ -450,7 +451,18 @@ export default function AssetsPage() {
                           >
                             {xirr.text}
                           </td>
-                          <td className="num muted">{formatShortDate(asset.valuation_on)}</td>
+                          <td className="num muted">
+                            <div>{formatShortDate(asset.valuation_on)}</div>
+                            {asset.valuation_stale && (
+                              <div className="valuation-stale-cell">
+                                <StaleValuationBadge
+                                  stale={asset.valuation_stale}
+                                  ageDays={asset.valuation_age_days}
+                                  valuationOn={asset.valuation_on}
+                                />
+                              </div>
+                            )}
+                          </td>
                           <td className="cell-action">
                             <ActionMenu
                               label={`Actions for ${asset.name}`}
@@ -490,6 +502,15 @@ export default function AssetsPage() {
                               {classOverridden ? ` · Class: ${assetClassLabel(cls)}` : ''}
                             </span>
                           </div>
+                          {asset.valuation_stale && (
+                            <div className="mobile-card-stale">
+                              <StaleValuationBadge
+                                stale={asset.valuation_stale}
+                                ageDays={asset.valuation_age_days}
+                                valuationOn={asset.valuation_on}
+                              />
+                            </div>
+                          )}
                         </div>
                         <div className="mobile-card-side">
                           <div className="mobile-card-value fig">

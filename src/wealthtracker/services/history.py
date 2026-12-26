@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from zoneinfo import ZoneInfo
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.models import ActivityEvent, Household, MonthlySnapshot
 from wealthtracker.services import networth as networth_service
 from wealthtracker.services.audit import record_activity
@@ -44,7 +42,7 @@ async def list_snapshots(session: AsyncSession, household_id: int) -> list[Month
 
 def current_month_ist() -> str:
     """Current month in the business timezone, as YYYY-MM."""
-    return datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m")
+    return business_today().strftime("%Y-%m")
 
 
 async def generate_auto_snapshots(

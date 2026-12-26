@@ -254,6 +254,8 @@ export interface Asset {
   monthly_investment_paise: number;
   status: string;
   valuation_on: string | null;
+  valuation_age_days: number | null;
+  valuation_stale: boolean;
   notes: string | null;
   details: Record<string, unknown>;
   xirr_pct: string | null;

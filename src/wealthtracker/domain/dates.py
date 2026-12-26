@@ -9,6 +9,26 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 BUSINESS_TIMEZONE = "Asia/Kolkata"
 
 
+def business_date(value: datetime) -> date:
+    """Convert a timestamp to its calendar date in the business timezone.
+
+    Naive datetimes (e.g. SQLite timestamps) are treated as UTC first.
+    """
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+
+def business_today(now: datetime | None = None) -> date:
+    """Current date in the business timezone (Asia/Kolkata).
+
+    ``now`` may be injected for tests; naive datetimes are treated as UTC.
+    """
+    if now is not None:
+        return business_date(now)
+    return datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+
 def add_months(value: date, months: int) -> date:
     """Add months to a date, clamping to the last day of the target month."""
     total = value.year * 12 + (value.month - 1) + months

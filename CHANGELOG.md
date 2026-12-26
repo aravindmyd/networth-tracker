@@ -9,6 +9,17 @@ All notable changes to Wealth Tracker are documented here. The format follows
 ### Added
 
 - **Upcoming obligations API and Dashboard "Coming up"**: authenticated `GET /api/v1/upcoming?days=60` (1–365 days, household timezone) returns a typed, date-sorted list of unpaid active loan EMIs (including overdue), active insurance premiums at `next_due_on` and active loan/gold-loan maturities; the Dashboard adds a responsive grouped Coming up card with links, INR amounts and loading/empty/error states. Reminder emails and the planned MCP tool remain unimplemented.
+- **Stale valuation tracking**: `WT_STALE_VALUATION_DAYS` (default 45; 1–3650) adds
+  `valuation_age_days` and `valuation_stale` to asset list/detail API responses for active
+  assets whose known `valuation_on` is older than the threshold, with an amber
+  "Valuation stale · N days old · Last valued on <date>" badge and actionable hint on Assets
+  and Asset detail. Recording a valuation or editing the current value refreshes the
+  valuation date; sold/archived assets and ledger-only business assets never flag,
+  investment accounts use their latest value-update date, and metal revaluations use the
+  applied rate's fetched date in IST while metadata-only edits preserve staleness.
+  Staleness is computed on read with no schema migration, DB flag or scheduled job;
+  reminders and scheduled stale notifications remain planned. Asset/investment defaults and
+  future-date checks now use the shared `Asia/Kolkata` business date (`tzdata` made explicit).
 - **Settings → Sessions**: list current, active, revoked and expired sessions with created/expiry timestamps (IST), IP and user-agent, mark the current device, and revoke other active sessions after inline confirmation with busy/success/error feedback.
 - **Settings section navigator**: compact in-page anchor chips for every Settings section with consistent ids (`#household`, `#owners`, `#views`, `#income`, `#metal-rates`, `#import-export`, `#sessions`, `#change-password`, `#agent`), preserving existing deep links on desktop and mobile.
 - **Import & export**: Settings section and REST endpoints for full versioned JSON household backup/restore (`GET /api/v1/export`, `POST /api/v1/import` with additive merge or confirmed atomic replace) and per-module CSV exports (`GET /api/v1/export/{module}.csv`). Excludes auth/session/agent secrets, guards CSV formula injection, validates before writing, records `import.completed`, and documents formats/merge vs replace in `docs/IMPORT_EXPORT.md`.
