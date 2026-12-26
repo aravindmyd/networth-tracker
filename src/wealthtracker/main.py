@@ -23,6 +23,7 @@ from wealthtracker.mcp.server import server as mcp_server
 from wealthtracker.resources import resolve_static_dir
 from wealthtracker.security import (
     ImportBodyLimitMiddleware,
+    OAuthBodyLimitMiddleware,
     mcp_auth_app,
     security_middleware,
 )
@@ -32,7 +33,7 @@ settings = Settings()
 _SPA_DIST: Path | None = resolve_static_dir(settings)
 
 # MCP Streamable HTTP app. Path "/" inside the app because it is mounted at /mcp; host
-# "0.0.0.0" disables localhost-only DNS rebinding protection (the bearer gate/OAuth and the
+# "0.0.0.0" disables localhost-only DNS rebinding protection (OAuth/static auth and the
 # reverse proxy protect the endpoint).
 _mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.0")
 
@@ -59,12 +60,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.middleware("http")(csrf_middleware)
 app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
+app.add_middleware(OAuthBodyLimitMiddleware, max_bytes=settings.oauth_max_body_bytes)
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).
 app.middleware("http")(security_middleware(settings))
 
 app.include_router(api_router)
 
-# MCP (Streamable HTTP). Interim bearer-token gate; OAuth 2.1 is still pending.
+# MCP (Streamable HTTP) with OAuth 2.1 authentication and static-token fallback.
 app.mount("/mcp", mcp_auth_app(_mcp_app, settings))
 
 

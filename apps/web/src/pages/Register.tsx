@@ -1,12 +1,16 @@
-import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field } from '../components/ui';
+import { completeAuthNavigation, isBackendNavigationPath, safeNextPath } from '../navigation';
 
 export default function RegisterPage() {
   const { user, register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const nextPath = safeNextPath(new URLSearchParams(location.search).get('next'));
+  const target = nextPath ?? '/';
 
   const [householdName, setHouseholdName] = useState('');
   const [name, setName] = useState('');
@@ -14,6 +18,12 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (user && isBackendNavigationPath(target)) {
+      window.location.replace(target);
+    }
+  }, [user, target]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,7 +53,7 @@ export default function RegisterPage() {
         email: email.trim(),
         password,
       });
-      navigate('/', { replace: true });
+      completeAuthNavigation(target, navigate);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError('An account already exists for this ledger. Sign in instead.');
@@ -54,7 +64,9 @@ export default function RegisterPage() {
     }
   }
 
-  if (user) return <Navigate to="/" replace />;
+  if (user) {
+    return isBackendNavigationPath(target) ? null : <Navigate to={target} replace />;
+  }
 
   return (
     <div className="auth-page">
@@ -127,7 +139,14 @@ export default function RegisterPage() {
 
         <p className="auth-alt">
           Already have an account?{' '}
-          <Link to="/login" className="lnk">
+          <Link
+            to={
+              nextPath
+                ? `/login?next=${encodeURIComponent(nextPath)}`
+                : '/login'
+            }
+            className="lnk"
+          >
             Sign in
           </Link>
         </p>

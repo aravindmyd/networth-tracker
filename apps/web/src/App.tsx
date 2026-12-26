@@ -14,6 +14,7 @@ import LoanDetailPage from './pages/LoanDetail';
 import LoansPage from './pages/Loans';
 import LoginPage from './pages/Login';
 import NotificationsPage from './pages/Notifications';
+import OAuthConsentPage from './pages/OAuthConsent';
 import RegisterPage from './pages/Register';
 import SettingsPage from './pages/Settings';
 
@@ -44,6 +45,7 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route element={<RequireAuth />}>
+              <Route path="/oauth/consent" element={<OAuthConsentPage />} />
               <Route
                 element={
                   <OwnerFilterProvider>

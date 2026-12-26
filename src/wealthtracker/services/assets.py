@@ -406,7 +406,13 @@ def _validate_monthly_investment(category: str, amount: int) -> int:
 
 
 async def create_asset(
-    session: AsyncSession, payload: AssetCreate, *, commit: bool = True, audit: bool = True
+    session: AsyncSession,
+    payload: AssetCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
 ) -> Asset:
     if (
         (payload.category.value == "business" or is_investment_category(payload.category.value))
@@ -497,6 +503,8 @@ async def create_asset(
             summary=f"{asset.name} added",
             entity_type="asset",
             entity_id=asset.id,
+            actor=actor,
+            source=source,
         )
     if commit:
         await session.commit()
@@ -512,6 +520,8 @@ async def record_valuation(
     *,
     commit: bool = True,
     audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
 ) -> AssetValuation:
     asset = await session.get(Asset, asset_id)
     if asset is None:
@@ -547,6 +557,8 @@ async def record_valuation(
             summary=f"{asset.name} valued at {payload.value_paise} paise",
             entity_type="asset",
             entity_id=asset.id,
+            actor=actor,
+            source=source,
         )
     if commit:
         await session.commit()
@@ -555,7 +567,14 @@ async def record_valuation(
     return valuation
 
 
-async def dispose_asset(session: AsyncSession, asset_id: int, payload: DisposalCreate) -> Disposal:
+async def dispose_asset(
+    session: AsyncSession,
+    asset_id: int,
+    payload: DisposalCreate,
+    *,
+    actor: str | None = None,
+    source: str = "web",
+) -> Disposal:
     asset = await session.get(Asset, asset_id)
     if asset is None:
         raise NotFoundError("asset not found")
@@ -600,6 +619,8 @@ async def dispose_asset(session: AsyncSession, asset_id: int, payload: DisposalC
         summary=f"{asset.name} sold, realised gain {gain} paise",
         entity_type="asset",
         entity_id=asset.id,
+        actor=actor,
+        source=source,
     )
     await session.commit()
     return disposal

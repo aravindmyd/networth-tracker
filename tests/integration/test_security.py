@@ -268,6 +268,7 @@ def test_production_settings_validation_and_flags():
         secret_key="s" * 40,
         auto_create_tables=False,
         mcp_auth_token="t" * 40,
+        public_base_url="https://wealth.example.com",
     )
     assert prod.enforce_https is True
     assert prod.cookies_secure is True
@@ -282,6 +283,7 @@ def test_production_settings_validation_and_flags():
             secret_key="change-me",
             auto_create_tables=False,
             mcp_auth_token="t" * 40,
+            public_base_url="https://wealth.example.com",
         ).validate_production_security()
     with pytest.raises(RuntimeError, match="WT_AUTO_CREATE_TABLES"):
         Settings(
@@ -289,21 +291,47 @@ def test_production_settings_validation_and_flags():
             secret_key="s" * 40,
             auto_create_tables=True,
             mcp_auth_token="t" * 40,
+            public_base_url="https://wealth.example.com",
         ).validate_production_security()
-    with pytest.raises(RuntimeError, match="WT_MCP_AUTH_TOKEN"):
+    with pytest.raises(RuntimeError, match="WT_PUBLIC_BASE_URL"):
         Settings(
             environment="production",
             secret_key="s" * 40,
             auto_create_tables=False,
             mcp_auth_token="",
         ).validate_production_security()
-    # MCP can be deliberately disabled in production without a token.
+    with pytest.raises(RuntimeError, match="https"):
+        Settings(
+            environment="production",
+            secret_key="s" * 40,
+            auto_create_tables=False,
+            public_base_url="http://localhost:8000",
+        ).validate_production_security()
+    # OAuth-only production is allowed with an explicit public https origin.
+    Settings(
+        environment="production",
+        secret_key="s" * 40,
+        auto_create_tables=False,
+        mcp_auth_token="",
+        public_base_url="https://wealth.example.com",
+    ).validate_production_security()
+    # A configured static fallback must still be strong.
+    with pytest.raises(RuntimeError, match="WT_MCP_AUTH_TOKEN"):
+        Settings(
+            environment="production",
+            secret_key="s" * 40,
+            auto_create_tables=False,
+            mcp_auth_token="short",
+            public_base_url="https://wealth.example.com",
+        ).validate_production_security()
+    # MCP can be deliberately disabled in production without OAuth/static access.
     Settings(
         environment="production",
         secret_key="s" * 40,
         auto_create_tables=False,
         mcp_enabled=False,
         mcp_auth_token="",
+        public_base_url="https://wealth.example.com",
     ).validate_production_security()
 
 
@@ -349,7 +377,10 @@ async def test_mcp_bearer_token_gate():
     guarded = mcp_auth_app(dummy_app, Settings(environment="development", mcp_auth_token=token))
     missing = await call(guarded)
     assert missing.status_code == 401
-    assert missing.headers["www-authenticate"] == "Bearer"
+    challenge = missing.headers["www-authenticate"]
+    assert challenge.startswith("Bearer ")
+    assert "resource_metadata=\"http://test/.well-known/oauth-protected-resource\"" in challenge
+    assert "scope=\"wealth:read wealth:write\"" in challenge
     wrong = await call(guarded, {"Authorization": "Bearer wrong"})
     assert wrong.status_code == 401
     ok = await call(guarded, {"Authorization": f"Bearer {token}"})
@@ -358,11 +389,18 @@ async def test_mcp_bearer_token_gate():
     # Development without a token remains usable locally.
     dev_open = mcp_auth_app(dummy_app, Settings(environment="development", mcp_auth_token=""))
     assert (await call(dev_open)).status_code == 200
-    # Production without a token fails closed.
+    # Production OAuth-only (no static fallback) challenges missing auth instead of 503.
     prod_missing = mcp_auth_app(
         dummy_app, Settings(environment="production", mcp_auth_token="")
     )
-    assert (await call(prod_missing)).status_code == 503
+    prod_response = await call(prod_missing)
+    assert prod_response.status_code == 401
+    assert "resource_metadata=" in prod_response.headers["www-authenticate"]
+    # Non-ASCII Bearer credentials must be rejected cleanly (not raise TypeError).
+    non_ascii = await call(
+        guarded, {"Authorization": "Bearer t\u00f6k\u00e9n".encode("latin-1")}
+    )
+    assert non_ascii.status_code == 401
     # Disabled endpoint returns 404 even with a token.
     disabled = mcp_auth_app(
         dummy_app, Settings(environment="development", mcp_enabled=False, mcp_auth_token=token)

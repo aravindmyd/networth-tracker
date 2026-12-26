@@ -249,14 +249,12 @@ export default function SettingsPage() {
           </div>
           <div className="kv-row">
             <dt className="muted">Authentication</dt>
-            <dd>
-              OAuth 2.1 <span className="tag tag-gap">Coming soon</span>
-            </dd>
+            <dd>OAuth 2.1 (authorization code + PKCE)</dd>
           </div>
         </dl>
         <p className="section-intro muted agent-note">
-          OAuth and agent tokens are not available yet. Once they are, you will create, name and
-          revoke agent access here. Entries written by an agent will show a marker like{' '}
+          OAuth 2.1 is available for MCP clients using authorization code + PKCE with consent.
+          Token management and agent-token UI are planned. Entries written by an agent show a marker like{' '}
           <span className="agent">Claude, agent</span> in the activity feed.
         </p>
       </section>

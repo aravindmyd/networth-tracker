@@ -10,8 +10,41 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 - **Reminder emails + in-app notifications**: daily `send_reminders` scheduler job at 08:00 IST records per-period-deduplicated reminders as `activity_events` (no migration) for loan EMIs (3 days before, with catch-up on days 0–2 and once when overdue using a stable 3-day key), insurance premiums and loan/gold-loan maturities 30/7/1 days before, monthly valuation reminders for active non-business assets, and stale-valuation alerts using `WT_STALE_VALUATION_DAYS`. Notifications are exposed via authenticated, household-scoped `GET /api/v1/notifications` (reconciled against current state so resolved obligations are hidden) and surfaced in a header bell popover plus a responsive `/notifications` page (empty/loading/error states); system reminder rows are excluded from the normal `/activity` feed. Optional Resend-compatible `httpx` email digests use a `SecretStr` `WT_EMAIL_API_KEY` (masked in repr/model_dump/logs), `WT_EMAIL_FROM`/`WT_EMAIL_API_URL` with startup validation, timeout handling, graceful skip when unconfigured, and retry of failed deliveries on later runs without duplicate in-app notifications. Per-household `SELECT ... FOR UPDATE` locking, savepoint-based subsystem failure isolation, descriptive `reminders.run` audits, and mocked-transport tests only (no live email delivery).
 - **CSV import for history and reference modules**: extends the existing CSV template/preview/commit flow and Settings UI to `owners`, `valuations`, `loan_payments` and `premiums` (eight modules total). Templates follow export column names and integer-paise/ISO-date conventions; history rows resolve a unique active parent in the current household via `asset_name`, `loan_name` or `policy_name` and reject unknown, cross-household, inactive or ambiguous duplicate names with row/column errors. `owners` appends new family members (active true/false) and rejects duplicate names including inactive owners. Valuations always append history but update the asset's current value/date only when at least as new as the stored valuation (same-date last write wins); business/investment-ledger and sold/archived assets are rejected. Loan payments/prepayments and premiums reject future dates (`<= business today`), require non-decreasing dates per parent, reject regular-loan prepayments above outstanding principal (gold-loan prepayments are capped at principal + accrued interest), and support `reduce_emi` recast via CSV; premiums require active policies and historical/backdated rows do not advance `next_due_on`. All rows run through existing services inside the rolled-back preview or single atomic commit, with one `import.completed` audit event on commit and no per-row audit writes. Includes comprehensive API/service tests for templates, validation, ordering, rollback, duplicates, prepayments, CSRF/tenant isolation and limits; no database migration.
->>>>>>> a91cc54 (Add CSV import for owners, valuations, payments, and premiums)
-- **Loan payment correction**: remove the most recently recorded payment from an active loan via the Payments table on loan detail (confirmation panel) or `DELETE /api/v1/loans/{loan_id}/payments/{payment_id}`. Balances are recalculated from the remaining payment history so accidental EMIs/partial payments can be undone, including when they settled the loan; schedules are preserved, regular-loan prepayments are rejected (they recast the schedule and cannot be safely reversed), gold-loan payments replay accrued interest, and removals write a `loan.payment_removed` audit event. Removing all payments (when no prepayment remains) unlocks term editing again.- **Loan payment correction**: remove the most recently recorded payment from an active loan via the Payments table on loan detail (confirmation panel) or `DELETE /api/v1/loans/{loan_id}/payments/{payment_id}`. Balances are recalculated from the remaining payment history so accidental EMIs/partial payments can be undone, including when they settled the loan; schedules are preserved, regular-loan prepayments are rejected (they recast the schedule and cannot be safely reversed), gold-loan payments replay accrued interest, and removals write a `loan.payment_removed` audit event. Removing all payments (when no prepayment remains) unlocks term editing again.
+- **OAuth 2.1 for MCP with scopes, consent and household binding** (migration
+  `3c9f2a7b1d4e` adds `oauth_clients`, `oauth_auth_codes`, `oauth_tokens`):
+  Protected Resource Metadata at `/.well-known/oauth-protected-resource` (plus `/mcp` path
+  aliases) and authorization-server metadata at `/.well-known/oauth-authorization-server`
+  (and `/.well-known/openid-configuration`); dynamic public client registration at
+  `POST /oauth/register` with strict redirect URI validation; authorization-code flow at
+  `GET /oauth/authorize` with mandatory PKCE S256, a signed-in consent screen at
+  `/oauth/consent` backed by CSRF-protected `/api/v1/oauth/consent`, single-use hashed
+  codes, token exchange + refresh rotation at `POST /oauth/token`, and family revocation via
+  `POST /oauth/revoke`, `GET /api/v1/oauth/tokens`, and `DELETE /api/v1/oauth/tokens/{id}`.
+  Access and refresh tokens are opaque random values stored only as SHA-256 hashes with
+  configurable TTLs (`WT_ACCESS_TOKEN_TTL_MIN=30`, `WT_REFRESH_TOKEN_TTL_DAYS=30`), canonical
+  `/mcp/` audience and user/household binding. MCP accepts OAuth access tokens alongside the
+  interim static `WT_MCP_AUTH_TOKEN` fallback (`WT_MCP_ENABLED=false` disables all); 401
+  `WWW-Authenticate` includes `resource_metadata` and `scope`, `403` reports
+  `insufficient_scope`, `tools/list` is filtered by `wealth:read`/`wealth:write`, and OAuth
+  tool calls ignore/reject mismatched `household_id` and deny cross-household assets/loans.
+  Added `WT_PUBLIC_BASE_URL` for canonical metadata/audience behind proxies. Tests cover
+  PKCE/redirects/code reuse/expiry, token hashing/TTLs, refresh rotation/reuse, revocation,
+  scopes, challenges, cross-household denial, static fallback, migration upgrade/downgrade.
+
+- **OAuth 2.1 review hardening**: production allows OAuth-only MCP when `WT_PUBLIC_BASE_URL`
+  is an explicit canonical https origin (Host-header poisoning guard; `WT_MCP_AUTH_TOKEN` is
+  an optional static fallback that must be >=32 chars when set); dynamic registration/token/
+  consent/revoke endpoints enforce per-IP rate limits (`WT_OAUTH_*`) and 64 KiB body caps
+  (`WT_OAUTH_MAX_BODY_BYTES`), reject duplicate query/form/JSON parameters and opportunistically
+  purge expired codes/tokens. Authorization-code replay and refresh rotation revoke token
+  families/previous access tokens; consent UI submits validated details fields; logged-out
+  `/oauth/authorize` completes via safe `next` login/register navigation (open-redirect
+  hardening) and `/oauth/consent` is a real SPA route. MCP auth defaults fail closed (unknown
+  tools require write, minor non-ASCII bearer header handling), resource calls enforce scopes
+  for read/write/other-household tokens, and MCP write services propagate `source=agent` plus
+  OAuth client actor into activity audit markers. Installer/bootstrap/Compose generate/pass
+  `WT_PUBLIC_BASE_URL` and OAuth settings; installer-created `.env` now includes it.
+- **Loan payment correction**: remove the most recently recorded payment from an active loan via the Payments table on loan detail (confirmation panel) or `DELETE /api/v1/loans/{loan_id}/payments/{payment_id}`. Balances are recalculated from the remaining payment history so accidental EMIs/partial payments can be undone, including when they settled the loan; schedules are preserved, regular-loan prepayments are rejected (they recast the schedule and cannot be safely reversed), gold-loan payments replay accrued interest, and removals write a `loan.payment_removed` audit event. Removing all payments (when no prepayment remains) unlocks term editing again.
 - **Upcoming obligations API and Dashboard "Coming up"**: authenticated `GET /api/v1/upcoming?days=60` (1–365 days, household timezone) returns a typed, date-sorted list of unpaid active loan EMIs (including overdue), active insurance premiums at `next_due_on` and active loan/gold-loan maturities; the Dashboard adds a responsive grouped Coming up card with links, INR amounts and loading/empty/error states. Scheduled reminder emails/notifications are covered by the reminder entry above; the planned MCP tool remains unimplemented.
 - **Stale valuation tracking**: `WT_STALE_VALUATION_DAYS` (default 45; 1–3650) adds
   `valuation_age_days` and `valuation_stale` to asset list/detail API responses for active

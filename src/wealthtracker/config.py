@@ -3,7 +3,7 @@
 import re
 from email.utils import parseaddr
 from typing import Any, Literal, Self
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -46,6 +46,53 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+    @field_validator("public_base_url", mode="before")
+    @classmethod
+    def _normalise_public_base_url(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("WT_PUBLIC_BASE_URL must be an http(s) origin URL")
+        raw_input = value.strip()
+        if not raw_input:
+            return ""
+        if raw_input != value:
+            raise ValueError(
+                "WT_PUBLIC_BASE_URL must not contain leading or trailing whitespace"
+            )
+        if any(
+            character.isspace() or ord(character) < 32 or character == "\\"
+            for character in raw_input
+        ):
+            raise ValueError(
+                "WT_PUBLIC_BASE_URL must not contain whitespace, control characters or backslashes"
+            )
+        raw = raw_input.rstrip("/")
+        parsed = urlsplit(raw)
+        if parsed.scheme.lower() not in {"http", "https"}:
+            raise ValueError("WT_PUBLIC_BASE_URL must use http or https")
+        if not parsed.hostname or "*" in parsed.netloc or "@" in parsed.netloc:
+            raise ValueError("WT_PUBLIC_BASE_URL must have an explicit host")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("WT_PUBLIC_BASE_URL must not contain credentials")
+        if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+            raise ValueError(
+                "WT_PUBLIC_BASE_URL must be an origin without path, query or fragment"
+            )
+        if parsed.netloc.endswith(":"):
+            raise ValueError("WT_PUBLIC_BASE_URL has an invalid port")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("WT_PUBLIC_BASE_URL has an invalid port") from exc
+        if port is not None and not (1 <= port <= 65535):
+            raise ValueError("WT_PUBLIC_BASE_URL has an invalid port")
+        hostname = parsed.hostname.lower()
+        scheme = parsed.scheme.lower()
+        if scheme == "http" and hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("WT_PUBLIC_BASE_URL must use https unless it targets localhost")
+        return f"{scheme}://{parsed.netloc}"
+
     auth_max_login_attempts: int = 5
     auth_login_window_seconds: int = 300
     # Comma-separated extra origins allowed for unsafe API requests; development also allows
@@ -58,8 +105,10 @@ class Settings(BaseSettings):
     # in asset API responses and the UI. Bounded to a sensible 1–3650 day range.
     stale_valuation_days: int = Field(default=45, ge=1, le=3650)
 
-    # MCP interim bearer-token gate until OAuth 2.1 lands. In production MCP requires a token
-    # (>= 32 chars) unless WT_MCP_ENABLED=false; in development an empty token allows local use.
+    # MCP/OAuth switch. OAuth 2.1 access tokens are the primary authentication; the static
+    # WT_MCP_AUTH_TOKEN is an optional legacy fallback accepted only when explicitly set.
+    # In production a configured static token must be >= 32 chars; leave it empty for
+    # OAuth-only MCP. WT_MCP_ENABLED=false disables all MCP access (including OAuth).
     mcp_enabled: bool = True
     mcp_auth_token: str = ""
 
@@ -87,10 +136,22 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "In production set WT_AUTO_CREATE_TABLES=false and apply migrations (just migrate)"
             )
-        if self.mcp_enabled and len(self.mcp_auth_token.strip()) < 32:
+        if not self.public_base_url:
             raise RuntimeError(
-                "In production set WT_MCP_AUTH_TOKEN to a random value of at least 32 characters "
-                "(temporary gate until OAuth 2.1) or set WT_MCP_ENABLED=false"
+                "In production set WT_PUBLIC_BASE_URL to the canonical public https origin "
+                "(for example https://wealth.example.com) so OAuth metadata and token audience "
+                "cannot be poisoned via the Host header"
+            )
+        if not self.public_base_url.startswith("https://"):
+            raise RuntimeError(
+                "In production WT_PUBLIC_BASE_URL must use https (http is only allowed for "
+                "loopback development)"
+            )
+        static_token = self.mcp_auth_token.strip()
+        if self.mcp_enabled and static_token and len(static_token) < 32:
+            raise RuntimeError(
+                "In production WT_MCP_AUTH_TOKEN, when set, must be a random value of at least "
+                "32 characters; leave it empty for OAuth-only MCP or set WT_MCP_ENABLED=false"
             )
 
     # Live metal-rate provider: "goodreturns" (Indian retail rates, default) or "spot"
@@ -119,6 +180,18 @@ class Settings(BaseSettings):
 
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"
+
+    # OAuth 2.1 authorization/resource server. When ``public_base_url`` is blank the
+    # canonical issuer/resource URLs are derived from each request (development only);
+    # production requires an explicit https origin to prevent Host-header poisoning.
+    public_base_url: str = ""
+    access_token_ttl_min: int = Field(default=30, ge=1, le=1440)
+    refresh_token_ttl_days: int = Field(default=30, ge=1, le=3650)
+    oauth_max_body_bytes: int = Field(default=64 * 1024, ge=256, le=1024 * 1024)
+    oauth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    oauth_register_max_requests: int = Field(default=60, ge=1, le=10000)
+    oauth_token_max_requests: int = Field(default=300, ge=1, le=100000)
+    oauth_consent_max_requests: int = Field(default=60, ge=1, le=10000)
 
     @field_validator("metal_goodreturns_city", mode="before")
     @classmethod

@@ -8,21 +8,27 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 279 passed
+just test        # pytest -q  → currently 319 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the open-source packaging milestone: **279 passed**, `ruff` clean, `mypy` clean,
+Expected after the combined Batch 1 milestone: **319 passed**, `ruff` clean, `mypy` clean,
 SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
 email delivery is attempted in tests. Integration tests run against SQLite; the per-household
 `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
-reruns, not by a multi-worker PostgreSQL race test.
+reruns, not by a multi-worker PostgreSQL race test. See the OAuth validation section below for
+exact OAuth checks run.
+SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
+email delivery is attempted in tests. Integration tests run against SQLite; the per-household
+`SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
+reruns, not by a multi-worker PostgreSQL race test. See the OAuth validation section below for
+exact OAuth checks run.
 
 ### CSV history/reference import validation (2026-12-26)
 
 Actual results after extending CSV import to `owners`, `valuations`, `loan_payments` and
-`premiums` (no database migration):
+`premiums` (CSV branch checkpoint; combined Batch 1 suite is now 319 passed, no database migration):
 - `ruff check src tests` — all checks passed.
 - `mypy src` — success, no issues found in 63 source files.
 - `pytest -q` — **279 passed**, including new API/service tests for quoted templates/headers,
@@ -40,7 +46,6 @@ Actual results after extending CSV import to `owners`, `valuations`, `loan_payme
 - `git diff --check` — clean.
 - No manual browser/mobile UI smoke was performed for this change; the Settings module picker
   and hints were typechecked and included in the production build.
->>>>>>> a91cc54 (Add CSV import for owners, valuations, payments, and premiums)
 
 ## Local run
 
@@ -342,12 +347,80 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/unit/test_email_service.py` | mocked-transport Resend payload/headers, unconfigured/no-recipient skip without HTTP, provider/network/timeout failures, secret/body-free logs |
 | `tests/integration/test_reminders_service.py` | reminder due-date windows/kinds, per-period dedupe/new windows/months, EMI missed-window catch-up and overdue, resolved-obligation filtering (paid EMI, advanced premium, closed loan/policy, revalued/stale asset), failed-email retry without duplicate notifications and resolved-failure skip, savepoint SQL failure isolation, Postgres `FOR UPDATE` lock statement, unconfigured skip, mocked success/failure delivery, household/entity isolation, scheduler wrapper safety |
 | `tests/integration/test_notifications_api.py` | `GET /api/v1/notifications` auth, limit validation, field mapping/order, exclusion of run summaries, tenant isolation, and `/activity` filtering of system reminder rows |
-| `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails; MCP bearer-token gate (wrapper and actual `/mcp/`) |
+| `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails (OAuth-only, explicit https public base, static fallback strength); MCP bearer-token gate wrapper (401 challenges, non-ASCII header, production OAuth-only 401) and actual `/mcp/` |
+
 | `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite |
+| `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management, 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
+| `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e`: fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
 separately against SQLite (and will be run against Postgres via `just migrate`). The CLI migration test
 also exercises the real Alembic environment via the packaged entry point.
+
+## OAuth 2.1 / MCP validation
+
+Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no live Postgres or
+browser E2E in this sandbox):
+
+- Automated: 319 tests pass (`pytest -q`), `ruff check src tests` clean, `mypy src` clean,
+  `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run test:navigation`
+  (3 Node tests) passes, migration tests pass.
+- `tests/integration/test_oauth_mcp.py` exercises:
+  - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
+    canonical `http://test/mcp/` resource, no-store headers).
+  - Dynamic public client registration and redirect URI validation (HTTPS/loopback-only,
+    fragments, credentials, wildcards, duplicates), least-privilege default scope, grant and
+    auth-method restrictions.
+  - Unauthenticated `/oauth/authorize` redirect to `/login?next=...`, logged-out
+    authorize -> login -> consent -> approve flow, validated consent details submission,
+    consent details and approval/denial, missing/plain/expired/mismatched PKCE, redirect
+    mismatch, scope escalation and invalid resource rejection.
+  - Duplicate query/form/JSON parameters rejected (`invalid_request` / duplicate consent
+    detail 400), including client/scope smuggling attempts.
+  - OAuth register/token/consent rate limits (429 + `Retry-After`), OAuth/consent body limit
+    (413), and opportunistic purge of expired auth codes/tokens on token issuance.
+  - Authorization-code exchange, single-use reuse rejection (replay revokes the issued token
+    family), expired code rejection, PKCE verifier failure, and at-rest SHA-256 hashing for
+    codes/access/refresh tokens (plaintext values absent from `oauth_tokens`/`oauth_auth_codes`).
+  - Access/refresh TTLs, refresh rotation (previous access token revoked), old-refresh reuse
+    invalidation and family revocation, refresh scope narrowing/broadening, refresh expiry.
+  - Standard `/oauth/revoke` (mismatched client no-op 200, unknown token 200, omitted public
+    client_id revokes by token possession) and `/api/v1/oauth/tokens` listing/revocation with
+    CSRF and ownership checks.
+  - MCP OAuth resource server through real Streamable HTTP initialize, `tools/list`,
+    `tools/call` and `resources/read`: 401 `WWW-Authenticate` (`resource_metadata`, `scope`,
+    `invalid_token`), 403 `insufficient_scope`, scope-filtered tools for read-only, write-only
+    and full tokens, per-call and per-resource scope enforcement (including read-only,
+    write-only and other-household tokens), unknown-tool write fallback, fail-closed default
+    auth context without request auth, token-household binding, mismatched `household_id`
+    rejection, cross-household asset/loan/resource denial, agent audit actor/source marker
+    (`source=agent`, OAuth client name), static-token fallback compatibility with non-ASCII
+    bearer rejection, and `WT_MCP_ENABLED=false` returning 404.
+- Production guardrail tests cover OAuth-only production without a static token, required
+  explicit https `WT_PUBLIC_BASE_URL` (including malformed whitespace/port/credentials/
+  path/query/fragment/wildcard/http values), optional strong static fallback, and MCP
+  production missing-auth 401 challenges.
+- Frontend safe-next navigation tests (`apps/web/tests/navigation.test.mjs`) cover rejecting
+  external/protocol-relative/backslash/control/encoded-control/login/register redirects and
+  classifying backend paths for full-page navigation; Login/Register preserve `next`.
+- `tests/integration/test_oauth_migration.py` runs Alembic on disposable SQLite databases:
+  fresh `upgrade head` creates `oauth_clients`, `oauth_auth_codes`, `oauth_tokens` with
+  expected columns/unique indexes; downgrade to `0475fd7ba6ba` removes only the OAuth tables;
+  re-upgrade succeeds; upgrading an existing populated database preserves household/user rows.
+- Consent UI: `apps/web/src/pages/OAuthConsent.tsx` route `/oauth/consent` is wired into the
+  SPA, clears stale details on query changes, uses semantic definition lists and submits the
+  validated details fields; `/login?next=...` validates same-origin paths, preserves `next`
+  through Register and uses full-page navigation for backend `/oauth/authorize`; `tsc --noEmit`,
+  Vite production build and the Node navigation tests pass.
+- Migration test assertions cover OAuth table columns/nullability/unique and family indexes,
+  foreign-key targets, fresh upgrade/downgrade/re-upgrade, populated pre-upgrade data
+  preservation on SQLite, and model DDL compilation for PostgreSQL/SQLite dialects.
+- Not run here: a live PostgreSQL migration/upgrade (model DDL compiles for PostgreSQL and the
+  migration uses portable SQLAlchemy types; CI/prod Postgres verification remains
+  recommended), headless browser E2E of the consent screen, and live testing against
+  third-party MCP clients. Dynamic client registration is intentionally unauthenticated
+  (RFC 7591); per-IP rate limits/body caps are in-process single-worker, and exposure should be
+  reviewed for public deployments.
 
 ## Schema migrations
 
@@ -356,16 +429,16 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0).
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes).
 
-Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified). Migration `0475fd7ba6ba` adds `assets.monthly_investment_paise` with server default 0 (verified via fresh `alembic upgrade head` and existing rows default to 0).
+Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified). Migration `0475fd7ba6ba` adds `assets.monthly_investment_paise` with server default 0 (verified via fresh `alembic upgrade head` and existing rows default to 0). Migration `3c9f2a7b1d4e` adds the three OAuth 2.1 tables; verified via `tests/integration/test_oauth_migration.py` (fresh upgrade/downgrade/re-upgrade and populated pre-upgrade database preservation on SQLite); PostgreSQL execution remains a deploy/CI check.
 
 ## Milestone checklist
 
 - [x] Domain layer + tests
 - [x] DB models + initial migration
 - [x] Net worth / assets / loans services + API
-- [x] MCP server (13 tools + resources) — interim bearer-token gate (`WT_MCP_AUTH_TOKEN`), production guardrails; OAuth 2.1 still pending
+- [x] MCP server (13 tools + resources) — OAuth 2.1 (metadata, PKCE + consent, scoped hashed/revocable household-bound tokens) plus interim static `WT_MCP_AUTH_TOKEN` fallback and production guardrails
 - [x] Auth foundation (register/login/logout/me, CSRF, tenant isolation)
 - [x] Account endpoints: household, owners, change password, session list/revoke
 - [x] PATCH + list endpoints for assets (valuations), loans (payments), insurance (premiums)
@@ -403,7 +476,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Loan detail: payments table; paid instalments hidden from the remaining schedule
 - [x] Loan payment correction: remove the latest payment on active loans with confirmation and balance/schedule recalculation; prepayments rejected, gold-loan payments replayed, audit `loan.payment_removed`, terms unlock after all payments are removed (when no prepayment remains)
 - [x] React + Vite SPA (`apps/web`) integrated with the API
-- [ ] OAuth 2.1 for MCP + scopes + agent-access API/UI
+- [x] OAuth 2.1 for MCP (metadata, PKCE auth-code flow, consent screen, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens, household binding, static fallback, token list/revoke API); Batch 2 Agent access management UI + REST agent tokens remain planned
 - [ ] User invites / multiple logins per household; password reset; session-management UI; 2FA
 - [x] Month-end auto snapshots; `GET /api/v1/upcoming` + Dashboard "Coming up"
 - [x] Daily reminder job, in-app notifications and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)

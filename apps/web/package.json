@@ -10,7 +10,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:navigation": "node --experimental-strip-types --test tests/navigation.test.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

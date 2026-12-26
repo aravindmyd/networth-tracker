@@ -1,8 +1,10 @@
 """MCP server for agents (mcp SDK v2, MCPServer).
 
-Mounted at ``/mcp`` as Streamable HTTP. OAuth 2.1 wiring (``auth_server_provider`` /
-``token_verifier``) is added in the auth milestone; until then the server is reachable
-without tokens and every tool is audited.
+Mounted at ``/mcp`` as Streamable HTTP behind ``mcp_auth_app``. OAuth 2.1 access
+tokens are bound to a household and scoped to ``wealth:read`` / ``wealth:write``;
+the interim static token remains a legacy full-access fallback. Tools list and
+per-call authorization honor scopes, and OAuth tool calls cannot override the
+token household with a ``household_id`` argument.
 """
 
 from __future__ import annotations
@@ -11,14 +13,25 @@ import json
 from contextlib import asynccontextmanager
 from datetime import date
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.db import session_factory
+from wealthtracker.mcp.auth import (
+    FILTER_TOOLS_MIDDLEWARE,
+    MCPAuthContext,
+    can_access_household,
+    require_read_scope,
+    require_tool_scope,
+    resolve_household_id,
+)
 from wealthtracker.models import ActivityEvent, Asset, Loan
 from wealthtracker.schemas import (
     AssetCreate,
     CloseLoanRequest,
+    DisposalCreate,
     LoanCreate,
     PaymentCreate,
     PrepaymentCreate,
@@ -33,6 +46,7 @@ server = MCPServer(
     title="Wealth Tracker",
     description="Household net-worth ledger. Query and update assets, loans, and net worth.",
     version="0.1.0",
+    middleware=[FILTER_TOOLS_MIDDLEWARE],
 )
 
 
@@ -46,63 +60,105 @@ def _iso(value: str | None) -> date | None:
     return date.fromisoformat(value) if value else None
 
 
+async def _visible_asset(
+    session: AsyncSession, auth: MCPAuthContext, asset_id: int
+) -> Asset | None:
+    asset = await session.get(Asset, asset_id)
+    if asset is None or not can_access_household(auth, asset.household_id):
+        return None
+    return asset
+
+
+async def _visible_loan(
+    session: AsyncSession, auth: MCPAuthContext, loan_id: int
+) -> Loan | None:
+    loan = await session.get(Loan, loan_id)
+    if loan is None or not can_access_household(auth, loan.household_id):
+        return None
+    return loan
+
+
 # --- Read tools ---
 
 
 @server.tool()
-async def get_net_worth(household_id: int = 1) -> dict:
+async def get_net_worth(ctx: Context, household_id: int | None = None) -> dict:
     """Return the net-worth summary: assets, liabilities, net worth, invested, EMI ratio, and allocation."""
+    auth = require_tool_scope(ctx, "get_net_worth")
+    resolved_household = resolve_household_id(auth, household_id)
     async with _session() as session:
-        return await networth_service.compute_net_worth(session, household_id)
+        return await networth_service.compute_net_worth(session, resolved_household)
 
 
 @server.tool()
-async def list_assets(household_id: int = 1, status: str = "active") -> list[dict]:
+async def list_assets(
+    ctx: Context, household_id: int | None = None, status: str = "active"
+) -> list[dict]:
     """List assets for a household, filtered by status (active/sold/archived/all)."""
+    auth = require_tool_scope(ctx, "list_assets")
+    resolved_household = resolve_household_id(auth, household_id)
     async with _session() as session:
-        query = select(Asset).where(Asset.household_id == household_id)
+        query = select(Asset).where(Asset.household_id == resolved_household)
         if status != "all":
             query = query.where(Asset.status == status)
-        rows = (await session.execute(query.order_by(Asset.current_value_paise.desc()))).scalars().all()
+        rows = (
+            (await session.execute(query.order_by(Asset.current_value_paise.desc())))
+            .scalars()
+            .all()
+        )
         return [_asset_dict(a) for a in rows]
 
 
 @server.tool()
-async def get_asset(asset_id: int) -> dict:
+async def get_asset(ctx: Context, asset_id: int) -> dict:
     """Return one asset by id."""
+    auth = require_tool_scope(ctx, "get_asset")
     async with _session() as session:
-        asset = await session.get(Asset, asset_id)
+        asset = await _visible_asset(session, auth, asset_id)
         return _asset_dict(asset) if asset else {"error": "asset not found"}
 
 
 @server.tool()
-async def list_loans(household_id: int = 1, status: str = "active") -> list[dict]:
+async def list_loans(
+    ctx: Context, household_id: int | None = None, status: str = "active"
+) -> list[dict]:
     """List loans for a household, filtered by status (active/closed/all)."""
+    auth = require_tool_scope(ctx, "list_loans")
+    resolved_household = resolve_household_id(auth, household_id)
     async with _session() as session:
-        query = select(Loan).where(Loan.household_id == household_id)
+        query = select(Loan).where(Loan.household_id == resolved_household)
         if status != "all":
             query = query.where(Loan.status == status)
-        rows = (await session.execute(query.order_by(Loan.remaining_total_paise.desc()))).scalars().all()
+        rows = (
+            (await session.execute(query.order_by(Loan.remaining_total_paise.desc())))
+            .scalars()
+            .all()
+        )
         return [_loan_dict(loan) for loan in rows]
 
 
 @server.tool()
-async def get_loan(loan_id: int) -> dict:
+async def get_loan(ctx: Context, loan_id: int) -> dict:
     """Return one loan by id, including collateral reference."""
+    auth = require_tool_scope(ctx, "get_loan")
     async with _session() as session:
-        loan = await session.get(Loan, loan_id)
+        loan = await _visible_loan(session, auth, loan_id)
         return _loan_dict(loan) if loan else {"error": "loan not found"}
 
 
 @server.tool()
-async def list_transactions(household_id: int = 1, limit: int = 20) -> list[dict]:
+async def list_transactions(
+    ctx: Context, household_id: int | None = None, limit: int = 20
+) -> list[dict]:
     """Return recent activity events (older transactions), newest first."""
+    auth = require_tool_scope(ctx, "list_transactions")
+    resolved_household = resolve_household_id(auth, household_id)
     async with _session() as session:
         rows = (
             (
                 await session.execute(
                     select(ActivityEvent)
-                    .where(ActivityEvent.household_id == household_id)
+                    .where(ActivityEvent.household_id == resolved_household)
                     .order_by(ActivityEvent.occurred_at.desc())
                     .limit(max(limit, 1))
                 )
@@ -129,9 +185,10 @@ async def list_transactions(household_id: int = 1, limit: int = 20) -> list[dict
 
 @server.tool()
 async def create_asset(
-    household_id: int,
+    ctx: Context,
     name: str,
     category: str,
+    household_id: int | None = None,
     invested_paise: int = 0,
     current_value_paise: int = 0,
     notes: str | None = None,
@@ -139,9 +196,12 @@ async def create_asset(
     """Add an asset.
 
     category: business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank, cash, other.
+    For OAuth tokens household_id is optional and bound to the token household.
     """
+    auth = require_tool_scope(ctx, "create_asset")
+    resolved_household = resolve_household_id(auth, household_id)
     payload = AssetCreate(
-        household_id=household_id,
+        household_id=resolved_household,
         name=name,
         category=category,
         invested_paise=invested_paise,
@@ -149,35 +209,50 @@ async def create_asset(
         notes=notes,
     )
     async with _session() as session:
-        asset = await assets_service.create_asset(session, payload)
+        asset = await assets_service.create_asset(
+            session, payload, actor=auth.actor, source="agent"
+        )
         return {"id": asset.id, "name": asset.name}
 
 
 @server.tool()
-async def record_valuation(asset_id: int, value_paise: int, note: str | None = None) -> dict:
+async def record_valuation(
+    ctx: Context, asset_id: int, value_paise: int, note: str | None = None
+) -> dict:
     """Record a manual valuation for an asset."""
+    auth = require_tool_scope(ctx, "record_valuation")
     payload = ValuationCreate(value_paise=value_paise, note=note)
     async with _session() as session:
-        valuation = await assets_service.record_valuation(session, asset_id, payload)
+        if await _visible_asset(session, auth, asset_id) is None:
+            raise ToolError("asset not found")
+        valuation = await assets_service.record_valuation(
+            session, asset_id, payload, actor=auth.actor, source="agent"
+        )
         return {"id": valuation.id, "value_paise": valuation.value_paise}
 
 
 @server.tool()
-async def dispose_asset(asset_id: int, proceeds_paise: int, expenses_paise: int = 0) -> dict:
+async def dispose_asset(
+    ctx: Context, asset_id: int, proceeds_paise: int, expenses_paise: int = 0
+) -> dict:
     """Sell an asset (full disposal) and record realised gain/loss."""
-    from wealthtracker.schemas import DisposalCreate
-
+    auth = require_tool_scope(ctx, "dispose_asset")
     payload = DisposalCreate(proceeds_paise=proceeds_paise, expenses_paise=expenses_paise)
     async with _session() as session:
-        disposal = await assets_service.dispose_asset(session, asset_id, payload)
+        if await _visible_asset(session, auth, asset_id) is None:
+            raise ToolError("asset not found")
+        disposal = await assets_service.dispose_asset(
+            session, asset_id, payload, actor=auth.actor, source="agent"
+        )
         return {"id": disposal.id, "cost_basis_paise": disposal.cost_basis_paise}
 
 
 @server.tool()
 async def create_loan(
-    household_id: int,
+    ctx: Context,
     name: str,
     principal_paise: int,
+    household_id: int | None = None,
     annual_rate_pct: str = "0",
     tenure_months: int = 0,
     type: str = "personal",
@@ -194,8 +269,10 @@ async def create_loan(
     start_on (pledging date) and optionally maturity_on (defaults to start_on + 11 months),
     plus annual_rate_pct.
     """
+    auth = require_tool_scope(ctx, "create_loan")
+    resolved_household = resolve_household_id(auth, household_id)
     payload = LoanCreate(
-        household_id=household_id,
+        household_id=resolved_household,
         name=name,
         type=type,
         lender=lender,
@@ -208,38 +285,74 @@ async def create_loan(
         maturity_on=maturity_on,
     )
     async with _session() as session:
-        loan = await loans_service.create_loan(session, payload)
-        return {"id": loan.id, "emi_paise": loan.emi_paise, "remaining_total_paise": loan.remaining_total_paise}
+        loan = await loans_service.create_loan(
+            session, payload, actor=auth.actor, source="agent"
+        )
+        return {
+            "id": loan.id,
+            "emi_paise": loan.emi_paise,
+            "remaining_total_paise": loan.remaining_total_paise,
+        }
 
 
 @server.tool()
 async def record_loan_payment(
-    loan_id: int, amount_paise: int, principal_paise: int | None = None, interest_paise: int | None = None
+    ctx: Context,
+    loan_id: int,
+    amount_paise: int,
+    principal_paise: int | None = None,
+    interest_paise: int | None = None,
 ) -> dict:
     """Record an instalment payment on a loan (split auto-filled if omitted)."""
+    auth = require_tool_scope(ctx, "record_loan_payment")
     payload = PaymentCreate(
-        amount_paise=amount_paise, principal_paise=principal_paise, interest_paise=interest_paise
+        amount_paise=amount_paise,
+        principal_paise=principal_paise,
+        interest_paise=interest_paise,
     )
     async with _session() as session:
-        payment = await loans_service.record_payment(session, loan_id, payload)
+        if await _visible_loan(session, auth, loan_id) is None:
+            raise ToolError("loan not found")
+        payment = await loans_service.record_payment(
+            session, loan_id, payload, actor=auth.actor, source="agent"
+        )
         return {"id": payment.id, "amount_paise": payment.amount_paise}
 
 
 @server.tool()
-async def record_prepayment(loan_id: int, amount_paise: int, mode: str = "reduce_tenure") -> dict:
+async def record_prepayment(
+    ctx: Context, loan_id: int, amount_paise: int, mode: str = "reduce_tenure"
+) -> dict:
     """Record an extra principal payment; recast the schedule."""
+    auth = require_tool_scope(ctx, "record_prepayment")
     payload = PrepaymentCreate(amount_paise=amount_paise, mode=mode)
     async with _session() as session:
-        payment = await loans_service.record_prepayment(session, loan_id, payload)
+        if await _visible_loan(session, auth, loan_id) is None:
+            raise ToolError("loan not found")
+        payment = await loans_service.record_prepayment(
+            session, loan_id, payload, actor=auth.actor, source="agent"
+        )
         return {"id": payment.id, "amount_paise": payment.amount_paise}
 
 
 @server.tool()
-async def close_loan(loan_id: int, final_payment_paise: int = 0, closure_type: str = "normal") -> dict:
+async def close_loan(
+    ctx: Context,
+    loan_id: int,
+    final_payment_paise: int = 0,
+    closure_type: str = "normal",
+) -> dict:
     """Close a loan and archive it."""
-    payload = CloseLoanRequest(final_payment_paise=final_payment_paise, closure_type=closure_type)
+    auth = require_tool_scope(ctx, "close_loan")
+    payload = CloseLoanRequest(
+        final_payment_paise=final_payment_paise, closure_type=closure_type
+    )
     async with _session() as session:
-        loan = await loans_service.close_loan(session, loan_id, payload)
+        if await _visible_loan(session, auth, loan_id) is None:
+            raise ToolError("loan not found")
+        loan = await loans_service.close_loan(
+            session, loan_id, payload, actor=auth.actor, source="agent"
+        )
         return {"id": loan.id, "status": loan.status}
 
 
@@ -249,24 +362,28 @@ async def close_loan(loan_id: int, final_payment_paise: int = 0, closure_type: s
 @server.resource("wealth://household/summary")
 async def household_summary() -> str:
     """Current net-worth snapshot as JSON."""
+    auth = require_read_scope()
+    resolved_household = resolve_household_id(auth, None)
     async with _session() as session:
-        data = await networth_service.compute_net_worth(session, 1)
+        data = await networth_service.compute_net_worth(session, resolved_household)
         return json.dumps(data, default=str)
 
 
 @server.resource("wealth://assets/{asset_id}")
-async def asset_resource(asset_id: int) -> str:
+async def asset_resource(asset_id: int, ctx: Context) -> str:
     """Asset detail as JSON."""
+    auth = require_read_scope(ctx)
     async with _session() as session:
-        asset = await session.get(Asset, int(asset_id))
+        asset = await _visible_asset(session, auth, int(asset_id))
         return json.dumps(_asset_dict(asset) if asset else {"error": "not found"}, default=str)
 
 
 @server.resource("wealth://loans/{loan_id}")
-async def loan_resource(loan_id: int) -> str:
+async def loan_resource(loan_id: int, ctx: Context) -> str:
     """Loan detail as JSON."""
+    auth = require_read_scope(ctx)
     async with _session() as session:
-        loan = await session.get(Loan, int(loan_id))
+        loan = await _visible_loan(session, auth, int(loan_id))
         return json.dumps(_loan_dict(loan) if loan else {"error": "not found"}, default=str)
 
 

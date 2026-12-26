@@ -45,7 +45,13 @@ def _auto_paid_instalments(lines: list[ScheduleLine], on: date) -> int:
 
 
 async def create_loan(
-    session: AsyncSession, payload: LoanCreate, *, commit: bool = True, audit: bool = True
+    session: AsyncSession,
+    payload: LoanCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
 ) -> Loan:
     principal = payload.principal_paise
     rate = Decimal(payload.annual_rate_pct)
@@ -138,6 +144,8 @@ async def create_loan(
             ),
             entity_type="loan",
             entity_id=loan.id,
+            actor=actor,
+            source=source,
         )
     if commit:
         await session.commit()
@@ -344,6 +352,8 @@ async def _record_gold_payment(
     is_prepayment: bool = False,
     commit: bool = True,
     audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
 ) -> LoanPayment:
     """Record a gold-loan payment: accrued interest first, then principal."""
     if payload.amount_paise <= 0:
@@ -398,6 +408,8 @@ async def _record_gold_payment(
             ),
             entity_type="loan",
             entity_id=loan.id,
+            actor=actor,
+            source=source,
         )
     if commit:
         await session.commit()
@@ -413,6 +425,8 @@ async def record_payment(
     *,
     commit: bool = True,
     audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
 ) -> LoanPayment:
     loan = await _lock_loan(session, loan_id)
     if loan is None:
@@ -423,7 +437,7 @@ async def record_payment(
         raise DomainError("amount must be positive")
     if loan.type == "gold":
         return await _record_gold_payment(
-            session, loan, payload, commit=commit, audit=audit
+            session, loan, payload, commit=commit, audit=audit, actor=actor, source=source
         )
 
     on_date = payload.on or business_today()
@@ -485,6 +499,8 @@ async def record_payment(
             summary=f"Payment of {format_inr(paise(payload.amount_paise))} on {loan.name}",
             entity_type="loan",
             entity_id=loan.id,
+            actor=actor,
+            source=source,
         )
     if commit:
         await session.commit()
@@ -640,6 +656,8 @@ async def record_prepayment(
     *,
     commit: bool = True,
     audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
 ) -> LoanPayment:
     loan = await _lock_loan(session, loan_id)
     if loan is None:
@@ -665,6 +683,8 @@ async def record_prepayment(
             is_prepayment=True,
             commit=commit,
             audit=audit,
+            actor=actor,
+            source=source,
         )
 
     await _validate_payment_date(session, loan, on_date)
@@ -730,6 +750,8 @@ async def record_prepayment(
             summary=f"Prepayment of {format_inr(paise(extra))} on {loan.name}",
             entity_type="loan",
             entity_id=loan.id,
+            actor=actor,
+            source=source,
         )
     if commit:
         await session.commit()
@@ -738,7 +760,14 @@ async def record_prepayment(
     return payment
 
 
-async def close_loan(session: AsyncSession, loan_id: int, payload: CloseLoanRequest) -> Loan:
+async def close_loan(
+    session: AsyncSession,
+    loan_id: int,
+    payload: CloseLoanRequest,
+    *,
+    actor: str | None = None,
+    source: str = "web",
+) -> Loan:
     loan = await _lock_loan(session, loan_id)
     if loan is None:
         raise NotFoundError("loan not found")
@@ -772,6 +801,8 @@ async def close_loan(session: AsyncSession, loan_id: int, payload: CloseLoanRequ
         summary=f"{loan.name} closed ({payload.closure_type})",
         entity_type="loan",
         entity_id=loan.id,
+        actor=actor,
+        source=source,
     )
     await session.commit()
     return loan

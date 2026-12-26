@@ -81,14 +81,15 @@ src/wealthtracker/
   actor, source (`web` / `agent` / `import`) and before/after context where useful.
 - **One transaction per service call**: validation errors do not leave partial writes.
 - **Single-household beta**: the current auth model has one household with one owner login;
-  MCP tools still accept explicit `household_id` defaults. Invites, per-member logins and
-  OAuth token tenant binding are planned.
+  OAuth MCP tokens are bound to that household (explicit mismatched `household_id` values are
+  rejected, cross-household assets/loans denied) while the static fallback keeps legacy
+  parameters. Invites and per-member logins are planned.
 
 ## Data model at a glance
 
 | Area | Tables |
 |---|---|
-| Household & access | `households`, `owners`, `custom_views`, `users`, `user_sessions`, `agent_tokens` |
+| Household & access | `households`, `owners`, `custom_views`, `users`, `user_sessions`, `oauth_clients`, `oauth_auth_codes`, `oauth_tokens`, `agent_tokens` |
 | Assets & ledgers | `assets`, `asset_valuations`, `disposals`, `business_transactions`, `investment_transactions` |
 | Loans | `loans`, `loan_schedule_items`, `loan_payments` |
 | Insurance & income | `insurance_policies`, `premium_payments`, `income_records` |
@@ -107,11 +108,11 @@ apps/web/src/
 ├── styles.css           Ledger design system (tokens + components)
 ├── components/          Layout, Chart, ActivityFeed, ErrorBoundary, MetalFields, ui
 └── pages/               Login, Register, Dashboard, Assets, AssetDetail, Loans,
-                         LoanDetail, Insurance, History, Settings
+                         LoanDetail, Insurance, History, Settings, OAuthConsent
 ```
 
 Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/history`,
-`/settings`, `/login`, `/register`. The SPA is same-origin in production; there is no CORS
+`/settings`, `/login`, `/register`, `/oauth/consent`. The SPA is same-origin in production; there is no CORS
 middleware by design. The design tokens and component rules live in
 [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md).
 
@@ -123,11 +124,14 @@ loans and activity plus controlled writes for assets, valuations, disposals, loa
 payments, prepayments and closing. A `wealth://household/summary` resource and asset/loan
 resource templates are also available.
 
-Authentication is currently an interim static bearer token (`WT_MCP_AUTH_TOKEN`) because
-OAuth 2.1 was deferred. In production, MCP must have a token of at least 32 characters or
-be disabled with `WT_MCP_ENABLED=false`. Do not expose MCP to untrusted networks until
-OAuth 2.1 with per-token household binding is implemented. Details and examples:
-[`API_AND_MCP.md`](API_AND_MCP.md).
+Authentication is OAuth 2.1 for MCP (Protected Resource Metadata, authorization-server
+metadata, dynamic public client registration, authorization-code + mandatory PKCE S256,
+browser consent, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens bound
+to canonical `/mcp/` audience and household) with the optional static bearer token
+(`WT_MCP_AUTH_TOKEN`) retained as an optional legacy fallback (must be ≥32 chars if set in
+production). Production allows OAuth-only MCP, requires an explicit https
+`WT_PUBLIC_BASE_URL`, and `WT_MCP_ENABLED=false` disables all MCP access. Details and
+examples: [`API_AND_MCP.md`](API_AND_MCP.md).
 
 ## Background jobs
 

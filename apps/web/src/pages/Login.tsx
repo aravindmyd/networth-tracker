@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field } from '../components/ui';
+import { completeAuthNavigation, isBackendNavigationPath, safeNextPath } from '../navigation';
 
 interface LocationState {
   from?: { pathname?: string; search?: string };
@@ -13,16 +14,24 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const state = location.state as LocationState | null;
+  const params = new URLSearchParams(location.search);
+  const nextPath = safeNextPath(params.get('next'));
   const fromPath = state?.from?.pathname;
-  const target =
-    fromPath && fromPath !== '/login' && fromPath !== '/register'
-      ? `${fromPath}${state?.from?.search ?? ''}`
-      : '/';
+  const statePath = fromPath
+    ? `${fromPath}${state?.from?.search ?? ''}`
+    : null;
+  const target = nextPath ?? safeNextPath(statePath) ?? '/';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (user && isBackendNavigationPath(target)) {
+      window.location.replace(target);
+    }
+  }, [user, target]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,7 +44,7 @@ export default function LoginPage() {
     setError(null);
     try {
       await login(email.trim(), password);
-      navigate(target, { replace: true });
+      completeAuthNavigation(target, navigate);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError('That email and password do not match. Try again.');
@@ -46,7 +55,9 @@ export default function LoginPage() {
     }
   }
 
-  if (user) return <Navigate to={target} replace />;
+  if (user) {
+    return isBackendNavigationPath(target) ? null : <Navigate to={target} replace />;
+  }
 
   return (
     <div className="auth-page">
@@ -93,7 +104,14 @@ export default function LoginPage() {
 
         <p className="auth-alt">
           First time here?{' '}
-          <Link to="/register" className="lnk">
+          <Link
+            to={
+              nextPath
+                ? `/register?next=${encodeURIComponent(nextPath)}`
+                : '/register'
+            }
+            className="lnk"
+          >
             Create your household account
           </Link>
         </p>

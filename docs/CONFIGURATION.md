@@ -115,10 +115,31 @@ against current state so resolved reminders are hidden).
 
 | Variable | Default | Description |
 |---|---|---|
-| `WT_MCP_ENABLED` | `true` | Mount `/mcp/`. Set `false` to return 404 and not require a production token. |
-| `WT_MCP_AUTH_TOKEN` | empty | Interim bearer token. When set, every `/mcp/` request must send `Authorization: Bearer <token>`. Production requires ≥32 characters if MCP is enabled; development with an empty token allows unauthenticated local MCP use. OAuth 2.1 is planned. |
-| `WT_MCP_READ_SCOPE` | `wealth:read` | Planned OAuth 2.1 read scope (configured, not enforced until OAuth lands). |
-| `WT_MCP_WRITE_SCOPE` | `wealth:write` | Planned OAuth 2.1 write scope. |
+| `WT_MCP_ENABLED` | `true` | Mount `/mcp/`. Set `false` to return 404 and disable both OAuth and static-token access. |
+| `WT_MCP_AUTH_TOKEN` | empty | Optional legacy shared Bearer token fallback. When set, `/mcp/` accepts this static bearer token (constant-time compare) alongside OAuth 2.1 access tokens. Leave empty for OAuth-only MCP (allowed in production). If set in production it must be ≥32 characters; development with an empty token allows local unauthenticated use. |
+| `WT_MCP_READ_SCOPE` | `wealth:read` | OAuth 2.1 read scope: required for read tools/resources, filters `tools/list`, and is advertised in Protected Resource Metadata. |
+| `WT_MCP_WRITE_SCOPE` | `wealth:write` | OAuth 2.1 write scope: required per write tool call, filters `tools/list`, and is advertised in metadata. |
+| `WT_PUBLIC_BASE_URL` | empty | Required in production: explicit canonical public **https** origin (for example `https://wealth.example.com`) for OAuth issuer, endpoints, Protected Resource Metadata and token audience. In development blank derives from the request Host; production refuses startup without it, and non-loopback http is rejected by validation. Must be an origin without path/query/fragment/credentials/whitespace, with a valid port (1–65535). |
+| `WT_ACCESS_TOKEN_TTL_MIN` | `30` | OAuth 2.1 access token lifetime in minutes (1–1440). |
+| `WT_REFRESH_TOKEN_TTL_DAYS` | `30` | OAuth 2.1 refresh token lifetime in days (1–3650). |
+| `WT_OAUTH_MAX_BODY_BYTES` | `65536` | Maximum POST body size for `/oauth/register`, `/oauth/token`, `/oauth/revoke` and `/api/v1/oauth/consent` (256–1 MiB; oversized requests return 413). |
+| `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` | `60` | Per-client-IP sliding window for OAuth abuse controls (1–3600; in-process, single worker). |
+| `WT_OAUTH_REGISTER_MAX_REQUESTS` | `60` | Dynamic registration requests allowed per IP per window (HTTP 429 + `Retry-After`). |
+| `WT_OAUTH_TOKEN_MAX_REQUESTS` | `300` | Token and revocation requests allowed per IP per window. |
+| `WT_OAUTH_CONSENT_MAX_REQUESTS` | `60` | Consent decision requests allowed per IP per window. |
+
+OAuth 2.1 endpoints: `/.well-known/oauth-protected-resource` (and the `/mcp`
+path-specific alias), `/.well-known/oauth-authorization-server`,
+`POST /oauth/register` (public dynamic clients with validated redirect URIs),
+`GET /oauth/authorize` (redirects to the browser consent screen), `POST /oauth/token`
+(authorization code + mandatory PKCE S256 and refresh rotation) and `POST /oauth/revoke`.
+Access and refresh tokens are opaque random values stored only as SHA-256 hashes, with
+scopes, canonical `/mcp/` audience, expiry and household/user binding. Browser consent and
+token listing/revocation use cookie + CSRF protected `/api/v1/oauth/...` endpoints.
+Repeated query/form parameters are rejected; expired codes/tokens are purged opportunistically
+on token issuance/consent/revocation; OAuth write tools record `source=agent` with the OAuth
+client name as actor. Rate limiting is in-process (single worker); use a shared limiter if
+running multiple workers.
 
 ## Docker Compose variables
 
@@ -190,6 +211,7 @@ WT_DATABASE_URL=postgresql+asyncpg://wealth:STRONG_PASSWORD@db.example.internal:
 WT_AUTO_CREATE_TABLES=false
 WT_SECRET_KEY=<output of: openssl rand -hex 32>
 WT_FORCE_HTTPS=true
+WT_PUBLIC_BASE_URL=https://wealth.example.com
 WT_MCP_ENABLED=false
 ```
 
@@ -212,8 +234,11 @@ With `WT_ENVIRONMENT=production`, startup fails closed (raises a clear error) un
 
 - `WT_SECRET_KEY` is set to a non-default value of at least 32 characters;
 - `WT_AUTO_CREATE_TABLES=false`;
-- either `WT_MCP_ENABLED=false` or `WT_MCP_AUTH_TOKEN` has at least 32 non-whitespace
-  characters.
+- `WT_PUBLIC_BASE_URL` is set to the canonical public **https** origin (required so OAuth
+  metadata and token audience cannot be poisoned via the Host header);
+- if `WT_MCP_ENABLED=true` and `WT_MCP_AUTH_TOKEN` is non-empty, the static fallback token
+  has at least 32 non-whitespace characters. Leave it empty for OAuth-only MCP; setting
+  `WT_MCP_ENABLED=false` disables all MCP/OAuth access.
 
 Additionally `Secure` cookies and HTTPS redirect are forced on, HSTS is emitted on HTTPS
 responses, and a strict `Content-Security-Policy` is sent. See [`SECURITY.md`](SECURITY.md).

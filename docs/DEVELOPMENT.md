@@ -200,6 +200,7 @@ npm ci
 npm run dev          # Vite dev server, proxies /api and /mcp to localhost:8000
 npm run build        # tsc --noEmit && vite build -> apps/web/dist
 npm run typecheck    # tsc --noEmit
+npm run test:navigation  # safe next-route navigation tests
 npm run preview      # serve dist on :4173 with proxy
 ```
 
@@ -228,7 +229,9 @@ just format      # uv run ruff format . (optional; check what it touches first)
 - Tests use SQLite in memory (`tests/integration/conftest.py`), `httpx.ASGITransport` and
   `pytest-asyncio` (`asyncio_mode = "auto"`). No network calls: metal provider tests
   monkeypatch HTTP clients/responses.
-- Security tests live in `tests/integration/test_security.py`; packaging/CLI tests in
+- Security tests live in `tests/integration/test_security.py`; OAuth 2.1/MCP scope and
+  household-binding tests in `tests/integration/test_oauth_mcp.py`; OAuth migration tests in
+  `tests/integration/test_oauth_migration.py`; packaging/CLI tests in
   `tests/integration/test_packaging.py`.
 - See [`VALIDATION.md`](VALIDATION.md) for the test map, manual API smoke script and UI
   smoke history.
@@ -241,12 +244,23 @@ just format      # uv run ruff format . (optional; check what it touches first)
 - The MCP server is defined in `src/wealthtracker/mcp/server.py` using the official `mcp`
   Python SDK v2 (`MCPServer`), mounted as Streamable HTTP at `/mcp/` (a `/mcp` request is
   redirected 307 to `/mcp/`). Lifespan starts the SDK session manager.
-- In development an empty `WT_MCP_AUTH_TOKEN` allows local unauthenticated use; tests set a
-  token or exercise the bearer gate directly. Production requires a ≥32-char token unless
-  `WT_MCP_ENABLED=false`.
-- Tools currently take explicit `household_id` defaults (single-household beta). When
-  adding tools, reuse services (never raw SQL), keep read/write separation clear, and add
-  integration tests. OAuth 2.1 scopes (`wealth:read`/`wealth:write`) are planned.
+- Auth wrapper in `src/wealthtracker/mcp/auth.py` resolves OAuth access tokens (hashed lookup,
+  expiry/revocation/audience checks) and the static `WT_MCP_AUTH_TOKEN` fallback; handlers read
+  the per-request principal from the MCP request context. `WT_MCP_ENABLED=false` returns 404.
+- In development an empty static token still allows local unauthenticated use; production
+  allows OAuth-only MCP, requires explicit https `WT_PUBLIC_BASE_URL`, and (when a static
+  fallback token is set) requires it to be ≥32 chars. `WT_MCP_ENABLED=false` disables all
+  MCP/OAuth access. Missing request auth context fails closed.
+- OAuth helpers and endpoints live in `src/wealthtracker/oauth.py` and
+  `src/wealthtracker/api/routes/oauth.py`; model/migration tables are `oauth_clients`,
+  `oauth_auth_codes`, `oauth_tokens`.
+- Tools reuse services (never raw SQL) and separate read/write scopes: read tools/resources
+  require `wealth:read`, write tools require `wealth:write`; unknown tools require write and
+  `tools/list` filters by token scopes. OAuth calls bind to the token household and reject
+  mismatched `household_id`; `household_id` stays optional for OAuth and legacy-compatible
+  for static calls. MCP write services forward `source=agent` and OAuth client actor for
+  activity audit markers. Add tests for scope denial, cross-household denial, validation and
+  audit. OAuth endpoints enforce per-IP rate limits, body caps and opportunistic cleanup.
 - Run `/docs` for REST OpenAPI; MCP client examples are in [`MCP_SERVER.md`](MCP_SERVER.md) and [`API_AND_MCP.md`](API_AND_MCP.md).
 
 ## Packaging and release
@@ -293,7 +307,7 @@ the PR that changes user-facing behavior.
 
 - **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
   `pytest -q`.
-- **frontend:** Node 22, `npm ci`, `npm run build` (`tsc --noEmit && vite build`).
+- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run build` (`tsc --noEmit && vite build`).
 - **package:** `uv build` and verifies the wheel bundles the SPA, migrations and CLI.
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
 
