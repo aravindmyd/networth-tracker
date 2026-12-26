@@ -70,3 +70,6 @@ action for accidental, good-faith issues reported promptly and responsibly.
   non-root user (UID 10001), and ships no development dependencies.
 - Do not commit `.env`, backups, certificates, database files or build artifacts; they are
   listed in `.gitignore` and `.dockerignore`.
+- Dependabot checks weekly for dependency updates, and the CI security workflow runs
+  `pip-audit`, `npm audit`, Trivy container scanning and SBOM generation; see
+  [`docs/SECURITY.md`](docs/SECURITY.md#dependency-and-supply-chain-scanning).

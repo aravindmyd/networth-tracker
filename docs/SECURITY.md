@@ -130,6 +130,48 @@ OAuth 2.1 is still pending. Until then:
 - Change-password UI in Settings calls `POST /auth/password` (current password required,
   policy enforced, other sessions revoked).
 
+### Dependency and supply-chain scanning
+- **Dependabot** (`.github/dependabot.yml`) checks weekly for updates to Python
+  dependencies (`uv.lock` at `/`), npm packages (`/apps/web`), Docker base images (`/`) and
+  GitHub Actions (`/`), using `chore(deps)` commit prefixes. Minor/patch Python, npm and
+  Actions updates are grouped; major updates and Docker base-image updates open separately.
+  Actions stay pinned to release tags in the CI/publish workflows, while the security
+  workflow pins them to verified commit SHAs with version comments so Dependabot can update
+  them.
+- **Security workflow** (`.github/workflows/security.yml`) runs on every pull request, on
+  pushes to `main`, and weekly on a schedule (plus manual dispatch). It grants only
+  `contents: read`, with `security-events: write` on the container job for SARIF upload; it
+  uses no repository secrets, never pushes an image, and disables persisted checkout
+  credentials (`persist-credentials: false`). Only pull-request runs cancel in-progress runs;
+  weekly and `main` runs are not cancelled by pushes. Audits time out after 10 minutes and
+  the container scan after 30.
+  - **Python:** exports locked runtime + dev dependencies from `uv.lock` with
+    `uv export --frozen --all-extras --no-emit-project --no-hashes` (the local project
+    package is excluded cleanly) and runs `pip-audit==2.10.1` with
+    `--no-deps --disable-pip --strict`. Platform-marker dependencies are included in the
+    export; `pip-audit` evaluates markers for the CI OS. Known vulnerabilities in the locked
+    dependencies fail the job. The lockfile audit was clean when the workflow was added.
+  - **npm:** installs from `apps/web/package-lock.json` (`npm ci`) and runs
+    `npm audit --audit-level=high`. High/critical advisories fail the job; low/moderate
+    findings are reported without blocking. The audit was clean when the workflow was added.
+  - **Container:** builds the Docker image locally without pushing and generates an SPDX
+    JSON SBOM with Syft (`anchore/sbom-action`), uploaded as the `sbom-spdx` artifact when
+    generated (an SBOM generation failure fails the job). Trivy scans runtime OS packages and
+    libraries (`vuln-type: os,library`) at `HIGH,CRITICAL` severity with
+    `ignore-unfixed: true`; fixable high/critical findings fail the job. When Trivy produces
+    SARIF (including when it exits non-zero on findings), it is uploaded to GitHub code
+    scanning and stored as the `trivy-sarif` artifact; if Trivy fails before producing
+    SARIF, no SARIF artifact is uploaded. Code-scanning upload failures are tolerated only on
+    fork pull requests (read-only token); failures on `main`, scheduled runs or
+    same-repository PRs surface.
+- **Limits:** `pip-audit` checks locked versions against public advisory data and
+  `npm audit` uses the npm registry; neither proves a package is vulnerability-free. Trivy
+  covers runtime image OS/library CVEs, not the Node build stage. `ignore-unfixed: true`
+  avoids failing on distro CVEs with no available fix, but a fixable high/critical CVE will
+  fail CI until the base image or dependency is updated; first-time CI runs should be checked
+  for base-image findings. Docker/Trivy cannot be run in sandboxes without Docker, so CI is
+  the source of truth for the container scan.
+
 ## 3. Configuration reference (security)
 
 | Variable | Default | Notes |
@@ -196,8 +238,8 @@ builds the wheel and Docker image.
 - TOTP 2FA and recovery codes.
 - Session-management UI in Settings (API already lists/revokes sessions; UI still pending).
 - Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
-- Dependency/security scanning in CI, automated browser E2E, monitoring/error tracking, and
-  automated off-host backup rotation/verification.
+- Automated browser E2E in CI, monitoring/error tracking (including production monitoring
+  notes), and automated off-host backup rotation/verification.
 - Password hashes remain the only credential store; there is no MFA yet. Database backups
   (`scripts/backup.sh`) exist but are manual/scheduled by the operator and contain sensitive
   financial data — store them encrypted and off-host, and protect `.env` secrets separately.

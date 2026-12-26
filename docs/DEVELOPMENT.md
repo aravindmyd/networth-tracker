@@ -289,12 +289,52 @@ the PR that changes user-facing behavior.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes and pull requests:
+`.github/workflows/ci.yml` runs on pushes to `main` and pull requests:
 
 - **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
   `pytest -q`.
 - **frontend:** Node 22, `npm ci`, `npm run build` (`tsc --noEmit && vite build`).
+- **package:** `uv build` and verifies the wheel bundles the SPA, migrations and CLI.
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
+
+`.github/workflows/security.yml` runs on pull requests, pushes to `main`, weekly (Monday
+02:23 UTC) and manual dispatch. Only pull-request runs cancel concurrency; audits time out
+after 10 minutes and the container scan after 30. Checkouts disable persisted credentials:
+
+- **python-audit:** exports locked runtime + dev requirements (including platform-marker
+  entries; `pip-audit` evaluates markers for the runner OS) to
+  `$RUNNER_TEMP/requirements-audit.txt` with
+  `uv export --frozen --all-extras --no-emit-project --no-hashes` and runs
+  `pip-audit==2.10.1` with `--no-deps --disable-pip --strict`; fails on known
+  vulnerabilities.
+- **npm-audit:** `npm ci` then `npm audit --audit-level=high` in `apps/web`; fails on
+  high/critical advisories.
+- **container-scan:** builds the image locally (no push), uploads an SPDX SBOM
+  (`sbom-spdx` artifact via `anchore/sbom-action`) when generated (SBOM failure fails the
+  job), and scans OS/library packages with Trivy (`HIGH,CRITICAL`, `ignore-unfixed: true`,
+  failing on fixable findings). SARIF is uploaded to code scanning when Trivy produces it
+  (including when Trivy exits non-zero on findings) and saved as the `trivy-sarif` artifact;
+  if Trivy fails before writing SARIF, no SARIF artifact is uploaded. Code-scanning upload
+  failures are tolerated only on fork pull requests. This is the only job with
+  `security-events: write`; no secrets are used.
+
+`.github/dependabot.yml` checks weekly for `uv` (root), npm (`/apps/web`), Docker (`/`) and
+GitHub Actions (`/`) updates with `chore(deps)` commit prefixes; minor/patch Python, npm and
+Actions updates are grouped, while major and Docker updates open separately. CI/publish
+workflows pin actions to release tags; the security workflow pins actions to verified commit
+SHAs with version comments (Dependabot updates both forms).
+
+Reproduce the dependency audits locally (network is needed for advisory data; Docker is
+additionally required for the image scan):
+
+```sh
+AUDIT_REQ="${TMPDIR:-/tmp}/requirements-audit.txt"
+uv export --frozen --all-extras --no-emit-project --no-hashes --output-file "$AUDIT_REQ"
+uvx pip-audit==2.10.1 --requirement "$AUDIT_REQ" \
+  --no-deps --disable-pip --strict --progress-spinner off
+(cd apps/web && npm ci && npm audit --audit-level=high)
+# container scan requires Docker plus Trivy/Syft; see .github/workflows/security.yml
+```
 
 `.github/workflows/publish.yml` builds and pushes `ghcr.io/aravindmyd/networth-tracker`
 (`latest` on `main`, version tags on `v*`, plus commit SHA tags) using `GITHUB_TOKEN`; it

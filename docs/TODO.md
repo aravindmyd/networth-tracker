@@ -30,7 +30,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image), `docker-compose.build.yml`, `docker-compose.development.yml`, interactive `install.sh`, `scripts/bootstrap.sh`,
   `backup.sh`, `restore.sh`, docs (`README.md`, `docs/README.md`, `DEPLOYMENT.md`,
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
-  CI (backend/frontend/wheel/Docker), issue/PR templates.
+  CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
+  issue/PR templates.
 - Verification baseline: **148 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
 
@@ -163,8 +164,17 @@ CSV/Excel importers remain.
 - [ ] **Session-management UI** (tracked under UI/UX; keep API integration).
 - [ ] **Shared rate-limit store** for multi-worker deployments (Redis/Postgres) and optional
   per-account lockout/notification; current limiter is in-process single-worker only.
-- [ ] Dependency/security scanning in CI (e.g. pip/npm audit or Dependabot), SBOM/image
-  scanning, and production monitoring notes; no secrets in logs/repo.
+- [x] **Dependency/security scanning in CI** (implemented; partial local verification):
+  weekly Dependabot for `uv` (root), npm (`/apps/web`), Docker (`/`) and GitHub Actions (`/`)
+  with `chore(deps)` prefixes; `.github/workflows/security.yml` runs `pip-audit` on locked
+  runtime+dev requirements (markers evaluated for runner OS), `npm audit --audit-level=high`,
+  builds the image without pushing, scans OS/libs with Trivy (`HIGH,CRITICAL`,
+  `ignore-unfixed`), and uploads SARIF when Trivy produces it plus SPDX SBOM artifacts;
+  security workflow actions are pinned to verified commit SHAs; documented in
+  `docs/SECURITY.md` and `docs/DEVELOPMENT.md`. Local `pip-audit`/`npm audit` were clean;
+  Docker/Trivy/SBOM container job is syntax-validated only and awaits its first CI run.
+- [ ] Production monitoring notes (structured logs/request ids, error tracking, backup/job
+  alerts); no secrets in logs/repo.
 - [ ] Review whether CSRF/Origin/SameSite behavior needs extra hardening after invites/OAuth
   and document decisions in `docs/SECURITY.md`.
 

@@ -75,6 +75,17 @@ All notable changes to Wealth Tracker are documented here. The format follows
 - Partial loan payments now split principal and interest in proportion to the amount paid;
   payment/premium activity summaries format amounts as rupees.
 
+### Security
+
+- **Dependency and supply-chain scanning**: weekly Dependabot updates for Python (`uv`),
+  npm (`apps/web`), Docker and GitHub Actions with `chore(deps)` commit prefixes; a new
+  `.github/workflows/security.yml` runs `pip-audit` against exported `uv.lock` dependencies
+  and `npm audit --audit-level=high` for the SPA, builds the Docker image without pushing,
+  scans runtime OS/library packages with Trivy (`HIGH,CRITICAL`, `ignore-unfixed`), uploads
+  SARIF to code scanning when Trivy produces it (plus `trivy-sarif`/`sbom-spdx` artifacts),
+  and pins its actions to verified commit SHAs with version comments. Documented in
+  [`docs/SECURITY.md`](docs/SECURITY.md) and [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+
 ## [0.1.0] - 2026-12-25
 
 First public-ready milestone: a self-hostable household net-worth ledger with REST API, MCP
