@@ -5719,3 +5719,108 @@ a.reminder-row:hover .reminder-title {
     max-height: 58vh;
   }
 }
+
+/* --- Asset ownership split display & editor --- */
+
+.ownership-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.ownership-edit-link {
+  margin-left: auto;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.ownership-editor {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ownership-editor > legend {
+  margin: 0 0 4px;
+  padding: 0;
+  color: #3d3d3d;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ownership-intro {
+  margin: 0 0 8px;
+  max-width: 72ch;
+}
+
+.ownership-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px auto;
+  align-items: end;
+  gap: 10px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.ownership-share {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ownership-remove {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.ownership-total {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.ownership-total.is-complete {
+  color: var(--positive);
+}
+
+.ownership-total.is-incomplete {
+  color: var(--negative);
+}
+
+.ownership-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.ownership-actions .lnk-btn {
+  font-size: 13px;
+}
+
+.ownership-no-more {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .ownership-row {
+    grid-template-columns: minmax(0, 1fr) 104px;
+  }
+
+  .ownership-row > .field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .ownership-remove {
+    grid-column: 2;
+    justify-self: end;
+  }
+
+  .ownership-edit-link {
+    margin-left: 0;
+  }
+}

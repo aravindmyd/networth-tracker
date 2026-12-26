@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import (
@@ -48,6 +49,31 @@ async def list_owners(session: AsyncSession, household_id: int) -> list[Owner]:
     return list((await session.execute(query)).scalars().all())
 
 
+def _owner_key(name: str) -> str:
+    """Unicode-aware case-insensitive key (Python casefold, not SQLite ASCII lower())."""
+    return name.strip().casefold()
+
+
+async def _household_owners(session: AsyncSession, household_id: int) -> list[Owner]:
+    query = select(Owner).where(Owner.household_id == household_id).order_by(Owner.id)
+    return list((await session.execute(query)).scalars().all())
+
+
+async def _matching_owners(
+    session: AsyncSession,
+    household_id: int,
+    name: str,
+    *,
+    exclude_id: int | None = None,
+) -> list[Owner]:
+    key = _owner_key(name)
+    return [
+        owner
+        for owner in await _household_owners(session, household_id)
+        if owner.id != exclude_id and _owner_key(owner.name) == key
+    ]
+
+
 async def create_owner(
     session: AsyncSession,
     household_id: int,
@@ -60,12 +86,7 @@ async def create_owner(
     name = payload.name.strip()
     if not name:
         raise DomainError("owner name is required")
-    existing = await session.scalar(
-        select(Owner).where(
-            Owner.household_id == household_id, func.lower(Owner.name) == name.lower()
-        )
-    )
-    if existing is not None:
+    if await _matching_owners(session, household_id, name):
         raise DomainError("an owner with this name already exists")
     owner = Owner(household_id=household_id, name=name, active=active)
     session.add(owner)
@@ -97,14 +118,7 @@ async def update_owner(
         name = str(data["name"]).strip()
         if not name:
             raise DomainError("owner name is required")
-        duplicate = await session.scalar(
-            select(Owner).where(
-                Owner.household_id == household_id,
-                func.lower(Owner.name) == name.lower(),
-                Owner.id != owner.id,
-            )
-        )
-        if duplicate is not None:
+        if await _matching_owners(session, household_id, name, exclude_id=owner.id):
             raise DomainError("an owner with this name already exists")
         data["name"] = name
     for key, value in data.items():
@@ -123,14 +137,83 @@ async def resolve_owner_name(
     name = owner.strip()
     if not name:
         return None
-    existing = await session.scalar(
-        select(Owner).where(
-            Owner.household_id == household_id, func.lower(Owner.name) == name.lower()
-        )
-    )
-    if existing is None:
+    matches = await _matching_owners(session, household_id, name)
+    if not matches:
         raise DomainError("owner not found")
-    return existing.name
+    if len(matches) > 1:
+        raise DomainError(f"owner name is ambiguous in this household: {name}")
+    return matches[0].name
+
+
+MAX_OWNER_ALLOCATIONS = 100
+MAX_OWNER_NAME_LENGTH = 80
+
+
+async def normalize_owner_allocations(
+    session: AsyncSession,
+    household_id: int,
+    allocations: Mapping[str, object] | None,
+) -> dict[str, int]:
+    """Validate and canonicalize asset ownership percentages for the household.
+
+    An empty mapping means the asset is intentionally Unassigned and is valid. Any non-empty
+    split must name existing household owners (active or inactive; canonicalized using Python
+    Unicode casefold, matching ledger/import resolution; legacy ambiguous case-duplicate names
+    are rejected), without duplicate names, with whole-number share percentages greater than 0
+    and at most 100 that total exactly 100.
+    """
+    if allocations is None:
+        return {}
+    if not isinstance(allocations, Mapping):
+        raise DomainError("owner_allocations must be an object mapping owner names to percentages")
+    if len(allocations) > MAX_OWNER_ALLOCATIONS:
+        raise DomainError(f"too many owner allocations (max {MAX_OWNER_ALLOCATIONS})")
+    if not allocations:
+        return {}
+
+    owners = await _household_owners(session, household_id)
+    owners_by_key: dict[str, Owner] = {}
+    ambiguous_keys: set[str] = set()
+    for owner in owners:
+        key = _owner_key(owner.name)
+        if key in owners_by_key:
+            ambiguous_keys.add(key)
+        else:
+            owners_by_key[key] = owner
+    normalized: dict[str, int] = {}
+    seen: set[str] = set()
+    total = 0
+    for raw_name, raw_share in allocations.items():
+        if not isinstance(raw_name, str):
+            raise DomainError("owner names must be strings")
+        name = raw_name.strip()
+        if not name:
+            raise DomainError("owner names must be non-empty")
+        if len(name) > MAX_OWNER_NAME_LENGTH:
+            raise DomainError(f"owner name is too long (max {MAX_OWNER_NAME_LENGTH})")
+        key = _owner_key(name)
+        if key in ambiguous_keys:
+            raise DomainError(f"owner name is ambiguous in this household: {name}")
+        matched_owner = owners_by_key.get(key)
+        if matched_owner is None:
+            raise DomainError(f"owner not found: {name}")
+        canonical = matched_owner.name
+        if key in seen:
+            raise DomainError(f"duplicate owner allocation for {canonical}")
+        seen.add(key)
+        if isinstance(raw_share, bool) or not isinstance(raw_share, int):
+            raise DomainError("owner share must be an integer percentage")
+        if raw_share < 0:
+            raise DomainError("owner share cannot be negative")
+        if raw_share == 0:
+            raise DomainError("owner share must be greater than 0")
+        if raw_share > 100:
+            raise DomainError("owner share must be at most 100")
+        normalized[canonical] = raw_share
+        total += raw_share
+    if total != 100:
+        raise DomainError(f"owner shares must total 100% (got {total}%)")
+    return normalized
 
 
 async def change_password(

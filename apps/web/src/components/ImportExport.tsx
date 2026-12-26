@@ -22,7 +22,7 @@ const CSV_IMPORT_MODULES = [
   {
     value: 'assets',
     label: 'Assets',
-    hint: 'Required columns: category, name. Money is integer paise; owner_allocations and details are JSON objects, and allocated owners must already exist. Each row adds a new active asset.',
+    hint: 'Required columns: category, name. Money is integer paise; owner_allocations and details are JSON objects. owner_allocations is blank or {} for Unassigned, or a split of existing household members with positive whole-number percentages totaling 100. Each row adds a new active asset.',
   },
   {
     value: 'valuations',

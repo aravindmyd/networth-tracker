@@ -53,6 +53,13 @@ Global metal rates are **not** part of a household export or import (they are an
 setting captured by database backups via `scripts/backup.sh`). Existing stored values are
 exported as-is even if legacy data contains values that new imports reject (for example a
 negative paise amount); export never silently drops allocations or crashes on such rows.
+`assets.owner_allocations` is exported as stored and JSON import intentionally validates only
+finite numbers 0–100 per entry, accepting any numeric split (integers or fractional decimals,
+including zero/partial allocations) from older or new backups and preserving it unchanged. This
+is a deliberate import bypass, not limited to legacy data; editing such an asset through
+`PATCH /assets/{id}`, the dedicated `/assets/{id}/owners` endpoints, the UI or CSV `assets`
+import enforces the stricter positive whole-number integer split totaling 100 (or `{}`
+Unassigned), and fractional legacy values are rejected 422 by the strict API/CSV integer schema.
 
 Example:
 
@@ -131,7 +138,7 @@ example data.
 
 | Module | Template columns (required in **bold**) | Notes |
 |---|---|---|
-| `assets` | **category**, **name**, `owner_allocations`, `acquired_on`, `invested_paise`, `current_value_paise`, `monthly_investment_paise`, `valuation_on`, `notes`, `details` | `category` is one of `business`, `real_estate`, `nps`, `epf`, `fd`, `rd`, `gold`, `silver`, `stocks`, `mutual_funds`, `bank`, `cash`, `other`. `owner_allocations` is a JSON object of owner name → non-boolean integer percentage (0–100); `details` is a JSON object. Imported assets start `active`. |
+| `assets` | **category**, **name**, `owner_allocations`, `acquired_on`, `invested_paise`, `current_value_paise`, `monthly_investment_paise`, `valuation_on`, `notes`, `details` | `category` is one of `business`, `real_estate`, `nps`, `epf`, `fd`, `rd`, `gold`, `silver`, `stocks`, `mutual_funds`, `bank`, `cash`, `other`. `owner_allocations` is a JSON object of owner name → non-boolean integer percentage: blank/`{}` means Unassigned; a non-empty split must reference existing household members (active or inactive; canonicalized with Unicode casefold; ambiguous legacy matches rejected), have no duplicate owners (canonical or raw duplicates), at most 100 entries, positive whole-number shares 1–100 and total exactly 100; `details` is a JSON object. Imported assets start `active`. |
 | `valuations` | **asset_name**, **value_paise**, `on`, `source`, `note` | `asset_name` must uniquely match an **active** asset in the current household (sold/archived assets are rejected). `on` defaults to today; `source` defaults to `manual` (max 20); `note` is max 500. Every row appends valuation history; the asset's current value and valuation date are updated only when it has no date or the row date is on/after the stored `valuation_on` (same-date rows use last-write order in the file). Older/backdated rows therefore never roll back a newer value/date. Business and investment-ledger assets reject valuations (use their ledgers instead). |
 | `loans` | **name**, **principal_paise**, `type`, `lender`, `owner`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `start_on`, `maturity_on`, `opening_paid_instalments`, `collateral` | `type` is one of `personal`, `shop`, `gold`, `other` (default `personal`). `annual_rate_pct` is a percentage (default `0`). `collateral` is a JSON object. The normal loan service generates the schedule; imported loans start `active`. |
 | `loan_payments` | **loan_name**, **amount_paise**, `on`, `principal_paise`, `interest_paise`, `fees_paise`, `mode`, `note`, `is_prepayment` | `loan_name` must uniquely match an **active** loan in the current household. `amount_paise` must be positive; `on` defaults to today and cannot be in the future. Rows for the same loan within the CSV file must have non-decreasing dates (and cannot precede the latest recorded payment date), so out-of-order rows are rejected instead of consuming/recasting instalments in file order. Supply `principal_paise` and `interest_paise` together, or leave both blank to let the loan service calculate the split; their sum must equal `amount_paise` when provided (explicit splits are marked `split_explicit` so later edits preserve them). **CSV exports always include the split columns, so re-importing an exported `loan_payments` CSV supplies splits for every regular row and imports all regular rows as explicit**; leave split columns blank to keep auto-derived replay. `fees_paise` defaults to `0`; `mode` is max 40 and `note` max 500. `is_prepayment` is `true`/`false` (default `false`); prepayments go through the prepayment service; regular-loan prepayments cannot exceed outstanding principal (regular-loan `principal_paise` must equal `amount_paise`, `interest_paise` must be `0`, fees must be blank/`0`, and `mode` is `reduce_tenure` default or `reduce_emi`; gold-loan prepayments clear accrued interest first). Rows update loan balances and regular prepayments recast the schedule. |
@@ -259,7 +266,9 @@ Example response (`dry_run=true` with one bad row):
   `YYYY-MM-DD`; months `YYYY-MM`; percentages like `10.5` (0–1000, up to 8 decimals); JSON
   object cells (`owner_allocations`, `details`, `collateral`, `due_rule`) must parse to
   objects with finite numbers and nesting depth ≤ 32. `owner_allocations` values must be
-  non-boolean integers 0–100 (no floats or strings). Enum fields use the explicit lowercase
+  non-boolean integers 1–100 (no floats or strings) with positive shares totaling exactly 100
+  when non-empty (`{}`/blank = Unassigned; existing household owners only, no duplicate names,
+  max 100 entries). Enum fields use the explicit lowercase
   values listed above. Text lengths follow the database/API limits.
 - Domain rules: rows are created through the existing asset, valuation, loan, payment/
   prepayment, insurance, premium, income and owner services, so future-dated opening

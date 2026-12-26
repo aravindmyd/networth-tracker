@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +13,7 @@ from wealthtracker.models import Asset, Loan, LoanScheduleItem
 from wealthtracker.schemas import (
     AssetCreate,
     AssetOut,
+    AssetOwnersUpdate,
     AssetUpdate,
     BusinessSummaryOut,
     BusinessTransactionCreate,
@@ -146,6 +148,43 @@ async def update_asset(
     asset = await assets_service.update_asset(session, asset_id, household_id, payload)
     return assets_service.present_asset(
         asset, stale_days=settings.stale_valuation_days
+    )
+
+
+@router.get("/assets/{asset_id}/owners", response_model=AssetOut)
+async def get_asset_owners(
+    asset_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> AssetOut:
+    """Return the existing asset record including its canonical owner split."""
+    asset = await _get_asset(session, asset_id, household_id)
+    return assets_service.present_asset(
+        asset,
+        xirr_pct=await assets_service.asset_xirr_pct(session, asset),
+        stale_days=settings.stale_valuation_days,
+    )
+
+
+@router.patch("/assets/{asset_id}/owners", response_model=AssetOut)
+async def update_asset_owners(
+    asset_id: int,
+    payload: AssetOwnersUpdate | dict[str, StrictInt],
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> AssetOut:
+    """Update an existing asset's owner split; accepts ``{owner_allocations: {...}}`` or a
+    direct owner-name mapping (``{}`` marks the asset Unassigned)."""
+    allocations = (
+        payload.owner_allocations if isinstance(payload, AssetOwnersUpdate) else payload
+    )
+    asset = await assets_service.update_asset_owners(
+        session, asset_id, household_id, allocations
+    )
+    return assets_service.present_asset(
+        asset,
+        xirr_pct=await assets_service.asset_xirr_pct(session, asset),
+        stale_days=settings.stale_valuation_days,
     )
 
 

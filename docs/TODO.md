@@ -54,7 +54,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **453 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **466 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck + navigation/SW/chart/donut Node tests). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
   existing `agent_tokens` table (no migration).
@@ -98,8 +98,8 @@ Remaining priority:
    deferred; forced rotation for legacy weak passwords; shared rate-limit store; repository
    settings for Dependabot alerts/security updates and optional Code Scanning)
 4. **Asset-depth & loan gaps** (units/NAV, RD/FD fields, bank/cash ledgers, real-estate
-   per-sq.ft. rate, partial disposals, owner-split edits, attachments, per-member investment
-   sub-ledgers)
+   per-sq.ft. rate, partial disposals, attachments, per-member investment sub-ledgers; owner-split
+   editing is built)
 5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
    `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
@@ -354,8 +354,21 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
 - [ ] **Partial disposals (quantity-aware)**: `assets.quantity_total` / `quantity_unit`
   (planned schema), disposal quantity/proportional cost basis/realized gain, UI and ledger
   updates; keep current full-disposal path working; migration/backfill.
-- [ ] **Edit multi-owner split percentages** on existing assets (and any related owner
-  allocation edit gaps), with validation that shares sum correctly and net-worth updates.
+- [x] **Edit multi-owner split percentages** on existing assets (issue #37, no migration):
+  validated `owner_allocations` on asset create/PATCH, asset CSV import and new
+  `GET/PATCH /api/v1/assets/{id}/owners` (canonical household owners, positive whole-number
+  integer percentages 1–100 totaling 100, max 100 rows, `{}` = explicit Unassigned; reject
+  duplicates/unknown/cross-household/zero/negative/out-of-range/wrong totals; floats/strings/
+  bools 422); single↔multi↔Unassigned conversions; existing active or inactive household owners accepted (UI restricts new rows to active); archived/
+  sold metadata edit allowed while remaining excluded from active net worth; audit
+  `asset.owners_updated` with before/after and actor/source; immediate net-worth/owner-filter/
+  custom-view/list recalculation with historical snapshots untouched; JSON export/import
+  preserves stored allocations; UI detail ownership summary + focused edit ownership editor
+  with add/remove rows, live total feedback, client/server errors, keyboard/focus and 390px
+  layout; review hardening adds no-op/combined audit tests, row lock, Unicode casefold +
+  ambiguity detection, sold/business metadata-only coverage, explicit JSON bypass docs and CSV
+  duplicate rule coverage; single-lot metal ownership-only audit normalization covered; tests
+  and docs updated (13 new integration tests, 466 total after #64).
 - [ ] **Document attachments** for assets/loans/insurance (storage location/retention,
   access control, size/type limits, backups) — choose local/volume storage vs object store
   and document deployment impact.
@@ -389,8 +402,8 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
   API/service/migration/UI-smoke coverage and docs.
 
 **Done when:** the listed categories have accurate tracking and valuation, partial disposals
-work with correct cost basis, owner splits/attachments are safely editable, and loan payment
-corrections/prepayment reversals are deterministic.
+work with correct cost basis, owner splits are safely editable (attachments remain planned), and
+loan payment corrections/prepayment reversals are deterministic.
 
 ---
 

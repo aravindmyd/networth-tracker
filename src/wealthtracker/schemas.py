@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt
 
 from wealthtracker.auth.passwords import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
 from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
@@ -58,7 +58,9 @@ class AssetCreate(BaseModel):
     household_id: int = 1
     category: AssetCategory
     name: str
-    owner_allocations: dict[str, int] = Field(default_factory=dict)
+    # Whole-number percentages keyed by household family-member name; validated by the asset
+    # service (canonical names, positive shares, total 100, or an empty mapping for Unassigned).
+    owner_allocations: dict[str, StrictInt] = Field(default_factory=dict)
     acquired_on: date | None = None
     invested_paise: int = 0
     current_value_paise: int = 0
@@ -567,7 +569,7 @@ class SessionOut(BaseModel):
 class AssetUpdate(BaseModel):
     category: AssetCategory | None = None
     name: str | None = None
-    owner_allocations: dict[str, int] | None = None
+    owner_allocations: dict[str, StrictInt] | None = None
     acquired_on: date | None = None
     invested_paise: int | None = None
     current_value_paise: int | None = None
@@ -576,6 +578,14 @@ class AssetUpdate(BaseModel):
     notes: str | None = None
     details: dict | None = None
     status: AssetStatus | None = None
+
+
+class AssetOwnersUpdate(BaseModel):
+    """Ownership split update for an existing asset; ``{}`` means Unassigned."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    owner_allocations: dict[str, StrictInt] = Field(default_factory=dict)
 
 
 class LoanUpdate(BaseModel):

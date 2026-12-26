@@ -38,6 +38,30 @@ the business page that is always shared across all members.
 Without `owner` or `view_id`, all endpoints return the household view of everything, including
 unassigned records.
 
+### Editing ownership splits
+
+Asset detail shows the current ownership (each canonical owner and percentage, or
+`Unassigned (not allocated to a family member)`) with an **Edit ownership** action. The edit
+panel's **Ownership split** editor supports single or multiple owner rows with whole-number
+percentages, Add owner, Remove, live total/remaining/over-100 feedback, client validation and a
+single-row **Unassigned** option (plus Make unassigned for multi-owner splits); single-owner
+editing remains a one-row Owner/Share form.
+
+Backend updates use `PATCH /api/v1/assets/{id}` or the dedicated `GET/PATCH
+/api/v1/assets/{id}/owners` (`{owner_allocations: {...}}` or direct owner-name mapping). Empty
+`{}` = Unassigned; non-empty splits must reference existing household owners (ordered Unicode
+casefold canonical names; existing active or inactive owners are accepted on create/update,
+consistent with ledger/CSV resolution; the UI only offers active owners for new rows), with
+unique positive whole-number integer percentages 1–100 totaling 100; duplicates, unknown/
+cross-household owners, legacy ambiguous casefold-duplicate names, zero/negative/out-of-range
+shares and wrong totals return 400, and fractional/string/boolean shares 422. Changes write `asset.owners_updated` and immediately change
+owner-filter/custom-view net worth and asset lists because all of those are computed on read;
+historical monthly snapshots are not rewritten. Household total is unchanged by a pure split
+edit. Archived/sold assets can still have ownership metadata edited but remain excluded from
+active totals. Business `owner_allocations` remains metadata only (owner view uses ledger
+capital); loans and insurance policies have a single owner, not split percentages. See
+`docs/API_AND_MCP.md#editing-an-assets-owner-split` and `tests/integration/test_asset_owner_splits_api.py`.
+
 ### Insurance owner
 
 `insurance_policies.owner` (varchar(80), nullable) was added in migration `5483abce7074`.
@@ -117,6 +141,9 @@ both household (`owner` absent/blank) and member views.
   filter/reassign/clear.
 - Existing `tests/integration/test_account_api.py::test_owner_creation_and_owner_filtered_networth`
   covers owner-filtered net worth. `test_networth_service.py` covers aggregation.
+- `tests/integration/test_asset_owner_splits_api.py` covers editing splits on existing assets and
+  the immediate owner-filter/custom-view/net-worth/list recalculation, validation, audit, bearer/
+  CSRF isolation, archived behavior and JSON/CSV export-import compatibility.
 - Headless Chromium (desktop + 390px mobile, 0 page errors): global bar present on
   loans/insurance/history/settings; owner selection persists across navigation and reload;
   Aravindh-filtered Assets shows only his four assets with his share (OTK Shop ₹1,00,000);

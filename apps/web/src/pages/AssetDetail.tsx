@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import {
   api,
@@ -68,6 +68,27 @@ function detailNumber(details: Record<string, unknown> | undefined, key: string)
   return null;
 }
 
+interface OwnerShareRow {
+  key: number;
+  owner: string;
+  share: string;
+}
+
+function parseWholePercent(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 100 ? parsed : null;
+}
+
+function ownerSelectId(index: number): string {
+  return index === 0 ? 'edit-asset-owner' : `edit-asset-owner-${index + 1}`;
+}
+
+function shareInputId(index: number): string {
+  return index === 0 ? 'edit-asset-share' : `edit-asset-share-${index + 1}`;
+}
+
 export default function AssetDetailPage() {
   const { id } = useParams<{ id: string }>();
   const assetId = Number(id);
@@ -85,6 +106,8 @@ export default function AssetDetailPage() {
 
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editFocusOwnership, setEditFocusOwnership] = useState(false);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busyArchive, setBusyArchive] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -96,8 +119,23 @@ export default function AssetDetailPage() {
     window.scrollTo(0, 0);
   }
 
+  function openEdit(focusOwnership = false) {
+    setNotice(null);
+    setActionError(null);
+    setConfirmRemove(false);
+    setEditFocusOwnership(focusOwnership);
+    setEditing(true);
+  }
+
+  function closeEdit() {
+    setEditing(false);
+    setEditFocusOwnership(false);
+    window.requestAnimationFrame(() => editButtonRef.current?.focus());
+  }
+
   function handleSaved(updated: Asset) {
     setEditing(false);
+    setEditFocusOwnership(false);
     setNotice(`${updated.name} updated.`);
     reload();
     window.scrollTo(0, 0);
@@ -159,14 +197,10 @@ export default function AssetDetailPage() {
           asset ? (
             <>
               <button
+                ref={editButtonRef}
                 type="button"
                 className="btn-quiet"
-                onClick={() => {
-                  setNotice(null);
-                  setActionError(null);
-                  setConfirmRemove(false);
-                  setEditing((open) => !open);
-                }}
+                onClick={() => (editing ? closeEdit() : openEdit(false))}
               >
                 {editing ? 'Close edit' : 'Edit asset'}
               </button>
@@ -176,6 +210,7 @@ export default function AssetDetailPage() {
                   className="btn-quiet"
                   onClick={() => {
                     setEditing(false);
+                    setEditFocusOwnership(false);
                     setNotice(null);
                     setActionError(null);
                     setConfirmRemove(true);
@@ -231,7 +266,12 @@ export default function AssetDetailPage() {
       )}
 
       {editing && asset && (
-        <EditAssetForm asset={asset} onSaved={handleSaved} onCancel={() => setEditing(false)} />
+        <EditAssetForm
+          asset={asset}
+          onSaved={handleSaved}
+          onCancel={closeEdit}
+          focusOwnership={editFocusOwnership}
+        />
       )}
 
       {loading && !asset && !error && <Loading label="Loading asset…" />}
@@ -387,12 +427,30 @@ export default function AssetDetailPage() {
                   <span className="tag">{statusLabel(asset.status)}</span>
                 </dd>
               </div>
-              {owners.length > 0 && (
-                <div className="kv-row">
-                  <dt className="muted">Ownership</dt>
-                  <dd>{owners.map(([owner, share]) => `${owner} ${share}%`).join(', ')}</dd>
-                </div>
-              )}
+              <div className="kv-row">
+                <dt className="muted">Ownership</dt>
+                <dd className="ownership-summary">
+                  {owners.length > 0 ? (
+                    <span>
+                      {owners.map(([ownerName, share], index) => (
+                        <span key={ownerName}>
+                          {index > 0 ? ', ' : ''}
+                          <strong>{ownerName}</strong> {share}%
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="muted">Unassigned (not allocated to a family member)</span>
+                  )}{' '}
+                  <button
+                    type="button"
+                    className="lnk-btn ownership-edit-link"
+                    onClick={() => openEdit(true)}
+                  >
+                    Edit ownership
+                  </button>
+                </dd>
+              </div>
               {asset.notes && (
                 <div className="kv-row">
                   <dt className="muted">Notes</dt>
@@ -2802,10 +2860,12 @@ export function EditAssetForm({
   asset,
   onSaved,
   onCancel,
+  focusOwnership = false,
 }: {
   asset: Asset;
   onSaved: (asset: Asset) => void;
   onCancel: () => void;
+  focusOwnership?: boolean;
 }) {
   const { data: owners } = useApi(() => api.listOwners(), []);
   const { data: metalRates } = useApi<MetalRates | null>(async () => {
@@ -2816,10 +2876,20 @@ export function EditAssetForm({
       throw err;
     }
   }, []);
-  const ownerEntries = Object.entries(asset.owner_allocations ?? {});
-  const multiOwner = ownerEntries.length > 1;
-  const initialOwner =
-    ownerEntries.length === 1 ? ownerEntries[0][0] : multiOwner ? '__keep__' : '';
+  const initialOwnerEntries = Object.entries(asset.owner_allocations ?? {});
+  const initialOwnerRows: OwnerShareRow[] = initialOwnerEntries.map(([ownerName, share], index) => ({
+    key: index,
+    owner: ownerName,
+    share: String(share),
+  }));
+  const [ownerRows, setOwnerRows] = useState<OwnerShareRow[]>(() =>
+    initialOwnerRows.length > 0
+      ? initialOwnerRows
+      : [{ key: 0, owner: '', share: '100' }],
+  );
+  const [ownersDirty, setOwnersDirty] = useState(false);
+  const nextOwnerKey = useRef(Math.max(initialOwnerRows.length, 1));
+  const ownershipFieldsetRef = useRef<HTMLFieldSetElement>(null);
   const [name, setName] = useState(asset.name);
   const [category, setCategory] = useState<AssetCategory>(asset.category as AssetCategory);
   const initialClassOverride = asset.details?.asset_class;
@@ -2829,7 +2899,6 @@ export function EditAssetForm({
       ? (initialClassOverride as AssetClass)
       : '',
   );
-  const [owner, setOwner] = useState(initialOwner);
   const [acquiredOn, setAcquiredOn] = useState(asset.acquired_on ?? '');
   const [notes, setNotes] = useState(asset.notes ?? '');
   const [invested, setInvested] = useState(
@@ -2885,6 +2954,17 @@ export function EditAssetForm({
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!focusOwnership) return;
+    const fieldset = ownershipFieldsetRef.current;
+    if (!fieldset) return;
+    fieldset.scrollIntoView({ block: 'center' });
+    const frame = window.requestAnimationFrame(() => {
+      fieldset.querySelector<HTMLElement>('select, input')?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusOwnership]);
 
   const isRealEstate = category === 'real_estate';
   const isBusiness = category === 'business';
@@ -2953,15 +3033,157 @@ export function EditAssetForm({
       ? parsedBase + parsedRegistration + parsedBrokerage
       : null;
 
+  const initialOwnerNames = new Set(initialOwnerEntries.map(([ownerName]) => ownerName));
   const ownerOptions = (owners ?? []).filter(
-    (option) => option.active || option.name === initialOwner,
+    (option) => option.active || initialOwnerNames.has(option.name),
   );
-  if (
-    initialOwner &&
-    initialOwner !== '__keep__' &&
-    !ownerOptions.some((option) => option.name === initialOwner)
-  ) {
-    ownerOptions.push({ id: -1, name: initialOwner, active: false });
+  for (const [ownerName] of initialOwnerEntries) {
+    if (!ownerOptions.some((option) => option.name === ownerName)) {
+      ownerOptions.push({ id: -1, name: ownerName, active: false });
+    }
+  }
+  const singleUnassigned = ownerRows.length === 1 && ownerRows[0].owner.trim() === '';
+  const ownerShareValues = ownerRows.map((row) => parseWholePercent(row.share));
+  const ownershipTotal = ownerShareValues.reduce<number>(
+    (sum, value) => sum + (value ?? 0),
+    0,
+  );
+  const hasDuplicateOwners =
+    new Set(
+      ownerRows
+        .map((row) => row.owner.trim().toLowerCase())
+        .filter((name) => name !== ''),
+    ).size !== ownerRows.filter((row) => row.owner.trim() !== '').length;
+  const ownershipInvalid =
+    !singleUnassigned &&
+    (ownerRows.some(
+      (row, index) => row.owner.trim() === '' || ownerShareValues[index] === null,
+    ) ||
+      hasDuplicateOwners);
+  const ownershipComplete =
+    singleUnassigned || (!ownershipInvalid && ownershipTotal === 100);
+  const ownershipStatusMessage = singleUnassigned
+    ? 'Unassigned — household net worth includes this asset; member views exclude it.'
+    : ownershipInvalid
+      ? 'Choose a household owner and a whole-number share from 1 to 100 for each row.'
+      : ownershipTotal === 100
+        ? 'Total: 100% — fully allocated.'
+        : ownershipTotal < 100
+          ? `Total: ${ownershipTotal}% — ${100 - ownershipTotal}% left to allocate.`
+          : `Total: ${ownershipTotal}% — ${ownershipTotal - 100}% over 100%.`;
+  const usedOwnerNames = new Set(
+    ownerRows
+      .map((row) => row.owner.trim().toLowerCase())
+      .filter((name) => name !== ''),
+  );
+  const availableOwnerOptions = ownerOptions.filter(
+    (option) => option.active && !usedOwnerNames.has(option.name.trim().toLowerCase()),
+  );
+  const canAddOwner =
+    ownerRows.every((row) => row.owner.trim() !== '') &&
+    availableOwnerOptions.length > 0;
+
+  function markOwnersChanged(nextRows: OwnerShareRow[]) {
+    setOwnerRows(nextRows);
+    setOwnersDirty(true);
+    setError(null);
+  }
+
+  function updateOwnerRow(key: number, patch: Partial<OwnerShareRow>) {
+    markOwnersChanged(
+      ownerRows.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+    );
+  }
+
+  function addOwnerRow() {
+    if (busy || !canAddOwner) return;
+    const nextOwner = availableOwnerOptions[0]?.name ?? '';
+    const remaining = 100 - ownershipTotal;
+    const newKey = nextOwnerKey.current;
+    nextOwnerKey.current += 1;
+    const newRow: OwnerShareRow = {
+      key: newKey,
+      owner: nextOwner,
+      share: ownershipTotal > 0 && remaining > 0 ? String(remaining) : '',
+    };
+    const newIndex = ownerRows.length;
+    markOwnersChanged([...ownerRows, newRow]);
+    window.requestAnimationFrame(() => {
+      document.getElementById(ownerSelectId(newIndex))?.focus();
+    });
+  }
+
+  function removeOwnerRow(index: number) {
+    if (busy) return;
+    const remaining = ownerRows.filter((_, rowIndex) => rowIndex !== index);
+    let nextRows: OwnerShareRow[];
+    if (remaining.length === 0) {
+      nextOwnerKey.current += 1;
+      nextRows = [{ key: nextOwnerKey.current, owner: '', share: '100' }];
+    } else if (remaining.length === 1 && remaining[0].owner.trim() !== '') {
+      nextRows = [{ ...remaining[0], share: '100' }];
+    } else {
+      nextRows = remaining;
+    }
+    markOwnersChanged(nextRows);
+    window.requestAnimationFrame(() => {
+      document.getElementById(ownerSelectId(0))?.focus();
+    });
+  }
+
+  function makeUnassigned() {
+    if (busy) return;
+    const nextKey = nextOwnerKey.current;
+    nextOwnerKey.current += 1;
+    markOwnersChanged([{ key: nextKey, owner: '', share: '100' }]);
+    window.requestAnimationFrame(() => {
+      document.getElementById(ownerSelectId(0))?.focus();
+    });
+  }
+
+  function ownershipAllocationsForSubmit(): Record<string, number> | null {
+    if (!ownersDirty) return null;
+    if (singleUnassigned) return {};
+    for (let index = 0; index < ownerRows.length; index++) {
+      const row = ownerRows[index];
+      if (row.owner.trim() === '') {
+        setError('Choose a household owner for each ownership row, or mark the asset unassigned.');
+        const id = ownerSelectId(index);
+        window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+        return null;
+      }
+    }
+    const seen = new Set<string>();
+    for (let index = 0; index < ownerRows.length; index++) {
+      const row = ownerRows[index];
+      const key = row.owner.trim().toLowerCase();
+      if (seen.has(key)) {
+        setError('Each owner can only appear once in the ownership split.');
+        const id = ownerSelectId(index);
+        window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+        return null;
+      }
+      seen.add(key);
+    }
+    for (let index = 0; index < ownerRows.length; index++) {
+      if (ownerShareValues[index] === null) {
+        setError('Enter each owner\'s share as a whole-number percentage from 1 to 100.');
+        const id = shareInputId(index);
+        window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+        return null;
+      }
+    }
+    if (ownershipTotal !== 100) {
+      setError(
+        `Owner shares must total 100% (currently ${ownershipTotal}%). Adjust the percentages before saving.`,
+      );
+      const id = shareInputId(0);
+      window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+      return null;
+    }
+    return Object.fromEntries(
+      ownerRows.map((row, index) => [row.owner, ownerShareValues[index] as number]),
+    );
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -2973,18 +3195,21 @@ export function EditAssetForm({
       return;
     }
 
+    const ownerAllocations = ownershipAllocationsForSubmit();
+    if (ownerAllocations === null && ownersDirty) {
+      return;
+    }
+
     const body: AssetUpdateInput = {
       name: trimmedName,
       category,
       acquired_on: acquiredOn || null,
       notes: notes.trim(),
     };
+    if (ownerAllocations !== null) body.owner_allocations = ownerAllocations;
     const classDetails: Record<string, unknown> = assetClassOverride
       ? { asset_class: assetClassOverride }
       : {};
-    if (owner !== '__keep__') {
-      body.owner_allocations = owner ? { [owner]: 100 } : {};
-    }
 
     if (isRealEstate) {
       const base = rupeesToPaise(basePrice);
@@ -3183,35 +3408,120 @@ export function EditAssetForm({
               ))}
             </select>
           </Field>
-          <Field
-            label="Owner"
-            htmlFor="edit-asset-owner"
-            hint={
-              multiOwner
-                ? 'Multiple owners share this asset. Picking one owner replaces the split.'
-                : 'Who owns this asset. Add family members in Settings.'
-            }
+          <fieldset
+            ref={ownershipFieldsetRef}
+            className="ownership-editor span-2"
+            aria-describedby="edit-asset-ownership-status"
           >
-            <select
-              id="edit-asset-owner"
-              className="input"
-              value={owner}
-              onChange={(event) => setOwner(event.target.value)}
+            <legend>Ownership split</legend>
+            <p className="hint ownership-intro">
+              Household family members only. Shares are whole-number percentages; a non-empty
+              split must total 100%. Leaving a single row Unassigned removes it from member
+              views while keeping the asset in household net worth.
+            </p>
+            {ownerRows.map((row, index) => {
+              const ownerId = ownerSelectId(index);
+              const shareId = shareInputId(index);
+              const rowOptions = ownerOptions.slice();
+              if (row.owner && !rowOptions.some((option) => option.name === row.owner)) {
+                rowOptions.push({ id: -1, name: row.owner, active: false });
+              }
+              const rowUnassigned = ownerRows.length === 1 && row.owner.trim() === '';
+              return (
+                <div className="ownership-row" key={row.key}>
+                  <Field
+                    label={ownerRows.length === 1 ? 'Owner' : `Owner ${index + 1}`}
+                    htmlFor={ownerId}
+                  >
+                    <select
+                      id={ownerId}
+                      className="input"
+                      value={row.owner}
+                      disabled={busy}
+                      onChange={(event) =>
+                        updateOwnerRow(row.key, { owner: event.target.value })
+                      }
+                    >
+                      {ownerRows.length === 1 && <option value="">Unassigned</option>}
+                      {rowOptions.map((option) => (
+                        <option key={`${option.id}-${option.name}`} value={option.name}>
+                          {option.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field
+                    label={ownerRows.length === 1 ? 'Share (%)' : `Share ${index + 1} (%)`}
+                    htmlFor={shareId}
+                  >
+                    <input
+                      id={shareId}
+                      className="input fig ownership-share"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={row.share}
+                      disabled={busy || rowUnassigned}
+                      onChange={(event) =>
+                        updateOwnerRow(row.key, { share: event.target.value })
+                      }
+                      placeholder="e.g. 60"
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    className="btn-quiet ownership-remove"
+                    aria-label={`Remove owner ${index + 1}`}
+                    onClick={() => removeOwnerRow(index)}
+                    disabled={busy || rowUnassigned}
+                  >
+                    Remove
+                  </button>
+                </div>
+              );
+            })}
+            <p
+              id="edit-asset-ownership-status"
+              className={`ownership-total${
+                singleUnassigned
+                  ? ''
+                  : ownershipComplete
+                    ? ' is-complete'
+                    : ' is-incomplete'
+              }`}
+              role="status"
+              aria-live="polite"
             >
-              {multiOwner && (
-                <option value="__keep__">
-                  Keep current split (
-                  {ownerEntries.map(([ownerName, share]) => `${ownerName} ${share}%`).join(', ')})
-                </option>
+              {ownershipStatusMessage}
+            </p>
+            <div className="ownership-actions">
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={addOwnerRow}
+                disabled={busy || !canAddOwner}
+              >
+                Add owner
+              </button>
+              {!singleUnassigned && (
+                <button
+                  type="button"
+                  className="lnk-btn"
+                  onClick={makeUnassigned}
+                  disabled={busy}
+                >
+                  Make unassigned
+                </button>
               )}
-              <option value="">Unassigned</option>
-              {ownerOptions.map((option) => (
-                <option key={option.id} value={option.name}>
-                  {option.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+              {ownerRows.every((row) => row.owner.trim() !== '') &&
+                availableOwnerOptions.length === 0 && (
+                  <span className="hint ownership-no-more">
+                    Add family members in Settings to split with more owners.
+                  </span>
+                )}
+            </div>
+          </fieldset>
           {isJewellery && (
             <JewelleryFields
               metalType={metalType}
