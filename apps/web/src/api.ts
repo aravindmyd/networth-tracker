@@ -72,15 +72,79 @@ export function errorMessage(error: unknown): string {
   return 'Something went wrong. Try again.';
 }
 
+const SESSION_HINT_KEY = 'wt.authHint';
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function readCookie(name: string): string | null {
   const prefix = `${name}=`;
   for (const part of document.cookie.split(';')) {
     const trimmed = part.trim();
-    if (trimmed.startsWith(prefix)) {
-      return decodeURIComponent(trimmed.slice(prefix.length));
-    }
+    if (!trimmed.startsWith(prefix)) continue;
+    const raw = trimmed.slice(prefix.length);
+    return raw ? safeDecode(raw) : null;
   }
   return null;
+}
+
+function secureCookieSuffix(): string {
+  return window.location.protocol === 'https:' ? '; Secure' : '';
+}
+
+function readLocalHint(): boolean {
+  try {
+    return window.localStorage.getItem(SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remember that this browser recently had a session and keep the readable CSRF
+ * cookie in sync with the token returned by login/register/me. Auth remains
+ * backend-authoritative; these hints only avoid probing /auth/me on logged-out
+ * public pages and recover if the readable CSRF cookie is cleared while the
+ * HttpOnly session is still valid.
+ */
+export function rememberSession(csrfToken?: string | null): void {
+  try {
+    window.localStorage.setItem(SESSION_HINT_KEY, '1');
+  } catch {
+    // Storage can be unavailable in private contexts; the CSRF cookie still works.
+  }
+  const token = csrfToken?.trim();
+  if (token && readCookie('wt_csrf') !== token) {
+    try {
+      document.cookie = `wt_csrf=${encodeURIComponent(token)}; Path=/; SameSite=Lax${secureCookieSuffix()}`;
+    } catch {
+      // Ignore cookie write failures; backend auth remains authoritative.
+    }
+  }
+}
+
+/** Clear stale readable hints after logout, reset or a 401 session expiry. */
+export function forgetSession(): void {
+  try {
+    window.localStorage.removeItem(SESSION_HINT_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+  try {
+    document.cookie = `wt_csrf=; Max-Age=0; Path=/; SameSite=Lax${secureCookieSuffix()}`;
+  } catch {
+    // Ignore cookie clear failures.
+  }
+}
+
+/** Readable session hint: CSRF cookie or the signed-in/signed-out local flag. */
+export function hasSessionHint(): boolean {
+  return readCookie('wt_csrf') !== null || readLocalHint();
 }
 
 async function extractError(response: Response, fallback: string): Promise<string> {

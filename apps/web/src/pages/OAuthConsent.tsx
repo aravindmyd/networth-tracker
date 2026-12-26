@@ -56,7 +56,7 @@ export default function OAuthConsentPage() {
   }
 
   return (
-    <div className="auth-page">
+    <main className="auth-page">
       <div className="auth-inner">
         <p className="serif auth-brand">Wealth Tracker</p>
         {loading && (
@@ -126,6 +126,6 @@ export default function OAuthConsentPage() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

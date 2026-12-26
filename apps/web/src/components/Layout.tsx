@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, errorMessage, type ReminderNotification } from '../api';
 import { useAuth } from '../auth';
+import { focusAdjacentTabStop } from '../focus';
+import { hasOpenModal } from '../modalStack';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 import {
@@ -102,6 +104,9 @@ export function Layout() {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const notifBtnRef = useRef<HTMLButtonElement>(null);
+  const userBtnRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   const currentOwnerValue = view ? `view:${view.id}` : (owner ?? HOUSEHOLD_FILTER);
   const moreActive = ['/businesses', '/history', '/settings'].some((path) =>
@@ -116,19 +121,55 @@ export function Layout() {
     setSearchOpen(false);
   }, [location.pathname, location.search, location.hash]);
 
+  // Move focus to the new page content on client-side navigation and reset scroll.
+  useEffect(() => {
+    mainRef.current?.focus({ preventScroll: true });
+    if (!location.hash) window.scrollTo(0, 0);
+  }, [location.pathname]);
+
+  function moveUserMenuFocus(direction: 1 | -1 | 'first' | 'last') {
+    const items = Array.from(
+      userMenuRef.current?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not([disabled])',
+      ) ?? [],
+    );
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const next =
+      direction === 'first'
+        ? 0
+        : direction === 'last'
+          ? items.length - 1
+          : (index + direction + items.length) % items.length;
+    items[next].focus();
+  }
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      if (searchOpen) {
         event.preventDefault();
-        setNotifOpen(false);
-        setUserMenuOpen(false);
-        setMoreOpen(false);
-        setSearchOpen((open) => !open);
+        setSearchOpen(false);
+        return;
       }
+      // Never stack the search palette on top of a Sheet/dialog or action menu;
+      // the current modal owns focus and Escape until it closes.
+      if (
+        hasOpenModal() ||
+        document.querySelector('[aria-modal="true"], .action-menu')
+      ) {
+        event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      setNotifOpen(false);
+      setUserMenuOpen(false);
+      setMoreOpen(false);
+      setSearchOpen(true);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [searchOpen]);
 
   useEffect(() => {
     if (!notifOpen && !userMenuOpen) return;
@@ -138,9 +179,14 @@ export function Layout() {
       if (userMenuOpen && !userMenuRef.current?.contains(target)) setUserMenuOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key !== 'Escape') return;
+      if (notifOpen) {
         setNotifOpen(false);
+        notifBtnRef.current?.focus();
+      }
+      if (userMenuOpen) {
         setUserMenuOpen(false);
+        userBtnRef.current?.focus();
       }
     };
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -156,9 +202,19 @@ export function Layout() {
     setSigningOut(true);
     setSignOutError(null);
     try {
+      window.sessionStorage.setItem('wt.justSignedOut', '1');
+    } catch {
+      // Session storage can be unavailable; the location state still carries intent.
+    }
+    try {
       await logout();
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: { signedOut: true } });
     } catch (err) {
+      try {
+        window.sessionStorage.removeItem('wt.justSignedOut');
+      } catch {
+        // Ignore storage failures.
+      }
       setSignOutError(errorMessage(err));
     } finally {
       setSigningOut(false);
@@ -173,6 +229,16 @@ export function Layout() {
 
   return (
     <div className="layout">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
       <aside className="sidebar">
         <Link to="/" className="brand" aria-label="Wealth Tracker dashboard">
           <LogoMark size={30} />
@@ -234,7 +300,7 @@ export function Layout() {
           <button
             type="button"
             className="topbar-search"
-            aria-label="Search"
+            aria-keyshortcuts="Meta+K Control+K"
             onClick={() => {
               setNotifOpen(false);
               setUserMenuOpen(false);
@@ -249,6 +315,7 @@ export function Layout() {
           <div className="topbar-actions">
             <div className="notif-wrap" ref={notifRef}>
               <button
+                ref={notifBtnRef}
                 type="button"
                 className={`topbar-icon${notifOpen ? ' is-open' : ''}`}
                 aria-label="Notifications"
@@ -268,6 +335,7 @@ export function Layout() {
 
             <div className="user-menu-wrap" ref={userMenuRef}>
               <button
+                ref={userBtnRef}
                 type="button"
                 className="avatar-btn"
                 aria-label="Account menu"
@@ -277,11 +345,57 @@ export function Layout() {
                   setNotifOpen(false);
                   setUserMenuOpen((open) => !open);
                 }}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    if (!userMenuOpen) {
+                      setNotifOpen(false);
+                      setUserMenuOpen(true);
+                    }
+                    window.requestAnimationFrame(() => moveUserMenuFocus('first'));
+                  } else if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    if (!userMenuOpen) {
+                      setNotifOpen(false);
+                      setUserMenuOpen(true);
+                    }
+                    window.requestAnimationFrame(() => moveUserMenuFocus('last'));
+                  } else if (event.key === 'Tab' && userMenuOpen) {
+                    event.preventDefault();
+                    const direction = event.shiftKey ? -1 : 1;
+                    setUserMenuOpen(false);
+                    focusAdjacentTabStop(userBtnRef.current, direction);
+                  }
+                }}
               >
                 {initial}
               </button>
               {userMenuOpen && (
-                <div className="popover-panel user-panel" role="menu" aria-label="Account">
+                <div
+                  className="popover-panel user-panel"
+                  role="menu"
+                  aria-label="Account"
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      moveUserMenuFocus(1);
+                    } else if (event.key === 'ArrowUp') {
+                      event.preventDefault();
+                      moveUserMenuFocus(-1);
+                    } else if (event.key === 'Home') {
+                      event.preventDefault();
+                      moveUserMenuFocus('first');
+                    } else if (event.key === 'End') {
+                      event.preventDefault();
+                      moveUserMenuFocus('last');
+                    } else if (event.key === 'Tab') {
+                      event.preventDefault();
+                      const direction = event.shiftKey ? -1 : 1;
+                      setUserMenuOpen(false);
+                      focusAdjacentTabStop(userBtnRef.current, direction);
+                    }
+                  }}
+                >
                   <div className="user-panel-head">
                     <span className="avatar-btn avatar-large" aria-hidden="true">
                       {initial}
@@ -313,7 +427,7 @@ export function Layout() {
           </div>
         </header>
 
-        <main className="main">
+        <main ref={mainRef} id="main-content" className="main" tabIndex={-1}>
           <Outlet />
         </main>
       </div>
@@ -340,6 +454,7 @@ export function Layout() {
           className={`mnav-item mnav-more${moreActive || moreOpen ? ' current' : ''}`}
           onClick={() => setMoreOpen(true)}
           aria-haspopup="dialog"
+          aria-expanded={moreOpen}
         >
           <IconMoreHorizontal size={20} />
           <span>More</span>
@@ -377,6 +492,18 @@ export function Layout() {
 
         <div className="sheet-section-label">Explore</div>
         <div className="sheet-list">
+          <button
+            type="button"
+            className="sheet-item"
+            onClick={() => {
+              setMoreOpen(false);
+              setSearchOpen(true);
+            }}
+          >
+            <span className="sheet-item-main">
+              <IconSearch size={17} /> Search
+            </span>
+          </button>
           <Link to="/notifications" className="sheet-item" onClick={() => setMoreOpen(false)}>
             <span className="sheet-item-main">
               <IconBell size={17} /> Notifications

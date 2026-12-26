@@ -1,16 +1,16 @@
 # Wealth Tracker design guide
 
-Version 2.0 · clean, compact household-wealth UI inspired by Zerodha's simplicity.
+Version 2.2 · clean, compact household-wealth UI inspired by Zerodha's simplicity.
 
 ## Design principles
 
 - **Background:** pure white (`#FFFFFF`).
-- **Primary blue:** `#387ED1`.
+- **Primary blue:** `#2F6FBD` (slightly deepened from `#387ED1` for WCAG AA text and button contrast).
 - **Text:** dark charcoal (`#222222`).
-- **Secondary text:** muted grey (`#777777`).
+- **Secondary text:** muted grey (`#666666`).
 - **Borders:** light grey (`#EAEAEA`).
-- **Positive values:** green (`#15945C`).
-- **Negative values:** red (`#D14343`).
+- **Positive values:** green (`#0F7A48`).
+- **Negative values:** red (`#B83232`).
 - **Cards:** minimal 1px borders, 8px radius, no unnecessary shadows.
 - **Typography:** Inter, compact and readable, with tabular numerals for money.
 
@@ -19,18 +19,22 @@ Version 2.0 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | Token | Value | Use |
 | --- | --- | --- |
 | `--bg` | `#FFFFFF` | Page and surface background |
-| `--primary` | `#387ED1` | Primary buttons, active navigation, links, focus, charts |
+| `--primary` | `#2F6FBD` | Primary buttons, active navigation, links, focus, charts |
+| `--primary-dark` | `#235A9C` | Primary hover and focused chart points |
 | `--primary-soft` | `#EAF3FD` | Active nav fill, icon tiles, selected states |
 | `--text` | `#222222` | Headings, figures, body copy |
-| `--muted` | `#777777` | Labels, metadata, dates, helper text |
+| `--muted` | `#666666` | Labels, metadata, dates, helper text |
 | `--border` | `#EAEAEA` | Cards, tables, inputs and dividers |
-| `--positive` | `#15945C` | Gains and positive change |
-| `--negative` | `#D14343` | Losses, liabilities, overdue reminders, destructive actions |
+| `--positive` | `#0F7A48` | Gains and positive change |
+| `--negative` | `#B83232` | Losses, liabilities, overdue reminders, destructive actions |
 | `--warning` | `#8A5A00` | Stale valuation warning text (badge and detail note) |
 | `--warning-soft` | `#FFF4E5` | Stale valuation badge/note fill |
 | `--warning-border` | `#F0D3A6` | Stale valuation badge/note border |
 
 The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base stylesheet.
+Primary, muted, positive and negative tokens are slightly deeper than the original palette so
+normal text, button labels and semantic text meet WCAG AA contrast on white and on the soft
+blue/green/red fills; meaning and hue family stay unchanged.
 
 ## Component standards
 
@@ -48,6 +52,14 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
 | Summary cards | Small blue/red/green icon tile, muted label, bold tabular figure |
 | Breakpoints | 768px (mobile cards and 16px padding) and 1024px (mobile shell) |
 | Motion | 100–120ms response to interaction; respect `prefers-reduced-motion` |
+| Charts | Net-worth line charts show compact INR Y-axis ticks with aligned hairline gridlines; the scale keeps ticks near the data for tiny ranges and falls back safely for zero/single/negative/huge inputs. Visible snapshot markers use nearest-x pointer/touch selection (no overlapping hit circles), one roving tab stop with Arrow/Home/End navigation, accessible point labels and a hover/focus/touch tooltip with month + full amount; Escape dismisses the tooltip without moving focus and there is no duplicate native `<title>` tooltip |
+
+## Accessibility & interaction
+
+- Normal text and controls keep at least 4.5:1 contrast in default and hover states; placeholder, `kbd`, select-chevron and logo/favicon colours use the primary/muted tokens.
+- Dialogs/bottom sheets and the search palette share a modal stack: only the top dialog handles Escape/Tab, Tab is trapped inside, and focus restores to the trigger. The search palette uses combobox/listbox semantics with `aria-activedescendant` and scrolls the active option into view. Action/account menus support Arrow keys, Home/End and Escape; Tab/Shift+Tab close the menu and move to the next/previous tabbable control (not back to the trigger). Route changes move focus to main content and reset scroll; a skip link jumps to main content. Cmd/Ctrl+K is ignored while a modal or action menu is open and toggles the palette closed when it is open.
+- Form errors (`role="alert"`) and success notices (`role="status"`) are announced by their live roles; they move focus only when a disabled submit dropped focus to `<body>`, never stealing focus from fields or buttons, and effects key on the string message.
+- Wide tables scroll inside labelled, keyboard-focusable regions. On mobile, inputs/selects/textarea, the search palette field and owner selector use 16px text; key touch targets (icon/topbar buttons, sheet close, pills, settings-nav links, small buttons, back/card links and `lnk-btn`) are at least 40px, and action-menu items are at least 44px. Inline text links follow their text size.
 
 ## Page coverage
 
@@ -56,7 +68,8 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
    (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other); loan summary; **Coming
    up** (household-wide unpaid EMIs, insurance premiums and loan/gold-loan maturities due in
    the next 60 days and overdue, grouped by urgency with links to loan/insurance); net worth
-   trend and recent activity. Month-end snapshots save automatically on the last day of each
+   trend (compact Y-axis ticks, aligned gridlines and interactive snapshot tooltips) and
+   recent activity. Month-end snapshots save automatically on the last day of each
    month at 23:55 IST.
 2. **Assets** — summary cards (Total Assets, Total Invested, active count and **Portfolio
    XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Other), search,

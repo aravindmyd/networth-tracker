@@ -767,7 +767,7 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 
 ## 16. UI integration contract
 
-**Chosen frontend (built):** React 19 + TypeScript + **Vite** SPA in `apps/web`, React Router, a typed `fetch` API wrapper (cookie + CSRF), hand-rolled SVG charts, plain React forms; styling = the clean blue Inter design system in `src/theme.css` (white canvas, `#387ED1` primary, bordered cards, no heavy shadows) with SVG charts and responsive mobile layouts. No UI kit, no TanStack Query/Zod; `ErrorBoundary` guards against blank pages.
+**Chosen frontend (built):** React 19 + TypeScript + **Vite** SPA in `apps/web`, React Router, a typed `fetch` API wrapper (cookie + CSRF), hand-rolled SVG charts, plain React forms; styling = the clean blue Inter design system in `src/theme.css` (white canvas, `#2F6FBD` primary, bordered cards, no heavy shadows) with SVG charts and responsive mobile layouts. No UI kit, no TanStack Query/Zod; `ErrorBoundary` guards against blank pages.
 
 - **Base URL:** `/api/v1`; dev: Vite proxy `/api` and `/mcp` → `http://localhost:8000`. Prod: SPA built to static assets served by FastAPI (fallback to `index.html`) or a CDN; API same origin.
 - **Auth:** `POST /api/v1/auth/login` sets the session cookie (`credentials: 'include'`); mutations send `X-CSRF-Token`; `GET /auth/me` bootstraps the app. External scripts may instead use `Authorization: Bearer wt_agent_...` on domain `/api/v1` endpoints (no CSRF header); Settings → Agent access creates/revokes these tokens and lists/revokes MCP OAuth grants.

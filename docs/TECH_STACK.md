@@ -7,7 +7,7 @@ Chosen technologies and current implementation notes.
 | Language | Python 3.12 | type-hinted; mypy strict on `domain/` |
 | Web/API | FastAPI (async) + Pydantic v2 | one process serves REST, MCP and the built SPA |
 | Frontend | React 19 + TypeScript + Vite (SPA), React Router 7 | hand-rolled CSS design system; typed `fetch` wrapper; no UI kit/state library; installable PWA shell (manifest/icons + production service worker with build-stamped caches, canonical subpath-safe exclusions, allowlisted shell/static cache only; never authenticated API data) |
-| Design system | Clean compact UI: Inter typography, white canvas, `#387ED1` primary, bordered cards, responsive mobile shell | see [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) |
+| Design system | Clean compact UI: Inter typography, white canvas, `#2F6FBD` primary, bordered cards, responsive mobile shell | see [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) |
 | MCP | official `mcp` Python SDK v2 (`MCPServer`) | Streamable HTTP at `/mcp/`; OAuth 2.1 (PKCE, consent, scopes, hashed/revocable household-bound tokens) + static bearer fallback |
 | Auth (web) | email + password sessions | Argon2id, server-side hashed session tokens, HttpOnly cookie + CSRF double-submit, login/reset throttling, self-service password reset via email (hashed single-use tokens, all-session + OAuth revocation); MCP OAuth 2.1 + Settings Agent access UI (OAuth grants + hashed scoped REST agent tokens + bearer auth) built; invites, TOTP 2FA and shared rate-limit store planned |
 | Database | PostgreSQL + SQLAlchemy 2.0 (async, `asyncpg`) + Alembic | SQLite (`aiosqlite`) for tests and zero-Docker fallback; money as integer paise (`BigInteger`) |

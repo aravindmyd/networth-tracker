@@ -69,7 +69,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="auth-page">
+    <main className="auth-page">
       <div className="auth-inner">
         <p className="serif auth-brand">Wealth Tracker</p>
         <h1 className="serif auth-title">Create your household</h1>
@@ -151,6 +151,6 @@ export default function RegisterPage() {
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

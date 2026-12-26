@@ -31,6 +31,7 @@ npm run build       # tsc --noEmit && vite build && stamp dist/sw.js -> dist/
 npm run typecheck   # tsc --noEmit
 npm run test:navigation  # safe next-route navigation tests
 npm run test:sw     # service-worker cache/offline policy tests (Node)
+npm run test:chart  # net-worth chart scale + nearest-point tests (Node)
 npm run preview     # serve dist/ on :4173 with API/MCP proxy
 ```
 
@@ -52,7 +53,7 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
   [`docs/DESIGN_GUIDE.md`](../../docs/DESIGN_GUIDE.md))
 - `public/` — PWA manifest, icons, `offline.html` and plain-JS `sw.js` template (copied to `dist/`)
 - `scripts/stamp-service-worker.mjs` — stamps `dist/sw.js` with a deterministic build hash
-- `tests/` — Node navigation + service-worker tests (`npm test` runs both)
+- `tests/` — Node navigation, service-worker and chart tests (`npm test` runs all three)
 
 ## PWA / offline
 

@@ -103,6 +103,7 @@ function HistoryContent({ data }: { data: HistoryData }) {
   const newestFirst = [...ordered].reverse();
   const chartPoints = ordered.map((snapshot) => ({
     label: formatMonthShort(snapshot.month),
+    fullLabel: formatMonth(snapshot.month),
     value: snapshot.net_worth_paise,
   }));
   const first = ordered[0];
@@ -144,7 +145,7 @@ function HistoryContent({ data }: { data: HistoryData }) {
             Use Add snapshot to record the current balance sheet for a month.
           </EmptyState>
         ) : (
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" aria-label="Monthly snapshots" tabIndex={0}>
             <table className="ledger-table snap-table">
               <thead>
                 <tr>

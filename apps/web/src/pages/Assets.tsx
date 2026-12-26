@@ -72,7 +72,7 @@ const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
   },
   all: {
     title: 'No assets yet',
-    body: 'Use Add Asset to record what the household owns.',
+    body: 'Use Add asset to record what the household owns.',
   },
 };
 
@@ -212,9 +212,9 @@ export default function AssetsPage() {
 
   const activeCountTitle =
     status === 'active'
-      ? 'Active Assets'
+      ? 'Active assets'
       : status === 'all'
-        ? 'Assets Shown'
+        ? 'Assets shown'
         : `${statusLabel(status)} Assets`;
 
   const subtitleParts = allAssets
@@ -251,7 +251,7 @@ export default function AssetsPage() {
             </button>
           ) : (
             <button type="button" className="btn" onClick={openForm}>
-              <IconPlus size={16} /> Add Asset
+              <IconPlus size={16} /> Add asset
             </button>
           )
         }
@@ -286,13 +286,13 @@ export default function AssetsPage() {
         <>
           <div className="summary-cards summary-cards-4">
             <StatCard
-              label="Total Assets"
+              label="Total assets"
               value={formatInr(totalValue)}
               icon={<IconWallet size={20} />}
               tone="blue"
             />
             <StatCard
-              label="Total Invested"
+              label="Total invested"
               value={formatInr(totalInvested)}
               icon={<IconTrendingUp size={20} />}
               tone="blue"
@@ -391,18 +391,25 @@ export default function AssetsPage() {
             </div>
           ) : (
             <>
-              <div className="table-card desktop-only">
+              <div
+                className="table-card desktop-only"
+                role="region"
+                aria-label="Assets table"
+                tabIndex={0}
+              >
                 <table className="data-table assets-table">
                   <thead>
                     <tr>
                       <th scope="col">Asset ↑</th>
                       <th scope="col">Type</th>
                       <th scope="col" className="num">Invested</th>
-                      <th scope="col" className="num">Current Value</th>
-                      <th scope="col" className="num">Gain / Loss</th>
+                      <th scope="col" className="num">Current value</th>
+                      <th scope="col" className="num">Gain / loss</th>
                       <th scope="col" className="num">XIRR</th>
-                      <th scope="col" className="num">Last Valued</th>
-                      <th scope="col" aria-label="Actions" />
+                      <th scope="col" className="num">Last valued</th>
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>

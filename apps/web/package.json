@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test:navigation": "node --experimental-strip-types --test tests/navigation.test.mjs",
     "test:sw": "node --test tests/sw.test.mjs",
-    "test": "npm run test:navigation && npm run test:sw"
+    "test:chart": "node --experimental-strip-types --test tests/chart.test.mjs",
+    "test": "npm run test:navigation && npm run test:sw && npm run test:chart"
   },
   "dependencies": {
     "react": "^19.3.1",

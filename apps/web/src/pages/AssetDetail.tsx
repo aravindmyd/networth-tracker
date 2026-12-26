@@ -551,15 +551,24 @@ function MetalPurchasePanel({
           Add the first purchase below to start tracking grams and XIRR.
         </EmptyState>
       ) : (
-        <div className="table-scroll metal-purchases-wrap">
+        <div
+          className="table-scroll metal-purchases-wrap"
+          role="region"
+          aria-label={`${metalName} purchases`}
+          tabIndex={0}
+        >
           <table className="data-table metal-purchases-table">
             <thead>
               <tr>
                 <th scope="col">Date</th>
                 <th scope="col" className="num">Grams</th>
-                <th scope="col" className="num">Amount Paid</th>
+                <th scope="col" className="num">Amount paid</th>
                 <th scope="col">Note</th>
-                {stored && rows.length > 1 && <th scope="col" aria-label="Actions" />}
+                {stored && rows.length > 1 && (
+                  <th scope="col">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -1283,7 +1292,12 @@ function BusinessPanel({
               </button>
             </p>
           ) : (
-            <div className="table-scroll">
+            <div
+              className="table-scroll"
+              role="region"
+              aria-label="Capital account statement"
+              tabIndex={0}
+            >
               <table
                 className="ledger-table statement-table"
                 aria-label="Capital account statement"
@@ -1304,7 +1318,11 @@ function BusinessPanel({
                       Withdrawn
                     </th>
                     <th className="num">Balance after</th>
-                    {active && <th aria-label="Actions" />}
+                    {active && (
+                      <th>
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -1385,7 +1403,12 @@ function BusinessPanel({
                   Whole business · return = month's profit ÷ opening capital
                 </span>
               </div>
-              <div className="table-scroll">
+              <div
+                className="table-scroll"
+                role="region"
+                aria-label="Monthly profit history"
+                tabIndex={0}
+              >
                 <table
                   className="ledger-table statement-table"
                   aria-label="Monthly profit history"
@@ -1446,7 +1469,12 @@ function BusinessPanel({
                   Each member's capital account · XIRR includes capital still in the business
                 </span>
               </div>
-              <div className="table-scroll">
+              <div
+                className="table-scroll"
+                role="region"
+                aria-label="Capital account by family member"
+                tabIndex={0}
+              >
                 <table
                   className="ledger-table statement-table"
                   aria-label="Capital account by family member"
@@ -1462,7 +1490,9 @@ function BusinessPanel({
                       <th className="num">Withdrawn</th>
                       <th className="num">XIRR</th>
                       <th className="num">Simple return</th>
-                      <th aria-label="Statement" />
+                      <th>
+                        <span className="sr-only">Statement</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2388,7 +2418,12 @@ function InvestmentPanel({
               </button>
             </p>
           ) : (
-            <div className="table-scroll">
+            <div
+              className="table-scroll"
+              role="region"
+              aria-label="Investment account statement"
+              tabIndex={0}
+            >
               <table
                 className="ledger-table statement-table"
                 aria-label="Investment account statement"
@@ -2400,7 +2435,11 @@ function InvestmentPanel({
                     <th className="num">Amount</th>
                     <th className="num">Invested</th>
                     <th className="num">Value after</th>
-                    {active && <th aria-label="Actions" />}
+                    {active && (
+                      <th>
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
