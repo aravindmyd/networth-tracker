@@ -37,7 +37,7 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
 | Component | Standard |
 | --- | --- |
 | Sidebar | 220px desktop; hidden on tablet/mobile with bottom navigation |
-| Header | 56px, sticky; household selector, search (`Cmd/Ctrl+K`), activity bell, avatar |
+| Header | 56px, sticky; household selector, search (`Cmd/Ctrl+K`), notifications bell, avatar |
 | Content max width | 1440px |
 | Page padding | 24px desktop / 16px mobile |
 | Cards | 8px radius, 1px `#EAEAEA` border, white fill |
@@ -99,6 +99,10 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
    mobile), 40px inputs/buttons with 42px file-picker rows, and clear primary/secondary actions.
 7. **Mobile** — 56px top bar, 5-item bottom navigation (Home, Assets, Loans, Insurance, More),
    floating add button on list pages, stacked cards and bottom-sheet dialogs.
+8. **Notifications** — header bell popover (latest 8 reminders, compact rows, loading/error/empty
+   states, link to all) and `/notifications` page listing persisted daily reminder alerts with
+   kind labels, due/period countdown, recorded time, amount and links to the loan, policy or
+   asset. Empty state points to Dashboard **Coming up** for live upcoming obligations.
 
 ## Loan payment UX
 

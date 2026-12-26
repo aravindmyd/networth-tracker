@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from wealthtracker.config import Settings
 
 
 @pytest.fixture(autouse=True)
 def _clear_stale_setting(monkeypatch):
-    monkeypatch.delenv("WT_STALE_VALUATION_DAYS", raising=False)
+    for name in (
+        "WT_STALE_VALUATION_DAYS",
+        "WT_EMAIL_FROM",
+        "WT_EMAIL_API_URL",
+        "WT_EMAIL_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_stale_valuation_days_default():
@@ -31,3 +37,66 @@ def test_stale_valuation_days_accepts_bounds(value):
 def test_stale_valuation_days_rejects_invalid_or_blank(value):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, stale_valuation_days=value)
+
+
+def test_email_settings_defaults_and_blank_behavior():
+    settings = Settings(_env_file=None)
+    assert settings.email_from == "wealth@example.com"
+    assert settings.email_api_url == "https://api.resend.com/emails"
+    assert isinstance(settings.email_api_key, SecretStr)
+    assert settings.email_api_key.get_secret_value() == ""
+    assert settings.email_configured is False
+
+    custom = Settings(
+        _env_file=None,
+        email_from="Wealth Tracker <alerts@example.com>",
+        email_api_url="https://mail.example.test/send",
+        email_api_key="  re_secret  ",
+    )
+    assert custom.email_from == "Wealth Tracker <alerts@example.com>"
+    assert custom.email_api_url == "https://mail.example.test/send"
+    assert isinstance(custom.email_api_key, SecretStr)
+    assert custom.email_api_key.get_secret_value() == "re_secret"
+    assert custom.email_configured is True
+    assert "re_secret" not in repr(custom)
+    assert "re_secret" not in str(custom)
+    assert "re_secret" not in str(custom.model_dump())
+    assert "re_secret" not in custom.model_dump_json()
+
+    blank = Settings(
+        _env_file=None,
+        email_from="   ",
+        email_api_url="",
+        email_api_key="   ",
+    )
+    assert blank.email_from == "wealth@example.com"
+    assert blank.email_api_url == "https://api.resend.com/emails"
+    assert blank.email_api_key.get_secret_value() == ""
+    assert blank.email_configured is False
+
+
+@pytest.mark.parametrize("value", ["not-an-email", "Name <bad>", "a@b", "a@b.c\nBcc: x@y.z"])
+def test_email_from_rejects_invalid_values(value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, email_from=value)
+
+
+@pytest.mark.parametrize(
+    "value", ["ftp://mail.example.test/send", "mail.example.test/send", "https://", "https://a b"]
+)
+def test_email_api_url_rejects_invalid_values(value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, email_api_url=value)
+
+
+def test_email_settings_read_environment(monkeypatch):
+    monkeypatch.setenv("WT_EMAIL_FROM", "env@example.com")
+    monkeypatch.setenv("WT_EMAIL_API_URL", "https://env.example.test/emails")
+    monkeypatch.setenv("WT_EMAIL_API_KEY", " re_env_key ")
+    settings = Settings(_env_file=None)
+    assert settings.email_from == "env@example.com"
+    assert settings.email_api_url == "https://env.example.test/emails"
+    assert settings.email_api_key.get_secret_value() == "re_env_key"
+    assert settings.email_configured is True
+    assert "re_env_key" not in repr(settings)
+    assert "re_env_key" not in settings.model_dump_json()

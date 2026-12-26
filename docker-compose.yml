@@ -36,6 +36,9 @@ x-app-env: &app-env
   WT_METAL_GOODRETURNS_SILVER_URL: ${WT_METAL_GOODRETURNS_SILVER_URL:-}
   WT_METAL_RATE_REFRESH_HOUR: ${WT_METAL_RATE_REFRESH_HOUR:-10}
   WT_METAL_SCHEDULER_ENABLED: ${WT_METAL_SCHEDULER_ENABLED:-true}
+  WT_EMAIL_FROM: ${WT_EMAIL_FROM:-wealth@example.com}
+  WT_EMAIL_API_URL: ${WT_EMAIL_API_URL:-https://api.resend.com/emails}
+  WT_EMAIL_API_KEY: ${WT_EMAIL_API_KEY:-}
   WT_RUN_MIGRATIONS: "true"
   # Trust X-Forwarded-* from Caddy or a host reverse proxy on the Docker network.
   FORWARDED_ALLOW_IPS: "*"

@@ -133,10 +133,12 @@ OAuth 2.1 with per-token household binding is implemented. Details and examples:
 
 APScheduler runs inside the app process. Implemented jobs refresh gold/silver rates daily
 at 10:00 Asia/Kolkata from GoodReturns (or the optional spot provider), revaluing metal
-assets while keeping the last good rate on failure; and save month-end snapshots at 23:55
-IST on the last day of each month. Stale asset valuations are computed on read; reminder
-emails, scheduled stale notifications and persistent flags are planned (see
-[`LLD.md` §11](LLD.md#11-jobs-partially-built-apscheduler-ist)).
+assets while keeping the last good rate on failure; save month-end snapshots at 23:55
+IST on the last day of each month; and record daily reminder notifications at 08:00 IST
+(EMIs 3 days before, premiums/maturities 30/7/1 days before, monthly valuation/stale checks)
+with per-period dedupe and optional Resend-compatible email digests (skipped gracefully when
+`WT_EMAIL_API_KEY` is blank). Stale asset valuations are computed on read; see
+[`LLD.md` §11](LLD.md#11-jobs-partially-built-apscheduler-ist).
 
 ## Deployment topology
 

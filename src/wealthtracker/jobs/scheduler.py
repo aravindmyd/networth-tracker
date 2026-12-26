@@ -1,4 +1,4 @@
-"""APScheduler wiring: daily metal-rate refresh and month-end snapshot (Asia/Kolkata)."""
+"""APScheduler wiring: daily metal-rate refresh, reminders and month-end snapshot (Asia/Kolkata)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from wealthtracker.config import Settings
 from wealthtracker.db import session_factory
 from wealthtracker.services import history as history_service
 from wealthtracker.services import metal_rates as metal_rates_service
+from wealthtracker.services import reminders as reminders_service
 
 logger = logging.getLogger(__name__)
 TIMEZONE = "Asia/Kolkata"
@@ -37,6 +38,24 @@ async def run_month_end_snapshot() -> None:
         logger.exception("Month-end snapshot job failed; snapshots can still be recorded manually")
 
 
+async def run_reminders(settings: Settings | None = None) -> None:
+    """Record daily in-app reminders and send digests when email is configured. Never raises."""
+    try:
+        resolved = settings or Settings()
+        async with session_factory()() as session:
+            summary = await reminders_service.run_daily_reminders(session, resolved)
+        logger.info(
+            "Daily reminders finished: %s households, %s created, email sent=%s skipped=%s failed=%s",
+            summary.households,
+            summary.reminders_created,
+            summary.emails_sent,
+            summary.emails_skipped,
+            summary.emails_failed,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("Daily reminder job failed; in-app upcoming obligations remain available")
+
+
 def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
     settings = settings or Settings()
     scheduler = AsyncIOScheduler(timezone=TIMEZONE)
@@ -52,6 +71,15 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
         run_month_end_snapshot,
         CronTrigger(day="last", hour=23, minute=55, timezone=TIMEZONE),
         id="month_end_snapshot",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        run_reminders,
+        CronTrigger(hour=8, minute=0, timezone=TIMEZONE),
+        id="send_reminders",
+        kwargs={"settings": settings},
         replace_existing=True,
         max_instances=1,
         coalesce=True,

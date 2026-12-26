@@ -75,17 +75,16 @@ src/wealthtracker/
 ├── services/                # orchestration + transactions + audit (all built)
 │   ├── networth.py, assets.py, loans.py, insurance.py, income.py,
 │   ├── accounts.py, views.py, history.py, metal_rates.py, investments.py,
-│   ├── audit.py, errors.py
+│   ├── audit.py, errors.py, email.py, reminders.py
 │   ├── export_import.py [built] (JSON backup/restore + CSV exports)
 │   └── csv_import.py [built] (CSV templates + preview/atomic import); Excel sheet importer [planned]
 ├── api/
 │   ├── deps.py              # session/current_user/current_household
 │   └── routes/              # auth, account, views, core (networth/assets/loans), insurance,
-│                            # income, history, metal_rates
+│                            # income, history, metal_rates, upcoming, notifications
 ├── mcp/server.py            # MCPServer v2, mount at /mcp/ (tools + resources) [built]
 ├── auth/                    # passwords, cookies, csrf, tokens, rate_limit [built]
-├── jobs/scheduler.py        # APScheduler: metal-rate refresh, snapshots [built]
-│                            # reminders [planned]
+├── jobs/scheduler.py        # APScheduler: metal-rate refresh, snapshots, reminders [built]
 └── oauth.py / scopes.py     # OAuth 2.1 resource server + scopes [planned, when split out]
 ```
 
@@ -117,7 +116,7 @@ complete reference, including Compose/container/script variables, is
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` | 5 / 300 `[built]` | failed-login throttle per IP+email (in-process) |
 | `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | true / empty `[built]` | interim MCP bearer-token gate; production requires token ≥32 chars unless disabled |
 | `WT_METAL_PROVIDER` / `_GOODRETURNS_CITY` / `_GOODRETURNS_*_URL` / `_RATE_*` / `_SCHEDULER_ENABLED` | goodreturns / chennai / derived city pages / 10 / true | Gold/silver provider and daily refresh scheduler; see `CONFIGURATION.md` |
-| `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | — | reserved for reminder/reset email (not used yet) |
+| `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | `wealth@example.com` / `https://api.resend.com/emails` / empty `[built]` | Resend-compatible reminder email; blank/whitespace sender/URL reset to defaults, invalid values rejected, blank key disables outbound email (in-app notifications still recorded); API key is `SecretStr` (masked in repr/model_dump/logs) |
 | `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write | planned OAuth scopes (configured, not enforced yet) |
 | `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[planned]` | OAuth access token lifetime |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[planned]` | refresh token lifetime |
@@ -281,7 +280,7 @@ complete reference, including Compose/container/script variables, is
 - `WT_STALE_VALUATION_DAYS` (default 45, bounds 1–3650) defines staleness for active assets relative to today in `Asia/Kolkata`: `valuation_stale` is true when `valuation_on` is known and `(today - valuation_on).days > threshold` (exactly threshold days is still fresh). `valuation_age_days` is the non-negative age (`null` when there is no known valuation date, and always `null`/false for ledger-only business assets).
 - `AssetOut` includes `valuation_age_days` and `valuation_stale` on asset list/detail responses (including owner/custom-view scaled rows). Sold and archived assets keep their real age but are never stale; business assets are excluded (`valuation_age_days = null`, `valuation_stale = false`); investment accounts use `valuation_on` synced from their latest `value_update`; metals use `valuation_on` from the applied rate's `fetched_at` date in `Asia/Kolkata`. Missing valuation dates do not flag stale (no acquired-date fallback); future-dated valuations clamp to age 0.
 - Creating an asset without an explicit `valuation_on` uses `business_today()` (Asia/Kolkata); recording a valuation sets `valuation_on` to the valuation date and clears staleness; directly changing `current_value_paise` via PATCH refreshes `valuation_on` to `business_today()` (metadata-only edits do not; metal value edits use the applied rate date). Investment ledger opening entries, default dates and future-date checks and metal-purchase defaults/future-date checks also use `business_today()`. `Assets.tsx` and `AssetDetail.tsx` show an amber "Valuation stale · N days old · Last valued on <date>" badge; detail adds one actionable hint.
-- Staleness is computed on read (no schema flag/migration or scheduled job). Scheduled stale notifications and persistent flags remain planned with the reminder item in §11.
+- Staleness is computed on read (no schema flag/migration or DB column). The daily `send_reminders` job in §11 creates monthly stale-valuation in-app notifications using the same rule.
 
 ---
 
@@ -359,10 +358,13 @@ complete reference, including Compose/container/script variables, is
 
 **History & activity** `[built]` (filters/range `[planned]`)
 `GET /history` (snapshots), `POST /history/snapshots` (manual/auto upsert; locked months are not overwritten),
-`GET /activity?entity_type=&entity_id=&limit=`. Full date/actor filters `[planned]`.
+`GET /activity?entity_type=&entity_id=&limit=` (excludes system `reminder.*` and `reminders.*` events; those remain in the DB for notifications/audit). Full date/actor filters `[planned]`.
 
 **Upcoming obligations** `[built]`
-`GET /upcoming?days=1..365` (default 60; 422 outside the range; authenticated household only, `Asia/Kolkata`/household-timezone "today") returns a typed, date-sorted list of `{kind, title, due_date, days_until, overdue, amount_paise, source_type, source_id, loan_id, policy_id}`. Includes unpaid active loan EMIs from the remaining schedule (overdue items included), active insurance premiums at `next_due_on`, and active loan/gold-loan maturities (regular scheduled loans use the last pending instalment unless `maturity_on` is set; legacy gold loans without `maturity_on` fall back to `start_on` + 11 months and are skipped if both are NULL; gold-loan amounts include accrued interest through the household-timezone today, matching loan detail). Read-only; no reminder emails are sent.
+`GET /upcoming?days=1..365` (default 60; 422 outside the range; authenticated household only, `Asia/Kolkata`/household-timezone "today") returns a typed, date-sorted list of `{kind, title, due_date, days_until, overdue, amount_paise, source_type, source_id, loan_id, policy_id}`. Includes unpaid active loan EMIs from the remaining schedule (overdue items included), active insurance premiums at `next_due_on`, and active loan/gold-loan maturities (regular scheduled loans use the last pending instalment unless `maturity_on` is set; legacy gold loans without `maturity_on` fall back to `start_on` + 11 months and are skipped if both are NULL; gold-loan amounts include accrued interest through the household-timezone today, matching loan detail). Read-only; the scheduled `send_reminders` job reuses this logic and surfaces persisted alerts in `GET /notifications`.
+
+**In-app notifications** `[built]`
+`GET /notifications?limit=1..200` (default 50; authenticated household only) returns unresolved persisted reminder events newest-first as `{id, occurred_at, kind, title, summary, due_date, days_until, overdue, amount_paise, source_type, source_id, loan_id, policy_id, asset_id, period}` (`kind` = `emi`, `insurance_premium`, `loan_maturity`, `gold_loan_maturity`, `valuation`, `stale_valuation`). Before returning, each event is reconciled against the household's current state (`GET /upcoming` semantics for EMIs/premiums/maturities, active asset state for valuation/stale) and resolved reminders are omitted — paying an EMI, advancing a premium, closing a loan/policy, revaluing an asset or clearing staleness hides the stale alert. `days_until`/`overdue` are recomputed relative to the household-timezone today; `period` remains the original due date or `YYYY-MM`. Backed by `activity_events` (`action = reminder.<kind>`, `source = system`, structured metadata + `dedupe_key` + delivery metadata in `after_json`) with no new migration; the header bell popover and `/notifications` page consume it with loading/empty/error states. `GET /activity` excludes `reminder.*`/`reminders.*` system rows so the normal activity feed and Dashboard recent activity show only user actions.
 
 **Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live rates from the configured provider now — GoodReturns retail rates for the configured city, Chennai default; revalues metal assets).
 **Import/export** `[built JSON backup/restore, CSV exports and CSV import; Excel sheet importer planned]`
@@ -478,6 +480,19 @@ async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
 - Errors: `NotFoundError` → 404; `DomainError` → 400/409; mapped centrally in the API.
 - Services include insurance (create/update policy, record premium, advance next due), income (upsert per month), snapshots (build/list), history (activity query), metal rates (latest/override/refresh), household export/import (JSON backup/restore + CSV exports), and CSV import (templates, strict parsing, rolled-back dry-run preview, atomic commit). The sheet-specific Excel importer remains planned.
 
+```python
+# upcoming / reminders / email
+async def list_upcoming(session, household_id, *, days=60, today=None) -> list[UpcomingItemOut]
+async def run_daily_reminders(session, settings, *, today=None, email_sender=None, transport=None) -> ReminderRunSummary
+async def list_notifications(session, household_id, *, limit=50, today=None, stale_days=45) -> list[NotificationOut]
+async def send_email(settings, *, to, subject, text, transport=None, timeout=10.0) -> EmailResult
+# send_email returns status "sent" | "skipped" | "failed"; never logs API key, recipients,
+# subject or body; never raises for delivery failures. run_daily_reminders locks each Household
+# row (SELECT ... FOR UPDATE on PostgreSQL), dedupes per entity/period, retries previously failed
+# deliveries via after_json (`email_status`, `email_attempts`), records a non-notification audit
+# row action "reminders.run", and isolates per-household and per-subsystem (savepoint) failures.
+```
+
 ---
 
 ## 11. Jobs `[partially built]` (APScheduler, IST)
@@ -485,17 +500,37 @@ async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
 | Job | Schedule | Behaviour |
 |---|---|---|
 | `refresh_metal_rates` `[built]` | daily 10:00 IST | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
-| `month_end_snapshot` | last day, 23:55 IST | compute net worth + lines; upsert auto snapshot; skip locked months |
-| `send_reminders` `[planned]` | daily 08:00 IST | EMIs (3 days before), premiums (30/7/1), loan/gold-loan expiries, monthly valuation reminder; dedupe per period; email + in-app |
+| `month_end_snapshot` `[built]` | last day, 23:55 IST | compute net worth + lines; upsert auto snapshot; skip locked months |
+| `send_reminders` `[built]` | daily 08:00 IST | persists in-app reminders and optional Resend-compatible digest: EMIs start 3 days before and catch up on days 0–2 or once when overdue (stable `3d` window key), insurance premiums and loan/gold-loan maturities at exact 30/7/1 days before, monthly valuation reminders for active non-business assets not valued in the current month and stale-valuation alerts for active assets older than `WT_STALE_VALUATION_DAYS` (stale replaces the generic monthly alert for that asset); per-entity/period dedupe via `activity_events` `reminder.<kind>` + `after_json.dedupe_key` (due date + window or `YYYY-MM`); household row lock (`SELECT ... FOR UPDATE`) spans detection/write/send/commit; subsystem queries use savepoints; failed email deliveries retry on later runs without duplicate in-app notifications; skips email gracefully when `WT_EMAIL_API_KEY` is blank |
 
-Jobs are idempotent (unique keys per run/period) and log to `activity_events` where relevant.
-`GET /upcoming` `[built]` is the in-app source for the Dashboard "Coming up" section (not a
+Jobs are idempotent (unique keys per run/period) and log/audit to `activity_events` where relevant.
+The daily reminder job records `reminder.<kind>` events (source `system`, actor `scheduler`),
+with delivery metadata in `after_json` (`email_status`: `pending`/`sent`/`failed`/`skipped`/
+`resolved`, `email_attempts`, optional safe `email_error` code), then a descriptive
+`reminders.run` audit summary (`after_json` counts + `email_status`, no recipient addresses,
+keys or message bodies). With email configured it sends one plain-text digest per household to
+active household users. A failed delivery is retried on later runs (same or later day) using
+the persisted failed reminder events, without inserting duplicate in-app notifications; a
+failed reminder resolved in the meantime is marked `resolved` and is not retried. If email is
+blank the run marks new reminders `skipped` and makes no HTTP request; previously failed
+deliveries remain eligible to retry once email is configured. Each household is serialized by
+a `SELECT ... FOR UPDATE` row lock on `Households` held across detection, dedupe, event/status
+writes, optional email delivery and commit: concurrent PostgreSQL workers block, then the
+follower sees the committed dedupe key and does not duplicate the notification or email.
+SQLite ignores `FOR UPDATE`, so concurrent SQLite workers are not serialized by this row lock
+(use one app process / rely on SQLite's single-writer behavior). `max_instances=1` only limits
+one process. Guarantee/limits: in-app notifications are at-most-once per entity/period under
+PostgreSQL locking; email is at-least-once on crash/failure after the provider accepts a
+message but before commit (the lock/retry cannot distinguish that crash window), so a rare
+duplicate email is possible. Subsystem load failures (upcoming query / assets query) run in
+`SAVEPOINT`s (`session.begin_nested()`) so an aborted statement does not poison the PostgreSQL
+transaction; per-entity errors are logged and skipped.
+`GET /upcoming` `[built]` remains the live source for the Dashboard "Coming up" section (not a
 scheduled job): it lists unpaid EMIs/premiums and maturities including overdue items within the
-requested window. Reminder emails, per-period deduplication, notification persistence and the
-`send_reminders` scheduler job remain planned; the reserved `WT_EMAIL_*` settings are not wired.
-Staleness (`WT_STALE_VALUATION_DAYS`) is computed on read for API/UI; scheduled stale
-notifications and persistent flags remain planned with the reminder job (no flag job or DB
-column).
+requested window. `GET /notifications` `[built]` exposes unresolved persisted reminders
+newest-first (reconciled against current entity state; resolved reminders are filtered out).
+Staleness (`WT_STALE_VALUATION_DAYS`) is still computed on read for API/UI (no DB flag column);
+the reminder job adds monthly stale notifications using the same valuation rule.
 
 ---
 
@@ -503,8 +538,8 @@ column).
 
 - Exception taxonomy: `NotFoundError`, `DomainError` (business rule), validation (Pydantic 422), auth (401/403), conflict (409), rate limit (429).
 - Transaction boundary: one service call = one transaction; audit row committed atomically.
-- `activity_events` `action` names: `asset.created`, `asset.valued`, `asset.sold`, `loan.created`, `loan.payment`, `loan.payment_removed`, `loan.prepayment`, `loan.closed`, `policy.created`, `premium.paid`, `income.updated`, `snapshot.generated`, `import.completed` (JSON and CSV imports), `agent.token_created`, etc.
-- `source`: `web` | `agent` | `import`; `actor`: user email or MCP client name.
+- `activity_events` `action` names: `asset.created`, `asset.valued`, `asset.sold`, `loan.created`, `loan.payment`, `loan.payment_removed`, `loan.prepayment`, `loan.closed`, `policy.created`, `premium.paid`, `income.updated`, `snapshot.generated`, `import.completed` (JSON and CSV imports), `agent.token_created`, `reminder.<kind>` (persisted in-app reminders), `reminders.run` (daily run summary), etc. `GET /activity` omits `reminder.*`/`reminders.*`; `GET /notifications` reads only unresolved `reminder.*`.
+- `source`: `web` | `agent` | `import` | `system` (scheduled jobs); `actor`: user email, MCP client name or `scheduler`.
 
 ---
 
@@ -514,7 +549,7 @@ column).
 |---|---|---|
 | Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
 | Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
-| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import, upcoming obligations, stale valuations; **built, 235 tests total** |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import, upcoming obligations, stale valuations, notifications; reminder windows/dedupe/email mocks; **built, 268 tests total** |
 | MCP contract | ASGI wrapper + endpoint tests | bearer gate 401/503/404, `/mcp` → `/mcp/` redirect; full MCP client tool-call tests `[planned]` |
 | Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build |
 | Migration | Alembic on disposable SQLite (CI); PostgreSQL via `just migrate` | fresh upgrade creates schema; app-level migration checks in `VALIDATION.md` |
@@ -542,7 +577,7 @@ instalment numbering preserved across payments and prepayment recasts); **auth f
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **126 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **268 backend tests**;
 security baseline (Argon2id policy + SecretStr masking + login throttling, secure cookies, CSRF +
 Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
 interim MCP bearer gate; `docs/SECURITY.md`); open-source packaging and home-lab deployment (MIT license,
@@ -562,7 +597,7 @@ with running balance and member/type/month filters, monthly profit history, per-
 return, edit/remove entries; shared across all members; `docs/BUSINESS_LEDGER.md`), **investment accounts for NPS, EPF,
 stocks and mutual funds** (monthly investments, redemptions with proportional cost basis, value updates, statement with
 running cost/value and type/month filters, gain/simple return/XIRR, edit/remove; `docs/INVESTMENT_LEDGER.md`),
-**edit/remove insurance policies**, **gold loans with start/closing dates, interest rate and actual closing date**
+**edit/remove insurance policies**, **daily reminders + in-app notifications** (08:00 IST job for EMIs 3 days before, premiums/maturities 30/7/1 days before, monthly valuation/stale alerts; per-period dedupe in `activity_events`; optional Resend-compatible email digest skipped when unconfigured; header bell + `/notifications` page), **gold loans with start/closing dates, interest rate and actual closing date**
 plus **gold-loan collateral** (loan ID, gross weight), a **loan payments list** with paid instalments hidden from the
 remaining schedule, **loan progress % visible on the bar (hover/aria) and in row meta**, **one-click “Mark EMI paid”**
 (with confirmation) on the Loans list and loan detail, **monthly investment plan with one-click monthly contribution**
@@ -577,7 +612,7 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 **Next / known gaps (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
-3. Remaining automation: EMI/premium/expiry reminder emails + scheduled job (in-app `GET /upcoming` + Dashboard "Coming up" are built). Metal rates use GoodReturns retail pages for the configured city (Chennai default via `WT_METAL_GOODRETURNS_CITY`; explicit URL overrides available; spot provider via `WT_METAL_PROVIDER=spot`); markup/duty calculation and additional retail providers remain optional.
+3. Remaining automation: recurring monthly investment creation/postponement and optional password-reset emails. Daily reminders (EMI/premium/maturity/valuation/stale), in-app notifications, optional Resend-compatible email digests and the 08:00 IST job are built. Metal rates use GoodReturns retail pages for the configured city (Chennai default via `WT_METAL_GOODRETURNS_CITY`; explicit URL overrides available; spot provider via `WT_METAL_PROVIDER=spot`); markup/duty calculation and additional retail providers remain optional.
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
 5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.

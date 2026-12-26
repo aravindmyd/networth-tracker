@@ -26,7 +26,7 @@ to production; production startup refuses insecure values.
 
 | Variable | Default | Description |
 |---|---|---|
-| `WT_STALE_VALUATION_DAYS` | `45` | Active assets with a known `valuation_on` older than this many days expose `valuation_stale: true` and `valuation_age_days` in asset list/detail responses (1–3650; blank, non-integer or out-of-range values fail startup validation). Computed on read relative to today in `Asia/Kolkata`; exactly this many days is still fresh. Missing valuation dates, sold/archived assets and ledger-only business assets never flag stale; investment accounts use their latest value-update date, and metals use the applied rate's fetched date. No DB flag or scheduled check job is used. |
+| `WT_STALE_VALUATION_DAYS` | `45` | Active assets with a known `valuation_on` older than this many days expose `valuation_stale: true` and `valuation_age_days` in asset list/detail responses (1–3650; blank, non-integer or out-of-range values fail startup validation). Computed on read relative to today in `Asia/Kolkata`; exactly this many days is still fresh. Missing valuation dates, sold/archived assets and ledger-only business assets never flag stale; investment accounts use their latest value-update date, and metals use the applied rate's fetched date. No DB flag is used; the daily reminder job creates monthly stale-valuation in-app notifications using the same rule. |
 
 `tzdata` is a runtime dependency so `ZoneInfo("Asia/Kolkata")` works in slim images without OS tzdata packages.
 
@@ -74,7 +74,7 @@ Default provider uses Indian retail rates published on GoodReturns for the confi
 | `WT_METAL_RATE_SILVER_URL` | `https://api.gold-api.com/price/XAG` | Spot provider silver endpoint. |
 | `WT_METAL_RATE_FX_URL` | `https://open.er-api.com/v6/latest/USD` | Spot provider USD/INR endpoint. |
 | `WT_METAL_RATE_REFRESH_HOUR` | `10` | Daily refresh hour in `Asia/Kolkata` (0–23). |
-| `WT_METAL_SCHEDULER_ENABLED` | `true` | Start the in-process APScheduler daily refresh job. Set `false` when offline (manual refresh/override still works). |
+| `WT_METAL_SCHEDULER_ENABLED` | `true` | Start the in-process APScheduler (daily metal-rate refresh, month-end snapshots and the daily 08:00 IST reminder job). Set `false` when offline (manual refresh/override and in-app upcoming views still work; scheduled reminders and snapshots pause). |
 
 The stored `MetalRate.source` label follows the gold URL: GoodReturns hosts are shown as
 `goodreturns.in <City>` (e.g. `goodreturns.in Mumbai`, `goodreturns.in New Delhi`), while a
@@ -89,16 +89,27 @@ alone will still fetch Chennai. Delete or blank both legacy URL lines, restart t
 **Refresh live rates now**, and confirm the `Source:` label in Settings shows
 `goodreturns.in Mumbai` (or the intended city).
 
-### Email (reserved)
+### Email reminders (optional)
 
-Reminder emails and password reset are not implemented yet. These settings are placeholders
-for the planned integration.
+The daily reminder job (`send_reminders`, 08:00 Asia/Kolkata) always records in-app
+notifications via `activity_events`; outbound email is optional and uses a Resend-compatible
+JSON API through `httpx` (10 s timeout). Leave `WT_EMAIL_API_KEY` blank to skip delivery
+gracefully — no network call is made and in-app notifications still work. Never commit `.env`
+or log the API key/message body.
 
 | Variable | Default | Description |
 |---|---|---|
-| `WT_EMAIL_FROM` | `wealth@example.com` | Sender address for future reminder/reset emails. |
-| `WT_EMAIL_API_URL` | `https://api.resend.com/emails` | Resend-compatible API endpoint. |
-| `WT_EMAIL_API_KEY` | empty | API key for the email provider. |
+| `WT_EMAIL_FROM` | `wealth@example.com` | Sender for reminder digest emails. Accepts a plain address or `Name <address>`; blank/whitespace resets to the default; invalid values fail startup validation. |
+| `WT_EMAIL_API_URL` | `https://api.resend.com/emails` | Resend-compatible `POST` endpoint (`http`/`https`). Blank resets to the default; invalid URLs fail startup validation. |
+| `WT_EMAIL_API_KEY` | empty | Provider API key stored as a `SecretStr`, trimmed and sent as `Authorization: Bearer …` only to the provider. Blank disables outbound email (in-app notifications remain enabled). Masked in `Settings` repr/`model_dump()` and never logged. |
+
+Password reset emails are not implemented yet; these settings are currently used only for
+scheduled reminder digests. The job sends one plain-text digest per household for new or
+previously failed-but-unresolved reminders to the household's active user emails; provider
+failure records `email failed` and failed deliveries retry on later runs without duplicating
+in-app notifications. If email is unconfigured the in-app `reminders.run` audit entry records
+`email skipped` and notifications stay available at `GET /api/v1/notifications` (reconciled
+against current state so resolved reminders are hidden).
 
 ### MCP
 
@@ -130,7 +141,8 @@ automatically). They are not needed by a bare Python process.
 (`WT_ENVIRONMENT=production`, `WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`,
 `WT_SESSION_COOKIE_SECURE=true`, `WT_RUN_MIGRATIONS=true`, `FORWARDED_ALLOW_IPS=*`) while
 passing through the settings listed in the file (`WT_APP_NAME`, `WT_SECRET_KEY`,
-`WT_MCP_*`, metal-rate settings, auth throttle settings, `WT_ALLOWED_ORIGINS`, etc.).
+`WT_MCP_*`, metal-rate settings, email reminder settings, auth throttle settings,
+`WT_ALLOWED_ORIGINS`, etc.).
 `docker-compose.build.yml` adds a local `build: .` override for `app`; combine it with
 `-f docker-compose.yml -f docker-compose.build.yml` to build from source. The local
 development database lives in `docker-compose.development.yml`.

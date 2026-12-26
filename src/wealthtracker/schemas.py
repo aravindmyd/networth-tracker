@@ -219,6 +219,33 @@ class UpcomingItemOut(BaseModel):
     policy_id: int | None = None
 
 
+class ReminderKind(StrEnum):
+    emi = "emi"
+    insurance_premium = "insurance_premium"
+    loan_maturity = "loan_maturity"
+    gold_loan_maturity = "gold_loan_maturity"
+    valuation = "valuation"
+    stale_valuation = "stale_valuation"
+
+
+class NotificationOut(BaseModel):
+    id: int
+    occurred_at: datetime
+    kind: ReminderKind
+    title: str
+    summary: str
+    due_date: date | None = None
+    days_until: int | None = None
+    overdue: bool = False
+    amount_paise: int | None = None
+    source_type: str
+    source_id: int | None = None
+    loan_id: int | None = None
+    policy_id: int | None = None
+    asset_id: int | None = None
+    period: str | None = None
+
+
 # --- Net worth ---
 
 

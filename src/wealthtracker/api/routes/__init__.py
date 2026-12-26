@@ -11,6 +11,7 @@ from wealthtracker.api.routes import (
     income,
     insurance,
     metal_rates,
+    notifications,
     upcoming,
     views,
 )
@@ -24,5 +25,6 @@ router.include_router(income.router)
 router.include_router(history.router)
 router.include_router(metal_rates.router)
 router.include_router(upcoming.router)
+router.include_router(notifications.router)
 router.include_router(views.router)
 router.include_router(export_import.router)
