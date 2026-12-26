@@ -22,11 +22,11 @@ from wealthtracker.domain.amortization import (
     emi_amount,
     recast_reduce_tenure,
 )
-from wealthtracker.domain.dates import add_months
+from wealthtracker.domain.dates import add_months, today_in
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.gold_loan import gold_interest_paise
 from wealthtracker.domain.money import paise
-from wealthtracker.models import Loan, LoanPayment, LoanScheduleItem
+from wealthtracker.models import Household, Loan, LoanPayment, LoanScheduleItem
 from wealthtracker.schemas import (
     CloseLoanRequest,
     LoanCreate,
@@ -243,19 +243,35 @@ def _gold_principal_and_interest(
     return principal, interest_due
 
 
+def gold_loan_remaining_total(loan: Loan, payments: list[LoanPayment], as_of: date) -> int:
+    """Principal plus unpaid interest accrued to ``as_of`` for an active gold loan."""
+    principal, interest_due = _gold_principal_and_interest(loan, payments, as_of)
+    return principal + interest_due
+
+
+async def household_today(session: AsyncSession, household_id: int) -> date:
+    """Current calendar date in the household's timezone (default Asia/Kolkata)."""
+    timezone_name = await session.scalar(
+        select(Household.timezone).where(Household.id == household_id)
+    )
+    return today_in(timezone_name)
+
+
 async def loan_balances(
     session: AsyncSession, loan: Loan, as_of: date | None = None
 ) -> tuple[int, int]:
     """Return ``(outstanding_principal_paise, remaining_total_paise)`` for presentation.
 
     For active gold loans the remaining total includes interest accrued through ``as_of``
-    (default today). This is a read-only calculation and never mutates the ORM object.
+    (default: today in the loan household's timezone, matching upcoming obligations). This
+    is a read-only calculation and never mutates the ORM object.
     """
     if loan.type != "gold" or loan.status != "active":
         return int(loan.outstanding_principal_paise), int(loan.remaining_total_paise)
+    effective_as_of = as_of or await household_today(session, loan.household_id)
     payments = await _loan_payments(session, loan.id)
     principal, interest_due = _gold_principal_and_interest(
-        loan, payments, as_of or date.today()
+        loan, payments, effective_as_of
     )
     return principal, principal + interest_due
 
@@ -263,7 +279,10 @@ async def loan_balances(
 async def present_loan(
     session: AsyncSession, loan: Loan, as_of: date | None = None
 ) -> LoanOut:
-    """Serialize a loan with live gold accrual and last-payment date, without DB writes."""
+    """Serialize a loan with live gold accrual and last-payment date, without DB writes.
+
+    ``as_of`` defaults to today in the loan household's timezone for active gold loans.
+    """
     out = LoanOut.model_validate(loan)
     updates: dict = {
         "last_payment_on": await session.scalar(

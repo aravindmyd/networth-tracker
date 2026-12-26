@@ -350,7 +350,10 @@ complete reference, including Compose/container/script variables, is
 
 **History & activity** `[built]` (filters/range `[planned]`)
 `GET /history` (snapshots), `POST /history/snapshots` (manual/auto upsert; locked months are not overwritten),
-`GET /activity?entity_type=&entity_id=&limit=`. `GET /upcoming` and full date/actor filters `[planned]`.
+`GET /activity?entity_type=&entity_id=&limit=`. Full date/actor filters `[planned]`.
+
+**Upcoming obligations** `[built]`
+`GET /upcoming?days=1..365` (default 60; 422 outside the range; authenticated household only, `Asia/Kolkata`/household-timezone "today") returns a typed, date-sorted list of `{kind, title, due_date, days_until, overdue, amount_paise, source_type, source_id, loan_id, policy_id}`. Includes unpaid active loan EMIs from the remaining schedule (overdue items included), active insurance premiums at `next_due_on`, and active loan/gold-loan maturities (regular scheduled loans use the last pending instalment unless `maturity_on` is set; legacy gold loans without `maturity_on` fall back to `start_on` + 11 months and are skipped if both are NULL; gold-loan amounts include accrued interest through the household-timezone today, matching loan detail). Read-only; no reminder emails are sent.
 
 **Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live rates from the configured provider now — GoodReturns retail rates for the configured city, Chennai default; revalues metal assets).
 **Import/export** `[built external JSON/CSV exports; CSV/Excel importers planned]`
@@ -472,10 +475,14 @@ async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
 |---|---|---|
 | `refresh_metal_rates` `[built]` | daily 10:00 IST | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
 | `month_end_snapshot` | last day, 23:55 IST | compute net worth + lines; upsert auto snapshot; skip locked months |
-| `send_reminders` | daily 08:00 IST | EMIs (3 days before), premiums (30/7/1), loan/gold-loan expiries, monthly valuation reminder; dedupe per period; email + in-app |
-| `flag_stale` | daily | manual valuations older than `WT_STALE_VALUATION_DAYS` flagged for dashboard |
+| `send_reminders` `[planned]` | daily 08:00 IST | EMIs (3 days before), premiums (30/7/1), loan/gold-loan expiries, monthly valuation reminder; dedupe per period; email + in-app |
+| `flag_stale` `[planned]` | daily | manual valuations older than `WT_STALE_VALUATION_DAYS` flagged for dashboard |
 
 Jobs are idempotent (unique keys per run/period) and log to `activity_events` where relevant.
+`GET /upcoming` `[built]` is the in-app source for the Dashboard "Coming up" section (not a
+scheduled job): it lists unpaid EMIs/premiums and maturities including overdue items within the
+requested window. Reminder emails, per-period deduplication, notification persistence and the
+`send_reminders` scheduler job remain planned; the reserved `WT_EMAIL_*` settings are not wired.
 
 ---
 
@@ -557,7 +564,7 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 **Next / known gaps (in order):**
 1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
-3. Remaining automation: automatic month-end snapshots; EMI/premium/expiry reminder emails + `GET /upcoming` + Dashboard "Coming up". Metal rates use GoodReturns retail pages for the configured city (Chennai default via `WT_METAL_GOODRETURNS_CITY`; explicit URL overrides available; spot provider via `WT_METAL_PROVIDER=spot`); markup/duty calculation and additional retail providers remain optional.
+3. Remaining automation: EMI/premium/expiry reminder emails + scheduled job (in-app `GET /upcoming` + Dashboard "Coming up" are built). Metal rates use GoodReturns retail pages for the configured city (Chennai default via `WT_METAL_GOODRETURNS_CITY`; explicit URL overrides available; spot provider via `WT_METAL_PROVIDER=spot`); markup/duty calculation and additional retail providers remain optional.
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
 5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.

@@ -321,7 +321,10 @@ async def list_loans(
     loans = list((await session.execute(query)).scalars().all())
     # Read-only presentation: never mutate ORM rows during GETs (concurrent reads would
     # otherwise autoflush competing UPDATEs and can deadlock under PostgreSQL).
-    presented = [await loans_service.present_loan(session, loan) for loan in loans]
+    as_of = await loans_service.household_today(session, household_id)
+    presented = [
+        await loans_service.present_loan(session, loan, as_of) for loan in loans
+    ]
     presented.sort(key=lambda loan: -int(loan.remaining_total_paise))
     return presented
 
@@ -343,7 +346,8 @@ async def get_loan(
     session: AsyncSession = Depends(get_session),
 ) -> LoanOut:
     loan = await _get_loan(session, loan_id, household_id)
-    return await loans_service.present_loan(session, loan)
+    as_of = await loans_service.household_today(session, household_id)
+    return await loans_service.present_loan(session, loan, as_of)
 
 
 @router.patch("/loans/{loan_id}", response_model=LoanOut)

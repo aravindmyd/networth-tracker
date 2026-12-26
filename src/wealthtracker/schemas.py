@@ -191,6 +191,29 @@ class EmiPaidRequest(BaseModel):
     on: date | None = None
 
 
+# --- Upcoming obligations ---
+
+
+class UpcomingKind(StrEnum):
+    emi = "emi"
+    insurance_premium = "insurance_premium"
+    loan_maturity = "loan_maturity"
+    gold_loan_maturity = "gold_loan_maturity"
+
+
+class UpcomingItemOut(BaseModel):
+    kind: UpcomingKind
+    title: str
+    due_date: date
+    days_until: int
+    overdue: bool
+    amount_paise: int | None = None
+    source_type: Literal["loan", "insurance_policy"]
+    source_id: int
+    loan_id: int | None = None
+    policy_id: int | None = None
+
+
 # --- Net worth ---
 
 

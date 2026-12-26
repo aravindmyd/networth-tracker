@@ -8,23 +8,14 @@ from datetime import date
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.domain.dates import add_months
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.money import paise
+from wealthtracker.domain.upcoming import next_premium_due_on
 from wealthtracker.models import InsurancePolicy, PremiumPayment
 from wealthtracker.schemas import PolicyCreate, PolicyUpdate, PremiumCreate
 from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import NotFoundError
-
-_FREQ_MONTHS = {
-    "monthly": 1,
-    "quarterly": 3,
-    "semi_annual": 6,
-    "half_yearly": 6,
-    "annual": 12,
-    "yearly": 12,
-}
 
 
 async def create_policy(session: AsyncSession, payload: PolicyCreate) -> InsurancePolicy:
@@ -98,7 +89,7 @@ async def record_premium(
         note=payload.note,
     )
     if policy.next_due_on is not None:
-        policy.next_due_on = add_months(policy.next_due_on, _FREQ_MONTHS.get(policy.frequency, 12))
+        policy.next_due_on = next_premium_due_on(policy.next_due_on, policy.frequency)
     session.add(payment)
     await record_activity(
         session,

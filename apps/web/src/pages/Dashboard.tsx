@@ -7,11 +7,13 @@ import {
   type Loan,
   type NetWorth,
   type Snapshot,
+  type UpcomingItem,
 } from '../api';
 import { DonutChart, type DonutSegment } from '../components/charts';
 import { NetWorthChart } from '../components/Chart';
 import {
   IconAssets,
+  IconCalendar,
   IconCreditCard,
   IconHistory,
   IconInsurance,
@@ -91,6 +93,153 @@ function comparisonFor(
     hintTone: (diff > 0) === higherIsBetter ? 'positive' : 'negative',
     title: `${formatInr(Math.abs(diff))} ${diff > 0 ? 'higher' : 'lower'} than ${formatMonth(month)}`,
   };
+}
+
+const UPCOMING_DAYS = 60;
+
+const UPCOMING_GROUPS = ['Overdue', 'Next 7 days', 'Next 30 days', 'Later'] as const;
+type UpcomingGroup = (typeof UPCOMING_GROUPS)[number];
+
+const UPCOMING_KIND_LABELS: Record<UpcomingItem['kind'], string> = {
+  emi: 'EMI',
+  insurance_premium: 'Insurance premium',
+  loan_maturity: 'Loan maturity',
+  gold_loan_maturity: 'Gold loan closing',
+};
+
+function upcomingGroup(item: UpcomingItem): UpcomingGroup {
+  if (item.overdue) return 'Overdue';
+  if (item.days_until <= 7) return 'Next 7 days';
+  if (item.days_until <= 30) return 'Next 30 days';
+  return 'Later';
+}
+
+function upcomingDueLabel(item: UpcomingItem): string {
+  if (item.days_until < 0) {
+    const days = Math.abs(item.days_until);
+    return `Overdue by ${days} ${days === 1 ? 'day' : 'days'}`;
+  }
+  if (item.days_until === 0) return 'Due today';
+  if (item.days_until === 1) return 'Due tomorrow';
+  return `Due in ${item.days_until} days`;
+}
+
+function upcomingIcon(kind: UpcomingItem['kind']) {
+  if (kind === 'insurance_premium') return <IconInsurance size={16} />;
+  if (kind === 'emi') return <IconCreditCard size={16} />;
+  return <IconCalendar size={16} />;
+}
+
+function upcomingHref(item: UpcomingItem): string | null {
+  if (item.loan_id !== null) return `/loans/${item.loan_id}`;
+  if (item.policy_id !== null) return '/insurance';
+  return null;
+}
+
+function ComingUpCard({
+  viewingOwner,
+  viewingView,
+}: {
+  viewingOwner: string | null;
+  viewingView: CustomView | null;
+}) {
+  const { data: items, loading, error, reload } = useApi<UpcomingItem[]>(
+    () => api.listUpcoming(UPCOMING_DAYS),
+    [],
+  );
+  const activeFilter = viewingOwner ?? viewingView?.name ?? null;
+  const groups = items
+    ? UPCOMING_GROUPS.map((label) => ({
+        label,
+        items: items.filter((item) => upcomingGroup(item) === label),
+      })).filter((group) => group.items.length > 0)
+    : [];
+
+  return (
+    <section className="card coming-up-card" aria-labelledby="coming-up-title">
+      <div className="card-head">
+        <div>
+          <h2 id="coming-up-title">Coming up</h2>
+          <p className="card-sub">
+            Due in the next {UPCOMING_DAYS} days and overdue ·{' '}
+            {activeFilter
+              ? `Whole household (${activeFilter} filter not applied)`
+              : 'Whole household'}
+            {items && items.length > 0
+              ? ` · ${items.length} ${items.length === 1 ? 'item' : 'items'}`
+              : ''}
+          </p>
+        </div>
+      </div>
+      {loading && !items && (
+        <p className="loading muted" role="status">
+          Loading coming up…
+        </p>
+      )}
+      {error && <ErrorBlock message={error} onRetry={reload} />}
+      {items && items.length === 0 && (
+        <EmptyState title="Nothing due soon">
+          No unpaid EMIs, insurance premiums or loan maturities are due in the next{' '}
+          {UPCOMING_DAYS} days or overdue.
+        </EmptyState>
+      )}
+      {items && items.length > 0 && (
+        <div className="upcoming-groups">
+          {groups.map((group) => (
+            <div className="upcoming-group" key={group.label}>
+              <h3 className="upcoming-group-title">{group.label}</h3>
+              <ul className="upcoming-list">
+                {group.items.map((item, index) => {
+                  const href = upcomingHref(item);
+                  const content = (
+                    <>
+                      <span
+                        className={`upcoming-icon${item.overdue ? ' upcoming-icon-overdue' : ''}`}
+                        aria-hidden="true"
+                      >
+                        {upcomingIcon(item.kind)}
+                      </span>
+                      <span className="upcoming-main">
+                        <span className="upcoming-title">{item.title}</span>
+                        <span className="upcoming-meta">
+                          <span>{UPCOMING_KIND_LABELS[item.kind]}</span>
+                          {' · '}
+                          <span>{formatShortDate(item.due_date)}</span>
+                          {' · '}
+                          <span className={item.overdue ? 'upcoming-overdue-text' : undefined}>
+                            {upcomingDueLabel(item)}
+                          </span>
+                        </span>
+                      </span>
+                      {item.amount_paise !== null && (
+                        <span className="upcoming-amount fig">
+                          {formatInr(item.amount_paise)}
+                        </span>
+                      )}
+                    </>
+                  );
+                  return (
+                    <li
+                      key={`${item.kind}-${item.source_id}-${item.due_date}-${index}`}
+                      className="upcoming-item"
+                    >
+                      {href ? (
+                        <Link to={href} className="upcoming-row">
+                          {content}
+                        </Link>
+                      ) : (
+                        <div className="upcoming-row">{content}</div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 }
 
 function activityIcon(action: string) {
@@ -438,6 +587,8 @@ function DashboardContent({
           </div>
         </section>
       </div>
+
+      <ComingUpCard viewingOwner={viewingOwner} viewingView={viewingView} />
 
       <div className="dash-grid dash-grid-lower">
         {chartHistory.length > 0 && (
