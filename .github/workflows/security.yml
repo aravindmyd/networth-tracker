@@ -71,6 +71,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
       security-events: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -113,6 +114,7 @@ jobs:
           severity: HIGH,CRITICAL
           vuln-type: os,library
           ignore-unfixed: true
+          limit-severities-for-sarif: true
           exit-code: "1"
           hide-progress: true
       - name: Upload Trivy SARIF to code scanning

@@ -164,15 +164,20 @@ CSV/Excel importers remain.
 - [ ] **Session-management UI** (tracked under UI/UX; keep API integration).
 - [ ] **Shared rate-limit store** for multi-worker deployments (Redis/Postgres) and optional
   per-account lockout/notification; current limiter is in-process single-worker only.
-- [x] **Dependency/security scanning in CI** (implemented; partial local verification):
-  weekly Dependabot for `uv` (root), npm (`/apps/web`), Docker (`/`) and GitHub Actions (`/`)
-  with `chore(deps)` prefixes; `.github/workflows/security.yml` runs `pip-audit` on locked
-  runtime+dev requirements (markers evaluated for runner OS), `npm audit --audit-level=high`,
-  builds the image without pushing, scans OS/libs with Trivy (`HIGH,CRITICAL`,
-  `ignore-unfixed`), and uploads SARIF when Trivy produces it plus SPDX SBOM artifacts;
-  security workflow actions are pinned to verified commit SHAs; documented in
-  `docs/SECURITY.md` and `docs/DEVELOPMENT.md`. Local `pip-audit`/`npm audit` were clean;
-  Docker/Trivy/SBOM container job is syntax-validated only and awaits its first CI run.
+- [x] **Dependency/security scanning in CI** (implemented and run in CI; first green run
+  pending): weekly Dependabot for `uv` (root), npm (`/apps/web`), Docker (`/`) and GitHub
+  Actions (`/`) with `chore(deps)` prefixes; `.github/workflows/security.yml` runs
+  `pip-audit` on locked runtime+dev requirements (markers evaluated for runner OS),
+  `npm audit --audit-level=high`, builds the image without pushing, generates an SPDX SBOM,
+  scans OS/libs with Trivy (`HIGH,CRITICAL`, `ignore-unfixed`,
+  `limit-severities-for-sarif: true`), and uploads SARIF (with `actions: read` +
+  `security-events: write`) when Trivy produces it plus SPDX SBOM artifacts; security
+  workflow actions are pinned to verified commit SHAs; documented in `docs/SECURITY.md` and
+  `docs/DEVELOPMENT.md`. Local `pip-audit`/`npm audit` were clean. The first CI run on PR #4
+  verified Python/npm audits, image build, SBOM and Trivy execution; Trivy reported only
+  MEDIUM/LOW findings (`pip 25.0.1`, `rsa 0.9.10` in the `uv` binary) and no HIGH/CRITICAL.
+  SARIF severity-limiting and `actions: read` upload permission fixes are applied; first
+  green run pending.
 - [ ] Production monitoring notes (structured logs/request ids, error tracking, backup/job
   alerts); no secrets in logs/repo.
 - [ ] Review whether CSRF/Origin/SameSite behavior needs extra hardening after invites/OAuth

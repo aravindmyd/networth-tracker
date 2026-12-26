@@ -139,12 +139,14 @@ OAuth 2.1 is still pending. Until then:
   workflow pins them to verified commit SHAs with version comments so Dependabot can update
   them.
 - **Security workflow** (`.github/workflows/security.yml`) runs on every pull request, on
-  pushes to `main`, and weekly on a schedule (plus manual dispatch). It grants only
-  `contents: read`, with `security-events: write` on the container job for SARIF upload; it
-  uses no repository secrets, never pushes an image, and disables persisted checkout
-  credentials (`persist-credentials: false`). Only pull-request runs cancel in-progress runs;
-  weekly and `main` runs are not cancelled by pushes. Audits time out after 10 minutes and
-  the container scan after 30.
+  pushes to `main`, and weekly on a schedule (plus manual dispatch). It grants
+  `contents: read` everywhere; the container job adds `actions: read` and
+  `security-events: write` for SARIF upload (private repositories need `actions: read` so
+  `github/codeql-action/upload-sarif` can read workflow-run metadata). It uses no repository
+  secrets, never pushes an image, and disables persisted checkout credentials
+  (`persist-credentials: false`). Only pull-request runs cancel in-progress runs; weekly and
+  `main` runs are not cancelled by pushes. Audits time out after 10 minutes and the container
+  scan after 30.
   - **Python:** exports locked runtime + dev dependencies from `uv.lock` with
     `uv export --frozen --all-extras --no-emit-project --no-hashes` (the local project
     package is excluded cleanly) and runs `pip-audit==2.10.1` with
@@ -158,19 +160,30 @@ OAuth 2.1 is still pending. Until then:
     JSON SBOM with Syft (`anchore/sbom-action`), uploaded as the `sbom-spdx` artifact when
     generated (an SBOM generation failure fails the job). Trivy scans runtime OS packages and
     libraries (`vuln-type: os,library`) at `HIGH,CRITICAL` severity with
-    `ignore-unfixed: true`; fixable high/critical findings fail the job. When Trivy produces
-    SARIF (including when it exits non-zero on findings), it is uploaded to GitHub code
-    scanning and stored as the `trivy-sarif` artifact; if Trivy fails before producing
-    SARIF, no SARIF artifact is uploaded. Code-scanning upload failures are tolerated only on
-    fork pull requests (read-only token); failures on `main`, scheduled runs or
-    same-repository PRs surface.
+    `ignore-unfixed: true` and `limit-severities-for-sarif: true`; fixable
+    high/critical findings fail the job. `limit-severities-for-sarif: true` is required
+    because `trivy-action` otherwise unsets the severity filter for SARIF output, allowing
+    lower-severity findings to affect `exit-code`; with the input enabled, both the SARIF
+    report and the exit code are limited to the gated HIGH/CRITICAL range (lower-severity
+    findings are not represented in SARIF). In the initial CI run on PR #4, Trivy scanned
+    successfully and reported only MEDIUM/LOW findings (`pip 25.0.1` and `rsa 0.9.10` in the
+    bundled `uv` binary), with no HIGH/CRITICAL findings — this is not a clean
+    full-severity report. When Trivy produces SARIF (including when it exits non-zero on
+    findings), it is uploaded to GitHub code scanning and stored as the `trivy-sarif`
+    artifact; if Trivy fails before producing SARIF, no SARIF artifact is uploaded.
+    Code-scanning upload failures are tolerated only on fork pull requests (read-only
+    token); failures on `main`, scheduled runs or same-repository PRs surface. The first
+    green security workflow run after the `limit-severities-for-sarif` and `actions: read`
+    fixes is still pending.
 - **Limits:** `pip-audit` checks locked versions against public advisory data and
   `npm audit` uses the npm registry; neither proves a package is vulnerability-free. Trivy
   covers runtime image OS/library CVEs, not the Node build stage. `ignore-unfixed: true`
-  avoids failing on distro CVEs with no available fix, but a fixable high/critical CVE will
-  fail CI until the base image or dependency is updated; first-time CI runs should be checked
-  for base-image findings. Docker/Trivy cannot be run in sandboxes without Docker, so CI is
-  the source of truth for the container scan.
+  suppresses unfixed findings, and only fixable HIGH/CRITICAL findings fail the job; lower
+  severities are not gated. A fixable high/critical CVE will fail CI until the base image or
+  dependency is updated. The initial CI run found only MEDIUM/LOW findings in the bundled
+  `uv` binary (`pip 25.0.1`, `rsa 0.9.10`); the Dockerfile/base image was not changed for
+  those non-gating findings. Docker/Trivy cannot be run in sandboxes without Docker, so CI
+  is the source of truth for the container scan.
 
 ## 3. Configuration reference (security)
 

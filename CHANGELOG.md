@@ -81,10 +81,15 @@ All notable changes to Wealth Tracker are documented here. The format follows
   npm (`apps/web`), Docker and GitHub Actions with `chore(deps)` commit prefixes; a new
   `.github/workflows/security.yml` runs `pip-audit` against exported `uv.lock` dependencies
   and `npm audit --audit-level=high` for the SPA, builds the Docker image without pushing,
-  scans runtime OS/library packages with Trivy (`HIGH,CRITICAL`, `ignore-unfixed`), uploads
-  SARIF to code scanning when Trivy produces it (plus `trivy-sarif`/`sbom-spdx` artifacts),
-  and pins its actions to verified commit SHAs with version comments. Documented in
-  [`docs/SECURITY.md`](docs/SECURITY.md) and [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+  generates an SPDX SBOM, and scans runtime OS/library packages with Trivy (`HIGH,CRITICAL`,
+  `ignore-unfixed`, `limit-severities-for-sarif` so SARIF/gating ignore lower severities).
+  SARIF uploads when Trivy produces it (with `actions: read` and `security-events: write` on
+  the container job) alongside `trivy-sarif`/`sbom-spdx` artifacts; actions are pinned to
+  verified commit SHAs with version comments. The first CI run verified Python/npm audits,
+  image build, SBOM and Trivy execution; it observed only MEDIUM/LOW findings (`pip 25.0.1`,
+  `rsa 0.9.10` in the `uv` binary) and no HIGH/CRITICAL; the first green run after the SARIF
+  severity/upload fixes is pending. Documented in [`docs/SECURITY.md`](docs/SECURITY.md) and
+  [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## [0.1.0] - 2026-12-25
 
