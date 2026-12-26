@@ -2,6 +2,7 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAuth, useAuth } from './auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
+import { OfflineNotice } from './components/OfflineNotice';
 import { OwnerFilterProvider } from './ownerFilter';
 import AssetDetailPage from './pages/AssetDetail';
 import AssetsPage from './pages/Assets';
@@ -42,6 +43,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <ErrorBoundary>
+        <OfflineNotice />
         <AuthProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />

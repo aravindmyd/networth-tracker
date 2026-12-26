@@ -8,24 +8,96 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 378 passed
+just test        # pytest -q  → currently 383 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26): **378 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-26): **383 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (73 source files), `npm run typecheck` clean, `npm run build`
-clean (only the existing chunk-size advisory), `git diff --check` clean, and `npm run
-test:navigation` passes (4 Node tests). Reminder email tests use mocked `httpx` transports
-only; no real network or email delivery is attempted in tests. Integration tests run against
-SQLite; the per-household `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled
-PostgreSQL SQL and dedupe reruns, not by a multi-worker PostgreSQL race test. Latest migration
-head is `9f4c2a7b1e5d` (12 revisions; 24 application tables). See the OAuth validation section
-below for exact OAuth checks run.
+clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
+test:navigation` passes (4 Node tests) and `npm run test:sw` passes (14 Node tests). Reminder
+email tests use mocked `httpx` transports only; no real network or email delivery is attempted
+in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
+concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
+multi-worker PostgreSQL race test. Latest migration head is `9f4c2a7b1e5d` (12 revisions; 24
+application tables). See the validation sections below for exact feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **378 passed**.
+cumulative or contradictory. The current combined baseline is **383 passed**.
+
+### PWA/offline shell validation (2026-12-26, issue #45, review fixes included)
+
+Actual results after adding and hardening the installable PWA shell (web manifest/icons,
+production service worker with build-stamped caches, subpath-safe canonical exclusions,
+static allowlist, sensitive-route no-store, safe update flow, offline fallback/notice; no
+database migration):
+- `ruff check src tests` — all checks passed.
+- `mypy src` — success, no issues found in 73 source files.
+- `pytest -q` — **383 passed** (378 baseline + 5 new tests: 4 in
+  `tests/integration/test_pwa_static.py`, 1 in `tests/integration/test_packaging.py`).
+- `npm run typecheck && npm run build` — passed (Vite copied `manifest.webmanifest`, `sw.js`,
+  `offline.html` and `icons/` into `dist/`, replaced `%BASE_URL%` with `/`, and
+  `scripts/stamp-service-worker.mjs` stamped the SW; only the existing chunk-size advisory).
+- Build-hash check: an unchanged rebuild reproduced the same stamped `CACHE_VERSION`
+  (`c7f32b17c8b04db0`); temporarily appending a newline to `public/offline.html` produced a
+  different stamped version (`6b4f0813caa6ce53`) and new cache names; restoring it reproduced
+  the original version. No manual `CACHE_VERSION` edit is needed.
+- `npm run test:navigation` — 4 passed; `npm run test:sw` (`node --test`, no TS stripping) —
+  **14 passed** covering: app-relative canonicalization for root and `/app/` subpath scopes
+  (percent-decoding, dot-segment normalization, rejection of encoded separators/control chars/
+  malformed escapes/double-encoding); API/MCP/OAuth/well-known/health/docs/OpenAPI/`sw.js`
+  exclusions plus encoded-path attacks on root and subpath; static allowlist (`/assets/`,
+  `/icons/`, manifest, offline; default network for all other GETs); `no-store`/`private`/
+  comma-list `Vary` (`Accept-Encoding, *`, `Cookie`, `Authorization`)/opaque cacheability
+  (Set-Cookie tested as defense-in-depth only); extraction skipping HTML/non-allowlisted/other
+  links; precache + stale hashed-asset prune + HTML-response rejection; first install
+  `skipWaiting` vs update waiting for old clients + activate cleanup/claim; cache-first static
+  vs network-first manifest; network-first navigation updating only the normalized root shell
+  URL (never `offline.html`, maintenance/non-shell HTML or sensitive routes `/reset-password`/
+  `/login`); offline shell → `offline.html` → minimal 503 fallback; subpath-scope precache/
+  routing/offline navigation; unrelated cache preservation.
+- Python static tests cover manifest/sw/offline headers (`Cache-Control: no-cache`,
+  `application/manifest+json`, `Service-Worker-Allowed: /`), sensitive SPA routes staying
+  `no-store` (`/login`, `/register`, `/forgot-password`, `/reset-password?token=...` with
+  `Referrer-Policy: no-referrer`, `/oauth/consent`) while normal shell routes use `no-cache`,
+  explicit admin routes registered before the fallback (`/health`,
+  `/.well-known/oauth-protected-resource`) returning JSON + `no-store`, the real `main.app`
+  `/health` and OAuth metadata no-store, `/api`/`/mcp/` 404 + forced `no-store`, `/mcp` 307
+  redirect with common security headers + `no-store`, traversal containment, production CSP
+  on static responses/redirects, and PWA public/sdist/scripts/stamp metadata.
+- Packaging: `WT_SKIP_WEB_BUILD=1 uv build --sdist` and `WT_SKIP_WEB_BUILD=1 uv build --wheel`
+  passed; wheel contains `wealthtracker/static/{index.html,manifest.webmanifest,sw.js,offline.html}`,
+  SVG/PNG 192/512/maskable/apple-touch/favicon icons and a stamped `sw.js` (no
+  `__WT_BUILD_VERSION__` placeholder); sdist contains `apps/web/public/...` and
+  `apps/web/scripts/stamp-service-worker.mjs`. The full sdist→wheel `uv build` (which runs
+  `npm ci`/`npm run build` in CI's Node job) was not re-run locally; CI package verification
+  also asserts the stamped SW and all icon assets.
+- **Headless Chromium smoke** (Playwright-core 1.x + `/usr/bin/chromium` 159.0.8154.58) against
+  the built SPA served single-port by FastAPI/uvicorn with SQLite, external fonts aborted:
+  **12 checks passed, 0 page errors** — SW registered/activated/controlled `/login`, reload
+  stayed controlled with the two stamped `wealth-tracker-{shell,assets}-<hash>` caches and
+  matching version; manifest fetched with `application/manifest+json`/`no-cache`, parsed
+  (`name`, `short_name`, `display=standalone`, relative `start_url`/`scope`, colors) and all 4
+  icons returned 200 with matching PNG dimensions (192/512/512 maskable + SVG); Chromium
+  `Page.getAppManifest` reported 0 manifest errors and `Page.getInstallabilityErrors` only
+  `in-incognito` (automation context); unauthenticated `/api/v1/networth` returned 401 with
+  `no-store`; cache inspection showed only the versioned shell/assets caches (11 entries) with
+  no `/api`, `/mcp`, `/health` or user data; `/reset-password?token=smoke-secret` returned 200
+  with `no-store` and was not cached; a real registered session then fetched `/api/v1/networth`
+  200 with `no-store` and still nothing API/user-specific entered caches; offline navigation to
+  `/assets` loaded the cached shell (JS/CSS from cache), rendered the offline banner and clear
+  retry screen; after deleting only the shell cache, offline navigation to `/history` loaded
+  cached `offline.html`; online `/login` loaded without caching sensitive HTML and `/assets`
+  restored the cached shell. Note Playwright's offline emulation left `navigator.onLine` true,
+  so the banner was verified through the API reachability event path; real-browser offline
+  events are handled by the same component.
+- `git diff --check` — clean.
+- Limitations/caveats: no Lighthouse report or real HTTPS/device install test was run; offline
+  mode covers only the shell/static UI/notice (no authenticated data cache or write queue;
+  writes require network); update activation waits for old tabs/clients to close (no forced
+  skip or update toast); the browser smoke is a manual script outside the repo, not CI E2E.
 
 ### Historical branch checkpoint — Password reset validation (2026-12-26, review hardening included)
 
@@ -289,8 +361,9 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
   and **0 page errors**. This was a manual smoke check, not yet wired into CI and not
   repeated for later screens: dedicated browser smoke for `/notifications` and Settings →
   Agent access management remains unrecorded (covered by typecheck/build and API/service
-  tests only). PWA/offline support, automated browser E2E and the remaining full UI/UX pass
-  are not merged into this docs-sync branch and remain planned.
+  tests only). PWA/offline support is built on its own branch (see the PWA validation
+  section above); automated browser E2E and the remaining full UI/UX pass are not merged
+  into this docs-sync baseline and remain planned.
 - **Reminder notifications UI**: header bell popover and `/notifications` page (links, loading/empty/error states, responsive list styling) are covered by `npm run typecheck` and `npm run build`; a dedicated headless-browser smoke pass has not been recorded yet.
 - **Settings UX smoke** (headless Chromium, 1440 / 1280 / 1024 / 768 / 390 / 360 / 320px, plus
   1920×1080 bottom-nav check): section cards and single-row sticky nav render with zero horizontal
@@ -419,15 +492,19 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 
 ## Packaging & home-lab validation (historical checkpoints)
 
-- **Wheel/sdist (historical checkpoint, before OAuth/password-reset migrations)**: `uv build` (and
-  `just package`) produced `wealth_tracker-0.1.0-py3-none-any.whl` and `.tar.gz`; wheel inspected
-  to contain `wealthtracker/static/index.html`, 10 migrations, `cli.py`/`resources.py`, and the
-  `wealth-tracker` console script. The sdist includes frontend sources/scripts/docs/deploy files
-  and excludes `node_modules`, `dist`, `.venv`, `.env` and backups. Current schema has 12
-  migrations and 24 application tables.
-- **Clean-wheel smoke (historical checkpoint)**: installed the wheel into a clean Python 3.12
-  virtualenv; `wealth-tracker migrate` created all 20 application tables (+ `alembic_version` at
-  that revision) from the bundled migrations on SQLite; `wealth-tracker serve` returned
+- **Wheel/sdist**: `uv build` (and `just package`) produced
+  `wealth_tracker-0.1.0-py3-none-any.whl` and `.tar.gz`; wheel inspected to contain
+  `wealthtracker/static/{index.html,manifest.webmanifest,sw.js,offline.html}`, PWA
+  icons (SVG/PNG 192/512/maskable/apple-touch/favicon), 12 migrations,
+  `cli.py`/`resources.py`, and the `wealth-tracker` console script (stamped `sw.js`, no
+  `__WT_BUILD_VERSION__` placeholder). The sdist includes frontend sources, `public/` PWA
+  assets, `scripts/stamp-service-worker.mjs`, tests/docs/deploy files and excludes
+  `node_modules`, `dist`, `.venv`, `.env` and backups. CI package verification asserts the
+  stamped SW and all icon assets.
+- **Clean-wheel smoke (historical checkpoint, before OAuth/password-reset migrations)**:
+  installed the wheel into a clean Python 3.12 virtualenv; `wealth-tracker migrate` created
+  all 20 application tables (+ `alembic_version` at that revision) from the bundled migrations
+  on SQLite; `wealth-tracker serve` returned
   `200` for `/`, `/assets` (SPA fallback), `/health` and served the packaged UI; `/mcp` returned `307`
   to `/mcp/`.
 - **Bootstrap script**: generated `.env` from `.env.example` with 64-char secret, 36-char DB password,
@@ -471,7 +548,9 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_reminders_service.py` | reminder due-date windows/kinds, per-period dedupe/new windows/months, EMI missed-window catch-up and overdue, resolved-obligation filtering (paid EMI, advanced premium, closed loan/policy, revalued/stale asset), failed-email retry without duplicate notifications and resolved-failure skip, savepoint SQL failure isolation, Postgres `FOR UPDATE` lock statement, unconfigured skip, mocked success/failure delivery, household/entity isolation, scheduler wrapper safety |
 | `tests/integration/test_notifications_api.py` | `GET /api/v1/notifications` auth, limit validation, field mapping/order, exclusion of run summaries, tenant isolation, and `/activity` filtering of system reminder rows |
 | `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails (OAuth-only, explicit https public base, static fallback strength); MCP bearer-token gate wrapper (401 challenges, non-ASCII header, production OAuth-only 401) and actual `/mcp/` |
-| `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite |
+| `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite; PWA public assets/manifest/icons/sdist/scripts inclusion, SW placeholder and build-stamp/package script/Node engine checks |
+| `tests/integration/test_pwa_static.py` | PWA static serving: manifest `application/manifest+json` + `no-cache`, `sw.js` `no-cache` + `Service-Worker-Allowed: /`, offline page/shell revalidation, sensitive SPA routes (`/login`, `/register`, `/forgot-password`, `/reset-password?token=...` + no-referrer, `/oauth/consent`) forced `no-store` vs normal shell `no-cache`, explicit admin routes before fallback (`/health`, OAuth metadata) + real `main.app` no-store, `/api`/`/mcp/` not shadowed and `no-store`, `/mcp` 307 redirect security headers/no-store, traversal containment, production CSP/security headers on static responses |
+| `apps/web/tests/sw.test.mjs` | Service worker policy via Node VM: root/subpath canonical app-relative path normalization + encoded/dot-segment exclusions, API/MCP/OAuth/health/docs/cross-origin/non-GET/range/auth exclusions, allowlisted static-only cache policy, `no-store`/`private`/comma-list `Vary`/opaque cacheability, shell extraction skipping HTML/other links, install precache + prune + HTML rejection, first-install vs update waiting `skipWaiting` semantics, cache-first static vs network-first manifest/navigation validated-shell update (never offline/error/sensitive poisoning) + root-index normalization + offline shell/`offline.html`/503 fallbacks, subpath scope caching, activate old-cache cleanup + claim |
 | `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management (incl. token listing fields and revoke-all-for-client with audit), 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
 | `tests/integration/test_agent_tokens.py` | Settings/REST agent-token lifecycle: create/list/revoke, one-time plaintext and SHA-256-at-rest checks, name/scope trim/dedupe/validation and least-privilege default, CSRF on cookie management, bearer read/write scope enforcement, CSRF-exempt bearer (cookie ignored when Authorization present), malformed/duplicate/non-ASCII/oversized/wrong-prefix/revoked 401s, `last_used_at` unchanged on 401/403 and atomic update on success, household isolation/cross-household 404, cookie-only endpoint-family bearer rejection, `source=agent` audit attribution |
 | `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `9f4c2a7b1e5d`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
@@ -489,9 +568,10 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26) is **378 passed**. `ruff check src tests` clean,
+  combined baseline (verified 2026-12-26) is **383 passed**. `ruff check src tests` clean,
   `mypy src` clean (73 source files), `npm run typecheck` and `npm run build` clean for
-  `apps/web`, `npm run test:navigation` (4 Node tests) passes, migration tests pass.
+  `apps/web`, `npm run test:navigation` (4 Node tests) and `npm run test:sw` (14 Node tests)
+  pass, migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).
@@ -623,5 +703,6 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
 - [x] JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, CSV import for eight modules (`assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`) and Settings → Import & export UI
 - [ ] Remaining import: original Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`
-- [ ] PWA/offline, automated browser E2E in CI
+- [x] PWA/offline shell support (manifest/icons, production build-stamped service worker with canonical subpath-safe exclusions, allowlisted shell/static caching, safe update flow, sensitive-route no-store, offline fallback + banner; no authenticated data cache; see PWA validation section)
+- [ ] Automated browser E2E in CI (headless Chromium PWA smoke was manual, not wired into CI)
 - [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `docker-compose.yml` (app + Postgres + Caddy HTTPS), `docker-compose.build.yml`, interactive `install.sh`, Caddyfiles, bootstrap/backup/restore scripts, GHCR image workflow; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#387ED1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Offline · Wealth Tracker</title>
+    <style>
+      :root {
+        --bg: #ffffff;
+        --primary: #387ed1;
+        --primary-soft: #eaf3fd;
+        --text: #222222;
+        --muted: #777777;
+        --border: #eaeaea;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; background: var(--bg); }
+      body {
+        display: grid;
+        min-height: 100vh;
+        place-items: center;
+        padding: 24px;
+        color: var(--text);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      main { width: 100%; max-width: 420px; }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        margin: 0 0 24px;
+        color: var(--text);
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+      }
+      .mark {
+        display: grid;
+        width: 34px;
+        height: 34px;
+        place-items: center;
+        border-radius: 8px;
+        background: var(--primary);
+      }
+      h1 { margin: 0 0 10px; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
+      p { margin: 0 0 12px; color: var(--muted); }
+      .card {
+        margin: 20px 0 0;
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg);
+      }
+      .card p:last-child { margin-bottom: 0; }
+      a.button {
+        display: inline-flex;
+        align-items: center;
+        min-height: 40px;
+        margin-top: 8px;
+        padding: 0 16px;
+        border-radius: 8px;
+        background: var(--primary);
+        color: #ffffff;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      a.button:focus-visible { outline: 1px solid var(--primary); outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+            <path d="M6.5 21.5 11.5 9.5l4.5 7.2 4.5-7.2 4.5 12" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        Wealth Tracker
+      </p>
+      <h1>You are offline</h1>
+      <p role="alert">This page is not available offline yet. Reconnect and try again.</p>
+      <div class="card">
+        <p>Wealth Tracker keeps only the app shell and static files offline. Your ledger data is never cached, and adding or changing entries needs a network connection.</p>
+        <p><a class="button" href="./">Try again</a></p>
+      </div>
+    </main>
+  </body>
+</html>

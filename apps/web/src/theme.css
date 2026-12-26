@@ -5243,3 +5243,19 @@ a.reminder-row:hover .reminder-title {
     padding: 14px;
   }
 }
+
+
+.offline-banner {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+}

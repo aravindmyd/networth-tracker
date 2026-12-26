@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (docs sync after OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX and Agent access/REST agent tokens).
+**Last updated:** 2026-12-26 (docs sync after OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens and PWA/offline shell support).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -37,6 +37,14 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   sanitization, SPA `/forgot-password` and `/reset-password` pages with token URL scrubbing),
   Agent access UI (OAuth grant listing/revoke-all and hashed/scoped REST agent-token lifecycle
   + bearer auth on domain `/api/v1` endpoints).
+- PWA/offline shell: `apps/web/public/` manifest, icons, `offline.html` and production-only plain-JS
+  service worker with build-stamped cache version (`scripts/stamp-service-worker.mjs` -> dist
+  content hash); canonical subpath-safe exclusions, allowlisted cache-first shell/static
+  precache, network-first navigation/manifest with validated shell updates and offline fallback;
+  first install takes over, updates wait for old clients to close before cache cleanup. Backend
+  serves static files with revalidate headers, keeps API/MCP/auth/health and sensitive SPA
+  routes `no-store`, and applies security headers/no-store to `/mcp` redirects; no DB migration.
+  Offline scope is shell/static only (no authenticated data cache; writes require network).
 - Packaging/deployment: MIT license, `wealth-tracker serve|migrate` CLI, wheel/sdist bundles
   built SPA + migrations, multi-stage non-root Dockerfile + healthcheck + startup migrations,
   `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image), `docker-compose.build.yml`, `docker-compose.development.yml`, interactive `install.sh`, `scripts/bootstrap.sh`,
@@ -44,8 +52,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **378 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
+- Verification baseline: **383 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck + navigation/SW Node tests). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens). REST agent tokens use existing `agent_tokens` table
   (no migration).
 
@@ -91,7 +99,7 @@ Remaining priority:
 5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
    `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
-7. **PWA/offline, automated browser E2E, monitoring and release housekeeping**
+7. **Automated browser E2E, monitoring and release housekeeping** (PWA/offline shell built; Lighthouse/real-device checks and CI E2E remain)
 
 OAuth 2.1 for MCP and the Agent access management UI are built; review dynamic client
 registration exposure and grant lifecycle before broad public MCP exposure.
@@ -537,9 +545,40 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
 
 ## 7. PWA, automated E2E, ops & release housekeeping
 
-- [ ] **PWA/offline support**: web manifest, icons, service worker with safe offline/cache
-  strategy (do not cache authenticated API data; respect `no-store`); installability and
-  Lighthouse check; update docs to stop calling it PWA only if not implemented.
+- [x] **PWA/offline shell support** (issue #45, no migration): `apps/web/public/manifest.webmanifest`
+  (name/short_name/description/`start_url`/`scope` `./`/standalone/background+theme colors/icons),
+  branded SVG + PNG icons (192/512 any, 512 maskable, 180 apple-touch, 32 favicon), `index.html`
+  manifest/apple/meta links with Vite `%BASE_URL%` paths, and production-only service worker
+  (`apps/web/public/sw.js` registered from `main.tsx` with `BASE_URL` scope and
+  `updateViaCache: 'none'`; Vite dev stays uncontrolled). `npm run build` runs
+  `apps/web/scripts/stamp-service-worker.mjs`, replacing `__WT_BUILD_VERSION__` in `dist/sw.js`
+  with a 16-hex content hash of the built dist (including the SW template) so each changed build
+  yields new SW bytes and `wealth-tracker-shell-<hash>`/`wealth-tracker-assets-<hash>` caches.
+  Request URLs are canonicalized app-relative (subpath `BASE_URL` scope stripped, percent-decoded
+  and dot-normalized, encoded separators/control chars rejected) before exclusions: `/api`,
+  `/mcp`, `/oauth`, `/.well-known`, `/health`, docs/OpenAPI, `sw.js`, non-GET, `Range`,
+  `Authorization`, cross-origin and outside-scope requests are never intercepted. Cacheability
+  respects `Cache-Control: no-store`/`private` and comma-list `Vary: *`/`Cookie`/`Authorization`
+  (`Set-Cookie` check is defense-in-depth only; backend headers authoritative). Precache caches
+  validated shell HTML + extracted same-origin JS/CSS/icon/manifest + `offline.html` (skips HTML/
+  non-allowlisted URLs) and prunes stale hashed assets in the new cache. Navigations are
+  network-first and update only normalized root shell URL (`/index.html` -> `/`) for validated
+  shell HTML (`#root` + module script), never offline/error/sensitive routes (`/login`,
+  `/register`, `/forgot-password`, `/reset-password`, `/oauth/consent`); offline falls back to
+  cached shell -> `offline.html` -> minimal no-store 503. Cache-first static handling is
+  allowlisted to `/assets/*`, `/icons/*`, `/manifest.webmanifest` (network-first) and
+  `/offline.html`; all other same-origin GETs stay network-only. First install uses
+  `skipWaiting()` + activate cleanup/`clients.claim()`; updates precache new caches but wait for
+  old clients to close before activation/deleting old caches. Backend (`main.register_spa_routes`)
+  gives `Cache-Control: no-cache` to shell/offline/manifest/SW, `application/manifest+json`,
+  SW `Service-Worker-Allowed: /`; API/MCP/auth/health and sensitive SPA routes are forced
+  `no-store`, `/mcp` 307 redirects get security headers + `no-store`, and fallback never shadows
+  `/api`/`/mcp`. Offline banner (`OfflineNotice`) + auth boot-error screen + `offline.html`.
+  Tests: Python static/header/fallback/no-store/sensitive/route-order/MCP-redirect + sdist/public/
+  scripts/stamp checks; Node SW policy tests (14); manual headless Chromium smoke (12 checks)
+  recorded in `docs/VALIDATION.md`. Limitations: authenticated ledger data is never cached and
+  writes need network; Lighthouse/real-device install validation and automated browser E2E in CI
+  remain open.
 - [ ] **Automated browser E2E in CI** (Playwright + headless Chromium; current smoke checks
   are manual): register/login, change password, assets/loans/insurance/income basics,
   business/investment ledgers, custom views, MCP? (API), mobile viewport; run against
@@ -628,7 +667,17 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   CI Docker job or a real Docker host for end-to-end container checks.
 - GitHub remote push may require maintainer access from outside the sandbox; repository URLs
   in `pyproject.toml`/badges assume `aravindmyd/networth-tracker` — update if renamed.
-- No PWA manifest/service worker yet; `index.html` currently only has metadata/favicon/fonts.
+- PWA shell exists (`apps/web/public/`: manifest, `sw.js` template, `offline.html`, icons;
+  `apps/web/scripts/stamp-service-worker.mjs` stamps the build hash into `dist/sw.js`). Service
+  worker registers only in production builds (`import.meta.env.PROD`), so Vite dev/HMR stays
+  uncontrolled. Never add authenticated API data to SW caches; SW canonicalizes app-relative paths
+  and excludes `/api`, `/mcp`, `/oauth`, `/.well-known`, `/health`, docs/OpenAPI, `sw.js`,
+  cross-origin/non-GET/range/auth requests and `no-store`/`private`/`Vary: *|Cookie|Authorization`
+  responses (`Set-Cookie` check is defense-in-depth only). Static shell/offline/manifest/SW use
+  `Cache-Control: no-cache` except sensitive SPA routes (`/login`, `/register`, `/forgot-password`,
+  `/reset-password`, `/oauth/consent`) which stay forced `no-store`; API/MCP/auth/health too.
+  Updates wait for old clients to close before activating/deleting old caches; first install takes
+  over immediately.
 
 ---
 

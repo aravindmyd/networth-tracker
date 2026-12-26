@@ -165,8 +165,29 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none';
   base-uri 'self'; form-action 'self'; object-src 'none'`. (In development the CSP is omitted
   so Vite HMR works.)
-- `/api/*`, `/mcp*` and HTML responses get `Cache-Control: no-store` so authenticated data and
-  the app shell are not cached by browsers/proxies.
+- `/api/*`, `/mcp*`, `/oauth*`, `/.well-known/oauth-*` and `/health` are forced
+  `Cache-Control: no-store` so authenticated data and auth/API responses are not cached by
+  browsers/proxies. Sensitive SPA shell routes (`/login`, `/register`, `/forgot-password`,
+  `/reset-password` including `?token=...`, `/oauth/consent`) are also forced `no-store` even
+  though the static shell file otherwise uses `Cache-Control: no-cache` (revalidate on every
+  use; `sw.js` also sends `Service-Worker-Allowed: /`, manifest is
+  `application/manifest+json`); hashed `/assets/*` keep normal caching. `/mcp` 307 redirects
+  pass through the common security-header/no-store path too.
+- The production-only PWA service worker (`apps/web/public/sw.js`, cache version stamped at
+  build time from a dist content hash) caches only allowlisted shell/static assets for offline
+  UI availability. It canonicalizes app-relative paths (subpath `BASE_URL`-safe, percent-decoded/
+  dot-normalized, rejecting encoded separators/control characters) and never intercepts or
+  caches `/api`, `/mcp`, `/oauth`, `/.well-known`, `/health`, OpenAPI/docs, `sw.js`, non-GET,
+  `Range`, `Authorization`, cross-origin/outside-scope or arbitrary same-origin GET requests.
+  Cache-first is limited to `/assets/*`, `/icons/*`, `/manifest.webmanifest` (network-first)
+  and `/offline.html`; all other same-origin GETs stay network-only. It skips responses
+  carrying `Cache-Control: no-store`/`private` or `Vary` tokens `*`/`Cookie`/`Authorization`
+  (`Set-Cookie` is checked only as defense-in-depth because browsers hide it from SW response
+  headers; backend headers are authoritative). Navigations are network-first and update the
+  shell cache only for validated shell HTML, never offline/error/sensitive routes. First
+  install activates immediately; updates precache new versioned caches but wait for old
+  clients to close before activation/old-cache deletion. Authenticated ledger data is never
+  cached offline; writes require network. Vite dev does not register the worker.
 
 ### Production configuration guardrails
 At startup, `WT_ENVIRONMENT=production` fails closed unless:
@@ -311,7 +332,11 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   IDs are checked against the household.
 - SQL uses SQLAlchemy parameter binding; no raw string SQL with user input (data-migration
   SQL is static).
-- SPA static serving checks resolved paths stay under the built dist directory.
+- SPA static serving checks resolved paths stay under the built dist directory; the SPA
+  fallback never shadows `/api` or `/mcp` and static manifest/SW/icon/offline files are served
+  directly instead of falling back to `index.html`. Explicit admin/health/OAuth metadata routes
+  are registered before the fallback and keep their `no-store` headers; sensitive SPA routes
+  stay `no-store`.
 - `ErrorBoundary` renders a fallback instead of blank page; backend errors return `detail`
   without stack traces.
 - Change-password UI in Settings calls `POST /auth/password` (current password required,

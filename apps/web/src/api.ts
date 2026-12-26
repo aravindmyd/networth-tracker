@@ -4,6 +4,16 @@
 
 export const API_BASE = '/api/v1';
 
+// Let the global offline notice reflect actual request reachability, not only the browser's
+// `online`/`offline` events (which are unreliable on some platforms/emulators).
+function notifyNetworkFailure(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('wt:network-error'));
+}
+
+function notifyNetworkSuccess(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('wt:network-ok'));
+}
+
 export class ApiError extends Error {
   status: number;
   detail: string;
@@ -141,8 +151,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
             : JSON.stringify(options.body),
     });
   } catch {
+    notifyNetworkFailure();
     throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
   }
+  notifyNetworkSuccess();
 
   if (response.status === 401) {
     const detail = await extractError(response, 'Your session has expired. Sign in again.');
@@ -169,8 +181,10 @@ async function downloadFile(path: string): Promise<{ blob: Blob; filename: strin
       credentials: 'include',
     });
   } catch {
+    notifyNetworkFailure();
     throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
   }
+  notifyNetworkSuccess();
   if (response.status === 401) {
     const detail = await extractError(response, 'Your session has expired. Sign in again.');
     unauthorizedHandler?.();

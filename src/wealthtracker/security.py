@@ -144,6 +144,24 @@ class OAuthBodyLimitMiddleware(_BodyLimitMiddleware):
         return method == "POST" and path in self._paths
 
 
+_SENSITIVE_SPA_PATHS = frozenset(
+    {"/login", "/register", "/forgot-password", "/reset-password", "/oauth/consent"}
+)
+
+
+def _is_no_store_path(path: str) -> bool:
+    normalized = path.rstrip("/") or "/"
+    if normalized in _SENSITIVE_SPA_PATHS:
+        return True
+    return (
+        path in {"/api", "/mcp", "/health", "/oauth"}
+        or path.startswith("/api/")
+        or path.startswith("/mcp/")
+        or path.startswith("/oauth/")
+        or path.startswith("/.well-known/oauth-")
+    )
+
+
 _CSP = (
     "default-src 'self'; "
     "script-src 'self'; "
@@ -158,49 +176,53 @@ _CSP = (
 )
 
 
+def _apply_security_headers(settings: Settings, request, response):
+    """Apply common security headers and cache policy to any response (incl. redirects)."""
+    headers = response.headers
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    referrer_policy = (
+        "no-referrer"
+        if request.url.path.rstrip("/") == "/reset-password"
+        else "strict-origin-when-cross-origin"
+    )
+    headers.setdefault("Referrer-Policy", referrer_policy)
+    headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"
+    )
+    headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+    if request.url.scheme == "https":
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if settings.is_production:
+        headers.setdefault("Content-Security-Policy", _CSP)
+
+    path = request.url.path
+    if _is_no_store_path(path):
+        # Force no-store for API/MCP/auth/health and sensitive SPA routes even when a
+        # static handler set a different cache header (e.g. no-cache shell).
+        headers["Cache-Control"] = "no-store"
+    elif response.headers.get("content-type", "").startswith("text/html"):
+        headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 def security_middleware(settings: Settings):
     """Build the HTTP middleware applying HTTPS redirect + security headers + no-store."""
 
     async def middleware(request, call_next):
         if settings.enforce_https and request.url.scheme != "https":
             https_url = request.url.replace(scheme="https")
-            return RedirectResponse(str(https_url), status_code=307)
+            return _apply_security_headers(
+                settings, request, RedirectResponse(str(https_url), status_code=307)
+            )
         if request.url.path == "/mcp":
             # The mounted Streamable HTTP app lives at /mcp/; 307 preserves POST + body.
-            return RedirectResponse(str(request.url.replace(path="/mcp/")), status_code=307)
+            # Apply the common security headers/no-store to the redirect response too.
+            redirect = RedirectResponse(str(request.url.replace(path="/mcp/")), status_code=307)
+            return _apply_security_headers(settings, request, redirect)
 
         response = await call_next(request)
-        headers = response.headers
-        headers.setdefault("X-Content-Type-Options", "nosniff")
-        headers.setdefault("X-Frame-Options", "DENY")
-        referrer_policy = (
-            "no-referrer"
-            if request.url.path.rstrip("/") == "/reset-password"
-            else "strict-origin-when-cross-origin"
-        )
-        headers.setdefault("Referrer-Policy", referrer_policy)
-        headers.setdefault(
-            "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"
-        )
-        headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-        headers.setdefault("X-Robots-Tag", "noindex, nofollow")
-        if request.url.scheme == "https":
-            headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if settings.is_production:
-            headers.setdefault("Content-Security-Policy", _CSP)
-
-        path = request.url.path
-        if (
-            path == "/api"
-            or path.startswith("/api/")
-            or path == "/mcp"
-            or path.startswith("/mcp/")
-            or path == "/oauth"
-            or path.startswith("/oauth/")
-            or path.startswith("/.well-known/oauth-")
-            or (response.headers.get("content-type", "").startswith("text/html"))
-        ):
-            headers.setdefault("Cache-Control", "no-store")
-        return response
+        return _apply_security_headers(settings, request, response)
 
     return middleware

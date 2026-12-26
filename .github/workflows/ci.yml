@@ -44,6 +44,7 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run test:navigation
+      - run: npm run test:sw
       - run: npm run build
 
   package:
@@ -61,25 +62,36 @@ jobs:
       - name: Verify wheel bundles SPA, migrations and CLI
         run: |
           python - <<'PY'
-          import glob, zipfile
+          import glob, re, zipfile
           wheel = glob.glob("dist/*.whl")[0]
           with zipfile.ZipFile(wheel) as archive:
               names = archive.namelist()
               entry_points = [n for n in names if n.endswith(".dist-info/entry_points.txt")]
               entry_text = archive.read(entry_points[0]).decode() if entry_points else ""
+              sw_text = archive.read("wealthtracker/static/sw.js").decode() if "wealthtracker/static/sw.js" in names else ""
           required = [
               "wealthtracker/static/index.html",
+              "wealthtracker/static/manifest.webmanifest",
+              "wealthtracker/static/sw.js",
+              "wealthtracker/static/offline.html",
+              "wealthtracker/static/icons/icon.svg",
+              "wealthtracker/static/icons/icon-192.png",
+              "wealthtracker/static/icons/icon-512.png",
+              "wealthtracker/static/icons/icon-maskable-512.png",
+              "wealthtracker/static/icons/apple-touch-icon.png",
+              "wealthtracker/static/icons/favicon-32.png",
               "wealthtracker/migrations/env.py",
               "wealthtracker/cli.py",
           ]
           missing = [name for name in required if name not in names]
           versions = [n for n in names if "/migrations/versions/" in n and n.endswith(".py")]
-          if missing or len(versions) < 10 or "wealth-tracker = wealthtracker.cli:main" not in entry_text:
+          sw_stamped = bool(re.search(r"const CACHE_VERSION = '[0-9a-f]{16}';", sw_text)) and "__WT_BUILD_VERSION__" not in sw_text
+          if missing or not sw_stamped or len(versions) < 10 or "wealth-tracker = wealthtracker.cli:main" not in entry_text:
               raise SystemExit(
-                  f"Wheel incomplete: missing={missing} migrations={len(versions)} "
-                  f"entry_points={entry_text!r}"
+                  f"Wheel incomplete: missing={missing} sw_stamped={sw_stamped} "
+                  f"migrations={len(versions)} entry_points={entry_text!r}"
               )
-          print(f"Wheel OK: {len(names)} entries, {len(versions)} migrations")
+          print(f"Wheel OK: {len(names)} entries, {len(versions)} migrations, stamped SW")
           PY
 
   docker:
