@@ -25,6 +25,12 @@ All notable changes to Wealth Tracker are documented here. The format follows
   to avoid absurd one-day annualised returns (important for EPF/NPS balances accumulated
   over years).
 
+### Fixed
+
+- **Loan GET deadlock**: loan list/detail responses now compute live gold-loan accrual
+  without mutating ORM rows, so concurrent Dashboard requests no longer autoflush competing
+  `UPDATE loans` statements (which could deadlock on PostgreSQL). Write paths still persist
+  the refreshed balances.
 
 ### Changed
 

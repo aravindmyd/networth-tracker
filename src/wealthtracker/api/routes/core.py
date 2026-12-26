@@ -270,7 +270,7 @@ async def list_loans(
     view_id: int | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> list[Loan]:
+) -> list[LoanOut]:
     _reject_owner_and_view(owner, view_id)
     owner_names: list[str] | None = None
     if view_id is not None:
@@ -288,10 +288,11 @@ async def list_loans(
         query = query.where(Loan.type == type.strip().lower())
     query = query.order_by(Loan.remaining_total_paise.desc())
     loans = list((await session.execute(query)).scalars().all())
-    for loan in loans:
-        await loans_service.refresh_loan_remaining(session, loan)
-    loans.sort(key=lambda loan: -int(loan.remaining_total_paise))
-    return loans
+    # Read-only presentation: never mutate ORM rows during GETs (concurrent reads would
+    # otherwise autoflush competing UPDATEs and can deadlock under PostgreSQL).
+    presented = [await loans_service.present_loan(session, loan) for loan in loans]
+    presented.sort(key=lambda loan: -int(loan.remaining_total_paise))
+    return presented
 
 
 @router.post("/loans", response_model=LoanOut)
@@ -309,10 +310,9 @@ async def get_loan(
     loan_id: int,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> Loan:
+) -> LoanOut:
     loan = await _get_loan(session, loan_id, household_id)
-    await loans_service.refresh_loan_remaining(session, loan)
-    return loan
+    return await loans_service.present_loan(session, loan)
 
 
 @router.patch("/loans/{loan_id}", response_model=LoanOut)

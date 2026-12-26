@@ -173,6 +173,35 @@ async def test_gold_payment_clears_accrued_interest_then_principal(session):
         )
 
 
+async def test_present_loan_reads_gold_accrual_without_mutating_orm(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    start = date.today() - timedelta(days=365)
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Gold pledge",
+            type="gold",
+            principal_paise=10_000_000,
+            annual_rate_pct="10",
+            start_on=start,
+            maturity_on=start + timedelta(days=730),
+        ),
+    )
+    # Simulate a stale stored total (as if the loan had not been refreshed today).
+    loan.remaining_total_paise = loan.principal_paise
+    await session.commit()
+
+    presented = await loans_service.present_loan(session, loan)
+
+    assert presented.outstanding_principal_paise == 10_000_000
+    assert presented.remaining_total_paise == 11_000_000
+    # GET responses must stay read-only: no dirty ORM row that could autoflush on a later query.
+    assert not session.dirty
+    assert loan.remaining_total_paise == 10_000_000
+
+
 async def test_gold_payment_below_accrued_interest_leaves_principal_unchanged(session):
     session.add(Household(id=1, name="Test household"))
     await session.flush()

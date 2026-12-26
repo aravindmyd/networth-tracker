@@ -30,6 +30,7 @@ from wealthtracker.models import Loan, LoanPayment, LoanScheduleItem
 from wealthtracker.schemas import (
     CloseLoanRequest,
     LoanCreate,
+    LoanOut,
     LoanUpdate,
     PaymentCreate,
     PrepaymentCreate,
@@ -242,18 +243,48 @@ def _gold_principal_and_interest(
     return principal, interest_due
 
 
-async def refresh_loan_remaining(
+async def loan_balances(
     session: AsyncSession, loan: Loan, as_of: date | None = None
-) -> None:
-    """Recompute accrued interest for an active gold loan as of ``as_of`` (default today)."""
+) -> tuple[int, int]:
+    """Return ``(outstanding_principal_paise, remaining_total_paise)`` for presentation.
+
+    For active gold loans the remaining total includes interest accrued through ``as_of``
+    (default today). This is a read-only calculation and never mutates the ORM object.
+    """
     if loan.type != "gold" or loan.status != "active":
-        return
+        return int(loan.outstanding_principal_paise), int(loan.remaining_total_paise)
     payments = await _loan_payments(session, loan.id)
     principal, interest_due = _gold_principal_and_interest(
         loan, payments, as_of or date.today()
     )
+    return principal, principal + interest_due
+
+
+async def present_loan(
+    session: AsyncSession, loan: Loan, as_of: date | None = None
+) -> LoanOut:
+    """Serialize a loan with live gold-loan accrual, without writing to the database."""
+    out = LoanOut.model_validate(loan)
+    if loan.type != "gold" or loan.status != "active":
+        return out
+    principal, remaining = await loan_balances(session, loan, as_of)
+    return out.model_copy(
+        update={
+            "outstanding_principal_paise": principal,
+            "remaining_total_paise": remaining,
+        }
+    )
+
+
+async def refresh_loan_remaining(
+    session: AsyncSession, loan: Loan, as_of: date | None = None
+) -> None:
+    """Persist accrued interest on an active gold loan after a write (payment/term edit)."""
+    if loan.type != "gold" or loan.status != "active":
+        return
+    principal, remaining = await loan_balances(session, loan, as_of)
     loan.outstanding_principal_paise = principal
-    loan.remaining_total_paise = principal + interest_due
+    loan.remaining_total_paise = remaining
 
 
 async def _record_gold_payment(

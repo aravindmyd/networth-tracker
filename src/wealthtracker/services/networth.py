@@ -149,15 +149,15 @@ async def compute_net_worth(
         lowered = [name.lower() for name in selected_owners]
         loan_query = loan_query.where(func.lower(Loan.owner).in_(lowered))
     loans = list((await session.execute(loan_query)).scalars().all())
+    liabilities = []
     for loan in loans:
-        await loans_service.refresh_loan_remaining(session, loan)
-    liabilities = [
-        Liability(
-            principal=paise(loan.outstanding_principal_paise),
-            remaining_total=paise(loan.remaining_total_paise),
+        principal_paise, remaining_paise = await loans_service.loan_balances(session, loan)
+        liabilities.append(
+            Liability(
+                principal=paise(principal_paise),
+                remaining_total=paise(remaining_paise),
+            )
         )
-        for loan in loans
-    ]
     liabilities_paise = int(liability_total(liabilities, basis))
     monthly_emi_paise = sum(int(loan.emi_paise) for loan in loans)
 
