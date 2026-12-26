@@ -12,19 +12,23 @@
 
 ### Desktop
 
-| Dashboard | Assets |
-| :---: | :---: |
-| [![Dashboard](docs/images/screenshots/desktop-dashboard.png)](docs/images/screenshots/desktop-dashboard.png) | [![Assets](docs/images/screenshots/desktop-assets.png)](docs/images/screenshots/desktop-assets.png) |
+[![Dashboard](docs/images/screenshots/desktop-dashboard.png)](docs/images/screenshots/desktop-dashboard.png)
 
-| Loans | Business |
-| :---: | :---: |
-| [![Loans](docs/images/screenshots/desktop-loans.png)](docs/images/screenshots/desktop-loans.png) | [![Business](docs/images/screenshots/desktop-business.png)](docs/images/screenshots/desktop-business.png) |
+[![Assets](docs/images/screenshots/desktop-assets.png)](docs/images/screenshots/desktop-assets.png)
+
+[![Loans](docs/images/screenshots/desktop-loans.png)](docs/images/screenshots/desktop-loans.png)
+
+[![Business](docs/images/screenshots/desktop-business.png)](docs/images/screenshots/desktop-business.png)
 
 ### Mobile
 
-| Dashboard | Assets | Loans | Business |
-| :---: | :---: | :---: | :---: |
-| [![Mobile dashboard](docs/images/screenshots/mobile-dashboard.png)](docs/images/screenshots/mobile-dashboard.png) | [![Mobile assets](docs/images/screenshots/mobile-assets.png)](docs/images/screenshots/mobile-assets.png) | [![Mobile loans](docs/images/screenshots/mobile-loans.png)](docs/images/screenshots/mobile-loans.png) | [![Mobile business](docs/images/screenshots/mobile-business.png)](docs/images/screenshots/mobile-business.png) |
+| Dashboard | Assets |
+| :---: | :---: |
+| [![Mobile dashboard](docs/images/screenshots/mobile-dashboard.png)](docs/images/screenshots/mobile-dashboard.png) | [![Mobile assets](docs/images/screenshots/mobile-assets.png)](docs/images/screenshots/mobile-assets.png) |
+
+| Loans | Business |
+| :---: | :---: |
+| [![Mobile loans](docs/images/screenshots/mobile-loans.png)](docs/images/screenshots/mobile-loans.png) | [![Mobile business](docs/images/screenshots/mobile-business.png)](docs/images/screenshots/mobile-business.png) |
 
 ## Features
 
