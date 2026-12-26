@@ -12,7 +12,12 @@ from wealthtracker.auth.cookies import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from wealthtracker.config import Settings
 
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
-_EXEMPT = {"/api/v1/auth/login", "/api/v1/auth/register"}
+_EXEMPT = {
+    "/api/v1/auth/login",
+    "/api/v1/auth/register",
+    "/api/v1/auth/password-reset/request",
+    "/api/v1/auth/password-reset/confirm",
+}
 _DEV_ORIGINS = {
     "http://localhost:5173",
     "http://127.0.0.1:5173",

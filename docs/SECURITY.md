@@ -1,7 +1,7 @@
 # Security
 
 This document records the security model, the hardening implemented so far, how to deploy
-securely, and what is still pending (invites, password reset, 2FA, agent-access management UI).
+securely, and what is still pending (invites, 2FA, agent-access management UI).
 
 ## 1. Passwords in sign-in / sign-up requests
 
@@ -19,10 +19,15 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   just make the hash the replayable credential in the request, does not remove it from DevTools,
   and weakens the server-side password hashing. Passwords are sent once over TLS and immediately
   hashed server-side with **Argon2id** (never stored/logged in plain text).
-- **Request models mask secrets.** `RegisterRequest`, `LoginRequest` and `PasswordChange` use
-  Pydantic `SecretStr`, so `repr`/`model_dump` never print the password; no code logs request
-  bodies (uvicorn access logs contain method/path/status only). Passwords are never written to
-  the audit/activity log or responses.
+- **Request models mask secrets.** `RegisterRequest`, `LoginRequest`, `PasswordChange` and
+  `PasswordResetConfirm` use Pydantic `SecretStr`, so `repr`/`model_dump` never print the
+  password; no code logs request bodies (uvicorn access logs contain method/path/status only).
+  Passwords are never written to the audit/activity log or responses. Password-reset tokens are
+  sent in JSON bodies/link query strings over TLS and stored only as SHA-256 hashes.
+- **Validation errors never echo secrets:** the app replaces FastAPI's default 422 handler
+  with one that strips `input` and `ctx` from every validation error and returns only
+  `type`, `loc` and `msg`. Plaintext passwords, reset tokens and other submitted values
+  therefore cannot be reflected in 422 response bodies on any endpoint.
 - **Limits:** password fields cap at 128 characters to avoid hashing-cost abuse; email caps at
   254; names at 120.
 - Local `just dev` is HTTP on localhost; do not expose it on an untrusted network without TLS.
@@ -53,6 +58,72 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 - Single-process only; use a shared store (Redis/DB) if running multiple workers.
 - Unknown-user attempts consume the same limit (no enumeration advantage).
 
+### Password reset
+- Public endpoints: `POST /api/v1/auth/password-reset/request` (email) and
+  `POST /api/v1/auth/password-reset/confirm` (token + new password).
+- **No account enumeration:** the request endpoint always returns the same generic 200
+  status and body for known active, unknown, malformed and inactive emails. Unknown/inactive
+  emails return immediately without creating token/audit rows. For a deliverable active
+  account, the hashed token and a pending audit event are committed before the response,
+  then the provider call and audit-status update run in an async background task
+  (`BackgroundTasks`) so the HTTP response neither waits for nor exposes email latency. This
+  is not a claim of bit-for-bit timing equality (the active path has a small DB write), but
+  response status/body are identical and provider latency is off the request path. If the
+  process crashes after responding but before the background task finishes, the audit event
+  remains `pending` and the token is unusable unless the emailed link was delivered.
+  Rate limiting is uniform across all emails.
+- **Token storage/cleanup:** a 256-bit `secrets.token_urlsafe(32)` value would be emailed
+  (tests use mocked senders/transports only) and is stored only as a SHA-256 hash in
+  `password_reset_tokens` (unique hash, user/household binding, expiry, `used_at`,
+  `revoked_at`, `created_at`). The plaintext token never appears in the database, logs,
+  audit events or API responses. Expired/used/revoked rows are purged opportunistically on
+  later request/confirm attempts. Migration `9f4c2a7b1e5d` adds the table (portable
+  SQLite/PostgreSQL).
+- **Skip when delivery is impossible:** if `WT_EMAIL_API_KEY` is blank or no trusted reset
+  base URL exists, the request endpoint still returns the generic success but creates **no**
+  token and records an `auth.password_reset_requested` audit event with
+  `email_status: skipped` plus `email_detail: not_configured` or `no_public_base_url`.
+- **Expiry/single-use:** tokens expire after `WT_PASSWORD_RESET_TTL_MIN` (default 30 min,
+  1–1440), are consumed once under a row lock (`SELECT … FOR UPDATE` on PostgreSQL), and
+  unknown/expired/used/revoked/inactive-user tokens all return the same generic 400
+  `"This password reset link is invalid or has expired."`.
+- **Confirmation and credential revocation:** new passwords follow the full 12–128 char
+  policy plus common/name/email checks; policy errors happen before the token is consumed.
+  Success hashes the new password with Argon2id, marks the token used in the same
+  transaction as revoking **all** active sessions (forcing re-login), all unrevoked OAuth/MCP
+  access and refresh tokens for the user, pending (unused) OAuth authorization codes, and
+  the user's other unused reset tokens. It also clears auth cookies in the response and
+  records `auth.password_reset_completed` with safe revocation counts. Normal
+  `POST /api/v1/auth/password` changes apply the same OAuth-token/pending-code revocation
+  (while keeping the current web session signed in).
+- **Email delivery:** reuses the Resend-compatible `services/email.py` client and
+  `WT_EMAIL_*` settings with a 10 s timeout; transport failures/timeouts are caught in the
+  background task and recorded as safe error codes, never crashing the request or leaking
+  secrets. A blank key skips as described above. `auth.password_reset_requested` and
+  `auth.password_reset_completed` store no actor email, token, email body or recipient data;
+  only safe status/error codes and counts. Tests use mocked senders/transports only.
+- **Reset URLs:** links target `/reset-password?token=…` on `WT_PUBLIC_BASE_URL` when set
+  (mandatory https origin in production, preventing Host-header poisoning). Without it,
+  development falls back **only** to loopback request origins (`localhost`, `127.0.0.1`,
+  `::1`, with a valid port); non-loopback or malformed Host headers (for example `http://test`
+  or trailing-colon hosts) are rejected and result in the skipped/no-token path. No redirect
+  target is accepted from the link (no open redirect).
+- **Browser URL hygiene:** the reset page captures the one-time token in component state
+  and immediately strips it from the address bar/history via `history.replaceState`
+  (including before submit/error/success). Responses for `/reset-password` send
+  `Referrer-Policy: no-referrer` (other pages keep `strict-origin-when-cross-origin`), and
+  the page also adds a `no-referrer` meta tag.
+- **Throttling:** reset requests are limited per client IP + email
+  (`WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS`, default 5) and confirm attempts per client IP
+  (`WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS`, default 10) over
+  `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` (default 900); blocked attempts return 429
+  with `Retry-After`. The limiter is in-process/single-worker like login throttling.
+- **CSRF/Origin:** both reset endpoints are exempt from the double-submit CSRF token (like
+  login/register, since the caller may be signed out) but still reject cross-site `Origin`
+  headers with 403. Frontend pages `/forgot-password` and `/reset-password` show generic
+  success/error states and link back to sign-in; password reset cannot be used as an open
+  redirect.
+
 ### Sessions and cookies
 - Opaque 256-bit random session token (`secrets.token_urlsafe(32)`), only SHA-256 hash stored
   in `user_sessions`; CSRF token 256-bit random stored with the session.
@@ -60,15 +131,16 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   `cookies_secure` when `WT_ENVIRONMENT=production` or `WT_SESSION_COOKIE_SECURE=true`), TTL
   `WT_SESSION_TTL_DAYS` (14). `wt_csrf` is readable by JS for the double-submit header.
 - Logout revokes the server-side session and clears both cookies with matching attributes.
-- Changing password revokes all other active sessions and keeps the current device signed in.
+- Changing password revokes all other active sessions, all of the user's OAuth/MCP tokens
+  and pending OAuth authorization codes, and keeps the current web device signed in.
 - Sessions expire server-side; revoked/expired sessions → 401. `/auth/me` returns CSRF token;
   `/auth/sessions` lists and revokes sessions; `DELETE /auth/sessions/{id}` is ownership-checked.
 - First-run registration closes after the first user (409 thereafter).
 
 ### CSRF and cross-origin protection
 - Unsafe `/api/v1/*` requests with a session cookie require `X-CSRF-Token` to equal the
-  `wt_csrf` cookie using `hmac.compare_digest` (login/register are token-exempt but still
-  Origin-checked).
+  `wt_csrf` cookie using `hmac.compare_digest` (login/register and the two public
+  password-reset endpoints are token-exempt but still Origin-checked).
 - **Origin check:** any unsafe API request that carries an `Origin` header must match the Host
   (http/https) or an allowed origin. Development allows the local Vite origins
   `http://localhost:5173`, `http://127.0.0.1:5173`, `:4173`; add extras with
@@ -84,8 +156,10 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   on secure responses. Rely on uvicorn `--proxy-headers` with a trusted proxy at TLS
   termination so `request.url.scheme` is `https`.
 - All responses: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera/mic/geo/payment
-  disabled), `Cross-Origin-Opener-Policy: same-origin`, `X-Robots-Tag: noindex, nofollow`.
+  `Referrer-Policy: strict-origin-when-cross-origin` (except `/reset-password`, which sends
+  `no-referrer` so the reset token is not leaked via Referer), `Permissions-Policy`
+  (camera/mic/geo/payment disabled), `Cross-Origin-Opener-Policy: same-origin`,
+  `X-Robots-Tag: noindex, nofollow`.
 - In production, a strict `Content-Security-Policy` is sent: `default-src 'self'; script-src
   'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self'
   https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none';
@@ -100,7 +174,7 @@ At startup, `WT_ENVIRONMENT=production` fails closed unless:
 - `WT_AUTO_CREATE_TABLES=false` (apply migrations with `just migrate`; the Compose entrypoint
   runs `wealth-tracker migrate` on startup);
 - `WT_PUBLIC_BASE_URL` is set to the canonical public https origin (required so OAuth
-  metadata and token audience cannot be Host-header poisoned);
+  metadata, token audience and password-reset email links cannot be Host-header poisoned);
 - if MCP is enabled and `WT_MCP_AUTH_TOKEN` is set, the static fallback is at least 32
   characters. Leave it empty for OAuth-only MCP or set `WT_MCP_ENABLED=false` (which also
   disables OAuth).
@@ -269,9 +343,13 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 | `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins for unsafe requests |
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` | 5 | failed attempts per IP+email per window |
 | `WT_AUTH_LOGIN_WINDOW_SECONDS` | 300 | throttling window |
+| `WT_PASSWORD_RESET_TTL_MIN` | 30 | reset token lifetime in minutes (1–1440) |
+| `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` | 5 | reset requests per IP+email per reset window |
+| `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` | 10 | reset confirm attempts per IP per reset window |
+| `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | 900 | reset throttling window (seconds) |
 | `WT_MCP_ENABLED` | true | false disables `/mcp` |
 | `WT_MCP_AUTH_TOKEN` | empty | optional shared Bearer fallback; if set in production (MCP enabled) must be ≥32 chars; empty allows OAuth-only |
-| `WT_PUBLIC_BASE_URL` | empty | required in production: explicit canonical https origin for OAuth issuer/resource metadata and token audience |
+| `WT_PUBLIC_BASE_URL` | empty | required in production: explicit canonical https origin for OAuth issuer/resource metadata, token audience and password-reset email links |
 | `WT_ACCESS_TOKEN_TTL_MIN` | 30 | OAuth access token lifetime in minutes (1–1440) |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | 30 | OAuth refresh token lifetime in days (1–3650) |
 | `WT_OAUTH_MAX_BODY_BYTES` | 65536 | OAuth/consent POST body cap (413 above limit) |
@@ -301,10 +379,10 @@ The fastest secure path is the bundled Compose stack (`./install.sh`, or
 4. Run migrations automatically via the container entrypoint (`WT_RUN_MIGRATIONS=true` in
    Compose) or `wealth-tracker migrate` / `just migrate`; schedule `scripts/backup.sh`
    (gzipped `pg_dump` with retention) and copy backups off-host.
-5. Set email provider keys if reminders are enabled (blank key skips email while in-app
-   notifications still work); keep `WT_EMAIL_API_KEY` out of logs/repos; password reset remains
-   planned. Do not deploy
-   local `.env.example` defaults.
+5. Set email provider keys (`WT_EMAIL_API_KEY`) if reminder digests or self-service password
+   reset emails are needed (blank key skips email while in-app notifications and password-reset
+   requests still work without sending); keep `WT_EMAIL_API_KEY` out of logs/repos. Do not
+   deploy local `.env.example` defaults.
 6. Use strong unique household passwords (12+ chars); change any existing short password via
    Settings → Change password.
 7. Keep host OS/Docker/Postgres updated, rebuild after upgrades, and review the deployment
@@ -334,8 +412,27 @@ static-token fallback with non-ASCII header handling, agent audit actor/source, 
 `WT_MCP_ENABLED=false`. `tests/integration/test_oauth_migration.py` verifies fresh upgrade,
 downgrade/re-upgrade, upgrading existing data, FK/nullability/unique-index metadata and model
 DDL compilation for SQLite and PostgreSQL (live PostgreSQL execution remains pending).
-`apps/web/tests/navigation.test.mjs` tests `next` open-redirect hardening and backend-path
-detection; packaging/CLI tests cover the example env file and migration CLI.
+`tests/integration/test_password_reset.py` covers reset request enumeration safety
+(known/unknown/inactive identical generic response), hashed-only token storage (no plaintext
+token/email in audit/logs; audit actor is empty), pending audit committed before background
+delivery and status updated after mocked sent/failed/raised delivery, no token creation plus
+honest skipped audits for unconfigured email and `no_public_base_url`, loopback dev fallback,
+configured `WT_PUBLIC_BASE_URL` reset-link construction ignoring a spoofed Host, stale-token
+cleanup, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header,
+token expiry/invalid/reuse rejection, password policy/strength and schema limits, single-use
+confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and
+pending authorization codes (refresh endpoint rejects; access validation returns None),
+change-password OAuth revocation, legacy short-password login until reset, request/confirm
+rate limits (429 + `Retry-After`), and CSRF-exempt/Origin-checked reset endpoints.
+`tests/unit/test_password_reset_service.py` covers reset URL validation (including
+loopback-only/malformed-host rejection), email content, mocked Resend payload/headers/log
+hygiene, unconfigured skip and `SecretStr` masking;
+`tests/integration/test_password_reset_migration.py` verifies migration `9f4c2a7b1e5d` fresh
+upgrade/downgrade/re-upgrade, existing-data preservation, unique hash index/foreign keys and
+PostgreSQL/SQLite model DDL compilation (live PostgreSQL execution remains pending).
+`apps/web/tests/navigation.test.mjs` tests `next` open-redirect hardening (including reset
+routes), reset-token query stripping and backend-path detection; packaging/CLI tests cover the
+example env file and migration CLI.
 
 ## 6. Still pending (security-focused auth milestones)
 
@@ -343,8 +440,8 @@ detection; packaging/CLI tests cover the example env file and migration CLI.
   MCP household-bound scopes are built) and optional REST PAT (`agent_tokens`) issuance.
   The static `WT_MCP_AUTH_TOKEN` fallback remains shared across legacy callers.
 - User invites / separate logins for family members; role enforcement beyond `owner`.
-- Password reset / forgot-password flow (requires email) and forced rotation for legacy weak
-  passwords.
+- Forced rotation for legacy weak passwords (users are guided to change them; self-service
+  password reset is built and uses the configured email provider).
 - TOTP 2FA and recovery codes.
 - Session-management UI in Settings (API already lists/revokes sessions; UI still pending).
 - Shared rate-limit store for multi-worker deployments; per-account lockout/notification.

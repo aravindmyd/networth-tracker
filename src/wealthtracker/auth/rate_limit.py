@@ -1,4 +1,4 @@
-"""Small in-process sliding-window limiter for failed sign-in attempts.
+"""Small in-process sliding-window limiters for sign-in and password-reset attempts.
 
 Single-process only (appropriate for the current single Uvicorn worker deployment); a shared
 store (Redis/DB) should replace this when running multiple workers.
@@ -58,3 +58,5 @@ class LoginRateLimiter:
 
 
 login_rate_limiter = LoginRateLimiter()
+password_reset_request_limiter = LoginRateLimiter()
+password_reset_confirm_limiter = LoginRateLimiter()

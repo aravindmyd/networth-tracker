@@ -1,7 +1,8 @@
 """Resend-compatible transactional email delivery via an async HTTP client.
 
-Delivery is opt-in: when ``WT_EMAIL_API_KEY`` is blank the client skips gracefully and
-callers keep their in-app notifications. Logs never include the API key, recipients,
+Used for optional reminder digests and password reset links. Delivery is opt-in: when
+``WT_EMAIL_API_KEY`` is blank the client skips gracefully and callers handle the skipped
+result (reminders keep in-app notifications). Logs never include the API key, recipients,
 subject or message body.
 """
 
@@ -53,10 +54,10 @@ async def send_email(
         recipients = [str(address).strip() for address in to if str(address).strip()]
 
     if not settings.email_configured:
-        logger.info("Reminder email skipped: email is not configured")
+        logger.info("Email skipped: email is not configured")
         return EmailResult("skipped", "not_configured")
     if not recipients:
-        logger.info("Reminder email skipped: no active recipients")
+        logger.info("Email skipped: no active recipients")
         return EmailResult("skipped", "no_recipients")
 
     payload = {
@@ -75,17 +76,17 @@ async def send_email(
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
             response = await client.post(settings.email_api_url, json=payload, headers=headers)
     except httpx.TimeoutException:
-        logger.warning("Reminder email delivery timed out")
+        logger.warning("Email delivery timed out")
         return EmailResult("failed", "timeout")
     except httpx.HTTPError as exc:
-        logger.warning("Reminder email delivery failed (%s)", type(exc).__name__)
+        logger.warning("Email delivery failed (%s)", type(exc).__name__)
         return EmailResult("failed", type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 - delivery must never break the reminder job
-        logger.warning("Reminder email delivery failed (%s)", type(exc).__name__)
+        logger.warning("Email delivery failed (%s)", type(exc).__name__)
         return EmailResult("failed", type(exc).__name__)
 
     if response.is_success:
-        logger.info("Reminder email accepted by provider")
+        logger.info("Email accepted by provider")
         return EmailResult("sent")
-    logger.warning("Reminder email rejected by provider (HTTP %s)", response.status_code)
+    logger.warning("Email rejected by provider (HTTP %s)", response.status_code)
     return EmailResult("failed", f"http_{response.status_code}")

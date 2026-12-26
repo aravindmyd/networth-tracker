@@ -173,7 +173,12 @@ def security_middleware(settings: Settings):
         headers = response.headers
         headers.setdefault("X-Content-Type-Options", "nosniff")
         headers.setdefault("X-Frame-Options", "DENY")
-        headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        referrer_policy = (
+            "no-referrer"
+            if request.url.path.rstrip("/") == "/reset-password"
+            else "strict-origin-when-cross-origin"
+        )
+        headers.setdefault("Referrer-Policy", referrer_policy)
         headers.setdefault(
             "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"
         )

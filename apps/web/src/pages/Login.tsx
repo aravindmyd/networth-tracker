@@ -100,6 +100,18 @@ export default function LoginPage() {
           <button type="submit" className="btn auth-submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
+          <p className="auth-forgot">
+            <Link
+              to={
+                nextPath
+                  ? `/forgot-password?next=${encodeURIComponent(nextPath)}`
+                  : '/forgot-password'
+              }
+              className="lnk"
+            >
+              Forgot password?
+            </Link>
+          </p>
         </form>
 
         <p className="auth-alt">

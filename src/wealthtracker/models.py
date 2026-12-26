@@ -297,6 +297,21 @@ class UserSession(Base):
     user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
+class PasswordResetToken(Base):
+    """Single-use, short-lived password reset token stored only as a SHA-256 hash."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
 class OAuthClient(Base):
     """Dynamically registered public OAuth 2.1 client (PKCE, no client secret)."""
 

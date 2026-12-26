@@ -11,6 +11,10 @@ _ISOLATED_ENV = (
     "WT_EMAIL_API_URL",
     "WT_EMAIL_API_KEY",
     "WT_STALE_VALUATION_DAYS",
+    "WT_PASSWORD_RESET_TTL_MIN",
+    "WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS",
+    "WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS",
+    "WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS",
 )
 
 # Root conftest is imported before test modules/subdirectory conftests (including module-level

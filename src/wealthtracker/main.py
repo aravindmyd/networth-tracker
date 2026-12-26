@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 
 from wealthtracker import models  # noqa: F401  (register tables on Base.metadata)
@@ -68,6 +69,20 @@ app.include_router(api_router)
 
 # MCP (Streamable HTTP) with OAuth 2.1 authentication and static-token fallback.
 app.mount("/mcp", mcp_auth_app(_mcp_app, settings))
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return validation errors without echoing request input or context values.
+
+    Pydantic/FastAPI's default handler includes ``input`` and ``ctx``, which can expose
+    plaintext passwords, reset tokens or other submitted secrets in 422 responses.
+    """
+    detail = [
+        {key: error[key] for key in ("type", "loc", "msg") if key in error}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 @app.exception_handler(NotFoundError)

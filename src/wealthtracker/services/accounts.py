@@ -13,6 +13,7 @@ from wealthtracker.auth.passwords import (
     verify_password,
 )
 from wealthtracker.models import Household, Owner, User, UserSession
+from wealthtracker.oauth import revoke_user_oauth_grants
 from wealthtracker.schemas import HouseholdUpdate, OwnerCreate, OwnerUpdate
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
@@ -160,6 +161,7 @@ async def change_password(
     ).scalars()
     for row in others:
         row.revoked_at = now
+    await revoke_user_oauth_grants(session, user.id, now)
     await record_activity(
         session,
         household_id=user.household_id,

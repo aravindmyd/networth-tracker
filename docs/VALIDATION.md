@@ -8,17 +8,45 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 338 passed
+just test        # pytest -q  → currently 370 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the combined Batch 1 + recurring-investments checkpoint: **338 passed**, `ruff` clean, `mypy` clean,
+Expected after the combined Batch 1 + recurring-investments checkpoint: **370 passed**, `ruff` clean, `mypy` clean,
 SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
 email delivery is attempted in tests. Integration tests run against SQLite; the per-household
 `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
 reruns, not by a multi-worker PostgreSQL race test. See the OAuth validation section below for
 exact OAuth checks run.
+
+### Password reset validation (2026-12-26, review hardening included)
+
+Actual results after adding self-service password reset and review fixes (migration
+`9f4c2a7b1e5d`; password-reset branch checkpoint 351 passed, combined with recurring automation now 370 passed):
+- `ruff check src tests` — all checks passed.
+- `mypy src` — success, no issues found in 71 source files.
+- `pytest -q` — **351 passed** (319 baseline + 32 new password-reset/migration/unit tests).
+- `npm run typecheck && npm run build` — passed (Vite production build succeeded; only the
+  existing chunk-size advisory was printed).
+- `npm run test:navigation` — 4 Node tests passed (reset routes rejected as `next` targets,
+  reset-token query stripping helper covered, backend-path detection).
+- `git diff --check` — clean.
+- Migration tests: fresh `alembic upgrade head`, downgrade to `3c9f2a7b1d4e`, re-upgrade,
+  populated pre-upgrade data preservation on SQLite, model DDL/index compilation for
+  PostgreSQL and SQLite, and PostgreSQL `SELECT ... FOR UPDATE` compile check for confirm.
+  Live PostgreSQL execution was not run in this sandbox.
+- Review hardening covered by tests: global 422 sanitization strips `input`/`ctx` (no
+  password/token echo on reset/register/login validation failures); background email task
+  leaves committed token + `pending` audit before delivery and updates status after mocked
+  success/failure; unconfigured email and `no_public_base_url` create no token and audit
+  skipped with reason; configured `WT_PUBLIC_BASE_URL` wins over spoofed Host and only
+  loopback dev fallback is accepted (arbitrary/malformed Host rejected); reset and normal
+  change-password revoke OAuth/MCP access+refresh tokens and delete pending auth codes;
+  stale reset rows are purged; `/reset-password` sends `Referrer-Policy: no-referrer`.
+- No live email delivery or browser E2E smoke was performed; reset email delivery is covered
+  with mocked senders/transports, and the SPA pages were typechecked/built only (token URL
+  scrubbing is covered via the navigation helper test, not a live browser).
 
 ### Recurring monthly investments validation (2026-12-26)
 
@@ -376,7 +404,10 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 
 | `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite |
 | `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management, 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
-| `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e`: fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
+| `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `9f4c2a7b1e5d`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
+| `tests/integration/test_password_reset.py` | Password reset API/security: enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
+| `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d`: fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
+| `tests/unit/test_password_reset_service.py` | Reset base-URL selection/validation (configured public origin, loopback-only dev fallback, non-loopback/malformed rejection, production missing), reset link/email content, mocked Resend payload/headers/log hygiene, unconfigured skip, password payload masking |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
 separately against SQLite (and will be run against Postgres via `just migrate`). The CLI migration test
@@ -387,9 +418,10 @@ also exercises the real Alembic environment via the packaged entry point.
 Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no live Postgres or
 browser E2E in this sandbox):
 
-- Automated: 319 tests pass (`pytest -q`), `ruff check src tests` clean, `mypy src` clean,
-  `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run test:navigation`
-  (3 Node tests) passes, migration tests pass.
+- Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); the current
+  combined suite after the password-reset branch is **351 passed**. `ruff check src tests`
+  clean, `mypy src` clean, `npm run typecheck` and `npm run build` clean for `apps/web`,
+  `npm run test:navigation` (4 Node tests) passes, migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).
@@ -454,7 +486,9 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes).
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes) → `9f4c2a7b1e5d` password_reset_tokens (unique SHA-256 token_hash, user/household FKs, expires_at, used_at, revoked_at, created_at).
+
+Migration `9f4c2a7b1e5d` adds `password_reset_tokens`; verified via `tests/integration/test_password_reset_migration.py` (fresh upgrade/downgrade/re-upgrade, existing-data preservation on SQLite, PostgreSQL/SQLite DDL compile); live PostgreSQL execution remains a deploy/CI check.
 
 Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified). Migration `0475fd7ba6ba` adds `assets.monthly_investment_paise` with server default 0 (verified via fresh `alembic upgrade head` and existing rows default to 0). Migration `3c9f2a7b1d4e` adds the three OAuth 2.1 tables; verified via `tests/integration/test_oauth_migration.py` (fresh upgrade/downgrade/re-upgrade and populated pre-upgrade database preservation on SQLite); PostgreSQL execution remains a deploy/CI check.
 
@@ -502,7 +536,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Loan payment correction: remove the latest payment on active loans with confirmation and balance/schedule recalculation; prepayments rejected, gold-loan payments replayed, audit `loan.payment_removed`, terms unlock after all payments are removed (when no prepayment remains)
 - [x] React + Vite SPA (`apps/web`) integrated with the API
 - [x] OAuth 2.1 for MCP (metadata, PKCE auth-code flow, consent screen, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens, household binding, static fallback, token list/revoke API); Batch 2 Agent access management UI + REST agent tokens remain planned
-- [ ] User invites / multiple logins per household; password reset; session-management UI; 2FA
+- [x] Self-service password reset / forgot password (hashed single-use expiring tokens, email delivery via existing Resend-compatible settings, enumeration-safe request, throttling, all-session revocation, SPA `/forgot-password` and `/reset-password`)
+- [ ] User invites / multiple logins per household; 2FA; forced rotation for legacy weak passwords
 - [x] Month-end auto snapshots; `GET /api/v1/upcoming` + Dashboard "Coming up"
 - [x] Daily reminder job, in-app notifications and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)
 - [ ] Optional Indian retail metal-rate provider/markup

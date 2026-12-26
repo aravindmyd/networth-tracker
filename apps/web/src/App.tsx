@@ -8,6 +8,7 @@ import AssetsPage from './pages/Assets';
 import BusinessDetailPage from './pages/BusinessDetail';
 import BusinessesPage from './pages/Businesses';
 import DashboardPage from './pages/Dashboard';
+import ForgotPasswordPage from './pages/ForgotPassword';
 import HistoryPage from './pages/History';
 import InsurancePage from './pages/Insurance';
 import LoanDetailPage from './pages/LoanDetail';
@@ -16,6 +17,7 @@ import LoginPage from './pages/Login';
 import NotificationsPage from './pages/Notifications';
 import OAuthConsentPage from './pages/OAuthConsent';
 import RegisterPage from './pages/Register';
+import ResetPasswordPage from './pages/ResetPassword';
 import SettingsPage from './pages/Settings';
 
 function NotFoundPage() {
@@ -44,6 +46,8 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route element={<RequireAuth />}>
               <Route path="/oauth/consent" element={<OAuthConsentPage />} />
               <Route

@@ -95,6 +95,12 @@ class Settings(BaseSettings):
 
     auth_max_login_attempts: int = 5
     auth_login_window_seconds: int = 300
+    # Self-service password reset (uses the Resend-compatible email settings below). Tokens are
+    # stored as SHA-256 hashes only, single-use and short-lived (1–1440 minutes, default 30).
+    password_reset_ttl_min: int = Field(default=30, ge=1, le=1440)
+    password_reset_request_max_requests: int = Field(default=5, ge=1, le=10000)
+    password_reset_confirm_max_attempts: int = Field(default=10, ge=1, le=10000)
+    password_reset_rate_limit_window_seconds: int = Field(default=900, ge=1, le=86400)
     # Comma-separated extra origins allowed for unsafe API requests; development also allows
     # the local Vite dev/preview origins.
     allowed_origins: str = ""

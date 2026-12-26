@@ -337,6 +337,47 @@ async def revoke_access_tokens_in_family(
     )
 
 
+async def revoke_user_oauth_grants(
+    session: AsyncSession, user_id: int, now: datetime | None = None
+) -> tuple[int, int]:
+    """Revoke all active OAuth access/refresh tokens and pending auth codes for a user.
+
+    Used when credentials change (password reset/change) so previously issued MCP tokens
+    and half-finished authorization flows cannot outlive the old password. Used auth codes
+    are kept for replay detection.
+    """
+    timestamp = now or utcnow()
+    tokens = (
+        (
+            await session.execute(
+                select(OAuthToken).where(
+                    OAuthToken.user_id == user_id,
+                    OAuthToken.revoked_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for token in tokens:
+        token.revoked_at = timestamp
+    codes = (
+        (
+            await session.execute(
+                select(OAuthAuthCode).where(
+                    OAuthAuthCode.user_id == user_id,
+                    OAuthAuthCode.used_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for code in codes:
+        await session.delete(code)
+    return len(tokens), len(codes)
+
+
 async def purge_expired_oauth_records(
     session: AsyncSession, now: datetime | None = None
 ) -> None:

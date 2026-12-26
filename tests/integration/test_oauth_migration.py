@@ -10,6 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "0475fd7ba6ba"
+CURRENT_HEAD = "9f4c2a7b1e5d"  # OAuth revision 3c9f2a7b1d4e + password_reset_tokens
 
 
 def _config() -> Config:
@@ -68,7 +69,7 @@ def test_oauth_migration_fresh_upgrade_downgrade_and_reupgrade(tmp_path, monkeyp
             for row in connection.execute("PRAGMA foreign_key_list(oauth_tokens)")
         }
     assert {"oauth_clients", "oauth_auth_codes", "oauth_tokens"} <= tables
-    assert revision == ("3c9f2a7b1d4e",)
+    assert revision == (CURRENT_HEAD,)
     assert {
         "client_id",
         "client_name",
