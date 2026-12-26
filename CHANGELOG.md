@@ -31,6 +31,9 @@ All notable changes to Wealth Tracker are documented here. The format follows
   without mutating ORM rows, so concurrent Dashboard requests no longer autoflush competing
   `UPDATE loans` statements (which could deadlock on PostgreSQL). Write paths still persist
   the refreshed balances.
+- **Real-estate XIRR hidden by legacy valuation date**: older assets whose `valuation_on`
+  defaulted to `acquired_on` now treat the latest value as of today when the valuation date
+  is missing or too close to acquisition, so XIRR appears once a valid acquired date exists.
 
 ### Changed
 

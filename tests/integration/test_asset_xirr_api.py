@@ -140,3 +140,28 @@ async def test_short_history_hides_one_day_xirr_but_feeds_portfolio(client):
     assert networth["portfolio_xirr_pct"] is not None
     assert networth["asset_count"] == 3
     assert networth["xirr_asset_count"] == 3
+
+
+async def test_real_estate_xirr_with_legacy_valuation_date_equal_to_acquired(client):
+    await register(client, email="realestate@example.com")
+    headers = csrf(client)
+    acquired = date.today() - timedelta(days=1825)
+    created = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "real_estate",
+            "name": "Legacy flat",
+            "invested_paise": 50_000_000,
+            "current_value_paise": 90_000_000,
+            "acquired_on": acquired.isoformat(),
+            # Old records often have valuation_on equal to acquired_on (former default).
+            "valuation_on": acquired.isoformat(),
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+
+    rows = {row["name"]: row for row in (await client.get("/api/v1/assets")).json()}
+    assert rows["Legacy flat"]["xirr_pct"] is not None
+    detail = (await client.get(f"/api/v1/assets/{created.json()['id']}")).json()
+    assert detail["xirr_pct"] == rows["Legacy flat"]["xirr_pct"]

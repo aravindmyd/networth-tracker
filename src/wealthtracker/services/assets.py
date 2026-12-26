@@ -695,8 +695,13 @@ async def asset_xirr_pct(
     )
     if invested <= 0 or current <= 0 or asset.acquired_on is None:
         return None
-    as_of = asset.valuation_on or today
-    if as_of < asset.acquired_on or (as_of - asset.acquired_on).days < MIN_XIRR_DAYS:
+    as_of = asset.valuation_on
+    # Older records defaulted valuation_on to acquired_on (or it was never updated). Treat
+    # the latest known current value as of today when there is no meaningful valuation date,
+    # otherwise a perfectly valid acquired date would hide XIRR forever.
+    if as_of is None or (as_of - asset.acquired_on).days < MIN_XIRR_DAYS:
+        as_of = today
+    if (as_of - asset.acquired_on).days < MIN_XIRR_DAYS:
         return None
     return _format_xirr(xirr([(asset.acquired_on, -invested), (as_of, current)]))
 
