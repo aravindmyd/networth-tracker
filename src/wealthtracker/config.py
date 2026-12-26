@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Comma-separated extra origins allowed for unsafe API requests; development also allows
     # the local Vite dev/preview origins.
     allowed_origins: str = ""
+    # Maximum JSON import request body size in bytes (protects the import endpoint from
+    # oversized payloads before validation; default 10 MiB).
+    import_max_bytes: int = 10 * 1024 * 1024
 
     # MCP interim bearer-token gate until OAuth 2.1 lands. In production MCP requires a token
     # (>= 32 chars) unless WT_MCP_ENABLED=false; in development an empty token allows local use.

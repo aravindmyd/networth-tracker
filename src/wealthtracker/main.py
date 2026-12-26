@@ -21,7 +21,11 @@ from wealthtracker.db import Base, get_engine, init_db
 from wealthtracker.jobs.scheduler import create_scheduler
 from wealthtracker.mcp.server import server as mcp_server
 from wealthtracker.resources import resolve_static_dir
-from wealthtracker.security import mcp_auth_app, security_middleware
+from wealthtracker.security import (
+    ImportBodyLimitMiddleware,
+    mcp_auth_app,
+    security_middleware,
+)
 from wealthtracker.services.errors import DomainError, NotFoundError
 
 settings = Settings()
@@ -54,6 +58,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.middleware("http")(csrf_middleware)
+app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).
 app.middleware("http")(security_middleware(settings))
 

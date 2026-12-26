@@ -112,6 +112,35 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return (await response.json()) as T;
 }
 
+async function downloadFile(path: string): Promise<{ blob: Blob; filename: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      headers: { Accept: '*/*' },
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
+  }
+  if (response.status === 401) {
+    const detail = await extractError(response, 'Your session has expired. Sign in again.');
+    unauthorizedHandler?.();
+    throw new ApiError(401, detail);
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      await extractError(response, `Download failed (${response.status}).`),
+    );
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const match = /filename="([^"]+)"/.exec(disposition);
+  return {
+    blob: await response.blob(),
+    filename: match?.[1] ?? 'wealth-tracker-export',
+  };
+}
+
 // --- Types (mirror src/wealthtracker/schemas.py) ---
 
 export interface User {
@@ -542,6 +571,16 @@ export type MetalRateKey =
 
 export type MetalOverrideInput = Partial<Record<MetalRateKey, string>>;
 
+export type ImportMode = 'merge' | 'replace';
+
+export interface ImportResult {
+  mode: ImportMode;
+  household_updated: boolean;
+  imported: Record<string, number>;
+  skipped: Record<string, number>;
+  message: string;
+}
+
 // --- Endpoints ---
 
 export const api = {
@@ -715,4 +754,16 @@ export const api = {
   setMetalOverride: (body: MetalOverrideInput) =>
     request<MetalRates>('/metal-rates/override', { method: 'PUT', body }),
   refreshMetalRates: () => request<MetalRates>('/metal-rates/refresh', { method: 'POST' }),
+
+  // Backup / export / import
+  exportJson: () => downloadFile('/export'),
+  exportCsv: (module: string) => downloadFile(`/export/${encodeURIComponent(module)}.csv`),
+  importData: (payload: unknown, mode: ImportMode = 'merge', confirm?: string) => {
+    const query = new URLSearchParams({ mode });
+    if (confirm) query.set('confirm', confirm);
+    return request<ImportResult>(`/import?${query.toString()}`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
 };

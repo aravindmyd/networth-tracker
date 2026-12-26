@@ -1,0 +1,1731 @@
+"""Household export and import (JSON backup/restore and CSV module exports).
+
+JSON export is a versioned representation of the current household's ledger (excluding
+auth/machine data, global metal rates and reduced activity detail: entity references and
+before/after payloads are not exported). Import supports two explicit modes:
+
+- ``merge`` (default): non-destructive; reuses/adds owners, skips existing custom views,
+  upserts income by (month, owner), updates unlocked snapshots by month, and appends assets,
+  loans, policies and their history as new records.
+- ``replace``: destructive full restore of the current household's ledger (owners, custom
+  views, assets + ledgers/valuations/disposals, loans + schedules/payments, insurance
+  policies + premiums, income, snapshots and activity summaries). Login users, sessions and
+  agent tokens are never exported or deleted; global metal rates are never touched.
+
+CSV exports are flat, per-module files with integer paise amounts, ISO dates and JSON-encoded
+nested fields; cells that could be interpreted as spreadsheet formulas are prefixed with ``'``.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from wealthtracker.models import (
+    ActivityEvent,
+    Asset,
+    AssetValuation,
+    BusinessTransaction,
+    CustomView,
+    Disposal,
+    Household,
+    IncomeRecord,
+    InsurancePolicy,
+    InvestmentTransaction,
+    Loan,
+    LoanPayment,
+    LoanScheduleItem,
+    MonthlySnapshot,
+    Owner,
+    PremiumPayment,
+)
+from wealthtracker.schemas import (
+    EXPORT_FORMAT,
+    EXPORT_VERSION,
+    ExportActivity,
+    ExportAsset,
+    ExportBusinessTransaction,
+    ExportCustomView,
+    ExportDisposal,
+    ExportHousehold,
+    ExportIncome,
+    ExportInvestmentTransaction,
+    ExportLoan,
+    ExportLoanPayment,
+    ExportOwner,
+    ExportPayload,
+    ExportPolicy,
+    ExportPremiumPayment,
+    ExportScheduleItem,
+    ExportSnapshot,
+    ExportValuation,
+    ImportResult,
+)
+from wealthtracker.services.audit import record_activity
+from wealthtracker.services.errors import DomainError, NotFoundError
+
+ImportMode = Literal["merge", "replace"]
+MAX_OWNER_NAME_LENGTH = 80
+MAX_IMPORT_ROWS = 100_000
+_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_ASSET_CATEGORIES = {
+    "business",
+    "real_estate",
+    "nps",
+    "epf",
+    "fd",
+    "rd",
+    "gold",
+    "silver",
+    "stocks",
+    "mutual_funds",
+    "bank",
+    "cash",
+    "other",
+}
+_INVESTMENT_CATEGORIES = ("nps", "epf", "stocks", "mutual_funds")
+_ASSET_STATUSES = {"active", "sold", "archived"}
+_LOAN_TYPES = {"personal", "shop", "gold", "other"}
+_LOAN_STATUSES = {"active", "closed"}
+_POLICY_CATEGORIES = {"life", "health", "vehicle", "other"}
+_POLICY_FREQUENCIES = {"monthly", "quarterly", "half_yearly", "semi_annual", "annual", "yearly"}
+_POLICY_STATUSES = {"active", "lapsed", "matured", "cancelled"}
+_BUSINESS_KINDS = {"investment", "profit", "capital_withdrawal"}
+_INVESTMENT_KINDS = {"investment", "redemption", "value_update"}
+_LIST_LIMITS = {
+    "owners": 1000,
+    "custom_views": 1000,
+    "assets": 20000,
+    "loans": 10000,
+    "insurance_policies": 10000,
+    "income": 20000,
+    "snapshots": 5000,
+    "activity": 50000,
+}
+_PER_ASSET_LIMITS = {
+    "owner_allocations": 100,
+    "valuations": 10000,
+    "disposals": 2000,
+    "business_transactions": 50000,
+    "investment_transactions": 50000,
+}
+_PER_LOAN_LIMITS = {"schedule": 5000, "payments": 50000}
+_PER_POLICY_LIMITS = {"premiums": 50000}
+
+CSV_EXPORT_MODULES = (
+    "assets",
+    "valuations",
+    "loans",
+    "loan_payments",
+    "insurance",
+    "premiums",
+    "income",
+    "business_transactions",
+    "investment_transactions",
+    "snapshots",
+    "owners",
+    "custom_views",
+)
+
+_CSV_HEADERS: dict[str, list[str]] = {
+    "assets": [
+        "id",
+        "category",
+        "name",
+        "status",
+        "acquired_on",
+        "valuation_on",
+        "invested_paise",
+        "current_value_paise",
+        "monthly_investment_paise",
+        "owner_allocations",
+        "notes",
+        "details",
+    ],
+    "valuations": ["id", "asset_id", "asset_name", "on", "value_paise", "source", "note"],
+    "loans": [
+        "id",
+        "type",
+        "name",
+        "lender",
+        "owner",
+        "principal_paise",
+        "annual_rate_pct",
+        "tenure_months",
+        "emi_paise",
+        "first_due_on",
+        "start_on",
+        "maturity_on",
+        "opening_paid_instalments",
+        "outstanding_principal_paise",
+        "remaining_total_paise",
+        "status",
+        "closed_on",
+        "closure_type",
+        "collateral",
+    ],
+    "loan_payments": [
+        "id",
+        "loan_id",
+        "loan_name",
+        "on",
+        "amount_paise",
+        "principal_paise",
+        "interest_paise",
+        "fees_paise",
+        "mode",
+        "note",
+        "is_prepayment",
+    ],
+    "insurance": [
+        "id",
+        "category",
+        "name",
+        "owner",
+        "insurer",
+        "policy_no",
+        "covered",
+        "sum_insured_paise",
+        "premium_paise",
+        "frequency",
+        "next_due_on",
+        "status",
+        "due_rule",
+    ],
+    "premiums": ["id", "policy_id", "policy_name", "on", "amount_paise", "period_covered", "note"],
+    "income": ["id", "month", "owner", "take_home_paise"],
+    "business_transactions": [
+        "id",
+        "asset_id",
+        "asset_name",
+        "kind",
+        "owner",
+        "on",
+        "amount_paise",
+        "reinvested_paise",
+        "note",
+    ],
+    "investment_transactions": [
+        "id",
+        "asset_id",
+        "asset_name",
+        "kind",
+        "on",
+        "amount_paise",
+        "note",
+    ],
+    "snapshots": [
+        "id",
+        "month",
+        "source",
+        "assets_paise",
+        "liabilities_paise",
+        "net_worth_paise",
+        "invested_paise",
+        "note",
+        "locked",
+    ],
+    "owners": ["id", "name", "active"],
+    "custom_views": ["id", "name", "members"],
+}
+
+
+# ---------------------------------------------------------------------------
+# Export helpers
+# ---------------------------------------------------------------------------
+
+
+async def _rows_by_key(
+    session: AsyncSession, model: Any, column: Any, keys: list[int], order_by: Any
+) -> dict[int, list[Any]]:
+    grouped: dict[int, list[Any]] = {key: [] for key in keys}
+    if not keys:
+        return grouped
+    rows = (
+        (
+            await session.execute(
+                select(model).where(column.in_(keys)).order_by(*order_by)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        grouped.setdefault(getattr(row, column.key), []).append(row)
+    return grouped
+
+
+async def build_export(session: AsyncSession, household_id: int) -> ExportPayload:
+    """Build the full JSON export for a household (excluding auth/machine data)."""
+    household = await session.get(Household, household_id)
+    if household is None:
+        raise NotFoundError("household not found")
+
+    owners = list(
+        (
+            await session.execute(
+                select(Owner).where(Owner.household_id == household_id).order_by(Owner.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    views = list(
+        (
+            await session.execute(
+                select(CustomView)
+                .where(CustomView.household_id == household_id)
+                .order_by(CustomView.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assets = list(
+        (
+            await session.execute(
+                select(Asset).where(Asset.household_id == household_id).order_by(Asset.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    asset_ids = [asset.id for asset in assets]
+    valuations = await _rows_by_key(
+        session,
+        AssetValuation,
+        AssetValuation.asset_id,
+        asset_ids,
+        [AssetValuation.on, AssetValuation.id],
+    )
+    disposals = await _rows_by_key(
+        session,
+        Disposal,
+        Disposal.asset_id,
+        asset_ids,
+        [Disposal.on, Disposal.id],
+    )
+    business_txns = await _rows_by_key(
+        session,
+        BusinessTransaction,
+        BusinessTransaction.asset_id,
+        asset_ids,
+        [BusinessTransaction.on, BusinessTransaction.id],
+    )
+    investment_txns = await _rows_by_key(
+        session,
+        InvestmentTransaction,
+        InvestmentTransaction.asset_id,
+        asset_ids,
+        [InvestmentTransaction.on, InvestmentTransaction.id],
+    )
+
+    export_assets: list[ExportAsset] = []
+    for asset in assets:
+        export_assets.append(
+            ExportAsset(
+                category=asset.category,
+                name=asset.name,
+                owner_allocations=dict(asset.owner_allocations or {}),
+                acquired_on=asset.acquired_on,
+                invested_paise=int(asset.invested_paise or 0),
+                current_value_paise=int(asset.current_value_paise or 0),
+                monthly_investment_paise=int(asset.monthly_investment_paise or 0),
+                valuation_on=asset.valuation_on,
+                status=asset.status,
+                notes=asset.notes,
+                details=dict(asset.details or {}),
+                valuations=[
+                    ExportValuation(
+                        on=row.on,
+                        value_paise=int(row.value_paise),
+                        source=row.source,
+                        note=row.note,
+                    )
+                    for row in valuations.get(asset.id, [])
+                ],
+                disposals=[
+                    ExportDisposal(
+                        on=row.on,
+                        quantity_sold=row.quantity_sold,
+                        proceeds_paise=int(row.proceeds_paise),
+                        expenses_paise=int(row.expenses_paise or 0),
+                        cost_basis_paise=int(row.cost_basis_paise or 0),
+                        note=row.note,
+                    )
+                    for row in disposals.get(asset.id, [])
+                ],
+                business_transactions=[
+                    ExportBusinessTransaction(
+                        kind=row.kind,
+                        owner=row.owner,
+                        on=row.on,
+                        amount_paise=int(row.amount_paise),
+                        reinvested_paise=int(row.reinvested_paise or 0),
+                        note=row.note,
+                    )
+                    for row in business_txns.get(asset.id, [])
+                ],
+                investment_transactions=[
+                    ExportInvestmentTransaction(
+                        kind=row.kind,
+                        on=row.on,
+                        amount_paise=int(row.amount_paise),
+                        note=row.note,
+                    )
+                    for row in investment_txns.get(asset.id, [])
+                ],
+            )
+        )
+
+    loans = list(
+        (
+            await session.execute(
+                select(Loan).where(Loan.household_id == household_id).order_by(Loan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    loan_ids = [loan.id for loan in loans]
+    schedules = await _rows_by_key(
+        session,
+        LoanScheduleItem,
+        LoanScheduleItem.loan_id,
+        loan_ids,
+        [LoanScheduleItem.number, LoanScheduleItem.id],
+    )
+    payments = await _rows_by_key(
+        session,
+        LoanPayment,
+        LoanPayment.loan_id,
+        loan_ids,
+        [LoanPayment.on, LoanPayment.id],
+    )
+    export_loans = [
+        ExportLoan(
+            type=loan.type,
+            name=loan.name,
+            lender=loan.lender,
+            owner=loan.owner,
+            principal_paise=int(loan.principal_paise),
+            annual_rate_pct=Decimal(loan.annual_rate_pct),
+            tenure_months=int(loan.tenure_months),
+            emi_paise=int(loan.emi_paise),
+            first_due_on=loan.first_due_on,
+            start_on=loan.start_on,
+            maturity_on=loan.maturity_on,
+            opening_paid_instalments=int(loan.opening_paid_instalments),
+            outstanding_principal_paise=int(loan.outstanding_principal_paise),
+            remaining_total_paise=int(loan.remaining_total_paise),
+            status=loan.status,
+            closed_on=loan.closed_on,
+            closure_type=loan.closure_type,
+            collateral=dict(loan.collateral or {}),
+            schedule=[
+                ExportScheduleItem(
+                    number=int(item.number),
+                    due_on=item.due_on,
+                    emi_paise=int(item.emi_paise),
+                    principal_paise=int(item.principal_paise),
+                    interest_paise=int(item.interest_paise),
+                    balance_paise=int(item.balance_paise),
+                )
+                for item in schedules.get(loan.id, [])
+            ],
+            payments=[
+                ExportLoanPayment(
+                    on=payment.on,
+                    amount_paise=int(payment.amount_paise),
+                    principal_paise=int(payment.principal_paise),
+                    interest_paise=int(payment.interest_paise),
+                    fees_paise=int(payment.fees_paise),
+                    mode=payment.mode,
+                    note=payment.note,
+                    is_prepayment=bool(payment.is_prepayment),
+                )
+                for payment in payments.get(loan.id, [])
+            ],
+        )
+        for loan in loans
+    ]
+
+    policies = list(
+        (
+            await session.execute(
+                select(InsurancePolicy)
+                .where(InsurancePolicy.household_id == household_id)
+                .order_by(InsurancePolicy.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    policy_ids = [policy.id for policy in policies]
+    premiums = await _rows_by_key(
+        session,
+        PremiumPayment,
+        PremiumPayment.policy_id,
+        policy_ids,
+        [PremiumPayment.on, PremiumPayment.id],
+    )
+    export_policies = [
+        ExportPolicy(
+            category=policy.category,
+            name=policy.name,
+            owner=policy.owner,
+            insurer=policy.insurer,
+            policy_no=policy.policy_no,
+            covered=policy.covered,
+            sum_insured_paise=(
+                int(policy.sum_insured_paise) if policy.sum_insured_paise is not None else None
+            ),
+            premium_paise=int(policy.premium_paise),
+            frequency=policy.frequency,
+            due_rule=dict(policy.due_rule or {}),
+            next_due_on=policy.next_due_on,
+            status=policy.status,
+            premiums=[
+                ExportPremiumPayment(
+                    on=row.on,
+                    amount_paise=int(row.amount_paise),
+                    period_covered=row.period_covered,
+                    note=row.note,
+                )
+                for row in premiums.get(policy.id, [])
+            ],
+        )
+        for policy in policies
+    ]
+
+    income_rows = list(
+        (
+            await session.execute(
+                select(IncomeRecord)
+                .where(IncomeRecord.household_id == household_id)
+                .order_by(IncomeRecord.month, IncomeRecord.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    snapshot_rows = list(
+        (
+            await session.execute(
+                select(MonthlySnapshot)
+                .where(MonthlySnapshot.household_id == household_id)
+                .order_by(MonthlySnapshot.month, MonthlySnapshot.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    activity_rows = list(
+        (
+            await session.execute(
+                select(ActivityEvent)
+                .where(ActivityEvent.household_id == household_id)
+                .order_by(ActivityEvent.occurred_at, ActivityEvent.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return ExportPayload(
+        format=EXPORT_FORMAT,
+        version=EXPORT_VERSION,
+        exported_at=datetime.now(UTC),
+        household=ExportHousehold(
+            name=household.name,
+            timezone=household.timezone,
+            financial_year_start_month=int(household.financial_year_start_month),
+        ),
+        owners=[ExportOwner(name=owner.name, active=bool(owner.active)) for owner in owners],
+        custom_views=[
+            ExportCustomView(name=view.name, members=[str(m) for m in (view.members or [])])
+            for view in views
+        ],
+        assets=export_assets,
+        loans=export_loans,
+        insurance_policies=export_policies,
+        income=[
+            ExportIncome(month=row.month, owner=row.owner, take_home_paise=int(row.take_home_paise))
+            for row in income_rows
+        ],
+        snapshots=[
+            ExportSnapshot(
+                month=row.month,
+                source=row.source,
+                assets_paise=int(row.assets_paise),
+                liabilities_paise=int(row.liabilities_paise),
+                net_worth_paise=int(row.net_worth_paise),
+                invested_paise=int(row.invested_paise),
+                note=row.note,
+                locked=bool(row.locked),
+            )
+            for row in snapshot_rows
+        ],
+        activity=[
+            ExportActivity(
+                occurred_at=_ensure_utc(row.occurred_at),
+                actor=row.actor,
+                source=row.source,
+                action=row.action,
+                summary=row.summary,
+            )
+            for row in activity_rows
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# CSV export
+# ---------------------------------------------------------------------------
+
+
+def _csv_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float, Decimal)):
+        # Keep numeric cells numeric, including legitimate negative amounts.
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (dict, list)):
+        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    else:
+        text = str(value)
+    # Guard user-controlled text against spreadsheet formula injection, including text that
+    # begins with spaces/newlines before a formula prefix.
+    if text.lstrip(" \t\r\n").startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text
+    return text
+
+
+def _to_csv(headers: list[str], rows: list[list[Any]]) -> str:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow([_csv_cell(value) for value in row])
+    return buffer.getvalue()
+
+
+async def _household_names(
+    session: AsyncSession, model: Any, household_id: int
+) -> dict[int, str]:
+    rows = (
+        await session.execute(select(model.id, model.name).where(model.household_id == household_id))
+    ).all()
+    return {int(row_id): str(name) for row_id, name in rows}
+
+
+async def export_module_csv(
+    session: AsyncSession, household_id: int, module: str
+) -> str:
+    """Return CSV text for one household module. Raises NotFoundError for unknown module."""
+    if module not in CSV_EXPORT_MODULES:
+        raise NotFoundError("unknown export module")
+
+    headers = _CSV_HEADERS[module]
+    rows: list[list[Any]] = []
+
+    if module == "owners":
+        owners = (
+            await session.execute(
+                select(Owner).where(Owner.household_id == household_id).order_by(Owner.id)
+            )
+        ).scalars().all()
+        rows = [[o.id, o.name, o.active] for o in owners]
+    elif module == "custom_views":
+        views = (
+            await session.execute(
+                select(CustomView)
+                .where(CustomView.household_id == household_id)
+                .order_by(CustomView.id)
+            )
+        ).scalars().all()
+        rows = [[v.id, v.name, list(v.members or [])] for v in views]
+    elif module == "assets":
+        assets = (
+            await session.execute(
+                select(Asset).where(Asset.household_id == household_id).order_by(Asset.id)
+            )
+        ).scalars().all()
+        rows = [
+            [
+                a.id,
+                a.category,
+                a.name,
+                a.status,
+                a.acquired_on,
+                a.valuation_on,
+                int(a.invested_paise),
+                int(a.current_value_paise),
+                int(a.monthly_investment_paise),
+                dict(a.owner_allocations or {}),
+                a.notes,
+                dict(a.details or {}),
+            ]
+            for a in assets
+        ]
+    elif module == "valuations":
+        asset_names = await _household_names(session, Asset, household_id)
+        if asset_names:
+            vals = (
+                await session.execute(
+                    select(AssetValuation)
+                    .where(AssetValuation.asset_id.in_(list(asset_names)))
+                    .order_by(AssetValuation.asset_id, AssetValuation.on, AssetValuation.id)
+                )
+            ).scalars().all()
+            rows = [
+                [
+                    v.id,
+                    v.asset_id,
+                    asset_names.get(v.asset_id, ""),
+                    v.on,
+                    int(v.value_paise),
+                    v.source,
+                    v.note,
+                ]
+                for v in vals
+            ]
+    elif module == "loans":
+        loans = (
+            await session.execute(
+                select(Loan).where(Loan.household_id == household_id).order_by(Loan.id)
+            )
+        ).scalars().all()
+        rows = [
+            [
+                loan.id,
+                loan.type,
+                loan.name,
+                loan.lender,
+                loan.owner,
+                int(loan.principal_paise),
+                loan.annual_rate_pct,
+                int(loan.tenure_months),
+                int(loan.emi_paise),
+                loan.first_due_on,
+                loan.start_on,
+                loan.maturity_on,
+                int(loan.opening_paid_instalments),
+                int(loan.outstanding_principal_paise),
+                int(loan.remaining_total_paise),
+                loan.status,
+                loan.closed_on,
+                loan.closure_type,
+                dict(loan.collateral or {}),
+            ]
+            for loan in loans
+        ]
+    elif module == "loan_payments":
+        loan_names = await _household_names(session, Loan, household_id)
+        if loan_names:
+            pays = (
+                await session.execute(
+                    select(LoanPayment)
+                    .where(LoanPayment.loan_id.in_(list(loan_names)))
+                    .order_by(LoanPayment.loan_id, LoanPayment.on, LoanPayment.id)
+                )
+            ).scalars().all()
+            rows = [
+                [
+                    p.id,
+                    p.loan_id,
+                    loan_names.get(p.loan_id, ""),
+                    p.on,
+                    int(p.amount_paise),
+                    int(p.principal_paise),
+                    int(p.interest_paise),
+                    int(p.fees_paise),
+                    p.mode,
+                    p.note,
+                    p.is_prepayment,
+                ]
+                for p in pays
+            ]
+    elif module == "insurance":
+        policies = (
+            await session.execute(
+                select(InsurancePolicy)
+                .where(InsurancePolicy.household_id == household_id)
+                .order_by(InsurancePolicy.id)
+            )
+        ).scalars().all()
+        rows = [
+            [
+                p.id,
+                p.category,
+                p.name,
+                p.owner,
+                p.insurer,
+                p.policy_no,
+                p.covered,
+                int(p.sum_insured_paise) if p.sum_insured_paise is not None else None,
+                int(p.premium_paise),
+                p.frequency,
+                p.next_due_on,
+                p.status,
+                dict(p.due_rule or {}),
+            ]
+            for p in policies
+        ]
+    elif module == "premiums":
+        policy_names = await _household_names(session, InsurancePolicy, household_id)
+        if policy_names:
+            payments = (
+                await session.execute(
+                    select(PremiumPayment)
+                    .where(PremiumPayment.policy_id.in_(list(policy_names)))
+                    .order_by(PremiumPayment.policy_id, PremiumPayment.on, PremiumPayment.id)
+                )
+            ).scalars().all()
+            rows = [
+                [
+                    p.id,
+                    p.policy_id,
+                    policy_names.get(p.policy_id, ""),
+                    p.on,
+                    int(p.amount_paise),
+                    p.period_covered,
+                    p.note,
+                ]
+                for p in payments
+            ]
+    elif module == "income":
+        incomes = (
+            await session.execute(
+                select(IncomeRecord)
+                .where(IncomeRecord.household_id == household_id)
+                .order_by(IncomeRecord.month, IncomeRecord.id)
+            )
+        ).scalars().all()
+        rows = [
+            [i.id, i.month, i.owner, int(i.take_home_paise)] for i in incomes
+        ]
+    elif module == "business_transactions":
+        asset_names = await _household_names(session, Asset, household_id)
+        if asset_names:
+            txns = (
+                await session.execute(
+                    select(BusinessTransaction)
+                    .where(BusinessTransaction.asset_id.in_(list(asset_names)))
+                    .order_by(BusinessTransaction.asset_id, BusinessTransaction.on, BusinessTransaction.id)
+                )
+            ).scalars().all()
+            rows = [
+                [
+                    t.id,
+                    t.asset_id,
+                    asset_names.get(t.asset_id, ""),
+                    t.kind,
+                    t.owner,
+                    t.on,
+                    int(t.amount_paise),
+                    int(t.reinvested_paise),
+                    t.note,
+                ]
+                for t in txns
+            ]
+    elif module == "investment_transactions":
+        asset_names = await _household_names(session, Asset, household_id)
+        if asset_names:
+            investment_txns = (
+                await session.execute(
+                    select(InvestmentTransaction)
+                    .where(InvestmentTransaction.asset_id.in_(list(asset_names)))
+                    .order_by(
+                        InvestmentTransaction.asset_id,
+                        InvestmentTransaction.on,
+                        InvestmentTransaction.id,
+                    )
+                )
+            ).scalars().all()
+            rows = [
+                [t.id, t.asset_id, asset_names.get(t.asset_id, ""), t.kind, t.on, int(t.amount_paise), t.note]
+                for t in investment_txns
+            ]
+    elif module == "snapshots":
+        snapshots = (
+            await session.execute(
+                select(MonthlySnapshot)
+                .where(MonthlySnapshot.household_id == household_id)
+                .order_by(MonthlySnapshot.month, MonthlySnapshot.id)
+            )
+        ).scalars().all()
+        rows = [
+            [
+                s.id,
+                s.month,
+                s.source,
+                int(s.assets_paise),
+                int(s.liabilities_paise),
+                int(s.net_worth_paise),
+                int(s.invested_paise),
+                s.note,
+                s.locked,
+            ]
+            for s in snapshots
+        ]
+
+    return _to_csv(headers, rows)
+
+
+# ---------------------------------------------------------------------------
+# Import
+# ---------------------------------------------------------------------------
+
+
+def _ensure_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _text(
+    value: str | None, path: str, max_len: int, *, required: bool = True
+) -> str | None:
+    if value is None:
+        if required:
+            raise DomainError(f"{path} is required")
+        return None
+    if required and not value.strip():
+        raise DomainError(f"{path} is required")
+    if len(value) > max_len:
+        raise DomainError(f"{path} is too long (max {max_len} characters)")
+    return value
+
+
+def _non_negative(value: int, path: str) -> None:
+    if value < 0:
+        raise DomainError(f"{path} cannot be negative")
+
+
+def _positive(value: int, path: str) -> None:
+    if value <= 0:
+        raise DomainError(f"{path} must be positive")
+
+
+def _month_value(value: str, path: str) -> None:
+    if not _MONTH_RE.fullmatch(value):
+        raise DomainError(f"{path} must be in YYYY-MM format")
+
+
+def _validate_import_limits(payload: ExportPayload) -> None:
+    for key, limit in _LIST_LIMITS.items():
+        if len(getattr(payload, key)) > limit:
+            raise DomainError(f"{key}: too many entries (max {limit})")
+    referenced_owners: set[str] = {
+        owner.name.strip().lower() for owner in payload.owners if owner.name.strip()
+    }
+    for view in payload.custom_views:
+        referenced_owners.update(
+            member.strip().lower() for member in view.members if member.strip()
+        )
+    for asset in payload.assets:
+        referenced_owners.update(
+            str(key).strip().lower() for key in asset.owner_allocations if str(key).strip()
+        )
+        for txn in asset.business_transactions:
+            if txn.owner and txn.owner.strip():
+                referenced_owners.add(txn.owner.strip().lower())
+    for loan in payload.loans:
+        if loan.owner and loan.owner.strip():
+            referenced_owners.add(loan.owner.strip().lower())
+    for policy in payload.insurance_policies:
+        if policy.owner and policy.owner.strip():
+            referenced_owners.add(policy.owner.strip().lower())
+    for income in payload.income:
+        if income.owner and income.owner.strip():
+            referenced_owners.add(income.owner.strip().lower())
+    if len(referenced_owners) > _LIST_LIMITS["owners"]:
+        raise DomainError(
+            f"owners: too many referenced family members (max {_LIST_LIMITS['owners']})"
+        )
+    total = (
+        len(referenced_owners)
+        + len(payload.custom_views)
+        + len(payload.assets)
+        + len(payload.loans)
+        + len(payload.insurance_policies)
+        + len(payload.income)
+        + len(payload.snapshots)
+        + len(payload.activity)
+    )
+    for asset in payload.assets:
+        for key, limit in _PER_ASSET_LIMITS.items():
+            count = len(getattr(asset, key))
+            if count > limit:
+                raise DomainError(f"asset {asset.name!r}: too many {key} (max {limit})")
+            total += count
+    for loan in payload.loans:
+        for key, limit in _PER_LOAN_LIMITS.items():
+            count = len(getattr(loan, key))
+            if count > limit:
+                raise DomainError(f"loan {loan.name!r}: too many {key} (max {limit})")
+            total += count
+    for policy in payload.insurance_policies:
+        for key, limit in _PER_POLICY_LIMITS.items():
+            count = len(getattr(policy, key))
+            if count > limit:
+                raise DomainError(f"policy {policy.name!r}: too many {key} (max {limit})")
+            total += count
+    if total > MAX_IMPORT_ROWS:
+        raise DomainError(f"import has too many rows (max {MAX_IMPORT_ROWS})")
+
+
+def _validate_import_payload(payload: ExportPayload) -> None:
+    """Validate import business rules before any database writes."""
+    _validate_import_limits(payload)
+    household = payload.household
+    _text(household.name, "household.name", 120)
+    _text(household.timezone, "household.timezone", 64)
+    try:
+        ZoneInfo(household.timezone.strip())
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise DomainError("household.timezone is not a valid IANA timezone") from exc
+    if not 1 <= household.financial_year_start_month <= 12:
+        raise DomainError("household.financial_year_start_month must be between 1 and 12")
+
+    for index, owner in enumerate(payload.owners):
+        _text(owner.name, f"owners[{index}].name", MAX_OWNER_NAME_LENGTH)
+    for index, view in enumerate(payload.custom_views):
+        _text(view.name, f"custom_views[{index}].name", 80)
+        if not view.members:
+            raise DomainError(f"custom_views[{index}]: choose at least one family member")
+        if len(view.members) > 100:
+            raise DomainError(f"custom_views[{index}]: too many members (max 100)")
+        for member_index, member in enumerate(view.members):
+            _text(member, f"custom_views[{index}].members[{member_index}]", MAX_OWNER_NAME_LENGTH)
+
+    for a_index, asset in enumerate(payload.assets):
+        path = f"assets[{a_index}]"
+        category = _text(asset.category, f"{path}.category", 40)
+        assert category is not None
+        _text(asset.name, f"{path}.name", 160)
+        if category not in _ASSET_CATEGORIES:
+            raise DomainError(f"{path}.category: unknown asset category {category!r}")
+        if asset.status not in _ASSET_STATUSES:
+            raise DomainError(f"{path}.status: must be active, sold or archived")
+        if asset.notes is not None:
+            _text(asset.notes, f"{path}.notes", 1000, required=False)
+        for field in ("invested_paise", "current_value_paise", "monthly_investment_paise"):
+            _non_negative(getattr(asset, field), f"{path}.{field}")
+        if asset.monthly_investment_paise and category not in _INVESTMENT_CATEGORIES:
+            raise DomainError(
+                f"{path}.monthly_investment_paise is only allowed for NPS/EPF/stocks/mutual funds"
+            )
+        for owner_name, share in asset.owner_allocations.items():
+            _text(owner_name, f"{path}.owner_allocations", MAX_OWNER_NAME_LENGTH)
+            if isinstance(share, bool) or not isinstance(share, (int, float)):
+                raise DomainError(f"{path}.owner_allocations: shares must be numbers")
+            try:
+                share_decimal = Decimal(str(share))
+            except InvalidOperation as exc:
+                raise DomainError(f"{path}.owner_allocations: invalid share") from exc
+            if not share_decimal.is_finite():
+                raise DomainError(f"{path}.owner_allocations: shares must be finite numbers")
+            if share_decimal < 0 or share_decimal > 100:
+                raise DomainError(f"{path}.owner_allocations: shares must be between 0 and 100")
+        if asset.business_transactions and category != "business":
+            raise DomainError(
+                f"{path}.business_transactions are only allowed for business assets"
+            )
+        if asset.investment_transactions and category not in _INVESTMENT_CATEGORIES:
+            raise DomainError(
+                f"{path}.investment_transactions are only allowed for "
+                "NPS/EPF/stocks/mutual funds"
+            )
+        if asset.valuations and (
+            category == "business" or category in _INVESTMENT_CATEGORIES
+        ):
+            raise DomainError(
+                f"{path}.valuations are not allowed for business or investment-ledger assets"
+            )
+        if asset.disposals and (
+            category == "business" or category in _INVESTMENT_CATEGORIES
+        ):
+            raise DomainError(
+                f"{path}.disposals are not allowed for business or investment-ledger assets"
+            )
+        for v_index, valuation in enumerate(asset.valuations):
+            v_path = f"{path}.valuations[{v_index}]"
+            _non_negative(valuation.value_paise, f"{v_path}.value_paise")
+            _text(valuation.source, f"{v_path}.source", 20)
+            if valuation.note is not None:
+                _text(valuation.note, f"{v_path}.note", 500, required=False)
+        for d_index, disposal in enumerate(asset.disposals):
+            d_path = f"{path}.disposals[{d_index}]"
+            _non_negative(disposal.proceeds_paise, f"{d_path}.proceeds_paise")
+            _non_negative(disposal.expenses_paise, f"{d_path}.expenses_paise")
+            _non_negative(disposal.cost_basis_paise, f"{d_path}.cost_basis_paise")
+            if disposal.quantity_sold is not None and disposal.quantity_sold < 0:
+                raise DomainError(f"{d_path}.quantity_sold cannot be negative")
+            if disposal.note is not None:
+                _text(disposal.note, f"{d_path}.note", 500, required=False)
+        for b_index, txn in enumerate(asset.business_transactions):
+            b_path = f"{path}.business_transactions[{b_index}]"
+            if txn.kind not in _BUSINESS_KINDS:
+                raise DomainError(f"{b_path}.kind: unknown business transaction kind")
+            _positive(txn.amount_paise, f"{b_path}.amount_paise")
+            _non_negative(txn.reinvested_paise, f"{b_path}.reinvested_paise")
+            if txn.kind == "profit":
+                if txn.reinvested_paise > txn.amount_paise:
+                    raise DomainError(f"{b_path}.reinvested_paise cannot exceed amount_paise")
+            elif txn.reinvested_paise:
+                raise DomainError(f"{b_path}.reinvested_paise is only allowed for profit entries")
+            if txn.owner is not None:
+                _text(txn.owner, f"{b_path}.owner", MAX_OWNER_NAME_LENGTH, required=False)
+            if txn.note is not None:
+                _text(txn.note, f"{b_path}.note", 500, required=False)
+        for i_index, inv_txn in enumerate(asset.investment_transactions):
+            i_path = f"{path}.investment_transactions[{i_index}]"
+            if inv_txn.kind not in _INVESTMENT_KINDS:
+                raise DomainError(f"{i_path}.kind: unknown investment transaction kind")
+            _non_negative(inv_txn.amount_paise, f"{i_path}.amount_paise")
+            if inv_txn.kind in ("investment", "redemption"):
+                _positive(inv_txn.amount_paise, f"{i_path}.amount_paise")
+            if inv_txn.note is not None:
+                _text(inv_txn.note, f"{i_path}.note", 500, required=False)
+
+    for l_index, loan in enumerate(payload.loans):
+        path = f"loans[{l_index}]"
+        loan_type = _text(loan.type, f"{path}.type", 20)
+        assert loan_type is not None
+        if loan_type not in _LOAN_TYPES:
+            raise DomainError(f"{path}.type: unknown loan type {loan_type!r}")
+        _text(loan.name, f"{path}.name", 160)
+        _text(loan.lender, f"{path}.lender", 160, required=False)
+        _text(loan.owner, f"{path}.owner", MAX_OWNER_NAME_LENGTH, required=False)
+        _text(loan.closure_type, f"{path}.closure_type", 20, required=False)
+        for field in (
+            "principal_paise",
+            "tenure_months",
+            "emi_paise",
+            "opening_paid_instalments",
+            "outstanding_principal_paise",
+            "remaining_total_paise",
+        ):
+            _non_negative(getattr(loan, field), f"{path}.{field}")
+        if loan.annual_rate_pct < 0 or loan.annual_rate_pct > 1000:
+            raise DomainError(f"{path}.annual_rate_pct must be between 0 and 1000")
+        if loan.status not in _LOAN_STATUSES:
+            raise DomainError(f"{path}.status: must be active or closed")
+        if loan.status == "closed" and loan.closed_on is None:
+            raise DomainError(f"{path}: closed loan must have closed_on")
+        seen_numbers: set[int] = set()
+        for s_index, item in enumerate(loan.schedule):
+            s_path = f"{path}.schedule[{s_index}]"
+            if item.number < 1:
+                raise DomainError(f"{s_path}.number must be at least 1")
+            if item.number in seen_numbers:
+                raise DomainError(f"{path}.schedule: item numbers must be unique per loan")
+            seen_numbers.add(item.number)
+            for field in ("emi_paise", "principal_paise", "interest_paise", "balance_paise"):
+                _non_negative(getattr(item, field), f"{s_path}.{field}")
+        for p_index, payment in enumerate(loan.payments):
+            p_path = f"{path}.payments[{p_index}]"
+            for field in ("amount_paise", "principal_paise", "interest_paise", "fees_paise"):
+                _non_negative(getattr(payment, field), f"{p_path}.{field}")
+            _text(payment.mode, f"{p_path}.mode", 40, required=False)
+            if payment.note is not None:
+                _text(payment.note, f"{p_path}.note", 500, required=False)
+
+    for p_index, policy in enumerate(payload.insurance_policies):
+        path = f"insurance_policies[{p_index}]"
+        category = _text(policy.category, f"{path}.category", 20)
+        assert category is not None
+        if category not in _POLICY_CATEGORIES:
+            raise DomainError(f"{path}.category: unknown policy category {category!r}")
+        _text(policy.name, f"{path}.name", 160)
+        _text(policy.owner, f"{path}.owner", MAX_OWNER_NAME_LENGTH, required=False)
+        _text(policy.insurer, f"{path}.insurer", 160, required=False)
+        _text(policy.policy_no, f"{path}.policy_no", 120, required=False)
+        _text(policy.covered, f"{path}.covered", 200, required=False)
+        frequency = _text(policy.frequency, f"{path}.frequency", 20)
+        assert frequency is not None
+        if frequency not in _POLICY_FREQUENCIES:
+            raise DomainError(f"{path}.frequency: unknown premium frequency {frequency!r}")
+        if policy.status not in _POLICY_STATUSES:
+            raise DomainError(f"{path}.status: unknown policy status {policy.status!r}")
+        if policy.sum_insured_paise is not None:
+            _non_negative(policy.sum_insured_paise, f"{path}.sum_insured_paise")
+        _non_negative(policy.premium_paise, f"{path}.premium_paise")
+        for pr_index, premium in enumerate(policy.premiums):
+            pr_path = f"{path}.premiums[{pr_index}]"
+            _non_negative(premium.amount_paise, f"{pr_path}.amount_paise")
+            _text(premium.period_covered, f"{pr_path}.period_covered", 120, required=False)
+            if premium.note is not None:
+                _text(premium.note, f"{pr_path}.note", 500, required=False)
+
+    for i_index, income in enumerate(payload.income):
+        path = f"income[{i_index}]"
+        _month_value(income.month, f"{path}.month")
+        _text(income.owner, f"{path}.owner", MAX_OWNER_NAME_LENGTH, required=False)
+        _non_negative(income.take_home_paise, f"{path}.take_home_paise")
+
+    for s_index, snapshot in enumerate(payload.snapshots):
+        path = f"snapshots[{s_index}]"
+        _month_value(snapshot.month, f"{path}.month")
+        _text(snapshot.source, f"{path}.source", 20)
+        for field in ("assets_paise", "liabilities_paise", "invested_paise"):
+            _non_negative(getattr(snapshot, field), f"{path}.{field}")
+        if snapshot.note is not None:
+            _text(snapshot.note, f"{path}.note", 500, required=False)
+
+    for a_index, activity in enumerate(payload.activity):
+        path = f"activity[{a_index}]"
+        _text(activity.actor, f"{path}.actor", 120, required=False)
+        _text(activity.source, f"{path}.source", 20)
+        _text(activity.action, f"{path}.action", 80)
+        _text(activity.summary, f"{path}.summary", 500)
+
+
+def _clean_owner(raw: str | None, path: str, required: bool = False) -> str | None:
+    if raw is None:
+        if required:
+            raise DomainError(f"{path}: owner name is required")
+        return None
+    name = raw.strip()
+    if not name:
+        if required:
+            raise DomainError(f"{path}: owner name is required")
+        return None
+    if len(name) > MAX_OWNER_NAME_LENGTH:
+        raise DomainError(f"{path}: owner name is too long (max {MAX_OWNER_NAME_LENGTH})")
+    return name
+
+
+def _owner_key(name: str | None) -> str:
+    return (name or "").strip().lower()
+
+
+def _plain_allocation(allocations: dict[str, int | float]) -> dict[str, int | float]:
+    return dict(allocations)
+
+
+def _row_count(imported: dict[str, int], key: str, amount: int = 1) -> None:
+    imported[key] = imported.get(key, 0) + amount
+
+
+async def _delete_household_ledger(session: AsyncSession, household_id: int) -> None:
+    """Delete all household ledger rows in FK-safe order (auth data is untouched)."""
+    asset_ids = select(Asset.id).where(Asset.household_id == household_id)
+    loan_ids = select(Loan.id).where(Loan.household_id == household_id)
+    policy_ids = select(InsurancePolicy.id).where(
+        InsurancePolicy.household_id == household_id
+    )
+    await session.execute(delete(Disposal).where(Disposal.asset_id.in_(asset_ids)))
+    await session.execute(
+        delete(AssetValuation).where(AssetValuation.asset_id.in_(asset_ids))
+    )
+    await session.execute(
+        delete(BusinessTransaction).where(BusinessTransaction.asset_id.in_(asset_ids))
+    )
+    await session.execute(
+        delete(InvestmentTransaction).where(InvestmentTransaction.asset_id.in_(asset_ids))
+    )
+    await session.execute(delete(Asset).where(Asset.household_id == household_id))
+    await session.execute(delete(PremiumPayment).where(PremiumPayment.policy_id.in_(policy_ids)))
+    await session.execute(
+        delete(InsurancePolicy).where(InsurancePolicy.household_id == household_id)
+    )
+    await session.execute(delete(LoanPayment).where(LoanPayment.loan_id.in_(loan_ids)))
+    await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id.in_(loan_ids)))
+    await session.execute(delete(Loan).where(Loan.household_id == household_id))
+    await session.execute(delete(CustomView).where(CustomView.household_id == household_id))
+    await session.execute(delete(IncomeRecord).where(IncomeRecord.household_id == household_id))
+    await session.execute(
+        delete(MonthlySnapshot).where(MonthlySnapshot.household_id == household_id)
+    )
+    await session.execute(delete(Owner).where(Owner.household_id == household_id))
+    await session.execute(delete(ActivityEvent).where(ActivityEvent.household_id == household_id))
+
+
+async def import_payload(
+    session: AsyncSession,
+    household_id: int,
+    payload: ExportPayload,
+    *,
+    mode: ImportMode = "merge",
+    actor: str | None = None,
+) -> ImportResult:
+    """Validate and import an export into the current household.
+
+    All validation happens before any writes; the import then runs in one transaction and
+    rolls back completely on error.
+    """
+    if mode not in ("merge", "replace"):
+        raise DomainError("mode must be 'merge' or 'replace'")
+    if payload.format != EXPORT_FORMAT:
+        raise DomainError(f"unsupported export format: expected {EXPORT_FORMAT}")
+    if payload.version != EXPORT_VERSION:
+        raise DomainError(f"unsupported export version: {payload.version}")
+    _validate_import_payload(payload)
+
+    # Serialize concurrent imports for the same household on PostgreSQL (SQLite ignores it).
+    household = await session.scalar(
+        select(Household).where(Household.id == household_id).with_for_update()
+    )
+    if household is None:
+        raise NotFoundError("household not found")
+
+    existing_owners = (
+        (
+            await session.execute(
+                select(Owner).where(Owner.household_id == household_id).order_by(Owner.id)
+            )
+        )
+        .scalars()
+        .all()
+        if mode == "merge"
+        else []
+    )
+    existing_views = (
+        (
+            await session.execute(
+                select(CustomView).where(CustomView.household_id == household_id)
+            )
+        )
+        .scalars()
+        .all()
+        if mode == "merge"
+        else []
+    )
+    existing_owners_by_key = {_owner_key(owner.name): owner for owner in existing_owners}
+    existing_view_keys = {_owner_key(view.name) for view in existing_views}
+    existing_income: dict[tuple[str, str], IncomeRecord] = {}
+    existing_snapshots: dict[str, MonthlySnapshot] = {}
+    if mode == "merge":
+        for income_row in (
+            (
+                await session.execute(
+                    select(IncomeRecord).where(IncomeRecord.household_id == household_id)
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            existing_income[(income_row.month, _owner_key(income_row.owner))] = income_row
+        for snapshot_row in (
+            (
+                await session.execute(
+                    select(MonthlySnapshot).where(MonthlySnapshot.household_id == household_id)
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            existing_snapshots[snapshot_row.month] = snapshot_row
+
+    # --- Validate and resolve owner names ------------------------------------------------
+    owner_lookup: dict[str, str] = {}
+    new_owner_specs: list[tuple[str, bool]] = []
+
+    def register_owner(raw: str, active: bool, path: str) -> str:
+        cleaned = _clean_owner(raw, path, required=True)
+        assert cleaned is not None
+        key = _owner_key(cleaned)
+        if key in owner_lookup:
+            return owner_lookup[key]
+        if key in existing_owners_by_key:
+            canonical = existing_owners_by_key[key].name
+        else:
+            canonical = cleaned
+            new_owner_specs.append((cleaned, active))
+        owner_lookup[key] = canonical
+        return canonical
+
+    skipped_owners = 0
+    seen_payload_owners: set[str] = set()
+    for index, owner in enumerate(payload.owners):
+        cleaned = _clean_owner(owner.name, f"owners[{index}].name", required=True)
+        assert cleaned is not None
+        key = _owner_key(cleaned)
+        if key in seen_payload_owners:
+            raise DomainError(f"duplicate owner name in import: {cleaned}")
+        seen_payload_owners.add(key)
+        if mode == "merge" and key in existing_owners_by_key:
+            skipped_owners += 1
+        register_owner(cleaned, owner.active, f"owners[{index}].name")
+
+    def canonical_owner(raw: str | None, path: str) -> str | None:
+        cleaned = _clean_owner(raw, path)
+        if cleaned is None:
+            return None
+        return register_owner(cleaned, True, path)
+
+    # Validate custom views.
+    prepared_views: list[tuple[str, list[str]]] = []
+    seen_view_names: set[str] = set()
+    for index, view in enumerate(payload.custom_views):
+        name = view.name.strip()
+        if not name:
+            raise DomainError(f"custom_views[{index}].name: view name is required")
+        if len(name) > 80:
+            raise DomainError(f"custom_views[{index}].name: view name is too long (max 80)")
+        key = _owner_key(name)
+        if key in seen_view_names:
+            raise DomainError(f"duplicate custom view name in import: {name}")
+        seen_view_names.add(key)
+        members: list[str] = []
+        for member_index, member in enumerate(view.members):
+            canonical = canonical_owner(member, f"custom_views[{index}].members[{member_index}]")
+            if canonical is not None and canonical not in members:
+                members.append(canonical)
+        if not members:
+            raise DomainError(f"custom_views[{index}]: choose at least one family member")
+        prepared_views.append((name, members))
+
+    # Validate assets and nested ledgers.
+    prepared_assets: list[tuple[ExportAsset, dict[str, int | float]]] = []
+    for a_index, asset in enumerate(payload.assets):
+        if not asset.name.strip():
+            raise DomainError(f"assets[{a_index}].name: asset name is required")
+        allocations: dict[str, int | float] = {}
+        for owner_name, share in asset.owner_allocations.items():
+            canonical = canonical_owner(owner_name, f"assets[{a_index}].owner_allocations")
+            assert canonical is not None
+            if canonical in allocations:
+                raise DomainError(
+                    f"assets[{a_index}]: duplicate owner allocation for {canonical}"
+                )
+            allocations[canonical] = share
+        for b_index, txn in enumerate(asset.business_transactions):
+            txn.owner = canonical_owner(
+                txn.owner, f"assets[{a_index}].business_transactions[{b_index}].owner"
+            )
+        prepared_assets.append((asset, allocations))
+
+    # Validate loans.
+    prepared_loans: list[ExportLoan] = []
+    for l_index, loan in enumerate(payload.loans):
+        if not loan.name.strip():
+            raise DomainError(f"loans[{l_index}].name: loan name is required")
+        loan.owner = canonical_owner(loan.owner, f"loans[{l_index}].owner")
+        if loan.status == "closed" and loan.closed_on is None:
+            raise DomainError(f"loans[{l_index}]: closed loan must have closed_on")
+        prepared_loans.append(loan)
+
+    # Validate insurance policies.
+    prepared_policies: list[ExportPolicy] = []
+    for p_index, policy in enumerate(payload.insurance_policies):
+        if not policy.name.strip():
+            raise DomainError(f"insurance_policies[{p_index}].name: policy name is required")
+        policy.owner = canonical_owner(policy.owner, f"insurance_policies[{p_index}].owner")
+        prepared_policies.append(policy)
+
+    # Validate income & snapshots uniqueness.
+    seen_income: set[tuple[str, str]] = set()
+    for i_index, income_item in enumerate(payload.income):
+        income_owner = canonical_owner(income_item.owner, f"income[{i_index}].owner")
+        income_key = (income_item.month, _owner_key(income_owner))
+        if income_key in seen_income:
+            raise DomainError(
+                f"income[{i_index}]: duplicate income for {income_item.month} / "
+                f"{income_owner or 'Unassigned'}"
+            )
+        seen_income.add(income_key)
+        income_item.owner = income_owner
+
+    seen_snapshots: set[str] = set()
+    for s_index, snapshot in enumerate(payload.snapshots):
+        if snapshot.month in seen_snapshots:
+            raise DomainError(f"snapshots[{s_index}]: duplicate snapshot month {snapshot.month}")
+        seen_snapshots.add(snapshot.month)
+
+    # --- Apply import in a single transaction --------------------------------------------
+    imported: dict[str, int] = {}
+    skipped: dict[str, int] = {}
+    household_updated = False
+    try:
+        if mode == "replace":
+            await _delete_household_ledger(session, household_id)
+            household.name = payload.household.name.strip()
+            household.timezone = payload.household.timezone.strip() or "Asia/Kolkata"
+            household.financial_year_start_month = payload.household.financial_year_start_month
+            household_updated = True
+
+        # Owners
+        for name, active in new_owner_specs:
+            session.add(Owner(household_id=household_id, name=name, active=active))
+            _row_count(imported, "owners")
+        if mode == "merge" and skipped_owners:
+            skipped["owners"] = skipped_owners
+        await session.flush()
+
+        # Custom views
+        for name, members in prepared_views:
+            if mode == "merge" and _owner_key(name) in existing_view_keys:
+                _row_count(skipped, "custom_views")
+                continue
+            session.add(CustomView(household_id=household_id, name=name, members=members))
+            _row_count(imported, "custom_views")
+
+        # Assets and nested history
+        for asset, allocations in prepared_assets:
+            orm_asset = Asset(
+                household_id=household_id,
+                category=asset.category,
+                name=asset.name.strip(),
+                owner_allocations=_plain_allocation(allocations),
+                acquired_on=asset.acquired_on,
+                invested_paise=asset.invested_paise,
+                current_value_paise=asset.current_value_paise,
+                monthly_investment_paise=asset.monthly_investment_paise,
+                valuation_on=asset.valuation_on,
+                status=asset.status,
+                notes=asset.notes,
+                details=asset.details,
+            )
+            session.add(orm_asset)
+            await session.flush()
+            _row_count(imported, "assets")
+            for val in asset.valuations:
+                session.add(
+                    AssetValuation(
+                        asset_id=orm_asset.id,
+                        on=val.on,
+                        value_paise=val.value_paise,
+                        source=val.source,
+                        note=val.note,
+                    )
+                )
+                _row_count(imported, "valuations")
+            for disposal in asset.disposals:
+                session.add(
+                    Disposal(
+                        asset_id=orm_asset.id,
+                        on=disposal.on,
+                        quantity_sold=disposal.quantity_sold,
+                        proceeds_paise=disposal.proceeds_paise,
+                        expenses_paise=disposal.expenses_paise,
+                        cost_basis_paise=disposal.cost_basis_paise,
+                        note=disposal.note,
+                    )
+                )
+                _row_count(imported, "disposals")
+            for txn in asset.business_transactions:
+                session.add(
+                    BusinessTransaction(
+                        asset_id=orm_asset.id,
+                        kind=txn.kind,
+                        owner=txn.owner,
+                        on=txn.on,
+                        amount_paise=txn.amount_paise,
+                        reinvested_paise=txn.reinvested_paise,
+                        note=txn.note,
+                    )
+                )
+                _row_count(imported, "business_transactions")
+            for inv_txn in asset.investment_transactions:
+                session.add(
+                    InvestmentTransaction(
+                        asset_id=orm_asset.id,
+                        kind=inv_txn.kind,
+                        on=inv_txn.on,
+                        amount_paise=inv_txn.amount_paise,
+                        note=inv_txn.note,
+                    )
+                )
+                _row_count(imported, "investment_transactions")
+
+        # Loans, schedules and payments
+        for loan in prepared_loans:
+            orm_loan = Loan(
+                household_id=household_id,
+                type=loan.type,
+                name=loan.name.strip(),
+                lender=loan.lender,
+                owner=loan.owner,
+                principal_paise=loan.principal_paise,
+                annual_rate_pct=loan.annual_rate_pct,
+                tenure_months=loan.tenure_months,
+                emi_paise=loan.emi_paise,
+                first_due_on=loan.first_due_on,
+                start_on=loan.start_on,
+                maturity_on=loan.maturity_on,
+                opening_paid_instalments=loan.opening_paid_instalments,
+                outstanding_principal_paise=loan.outstanding_principal_paise,
+                remaining_total_paise=loan.remaining_total_paise,
+                status=loan.status,
+                closed_on=loan.closed_on,
+                closure_type=loan.closure_type,
+                collateral=loan.collateral,
+            )
+            session.add(orm_loan)
+            await session.flush()
+            _row_count(imported, "loans")
+            for item in loan.schedule:
+                session.add(
+                    LoanScheduleItem(
+                        loan_id=orm_loan.id,
+                        number=item.number,
+                        due_on=item.due_on,
+                        emi_paise=item.emi_paise,
+                        principal_paise=item.principal_paise,
+                        interest_paise=item.interest_paise,
+                        balance_paise=item.balance_paise,
+                    )
+                )
+                _row_count(imported, "loan_schedule_items")
+            for payment in loan.payments:
+                session.add(
+                    LoanPayment(
+                        loan_id=orm_loan.id,
+                        on=payment.on,
+                        amount_paise=payment.amount_paise,
+                        principal_paise=payment.principal_paise,
+                        interest_paise=payment.interest_paise,
+                        fees_paise=payment.fees_paise,
+                        mode=payment.mode,
+                        note=payment.note,
+                        is_prepayment=payment.is_prepayment,
+                    )
+                )
+                _row_count(imported, "loan_payments")
+
+        # Insurance policies and premiums
+        for policy in prepared_policies:
+            orm_policy = InsurancePolicy(
+                household_id=household_id,
+                category=policy.category,
+                name=policy.name.strip(),
+                owner=policy.owner,
+                insurer=policy.insurer,
+                policy_no=policy.policy_no,
+                covered=policy.covered,
+                sum_insured_paise=policy.sum_insured_paise,
+                premium_paise=policy.premium_paise,
+                frequency=policy.frequency,
+                due_rule=policy.due_rule,
+                next_due_on=policy.next_due_on,
+                status=policy.status,
+            )
+            session.add(orm_policy)
+            await session.flush()
+            _row_count(imported, "insurance_policies")
+            for premium in policy.premiums:
+                session.add(
+                    PremiumPayment(
+                        policy_id=orm_policy.id,
+                        on=premium.on,
+                        amount_paise=premium.amount_paise,
+                        period_covered=premium.period_covered,
+                        note=premium.note,
+                    )
+                )
+                _row_count(imported, "premium_payments")
+
+        # Income
+        for income_item in payload.income:
+            income_key = (income_item.month, _owner_key(income_item.owner))
+            if mode == "merge" and income_key in existing_income:
+                existing_income_row = existing_income[income_key]
+                existing_income_row.take_home_paise = income_item.take_home_paise
+                existing_income_row.owner = income_item.owner
+            else:
+                session.add(
+                    IncomeRecord(
+                        household_id=household_id,
+                        month=income_item.month,
+                        owner=income_item.owner,
+                        take_home_paise=income_item.take_home_paise,
+                    )
+                )
+            _row_count(imported, "income_records")
+
+        # Snapshots
+        for snapshot in payload.snapshots:
+            existing_snapshot = existing_snapshots.get(snapshot.month)
+            if mode == "merge" and existing_snapshot is not None:
+                if existing_snapshot.locked:
+                    _row_count(skipped, "snapshots_locked")
+                    continue
+                existing_snapshot.source = snapshot.source
+                existing_snapshot.assets_paise = snapshot.assets_paise
+                existing_snapshot.liabilities_paise = snapshot.liabilities_paise
+                existing_snapshot.net_worth_paise = snapshot.net_worth_paise
+                existing_snapshot.invested_paise = snapshot.invested_paise
+                existing_snapshot.note = snapshot.note
+            else:
+                session.add(
+                    MonthlySnapshot(
+                        household_id=household_id,
+                        month=snapshot.month,
+                        source=snapshot.source,
+                        assets_paise=snapshot.assets_paise,
+                        liabilities_paise=snapshot.liabilities_paise,
+                        net_worth_paise=snapshot.net_worth_paise,
+                        invested_paise=snapshot.invested_paise,
+                        note=snapshot.note,
+                        locked=snapshot.locked,
+                    )
+                )
+            _row_count(imported, "snapshots")
+
+        # Activity history: replace restores exported events; merge keeps existing history.
+        if mode == "replace" and payload.activity:
+            for event in payload.activity:
+                session.add(
+                    ActivityEvent(
+                        household_id=household_id,
+                        occurred_at=_ensure_utc(event.occurred_at),
+                        actor=event.actor,
+                        source=event.source,
+                        action=event.action,
+                        summary=event.summary,
+                    )
+                )
+                _row_count(imported, "activity_events")
+
+        summary_bits = ", ".join(f"{key}: {value}" for key, value in sorted(imported.items()))
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="import.completed",
+            summary=f"Imported backup ({mode})" + (f" — {summary_bits}" if summary_bits else ""),
+            actor=actor,
+            source="web",
+            after={"mode": mode, "imported": imported, "skipped": skipped},
+        )
+        await session.commit()
+    except DomainError:
+        await session.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        await session.rollback()
+        raise DomainError("import failed; no changes were saved") from exc
+
+    mode_text = "Merge" if mode == "merge" else "Replace"
+    message = (
+        f"{mode_text} import complete: {imported.get('assets', 0)} assets, "
+        f"{imported.get('loans', 0)} loans, "
+        f"{imported.get('insurance_policies', 0)} policies, "
+        f"{imported.get('income_records', 0)} income records, "
+        f"{imported.get('snapshots', 0)} snapshots."
+    )
+    return ImportResult(
+        mode=mode,
+        household_updated=household_updated,
+        imported=imported,
+        skipped=skipped,
+        message=message,
+    )
+

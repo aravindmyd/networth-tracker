@@ -8,6 +8,90 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from wealthtracker.config import Settings
 
+_BODY_TOO_LARGE = b'{"detail":"Request body too large"}'
+
+
+class _BodyTooLargeError(Exception):
+    pass
+
+
+class ImportBodyLimitMiddleware:
+    """Reject oversized JSON import request bodies (413) before parsing/validation."""
+
+    def __init__(self, app, max_bytes: int = 10 * 1024 * 1024) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if (
+            scope.get("type") != "http"
+            or scope.get("method") != "POST"
+            or scope.get("path") != "/api/v1/import"
+        ):
+            await self.app(scope, receive, send)
+            return
+        headers = {
+            key.decode("latin-1").lower(): value.decode("latin-1")
+            for key, value in (scope.get("headers") or [])
+        }
+        declared = headers.get("content-length")
+        if declared:
+            try:
+                if int(declared) > self.max_bytes:
+                    await self._reject(send)
+                    return
+            except ValueError:
+                pass
+        received = 0
+        too_large = False
+        started = False
+        rejected = False
+
+        async def limited_receive():
+            nonlocal received, too_large
+            message = await receive()
+            if message.get("type") == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    too_large = True
+                    raise _BodyTooLargeError
+            return message
+
+        async def tracked_send(message):
+            nonlocal started, rejected
+            if too_large:
+                # The framework may translate the body-read exception into its own 400
+                # response; replace that response with our 413 instead.
+                if not started and not rejected:
+                    rejected = True
+                    started = True
+                    await self._reject(send)
+                return
+            if message.get("type") == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _BodyTooLargeError:
+            if started or rejected:
+                return
+            await self._reject(send)
+
+    async def _reject(self, send) -> None:
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(_BODY_TOO_LARGE)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": _BODY_TOO_LARGE})
+
+
 _CSP = (
     "default-src 'self'; "
     "script-src 'self'; "

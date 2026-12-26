@@ -4002,6 +4002,137 @@ kbd {
   }
 }
 
+/* --- Import & export (Settings) --- */
+
+#import-export {
+  scroll-margin-top: 76px;
+}
+
+.transfer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.transfer-card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px;
+}
+
+.transfer-copy {
+  max-width: 68ch;
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.transfer-divider {
+  margin: 18px 0 14px;
+  border-top: 1px solid var(--border);
+}
+
+.transfer-hint {
+  margin: 4px 0 10px;
+}
+
+.transfer-csv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.transfer-csv-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.transfer-file {
+  height: auto;
+  min-height: 40px;
+  padding: 7px 10px;
+  line-height: 1.4;
+}
+
+.transfer-modes {
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.transfer-modes legend {
+  margin-bottom: 8px;
+}
+
+.transfer-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.transfer-radio + .transfer-radio {
+  margin-top: 8px;
+}
+
+.transfer-radio input {
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+
+.transfer-radio span {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.transfer-radio strong {
+  display: block;
+  margin-bottom: 1px;
+  font-size: 13px;
+}
+
+.transfer-radio small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.transfer-radio:has(input:checked) {
+  border-color: #bfd7f3;
+  background: var(--surface-blue);
+}
+
+.transfer-confirm {
+  margin-top: 12px;
+}
+
+.transfer-import-actions {
+  margin-top: 14px;
+}
+
+@media (max-width: 768px) {
+  .transfer-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .transfer-card {
+    padding: 15px 14px;
+  }
+
+  .transfer-csv-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
