@@ -11,7 +11,7 @@ Chosen technologies and current implementation notes.
 | MCP | official `mcp` Python SDK v2 (`MCPServer`) | Streamable HTTP at `/mcp/`; interim bearer-token gate, OAuth 2.1 planned |
 | Auth (web) | email + password sessions | Argon2id, server-side hashed session tokens, HttpOnly cookie + CSRF double-submit, login throttling; MCP OAuth 2.1 / invites / 2FA planned |
 | Database | PostgreSQL + SQLAlchemy 2.0 (async, `asyncpg`) + Alembic | SQLite (`aiosqlite`) for tests and zero-Docker fallback; money as integer paise (`BigInteger`) |
-| Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST), month-end snapshots (last day 23:55 IST); reminders planned |
+| Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST), month-end snapshots (last day 23:55 IST); reminders and stale-valuation alerts planned |
 | Email | Resend-compatible API via `httpx` (settings reserved) | reminders + password reset planned |
 | Deps/env | `uv` | `pyproject.toml` + `uv.lock`; `.env` / `WT_*` env vars |
 | Task runner | `just` | `Justfile` (all recipes have plain-command equivalents) |

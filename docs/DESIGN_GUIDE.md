@@ -26,6 +26,9 @@ Version 2.0 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--border` | `#EAEAEA` | Cards, tables, inputs and dividers |
 | `--positive` | `#15945C` | Gains and positive change |
 | `--negative` | `#D14343` | Losses, liabilities, overdue reminders, destructive actions |
+| `--warning` | `#8A5A00` | Stale valuation warning text (badge and detail note) |
+| `--warning-soft` | `#FFF4E5` | Stale valuation badge/note fill |
+| `--warning-border` | `#F0D3A6` | Stale valuation badge/note border |
 
 The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base stylesheet.
 
@@ -73,6 +76,9 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
      grams and amount paid. Total grams, invested cost and current metal value update from
      the lots, and XIRR uses each dated purchase as a cash outflow and the current value as
      the terminal inflow.
+   - **Stale valuations** show an amber `Valuation stale · N days old · Last valued on
+     <date>` badge on the Assets table/mobile cards and asset detail, plus one actionable
+     hint on detail, when a known `valuation_on` exceeds `WT_STALE_VALUATION_DAYS`.
    - **Portfolio XIRR** is money-weighted from combined dated cash flows across covered
      assets — not a simple average of each asset’s XIRR. For example, 1L of stocks at 100%
      plus 1cr of real estate at 5% over the same period contributes roughly

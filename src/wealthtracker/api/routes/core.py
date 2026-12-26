@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_household, get_session
+from wealthtracker.config import Settings
 from wealthtracker.models import Asset, Loan, LoanScheduleItem
 from wealthtracker.schemas import (
     AssetCreate,
@@ -40,6 +41,7 @@ from wealthtracker.services import networth as networth_service
 from wealthtracker.services import views as views_service
 
 router = APIRouter(prefix="/api/v1")
+settings = Settings()
 
 
 async def _get_asset(session: AsyncSession, asset_id: int, household_id: int) -> Asset:
@@ -88,10 +90,21 @@ async def list_assets(
     if view_id is not None:
         members = await views_service.view_members(session, view_id, household_id)
         return await assets_service.list_assets_for_owner(
-            session, household_id, status, "", category, owners=members
+            session,
+            household_id,
+            status,
+            "",
+            category,
+            owners=members,
+            stale_days=settings.stale_valuation_days,
         )
     return await assets_service.list_assets_for_owner(
-        session, household_id, status, owner or "", category
+        session,
+        household_id,
+        status,
+        owner or "",
+        category,
+        stale_days=settings.stale_valuation_days,
     )
 
 
@@ -100,9 +113,12 @@ async def create_asset(
     payload: AssetCreate,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> Asset:
+) -> AssetOut:
     payload = payload.model_copy(update={"household_id": household_id})
-    return await assets_service.create_asset(session, payload)
+    asset = await assets_service.create_asset(session, payload)
+    return assets_service.present_asset(
+        asset, stale_days=settings.stale_valuation_days
+    )
 
 
 @router.get("/assets/{asset_id}", response_model=AssetOut)
@@ -112,9 +128,10 @@ async def get_asset(
     session: AsyncSession = Depends(get_session),
 ) -> AssetOut:
     asset = await _get_asset(session, asset_id, household_id)
-    out = AssetOut.model_validate(asset)
-    return out.model_copy(
-        update={"xirr_pct": await assets_service.asset_xirr_pct(session, asset)}
+    return assets_service.present_asset(
+        asset,
+        xirr_pct=await assets_service.asset_xirr_pct(session, asset),
+        stale_days=settings.stale_valuation_days,
     )
 
 
@@ -124,8 +141,11 @@ async def update_asset(
     payload: AssetUpdate,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> Asset:
-    return await assets_service.update_asset(session, asset_id, household_id, payload)
+) -> AssetOut:
+    asset = await assets_service.update_asset(session, asset_id, household_id, payload)
+    return assets_service.present_asset(
+        asset, stale_days=settings.stale_valuation_days
+    )
 
 
 @router.get("/assets/{asset_id}/valuations", response_model=list[ValuationOut])
@@ -145,9 +165,10 @@ async def add_metal_purchase(
     session: AsyncSession = Depends(get_session),
 ) -> AssetOut:
     asset = await assets_service.add_metal_purchase(session, asset_id, household_id, payload)
-    out = AssetOut.model_validate(asset)
-    return out.model_copy(
-        update={"xirr_pct": await assets_service.asset_xirr_pct(session, asset)}
+    return assets_service.present_asset(
+        asset,
+        xirr_pct=await assets_service.asset_xirr_pct(session, asset),
+        stale_days=settings.stale_valuation_days,
     )
 
 
@@ -161,9 +182,10 @@ async def remove_metal_purchase(
     asset = await assets_service.remove_metal_purchase(
         session, asset_id, purchase_id, household_id
     )
-    out = AssetOut.model_validate(asset)
-    return out.model_copy(
-        update={"xirr_pct": await assets_service.asset_xirr_pct(session, asset)}
+    return assets_service.present_asset(
+        asset,
+        xirr_pct=await assets_service.asset_xirr_pct(session, asset),
+        stale_days=settings.stale_valuation_days,
     )
 
 

@@ -100,7 +100,7 @@ src/wealthtracker/     Python package (FastAPI app + CLI)
   api/routes/          REST endpoints under /api/v1
   auth/                passwords, cookies, CSRF, tokens, login rate limiting
   mcp/server.py        MCP tools and resources
-  jobs/                APScheduler (daily metal-rate refresh)
+  jobs/                APScheduler (metal-rate refresh, month-end snapshots)
   models.py            SQLAlchemy 2.0 ORM (20 application tables)
   schemas.py           Pydantic v2 request/response models
   config.py            Settings (WT_* env vars) + production guardrails

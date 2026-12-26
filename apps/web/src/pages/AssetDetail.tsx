@@ -23,6 +23,7 @@ import {
   Loading,
   Notice,
   PageHead,
+  StaleValuationBadge,
 } from '../components/ui';
 import { MetalFields } from '../components/MetalFields';
 import {
@@ -369,6 +370,23 @@ export default function AssetDetailPage() {
               )}
             </dl>
           </section>
+
+          {asset.valuation_stale && (
+            <div className="state-note stale-note">
+              <StaleValuationBadge
+                stale={asset.valuation_stale}
+                ageDays={asset.valuation_age_days}
+                valuationOn={asset.valuation_on}
+              />
+              <p className="stale-note-hint">
+                {isInvestmentAsset
+                  ? 'Record a value update in the investment account below to refresh it.'
+                  : isMetalAsset
+                    ? 'Refresh live metal rates in Settings to revalue this holding.'
+                    : 'Record a fresh valuation below to bring it up to date.'}
+              </p>
+            </div>
+          )}
 
           {asset.status === 'sold' && (
             <p className="state-note">

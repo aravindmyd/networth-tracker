@@ -71,7 +71,7 @@ src/wealthtracker/
 │   ├── amortization.py      # EMI, schedule, recast
 │   ├── networth.py          # liability basis, totals, EMI ratio
 │   ├── disposal.py          # realised gain, proportional cost basis
-│   └── returns.py, business.py, investments.py, metals.py, dates.py
+│   └── returns.py, business.py, investments.py, metals.py, dates.py, valuations.py
 ├── services/                # orchestration + transactions + audit (all built)
 │   ├── networth.py, assets.py, loans.py, insurance.py, income.py,
 │   ├── accounts.py, views.py, history.py, metal_rates.py, investments.py,
@@ -83,8 +83,8 @@ src/wealthtracker/
 │                            # income, history, metal_rates
 ├── mcp/server.py            # MCPServer v2, mount at /mcp/ (tools + resources) [built]
 ├── auth/                    # passwords, cookies, csrf, tokens, rate_limit [built]
-├── jobs/scheduler.py        # APScheduler: daily metal-rate refresh [built]
-│                            # snapshots/reminders/stale jobs [planned]
+├── jobs/scheduler.py        # APScheduler: metal-rate refresh, snapshots [built]
+│                            # reminders [planned]
 └── oauth.py / scopes.py     # OAuth 2.1 resource server + scopes [planned, when split out]
 ```
 
@@ -120,7 +120,7 @@ complete reference, including Compose/container/script variables, is
 | `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write | planned OAuth scopes (configured, not enforced yet) |
 | `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[planned]` | OAuth access token lifetime |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[planned]` | refresh token lifetime |
-| `WT_STALE_VALUATION_DAYS` | 45 `[planned]` | stale-valuation threshold |
+| `WT_STALE_VALUATION_DAYS` | 45 `[built]` | stale-valuation threshold in days (1–3650); computed on read |
 
 ---
 
@@ -251,7 +251,7 @@ complete reference, including Compose/container/script variables, is
 ### 6.8 Gold and silver valuation & daily rate refresh `[built]`
 - Gold/silver assets store `details.grams` and `details.purity` (gold: 999/916/750; silver: 999/925). Purchase price = `invested_paise`.
 - Per-gram rupee rate by purity: gold 999→`gold24k_per_gram`, 916→`gold22k_per_gram` (or derived 24K×916/999), 750→`gold18k_per_gram` (or 24K×750/999); silver 999→`silver999_per_gram`, 925→999×925/999.
-- Current value = round_half_up(grams × rupees_per_gram × 100) paise. It is set on create/edit and recomputed for all active metal assets whenever a new `metal_rates` row is stored (manual override or live refresh). Metal assets without grams/purity keep their manual value.
+- Current value = round_half_up(grams × rupees_per_gram × 100) paise. It is set on create/edit and recomputed for all active metal assets whenever a new `metal_rates` row is stored (manual override or live refresh). Metal assets without grams/purity keep their manual value. When a rate is applied, `valuation_on` is the rate's `fetched_at` converted to `Asia/Kolkata` (not the edit date); metadata-only PATCHes (name/notes) do not revalue or refresh it, while edits to grams/purity/lots/invested cost/acquired date/category reapply the latest rate.
 - **Daily job:** APScheduler `AsyncIOScheduler` (Asia/Kolkata) started in FastAPI lifespan runs `run_metal_rate_refresh` at `WT_METAL_RATE_REFRESH_HOUR:00` (default 10:00). The live provider is selected by `WT_METAL_PROVIDER` (default `goodreturns`): it fetches the GoodReturns gold and silver pages for `WT_METAL_GOODRETURNS_CITY` (default `chennai`; explicit `_GOODRETURNS_GOLD_URL`/`_SILVER_URL` override the derived URLs): 24K/22K/18K per gram and silver 999 per gram — Indian retail rates including duty/premiums, excluding GST/TCS/making charges — stores a non-override `MetalRate` with `source="goodreturns.in <City>"` (e.g. `goodreturns.in Chennai`) and revalues holdings. `WT_METAL_PROVIDER=spot` instead converts gold-api.com XAU/XAG spot (USD/oz) × USD/INR from open.er-api.com (`source="gold-api.com spot × USD/INR"`; excludes Indian duty, so lower than retail). Failures are logged and the last known rates stay. `POST /metal-rates/refresh` triggers the same flow on demand; `WT_METAL_SCHEDULER_ENABLED=false` disables the scheduler. See `docs/METAL_RATES.md`.
 - UI: Add/Edit gold/silver shows weight (g), purity and purchase price with a live computed current-value preview; Settings has a "Refresh live rates now" button.
 
@@ -264,7 +264,7 @@ complete reference, including Compose/container/script variables, is
 - Categories `nps`, `epf`, `stocks`, `mutual_funds` each have a dated `investment_transactions` ledger: `investment` (monthly contribution: cost and value +amount), `redemption` (partial/full withdrawal up to value available on that date: value −amount, cost basis reduced proportionally, realised gain tracked) and `value_update` (`amount_paise` = new total value; statement shows gain/loss vs previous value). Chronological replay by date then id validates redemptions; add/edit/remove replays and rejects changes that would make a later redemption exceed available value.
 - Ledger is the source of truth: `assets.invested_paise` = cost basis, `assets.current_value_paise` = account value, `assets.valuation_on` = latest value-update date. Valuation, disposal, direct PATCH of those values and category changes are rejected for ledger categories.
 - `GET /assets/{id}/investment` returns statement rows with `invested_after_paise`, `value_after_paise`, `amount_delta_paise`, `realised_gain_paise`, plus contributions, redemptions, realised gain, invested, current value, `gain_paise = value + redemptions − contributions`, simple return = gain ÷ contributions and XIRR (contributions out, redemptions in, terminal value today; value updates are not cash flows). `POST/PATCH/DELETE /assets/{id}/investment-transactions` manage entries.
-- Asset creation records the opening investment and, when the entered current value differs, an opening value update (`acquired_on` or today). Existing stocks/MF/retirement assets are backfilled by migration `5483abce7074`; `retirement` is removed and mapped to `nps`.
+- Asset creation records the opening investment and, when the entered current value differs, an opening value update (`acquired_on` or `business_today()` in Asia/Kolkata). Ledger defaults and future-date checks use the shared business-today helper; existing stocks/MF/retirement assets are backfilled by migration `5483abce7074`; `retirement` is removed and mapped to `nps`.
 - UI: investment asset detail shows an Investment account with stats (value, invested cost, total gain + simple return, XIRR), a newest-first statement with running Invested/Value after columns and type/month filters, and add/edit/remove forms (investment, redemption, value update). Business and investment assets hide the generic valuation/sale forms. Dashboard and Assets list row links open the full detail page.
 - **Monthly investment plan**: ledger assets have an optional `monthly_investment_paise` (set/cleared via `PATCH /assets/{id}`; non-negative, only allowed for nps/epf/stocks/mutual_funds). The Investment account shows a Monthly investment block: Set amount / Change amount, the fixed amount per month, and a one-click **Invest ₹X for <Month>** button (with confirmation) when this month's monthly entry is not yet recorded; it posts a normal `investment` transaction dated today with note `"Monthly investment"`. Current-month detection matches that note and month; once recorded it shows "Recorded for <Month>: ₹X on <date>" and hides the quick button until next month (the regular Add ledger entry form remains for extra/variable contributions). Details in `docs/INVESTMENT_LEDGER.md` §5.1.
 
@@ -274,6 +274,12 @@ complete reference, including Compose/container/script variables, is
 - `GET /assets?owner=` returns only assets the member owns, valued at their share: non-business assets use `owner_allocations` percentages; business assets use the member's ledger capital balance and contributed investments (included when capital > 0). `GET /loans?owner=` and `GET /insurance-policies?owner=` filter case-insensitively by `owner`; detail endpoints remain full records.
 - Business pages are shared: clicking a business from Household or a member-filtered Assets list opens the full business page with all members' entries. The Dashboard has a Businesses list (owner-scoped values in member view) linking to that shared page.
 - **Custom views** (saved groups of members, e.g. "Me + Spouse") are managed in Settings → Custom views (`/settings#views`) and appear in the Viewing bar alongside Household/members. Selecting one filters Dashboard/Assets/Loans/Insurance with combined calculations (`view_id` query param) and persists like a member selection; removing it falls back to Household. Full spec: `docs/CUSTOM_VIEWS.md`.
+
+### 6.12 Stale valuation tracking `[built]`
+- `WT_STALE_VALUATION_DAYS` (default 45, bounds 1–3650) defines staleness for active assets relative to today in `Asia/Kolkata`: `valuation_stale` is true when `valuation_on` is known and `(today - valuation_on).days > threshold` (exactly threshold days is still fresh). `valuation_age_days` is the non-negative age (`null` when there is no known valuation date, and always `null`/false for ledger-only business assets).
+- `AssetOut` includes `valuation_age_days` and `valuation_stale` on asset list/detail responses (including owner/custom-view scaled rows). Sold and archived assets keep their real age but are never stale; business assets are excluded (`valuation_age_days = null`, `valuation_stale = false`); investment accounts use `valuation_on` synced from their latest `value_update`; metals use `valuation_on` from the applied rate's `fetched_at` date in `Asia/Kolkata`. Missing valuation dates do not flag stale (no acquired-date fallback); future-dated valuations clamp to age 0.
+- Creating an asset without an explicit `valuation_on` uses `business_today()` (Asia/Kolkata); recording a valuation sets `valuation_on` to the valuation date and clears staleness; directly changing `current_value_paise` via PATCH refreshes `valuation_on` to `business_today()` (metadata-only edits do not; metal value edits use the applied rate date). Investment ledger opening entries, default dates and future-date checks and metal-purchase defaults/future-date checks also use `business_today()`. `Assets.tsx` and `AssetDetail.tsx` show an amber "Valuation stale · N days old · Last valued on <date>" badge; detail adds one actionable hint.
+- Staleness is computed on read (no schema flag/migration or scheduled job). Scheduled stale notifications and persistent flags remain planned with the reminder item in §11.
 
 ---
 
@@ -311,9 +317,9 @@ complete reference, including Compose/container/script variables, is
 **Assets** `[built]` (list pagination/filters `[planned]`)
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/assets?status=active\|sold\|archived\|all&category=&owner=&view_id=` | list; `category` filters by asset type; `owner` or `view_id` (mutually exclusive) returns only that member's/custom view's assets valued at their combined share (business = combined ledger capital) `[built]` |
+| GET | `/assets?status=active\|sold\|archived\|all&category=&owner=&view_id=` | list; `category` filters by asset type; `owner` or `view_id` (mutually exclusive) returns only that member's/custom view's assets valued at their combined share (business = combined ledger capital); rows include computed `valuation_age_days`/`valuation_stale` `[built]` |
 | POST | `/assets` | create (category, name, owners, invested, current value, dates, notes) |
-| GET | `/assets/{id}` | detail |
+| GET | `/assets/{id}` | detail (including computed `valuation_age_days`/`valuation_stale`) `[built]` |
 | PATCH | `/assets/{id}` | edit fields (incl. `monthly_investment_paise` for ledger accounts); archive/restore via `status` (sold only through disposal) `[built]` |
 | GET | `/assets/{id}/valuations` | valuation history `[built]` |
 | POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` |
@@ -476,13 +482,15 @@ async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
 | `refresh_metal_rates` `[built]` | daily 10:00 IST | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
 | `month_end_snapshot` | last day, 23:55 IST | compute net worth + lines; upsert auto snapshot; skip locked months |
 | `send_reminders` `[planned]` | daily 08:00 IST | EMIs (3 days before), premiums (30/7/1), loan/gold-loan expiries, monthly valuation reminder; dedupe per period; email + in-app |
-| `flag_stale` `[planned]` | daily | manual valuations older than `WT_STALE_VALUATION_DAYS` flagged for dashboard |
 
 Jobs are idempotent (unique keys per run/period) and log to `activity_events` where relevant.
 `GET /upcoming` `[built]` is the in-app source for the Dashboard "Coming up" section (not a
 scheduled job): it lists unpaid EMIs/premiums and maturities including overdue items within the
 requested window. Reminder emails, per-period deduplication, notification persistence and the
 `send_reminders` scheduler job remain planned; the reserved `WT_EMAIL_*` settings are not wired.
+Staleness (`WT_STALE_VALUATION_DAYS`) is computed on read for API/UI; scheduled stale
+notifications and persistent flags remain planned with the reminder job (no flag job or DB
+column).
 
 ---
 
@@ -501,7 +509,7 @@ requested window. Reminder emails, per-period deduplication, notification persis
 |---|---|---|
 | Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
 | Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
-| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export; **built, 148 tests total** |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export; **built, 190 tests total** |
 | MCP contract | ASGI wrapper + endpoint tests | bearer gate 401/503/404, `/mcp` → `/mcp/` redirect; full MCP client tool-call tests `[planned]` |
 | Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build |
 | Migration | Alembic on disposable SQLite (CI); PostgreSQL via `just migrate` | fresh upgrade creates schema; app-level migration checks in `VALIDATION.md` |

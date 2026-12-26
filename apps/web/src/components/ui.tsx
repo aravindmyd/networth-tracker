@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
+import { formatDate } from '../format';
 import {
   IconChevronLeft,
   IconClose,
@@ -169,6 +170,27 @@ export function Notice({ children }: { children: ReactNode }) {
     <p className="notice" role="status">
       {children}
     </p>
+  );
+}
+
+/** Amber warning badge for stale asset valuations; the visible text carries the signal. */
+export function StaleValuationBadge({
+  stale,
+  ageDays,
+  valuationOn,
+}: {
+  stale: boolean;
+  ageDays: number | null;
+  valuationOn?: string | null;
+}) {
+  if (!stale || ageDays === null) return null;
+  const ageLabel = `${ageDays} ${ageDays === 1 ? 'day' : 'days'} old`;
+  const dateLabel = valuationOn ? formatDate(valuationOn) : null;
+  return (
+    <span className="warning-tag">
+      <span>Valuation stale · {ageLabel}</span>
+      {dateLabel && <span className="warning-tag-date">Last valued on {dateLabel}</span>}
+    </span>
   );
 }
 

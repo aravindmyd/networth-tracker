@@ -19,7 +19,7 @@ flowchart LR
     Services --> Domain["domain/<br/>pure calculations"]
     Services --> DB[("PostgreSQL<br/>SQLAlchemy async")]
     API --> Static["Built SPA<br/>static files"]
-    Scheduler["APScheduler<br/>metal-rate refresh"] --> Services
+    Scheduler["APScheduler<br/>refresh, snapshots"] --> Services
 ```
 
 - **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
@@ -66,7 +66,7 @@ src/wealthtracker/
 │                        history, metal_rates
 ├── auth/                Argon2id passwords, cookies, CSRF, session tokens, rate limiting
 ├── mcp/server.py        MCP tools + resources
-└── jobs/scheduler.py    Daily metal-rate refresh (Asia/Kolkata)
+└── jobs/scheduler.py    Metal-rate refresh and month-end snapshots (Asia/Kolkata)
 ```
 
 ### Key design rules
@@ -131,10 +131,12 @@ OAuth 2.1 with per-token household binding is implemented. Details and examples:
 
 ## Background jobs
 
-APScheduler runs inside the app process. The implemented job refreshes gold/silver rates
-daily at 10:00 Asia/Kolkata from GoodReturns (or the optional spot provider), revaluing
-metal assets while keeping the last good rate on failure. Month-end snapshots, reminder
-emails and stale-valuation checks are planned (see [`LLD.md` §11](LLD.md#11-jobs-planned-apscheduler-ist)).
+APScheduler runs inside the app process. Implemented jobs refresh gold/silver rates daily
+at 10:00 Asia/Kolkata from GoodReturns (or the optional spot provider), revaluing metal
+assets while keeping the last good rate on failure; and save month-end snapshots at 23:55
+IST on the last day of each month. Stale asset valuations are computed on read; reminder
+emails, scheduled stale notifications and persistent flags are planned (see
+[`LLD.md` §11](LLD.md#11-jobs-partially-built-apscheduler-ist)).
 
 ## Deployment topology
 

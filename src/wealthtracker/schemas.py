@@ -84,6 +84,11 @@ class AssetOut(BaseModel):
     # Annualised money-weighted return. Computed for list/detail responses; None when there
     # are not enough dated cash flows to calculate it.
     xirr_pct: str | None = None
+    # Valuation staleness computed on read from valuation_on relative to today (Asia/Kolkata).
+    # Age is null only when there is no known valuation date or the category is ledger-only
+    # business; sold/archived assets keep their real age but are never stale.
+    valuation_age_days: int | None = None
+    valuation_stale: bool = False
 
 
 class ValuationCreate(BaseModel):
