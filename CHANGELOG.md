@@ -28,6 +28,20 @@ All notable changes to Wealth Tracker are documented here. The format follows
 - **Gold & silver purchase lots**: record each monthly/coin/jewellery purchase with date,
   grams and amount paid. Total grams, invested cost, current metal value and XIRR update from
   the lots; lots can be added or removed from the asset page.
+- **One-line home-lab installer**: `install.sh` checks Docker, prompts for defaults or custom
+  settings (install dir, domain, ports, timezone, MCP), generates secrets, writes `.env`
+  (mode 600), pulls or builds the image, starts the stack and prints the URL, MCP token and
+  management commands.
+- **Published Docker image**: `.github/workflows/publish.yml` builds and pushes
+  `ghcr.io/aravindmyd/networth-tracker` (`latest`, version tags and commit SHA) to GHCR.
+- **Simpler home-lab Compose**: `docker-compose.yml` uses the published image, Postgres and a
+  Caddy reverse-proxy command (HTTPS on `8443` by default, no bind mount or Caddyfile needed);
+  `docker-compose.build.yml` adds a local build override; `docker-compose.development.yml`
+  replaces the old development compose file.
+- **README & docs refresh**: screenshots, feature list, three quick-start options (installer,
+  manual Compose, existing proxy/custom domain), and a standalone
+  [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md). Home-lab guide and configuration reference
+  updated for the new defaults.
 
 ### Fixed
 
@@ -93,7 +107,7 @@ server, and Docker Compose deployment.
 - **CLI & packaging**: `wealth-tracker serve|migrate`; wheel/sdist bundle the built SPA and
   migrations; multi-stage Docker image runs as non-root with healthcheck and entrypoint
   migrations.
-- **Home-lab deployment**: `compose.yaml` (app + PostgreSQL + Caddy HTTPS), Caddyfiles for
+- **Home-lab deployment**: `docker-compose.yml` (app + PostgreSQL + Caddy HTTPS), Caddyfiles for
   automatic and internal-CA TLS, `scripts/bootstrap.sh`, `scripts/backup.sh`,
   `scripts/restore.sh`.
 - **Documentation & community**: README, architecture, deployment, configuration,

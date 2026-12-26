@@ -69,8 +69,9 @@ just check      # ruff + mypy + pytest + UI build/typecheck
 ### Frontend (TypeScript / React)
 
 - React 19 + TypeScript strict + Vite; no UI framework. Follow
-  [`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md): ledger layout (hairlines, double totals, no
-  cards/shadows), Newsreader + IBM Plex Sans, defined colour tokens, mobile-first.
+  [`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md): clean white canvas, `#387ED1` primary,
+  Inter typography, minimal bordered cards, defined colour tokens, mobile-first (breakpoints
+  at 768px and 1024px; tokens in `apps/web/src/theme.css`).
 - All API calls go through `apps/web/src/api.ts` so cookies/CSRF/401 handling stay consistent.
 - Keep components typed, small and accessible (labels, keyboard focus, aria labels for
   meters/charts). Check desktop (1280px) and mobile (390px) layouts.

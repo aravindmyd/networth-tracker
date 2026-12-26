@@ -157,14 +157,14 @@ HTTP servers is:
 ```
 
 For the default Compose deployment the token is generated into `.env` by
-`scripts/bootstrap.sh` (`grep WT_MCP_AUTH_TOKEN .env`). If a client only supports stdio
+`install.sh` or `scripts/bootstrap.sh` (`grep WT_MCP_AUTH_TOKEN .env`). If a client only supports stdio
 servers, use your client's HTTP-to-stdio bridge and forward the same header; see the client's
 documentation for the exact syntax.
 
 ### MCP smoke test with curl
 
 ```sh
-curl -sS -X POST "https://localhost/mcp/" \
+curl -sS -X POST "https://localhost:8443/mcp/" \
   -H "Authorization: Bearer $WT_MCP_AUTH_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \

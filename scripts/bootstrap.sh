@@ -1,6 +1,7 @@
 #!/bin/sh
 # Create .env with freshly generated secrets for Docker Compose / home-lab deployment.
-# Existing .env files are never overwritten.
+# Existing .env files are never overwritten. For an interactive install that also starts
+# the stack, use ./install.sh.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -62,8 +63,12 @@ cat <<EOF
 Created $ENV_FILE with fresh secrets (mode 600).
 
 Next steps:
-  docker compose up -d --build
-  Open https://localhost (accept the local Caddy certificate) or your configured WT_DOMAIN.
+  docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+  Open https://localhost:8443 (accept the local Caddy certificate) or your configured
+  WT_DOMAIN / WT_HTTPS_PORT.
+
+For the interactive home-lab installer (pulls the published image, writes .env and starts
+the stack), use ./install.sh instead.
 
 Docker Compose enables MCP by default. The bearer token is WT_MCP_AUTH_TOKEN in $ENV_FILE;
 set WT_MCP_ENABLED=false there if you do not need MCP.

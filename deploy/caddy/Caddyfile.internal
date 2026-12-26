@@ -3,9 +3,8 @@
 #   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
 # Then import that file into your OS/browser trust store.
 #
-# Select this file in .env:
-#   WT_CADDYFILE=./deploy/caddy/Caddyfile.internal
-#   WT_DOMAIN=wealth.home.arpa
+# Optional custom Caddyfile for deployments that mount it instead of the bundled
+# reverse-proxy command. Pair with WT_DOMAIN=wealth.home.arpa.
 
 https://{$WT_DOMAIN:localhost} {
     tls internal

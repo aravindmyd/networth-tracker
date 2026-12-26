@@ -25,7 +25,7 @@ flowchart LR
 - **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
   Caddy terminates TLS and reverse-proxies to it. PostgreSQL runs in a separate container.
 - **In development**, Vite serves the SPA on port 5173 and proxies `/api` and `/mcp` to
-  FastAPI on port 8000. PostgreSQL is started by `compose.dev.yaml` (or use SQLite).
+  FastAPI on port 8000. PostgreSQL is started by `docker-compose.development.yml` (or use SQLite).
 - **Packaging**, the React build is bundled into the Python wheel at `wealthtracker/static`
   and Alembic migrations at `wealthtracker/migrations`, so the wheel is self-contained.
 

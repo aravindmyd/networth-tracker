@@ -12,7 +12,7 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 
 - **Transport security is TLS/HTTPS.** In production the app redirects HTTP→HTTPS, sends HSTS,
   and marks both auth cookies `Secure`. The bundled Docker Compose stack terminates TLS with
-  Caddy (`compose.yaml`, `deploy/caddy/`); with another reverse proxy, terminate TLS there and
+  Caddy (`docker-compose.yml`, `deploy/caddy/`); with another reverse proxy, terminate TLS there and
   ensure uvicorn sees `https` via trusted proxy headers (`--proxy-headers` /
   `FORWARDED_ALLOW_IPS`). See [`DEPLOYMENT.md`](DEPLOYMENT.md).
 - **Client-side password hashing is deliberately not used.** Hashing the password in JS would
@@ -112,7 +112,7 @@ OAuth 2.1 is still pending. Until then:
 - If empty: development allows local unauthenticated MCP use; production fails closed (startup
   error; requests return 503 if reached).
 - `WT_MCP_ENABLED=false` disables the endpoint (404).
-- `scripts/bootstrap.sh` generates a random 64-hex-character token for Docker Compose; store
+- `install.sh` and `scripts/bootstrap.sh` generate a random 64-hex-character token for Docker Compose; store
   it only in `.env` and trusted client configuration.
 - MCP tools currently take `household_id` arguments and assume a single-household deployment;
   OAuth tokens and tenant binding are part of the pending OAuth milestone. Do not expose MCP
@@ -149,16 +149,16 @@ OAuth 2.1 is still pending. Until then:
 
 ## 4. Production checklist
 
-The fastest secure path is the bundled Compose stack (`./scripts/bootstrap.sh` then
-`docker compose up -d --build`; details in [`DEPLOYMENT.md`](DEPLOYMENT.md)):
+The fastest secure path is the bundled Compose stack (`./install.sh`, or
+`./scripts/bootstrap.sh` then `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`; details in [`DEPLOYMENT.md`](DEPLOYMENT.md)):
 
-1. Put the app behind HTTPS: Caddy is included in `compose.yaml` (automatic Let's Encrypt for
-   a public `WT_DOMAIN`, internal CA for `localhost`/LAN via `Caddyfile.internal`), or use your
+1. Put the app behind HTTPS: Caddy is included in `docker-compose.yml` (automatic Let's Encrypt for
+   a public `WT_DOMAIN`, internal CA for `localhost`/IPs or LAN hostnames with `WT_TLS_INTERNAL=1`), or use your
    own TLS reverse proxy with `X-Forwarded-Proto`, trusted proxy headers and loopback-only app
    port.
 2. Use production mode with a random 32+ character `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES=false`,
-   `WT_FORCE_HTTPS=true` (default in prod), and a real `WT_DATABASE_URL`. `bootstrap.sh` and
-   `compose.yaml` do this for you; verify `.env` permissions (`600`) and never commit it.
+   `WT_FORCE_HTTPS=true` (default in prod), and a real `WT_DATABASE_URL`. `install.sh`,
+   `scripts/bootstrap.sh` and `docker-compose.yml` do this for you. Verify `.env` permissions (`600`) and never commit it.
 3. Choose MCP: keep the generated random `WT_MCP_AUTH_TOKEN` (≥32 chars) for trusted agents
    only, or set `WT_MCP_ENABLED=false` until OAuth 2.1 is ready. Do not expose `/mcp/` to the
    internet.

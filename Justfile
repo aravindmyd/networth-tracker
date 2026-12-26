@@ -19,12 +19,12 @@ bootstrap:
 
 # --- Local development ---------------------------------------------------------------------
 
-# Start Postgres for local development (compose.dev.yaml).
+# Start Postgres for local development (docker-compose.development.yml).
 infra:
-	docker compose -f compose.dev.yaml up -d --wait
+	docker compose -f docker-compose.development.yml up -d --wait
 
 infra-down:
-	docker compose -f compose.dev.yaml down
+	docker compose -f docker-compose.development.yml down
 
 # Apply database migrations.
 migrate:
@@ -88,18 +88,22 @@ docker-run: docker-build
 
 # --- Home lab (Docker Compose) -------------------------------------------------------------
 
-# Build and start the home-lab stack (app + Postgres + Caddy HTTPS).
+# Build from source and start the home-lab stack (app + Postgres + Caddy HTTPS).
 up: bootstrap
-	docker compose up -d --build
+	docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+
+# Pull the published image and start the home-lab stack.
+up-image:
+	docker compose up -d
 
 down:
-	docker compose down
+	docker compose -f docker-compose.yml -f docker-compose.build.yml down
 
 logs:
-	docker compose logs -f app caddy
+	docker compose -f docker-compose.yml -f docker-compose.build.yml logs -f app caddy
 
 ps:
-	docker compose ps
+	docker compose -f docker-compose.yml -f docker-compose.build.yml ps
 
 # Back up the Postgres database to backups/ (retention: WT_BACKUP_KEEP_DAYS=30).
 backup:

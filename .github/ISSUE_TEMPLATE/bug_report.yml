@@ -29,7 +29,7 @@ body:
     attributes:
       label: How are you running Wealth Tracker?
       options:
-        - Docker Compose (compose.yaml)
+        - Docker Compose (docker-compose.yml)
         - Local development (just dev / uvicorn + Vite)
         - Built SPA single-port (just serve / wheel)
         - Other (describe below)

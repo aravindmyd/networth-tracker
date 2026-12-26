@@ -20,7 +20,7 @@ SPA build clean.
 
 ```sh
 just install     # Python deps
-just infra       # Postgres via compose.dev.yaml
+just infra       # Postgres via docker-compose.development.yml
 just migrate     # Alembic
 just ui-install  # npm ci in apps/web
 just dev         # everything above in order, then API + UI together
@@ -350,4 +350,4 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
 - [ ] Import of existing sheet data + export/backup + import UI
 - [ ] PWA/offline, automated browser E2E in CI
-- [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `compose.yaml` (app + Postgres + Caddy HTTPS), Caddyfiles, bootstrap/backup/restore scripts; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)
+- [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `docker-compose.yml` (app + Postgres + Caddy HTTPS), `docker-compose.build.yml`, interactive `install.sh`, Caddyfiles, bootstrap/backup/restore scripts, GHCR image workflow; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)

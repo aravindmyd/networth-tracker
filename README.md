@@ -1,225 +1,258 @@
 # Wealth Tracker
 
+**Wealth Tracker** is a free, open-source, self-hosted household net-worth ledger for Indian families. Track assets, loans, insurance, gold & silver, business capital and investments in one private place you control — with a REST API and an MCP server for AI assistants.
+
 [![CI](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg)](https://www.python.org/)
-[![React 19 + Vite](https://img.shields.io/badge/UI-React%2019%20%2B%20Vite-61DAFB.svg)](apps/web/package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![React 19 + Vite](https://img.shields.io/badge/UI-React%2019%20%2B%20Vite-61DAFB.svg?logo=react&logoColor=white)](apps/web/package.json)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED.svg?logo=docker&logoColor=white)](docker-compose.yml)
 
-A self-hosted, mobile-first household net-worth ledger built for Indian families, with a
-REST API and an [MCP](https://modelcontextprotocol.io) server for AI assistants. Track
-assets, loans, insurance, income, gold/silver, business capital and investment accounts in
-one private place you control.
+---
 
-> **Project status:** early (0.1.x) but actively used. The web session baseline, REST API,
-> MCP tools and self-hosting stack are working. Multi-user invites, OAuth 2.1 for MCP,
-> password reset, 2FA and import/export are on the roadmap — see
-> [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+## Screenshots
+
+> All screenshots use fictional demo data (`Demo Household`, `Demo User`, generic asset and member names).
+
+### Desktop
+
+<a href="docs/images/screenshots/desktop-dashboard.png">
+    <img alt="Wealth Tracker desktop dashboard" src="docs/images/screenshots/desktop-dashboard.png" style="width: 49%; float: left;" />
+</a>
+<a href="docs/images/screenshots/desktop-assets.png">
+    <img alt="Wealth Tracker desktop assets" src="docs/images/screenshots/desktop-assets.png" style="width: 49%; float: right;" />
+</a>
+<div style="clear: both;"></div>
+<p><small><strong>Dashboard & assets:</strong> month-over-month comparisons, portfolio XIRR, asset classes, gain/loss in rupees and XIRR per asset.</small></p>
+
+<a href="docs/images/screenshots/desktop-loans.png">
+    <img alt="Wealth Tracker desktop loans" src="docs/images/screenshots/desktop-loans.png" style="width: 49%; float: left;" />
+</a>
+<a href="docs/images/screenshots/desktop-business.png">
+    <img alt="Wealth Tracker desktop business capital accounts" src="docs/images/screenshots/desktop-business.png" style="width: 49%; float: right;" />
+</a>
+<div style="clear: both;"></div>
+<p><small><strong>Loans & businesses:</strong> Record Payment menu (mark paid, partial, dated payments, history), last payment/closed dates, and business capital-account tabs.</small></p>
+
+### Mobile
+
+<a href="docs/images/screenshots/mobile-dashboard.png">
+    <img alt="Wealth Tracker mobile dashboard" src="docs/images/screenshots/mobile-dashboard.png" style="width: 24%; float: left; margin-right: 1%;" />
+</a>
+<a href="docs/images/screenshots/mobile-assets.png">
+    <img alt="Wealth Tracker mobile assets" src="docs/images/screenshots/mobile-assets.png" style="width: 24%; float: left; margin-right: 1%;" />
+</a>
+<a href="docs/images/screenshots/mobile-loans.png">
+    <img alt="Wealth Tracker mobile loans" src="docs/images/screenshots/mobile-loans.png" style="width: 24%; float: left; margin-right: 1%;" />
+</a>
+<a href="docs/images/screenshots/mobile-business.png">
+    <img alt="Wealth Tracker mobile business" src="docs/images/screenshots/mobile-business.png" style="width: 24%; float: left;" />
+</a>
+<div style="clear: both;"></div>
+<p><small><strong>Mobile experience:</strong> bottom navigation, compact cards, bottom-sheet dialogs and floating add buttons on smaller screens.</small></p>
+
+---
 
 ## Features
 
-- **Household net worth** — assets, liabilities, invested capital, monthly EMI ratio, income
-  and high-level asset-class allocation (Business, Equity, Real Estate, Debt, Gold & Silver,
-  Cash, Other); month-end snapshots (auto-saved at 23:55 IST on the last day), previous-month
-  comparisons, portfolio XIRR and activity history.
-- **Owners and custom views** — split assets/loans/policies between family members, filter
-  every screen by member, or save combined views such as "Me + Spouse".
-- **Assets** — real estate, stocks, mutual funds, NPS, EPF, FD, RD, gold, silver, bank, cash
-  and more; valuations, XIRR, rupee gain/loss, sale recording, archive/restore, owner shares,
-  per-owner filtering and a per-asset chart class override.
-- **Loans** — EMI schedule generation, payments, prepayments (reduce tenure/EMI), closing,
-  one-click "Mark EMI paid", progress and loan-type/owner filters. Gold loans accrue simple
-  interest on outstanding principal (actual days / 365); payments clear interest first and
-  then reduce principal.
-- **Business capital accounts** — investment/profit/withdrawal ledger, per-member capital
-  accounts, XIRR, simple returns, statements and monthly profit history.
-- **Investment accounts** — NPS, EPF, stocks and mutual funds with contribution,
-  redemption, value-update ledgers, cost basis, XIRR and an optional monthly investment plan.
-- **Insurance and income** — policies by owner with premium payments; monthly take-home
-  income per family member.
-- **Gold and silver** — purchase lots (date, grams, amount paid), weight + purity valuation
-  using daily Indian retail rates from GoodReturns (Chennai by default), XIRR from purchase
-  dates, manual override and an optional spot provider.
-- **MCP server** — Streamable HTTP endpoint exposing read/write tools and resources for
-  trusted AI assistants (interim bearer-token gate; OAuth 2.1 planned).
-- **Security-focused** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF and Origin
-  checks, login throttling, strict security headers/CSP, production config guardrails and
-  HTTPS-first deployment. See [`docs/SECURITY.md`](docs/SECURITY.md).
+- 🏠 **Household net worth** — assets, liabilities, invested capital, monthly EMI ratio, income and high-level asset-class allocation (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other)
+- 📊 **Dashboard comparisons & portfolio XIRR** — net worth, assets, liabilities and invested capital compared with last month-end; money-weighted portfolio XIRR from combined dated cash flows; automatic month-end snapshots at 23:55 IST
+- 💼 **Assets** — real estate, stocks, mutual funds, NPS, EPF, FD, RD, gold, silver, bank, cash and more; gain/loss in rupees, XIRR, valuations, sale recording, archive/restore, owner shares and chart-class overrides
+- 🏦 **Loans** — EMI schedules, payments, prepayments (reduce tenure/EMI), closing, progress, last payment/closed dates, owner/type filters. Gold loans accrue simple interest (actual days ÷ 365); payments clear interest first and then reduce principal
+- 🪙 **Gold & silver purchase lots** — record monthly buys, coins or jewellery with date, grams and amount paid; total grams, invested cost, current value from daily Indian retail rates and XIRR update automatically
+- 🏢 **Business capital accounts** — investment/profit/withdrawal ledger, per-member capital accounts, XIRR, simple returns, statements and monthly profit history
+- 📈 **Investment accounts** — NPS, EPF, stocks and mutual funds with contribution, redemption and value-update ledgers, cost basis, XIRR and an optional monthly investment plan
+- 🛡️ **Insurance & income** — policies by owner with premiums, renewal reminders and next-due countdowns; monthly take-home income per family member
+- 👥 **Family members & custom views** — split assets/loans/policies between family members, filter every screen by member, or save combined views such as "Me + Spouse"
+- 🤖 **AI assistant integration** — built-in [MCP server](docs/MCP_SERVER.md) for Claude, Cursor and other MCP clients
+- 📱 **Responsive design** — works on desktop, tablet and mobile with a dedicated mobile layout
+- 🔐 **Security-focused** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF and Origin checks, login throttling, strict security headers/CSP, production guardrails and HTTPS-first deployment
 
-The UI uses a clean, compact design system (Inter, white canvas, `#387ED1` primary blue,
-minimal bordered cards and responsive mobile cards); see
-[`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md).
+---
 
-## Quick start (home lab)
+## Quick Start
 
-Everything needed for a small home server is in the repository: Docker Compose runs the app,
-PostgreSQL and Caddy for HTTPS.
+### Option 1 — Automated installer (recommended)
 
-**Prerequisites:** Docker Engine 24+ with Compose v2 and `git`. Ports 80 and 443 should be
-free (or set `WT_HTTP_PORT` / `WT_HTTPS_PORT` in `.env`).
+Requires Docker. Installs and starts Wealth Tracker interactively:
 
-```sh
-git clone https://github.com/aravindmyd/networth-tracker.git
-cd networth-tracker
-./scripts/bootstrap.sh          # creates .env with random secrets (never overwrites)
-docker compose up -d --build    # app + Postgres + Caddy HTTPS
+```bash
+curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/install.sh | sudo bash
 ```
 
-Open **<https://localhost>** (accept Caddy's local certificate once) and create the first
-household and owner account. Passwords must be at least 12 characters.
+The installer will:
 
-- `docker compose logs -f app caddy` — follow logs (or `just logs`)
-- `docker compose down` — stop; data stays in named volumes
-- `just up` — bootstrap (if needed) + build + start
-- `./scripts/backup.sh` — gzip a PostgreSQL dump into `backups/`
-- `.env` settings: see [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)
+- Verify Docker, Docker Compose and the Docker daemon are available
+- Ask whether to use default or custom settings (domain, ports, timezone, MCP)
+- Generate a secure `WT_SECRET_KEY`, database password and MCP bearer token
+- Download the compose file and application source, then pull the published image (or build locally if the image is unavailable)
+- Start the application and print the URL, MCP token and management commands
 
-**Custom domain / LAN hostname / existing reverse proxy?** The default Caddyfile serves
-`localhost` with its internal CA. For a public domain set `WT_DOMAIN` and forward ports
-80/443; for a private LAN hostname use `deploy/caddy/Caddyfile.internal`; or skip Caddy and
-put your own TLS proxy in front of the loopback app port. Step-by-step instructions, backup
-and upgrade notes, and troubleshooting are in **[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)**.
+---
 
-> **Why HTTPS even at home?** Production mode sets `Secure` cookies and forces HTTPS, so
-> logging in over plain `http://<lan-ip>` will not work by design. Caddy provides HTTPS
-> automatically.
+### Option 2 — Docker Compose (manual)
 
-## Local development
+**1. Create a directory and download the compose file:**
 
-**Prerequisites:** Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node 20.19+ (22 LTS
-recommended), Docker (for the dev PostgreSQL) and optionally
-[`just`](https://github.com/casey/just).
-
-```sh
-just dev        # .env + uv sync + Postgres (compose.dev.yaml) + migrations + npm ci,
-                # then FastAPI on :8000 and Vite on :5173
+```bash
+mkdir -p /opt/wealth-tracker && cd /opt/wealth-tracker
+curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/docker-compose.yml -o docker-compose.yml
 ```
 
-| Surface | Dev (`just dev`) | Single-port (`just serve`) |
-|---|---|---|
-| UI | <http://localhost:5173> (proxies `/api` and `/mcp`) | <http://localhost:8000> |
-| REST API | <http://localhost:8000/api/v1> | same |
-| OpenAPI | <http://localhost:8000/docs> | same |
-| MCP | <http://localhost:8000/mcp/> | same |
-| Health | <http://localhost:8000/health> | same |
+**2. Create a `.env` file:**
 
-Without Docker, try it on SQLite. With Node installed, this builds the UI and serves everything
-on one port (API/MCP-only alternative below):
-
-```sh
-uv sync --extra dev
-WT_DATABASE_URL=sqlite+aiosqlite:///./wealthtracker.db \
-WT_AUTO_CREATE_TABLES=true \
-just serve
+```bash
+cat > .env <<EOF
+WT_DOMAIN=localhost
+WT_HTTPS_PORT=8443
+WT_APP_PORT=8000
+WT_SECRET_KEY=$(openssl rand -hex 32)
+POSTGRES_PASSWORD=$(openssl rand -hex 18)
+WT_MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+EOF
+chmod 600 .env
 ```
 
-To run only the API/MCP server without Node: build/install the SPA separately or run
-`uv run uvicorn wealthtracker.main:app --host 127.0.0.1 --port 8000` with the same two
-variables (the API is at `/api/v1`, OpenAPI at `/docs`, MCP at `/mcp/`).
+**3. Start:**
 
-Build the SPA and serve UI + API + MCP from one process with `just serve`. Run checks with
-`just check` (ruff, pytest, TypeScript build). Detailed contributor instructions, manual
-commands, migrations, project layout and packaging are in
-**[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)**.
-
-### Install as a Python package
-
-`uv build` (or `just package`) builds a wheel that bundles the built SPA and Alembic
-migrations:
-
-```sh
-uv build
-pip install dist/wealth_tracker-0.1.0-py3-none-any.whl
-wealth-tracker migrate
-wealth-tracker serve --host 0.0.0.0 --port 8000
+```bash
+docker compose up -d
 ```
 
-See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#packaging-and-release) for details.
+App is available at **https://localhost:8443** (accept the local Caddy certificate once), then create your first household and owner account.
 
-## Configuration
+**Useful commands:**
 
-Settings are read from environment variables (or `.env`) prefixed with `WT_`. Common
-production values are set automatically by `compose.yaml`; local defaults live in
-[`.env.example`](.env.example).
+```bash
+docker compose logs -f                        # view logs
+docker compose pull && docker compose up -d   # update to latest image
+docker compose down                           # stop (data volumes are kept)
+```
 
-| Variable | Purpose |
-|---|---|
-| `WT_DATABASE_URL` | SQLAlchemy async URL, e.g. `postgresql+asyncpg://user:pass@host:5432/db` |
-| `WT_SECRET_KEY` | Required in production, ≥32 random characters |
-| `WT_ENVIRONMENT` | `development` or `production` (enables guardrails, HTTPS redirect, CSP) |
-| `WT_AUTO_CREATE_TABLES` | `false` in production (Alembic owns schema) |
-| `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | Enable/disable MCP and its Bearer token (≥32 chars in production) |
-| `WT_METAL_PROVIDER` | `goodreturns` (default) or `spot` |
-| `WT_DOMAIN` | Compose-only: Caddy site address (default `localhost`) |
+> **Building from source:** clone the repository and run
+> `./scripts/bootstrap.sh && docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+> See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for all options.
 
-The complete reference (every variable, defaults, security notes and Compose-only options)
-is in **[`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)**.
+---
 
-## Using the API and MCP
+### Option 3 — Existing reverse proxy / custom domain
 
-The REST API uses an `HttpOnly` session cookie plus an `X-CSRF-Token` header on unsafe
-methods; interactive docs are served at `/docs`. The MCP server is Streamable HTTP at
-`/mcp/` and accepts `Authorization: Bearer <WT_MCP_AUTH_TOKEN>` (development allows an
-empty token; production requires a token or `WT_MCP_ENABLED=false`).
+- **Public domain:** set `WT_DOMAIN=wealth.example.com`, forward port `443` to the host (and `WT_HTTPS_PORT=443`) — Caddy obtains a Let's Encrypt certificate automatically.
+- **Private/LAN hostname:** set `WT_DOMAIN=wealth.home.arpa` and `WT_TLS_INTERNAL=1` to use Caddy's internal CA.
+- **Your own reverse proxy (Nginx, Traefik, Nginx Proxy Manager, Tailscale, …):** run only `app` and `db`:
 
-Examples for registration, CSRF-protected writes, net worth and MCP client configuration
-are in **[`docs/API_AND_MCP.md`](docs/API_AND_MCP.md)**. The full endpoint and tool
-catalogue is in [`docs/LLD.md`](docs/LLD.md#7-rest-api-apiv1).
+  ```bash
+  docker compose up -d app db
+  ```
+
+  Proxy HTTPS to `http://127.0.0.1:8000`, preserve the `Host` header and send `X-Forwarded-Proto: https`.
+
+Step-by-step domain, TLS, backup and troubleshooting instructions are in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+---
+
+## Mobile
+
+Wealth Tracker has a mobile-first responsive layout — bottom navigation, stacked cards, bottom-sheet dialogs and floating add buttons — so the full ledger works on phones and tablets without a separate app. See the mobile screenshots above.
+
+---
+
+## What you can track
+
+### Net worth & portfolio XIRR
+
+Net worth combines all active assets minus loan liabilities (remaining principal + interest). Each asset can carry an ownership share, a high-level asset class and dated cash-flow history:
+
+- **Simple assets** (real estate, gold & silver lots, FD/RD, other) use their purchase/opening date as the cash outflow and current value as the terminal inflow.
+- **Investment accounts** (stocks, mutual funds, NPS, EPF) use their dated contribution, redemption and value-update ledger.
+- **Businesses** use their member capital-account ledger.
+
+**Portfolio XIRR** at the top of the Dashboard and Assets is money-weighted: it combines all dated cash flows into one stream, so larger and longer-held investments carry more weight than a simple average of individual XIRRs. Assets without dates or at least 30 days of history are excluded and shown in the coverage count.
+
+### Loans & gold-loan interest
+
+Track EMI, shop, personal and gold loans with schedules, payments, prepayments and closure. The **Record Payment** action offers Mark as Paid, Record Partial Payment, Add Payment with Date and View Payment History. For gold loans, simple interest accrues on the outstanding principal for the days since the last payment (actual days ÷ 365); payments clear interest first and only the remainder reduces principal.
+
+### Gold & silver purchase lots
+
+Record every monthly purchase, coin or jewellery item with its date, grams and amount paid. Wealth Tracker values the total grams at the latest Indian retail rate for the selected purity (GoodReturns Chennai by default, with manual override), tracks total invested cost and calculates XIRR from each purchase date.
+
+### Businesses & investments
+
+Businesses have a shared capital-account ledger with per-member investments, profit reinvested/taken out, capital withdrawals, XIRR and monthly profit history. NPS, EPF, stocks and mutual funds support dated ledgers, cost basis, redemptions, value updates and an optional monthly investment plan.
+
+---
+
+## AI Assistants (MCP)
+
+Wealth Tracker exposes a built-in [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server at `/mcp/`, so AI assistants like Claude, Cursor or pi can read your ledger and record entries programmatically with the same permissions as the web app.
+
+Point your MCP client at `https://your-wealth-tracker-host/mcp/` with the Bearer token from `.env` (`WT_MCP_AUTH_TOKEN`), and ask things like *"what is my net worth?"*, *"list my active loans"* or *"record a ₹5,000 valuation update for my gold"*. MCP is protected by a static bearer token for now; OAuth 2.1 is planned. Keep the endpoint private (LAN, VPN or trusted proxy) or disable it with `WT_MCP_ENABLED=false`.
+
+See [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) for setup, client configuration, available tools and proxy notes.
+
+---
+
+## Backups & upgrades
+
+```bash
+./scripts/backup.sh                              # gzip a PostgreSQL dump into backups/
+./scripts/restore.sh backups/wealthtracker-*.sql.gz
+docker compose pull && docker compose up -d      # upgrade to the latest image
+```
+
+Database migrations run automatically on app startup. Data lives in Docker volumes (`wealthtracker_pgdata`, `caddy_data`), so `docker compose down` keeps everything; `docker compose down -v` deletes it. Full backup, restore and upgrade notes: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#data-volumes-and-backups).
+
+---
 
 ## Documentation
 
-Start at **[`docs/README.md`](docs/README.md)** for the full index. Highlights:
-
 | Document | What it covers |
 |---|---|
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Home-lab Docker Compose, HTTPS/Caddy, reverse proxies, backups, upgrades, troubleshooting |
-| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Every `WT_*` and Compose variable |
-| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Local setup, tests, migrations, frontend workflow, packaging, CI |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | High-level architecture, request flow and repository map |
-| [`docs/API_AND_MCP.md`](docs/API_AND_MCP.md) | API authentication examples, MCP setup and client config |
-| [`docs/SECURITY.md`](docs/SECURITY.md) | Security model, implemented controls, production checklist, remaining gaps |
-| [`docs/LLD.md`](docs/LLD.md) | Detailed backend low-level design, data model, endpoint/tool catalogue, roadmap |
-| [`docs/TODO.md`](docs/TODO.md) | Prioritised backlog/handoff: planned-but-unimplemented features, MCP tools, endpoints, jobs, constraints and gotchas |
-| [`docs/VALIDATION.md`](docs/VALIDATION.md) | Verification checklist, test map and UI smoke history |
-| [`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md) | Visual design system |
-| [`docs/TECH_STACK.md`](docs/TECH_STACK.md) | Chosen stack and layout |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Home-lab installer, Docker Compose, HTTPS/domains, reverse proxy, backups, upgrades, troubleshooting |
+| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Every `WT_*` and Docker Compose variable |
+| [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) | MCP server setup, authentication, client config and tools |
+| [`docs/API_AND_MCP.md`](docs/API_AND_MCP.md) | REST API authentication examples, CSRF rules and MCP details |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Local setup, tests, migrations, frontend workflow, packaging and CI |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Architecture, request flow, data model and repository map |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | Security model, production guardrails and remaining security work |
+| [`docs/LLD.md`](docs/LLD.md) | Detailed low-level design, data model, endpoint and tool catalogues |
+| [`docs/README.md`](docs/README.md) | Full documentation index incl. feature deep-dives |
 
-Feature deep-dives: [`OWNER_FILTER.md`](docs/OWNER_FILTER.md),
-[`CUSTOM_VIEWS.md`](docs/CUSTOM_VIEWS.md), [`BUSINESS_LEDGER.md`](docs/BUSINESS_LEDGER.md),
-[`INVESTMENT_LEDGER.md`](docs/INVESTMENT_LEDGER.md), [`METAL_RATES.md`](docs/METAL_RATES.md).
+Also see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`SECURITY.md`](SECURITY.md), [`CHANGELOG.md`](CHANGELOG.md) and [`docs/DESIGN_GUIDE.md`](docs/DESIGN_GUIDE.md).
 
-## Project layout
+---
 
-```text
-src/wealthtracker/     FastAPI app: domain, services, REST routes, MCP server, auth, jobs, CLI
-apps/web/              React 19 + TypeScript + Vite SPA
-migrations/            Alembic migrations (bundled into the wheel)
-tests/                 Domain unit tests + API/service/MCP integration tests
-scripts/               bootstrap.sh, backup.sh, restore.sh, docker-entrypoint.sh
-deploy/caddy/          Caddyfiles for automatic HTTPS and internal LAN CA
-docs/                  Architecture, deployment, configuration, security and feature docs
-compose.yaml           Home-lab stack: app + PostgreSQL + Caddy
-compose.dev.yaml       Local development PostgreSQL only
-Dockerfile             Multi-stage image (non-root runtime, healthcheck)
-```
+## Community & Discussions
 
-## Security
+Have a question, idea, or want to share how you use Wealth Tracker?
 
-- Report vulnerabilities privately — see [`SECURITY.md`](SECURITY.md). Please do not open
-  a public issue for security problems.
-- Passwords are sent over HTTPS and hashed server-side with Argon2id; client-side password
-  hashing is deliberately not used. See [`docs/SECURITY.md`](docs/SECURITY.md#1-passwords-in-sign-in--sign-up-requests).
-- Production startup fails closed on a weak `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES=true`,
-  or an MCP token shorter than 32 characters.
-- MCP OAuth 2.1, user invites, password reset and 2FA are not implemented yet; keep MCP
-  private or disabled until OAuth lands.
+👉 **[Join the discussion on GitHub](https://github.com/aravindmyd/networth-tracker/discussions)**
 
-## Contributing
+- 💡 **Ideas & feature requests** — suggest what you'd like to see
+- ❓ **Q&A** — ask questions and get help from the community
+- 🗣️ **Show & tell** — share your setup or how you use Wealth Tracker
 
-Contributions are welcome — bug reports, docs, tests, UI polish and features. Read
-[`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and
-start with issues labeled `good first issue`. For larger changes, open an issue to discuss
-the approach first.
+---
+
+## Support
+
+### 💬 Bug reports & questions
+
+Found a bug or need help?
+
+- [Open an issue](https://github.com/aravindmyd/networth-tracker/issues) for bug reports
+- [Start a discussion](https://github.com/aravindmyd/networth-tracker/discussions) for questions and ideas
+- Report security vulnerabilities privately — see [`SECURITY.md`](SECURITY.md)
+
+### ❤️ Contributing
+
+Contributions are welcome — bugs, docs, tests, UI polish and features. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and start with issues labeled `good first issue`.
+
+> **Project status:** early (0.1.x) but actively used. Multi-user invites, OAuth 2.1 for MCP, password reset, 2FA and import/export are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+
+---
 
 ## License
 
-[MIT](LICENSE) © Wealth Tracker contributors.
+Wealth Tracker is open-source software licensed under the [MIT License](LICENSE).

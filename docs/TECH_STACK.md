@@ -7,16 +7,16 @@ Chosen technologies and current implementation notes.
 | Language | Python 3.12 | type-hinted; mypy strict on `domain/` |
 | Web/API | FastAPI (async) + Pydantic v2 | one process serves REST, MCP and the built SPA |
 | Frontend | React 19 + TypeScript + Vite (SPA), React Router 7 | hand-rolled CSS design system; typed `fetch` wrapper; no UI kit/state library |
-| Design system | CSS tokens/components ported from the ledger screens (Newsreader + IBM Plex Sans, hairline/double rules) | see [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) |
+| Design system | Clean compact UI: Inter typography, white canvas, `#387ED1` primary, bordered cards, responsive mobile shell | see [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) |
 | MCP | official `mcp` Python SDK v2 (`MCPServer`) | Streamable HTTP at `/mcp/`; interim bearer-token gate, OAuth 2.1 planned |
 | Auth (web) | email + password sessions | Argon2id, server-side hashed session tokens, HttpOnly cookie + CSRF double-submit, login throttling; MCP OAuth 2.1 / invites / 2FA planned |
 | Database | PostgreSQL + SQLAlchemy 2.0 (async, `asyncpg`) + Alembic | SQLite (`aiosqlite`) for tests and zero-Docker fallback; money as integer paise (`BigInteger`) |
-| Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST); snapshots/reminders planned |
+| Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST), month-end snapshots (last day 23:55 IST); reminders planned |
 | Email | Resend-compatible API via `httpx` (settings reserved) | reminders + password reset planned |
 | Deps/env | `uv` | `pyproject.toml` + `uv.lock`; `.env` / `WT_*` env vars |
 | Task runner | `just` | `Justfile` (all recipes have plain-command equivalents) |
 | Packaging | Docker multi-stage image + Python wheel/sdist (Hatch) | wheel bundles built SPA + migrations; `wealth-tracker` CLI |
-| Self-hosting | Docker Compose: app + PostgreSQL 16 + Caddy HTTPS | `compose.yaml`, Caddyfiles, bootstrap/backup/restore scripts |
+| Self-hosting | Docker Compose: app + PostgreSQL 16 + Caddy HTTPS | `docker-compose.yml`, `docker-compose.build.yml`, `install.sh`, bootstrap/backup/restore scripts, GHCR image workflow |
 | Tests | `pytest` + `pytest-asyncio` + `httpx` | unit (domain) + integration (API/services/MCP/security/packaging) |
 | Lint/types | `ruff` + `mypy` + `tsc --noEmit` | CI runs all three plus wheel/Docker builds |
 

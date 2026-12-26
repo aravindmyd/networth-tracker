@@ -11,7 +11,7 @@ self-hosting with Docker see [`DEPLOYMENT.md`](DEPLOYMENT.md); for architecture 
 | Python | 3.12+ | backend (`uv` manages a 3.12 toolchain if needed) |
 | [`uv`](https://docs.astral.sh/uv/) | latest | Python dependencies and builds (`uv.lock`) |
 | Node.js + npm | 20.19+ (22 LTS recommended, see `.nvmrc`) | React SPA (`apps/web`) |
-| Docker + Compose v2 | 24+ | local PostgreSQL (`compose.dev.yaml`) and optional container testing |
+| Docker + Compose v2 | 24+ | local PostgreSQL (`docker-compose.development.yml`) and optional container testing |
 | [`just`](https://github.com/casey/just) | latest | task shortcuts (`Justfile`); all recipes have plain-command equivalents |
 
 You can skip Docker and `just` if you prefer; see the manual steps below.
@@ -26,7 +26,7 @@ just dev
 
 1. `setup` — copies `.env.example` to `.env` if missing.
 2. `install` — `uv sync --extra dev`.
-3. `infra` — starts PostgreSQL from `compose.dev.yaml` on `localhost:5432`.
+3. `infra` — starts PostgreSQL from `docker-compose.development.yml` on `localhost:5432`.
 4. `migrate` — applies Alembic migrations (`alembic upgrade head`).
 5. `ui-install` — `npm ci` in `apps/web`.
 6. Starts FastAPI with `--reload` on <http://localhost:8000> and Vite on
@@ -47,7 +47,7 @@ development Caddy is not involved, so plain HTTP is fine.
 ```sh
 cp .env.example .env
 uv sync --extra dev
-docker compose -f compose.dev.yaml up -d --wait
+docker compose -f docker-compose.development.yml up -d --wait
 uv run alembic upgrade head
 (cd apps/web && npm ci)
 
@@ -86,7 +86,7 @@ database. With `just`, use `just serve` after setting those variables to also ge
 
 - Dev database: `just infra-down` then remove the volume
   (`docker volume rm wealth-tracker-dev_wealthtracker_dev_pgdata`) and re-run `just infra migrate`.
-  `just infra-down` keeps data; `docker compose -f compose.dev.yaml down -v` wipes it.
+  `just infra-down` keeps data; `docker compose -f docker-compose.development.yml down -v` wipes it.
 - SQLite: delete `wealthtracker.db` (gitignored) and start with `WT_AUTO_CREATE_TABLES=true`.
 - Frontend/build caches: `rm -rf apps/web/dist apps/web/node_modules` then `just ui-install ui-build`.
 - `.env` can be recreated from `.env.example` (local development values are non-secret).
@@ -111,20 +111,24 @@ apps/web/              React 19 + TypeScript + Vite SPA
   src/api.ts           typed fetch wrapper (cookies, CSRF, 401 hook)
   src/auth.tsx         AuthContext + RequireAuth
   src/ownerFilter.tsx  global household/member/custom-view selector
-  src/components/      Layout, Chart, ActivityFeed, ErrorBoundary, MetalFields, ui primitives
+  src/components/      Layout, Chart/charts, SearchPalette, ActivityFeed, ErrorBoundary,
+                       MetalFields, icons, ui primitives
   src/pages/           Login, Register, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
-                       Insurance, History, Settings
-  src/styles.css       ledger design system tokens/components
+                       Insurance, Businesses, BusinessDetail, History, Settings
+  src/styles.css       base primitives (legacy reference)
+  src/theme.css        active clean blue Inter design system tokens/components
 migrations/            Alembic environment + 10 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
 scripts/               bootstrap.sh, backup.sh, restore.sh, docker-entrypoint.sh
-deploy/caddy/          Caddyfile (automatic HTTPS) + Caddyfile.internal (LAN CA)
-docs/                  documentation (index: docs/README.md)
-.github/               CI workflow, issue/PR templates
-compose.yaml           home-lab stack (app + Postgres + Caddy)
-compose.dev.yaml       local development Postgres
+install.sh             interactive home-lab installer
+deploy/caddy/          optional Caddyfile examples (automatic + internal CA)
+docs/                  documentation (index: docs/README.md), incl. screenshots
+.github/               CI and GHCR publish workflows, issue/PR templates
+docker-compose.yml     home-lab stack (published image + Postgres + Caddy HTTPS)
+docker-compose.build.yml  local build override for docker-compose.yml
+docker-compose.development.yml  local development Postgres
 Dockerfile             multi-stage image (non-root, healthcheck)
 hatch_build.py         wheel build hook: build SPA + bundle static and migrations
 ```
@@ -186,9 +190,9 @@ just migrate                             # uv run alembic upgrade head
 ## Frontend development
 
 The SPA lives in `apps/web` (React 19, TypeScript strict, Vite, React Router 7; no UI kit or
-state library). Styling follows the ledger design system in
-[`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) (Newsreader + IBM Plex Sans, hairlines/double rules, no
-cards/shadows; CSS tokens in `src/styles.css`).
+state library). Styling follows the clean blue design system in
+[`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) (Inter typography, white canvas, `#387ED1` primary,
+bordered cards; CSS tokens in `src/theme.css` loaded after base `src/styles.css`).
 
 ```sh
 cd apps/web
@@ -205,15 +209,15 @@ npm run preview      # serve dist on :4173 with proxy
   development Origin allowlist.
 - Auth state is `src/auth.tsx`; global owner/custom-view state is `src/ownerFilter.tsx`.
   Money formatting helpers are in `src/format.ts`; API types mirror schemas in `api.ts`.
-- Keep pages keyboard-accessible and mobile-first; the design has breakpoints at 1024/1180px
-  and a 390px mobile layout that has been smoke-tested.
+- Keep pages keyboard-accessible and mobile-first; the shell switches at 1024px and cards/
+  page padding switch at 768px, with a 390px mobile layout smoke-tested.
 - When adding API fields, update `src/api.ts` types and the relevant form/detail page. Manual
   changes to `apps/web/dist` are never committed.
 
 ## Tests and quality gates
 
 ```sh
-just test        # uv run pytest -q (126 tests)
+just test        # uv run pytest -q (full unit + integration suite)
 just test-cov    # coverage report (pytest-cov)
 just lint        # uv run ruff check . (line length 120, py312 rules)
 just typecheck   # uv run mypy src (strict checks on domain)
@@ -243,7 +247,7 @@ just format      # uv run ruff format . (optional; check what it touches first)
 - Tools currently take explicit `household_id` defaults (single-household beta). When
   adding tools, reuse services (never raw SQL), keep read/write separation clear, and add
   integration tests. OAuth 2.1 scopes (`wealth:read`/`wealth:write`) are planned.
-- Run `/docs` for REST OpenAPI; MCP client examples are in [`API_AND_MCP.md`](API_AND_MCP.md).
+- Run `/docs` for REST OpenAPI; MCP client examples are in [`MCP_SERVER.md`](MCP_SERVER.md) and [`API_AND_MCP.md`](API_AND_MCP.md).
 
 ## Packaging and release
 
@@ -292,15 +296,17 @@ the PR that changes user-facing behavior.
 - **frontend:** Node 22, `npm ci`, `npm run build` (`tsc --noEmit && vite build`).
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
 
-Run the same checks locally with `just check` (plus `just docker-build` if Docker is
-available). The workflow needs no secrets.
+`.github/workflows/publish.yml` builds and pushes `ghcr.io/aravindmyd/networth-tracker`
+(`latest` on `main`, version tags on `v*`, plus commit SHA tags) using `GITHUB_TOKEN`; it
+needs no extra secrets. Run the same checks locally with `just check` (plus `just docker-build`
+if Docker is available).
 
 ## Troubleshooting development
 
 | Symptom | Fix |
 |---|---|
 | `just dev` fails on port 5432 | Another Postgres is running; stop it or change the dev DB URL/port. |
-| `docker compose -f compose.dev.yaml up` errors about `.env` | Run `just setup`, or unset conflicting Compose variables. |
+| `docker compose -f docker-compose.development.yml up` errors about `.env` | Run `just setup`, or unset conflicting Compose variables. |
 | Login/register returns `403 Origin not allowed` | Use the Vite origin (`http://localhost:5173` / `http://127.0.0.1:5173`), or add your origin to `WT_ALLOWED_ORIGINS`. Check you are not calling the API from a different hostname/port. |
 | `POST /api/v1/...` returns `403 CSRF` | Send the `X-CSRF-Token` header equal to the `wt_csrf` cookie; use `src/api.ts` for browser calls. |
 | Login works but immediately 401s over a LAN IP in dev | Secure cookies/https assumptions: use HTTPS (production Compose) or localhost for dev. In dev `WT_SESSION_COOKIE_SECURE=false`; check you did not set `WT_ENVIRONMENT=production` locally. |

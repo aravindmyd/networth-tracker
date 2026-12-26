@@ -1,5 +1,5 @@
 # Local development infrastructure only (Postgres on localhost:5432).
-# Started by `just infra` / `just dev`; the prod/home-lab stack is compose.yaml.
+# Started by `just infra` / `just dev`; the home-lab stack is docker-compose.yml.
 name: wealth-tracker-dev
 
 services:

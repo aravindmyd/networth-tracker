@@ -105,7 +105,7 @@ complete reference, including Compose/container/script variables, is
 |---|---|---|
 | `WT_APP_NAME` | Wealth Tracker | app title |
 | `WT_ENVIRONMENT` | development | dev/prod switches |
-| `WT_DATABASE_URL` | sqlite+aiosqlite:///./wealthtracker.db | `just dev` uses Postgres from `compose.dev.yaml`; prod uses Postgres (`postgresql+asyncpg://…`) |
+| `WT_DATABASE_URL` | sqlite+aiosqlite:///./wealthtracker.db | `just dev` uses Postgres from `docker-compose.development.yml`; prod uses Postgres (`postgresql+asyncpg://…`) |
 | `WT_AUTO_CREATE_TABLES` | true | dev/SQLite only; **false** for Postgres (Alembic owns schema) |
 | `WT_STATIC_DIR` | empty | optional SPA build override; auto-detects wheel `static/` or `apps/web/dist` |
 | `WT_SECRET_KEY` | change-me | session/OAuth signing; production requires ≥32 random characters |
@@ -503,7 +503,7 @@ See [`VALIDATION.md`](VALIDATION.md) for the detailed test map and manual/UI smo
 - **Performance:** p95 < 300 ms for summary/list endpoints on a household dataset; indexed FKs; DB aggregation for net worth; cursor pagination.
 - **Observability:** structured logs with request id; audit log; health endpoint; error tracking hook (Sentry-compatible) `[planned]`.
 - **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention) `[built]`; managed Postgres PITR and application JSON export `[planned]`.
-- **Deployment:** multi-stage non-root Docker image + `compose.yaml` (app + PostgreSQL 16 + Caddy HTTPS) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
+- **Deployment:** multi-stage non-root Docker image + `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ---
 
@@ -520,7 +520,7 @@ security baseline (Argon2id policy + SecretStr masking + login throttling, secur
 Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
 interim MCP bearer gate; `docs/SECURITY.md`); open-source packaging and home-lab deployment (MIT license,
 wheel/sdist bundling SPA + migrations + `wealth-tracker` CLI, multi-stage non-root Dockerfile,
-`compose.yaml` app + Postgres + Caddy HTTPS, Caddyfiles, bootstrap/backup/restore scripts, CI and
+`docker-compose.yml` app + Postgres + Caddy HTTPS, `docker-compose.build.yml`, interactive `install.sh`, bootstrap/backup/restore scripts, GHCR image workflow, CI and
 community docs — `README.md`, `CONTRIBUTING.md`, `docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`,
 `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`);
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member/custom-view
@@ -561,7 +561,7 @@ from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL
 
 ## 16. UI integration contract
 
-**Chosen frontend (built):** React 19 + TypeScript + **Vite** SPA in `apps/web`, React Router, a typed `fetch` API wrapper (cookie + CSRF), hand-rolled SVG charts, plain React forms; styling = the approved ledger design system ported to CSS custom properties/components (Newsreader + IBM Plex Sans, hairlines/double rules, no cards/shadows). No UI kit, no TanStack Query/Zod; `ErrorBoundary` guards against blank pages.
+**Chosen frontend (built):** React 19 + TypeScript + **Vite** SPA in `apps/web`, React Router, a typed `fetch` API wrapper (cookie + CSRF), hand-rolled SVG charts, plain React forms; styling = the clean blue Inter design system in `src/theme.css` (white canvas, `#387ED1` primary, bordered cards, no heavy shadows) with SVG charts and responsive mobile layouts. No UI kit, no TanStack Query/Zod; `ErrorBoundary` guards against blank pages.
 
 - **Base URL:** `/api/v1`; dev: Vite proxy `/api` and `/mcp` → `http://localhost:8000`. Prod: SPA built to static assets served by FastAPI (fallback to `index.html`) or a CDN; API same origin.
 - **Auth:** `POST /api/v1/auth/login` sets the session cookie (`credentials: 'include'`); mutations send `X-CSRF-Token`; `GET /auth/me` bootstraps the app.
@@ -569,4 +569,4 @@ from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL
 - **Errors:** read `detail`; 401 → login redirect; 403/422/400 → inline error text (no separate permission toast yet).
 - **Money:** API returns paise integers; the UI formats with the same Indian rules (`format_inr` / `format_compact`) — a TS port of `domain/formatting.py`.
 - **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (owners, custom views, income, metal rates, change password; agent access and import/export planned), Login `/login`, Register `/register`.
-- **Dev orchestration `[built]`:** `just dev` = `.env` + `uv sync` + Postgres (`compose.dev.yaml`) + migrations + `npm ci` + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just serve` builds the SPA and serves everything on `:8000`. Contributor guide: `docs/DEVELOPMENT.md`.
+- **Dev orchestration `[built]`:** `just dev` = `.env` + `uv sync` + Postgres (`docker-compose.development.yml`) + migrations + `npm ci` + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just serve` builds the SPA and serves everything on `:8000`. Contributor guide: `docs/DEVELOPMENT.md`.

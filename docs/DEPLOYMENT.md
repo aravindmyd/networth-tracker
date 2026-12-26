@@ -6,17 +6,17 @@ Raspberry Pi (64-bit, 2 GB+ RAM recommended) or a small VPS. For local developme
 
 ## What you get
 
-`compose.yaml` runs three services on a private Docker network:
+`docker-compose.yml` runs three services on a private Docker network:
 
 | Service | Image | Role |
 |---|---|---|
-| `app` | built from `Dockerfile` | FastAPI REST API + MCP server + built React SPA on port 8000 |
+| `app` | `ghcr.io/aravindmyd/networth-tracker:latest` | FastAPI REST API + MCP server + built React SPA on port 8000 |
 | `db` | `postgres:16-alpine` | PostgreSQL database (persistent volume) |
 | `caddy` | `caddy:2-alpine` | HTTPS reverse proxy with automatic certificates |
 
 ```text
 browser / MCP client
-        │ HTTPS (80/443)
+        │ HTTPS (host port 8443 by default)
         ▼
      caddy ──HTTP──► app:8000 ──► db:5432
      [certs volume]              [Postgres volume]
@@ -26,64 +26,109 @@ The app container runs as a non-root user and applies Alembic migrations on star
 serving. The raw app port is published only on host loopback (`127.0.0.1:8000`) for an
 external reverse proxy or debugging; **browsers should use the HTTPS URL**.
 
+> **Why HTTPS even at home?** Production mode sets `Secure` cookies and forces HTTPS, so
+> logging in over plain `http://<lan-ip>` will not work by design. Caddy provides HTTPS
+> automatically — using its internal CA for `localhost`/IPs and Let's Encrypt for public
+> domains.
+
 ## Prerequisites
 
 - Docker Engine 24+ with Compose v2 (`docker compose version`)
-- `git`
-- Ports **80** and **443** available on the host (or custom `WT_HTTP_PORT` / `WT_HTTPS_PORT`
-  in `.env`, e.g. `8080`/`8443` if another proxy owns 80/443)
+- `curl` (for the installer or manual download)
+- Optional: `git` if you prefer cloning the repository instead of downloading the source archive
+- A free host port for HTTPS (default **8443**; use **443** for a public domain with Let's
+  Encrypt)
 - Outbound internet access for pulling images and (optionally) daily metal-rate refresh.
   Running fully offline works too: set `WT_METAL_SCHEDULER_ENABLED=false`.
 
 ## Quick start
 
-```sh
-git clone https://github.com/aravindmyd/networth-tracker.git
-cd networth-tracker
-./scripts/bootstrap.sh          # creates .env (mode 600) with random secrets
-docker compose up -d --build
+### Option 1 — Automated installer (recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/install.sh | sudo bash
 ```
 
-Or use `just up` (runs bootstrap if needed, then builds and starts).
+The interactive installer:
 
-Check status and logs:
+- checks that Docker, Docker Compose and the Docker daemon are available;
+- asks whether to use default settings (`/opt/wealth-tracker`, `localhost:8443`, detected
+  timezone, MCP enabled) or custom settings (install directory, domain/hostname, ports,
+  timezone, MCP on/off);
+- generates fresh `WT_SECRET_KEY`, `POSTGRES_PASSWORD` and `WT_MCP_AUTH_TOKEN` secrets and
+  writes `.env` with mode `600` (an existing `.env` is preserved on re-runs);
+- downloads `docker-compose.yml` and the application source, pulls the published image and
+  falls back to building locally if the image cannot be pulled;
+- starts the stack, waits for `/health`, and prints the URL, MCP token and management commands.
 
-```sh
-docker compose ps               # all services should become healthy
+Open the printed URL (default **<https://localhost:8443>**), accept the local certificate
+warning once, and create the first household and owner account (password: 12–128 characters;
+see the password policy in [`SECURITY.md`](SECURITY.md)). Registration closes after the first
+user.
+
+### Option 2 — Docker Compose (manual)
+
+```bash
+mkdir -p /opt/wealth-tracker && cd /opt/wealth-tracker
+curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/docker-compose.yml -o docker-compose.yml
+
+cat > .env <<EOF
+WT_DOMAIN=localhost
+WT_HTTPS_PORT=8443
+WT_APP_PORT=8000
+WT_SECRET_KEY=$(openssl rand -hex 32)
+POSTGRES_PASSWORD=$(openssl rand -hex 18)
+WT_MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+EOF
+chmod 600 .env
+
+docker compose up -d
 docker compose logs -f app caddy
 ```
 
-Open **<https://localhost>** and accept Caddy's local certificate warning once. Register the
-first household and owner account (password: 12–128 characters; see the password policy in
-[`SECURITY.md`](SECURITY.md)). Registration closes after the first user.
+Open **<https://localhost:8443>** and accept Caddy's local certificate warning once.
 
-> **HTTPS is required for sign-in.** Production mode forces `Secure` cookies and redirects
-> plain HTTP, so `http://<lan-ip>:8000` will not hold a session. Use the HTTPS endpoint.
+**Useful commands:**
 
-### What `bootstrap.sh` does
+```bash
+docker compose logs -f                        # follow logs
+docker compose pull && docker compose up -d   # update to the latest image
+docker compose down                           # stop; data volumes are kept
+docker compose ps                             # service status
+```
+
+### Option 3 — Build from source
+
+Clone the repository and build the image locally (no registry access needed):
+
+```bash
+git clone https://github.com/aravindmyd/networth-tracker.git
+cd networth-tracker
+./scripts/bootstrap.sh       # creates .env (mode 600) with fresh random secrets, never overwrites
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+Or use `just up` (runs bootstrap if needed, then builds and starts). The `app` image is built
+from `Dockerfile` using the multi-stage Node + Python build; the same compose flags are used
+for `down`, `logs` and `ps` (`just down`, `just logs`, `just ps`).
+
+### What `scripts/bootstrap.sh` does
 
 - Copies `.env.example` to `.env` (never overwrites an existing `.env`).
 - Generates random `WT_SECRET_KEY` (64 hex chars), `POSTGRES_PASSWORD` (36 hex chars) and
   `WT_MCP_AUTH_TOKEN` (64 hex chars).
 - Updates the local-dev `WT_DATABASE_URL` password to match `POSTGRES_PASSWORD` and sets
   file mode `600`.
-- Prints the next steps. The generated MCP token is stored in `.env`; read it with
-  `grep WT_MCP_AUTH_TOKEN .env` when configuring a trusted client.
-
-`compose.yaml` always runs the app with `WT_ENVIRONMENT=production`,
-`WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`, `WT_SESSION_COOKIE_SECURE=true` and
-`WT_DATABASE_URL` pointing at the `db` service. Variables in `.env` are used by Compose for
-interpolation; the local-development defaults (`WT_ENVIRONMENT=development`, localhost DB URL)
-do not leak into the container.
+- Prints the next steps; read the MCP token with `grep WT_MCP_AUTH_TOKEN .env`.
 
 ## HTTPS and domain options
 
-### 1. Default: `https://localhost`
+### 1. Default: `https://localhost:8443`
 
-The default `deploy/caddy/Caddyfile` serves `WT_DOMAIN=localhost` using Caddy's internal CA.
-Browsers show a warning until you trust the certificate. To trust it system-wide:
+With `WT_DOMAIN=localhost` Caddy issues a local certificate from its internal CA. Browsers
+show a warning until you accept or trust it. To trust it system-wide:
 
-```sh
+```bash
 docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
 # Then import caddy-root.crt into your OS/browser trust store.
 ```
@@ -94,10 +139,10 @@ localhost, not for other devices on the LAN (the certificate is valid only for l
 ### 2. Public domain (automatic Let's Encrypt)
 
 1. Point an A/AAAA record (e.g. `wealth.example.com`) at the server's public IP.
-2. Forward TCP 80, TCP 443 and UDP 443 to the host; keep `WT_HTTP_PORT=80`,
-   `WT_HTTPS_PORT=443`.
+2. Set **443** as the host HTTPS port (`WT_HTTPS_PORT=443`) so Let's Encrypt can validate the
+   domain, and forward TCP 443 (and TCP 80 if you also want HTTP→HTTPS redirects) to the host.
 3. Set `WT_DOMAIN=wealth.example.com` in `.env`.
-4. Run `docker compose up -d caddy` (or `docker compose up -d`).
+4. Run `docker compose up -d` (or `docker compose up -d caddy`).
 
 Caddy obtains and renews the certificate automatically. Certificates persist in the
 `caddy_data` volume.
@@ -111,18 +156,21 @@ certificate:
 2. In `.env`, set:
    ```dotenv
    WT_DOMAIN=wealth.home.arpa
-   WT_CADDYFILE=./deploy/caddy/Caddyfile.internal
+   WT_TLS_INTERNAL=1
    ```
 3. `docker compose up -d caddy`
 4. Trust Caddy's internal root CA on client devices (copy/import `caddy-root.crt` as above)
    or click through the warning once per device.
 
+IP addresses and `localhost` use Caddy's internal CA automatically; `WT_TLS_INTERNAL=1`
+forces it for private hostnames too.
+
 ### 4. Existing reverse proxy (Nginx, Traefik, Nginx Proxy Manager, Tailscale, …)
 
 Skip the bundled Caddy and point your own TLS-terminating proxy at the app's loopback port:
 
-```sh
-docker compose up -d app db     # starts app + db only; Caddy and ports 80/443 untouched
+```bash
+docker compose up -d app db     # starts app + db only; Caddy and the HTTPS port untouched
 ```
 
 - Proxy to `http://127.0.0.1:8000` (change `WT_APP_PORT` in `.env` if needed).
@@ -162,30 +210,36 @@ wealth.example.com {
 ```
 
 > **MCP through a proxy:** use the `/mcp/` path with the trailing slash (the app redirects
-> `/mcp` → `/mcp/`). Preserve the `Authorization` header.
+> `/mcp` → `/mcp/`). Preserve the `Authorization` header. See
+> [`MCP_SERVER.md`](MCP_SERVER.md).
 
 ## Configuration
 
 Edit `.env` and apply changes with `docker compose up -d` (Compose recreates changed
-services). Never commit `.env`. Key options for Compose:
+services). Never commit `.env`. Key options for the home-lab stack:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `WT_DOMAIN` | `localhost` | Caddy site address |
-| `WT_HTTP_PORT` / `WT_HTTPS_PORT` | `80` / `443` | Host ports mapped to Caddy |
-| `WT_APP_PORT` | `8000` | Loopback-only raw app port |
-| `WT_CADDYFILE` | `./deploy/caddy/Caddyfile` | Mounted Caddyfile (`Caddyfile.internal` for LAN CA) |
+| `TZ` | `Asia/Kolkata` | Container timezone for logs/shells (business logic uses IST) |
+| `WT_DOMAIN` | `localhost` | Caddy site address (hostname; no scheme) |
+| `WT_HTTPS_PORT` | `8443` | Host port mapped to Caddy HTTPS (`443` for public ACME domains) |
+| `WT_APP_PORT` | `8000` | Loopback-only raw app port (`127.0.0.1:8000`) |
+| `WT_TLS_INTERNAL` | empty | Set `1` to force Caddy's internal CA for private/LAN hostnames |
+| `WT_VERSION` | `latest` | Image tag pulled from `ghcr.io/aravindmyd/networth-tracker` |
 | `WT_SECRET_KEY` | generated | ≥32 random chars (required in production) |
-| `POSTGRES_PASSWORD` | generated | Database password (keep in sync; bootstrap handles it) |
+| `POSTGRES_USER` / `POSTGRES_DB` | `wealth` / `wealthtracker` | Database role/name |
+| `POSTGRES_PASSWORD` | generated | Database password (keep in sync; bootstrap/installer handles it) |
 | `WT_MCP_ENABLED` | `true` | Set `false` to disable `/mcp/` and not require a token |
 | `WT_MCP_AUTH_TOKEN` | generated | Bearer token for MCP (≥32 chars if enabled) |
 | `WT_METAL_SCHEDULER_ENABLED` | `true` | Daily rate refresh at `WT_METAL_RATE_REFRESH_HOUR` IST |
 | `WT_APP_NAME` | `Wealth Tracker` | Shown in API metadata/health |
 
-All application and Compose variables are documented in
-[`CONFIGURATION.md`](CONFIGURATION.md). If you change `WT_SECRET_KEY` in production,
-existing sessions remain valid until expiry (session tokens are stored hashed, not signed
-with this key), but rotate it if exposed.
+`docker-compose.yml` always runs the app with `WT_ENVIRONMENT=production`,
+`WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`, `WT_SESSION_COOKIE_SECURE=true` and
+`WT_RUN_MIGRATIONS=true`. All application settings are documented in
+[`CONFIGURATION.md`](CONFIGURATION.md). If you change `WT_SECRET_KEY` in production, existing
+sessions remain valid until expiry (session tokens are stored hashed, not signed with this
+key), but rotate it if exposed.
 
 ## Data, volumes and backups
 
@@ -202,7 +256,7 @@ The app container is stateless. `docker compose down` stops services and keeps v
 
 ### Back up
 
-```sh
+```bash
 ./scripts/backup.sh            # or: just backup
 ```
 
@@ -222,7 +276,7 @@ recreated automatically, though backing it up avoids re-issuing certificates.
 
 ### Restore
 
-```sh
+```bash
 ./scripts/restore.sh backups/wealthtracker-20261225-020015.sql.gz
 # or: just restore backups/wealthtracker-20261225-020015.sql.gz
 ```
@@ -236,20 +290,30 @@ want to keep.
 
 ## Upgrades
 
-```sh
+**Image-based install (installer / manual compose):**
+
+```bash
 ./scripts/backup.sh
-git pull
-docker compose up -d --build
+docker compose pull && docker compose up -d
 docker compose logs -f app
 ```
 
-- The image is rebuilt locally from the updated source; Caddy/Postgres images update with
-  `docker compose pull` before `up`.
+**Source build (`docker-compose.build.yml` / `just up`):**
+
+```bash
+./scripts/backup.sh
+git pull
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+docker compose logs -f app
+```
+
 - Migrations run automatically on `app` startup (`WT_RUN_MIGRATIONS=true` in
-  `compose.yaml`). To run them manually without starting the server:
-  ```sh
+  `docker-compose.yml`). To run them manually without starting the server:
+  ```bash
   docker compose run --rm -e WT_RUN_MIGRATIONS=false app wealth-tracker migrate
   ```
+- The installer downloads a fresh source archive and reuses the existing `.env`, so re-running
+  `install.sh` is also a supported upgrade path.
 - Wait for `docker compose ps` to show `app` healthy and verify `/health` through HTTPS.
 - PostgreSQL is pinned to major version 16. Upgrading to a new Postgres major requires
   dumping/restoring (or `pg_upgrade`); do not just change the image tag against an existing
@@ -261,11 +325,13 @@ docker compose logs -f app
 - **Restart:** `docker compose restart app`; recreate after `.env` changes:
   `docker compose up -d app`.
 - **Health:** `docker inspect --format '{{.State.Health.Status}}' $(docker compose ps -q app)`
-  or open `https://<domain>/health`. The endpoint reports status, app name and environment.
+  or open `https://<domain>:<port>/health`. The endpoint reports status, app name and
+  environment.
 - **Metal rates:** refreshed daily at 10:00 IST when `WT_METAL_SCHEDULER_ENABLED=true`
   (requires outbound HTTPS). You can also click **Refresh live rates now** in the UI or
   `POST /api/v1/metal-rates/refresh`. Disable the scheduler if offline; manual override
   still works. See [`METAL_RATES.md`](METAL_RATES.md).
+- **Months-end snapshots:** saved automatically at 23:55 IST on the last day of each month.
 - **MCP token rotation:** generate a new token (e.g. `openssl rand -hex 32`), update
   `WT_MCP_AUTH_TOKEN` in `.env`, run `docker compose up -d app`, update trusted clients.
 - **Disable MCP:** set `WT_MCP_ENABLED=false` in `.env` and run `docker compose up -d app`.
@@ -280,7 +346,7 @@ docker compose logs -f app
 - [ ] MCP is disabled or protected with a long random token; do not expose it publicly until
       OAuth 2.1 lands.
 - [ ] Backups run on a schedule and are copied off-host; restore has been tested once.
-- [ ] Host OS, Docker and images receive security updates; rebuild after `git pull`.
+- [ ] Host OS, Docker and images receive security updates; rebuild/pull after updates.
 - [ ] Household password is at least 12 characters and not reused elsewhere.
 - [ ] If using an external reverse proxy, `X-Forwarded-Proto` is set and the proxy is the
       only route to the app.
@@ -291,13 +357,13 @@ See [`SECURITY.md`](SECURITY.md) for the full security model and production chec
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `app` exits immediately with `WT_SECRET_KEY must be set...` | Missing or short `WT_SECRET_KEY`; run `scripts/bootstrap.sh` or set a 32+ char random value in `.env`. |
-| `app` exits with `WT_MCP_AUTH_TOKEN ...` | MCP is enabled without a 32+ char token; run bootstrap, set `WT_MCP_AUTH_TOKEN`, or set `WT_MCP_ENABLED=false`. |
+| `app` exits immediately with `WT_SECRET_KEY must be set...` | Missing or short `WT_SECRET_KEY`; run `install.sh` / `scripts/bootstrap.sh` or set a 32+ char random value in `.env`. |
+| `app` exits with `WT_MCP_AUTH_TOKEN ...` | MCP is enabled without a 32+ char token; run installer/bootstrap, set `WT_MCP_AUTH_TOKEN`, or set `WT_MCP_ENABLED=false`. |
 | `app` exits with `WT_AUTO_CREATE_TABLES=false` | Only in production if variables were overridden; keep it false and run migrations. |
-| Browser warns certificate is invalid | Expected on `localhost`/internal CA until `caddy-root.crt` is trusted (see above). |
+| Browser warns certificate is invalid | Expected on `localhost`/internal CA until you accept or trust `caddy-root.crt` (see above). |
 | Login appears to succeed but returns to sign-in over `http://` | Secure cookies require HTTPS; use the Caddy HTTPS URL or a TLS reverse proxy. |
-| `docker compose up` fails: port 80/443 already allocated | Another service owns the port; set `WT_HTTP_PORT`/`WT_HTTPS_PORT` (e.g. `8080`/`8443`) or use an external reverse proxy and start only `app db`. |
-| Caddy keeps retrying ACME / no certificate for a domain | DNS not pointing at the host, ports 80/443 not reachable from the internet, or `WT_DOMAIN` typo. For private domains use `Caddyfile.internal` with `tls internal`. |
+| `docker compose up` fails: port already allocated | Another service owns the port; change `WT_HTTPS_PORT` in `.env` (e.g. `9443`) or `WT_APP_PORT`, or use an external reverse proxy and start only `app db`. |
+| Caddy keeps retrying ACME / no certificate for a domain | DNS not pointing at the host, port 443 not reachable from the internet, `WT_HTTPS_PORT` not `443`, or `WT_DOMAIN` typo. For private/LAN hostnames set `WT_TLS_INTERNAL=1`. |
 | `app` unhealthy / DB connection errors | Check `docker compose ps` and `docker compose logs db`; the app waits for a healthy DB. Verify `.env` `POSTGRES_PASSWORD` still matches `WT_DATABASE_URL` if you changed it manually. |
 | `502`/`503` from Caddy | App still starting or unhealthy; check `docker compose logs app` and health status. |
 | MCP returns `401` | Missing/wrong `Authorization: Bearer <WT_MCP_AUTH_TOKEN>`; check `.env` and restart `app`. |
@@ -305,13 +371,13 @@ See [`SECURITY.md`](SECURITY.md) for the full security model and production chec
 | MCP returns `307` | Request used `/mcp`; follow redirect or use `/mcp/`. |
 | Metal rates not updating | Outbound network blocked, GoodReturns page structure changed, or provider error. The last good rate is retained; use the UI manual override. Check `docker compose logs app`. |
 | Forgot admin password | No password-reset flow yet. Restore a backup if needed; restoring access generally requires a new database (`docker compose down -v`) which deletes data. Keep backups and a safe password! |
-| Need to start fresh | Back up anything you need, then `docker compose down -v` (deletes DB + cert volumes) and `docker compose up -d --build`. |
+| Need to start fresh | Back up anything you need, then `docker compose down -v` (deletes DB + cert volumes) and `docker compose up -d`. |
 
 ## Running without Docker
 
 The Python wheel is self-contained. On any host with Python 3.12+ and a PostgreSQL database:
 
-```sh
+```bash
 pip install dist/wealth_tracker-0.1.0-py3-none-any.whl
 export WT_ENVIRONMENT=production WT_SECRET_KEY=... WT_DATABASE_URL=postgresql+asyncpg://...
 export WT_AUTO_CREATE_TABLES=false WT_MCP_ENABLED=false

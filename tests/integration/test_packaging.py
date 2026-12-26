@@ -92,6 +92,27 @@ def _parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def test_home_lab_install_assets_are_present():
+    root = PROJECT_ROOT
+    installer = root / "install.sh"
+    assert installer.is_file()
+    assert installer.stat().st_mode & 0o111
+    # The installer is POSIX-compatible under bash; verify syntax with the system sh.
+    subprocess.run(["sh", "-n", str(installer)], check=True)
+    installer_text = installer.read_text(encoding="utf-8")
+    for needle in ("/opt/wealth-tracker", "WT_HTTPS_PORT", "WT_SECRET_KEY", "docker compose"):
+        assert needle in installer_text
+
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "ghcr.io/aravindmyd/networth-tracker" in compose
+    assert "WT_HTTPS_PORT:-8443" in compose
+    assert "caddy reverse-proxy" in compose
+    assert (root / "docker-compose.build.yml").is_file()
+    assert (root / "docker-compose.development.yml").is_file()
+    publish = (root / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    assert "ghcr.io" in publish and "packages: write" in publish
+
+
 def test_bootstrap_script_generates_secrets_and_preserves_existing(tmp_path):
     env_file = tmp_path / ".env"
     env = {**os.environ, "ENV_FILE": str(env_file)}

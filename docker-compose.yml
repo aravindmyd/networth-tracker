@@ -1,0 +1,110 @@
+# Wealth Tracker — home-lab stack: app + PostgreSQL + Caddy (HTTPS).
+#
+# Quick start (recommended):
+#   curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/install.sh | sudo bash
+#
+# Manual install:
+#   mkdir -p /opt/wealth-tracker && cd /opt/wealth-tracker
+#   curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/docker-compose.yml -o docker-compose.yml
+#   # create .env with WT_DOMAIN, WT_HTTPS_PORT, WT_SECRET_KEY, POSTGRES_PASSWORD ...
+#   docker compose up -d
+#
+# Build from source (cloned repository):
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# Docs: docs/DEPLOYMENT.md
+name: wealth-tracker
+
+x-app-env: &app-env
+  WT_ENVIRONMENT: production
+  WT_APP_NAME: ${WT_APP_NAME:-Wealth Tracker}
+  WT_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-wealth}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-wealthtracker}
+  WT_AUTO_CREATE_TABLES: "false"
+  WT_SECRET_KEY: ${WT_SECRET_KEY:?Set WT_SECRET_KEY in .env}
+  WT_FORCE_HTTPS: "true"
+  WT_SESSION_COOKIE_SECURE: "true"
+  WT_SESSION_TTL_DAYS: ${WT_SESSION_TTL_DAYS:-14}
+  WT_AUTH_MAX_LOGIN_ATTEMPTS: ${WT_AUTH_MAX_LOGIN_ATTEMPTS:-5}
+  WT_AUTH_LOGIN_WINDOW_SECONDS: ${WT_AUTH_LOGIN_WINDOW_SECONDS:-300}
+  WT_ALLOWED_ORIGINS: ${WT_ALLOWED_ORIGINS:-}
+  WT_MCP_ENABLED: ${WT_MCP_ENABLED:-true}
+  WT_MCP_AUTH_TOKEN: ${WT_MCP_AUTH_TOKEN:-}
+  WT_METAL_PROVIDER: ${WT_METAL_PROVIDER:-goodreturns}
+  WT_METAL_GOODRETURNS_GOLD_URL: ${WT_METAL_GOODRETURNS_GOLD_URL:-https://www.goodreturns.in/gold-rates/chennai.html}
+  WT_METAL_GOODRETURNS_SILVER_URL: ${WT_METAL_GOODRETURNS_SILVER_URL:-https://www.goodreturns.in/silver-rates/chennai.html}
+  WT_METAL_RATE_REFRESH_HOUR: ${WT_METAL_RATE_REFRESH_HOUR:-10}
+  WT_METAL_SCHEDULER_ENABLED: ${WT_METAL_SCHEDULER_ENABLED:-true}
+  WT_RUN_MIGRATIONS: "true"
+  # Trust X-Forwarded-* from Caddy or a host reverse proxy on the Docker network.
+  FORWARDED_ALLOW_IPS: "*"
+  TZ: ${TZ:-Asia/Kolkata}
+
+services:
+  app:
+    image: ghcr.io/aravindmyd/networth-tracker:${WT_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *app-env
+    ports:
+      # Loopback-only raw app port for an external reverse proxy or debugging.
+      # Browsers should use the Caddy HTTPS endpoint (https://localhost:8443 by default).
+      - "127.0.0.1:${WT_APP_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wealth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-wealthtracker}
+      TZ: ${TZ:-Asia/Kolkata}
+    volumes:
+      - wealthtracker_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wealth} -d ${POSTGRES_DB:-wealthtracker}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      WT_DOMAIN: ${WT_DOMAIN:-localhost}
+      WT_TLS_INTERNAL: ${WT_TLS_INTERNAL:-}
+      TZ: ${TZ:-Asia/Kolkata}
+    # Caddy's reverse-proxy command provisions automatic HTTPS (ACME for public domains,
+    # internal CA for localhost/IPs). Set WT_TLS_INTERNAL=1 for private/LAN hostnames.
+    command:
+      - sh
+      - -c
+      - >-
+        exec caddy reverse-proxy --from "https://$${WT_DOMAIN}" --to app:8000
+        --disable-redirects $${WT_TLS_INTERNAL:+--internal-certs}
+    ports:
+      - "${WT_HTTPS_PORT:-8443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  wealthtracker_pgdata:
+  caddy_data:
+  caddy_config:

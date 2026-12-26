@@ -1,16 +1,17 @@
 # Wealth Tracker documentation
 
-Start with the [project README](../README.md) for a quick overview and quick-start commands.
-This page indexes everything else.
+Start with the [project README](../README.md) for screenshots, features and the quick-start
+installer. This page indexes the detailed docs.
 
 ## Getting started & operating
 
 | Document | Audience | Contents |
 |---|---|---|
-| [README.md](../README.md) | everyone | Overview, features, quick start (Docker Compose + local dev), project layout |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | self-hosters / home lab | Docker Compose stack, HTTPS with Caddy (local CA, public domain, LAN, external proxy), configuration, volumes, backup/restore, upgrades, operations, troubleshooting, security checklist |
+| [README.md](../README.md) | everyone | Screenshots, features, quick start (installer, Docker Compose, custom domain), MCP and docs index |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | self-hosters / home lab | Installer, Docker Compose, HTTPS with Caddy (localhost, public domain, LAN, external proxy), configuration, volumes, backup/restore, upgrades, operations, troubleshooting, security checklist |
 | [CONFIGURATION.md](CONFIGURATION.md) | operators / developers | Complete reference for every `WT_*`, Compose, container, script and build variable |
-| [API_AND_MCP.md](API_AND_MCP.md) | integrators / AI-agent users | REST authentication with curl, CSRF/Origin/rate-limit rules, MCP client configuration and smoke test |
+| [MCP_SERVER.md](MCP_SERVER.md) | AI-agent users | MCP endpoint, bearer-token auth, client configuration, tools/resources and reverse-proxy notes |
+| [API_AND_MCP.md](API_AND_MCP.md) | integrators / AI-agent users | REST authentication with curl, CSRF/Origin/rate-limit rules, MCP details and smoke test |
 | [SECURITY.md](SECURITY.md) | operators / reviewers | Password transport explanation, implemented controls, production guardrails, remaining security work |
 | [SECURITY.md (policy)](../SECURITY.md) | reporters | How to report a vulnerability privately |
 
@@ -26,7 +27,7 @@ This page indexes everything else.
 | [LLD.md](LLD.md) | Detailed low-level design: domain rules, data model, endpoint and MCP catalogues, jobs, error handling, roadmap |
 | [VALIDATION.md](VALIDATION.md) | Automated checks, manual API smoke script, frontend/UI verification history and test map |
 | [TODO.md](TODO.md) | Prioritised backlog/handoff: planned-but-unimplemented features, MCP tools/resources/prompts, endpoints, jobs, constraints and gotchas |
-| [DESIGN_GUIDE.md](DESIGN_GUIDE.md) | Ledger visual design system (type, colour, spacing, components) |
+| [DESIGN_GUIDE.md](DESIGN_GUIDE.md) | Clean blue Inter design system (type, colour, spacing, components) |
 | [CHANGELOG.md](../CHANGELOG.md) | Release history |
 
 ## Feature deep-dives
@@ -39,3 +40,9 @@ This page indexes everything else.
 | [INVESTMENT_LEDGER.md](INVESTMENT_LEDGER.md) | NPS/EPF/stocks/mutual-fund contribution, redemption, value updates and monthly plan |
 | [METAL_RATES.md](METAL_RATES.md) | Gold/silver valuation, GoodReturns Chennai retail rates, spot fallback, overrides, scheduler |
 | [apps/web/README.md](../apps/web/README.md) | Frontend-specific quick reference |
+
+## Screenshots
+
+Curated UI screenshots live in [`images/screenshots/`](images/screenshots/): desktop
+dashboard, assets, loans, business and insurance; mobile dashboard, assets, loans and business.
+They are the images shown in the [project README](../README.md#screenshots).
