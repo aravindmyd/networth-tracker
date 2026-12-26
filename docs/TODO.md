@@ -34,7 +34,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **235 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **246 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
 
 ---
@@ -100,22 +100,31 @@ has 0 page errors, and `docs/VALIDATION.md` records the pass.
 ## 2. Import, export & backup
 
 The database backup scripts (`scripts/backup.sh` / `restore.sh`), application-level JSON
-backup/restore, CSV exports and CSV import for the four core modules are built. The original
-Excel sheet importer and CSV import for nested history modules remain planned.
+backup/restore, CSV exports and CSV import for the core, history and family-member modules are
+built. The original Excel sheet importer and CSV import for ledger-entry, snapshot and custom-
+view modules remain planned.
 
 - [ ] **Original Excel sheet importer** *(blocked on a real workbook example / sheet layout)*:
   inspect the user's workbook structure and add a sheet-specific importer (household/owners/
   assets/loans/insurance/income/gold/business/investments as applicable). Support preview/
   dry-run, mapping, validation, duplicate handling, and clear row-level errors; write an
   `import.completed` audit event.
-- [x] **CSV import** for `assets`, `loans`, `insurance` and `income`: downloadable fully quoted
-  headers-only templates matching API schemas/money conventions, strict UTF-8/header/CSV
-  parsing (BOM, quoted commas/newlines, row/column validation errors), reused
-  `WT_IMPORT_MAX_BYTES` body limit + 5,000-row cap, rolled-back dry-run preview, atomic commit,
-  documented duplicate behavior (append for assets/loans/insurance, income upsert by
-  month+owner), `import.completed` audit on commit, and Settings UI workflow. Nested history
-  modules (valuations, payments, premiums, ledger entries, snapshots, owners, views) and the
-  Excel sheet importer remain planned.
+- [x] **CSV import** for `assets`, `valuations`, `loans`, `loan_payments`, `insurance`,
+  `premiums`, `income` and `owners`: downloadable fully quoted headers-only templates matching
+  API schemas/export naming/money conventions, strict UTF-8/header/CSV parsing (BOM, quoted
+  commas/newlines, row/column validation errors), reused `WT_IMPORT_MAX_BYTES` body limit +
+  5,000-row cap, rolled-back dry-run preview, atomic commit, documented duplicate behavior
+  (append for assets/loans/insurance/valuations/loan_payments/premiums, reject duplicate owner
+  names including inactive owners, income upsert by month+owner), unique active household
+  parent-name resolution for history rows with unknown/ambiguous/cross-household/inactive row
+  errors, active-only valuation history that preserves newer current values for backdated rows
+  and same-date tie order, per-parent non-decreasing dates for loan payments/prepayments and
+  premiums, future-date rejection using the business date, prepayment support through the loan
+  service (including `reduce_emi`, fees/mode rules and rejection above outstanding principal),
+  historical premium rows not advancing `next_due_on` and closed-policy rejection,
+  `import.completed` audit on commit, and Settings UI workflow (no migration). Remaining CSV
+  history modules: `business_transactions`, `investment_transactions`, `snapshots`,
+  `custom_views`; the Excel sheet importer remains planned.
 - [x] **REST endpoints** (from `docs/LLD.md` §7):
   - [x] `GET /api/v1/export` — full versioned JSON household export (household, owners,
     assets + valuations/disposals/ledgers, loans + schedules/payments, insurance/premiums,
@@ -125,24 +134,30 @@ Excel sheet importer and CSV import for nested history modules remain planned.
     formula-injection guarded, JSON-encoded nested fields).
   - [x] `GET /api/v1/import/{module}/template.csv` — headers-only quoted CSV import templates.
   - [x] `POST /api/v1/import/{module}.csv?dry_run=true|false` — CSV preview (dry-run) and
-    all-or-nothing commit for assets, loans, insurance and income.
+    all-or-nothing commit for assets, valuations, loans, loan_payments, insurance, premiums,
+    income and owners.
   - [x] `POST /api/v1/import?mode=merge|replace&confirm=replace` — JSON restore/import with
     validation; merge is additive/safe, replace requires explicit `confirm=replace` and runs
     atomically.
 - [x] **Import/Export UI** in Settings: download JSON backup, CSV module export, upload JSON
-  import with merge/replace selection and typed `replace` confirmation, plus CSV import
-  (module select, template download, preview counts/errors/warnings, confirm import, busy/
-  error/success states); links to backup docs.
+  import with merge/replace selection and typed `replace` confirmation, plus CSV import for
+  eight modules (module select/hints, template download, preview counts/errors/warnings,
+  confirm import, busy/error/success states); links to backup docs.
 - [x] Tests: JSON round-trip, merge/replace, invalid files/atomic replace, locked snapshots,
   formula-injection guard, tenant isolation, audit events; CSV templates/preview vs commit,
-  row errors, atomic rollback, owner scoping, CSRF/tenant isolation, size/row limits and edge
-  cases; documented in `docs/IMPORT_EXPORT.md` and linked in `docs/README.md`; endpoint
-  catalogue updated.
+  row errors, atomic rollback (including prepayment schedule/EMI rollback), owner/parent
+  scoping (same parent names in two households), duplicate/ambiguous/cross-household/inactive
+  parent errors, owner duplicate rejection against inactive owners, valuation order/tie/
+  sold-archived guards, future/out-of-order payment/prepayment/premium guards, reduce_emi and
+  over-outstanding prepayment, closed-policy and historical/normal-advance premium behavior,
+  CSRF/tenant isolation, size/row/field limits and edge cases; documented in
+  `docs/IMPORT_EXPORT.md` and linked in `docs/README.md`; endpoint catalogue updated.
 
 **Done when:** a user can migrate their existing sheet via a tested path and can download a
 portable JSON/CSV backup and restore it safely. JSON backup/restore, CSV exports and CSV
-import for assets/loans/insurance/income are built; the original Excel sheet importer (awaiting
-a workbook example) and CSV import for nested history modules remain.
+import for assets/valuations/loans/loan_payments/insurance/premiums/income/owners are built;
+the original Excel sheet importer (awaiting a workbook example) and CSV import for
+business/investment transactions, snapshots and custom views remain.
 
 ---
 
@@ -373,8 +388,8 @@ and does not trust client-provided household ids once OAuth is in place.
 | Planned item | Where documented | Status |
 |---|---|---|
 | `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | not implemented (`agent_tokens` table exists) |
-| `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import`, `GET /api/v1/import/{module}/template.csv`, `POST /api/v1/import/{module}.csv` | LLD §7.2 | built (see Import/Export); Excel sheet importer and nested-module CSV import planned |
-| `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it) |
+| `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import`, `GET /api/v1/import/{module}/template.csv`, `POST /api/v1/import/{module}.csv` | LLD §7.2 | built for assets/valuations/loans/loan_payments/insurance/premiums/income/owners (see Import/Export); Excel sheet importer and CSV import for business/investment transactions, snapshots and custom views planned |
+| `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it; read-only, no email sending) |
 | `GET /api/v1/notifications` + reminder job | LLD §7.2/§11 | built (in-app notifications + optional email digest; deduped in `activity_events`) |
 | OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
 | `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS` | LLD §4 | settings not added yet |

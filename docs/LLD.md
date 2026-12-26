@@ -77,7 +77,7 @@ src/wealthtracker/
 │   ├── accounts.py, views.py, history.py, metal_rates.py, investments.py,
 │   ├── audit.py, errors.py, email.py, reminders.py
 │   ├── export_import.py [built] (JSON backup/restore + CSV exports)
-│   └── csv_import.py [built] (CSV templates + preview/atomic import); Excel sheet importer [planned]
+│   └── csv_import.py [built] (CSV templates + preview/atomic import for 8 modules); Excel sheet importer [planned]
 ├── api/
 │   ├── deps.py              # session/current_user/current_household
 │   └── routes/              # auth, account, views, core (networth/assets/loans), insurance,
@@ -279,7 +279,7 @@ complete reference, including Compose/container/script variables, is
 ### 6.12 Stale valuation tracking `[built]`
 - `WT_STALE_VALUATION_DAYS` (default 45, bounds 1–3650) defines staleness for active assets relative to today in `Asia/Kolkata`: `valuation_stale` is true when `valuation_on` is known and `(today - valuation_on).days > threshold` (exactly threshold days is still fresh). `valuation_age_days` is the non-negative age (`null` when there is no known valuation date, and always `null`/false for ledger-only business assets).
 - `AssetOut` includes `valuation_age_days` and `valuation_stale` on asset list/detail responses (including owner/custom-view scaled rows). Sold and archived assets keep their real age but are never stale; business assets are excluded (`valuation_age_days = null`, `valuation_stale = false`); investment accounts use `valuation_on` synced from their latest `value_update`; metals use `valuation_on` from the applied rate's `fetched_at` date in `Asia/Kolkata`. Missing valuation dates do not flag stale (no acquired-date fallback); future-dated valuations clamp to age 0.
-- Creating an asset without an explicit `valuation_on` uses `business_today()` (Asia/Kolkata); recording a valuation sets `valuation_on` to the valuation date and clears staleness; directly changing `current_value_paise` via PATCH refreshes `valuation_on` to `business_today()` (metadata-only edits do not; metal value edits use the applied rate date). Investment ledger opening entries, default dates and future-date checks and metal-purchase defaults/future-date checks also use `business_today()`. `Assets.tsx` and `AssetDetail.tsx` show an amber "Valuation stale · N days old · Last valued on <date>" badge; detail adds one actionable hint.
+- Creating an asset without an explicit `valuation_on` uses `business_today()` (Asia/Kolkata). Recording a valuation requires an active asset (sold/archived assets are rejected) and always appends `asset_valuations` history; the asset's `current_value_paise` and `valuation_on` advance only when it has no date or the valuation date is on/after the stored `valuation_on` (same-date last write wins), so backdated/out-of-order rows never roll back a newer current value/date. Directly changing `current_value_paise` via PATCH refreshes `valuation_on` to `business_today()` (metadata-only edits do not; metal value edits use the applied rate date). Investment ledger opening entries, default dates and future-date checks and metal-purchase defaults/future-date checks also use `business_today()`. `Assets.tsx` and `AssetDetail.tsx` show an amber "Valuation stale · N days old · Last valued on <date>" badge; detail adds one actionable hint.
 - Staleness is computed on read (no schema flag/migration or DB column). The daily `send_reminders` job in §11 creates monthly stale-valuation in-app notifications using the same rule.
 
 ---
@@ -323,7 +323,7 @@ complete reference, including Compose/container/script variables, is
 | GET | `/assets/{id}` | detail (including computed `valuation_age_days`/`valuation_stale`) `[built]` |
 | PATCH | `/assets/{id}` | edit fields (incl. `monthly_investment_paise` for ledger accounts); archive/restore via `status` (sold only through disposal) `[built]` |
 | GET | `/assets/{id}/valuations` | valuation history `[built]` |
-| POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` |
+| POST | `/assets/{id}/valuations` | record valuation `{value_paise, on?, source?, note?}` for an active asset; appends history and advances current value/date only if newest (same-date wins) `[built]` |
 | POST | `/assets/{id}/disposals` | sell (full; partial `[planned]`) |
 | GET | `/assets/{id}/business` | capital-account statement: transactions, totals, XIRR, simple return, `by_owner`, `monthly` `[built]` |
 | POST | `/assets/{id}/business-transactions` | add `investment`, `profit` (with `reinvested_paise`) or `capital_withdrawal` `[built]` |
@@ -342,16 +342,16 @@ complete reference, including Compose/container/script variables, is
 | GET | `/loans/{id}` | detail |
 | PATCH | `/loans/{id}` | edit metadata any time; edit and rebuild terms (principal, rate, tenure, EMI, first due, opening paid) while active with no payments `[built]` |
 | GET | `/loans/{id}/schedule` | schedule items |
-| POST | `/loans/{id}/payments` | record instalment (split auto-filled if omitted) |
-| POST | `/loans/{id}/emi-paid` | quick action: mark next unpaid scheduled EMI paid with its scheduled split `[built]` |
-| POST | `/loans/{id}/prepayments` | extra principal `{amount_paise, mode: reduce_tenure\|reduce_emi}` |
+| POST | `/loans/{id}/payments` | record instalment (split auto-filled if omitted); date must be <= today and non-decreasing; amount > 0 `[built]` |
+| POST | `/loans/{id}/emi-paid` | quick action: mark next unpaid scheduled EMI paid with its scheduled split; date must be <= today and non-decreasing `[built]` |
+| POST | `/loans/{id}/prepayments` | extra principal `{amount_paise, mode: reduce_tenure\|reduce_emi}`; date <= today and non-decreasing, amount <= outstanding principal `[built]` |
 | GET | `/loans/{id}/payments` | payment ledger `[built]` |
 | DELETE | `/loans/{id}/payments/{payment_id}` | remove the latest recorded payment and recalculate balances `[built]` |
 | POST | `/loans/{id}/close` | settle & archive `{on?, final_payment_paise, closure_type, note?}` |
 | DELETE | `/loans/{id}` | permanently remove the loan + its schedule + payment history `[built]` |
 
 **Insurance** `[built]`
-`GET /insurance-policies?status=&owner=&view_id=` (owner filter case-insensitive; `view_id` matches any member in a custom view, mutually exclusive with owner), `POST /insurance-policies` (validated `owner`), `GET/PATCH/DELETE /insurance-policies/{id}` (PATCH can reassign or clear owner; DELETE removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (advances next due).
+`GET /insurance-policies?status=&owner=&view_id=` (owner filter case-insensitive; `view_id` matches any member in a custom view, mutually exclusive with owner), `POST /insurance-policies` (validated `owner`), `GET/PATCH/DELETE /insurance-policies/{id}` (PATCH can reassign or clear owner; DELETE removes policy + premium payments, audit `policy.removed`), `GET/POST /insurance-policies/{id}/premiums` (active policies only; date <= today; historical/backdated rows before `next_due_on` and today append history without advancing `next_due_on`, while current/overdue payments advance it).
 
 **Income** `[built]`
 `GET /income` (all records: month, owner, take_home_paise), `GET /income/latest` (latest record per owner + unassigned), `PUT /income/{month}` `{take_home_paise, owner?}` (owner must be an existing family member or null).
@@ -367,13 +367,13 @@ complete reference, including Compose/container/script variables, is
 `GET /notifications?limit=1..200` (default 50; authenticated household only) returns unresolved persisted reminder events newest-first as `{id, occurred_at, kind, title, summary, due_date, days_until, overdue, amount_paise, source_type, source_id, loan_id, policy_id, asset_id, period}` (`kind` = `emi`, `insurance_premium`, `loan_maturity`, `gold_loan_maturity`, `valuation`, `stale_valuation`). Before returning, each event is reconciled against the household's current state (`GET /upcoming` semantics for EMIs/premiums/maturities, active asset state for valuation/stale) and resolved reminders are omitted — paying an EMI, advancing a premium, closing a loan/policy, revaluing an asset or clearing staleness hides the stale alert. `days_until`/`overdue` are recomputed relative to the household-timezone today; `period` remains the original due date or `YYYY-MM`. Backed by `activity_events` (`action = reminder.<kind>`, `source = system`, structured metadata + `dedupe_key` + delivery metadata in `after_json`) with no new migration; the header bell popover and `/notifications` page consume it with loading/empty/error states. `GET /activity` excludes `reminder.*`/`reminders.*` system rows so the normal activity feed and Dashboard recent activity show only user actions.
 
 **Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live rates from the configured provider now — GoodReturns retail rates for the configured city, Chennai default; revalues metal assets).
-**Import/export** `[built JSON backup/restore, CSV exports and CSV import; Excel sheet importer planned]`
+**Import/export** `[built JSON backup/restore, CSV exports and CSV import for assets/valuations/loans/loan_payments/insurance/premiums/income/owners; Excel sheet importer planned]`
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/export` | Versioned full household JSON backup (attachment; excludes credentials/sessions/tokens) |
 | GET | `/export/{module}.csv` | Flat CSV for one module (assets, valuations, loans, loan_payments, insurance, premiums, income, business_transactions, investment_transactions, snapshots, owners, custom_views) |
-| GET | `/import/{module}/template.csv` | Headers-only quoted CSV template for assets, loans, insurance or income |
-| POST | `/import/{module}.csv?dry_run=true\|false` | Preview (`dry_run=true`, default, rolled-back validation) or atomically import a raw `text/csv` body; row errors report row/column, commit records `import.completed` |
+| GET | `/import/{module}/template.csv` | Headers-only quoted CSV template for assets, valuations, loans, loan_payments, insurance, premiums, income or owners |
+| POST | `/import/{module}.csv?dry_run=true\|false` | Preview (`dry_run=true`, default, rolled-back validation) or atomically import a raw `text/csv` body; row errors report row/column, history rows resolve unique household parent names (`asset_name`/`loan_name`/`policy_name`), commit records `import.completed` |
 | POST | `/import?mode=merge\|replace&confirm=replace` | Import a JSON backup; merge is additive, replace requires `confirm=replace`; single transaction, validates everything first, records `import.completed` |
 
 **Agent tokens** `[planned]`: `GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`. See [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md).
@@ -397,11 +397,11 @@ complete reference, including Compose/container/script variables, is
 | `get_loan` | read | `loan_id` | loan detail |
 | `list_transactions` | read | `limit?` | recent activity, newest first |
 | `create_asset` | write | `household_id, name, category, invested_paise?, current_value_paise?, notes?` | add asset |
-| `record_valuation` | write | `asset_id, value_paise, note?` | valuation + update current value |
+| `record_valuation` | write | `asset_id, value_paise, note?` | valuation (active asset; current value advances only if newest) |
 | `dispose_asset` | write | `asset_id, proceeds_paise, expenses_paise?` | full sale + gain |
 | `create_loan` | write | `household_id, name, principal_paise, annual_rate_pct?, tenure_months?, type?, lender?, emi_paise?` | loan + schedule |
-| `record_loan_payment` | write | `loan_id, amount_paise, principal_paise?, interest_paise?` | payment |
-| `record_prepayment` | write | `loan_id, amount_paise, mode?` | recast schedule |
+| `record_loan_payment` | write | `loan_id, amount_paise, principal_paise?, interest_paise?` | payment (date <= today, non-decreasing) |
+| `record_prepayment` | write | `loan_id, amount_paise, mode?` | recast schedule (date <= today, non-decreasing, <= outstanding) |
 | `close_loan` | write | `loan_id, final_payment_paise?, closure_type?` | close/archive |
 
 Planned tools: `get_net_worth_history`, `get_upcoming_obligations`, `list_insurance_policies`, `create_insurance_policy`, `record_premium_payment`, `update_monthly_income`.
@@ -478,7 +478,7 @@ async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
 ```
 - Each mutating service: validate → mutate → append `activity_events` → `commit()`; returns ORM object or DTO.
 - Errors: `NotFoundError` → 404; `DomainError` → 400/409; mapped centrally in the API.
-- Services include insurance (create/update policy, record premium, advance next due), income (upsert per month), snapshots (build/list), history (activity query), metal rates (latest/override/refresh), household export/import (JSON backup/restore + CSV exports), and CSV import (templates, strict parsing, rolled-back dry-run preview, atomic commit). The sheet-specific Excel importer remains planned.
+- Services include assets (valuation history on active assets; current value advances only for newest date, same-date last write wins), loans (future/out-of-order payment and prepayment guards, prepayment capped at outstanding principal), insurance (active-policy premiums, future-date guard, historical/backdated rows do not advance `next_due_on`), income (upsert per month), snapshots (build/list), history (activity query), metal rates (latest/override/refresh), household export/import (JSON backup/restore + CSV exports), and CSV import (templates, strict parsing, unique active household parent-name resolution, per-parent non-decreasing dates, owner duplicate rejection, rolled-back dry-run preview, atomic commit for assets/valuations/loans/loan_payments/insurance/premiums/income/owners). The sheet-specific Excel importer and CSV import for business/investment transactions, snapshots and custom views remain planned.
 
 ```python
 # upcoming / reminders / email
@@ -549,7 +549,7 @@ the reminder job adds monthly stale notifications using the same valuation rule.
 |---|---|---|
 | Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
 | Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
-| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import, upcoming obligations, stale valuations, notifications; reminder windows/dedupe/email mocks; **built, 268 tests total** |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import for eight modules, upcoming obligations, stale valuations, reminder notifications; **built, 279 tests total** |
 | MCP contract | ASGI wrapper + endpoint tests | bearer gate 401/503/404, `/mcp` → `/mcp/` redirect; full MCP client tool-call tests `[planned]` |
 | Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build |
 | Migration | Alembic on disposable SQLite (CI); PostgreSQL via `just migrate` | fresh upgrade creates schema; app-level migration checks in `VALIDATION.md` |
@@ -564,7 +564,7 @@ See [`VALIDATION.md`](VALIDATION.md) for the detailed test map and manual/UI smo
 - **Security:** TLS only in prod; secrets via env; parameterised ORM queries; household scoping; token hashing; login/agent rate limits; audit log.
 - **Performance:** p95 < 300 ms for summary/list endpoints on a household dataset; indexed FKs; DB aggregation for net worth; cursor pagination.
 - **Observability:** structured logs with request id; audit log; health endpoint; error tracking hook (Sentry-compatible) `[planned]`.
-- **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention), application JSON export/import + CSV exports and CSV imports (templates, preview, atomic commit) in Settings `[built]`; managed Postgres PITR and the original spreadsheet importer `[planned]`.
+- **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention), application JSON export/import + CSV exports and CSV imports for eight modules (templates, preview, atomic commit) in Settings `[built]`; managed Postgres PITR and the original spreadsheet importer `[planned]`.
 - **Deployment:** multi-stage non-root Docker image + `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ---
@@ -616,7 +616,7 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
 5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
-7. Import/export: JSON backup/restore + CSV exports + CSV templates/import (assets, loans, insurance, income) + Settings UI `[built]`; remaining: sheet-specific Excel importer and CSV import for nested history modules.
+7. Import/export: JSON backup/restore + CSV exports + CSV templates/import (`assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`) + Settings UI `[built]`; remaining: sheet-specific Excel importer and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`.
 8. PWA/offline support, automated browser E2E in CI, monitoring/error tracking and multi-worker-safe rate limiting; production staging deployment and public hosting are deployment tasks (Docker Compose/TLS/backups are now provided, see `docs/DEPLOYMENT.md`).
 
 ---

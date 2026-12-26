@@ -22,7 +22,7 @@ from wealthtracker.domain.amortization import (
     emi_amount,
     recast_reduce_tenure,
 )
-from wealthtracker.domain.dates import add_months, today_in
+from wealthtracker.domain.dates import add_months, business_today, today_in
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.gold_loan import gold_interest_paise
 from wealthtracker.domain.money import paise
@@ -59,7 +59,7 @@ async def create_loan(
     if is_gold:
         # Gold loans are bullet loans (no EMI schedule) with a pledge date, a closing date
         # (default 11 months from pledging) and an interest rate.
-        start_on = start_on or date.today()
+        start_on = start_on or business_today()
         if maturity_on is None:
             maturity_on = add_months(start_on, 11)
         if maturity_on <= start_on:
@@ -70,7 +70,7 @@ async def create_loan(
         opening_paid = 0
         outstanding = principal
         accrued = gold_interest_paise(
-            principal, rate, max((date.today() - start_on).days, 0)
+            principal, rate, max((business_today() - start_on).days, 0)
         )
         remaining_total = principal + accrued
     elif start_on is not None and maturity_on is not None and maturity_on <= start_on:
@@ -85,7 +85,7 @@ async def create_loan(
             paise(principal), rate, tenure, emi=paise(emi), first_due_date=payload.first_due_on
         )
         if payload.opening_paid_instalments is None:
-            opening_paid = _auto_paid_instalments(full_schedule, date.today())
+            opening_paid = _auto_paid_instalments(full_schedule, business_today())
         else:
             opening_paid = payload.opening_paid_instalments
         if opening_paid < 0:
@@ -228,6 +228,22 @@ async def _loan_payments(session: AsyncSession, loan_id: int) -> list[LoanPaymen
     )
 
 
+async def _validate_payment_date(
+    session: AsyncSession, loan: Loan, on_date: date
+) -> None:
+    """Reject future payment dates and dates earlier than the latest recorded payment."""
+    if on_date > business_today():
+        raise DomainError("payment date cannot be in the future")
+    last_payment_on = await session.scalar(
+        select(func.max(LoanPayment.on)).where(LoanPayment.loan_id == loan.id)
+    )
+    if last_payment_on is not None and on_date < last_payment_on:
+        raise DomainError(
+            "payment date cannot be before the last payment date "
+            f"({last_payment_on.isoformat()})"
+        )
+
+
 def _gold_principal_and_interest(
     loan: Loan, payments: list[LoanPayment], as_of: date
 ) -> tuple[int, int]:
@@ -238,7 +254,7 @@ def _gold_principal_and_interest(
     """
     principal = int(loan.principal_paise)
     interest_due = 0
-    last_date = loan.start_on or date.today()
+    last_date = loan.start_on or business_today()
     for payment in sorted(payments, key=lambda item: (item.on, item.id or 0)):
         if payment.on > as_of:
             break
@@ -326,15 +342,17 @@ async def _record_gold_payment(
     payload: PaymentCreate,
     *,
     is_prepayment: bool = False,
+    commit: bool = True,
+    audit: bool = True,
 ) -> LoanPayment:
     """Record a gold-loan payment: accrued interest first, then principal."""
     if payload.amount_paise <= 0:
         raise DomainError("amount must be positive")
-    on_date = payload.on or date.today()
-    if on_date > date.today():
+    on_date = payload.on or business_today()
+    if on_date > business_today():
         raise DomainError("payment date cannot be in the future")
     payments = await _loan_payments(session, loan.id)
-    first_date = loan.start_on or date.today()
+    first_date = loan.start_on or business_today()
     last_event = max([first_date, *(payment.on for payment in payments)])
     if on_date < last_event:
         raise DomainError(
@@ -368,31 +386,48 @@ async def _record_gold_payment(
     loan.remaining_total_paise = principal_after + interest_after
     session.add(payment)
     label = "Prepayment" if is_prepayment else "Payment"
-    await record_activity(
-        session,
-        household_id=loan.household_id,
-        action="loan.prepayment" if is_prepayment else "loan.payment",
-        summary=(
-            f"{label} of {format_inr(paise(payload.amount_paise))} on {loan.name} "
-            f"({format_inr(paise(interest_part))} interest, "
-            f"{format_inr(paise(principal_part))} principal)"
-        ),
-        entity_type="loan",
-        entity_id=loan.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=loan.household_id,
+            action="loan.prepayment" if is_prepayment else "loan.payment",
+            summary=(
+                f"{label} of {format_inr(paise(payload.amount_paise))} on {loan.name} "
+                f"({format_inr(paise(interest_part))} interest, "
+                f"{format_inr(paise(principal_part))} principal)"
+            ),
+            entity_type="loan",
+            entity_id=loan.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return payment
 
 
-async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCreate) -> LoanPayment:
+async def record_payment(
+    session: AsyncSession,
+    loan_id: int,
+    payload: PaymentCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+) -> LoanPayment:
     loan = await _lock_loan(session, loan_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
         raise DomainError("loan is closed")
+    if payload.amount_paise <= 0:
+        raise DomainError("amount must be positive")
     if loan.type == "gold":
-        return await _record_gold_payment(session, loan, payload)
+        return await _record_gold_payment(
+            session, loan, payload, commit=commit, audit=audit
+        )
 
+    on_date = payload.on or business_today()
+    await _validate_payment_date(session, loan, on_date)
     paid_before = int(loan.opening_paid_instalments) + await _applied_instalment_count(session, loan_id)
     next_number = paid_before + 1
 
@@ -431,7 +466,7 @@ async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCr
 
     payment = LoanPayment(
         loan_id=loan.id,
-        on=payload.on or date.today(),
+        on=on_date,
         amount_paise=payload.amount_paise,
         principal_paise=principal_part,
         interest_paise=interest_part,
@@ -442,15 +477,19 @@ async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCr
     loan.outstanding_principal_paise = max(int(loan.outstanding_principal_paise) - principal_part, 0)
     loan.remaining_total_paise = max(int(loan.remaining_total_paise) - payload.amount_paise, 0)
     session.add(payment)
-    await record_activity(
-        session,
-        household_id=loan.household_id,
-        action="loan.payment",
-        summary=f"Payment of {format_inr(paise(payload.amount_paise))} on {loan.name}",
-        entity_type="loan",
-        entity_id=loan.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=loan.household_id,
+            action="loan.payment",
+            summary=f"Payment of {format_inr(paise(payload.amount_paise))} on {loan.name}",
+            entity_type="loan",
+            entity_id=loan.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return payment
 
 
@@ -594,12 +633,23 @@ async def remove_loan_payment(
     return loan
 
 
-async def record_prepayment(session: AsyncSession, loan_id: int, payload: PrepaymentCreate) -> LoanPayment:
+async def record_prepayment(
+    session: AsyncSession,
+    loan_id: int,
+    payload: PrepaymentCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+) -> LoanPayment:
     loan = await _lock_loan(session, loan_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
         raise DomainError("loan is closed")
+    extra = payload.amount_paise
+    if extra <= 0:
+        raise DomainError("amount must be positive")
+    on_date = payload.on or business_today()
 
     if loan.type == "gold":
         # Gold loans have no EMI schedule to recast. Any payment, including one entered from
@@ -608,15 +658,20 @@ async def record_prepayment(session: AsyncSession, loan_id: int, payload: Prepay
             session,
             loan,
             PaymentCreate(
-                amount_paise=payload.amount_paise,
-                on=payload.on,
+                amount_paise=extra,
+                on=on_date,
                 note=payload.note,
             ),
             is_prepayment=True,
+            commit=commit,
+            audit=audit,
         )
 
-    extra = payload.amount_paise
-    new_balance = max(int(loan.outstanding_principal_paise) - extra, 0)
+    await _validate_payment_date(session, loan, on_date)
+    outstanding = int(loan.outstanding_principal_paise)
+    if extra > outstanding:
+        raise DomainError("prepayment cannot exceed outstanding principal")
+    new_balance = outstanding - extra
     paid_before = int(loan.opening_paid_instalments) + await _applied_instalment_count(session, loan_id)
     next_number = paid_before + 1
 
@@ -658,7 +713,7 @@ async def record_prepayment(session: AsyncSession, loan_id: int, payload: Prepay
 
     payment = LoanPayment(
         loan_id=loan.id,
-        on=payload.on or date.today(),
+        on=on_date,
         amount_paise=extra,
         principal_paise=extra,
         interest_paise=0,
@@ -667,15 +722,19 @@ async def record_prepayment(session: AsyncSession, loan_id: int, payload: Prepay
         is_prepayment=True,
     )
     session.add(payment)
-    await record_activity(
-        session,
-        household_id=loan.household_id,
-        action="loan.prepayment",
-        summary=f"Prepayment of {format_inr(paise(extra))} on {loan.name}",
-        entity_type="loan",
-        entity_id=loan.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=loan.household_id,
+            action="loan.prepayment",
+            summary=f"Prepayment of {format_inr(paise(extra))} on {loan.name}",
+            entity_type="loan",
+            entity_id=loan.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return payment
 
 
@@ -690,7 +749,7 @@ async def close_loan(session: AsyncSession, loan_id: int, payload: CloseLoanRequ
         session.add(
             LoanPayment(
                 loan_id=loan.id,
-                on=payload.on or date.today(),
+                on=payload.on or business_today(),
                 amount_paise=payload.final_payment_paise,
                 principal_paise=int(loan.outstanding_principal_paise),
                 interest_paise=max(
@@ -701,7 +760,7 @@ async def close_loan(session: AsyncSession, loan_id: int, payload: CloseLoanRequ
         )
 
     loan.status = "closed"
-    loan.closed_on = payload.on or date.today()
+    loan.closed_on = payload.on or business_today()
     loan.closure_type = payload.closure_type
     loan.outstanding_principal_paise = 0
     loan.remaining_total_paise = 0
@@ -809,7 +868,7 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
         # months), interest rate stored, no EMI schedule.
         start_on = data.get("start_on") if "start_on" in data else loan.start_on
         if start_on is None:
-            start_on = date.today()
+            start_on = business_today()
         if "maturity_on" in data and data.get("maturity_on") is not None:
             maturity_on = data["maturity_on"]
         elif "start_on" not in data and loan.maturity_on is not None:
@@ -854,7 +913,11 @@ async def _apply_terms(session: AsyncSession, loan: Loan, data: dict) -> None:
         full_schedule = build_schedule(
             paise(principal), rate, tenure, emi=paise(emi), first_due_date=first_due
         )
-        opening_paid = _auto_paid_instalments(full_schedule, date.today()) if opening_raw is None else int(opening_raw)
+        opening_paid = (
+            _auto_paid_instalments(full_schedule, business_today())
+            if opening_raw is None
+            else int(opening_raw)
+        )
         if opening_paid < 0:
             raise DomainError("opening_paid_instalments cannot be negative")
         if opening_paid >= tenure:

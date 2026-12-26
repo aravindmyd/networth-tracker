@@ -1,16 +1,20 @@
-"""Household CSV import for the main ledger modules.
+"""Household CSV import for ledger, reference and history modules.
 
-Supported modules are ``assets``, ``loans``, ``insurance`` and ``income``. Each module has a
-downloadable, quoted CSV template whose headers are the same field names used by the REST
-schemas. Parsing is strict: UTF-8 (optional BOM), exact headers (unknown/duplicate headers
-rejected), no NUL bytes, balanced quotes, integer paise amounts, ISO dates and JSON-encoded
-nested fields. Empty lines are ignored; short or trailing rows are reported with row numbers.
+Supported modules are ``assets``, ``valuations``, ``loans``, ``loan_payments``, ``insurance``,
+``premiums``, ``income`` and ``owners``. Each module has a downloadable, quoted CSV template
+whose headers follow the REST schemas and CSV export naming. Parsing is strict: UTF-8 (optional
+BOM), exact headers (unknown/duplicate headers rejected), no NUL bytes, balanced quotes, integer
+paise amounts, ISO dates and JSON-encoded nested fields. Empty lines are ignored; short or
+trailing rows are reported with row numbers.
 
 Preview/dry-run performs the same parsing and domain validation as commit inside a rolled-back
 savepoint and never persists rows or audit events. Commit runs every row in one transaction;
 any row error rolls the whole import back. Family members referenced by owner/owner_allocations
-must already exist in the household. Assets, loans and insurance rows are appended as new
-records; income rows upsert by ``(month, owner)`` like the existing income service.
+must already exist in the household. History rows reference exactly one existing parent in the
+current household by its unique ``*_name`` (an unknown, cross-household or ambiguous duplicate
+name is rejected). Assets, loans, insurance policies, owners and history rows are appended as
+new records through the existing services; income rows upsert by ``(month, owner)`` like the
+existing income service.
 """
 
 from __future__ import annotations
@@ -25,10 +29,11 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.models import IncomeRecord
+from wealthtracker.domain.dates import business_today
+from wealthtracker.models import Asset, IncomeRecord, InsurancePolicy, Loan
 from wealthtracker.schemas import (
     AssetCategory,
     AssetCreate,
@@ -36,8 +41,14 @@ from wealthtracker.schemas import (
     CsvImportResult,
     LoanCreate,
     LoanType,
+    OwnerCreate,
+    PaymentCreate,
     PolicyCreate,
+    PremiumCreate,
+    PrepaymentCreate,
+    ValuationCreate,
 )
+from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import income as income_service
 from wealthtracker.services import insurance as insurance_service
@@ -46,7 +57,16 @@ from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
-CSV_IMPORT_MODULES = ("assets", "loans", "insurance", "income")
+CSV_IMPORT_MODULES = (
+    "assets",
+    "valuations",
+    "loans",
+    "loan_payments",
+    "insurance",
+    "premiums",
+    "income",
+    "owners",
+)
 MAX_CSV_IMPORT_ROWS = 5_000
 MAX_CSV_FIELDS_PER_ROW = 64
 MAX_JSON_NESTING_DEPTH = 32
@@ -68,6 +88,7 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "notes",
         "details",
     ],
+    "valuations": ["asset_name", "on", "value_paise", "source", "note"],
     "loans": [
         "type",
         "name",
@@ -83,6 +104,17 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "opening_paid_instalments",
         "collateral",
     ],
+    "loan_payments": [
+        "loan_name",
+        "on",
+        "amount_paise",
+        "principal_paise",
+        "interest_paise",
+        "fees_paise",
+        "mode",
+        "note",
+        "is_prepayment",
+    ],
     "insurance": [
         "category",
         "name",
@@ -96,21 +128,31 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "due_rule",
         "next_due_on",
     ],
+    "premiums": ["policy_name", "on", "amount_paise", "period_covered", "note"],
     "income": ["month", "owner", "take_home_paise"],
+    "owners": ["name", "active"],
 }
 
 CSV_IMPORT_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "assets": ("category", "name"),
+    "valuations": ("asset_name", "value_paise"),
     "loans": ("name", "principal_paise"),
+    "loan_payments": ("loan_name", "amount_paise"),
     "insurance": ("name",),
+    "premiums": ("policy_name", "amount_paise"),
     "income": ("month", "take_home_paise"),
+    "owners": ("name",),
 }
 
 CSV_IMPORT_COUNT_KEYS = {
     "assets": "assets",
+    "valuations": "valuations",
     "loans": "loans",
+    "loan_payments": "loan_payments",
     "insurance": "insurance_policies",
+    "premiums": "premium_payments",
     "income": "income_records",
+    "owners": "owners",
 }
 
 _MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$", re.ASCII)
@@ -199,6 +241,43 @@ def _parse_int(
         return None
     if maximum is not None and value > maximum:
         problems.append((column, f"must be at most {maximum}"))
+        return None
+    return value
+
+
+def _parse_bool(
+    raw: dict[str, str], column: str, problems: list[Problem], *, default: bool
+) -> bool:
+    text = raw.get(column, "").strip()
+    if not text:
+        return default
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    problems.append((column, "must be true or false"))
+    return default
+
+
+def _parse_positive_int(
+    raw: dict[str, str],
+    column: str,
+    problems: list[Problem],
+    *,
+    required: bool = False,
+    default: int | None = None,
+) -> int | None:
+    value = _parse_int(
+        raw,
+        column,
+        problems,
+        required=required,
+        default=default,
+        minimum=0,
+        maximum=INT64_MAX,
+    )
+    if value == 0:
+        problems.append((column, "must be positive"))
         return None
     return value
 
@@ -531,15 +610,136 @@ def _prepare_income(
     return {"month": month, "owner": owner, "take_home_paise": take_home or 0}, []
 
 
+def _prepare_owner(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    name = _required_text(raw, "name", problems)
+    _check_length(name, "name", 80, problems)
+    active = _parse_bool(raw, "active", problems, default=True)
+    if problems:
+        return None, problems
+    return {"name": name, "active": active}, []
+
+
+def _prepare_valuation(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    asset_name = _required_text(raw, "asset_name", problems)
+    _check_length(asset_name, "asset_name", 160, problems)
+    on_date = _parse_date(raw, "on", problems)
+    value_paise = _parse_int(
+        raw, "value_paise", problems, required=True, minimum=0, maximum=INT64_MAX
+    )
+    source = _optional_text(raw, "source") or "manual"
+    _check_length(source, "source", 20, problems)
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    if problems:
+        return None, problems
+    payload = ValuationCreate(
+        value_paise=value_paise if value_paise is not None else 0,
+        on=on_date,
+        source=source,
+        note=note,
+    )
+    return {"asset_name": asset_name, "payload": payload}, []
+
+
+def _prepare_loan_payment(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    loan_name = _required_text(raw, "loan_name", problems)
+    _check_length(loan_name, "loan_name", 160, problems)
+    on_date = _parse_date(raw, "on", problems)
+    amount = _parse_positive_int(raw, "amount_paise", problems, required=True)
+    principal_text = raw.get("principal_paise", "").strip()
+    interest_text = raw.get("interest_paise", "").strip()
+    principal = _parse_int(
+        raw, "principal_paise", problems, default=None, minimum=0, maximum=INT64_MAX
+    )
+    interest = _parse_int(
+        raw, "interest_paise", problems, default=None, minimum=0, maximum=INT64_MAX
+    )
+    if bool(principal_text) != bool(interest_text):
+        missing = "interest_paise" if principal_text else "principal_paise"
+        problems.append(
+            (missing, "principal_paise and interest_paise must be provided together")
+        )
+    fees = _parse_int(
+        raw, "fees_paise", problems, default=0, minimum=0, maximum=INT64_MAX
+    )
+    mode = _optional_text(raw, "mode")
+    _check_length(mode, "mode", 40, problems)
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    is_prepayment = _parse_bool(raw, "is_prepayment", problems, default=False)
+    if (
+        amount is not None
+        and principal is not None
+        and interest is not None
+        and principal + interest > amount
+    ):
+        problems.append(
+            ("principal_paise", "principal_paise + interest_paise cannot exceed amount_paise")
+        )
+    if problems:
+        return None, problems
+    return {
+        "loan_name": loan_name,
+        "on": on_date,
+        "amount_paise": amount,
+        "principal_paise": principal,
+        "interest_paise": interest,
+        "fees_paise": fees or 0,
+        "mode": mode,
+        "note": note,
+        "is_prepayment": is_prepayment,
+    }, []
+
+
+def _prepare_premium(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    policy_name = _required_text(raw, "policy_name", problems)
+    _check_length(policy_name, "policy_name", 160, problems)
+    on_date = _parse_date(raw, "on", problems)
+    amount = _parse_positive_int(raw, "amount_paise", problems, required=True)
+    period_covered = _optional_text(raw, "period_covered")
+    _check_length(period_covered, "period_covered", 120, problems)
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    if problems:
+        return None, problems
+    payload = PremiumCreate(
+        amount_paise=amount if amount is not None else 0,
+        on=on_date,
+        period_covered=period_covered,
+        note=note,
+    )
+    return {"policy_name": policy_name, "payload": payload}, []
+
+
 def _prepare_row(
     module: str, raw: dict[str, str], household_id: int
 ) -> tuple[dict[str, Any] | None, list[Problem]]:
     if module == "assets":
         return _prepare_asset(raw, household_id)
+    if module == "valuations":
+        return _prepare_valuation(raw, household_id)
     if module == "loans":
         return _prepare_loan(raw, household_id)
+    if module == "loan_payments":
+        return _prepare_loan_payment(raw, household_id)
     if module == "insurance":
         return _prepare_policy(raw, household_id)
+    if module == "premiums":
+        return _prepare_premium(raw, household_id)
+    if module == "owners":
+        return _prepare_owner(raw, household_id)
     return _prepare_income(raw, household_id)
 
 
@@ -699,6 +899,155 @@ async def _resolve_owner(
         raise _RowFailure(column, str(exc)) from exc
 
 
+async def _resolve_unique_named(
+    session: AsyncSession,
+    model: Any,
+    household_id: int,
+    column: str,
+    name: str,
+    label: str,
+) -> Any:
+    rows = (
+        (
+            await session.execute(
+                select(model)
+                .where(
+                    model.household_id == household_id,
+                    func.lower(model.name) == name.lower(),
+                )
+                .limit(2)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not rows:
+        raise _RowFailure(column, f"{label} {_short(name)!r} was not found in this household")
+    if len(rows) > 1:
+        raise _RowFailure(
+            column,
+            f"{label} name {_short(name)!r} is ambiguous in this household "
+            "(multiple matches); use a unique name",
+        )
+    return rows[0]
+
+
+def _payment_error_column(message: str) -> str | None:
+    lowered = message.lower()
+    if "payment date cannot be" in lowered or "premium date cannot be" in lowered:
+        return "on"
+    if "prepayment cannot exceed outstanding principal" in lowered:
+        return "amount_paise"
+    if "cannot exceed total outstanding" in lowered:
+        return "amount_paise"
+    if "amount must be positive" in lowered:
+        return "amount_paise"
+    if "no remaining instalments to recast" in lowered:
+        return "mode"
+    if "loan is closed" in lowered or "loan not found" in lowered:
+        return "loan_name"
+    if "principal" in lowered:
+        return "principal_paise"
+    if "interest" in lowered:
+        return "interest_paise"
+    if "fees" in lowered:
+        return "fees_paise"
+    if "mode" in lowered:
+        return "mode"
+    if "instalment" in lowered:
+        return "loan_name"
+    return None
+
+
+async def _apply_loan_payment(
+    session: AsyncSession,
+    household_id: int,
+    prepared: dict[str, Any],
+    sequence_dates: dict[tuple[str, int], date],
+) -> None:
+    loan = await _resolve_unique_named(
+        session, Loan, household_id, "loan_name", str(prepared["loan_name"]), "loan"
+    )
+    amount = int(prepared["amount_paise"])
+    on_date = prepared["on"]
+    effective_on = on_date or business_today()
+    date_key = ("loan", loan.id)
+    previous_on = sequence_dates.get(date_key)
+    if previous_on is not None and effective_on < previous_on:
+        raise _RowFailure(
+            "on",
+            "payment date cannot be before the previous row's date "
+            f"({previous_on.isoformat()})",
+        )
+    principal = prepared["principal_paise"]
+    interest = prepared["interest_paise"]
+    fees = int(prepared["fees_paise"] or 0)
+    mode = prepared["mode"]
+    note = prepared["note"]
+    is_prepayment = bool(prepared["is_prepayment"])
+    if is_prepayment:
+        if fees:
+            raise _RowFailure("fees_paise", "prepayments do not support fees_paise")
+        if loan.type != "gold":
+            if principal is not None and principal != amount:
+                raise _RowFailure(
+                    "principal_paise",
+                    "for regular-loan prepayments principal_paise must equal amount_paise",
+                )
+            if interest is not None and interest != 0:
+                raise _RowFailure(
+                    "interest_paise", "for regular-loan prepayments interest_paise must be 0"
+                )
+        elif (
+            principal is not None
+            and interest is not None
+            and principal + interest != amount
+        ):
+            raise _RowFailure(
+                "principal_paise",
+                "for prepayments principal_paise + interest_paise must equal amount_paise",
+            )
+        recast_mode = mode or "reduce_tenure"
+        if recast_mode not in {"reduce_tenure", "reduce_emi"}:
+            raise _RowFailure("mode", "prepayment mode must be reduce_tenure or reduce_emi")
+        try:
+            await loans_service.record_prepayment(
+                session,
+                loan.id,
+                PrepaymentCreate(
+                    amount_paise=amount,
+                    on=on_date,
+                    mode=recast_mode,
+                    note=note,
+                ),
+                commit=False,
+                audit=False,
+            )
+        except (DomainError, ValueError) as exc:
+            raise _RowFailure(_payment_error_column(str(exc)), str(exc)) from exc
+        sequence_dates[date_key] = effective_on
+        return
+    try:
+        await loans_service.record_payment(
+            session,
+            loan.id,
+            PaymentCreate(
+                amount_paise=amount,
+                on=on_date,
+                principal_paise=principal,
+                interest_paise=interest,
+                fees_paise=fees,
+                mode=mode,
+                note=note,
+            ),
+            commit=False,
+            audit=False,
+        )
+    except (DomainError, ValueError) as exc:
+        raise _RowFailure(_payment_error_column(str(exc)), str(exc)) from exc
+    sequence_dates[date_key] = effective_on
+
+
 async def _apply_row(
     session: AsyncSession,
     household_id: int,
@@ -710,6 +1059,7 @@ async def _apply_row(
     existing_income_keys: dict[tuple[str, str], IncomeRecord],
     seen_income_keys: set[tuple[str, str]],
     schedule_state: dict[str, int],
+    sequence_dates: dict[tuple[str, int], date],
 ) -> None:
     try:
         if module == "assets":
@@ -748,6 +1098,65 @@ async def _apply_row(
             await insurance_service.create_policy(
                 session, policy_payload, commit=False, audit=False
             )
+        elif module == "owners":
+            await accounts_service.create_owner(
+                session,
+                household_id,
+                OwnerCreate(name=str(prepared["name"])),
+                active=bool(prepared["active"]),
+                commit=False,
+                audit=False,
+            )
+        elif module == "valuations":
+            valuation_payload: ValuationCreate = prepared["payload"]
+            asset = await _resolve_unique_named(
+                session,
+                Asset,
+                household_id,
+                "asset_name",
+                str(prepared["asset_name"]),
+                "asset",
+            )
+            try:
+                await assets_service.record_valuation(
+                    session, asset.id, valuation_payload, commit=False, audit=False
+                )
+            except DomainError as exc:
+                raise _RowFailure("asset_name", str(exc)) from exc
+        elif module == "loan_payments":
+            await _apply_loan_payment(session, household_id, prepared, sequence_dates)
+        elif module == "premiums":
+            premium_payload: PremiumCreate = prepared["payload"]
+            policy = await _resolve_unique_named(
+                session,
+                InsurancePolicy,
+                household_id,
+                "policy_name",
+                str(prepared["policy_name"]),
+                "insurance policy",
+            )
+            effective_on = premium_payload.on or business_today()
+            date_key = ("premium", policy.id)
+            previous_on = sequence_dates.get(date_key)
+            if previous_on is not None and effective_on < previous_on:
+                raise _RowFailure(
+                    "on",
+                    "premium date cannot be before the previous row's date "
+                    f"({previous_on.isoformat()})",
+                )
+            try:
+                await insurance_service.record_premium(
+                    session,
+                    policy.id,
+                    household_id,
+                    premium_payload,
+                    commit=False,
+                    audit=False,
+                )
+            except DomainError as exc:
+                column = "on" if "date" in str(exc).lower() else "policy_name"
+                raise _RowFailure(column, str(exc)) from exc
+            sequence_dates[date_key] = effective_on
         else:
             month = str(prepared["month"])
             owner = await _resolve_owner(session, household_id, prepared["owner"], "owner")
@@ -885,6 +1294,7 @@ async def import_module_csv(
             existing_income_keys[(existing.month, _owner_key(existing.owner))] = existing
     seen_income_keys: set[tuple[str, str]] = set()
     schedule_state = {"lines": 0}
+    sequence_dates: dict[tuple[str, int], date] = {}
 
     async def apply_all() -> None:
         for row_number, prepared in parsed:
@@ -900,6 +1310,7 @@ async def import_module_csv(
                     existing_income_keys,
                     seen_income_keys,
                     schedule_state,
+                    sequence_dates,
                 )
             except _RowFailure as exc:
                 errors.append(

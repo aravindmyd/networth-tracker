@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 from httpx import ASGITransport
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.main import app
 
 PASSWORD = "WealthLedger#2026"
@@ -130,10 +131,11 @@ async def test_loan_patch_and_payment_list(client):
 async def test_policy_patch_and_premium_list(client):
     await register(client)
     headers = csrf(client)
+    today = business_today().isoformat()
 
     policy = await client.post(
         "/api/v1/insurance-policies",
-        json={"name": "LIC Health", "category": "health", "premium_paise": 2_800_000, "next_due_on": "2027-01-03"},
+        json={"name": "LIC Health", "category": "health", "premium_paise": 2_800_000, "next_due_on": today},
         headers=headers,
     )
     assert policy.status_code == 200
@@ -142,7 +144,7 @@ async def test_policy_patch_and_premium_list(client):
     assert (await client.get(f"/api/v1/insurance-policies/{policy_id}/premiums")).json() == []
     paid = await client.post(
         f"/api/v1/insurance-policies/{policy_id}/premiums",
-        json={"amount_paise": 2_800_000, "on": "2027-01-03"},
+        json={"amount_paise": 2_800_000, "on": today},
         headers=headers,
     )
     assert paid.status_code == 200

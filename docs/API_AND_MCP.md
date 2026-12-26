@@ -119,8 +119,9 @@ loan detail → **Payments** → **Remove** on the latest eligible row and confi
 
 ### CSV templates and import
 
-Download a quoted, headers-only template for `assets`, `loans`, `insurance` or `income`, then
-preview (`dry_run=true`, the default) and commit (`dry_run=false`):
+Download a quoted, headers-only template for `assets`, `valuations`, `loans`, `loan_payments`,
+`insurance`, `premiums`, `income` or `owners`, then preview (`dry_run=true`, the default) and
+commit (`dry_run=false`):
 
 ```sh
 # Template download
@@ -143,8 +144,12 @@ curl -sS -b /tmp/wt.cookies -X POST \
 Unknown modules return `404`, wrong content types return `415`, malformed headers/CSV return
 `400`, and oversized bodies return `413` (`WT_IMPORT_MAX_BYTES`). Preview returns `200` with
 `valid`, `counts`, `warnings` and per-row `errors` (`row`, `column`, `message`); commit writes
-rows plus one `import.completed` audit event. Full column tables, formats, limits and examples
-are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
+rows plus one `import.completed` audit event. History modules (`valuations`, `loan_payments`,
+`premiums`) reference an existing parent by unique household name in `asset_name`, `loan_name`
+or `policy_name`; parents must be active, and unknown, cross-household, inactive or ambiguous
+duplicate names return row/column errors. Payment/prepayment/premium dates cannot be in the
+future, and rows for the same parent within the CSV file must be non-decreasing. Full column tables, formats,
+limits and examples are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
 
 ### CORS, Origin and CSRF rules
 

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.money import paise
 from wealthtracker.domain.upcoming import next_premium_due_on
@@ -15,7 +15,7 @@ from wealthtracker.models import InsurancePolicy, PremiumPayment
 from wealthtracker.schemas import PolicyCreate, PolicyUpdate, PremiumCreate
 from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
-from wealthtracker.services.errors import NotFoundError
+from wealthtracker.services.errors import DomainError, NotFoundError
 
 
 async def create_policy(
@@ -84,28 +84,48 @@ async def get_policy(session: AsyncSession, policy_id: int, household_id: int) -
 
 
 async def record_premium(
-    session: AsyncSession, policy_id: int, household_id: int, payload: PremiumCreate
+    session: AsyncSession,
+    policy_id: int,
+    household_id: int,
+    payload: PremiumCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
 ) -> PremiumPayment:
     policy = await get_policy(session, policy_id, household_id)
+    if policy.status != "active":
+        raise DomainError("policy is not active")
+    today = business_today()
+    on_date = payload.on or today
+    if on_date > today:
+        raise DomainError("premium date cannot be in the future")
     payment = PremiumPayment(
         policy_id=policy.id,
-        on=payload.on or date.today(),
+        on=on_date,
         amount_paise=payload.amount_paise,
         period_covered=payload.period_covered,
         note=payload.note,
     )
-    if policy.next_due_on is not None:
+    # Historical/backfilled payments dated before both the next due date and today do not
+    # advance the schedule; normal current/overdue payments on or after the due date do.
+    if policy.next_due_on is not None and not (
+        on_date < policy.next_due_on and on_date < today
+    ):
         policy.next_due_on = next_premium_due_on(policy.next_due_on, policy.frequency)
     session.add(payment)
-    await record_activity(
-        session,
-        household_id=household_id,
-        action="premium.paid",
-        summary=f"Premium of {format_inr(paise(payload.amount_paise))} paid for {policy.name}",
-        entity_type="insurance_policy",
-        entity_id=policy.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="premium.paid",
+            summary=f"Premium of {format_inr(paise(payload.amount_paise))} paid for {policy.name}",
+            entity_type="insurance_policy",
+            entity_id=policy.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return payment
 
 

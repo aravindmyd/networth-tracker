@@ -510,7 +510,7 @@ async def test_full_prepayment_with_later_regular_payment_cannot_be_removed(clie
     loan_id = loan["id"]
     full = await client.post(
         f"/api/v1/loans/{loan_id}/prepayments",
-        json={"amount_paise": 500_000, "on": "2026-01-05", "mode": "reduce_tenure"},
+        json={"amount_paise": 100_000, "on": "2026-01-05", "mode": "reduce_tenure"},
         headers=headers,
     )
     assert full.status_code == 200, full.text

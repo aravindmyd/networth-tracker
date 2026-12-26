@@ -2,8 +2,8 @@
 
 Wealth Tracker can export your household ledger as a portable JSON backup or as per-module
 CSV files, import a JSON backup back into the current household, and preview/import CSV
-templates for the main modules. The same functions are available in **Settings → Import &
-export** and through the REST API.
+templates for ledger, history and family-member modules. The same functions are available in
+**Settings → Import & export** and through the REST API.
 
 All amounts in exports and CSV import templates are integer **paise** (`invested_paise`,
 `amount_paise`, …); dates are ISO `YYYY-MM-DD`; months are `YYYY-MM`. Exports never include
@@ -84,9 +84,10 @@ An unknown module returns `404`.
 
 ## CSV import
 
-CSV import supports four main modules: `assets`, `loans`, `insurance` and `income`. Each
-module offers a downloadable headers-only template whose column names match the REST schemas.
-The workflow is **download template → fill rows → preview (`dry_run=true`) → confirm import
+CSV import supports eight modules: `assets`, `valuations`, `loans`, `loan_payments`,
+`insurance`, `premiums`, `income` and `owners`. Each module offers a downloadable
+headers-only template whose column names follow the REST schemas and CSV export naming. The
+workflow is **download template → fill rows → preview (`dry_run=true`) → confirm import
 (`dry_run=false`)**.
 
 ### Endpoints
@@ -109,15 +110,27 @@ example data.
 | Module | Template columns (required in **bold**) | Notes |
 |---|---|---|
 | `assets` | **category**, **name**, `owner_allocations`, `acquired_on`, `invested_paise`, `current_value_paise`, `monthly_investment_paise`, `valuation_on`, `notes`, `details` | `category` is one of `business`, `real_estate`, `nps`, `epf`, `fd`, `rd`, `gold`, `silver`, `stocks`, `mutual_funds`, `bank`, `cash`, `other`. `owner_allocations` is a JSON object of owner name → non-boolean integer percentage (0–100); `details` is a JSON object. Imported assets start `active`. |
+| `valuations` | **asset_name**, **value_paise**, `on`, `source`, `note` | `asset_name` must uniquely match an **active** asset in the current household (sold/archived assets are rejected). `on` defaults to today; `source` defaults to `manual` (max 20); `note` is max 500. Every row appends valuation history; the asset's current value and valuation date are updated only when it has no date or the row date is on/after the stored `valuation_on` (same-date rows use last-write order in the file). Older/backdated rows therefore never roll back a newer value/date. Business and investment-ledger assets reject valuations (use their ledgers instead). |
 | `loans` | **name**, **principal_paise**, `type`, `lender`, `owner`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `start_on`, `maturity_on`, `opening_paid_instalments`, `collateral` | `type` is one of `personal`, `shop`, `gold`, `other` (default `personal`). `annual_rate_pct` is a percentage (default `0`). `collateral` is a JSON object. The normal loan service generates the schedule; imported loans start `active`. |
+| `loan_payments` | **loan_name**, **amount_paise**, `on`, `principal_paise`, `interest_paise`, `fees_paise`, `mode`, `note`, `is_prepayment` | `loan_name` must uniquely match an **active** loan in the current household. `amount_paise` must be positive; `on` defaults to today and cannot be in the future. Rows for the same loan within the CSV file must have non-decreasing dates (and cannot precede the latest recorded payment date), so out-of-order rows are rejected instead of consuming/recasting instalments in file order. Supply `principal_paise` and `interest_paise` together, or leave both blank to let the loan service calculate the split; their sum cannot exceed `amount_paise`. `fees_paise` defaults to `0`; `mode` is max 40 and `note` max 500. `is_prepayment` is `true`/`false` (default `false`); prepayments go through the prepayment service; regular-loan prepayments cannot exceed outstanding principal (regular-loan `principal_paise` must equal `amount_paise`, `interest_paise` must be `0`, fees must be blank/`0`, and `mode` is `reduce_tenure` default or `reduce_emi`; gold-loan prepayments clear accrued interest first). Rows update loan balances and regular prepayments recast the schedule. |
 | `insurance` | **name**, `category`, `owner`, `insurer`, `policy_no`, `covered`, `sum_insured_paise`, `premium_paise`, `frequency`, `due_rule`, `next_due_on` | `category`: `life`, `health`, `vehicle`, `other` (default `life`). `frequency`: `monthly`, `quarterly`, `half_yearly`, `semi_annual`, `annual`, `yearly` (default `annual`). `due_rule` is a JSON object. Imported policies start `active`. |
+| `premiums` | **policy_name**, **amount_paise**, `on`, `period_covered`, `note` | `policy_name` must uniquely match an **active** policy in the current household (cancelled/lapsed/matured policies reject premiums). `amount_paise` must be positive; `on` defaults to today and cannot be in the future; rows for the same policy within the CSV file must have non-decreasing dates. `period_covered` is max 120 and `note` max 500. Historical/backdated rows (`on < next_due_on` and `on < today`) append history without advancing `next_due_on`; current/early-today or overdue payments (`on >= next_due_on` or `on == today`) advance it like the REST endpoint. |
 | `income` | **month**, **take_home_paise**, `owner` | `month` is `YYYY-MM`; `owner` is blank for the unassigned bucket or a family member name. |
+| `owners` | **name**, `active` | `name` is required (max 80) and must be unique within the household (case-insensitive, including inactive owners); `active` is `true`/`false` (default `true`). Appends new family members; existing or in-file duplicate names are row errors. |
 
 Optional columns may be omitted from the uploaded header; required columns must be present.
 Every header must be a known column of that module — unknown, duplicate or empty header names
 are rejected. Column order is flexible. Owner/owner-allocation names must match an existing
 family member in the household (case-insensitive; canonical spelling is stored). CSV import
-does not create family members; manage them in Settings → Family members or via JSON import.
+does not create family members through `assets`/`loans`/`insurance`/`income`; use the `owners`
+module, Settings → Family members or JSON import.
+
+History modules (`valuations`, `loan_payments`, `premiums`) reference an existing parent by
+the exported name columns (`asset_name`, `loan_name`, `policy_name`). Matching is
+case-insensitive within the current household only; parent assets, loans and policies must be
+active. Unknown, cross-household, inactive, closed or ambiguous duplicate parent names are
+reported as row errors on that column; parent records are never created by a history import.
+Names inside the same household should be unique when importing history.
 
 ### Request format and examples
 
@@ -178,7 +191,8 @@ trailing row, `column` is `null` because the error applies to the whole row.
 returns `400` with the first errors (including row number and column) in `detail`. On success
 all rows are committed in one transaction, and one `import.completed` activity event is
 written with `module`, row count, counts by record type and warning count (no file contents or
-secrets).
+secrets). Count keys are `assets`, `valuations`, `loans`, `loan_payments`,
+`insurance_policies`, `premium_payments`, `income_records` and `owners`.
 
 Example response (`dry_run=true` with one bad row):
 
@@ -225,19 +239,31 @@ Example response (`dry_run=true` with one bad row):
   objects with finite numbers and nesting depth ≤ 32. `owner_allocations` values must be
   non-boolean integers 0–100 (no floats or strings). Enum fields use the explicit lowercase
   values listed above. Text lengths follow the database/API limits.
-- Domain rules: rows are created through the existing asset/loan/insurance/income services, so
-  future-dated opening investments, monthly-investment categories, loan schedule/EMI/gold-loan
-  rules, owner existence and income month rules are enforced. Rejected rows never partially
-  create records. `tenure_months` is capped at 1,200 (100 years) and total remaining CSV loan
-  schedule rows are budgeted at 50,000 to avoid unbounded schedule generation in preview
-  (gold/bullet loans and instalments already paid via `opening_paid_instalments` do not
-  consume the budget).
-- Duplicate handling: `assets`, `loans` and `insurance` append a new record for every row (no
-  name uniqueness constraint), so importing the same CSV twice duplicates those records —
-  preview first. `income` upserts by `(month, owner)` like the income API: existing rows are
+- Domain rules: rows are created through the existing asset, valuation, loan, payment/
+  prepayment, insurance, premium, income and owner services, so future-dated opening
+  investments, monthly-investment categories, loan schedule/EMI/gold-loan rules, owner
+  existence, income month rules, valuation eligibility (active assets only; out-of-order
+  history preserved), active-loan payment rules (dates <= business day, no future/out-of-order
+  payments, prepayments capped at outstanding principal), gold-loan interest allocation,
+  regular-loan prepayment recast, active-policy premium rules (dates <= business day,
+  historical rows do not advance `next_due_on`) and owner name uniqueness are enforced.
+  Rejected rows never partially create records. `tenure_months` is capped at 1,200 (100
+  years) and total remaining CSV loan schedule rows are budgeted at 50,000 to avoid unbounded
+  schedule generation in preview (gold/bullet loans and instalments already paid via
+  `opening_paid_instalments` do not consume the budget). `amount_paise` in `loan_payments`
+  and `premiums` must be positive; `active` and `is_prepayment` accept only `true`/`false`.
+- Duplicate handling: `assets`, `loans`, `insurance`, `valuations`, `loan_payments`,
+  `premiums` and `owners` append a new record for every valid row. Assets, loans, insurance
+  policies, valuations, payments and premiums have no unique constraint, so importing the same
+  CSV twice duplicates those records — re-importing payments applies balance/schedule side
+  effects again, and premiums duplicate history (historical rows still do not advance
+  `next_due_on`) — so preview first. `owners` is the exception: names are unique per
+  household, so existing (including inactive) or duplicate in-file owner names are rejected as
+  row errors. `income` upserts by `(month, owner)` like the income API: existing rows are
   updated and reported as preview warnings; duplicate `(month, owner)` keys within the same
-  file are row errors. Imported assets/loans/policies always start `active`; status changes or
-  payment/premium history are entered after import.
+  file are row errors. Imported assets/loans/policies always start `active`; status changes,
+  schedules, snapshots, custom views, and business/investment ledger entries are not imported
+  via CSV (use JSON import for full-fidelity restore).
 - Limits: request body ≤ `WT_IMPORT_MAX_BYTES` (default 10 MiB; `413` before parsing), at
   most 5,000 data rows per CSV file (`400`), at most 64 fields per record (`400`), and the loan
   schedule budget above. Row-level errors are returned for every bad row in preview; commit
@@ -245,11 +271,11 @@ Example response (`dry_run=true` with one bad row):
 
 ### Not yet implemented
 
-The original Excel-spreadsheet importer (sheet-specific mapping) and CSV import for nested
-history modules (valuations, loan payments/schedules, premiums, business/investment ledger
-entries, snapshots, owners and custom views) remain planned; see
-[`TODO.md`](TODO.md#2-import-export--backup). Use JSON import for full-fidelity restore of
-history, and CSV exports for analysis.
+The original Excel-spreadsheet importer (sheet-specific mapping) and CSV import for
+`business_transactions`, `investment_transactions`, `snapshots` and `custom_views` remain
+planned; see [`TODO.md`](TODO.md#2-import-export--backup). Loan schedules are generated or
+recast by the loan service rather than imported directly. Use JSON import for full-fidelity
+restore of all history, and CSV exports for analysis.
 
 ## JSON import
 
@@ -357,7 +383,8 @@ Response example:
 - **CSV export** — choose a module and download its CSV.
 - **Import** — choose a `.json` backup, pick **Merge** or **Replace** (replace requires typing
   `replace`), and import. On success the page reloads and shows a summary notice.
-- **CSV import** — choose a module, download its template, select a `.csv` file, click
+- **CSV import** — choose any of the eight supported modules (including valuations, loan
+  payments, premiums and family members), download its template, select a `.csv` file, click
   **Preview CSV** to run the dry-run, review row counts, warnings and row-level errors, then
   click **Import N rows** to commit. The form resets after a successful import and shows busy,
   error and success feedback.

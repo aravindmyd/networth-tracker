@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from wealthtracker.domain.amortization import emi_amount
-from wealthtracker.domain.dates import add_months
+from wealthtracker.domain.dates import add_months, business_today
 from wealthtracker.domain.gold_loan import gold_interest_paise
 from wealthtracker.models import Household, Loan, LoanScheduleItem
 from wealthtracker.schemas import (
@@ -818,3 +818,62 @@ async def test_mark_next_emi_paid_records_scheduled_emis(session):
     )
     with pytest.raises(DomainError, match="no EMI schedule"):
         await loans_service.mark_next_emi_paid(session, gold.id)
+
+
+async def test_regular_payment_and_prepayment_date_and_overpayment_guards(session):
+    session.add(Household(id=1, name="Test household"))
+    await session.flush()
+    today = business_today()
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Guarded loan",
+            type="personal",
+            principal_paise=12_000_000,
+            annual_rate_pct="0",
+            tenure_months=12,
+            first_due_on=today - timedelta(days=30),
+            opening_paid_instalments=0,
+        ),
+    )
+    future = today + timedelta(days=1)
+    with pytest.raises(DomainError, match="future"):
+        await loans_service.record_payment(
+            session, loan.id, PaymentCreate(amount_paise=1_000_000, on=future)
+        )
+    with pytest.raises(DomainError, match="future"):
+        await loans_service.record_prepayment(
+            session, loan.id, PrepaymentCreate(amount_paise=1_000_000, on=future)
+        )
+    with pytest.raises(DomainError, match="positive"):
+        await loans_service.record_payment(
+            session, loan.id, PaymentCreate(amount_paise=0, on=today)
+        )
+    with pytest.raises(DomainError, match="positive"):
+        await loans_service.record_prepayment(
+            session, loan.id, PrepaymentCreate(amount_paise=0, on=today)
+        )
+
+    first_on = today - timedelta(days=2)
+    paid = await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=1_000_000, on=first_on)
+    )
+    assert paid.on == first_on
+    earlier = first_on - timedelta(days=1)
+    with pytest.raises(DomainError, match="before the last payment date"):
+        await loans_service.record_payment(
+            session, loan.id, PaymentCreate(amount_paise=1_000_000, on=earlier)
+        )
+    with pytest.raises(DomainError, match="before the last payment date"):
+        await loans_service.record_prepayment(
+            session, loan.id, PrepaymentCreate(amount_paise=1_000_000, on=earlier)
+        )
+    outstanding = int(loan.outstanding_principal_paise)
+    with pytest.raises(DomainError, match="exceed outstanding"):
+        await loans_service.record_prepayment(
+            session,
+            loan.id,
+            PrepaymentCreate(amount_paise=outstanding + 1, on=today),
+        )
+    assert int(loan.outstanding_principal_paise) == outstanding

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from wealthtracker.domain.dates import business_today
+
 PASSWORD = "WealthLedger#2026"
 
 
@@ -28,6 +30,7 @@ def csrf(client) -> dict[str, str]:
 async def test_mark_emi_paid_quick_action(client):
     await register(client)
     headers = csrf(client)
+    today = business_today().isoformat()
     created = await client.post(
         "/api/v1/loans",
         json={
@@ -36,7 +39,7 @@ async def test_mark_emi_paid_quick_action(client):
             "principal_paise": 100_000,
             "annual_rate_pct": "12",
             "tenure_months": 2,
-            "first_due_on": "2027-01-05",
+            "first_due_on": today,
             "opening_paid_instalments": 0,
         },
         headers=headers,
@@ -68,20 +71,20 @@ async def test_mark_emi_paid_quick_action(client):
     assert payments[0]["interest_paise"] == schedule[0]["interest_paise"]
 
     second = await client.post(
-        f"/api/v1/loans/{loan_id}/emi-paid", json={"on": "2027-02-05"}, headers=headers
+        f"/api/v1/loans/{loan_id}/emi-paid", json={"on": today}, headers=headers
     )
     assert second.status_code == 200, second.text
     second_body = second.json()
     assert second_body["amount_paise"] == schedule[1]["emi_paise"]
     assert second_body["principal_paise"] == schedule[1]["principal_paise"]
-    assert second_body["on"] == "2027-02-05"
+    assert second_body["on"] == today
     after_second = (await client.get(f"/api/v1/loans/{loan_id}")).json()
     assert after_second["outstanding_principal_paise"] == 0
     assert after_second["remaining_total_paise"] == 0
-    assert after_second["last_payment_on"] == "2027-02-05"
+    assert after_second["last_payment_on"] == today
     listed = (await client.get("/api/v1/loans", params={"status": "all"})).json()
     listed_loan = next(row for row in listed if row["id"] == loan_id)
-    assert listed_loan["last_payment_on"] == "2027-02-05"
+    assert listed_loan["last_payment_on"] == today
 
     no_pending = await client.post(f"/api/v1/loans/{loan_id}/emi-paid", headers=headers)
     assert no_pending.status_code == 400
@@ -95,7 +98,7 @@ async def test_mark_emi_paid_quick_action(client):
             "type": "gold",
             "principal_paise": 500_000,
             "annual_rate_pct": "11",
-            "start_on": "2026-01-15",
+            "start_on": today,
         },
         headers=headers,
     )
@@ -114,7 +117,7 @@ async def test_mark_emi_paid_quick_action(client):
             "principal_paise": 50_000,
             "annual_rate_pct": "10",
             "tenure_months": 1,
-            "first_due_on": "2027-01-05",
+            "first_due_on": today,
             "opening_paid_instalments": 0,
         },
         headers=headers,
@@ -123,13 +126,13 @@ async def test_mark_emi_paid_quick_action(client):
     closed_id = closed_loan.json()["id"]
     closed = await client.post(
         f"/api/v1/loans/{closed_id}/close",
-        json={"on": "2027-01-02", "final_payment_paise": 50_000},
+        json={"on": today, "final_payment_paise": 50_000},
         headers=headers,
     )
     assert closed.status_code == 200, closed.text
     closed_body = closed.json()
-    assert closed_body["closed_on"] == "2027-01-02"
-    assert closed_body["last_payment_on"] == "2027-01-02"
+    assert closed_body["closed_on"] == today
+    assert closed_body["last_payment_on"] == today
     closed_quick = await client.post(f"/api/v1/loans/{closed_id}/emi-paid", headers=headers)
     assert closed_quick.status_code == 400
     assert "loan is closed" in closed_quick.json()["detail"]
