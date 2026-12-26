@@ -42,7 +42,7 @@ ui-build: ui-install
 	cd apps/web && npm run build
 
 ui-test:
-	cd apps/web && npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger
+	cd apps/web && npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:summary
 
 ui-dev:
 	cd apps/web && npm run dev -- --host 0.0.0.0 --port 5173

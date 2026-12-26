@@ -75,10 +75,27 @@ blue/green/red fills; meaning and hue family stay unchanged.
    urgency with links to loan/insurance); net worth trend (compact Y-axis ticks, aligned
    gridlines and interactive snapshot tooltips) and recent activity. Month-end snapshots save automatically on the last day of each
    month at 23:55 IST.
-2. **Assets** — summary cards (Total Assets, Total Invested, active count and **Portfolio
-   XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Silver / Gold
+2. **Assets** — summary cards (Total Assets, Total Invested, signed **Total gain / loss**
+   and filtered **XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Silver / Gold
    Coins, Jewellery, Other),
-   search, status filter, desktop table and mobile cards. **Jewellery** items show metal type,
+   search, status filter, desktop table and mobile cards. The 4-card grid is 4 columns on
+   desktop, 2 columns at ≤768px and 1 column at ≤420px (390px verified no overflow).
+   **Total gain / loss** (third card; XIRR is fourth) is `+₹…` green, `−₹…` red or neutral
+   `₹0` with a sign/text cue (never colour alone), computed as current value minus invested
+   over matching assets with a current value and a known cost. Unavailable live-priced assets
+   and available jewellery without a buy price are excluded from gain/loss (matching the row
+   `—`), with hints like `Excludes 1 unavailable asset · 1 without a buy price`; the
+   no-buy-price item still counts in Total assets and 0 in Total invested. When no
+   gain-eligible assets remain the card shows `—` with the exclusion hint. Sold, Archived
+   and All statuses show `—` with `Shown for active assets only` instead of a misleading
+   sold/archived gain; an empty filter shows `—` with `No matching assets`. The **XIRR** card is **Portfolio XIRR** for All with no search,
+   **Filtered XIRR** when searching All, or `<Group> XIRR` (**Real Estate XIRR**,
+   **Silver / Gold Coins XIRR**, **Jewellery XIRR**, etc.) for a group pill, scoped by the
+   same owner/view filter. Sold/Archived/All statuses show `—` with `XIRR is shown for
+   active assets only`; no eligible flows show `—` with a dated-history hint; loading/error
+   replace the value with `—` rather than leaving a stale result. Hints/notes use the
+   filtered coverage (`Weighted across X of Y assets`), and the asset count stays in the
+   PageHead subtitle (`N active assets` / sold / archived / assets shown) and filter pills. **Jewellery** items show metal type,
    quality (dependent on metal: gold 22K/24K/18K, silver 999/925/800, platinum 950/999/900),
    net weight (gms, excluding stones/other materials), optional buy price/purchase date, a
    live computed value/gain preview, and an explicit "Unavailable" state when the metal rate
@@ -131,7 +148,13 @@ blue/green/red fills; meaning and hue family stay unchanged.
      plus 1cr of real estate at 5% over the same period contributes roughly
      `(1L×100% + 1cr×5%) / 1.01cr ≈ 5.94%`; with different purchase dates, combined cash
      flows weight each investment by both amount and time. The hint shows how many active
-     assets are included.
+     assets are included. On Assets the same combined cash-flow method is applied to the
+     selected group/search/status/owner/view scope (`GET /assets/xirr`); All with no search
+     is Portfolio XIRR and a group pill is labelled, for example, **Real Estate XIRR** or
+     **Silver / Gold Coins XIRR**. XIRR is active-only: Sold/Archived/All show `—` with an
+     explicit hint. The signed Total gain/loss card uses matching active assets with a
+     current value and known cost (unavailable assets and no-buy-price jewellery excluded,
+     non-active `—`).
    - **Asset ownership** is shown on the detail page (each owner's canonical share, or
      `Unassigned (not allocated to a family member)`). **Edit ownership** opens the edit panel
      focused on the ownership editor. Existing single-owner assets keep a one-row Owner/Share

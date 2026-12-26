@@ -39,6 +39,24 @@ class AssetStatus(StrEnum):
     archived = "archived"
 
 
+class AssetStatusFilter(StrEnum):
+    active = "active"
+    sold = "sold"
+    archived = "archived"
+    all = "all"
+
+
+class AssetGroup(StrEnum):
+    all = "all"
+    real_estate = "real_estate"
+    business = "business"
+    equity = "equity"
+    debt = "debt"
+    coins = "coins"
+    jewellery = "jewellery"
+    other = "other"
+
+
 class LoanType(StrEnum):
     personal = "personal"
     shop = "shop"
@@ -98,6 +116,18 @@ class AssetOut(BaseModel):
     # explains how to fix it (refresh rates or save a manual override in Settings).
     current_value_available: bool = True
     valuation_message: str | None = None
+
+
+class AssetXirrOut(BaseModel):
+    """Filtered money-weighted XIRR plus coverage counts for the Assets summary card."""
+
+    xirr_pct: str | None = None
+    xirr_asset_count: int = 0
+    asset_count: int = 0
+    status: str
+    group: str
+    # False for sold/archived/all views: XIRR is only defined for active assets.
+    xirr_applicable: bool = True
 
 
 class AssetImageOut(BaseModel):

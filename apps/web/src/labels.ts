@@ -47,7 +47,7 @@ const ASSET_CLASS_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 export function isAssetClass(value: string | null | undefined): value is AssetClass {
-  return Boolean(value && value in ASSET_CLASS_LABELS);
+  return Boolean(value && Object.hasOwn(ASSET_CLASS_LABELS, value));
 }
 
 export function defaultAssetClass(category: string): AssetClass {
@@ -73,7 +73,7 @@ export function assetClass(asset: {
 }
 
 export function assetClassLabel(value: string): string {
-  return ASSET_CLASS_LABELS[value] ?? titleCase(value.replace(/_/g, ' '));
+  return lookupLabel(ASSET_CLASS_LABELS, value) ?? titleCase(value.replace(/_/g, ' '));
 }
 
 /** Broad groups used by the Assets filter pills. */
@@ -153,7 +153,7 @@ const ASSET_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 export function categoryLabel(category: string): string {
-  return ASSET_CATEGORY_LABELS[category] ?? titleCase(category.replace(/_/g, ' '));
+  return lookupLabel(ASSET_CATEGORY_LABELS, category) ?? titleCase(category.replace(/_/g, ' '));
 }
 
 export const LOAN_TYPES: { value: LoanType; label: string }[] = [
@@ -254,7 +254,7 @@ const LOAN_TYPE_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 export function loanTypeLabel(type: string): string {
-  return LOAN_TYPE_LABELS[type] ?? titleCase(type);
+  return lookupLabel(LOAN_TYPE_LABELS, type) ?? titleCase(type);
 }
 
 export const POLICY_CATEGORIES: { value: PolicyCategory; label: string }[] = [
@@ -269,7 +269,7 @@ const POLICY_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 export function policyCategoryLabel(category: string): string {
-  return POLICY_CATEGORY_LABELS[category] ?? titleCase(category);
+  return lookupLabel(POLICY_CATEGORY_LABELS, category) ?? titleCase(category);
 }
 
 export const PREMIUM_FREQUENCIES: { value: PremiumFrequency; label: string }[] = [
@@ -286,7 +286,7 @@ const FREQUENCY_LABELS: Record<string, string> = {
 };
 
 export function frequencyLabel(frequency: string): string {
-  return FREQUENCY_LABELS[frequency] ?? titleCase(frequency.replace(/_/g, ' '));
+  return lookupLabel(FREQUENCY_LABELS, frequency) ?? titleCase(frequency.replace(/_/g, ' '));
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -299,7 +299,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 export function statusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? titleCase(status.replace(/_/g, ' '));
+  return lookupLabel(STATUS_LABELS, status) ?? titleCase(status.replace(/_/g, ' '));
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -311,7 +311,7 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 
 export function sourceLabel(source: string): string {
-  return SOURCE_LABELS[source] ?? titleCase(source);
+  return lookupLabel(SOURCE_LABELS, source) ?? titleCase(source);
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -323,7 +323,11 @@ const ROLE_LABELS: Record<string, string> = {
 
 export function roleLabel(role: string | undefined): string {
   if (!role) return '—';
-  return ROLE_LABELS[role] ?? titleCase(role);
+  return lookupLabel(ROLE_LABELS, role) ?? titleCase(role);
+}
+
+function lookupLabel(labels: Record<string, string>, key: string): string | undefined {
+  return Object.hasOwn(labels, key) ? labels[key] : undefined;
 }
 
 function titleCase(value: string): string {

@@ -8,8 +8,10 @@ import {
   type AssetCategory,
   type AssetCreateInput,
   type AssetStatusFilter,
+  type AssetXirr,
   type MetalRates,
 } from '../api';
+import { filterAssets, gainLossCard, summarizeAssets, xirrCardView } from '../assetSummary';
 import {
   ActionMenu,
   EmptyState,
@@ -25,13 +27,13 @@ import {
   type TabOption,
 } from '../components/ui';
 import {
-  IconAssets,
   IconBusiness,
   IconChevronRight,
   IconCoins,
   IconFileText,
   IconHome,
   IconPlus,
+  IconTrendingDown,
   IconTrendingUp,
   IconWallet,
 } from '../components/icons';
@@ -126,31 +128,116 @@ function xirrDisplay(asset: Asset): { text: string; className: string } {
   };
 }
 
+interface FilteredXirrParams {
+  status: AssetStatusFilter;
+  group: string;
+  search: string;
+  owner: string | null;
+  viewId: number | null;
+  viewKey: string;
+  enabled: boolean;
+}
+
+/**
+ * Fetch the filtered XIRR for the current scope. The request key is part of the state so a
+ * filter change immediately reads as loading (— + Updating…) instead of showing the previous
+ * group/search result; stale responses are ignored when the effect cleanup runs.
+ */
+function useFilteredAssetXirr(params: FilteredXirrParams): {
+  data: AssetXirr | null;
+  loading: boolean;
+  error: string | null;
+  reload: () => void;
+} {
+  const { status, group, search, owner, viewId, viewKey, enabled } = params;
+  const key = JSON.stringify([status, group, search, owner ?? '', viewId ?? null, viewKey]);
+  const [tick, setTick] = useState(0);
+  const [state, setState] = useState<{
+    key: string;
+    data: AssetXirr | null;
+    loading: boolean;
+    error: string | null;
+  }>({ key: '', data: null, loading: true, error: null });
+
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    setState({ key, data: null, loading: true, error: null });
+    api
+      .assetXirr({
+        status,
+        group,
+        search,
+        owner,
+        viewId,
+      })
+      .then(
+        (result) => {
+          if (!alive) return;
+          setState({ key, data: result, loading: false, error: null });
+        },
+        (err: unknown) => {
+          if (!alive) return;
+          const authError = err instanceof ApiError && err.status === 401;
+          setState({
+            key,
+            data: null,
+            loading: false,
+            error: authError ? null : errorMessage(err),
+          });
+        },
+      );
+    return () => {
+      alive = false;
+    };
+  }, [enabled, key, tick, status, group, search, owner, viewId]);
+
+  const matches = enabled && state.key === key;
+  return {
+    data: matches ? state.data : null,
+    loading: !enabled || !matches || state.loading,
+    error: matches ? state.error : null,
+    reload: () => setTick((value) => value + 1),
+  };
+}
+
 export default function AssetsPage() {
-  const { owner, view, viewId, defaultOwnerName } = useOwnerFilter();
+  const { owner, view, viewId, defaultOwnerName, ownersLoading, viewsLoading } =
+    useOwnerFilter();
   const ownerParam = owner ?? undefined;
   const viewParam = viewId ?? undefined;
   const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const [params, setParams] = useSearchParams();
   const [status, setStatus] = useState<AssetStatusFilter>('active');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState(search.trim());
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
   const categoryParam = params.get('category');
   const group = isAssetGroup(categoryParam) ? categoryParam : 'all';
 
-  const { data, loading, error, reload } = useApi(
-    async () => {
-      const [assets, networth] = await Promise.all([
-        api.listAssets(status, ownerParam, undefined, viewParam),
-        api.netWorth(ownerParam, viewParam),
-      ]);
-      return { assets, networth };
-    },
+  const { data: allAssets, loading, error, reload } = useApi(
+    () => api.listAssets(status, ownerParam, undefined, viewParam),
     [status, ownerParam, viewParam, viewKey],
   );
-  const allAssets = data?.assets;
-  const networth = data?.networth;
+
+  // Wait for the owner/view bootstrap so a saved custom view does not request household XIRR.
+  const scopeReady = !ownersLoading && !viewsLoading;
+  useEffect(() => {
+    const next = search.trim();
+    if (next === debouncedSearch) return;
+    const timer = window.setTimeout(() => setDebouncedSearch(next), 250);
+    return () => window.clearTimeout(timer);
+  }, [search, debouncedSearch]);
+  const xirr = useFilteredAssetXirr({
+    status,
+    group,
+    search: debouncedSearch,
+    owner: ownerParam ?? null,
+    viewId: viewParam ?? null,
+    viewKey,
+    enabled: scopeReady,
+  });
 
   // The mobile "Add new" sheet links here with ?new=1. Open the form even if already mounted.
   useEffect(() => {
@@ -195,34 +282,22 @@ export default function AssetsPage() {
     setParams(next, { replace: true });
     setNotice(`${asset.name} added.`);
     if (status !== 'active') setStatus('active');
-    else reload();
+    reload();
+    xirr.reload();
   }
 
-  const q = search.trim().toLowerCase();
-  const filtered = (allAssets ?? []).filter((asset) => {
-    if (group !== 'all' && assetGroupOf(asset) !== group) return false;
-    if (!q) return true;
-    const ownerNames = Object.keys(asset.owner_allocations ?? {}).join(' ');
-    return [
-      asset.name,
-      categoryLabel(asset.category),
-      assetClassLabel(assetClass(asset)),
-      ownerNames,
-      statusLabel(asset.status),
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(q);
+  const q = search.trim();
+  const filtered = filterAssets(allAssets ?? [], { group, search });
+  const summary = summarizeAssets(filtered);
+  const gainCard = gainLossCard(filtered, status);
+  const xirrView = xirrCardView({
+    status,
+    group,
+    search,
+    loading: xirr.loading || search.trim() !== debouncedSearch,
+    error: xirr.error,
+    data: xirr.data,
   });
-
-  const totalValue = filtered.reduce(
-    (sum, asset) => sum + (asset.current_value_available ? asset.current_value_paise : 0),
-    0,
-  );
-  const totalInvested = filtered.reduce(
-    (sum, asset) => sum + (asset.current_value_available ? asset.invested_paise : 0),
-    0,
-  );
 
   const groupOptions: TabOption<string>[] = ASSET_GROUPS.map((option) => {
     const count =
@@ -232,17 +307,17 @@ export default function AssetsPage() {
     return { value: option.value, label: `${option.label} (${count})` };
   });
 
-  const activeCountTitle =
+  const countLabel =
     status === 'active'
-      ? 'Active assets'
+      ? `${filtered.length} active ${filtered.length === 1 ? 'asset' : 'assets'}`
       : status === 'all'
-        ? 'Assets shown'
-        : `${statusLabel(status)} Assets`;
+        ? `${filtered.length} ${filtered.length === 1 ? 'asset' : 'assets'} shown`
+        : `${filtered.length} ${statusLabel(status).toLowerCase()} ${filtered.length === 1 ? 'asset' : 'assets'}`;
 
   const subtitleParts = allAssets
     ? [
-        `${filtered.length} ${filtered.length === 1 ? 'asset' : 'assets'}`,
-        `Total value ${formatInr(totalValue)}`,
+        countLabel,
+        `Total value ${formatInr(summary.totalValuePaise)}`,
         owner ? `${owner}'s share` : view ? `${view.name} combined` : null,
       ].filter(Boolean)
     : [];
@@ -296,65 +371,44 @@ export default function AssetsPage() {
         <ErrorBlock message={error} onRetry={reload} />
       ) : allAssets ? (
         <>
-          <div className="summary-cards summary-cards-4">
+          <div className="summary-cards summary-cards-4" role="group" aria-label="Asset summary">
             <StatCard
               label="Total assets"
-              value={formatInr(totalValue)}
+              value={formatInr(summary.totalValuePaise)}
               icon={<IconWallet size={20} />}
               tone="blue"
             />
             <StatCard
               label="Total invested"
-              value={formatInr(totalInvested)}
+              value={formatInr(summary.totalInvestedPaise)}
               icon={<IconTrendingUp size={20} />}
               tone="blue"
             />
             <StatCard
-              label={activeCountTitle}
-              value={filtered.length}
-              icon={<IconAssets size={20} />}
-              tone="blue"
+              label={gainCard.label}
+              value={<span className={gainCard.valueClass}>{gainCard.value}</span>}
+              hint={gainCard.hint}
+              hintTone={gainCard.hintTone}
+              icon={
+                gainCard.tone === 'red' ? (
+                  <IconTrendingDown size={20} />
+                ) : (
+                  <IconTrendingUp size={20} />
+                )
+              }
+              tone={gainCard.tone}
             />
             <StatCard
-              label="Portfolio XIRR"
-              value={
-                <span
-                  className={
-                    !networth?.portfolio_xirr_pct
-                      ? 'muted'
-                      : networth.portfolio_xirr_pct.startsWith('-')
-                        ? 'loss'
-                        : 'gain'
-                  }
-                >
-                  {networth?.portfolio_xirr_pct ?? '—'}
-                </span>
-              }
-              hint={
-                networth && networth.xirr_asset_count > 0
-                  ? `Weighted across ${networth.xirr_asset_count} of ${networth.asset_count} assets`
-                  : 'Add purchase dates or contribution history'
-              }
-              hintTone="muted"
+              label={xirrView.label}
+              value={<span className={xirrView.valueClass}>{xirrView.value}</span>}
+              hint={xirrView.hint}
+              hintTone={xirrView.hintTone}
               icon={<IconTrendingUp size={20} />}
-              tone={
-                !networth?.portfolio_xirr_pct
-                  ? 'neutral'
-                  : networth.portfolio_xirr_pct.startsWith('-')
-                    ? 'red'
-                    : 'green'
-              }
+              tone={xirrView.tone}
             />
           </div>
 
-          {networth && networth.asset_count > 0 && (
-            <p className="dash-compare-note assets-xirr-note">
-              Portfolio XIRR is money-weighted from combined dated cash flows — not a simple
-              average of each asset’s XIRR — across {networth.xirr_asset_count} of{' '}
-              {networth.asset_count} active assets. Add a purchase date, opening date or
-              contribution history to include the rest.
-            </p>
-          )}
+          {xirrView.note && <p className="dash-compare-note assets-xirr-note">{xirrView.note}</p>}
 
           <div className="filter-bar">
             <Tabs

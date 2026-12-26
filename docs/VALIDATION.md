@@ -8,30 +8,137 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 537 passed
+just test        # pytest -q  → currently 550 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26 after issues #64/#37/#35/#39 + review hardening): **537 passed** (`pytest -q`), `ruff check
-src tests` clean, `mypy src` clean (77 source files), `npm run typecheck` clean, `npm run build`
+Current combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71 + review hardening): **550 passed** (`pytest -q`), `ruff check
+src tests` clean, `mypy src` clean (78 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
-`npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (7 Node tests)
-and `npm run test:ledger` passes (6 Node tests). Reminder
+`npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (9 Node tests),
+`npm run test:ledger` passes (6 Node tests) and `npm run test:summary` passes (11 Node tests). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
 multi-worker PostgreSQL race test. Latest migration head is `c4a7e2f1d9b3` (14 revisions; 25
-application tables; issue #39 adds no migration). See the validation sections below for exact
+application tables; issue #71 adds no migration). See the validation sections below for exact
 feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **537 passed** (plus 4
-navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 7 asset-class and 6 member-ledger Node
-tests).
+cumulative or contradictory. The current combined baseline is **550 passed** (plus 4
+navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger and
+11 asset-summary Node tests).
+
+### Assets filtered XIRR and signed Total gain / loss validation (2026-12-26, issue #71, no migration; review fixes included)
+
+Actual results after adding filtered Assets XIRR (`GET /api/v1/assets/xirr`) and replacing the
+Active assets card with signed Total gain / loss, including the review fixes:
+
+- **Review fixes covered in this branch:**
+  - No-buy-price available jewellery (`category === 'jewellery' && invested_paise <= 0`) is
+    excluded from `gainLossPaise`/gain-eligible count (matching the table row `—` and detail
+    "Add a buy price to track gain or loss") while still contributing its live value to
+    `totalValuePaise` and 0 to `totalInvestedPaise`; `AssetSummary` tracks
+    `gainEligibleCount`/`unknownCostCount`, the hint reports `Excludes N without a buy price`
+    (combined with unavailable exclusions using ` · `), and the card shows `—` neutral when no
+    gain-eligible assets remain. Other zero-cost categories keep the existing row behaviour.
+  - Owner-key normalization is shared between `GET /assets` and `GET /assets/xirr`:
+    whitespace-only `owner` means no owner filter and padded names are trimmed; plain
+    whitespace `search` is ignored.
+  - Business ledgers loaded for member/view visibility are passed into the cash-flow
+    accumulator; scoped business XIRR is verified by a SQLAlchemy statement-count test to
+    query `business_transactions` once. Group/search stay in Python because class overrides
+    and label search text depend on JSON metadata/label maps (status is filtered in SQL).
+  - Frontend `labels.ts` uses `Object.hasOwn` for class/category/status/label lookups, so
+    prototype-key strings (`constructor`, `toString`, `__proto__`, `hasOwnProperty`) are not
+    valid overrides or label matches, matching Python own-key checks and fallback labels.
+  - Shared `tests/fixtures/asset_taxonomy.json` pins class/group/category labels, status
+    labels, default classes and class/category→group mappings; both Python and Node tests
+    assert against the same fixture to catch cross-language drift.
+  - Documentation card order corrected (Total assets, Total invested, Total gain / loss,
+    XIRR) and gain wording updated for unknown-cost jewellery exclusion.
+- **Backend checks:** `ruff check src tests` clean; `mypy src` clean (**78 source files**);
+  `pytest -q` — **531 passed** (518 baseline + 6 unit tests in new
+  `tests/unit/domain/test_asset_classes.py` + 7 integration tests in new
+  `tests/integration/test_asset_filtered_xirr_api.py`). Alembic head unchanged
+  `c4a7e2f1d9b3` with 14 revision files; no migration or table changes. `git diff --check`
+  clean. Integration coverage includes: every filter group and class override (coins vs
+  jewellery, cross-category overrides, invalid/prototype-key overrides ignored), search
+  across name/category label/class label/owner names/status label with trim/case folding,
+  whitespace-only search, Unicode owner-name search (`Élodie`/`élodie`/`ÉLODIE`) and
+  whitespace/padded owner normalization matching `/assets`, status policy for
+  active/sold/archived/all (asset_count from filtered list visibility, xirr null/false, owner
+  scope combined with non-active statuses), owner and custom-view scoping (share scaling,
+  business selected-member flows/capital, single business-ledger query count, unassigned
+  exclusion, owner+view 400, case-insensitive member lookup), bearer `wealth:read` 200 vs
+  write-only 403 `insufficient_scope`, coverage counts and no-flow/short-history/empty sets,
+  business/investment/metal/cash/dated assets, bank without a purchase date, invalid
+  group/status 422, logout 401 and cross-household isolation. Default active/all/no-search
+  asserted equal to `/networth` `portfolio_xirr_pct` and counts; group XIRRs asserted against
+  combined dated cash flows computed with `domain.returns.xirr` (not per-asset averages).
+  Unit tests also cover prototype-key rejection and shared taxonomy fixture parity.
+- **Frontend checks:** `npm --prefix apps/web run typecheck` clean; `npm --prefix apps/web run
+  build` passed (only the existing >500 kB chunk-size advisory; SW stamped); `npm --prefix
+  apps/web test` passed all suites: navigation 4, SW 14, chart 12, donut 23, real-estate 10,
+  asset-class **9** and asset-summary **11**. Asset-class tests add prototype-key/own-label
+  checks and shared fixture parity; summary tests cover filter/search fields (including
+  whitespace and prototype-key override), summary totals excluding unavailable assets,
+  no-buy-price jewellery exclusion from gain with `Excludes 1 without a buy price`/combined
+  hints and `—` when no gain-eligible assets remain, signed `+₹`/`−₹`/`₹0` gain card,
+  non-active/empty hints, dynamic Portfolio/Filtered/group XIRR labels, scoped hints/notes,
+  loading/error/no-flow clearing stale values.
+- **Headless Chromium (built SPA served single-port by FastAPI with a temp SQLite DB; seed:
+  8 active assets — Home, Gold coin, Gold chain, available Gift chain without a buy price
+  (5 g gold 22K, invested ₹0, live value ₹30,000), unavailable Platinum ring (no platinum
+  rate), Index stocks, Bank FD, Savings account without a purchase date — plus a sold plot
+  and an archived laptop; external Google Fonts aborted; script/screenshots/DB stayed under
+  `/tmp/opencode`):** verified at 1440×1000 and 390×844:
+  - Default `/assets`: 4 cards in order Total assets `₹3,72,500`, Total invested
+    `₹2,70,000`, Total gain / loss `+₹72,500` (green, hint `Excludes 1 unavailable asset · 1
+    without a buy price`), Portfolio XIRR `3.5%` (hint `Weighted across 5 of 8 assets`,
+    matching `/networth` portfolio XIRR); header `8 active assets`; note `Portfolio XIRR is
+    money-weighted ... across 5 of 8 active assets`; filter pills `Real Estate (1)`,
+    `Silver / Gold Coins (1)`, `Jewellery (3)`.
+  - Real Estate pill: label `Real Estate XIRR` (`4.1%`, different from household `3.5%`),
+    hint `Weighted across 1 of 1 asset`, note `across 1 of 1 Real Estate assets`, totals
+    `₹1,50,000` / `₹1,00,000` / `+₹50,000`, table only Home, header `1 active asset`.
+  - Silver / Gold Coins pill: `Silver / Gold Coins XIRR` (`8.4%`), only Gold coin, totals
+    `₹60,000`, gain `+₹20,000`, note `across 1 of 1 Silver / Gold Coins assets`.
+  - Jewellery pill: `Jewellery XIRR` (`3.7%`), hint `Weighted across 1 of 3 assets`, table
+    shows Gold chain, Gift chain, Platinum ring `Unavailable`; Gift chain's Gain / loss cell
+    is `—`; totals `₹90,000` / `₹50,000` / gain `+₹10,000` (Gift chain excluded from gain)
+    with hint `Excludes 1 unavailable asset · 1 without a buy price`; note `across 1 of 3
+    Jewellery assets`.
+  - Search `gift` (no-buy-price jewellery only): `Filtered XIRR` `—` hint `Add purchase dates
+    or contribution history`, totals `₹30,000` / `₹0`, gain `—` neutral hint `Excludes 1
+    without a buy price`, header `1 active asset`, note `across 0 of 1 matching active
+    assets`.
+  - Search `gold` in All: label `Filtered XIRR` (`5.9%`), 2 rows, hint `Weighted across 2 of
+    2 assets`, totals `₹1,20,000` / `₹90,000` / `+₹30,000`, header `2 active assets`, note
+    `across 2 of 2 matching active assets`. Search `stocks` with a 700 ms delayed XIRR
+    response: card immediately showed `—` / `Updating XIRR…` (not the previous gold value),
+    then updated to `-4.4%` red with gain `−₹10,000` red; Equity pill likewise red loss card.
+  - Empty search `zzzz-no-match`: empty state `No assets match your search`, XIRR `—` hint
+    `No matching assets` neutral, gain `—` hint `No matching assets`, header `0 active
+    assets`.
+  - Sold status: `1 sold asset`, XIRR `—` hint `XIRR is shown for active assets only`, gain
+    `—` hint `Shown for active assets only`, note `Select Active`. All statuses: `10 assets
+    shown` (8 active + sold + archived), same active-only `—` policy for XIRR and gain.
+  - 390px: summary layout computed as **1 column** (4 stacked cards, all within 0–390),
+    horizontal overflow `0`; gain card still shows `+₹72,500` with the combined exclusion
+    hint; `/assets?category=coins` also overflow `0`. Axe (wcag2a/aa, wcag21a/aa,
+    best-practice) 0 violations after a 250 ms settle on desktop default, desktop Real Estate
+    filtered and mobile default; **0 page errors**, 0 app console errors.
+- **Caveats/limitations:** headless Chromium only (no live screen reader, physical mobile
+  device, Firefox/Safari or live PostgreSQL); axe is automated only and was run after the
+  pill transition settled (an earlier immediate run after clicking a pill transiently flagged
+  the in-transition active pill contrast); the Playwright smoke script and screenshots are
+  temporary artifacts under `/tmp/opencode`, not committed automated browser E2E; no live
+  network/email or migration was involved.
 
 ### Asset class split — Silver / Gold Coins + Jewellery validation (2026-12-26, issue #70, no migration)
 
@@ -1295,7 +1402,10 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_password_reset.py` | Password reset API/security: enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
 | `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d` (updated to current head `c4a7e2f1d9b3`): fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
 | `tests/integration/test_jewellery_migration.py` | Alembic jewellery migration `c4a7e2f1d9b3`: platinum column + asset_images table, downgrade/re-upgrade with existing data preservation, FK/index/unique checks, PostgreSQL/SQLite model DDL compilation |
-| `apps/web/tests/assetClasses.test.mjs` | Frontend asset class labels/defaults/overrides, class→Assets-group and category→group mappings, filter group labels and drill-down action labels (7 Node tests) |
+| `apps/web/tests/assetClasses.test.mjs` | Frontend asset class labels/defaults/overrides, prototype-key rejection/own-key labels, class→Assets-group and category→group mappings, filter group labels/drill-down action labels and shared `tests/fixtures/asset_taxonomy.json` parity with Python (9 Node tests) |
+| `apps/web/tests/assetSummary.test.mjs` | Assets client filter/search (incl. whitespace/prototype-key overrides), summary totals excluding unavailable assets, no-buy-price jewellery gain exclusion and hints, signed gain/loss card states, dynamic XIRR labels/hints/notes, loading/error/no-flow stale clearing (11 Node tests) |
+| `tests/unit/domain/test_asset_classes.py` | Backend asset class/group/label taxonomy parity with shared fixture, category defaults, class overrides (incl. prototype-key rejection) and search text (6 unit tests) |
+| `tests/integration/test_asset_filtered_xirr_api.py` | Filtered `/assets/xirr`: groups/overrides, search label parity, whitespace/Unicode owner/search normalization, status policy, owner/view visibility and scaling, single business-ledger query reuse, bearer read/write scopes, coverage/no-flow/empty, validation/isolation (7 integration tests) |
 | `tests/integration/test_jewellery_api.py` / `test_jewellery_rates.py` / `test_asset_images_api.py` | Jewellery validation/live valuation/net worth/allocation/snapshots/reminders/archive/export/CSV, platinum provider parsing/tolerance, image upload/serve/delete validation/limits/tenant/CSRF/bearer/traversal/orphan cleanup/export metadata |
 | `tests/unit/test_password_reset_service.py` | Reset base-URL selection/validation (configured public origin, loopback-only dev fallback, non-loopback/malformed rejection, production missing), reset link/email content, mocked Resend payload/headers/log hygiene, unconfigured skip, password payload masking |
 
@@ -1309,12 +1419,13 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26 after issues #64/#37/#35/#39 + review hardening) is
-  **537 passed**. `ruff check src tests` clean, `mypy src` clean (77 source files), `npm run
-  typecheck` and `npm run build` clean for `apps/web`, `npm run test:navigation` (4 Node
-  tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node tests), `test:donut` (23
-  Node tests), `test:realestate` (10 Node tests), `test:classes` (7 Node tests) and
-  `test:ledger` (6 Node tests) pass, migration tests pass.
+  combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71 + review
+  hardening) is **550 passed**. `ruff check src tests` clean, `mypy src` clean (78 source
+  files), `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run
+  test:navigation` (4 Node tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node
+  tests), `test:donut` (23 Node tests), `test:realestate` (10 Node tests), `test:classes`
+  (9 Node tests), `test:ledger` (6 Node tests) and `test:summary` (11 Node tests) pass,
+  migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).

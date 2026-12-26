@@ -152,6 +152,75 @@ curl -sS -b /tmp/wt.cookies -X PUT "$BASE/api/v1/metal-rates/override" \
        "gold18k_per_gram":"7500","silver999_per_gram":"999","platinum999_per_gram":"2700"}'
 ```
 
+### Filtered asset XIRR
+
+`GET /api/v1/assets/xirr` returns the money-weighted XIRR summary for the Assets page's
+current filter scope. It reuses the same combined dated-cash-flow logic as household
+Portfolio XIRR (business and investment ledgers, metal purchase lots, dated assets, owner
+share scaling, current value as terminal flow, 30-day minimum, ACT/365), but only over the
+filtered assets:
+
+```sh
+# Group pill, search box, status and owner/view scope all combine
+curl -sS -b /tmp/wt.cookies \
+  "$BASE/api/v1/assets/xirr?status=active&group=coins&search=silver&owner=Aravindh"
+curl -sS -b /tmp/wt.cookies \
+  "$BASE/api/v1/assets/xirr?status=active&group=all&view_id=2"
+```
+
+Query parameters and response:
+
+- `status`: `active` (default), `sold`, `archived`, `all`.
+- `group`: `all` (default), `real_estate`, `business`, `equity`, `debt`, `coins`
+  (Silver / Gold Coins), `jewellery`, `other`. Mapping mirrors the SPA: valid
+  `details.asset_class` overrides move an asset to that class's group (`gold` → `coins`,
+  `jewellery` → `jewellery`, business/equity/real_estate/debt direct, `cash`/`other` →
+  `other`); invalid overrides are ignored and fall back to the category default (`gold`/
+  `silver` → coins, `jewellery` → jewellery, `stocks`/`mutual_funds` → equity, `nps`/`epf`/
+  `fd`/`rd` → debt, `bank`/`cash`/other → other). An invalid `group` or `status` returns 422.
+- `search` (optional): trimmed, case-insensitive substring over the same space-joined text
+  the Assets page searches: asset name, category label (e.g. `Real estate`), class label
+  with valid override (e.g. `Silver / Gold Coins`), `owner_allocations` owner names, and
+  asset status label (`Active`, `Sold`, `Archived`).
+- `owner` or `view_id` (mutually exclusive; both → 400): applies the same visibility and
+  share scaling as `GET /assets` (`owner` excludes unassigned assets and assets without the
+  member's share/capital; business flows/capital are limited to selected members; custom
+  views combine members). Owner keys are normalized like the list: whitespace-only `owner`
+  is treated as no owner filter and padded names are trimmed. GET works with a `wealth:read`
+  REST bearer token; a write-only (`wealth:write`) token gets 403 `insufficient_scope`. Counts match the Assets list for the same scope; the default
+  `status=active&group=all` with no search matches `/api/v1/networth` `portfolio_xirr_pct`.
+
+Response `200`:
+
+```json
+{
+  "xirr_pct": "14.9%",
+  "xirr_asset_count": 2,
+  "asset_count": 3,
+  "status": "active",
+  "group": "real_estate",
+  "xirr_applicable": true
+}
+```
+
+- `asset_count` is the number of visible assets in the filtered scope (including assets
+  without dated flows); `xirr_asset_count` is how many contributed dated cash flows;
+  `xirr_pct` is `null` when there are no eligible flows (or less than 30 days of dated
+  history), with the same semantics as Portfolio XIRR.
+- **Status policy:** XIRR is active-assets only. For `sold`, `archived` and `all` statuses,
+  the endpoint returns `xirr_pct: null`, `xirr_asset_count: 0`,
+  `xirr_applicable: false` and the filtered `asset_count` (matching `GET /assets` rows for
+  that status); the SPA shows `—` with the hint `XIRR is shown for active assets only`.
+- The SPA Assets summary's third card is signed **Total gain / loss** (XIRR is the fourth),
+  computed client-side from the same filtered rows: `Σ(current_value_paise − invested_paise)`
+  over assets with `current_value_available` and a known cost. Unavailable live-priced assets
+  and available jewellery with `invested_paise <= 0` (matching the table/detail `—`) are
+  excluded from gain; a no-buy-price jewellery item still counts in Total assets and 0 in
+  Total invested, so gain equals Total assets − Total invested only when none are present.
+  Hints report `Excludes N unavailable asset(s)` and/or `Excludes N without a buy price`; the
+  card shows `—` when no gain-eligible assets remain and `—` with `Shown for active assets
+  only` for sold/archived/all statuses. This card is not returned by this endpoint.
+
 ### Real estate rate valuation
 
 Real estate can instead be valued from `details.area_sqft` and `details.rate_paise_per_sqft`
