@@ -98,6 +98,25 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/auth/password" \
 
 The Settings page also has a Change password form. Both require the current password.
 
+### Loan payment correction
+
+If you accidentally record an EMI or payment, remove the most recent payment from an
+active loan (CSRF header required, like all unsafe requests):
+
+```sh
+curl -sS -b /tmp/wt.cookies -X DELETE \
+  -H "X-CSRF-Token: $CSRF" \
+  "$BASE/api/v1/loans/12/payments/34"
+```
+
+Only the latest payment recorded on that loan can be removed, and the loan must be
+active. Regular-loan prepayments cannot be removed because they recast the schedule;
+gold-loan payments are replayed safely. The response is the updated `LoanOut` with
+recalculated `outstanding_principal_paise` and `remaining_total_paise`; schedule rows
+are preserved, and an `activity_events` entry with action `loan.payment_removed` is
+recorded. Removing all payments (possible only if no prepayment remains) makes loan terms editable again. In the UI, open the
+loan detail → **Payments** → **Remove** on the latest eligible row and confirm.
+
 ### CSV templates and import
 
 Download a quoted, headers-only template for `assets`, `loans`, `insurance` or `income`, then

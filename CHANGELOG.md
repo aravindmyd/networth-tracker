@@ -8,6 +8,7 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 ### Added
 
+- **Loan payment correction**: remove the most recently recorded payment from an active loan via the Payments table on loan detail (confirmation panel) or `DELETE /api/v1/loans/{loan_id}/payments/{payment_id}`. Balances are recalculated from the remaining payment history so accidental EMIs/partial payments can be undone, including when they settled the loan; schedules are preserved, regular-loan prepayments are rejected (they recast the schedule and cannot be safely reversed), gold-loan payments replay accrued interest, and removals write a `loan.payment_removed` audit event. Removing all payments (when no prepayment remains) unlocks term editing again.
 - **Upcoming obligations API and Dashboard "Coming up"**: authenticated `GET /api/v1/upcoming?days=60` (1–365 days, household timezone) returns a typed, date-sorted list of unpaid active loan EMIs (including overdue), active insurance premiums at `next_due_on` and active loan/gold-loan maturities; the Dashboard adds a responsive grouped Coming up card with links, INR amounts and loading/empty/error states. Reminder emails and the planned MCP tool remain unimplemented.
 - **Stale valuation tracking**: `WT_STALE_VALUATION_DAYS` (default 45; 1–3650) adds
   `valuation_age_days` and `valuation_stale` to asset list/detail API responses for active

@@ -207,6 +207,13 @@ async def _next_due_date(session: AsyncSession, loan_id: int, number: int) -> da
     )
 
 
+async def _lock_loan(session: AsyncSession, loan_id: int) -> Loan | None:
+    """Fetch a loan with a row lock for serialising balance/schedule mutations."""
+    return await session.scalar(
+        select(Loan).where(Loan.id == loan_id).with_for_update()
+    )
+
+
 async def _loan_payments(session: AsyncSession, loan_id: int) -> list[LoanPayment]:
     return list(
         (
@@ -378,7 +385,7 @@ async def _record_gold_payment(
 
 
 async def record_payment(session: AsyncSession, loan_id: int, payload: PaymentCreate) -> LoanPayment:
-    loan = await session.get(Loan, loan_id)
+    loan = await _lock_loan(session, loan_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -451,7 +458,7 @@ async def mark_next_emi_paid(
     session: AsyncSession, loan_id: int, on: date | None = None
 ) -> LoanPayment:
     """Record the next unpaid scheduled EMI with its scheduled principal/interest split."""
-    loan = await session.get(Loan, loan_id)
+    loan = await _lock_loan(session, loan_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -479,8 +486,116 @@ async def mark_next_emi_paid(
     )
 
 
+async def _restore_regular_balances(
+    session: AsyncSession, loan: Loan, removed_payment_id: int
+) -> None:
+    """Recompute stored regular-loan balances after removing the latest payment.
+
+    Regular payments do not change the schedule. Recompute from the current schedule
+    baseline (original terms after opening paid instalments, or the latest prepayment
+    recast) minus the regular payments that remain after that baseline.
+    """
+    payments = await _loan_payments(session, loan.id)
+    remaining = [payment for payment in payments if payment.id != removed_payment_id]
+    schedule = list(
+        (
+            await session.execute(
+                select(LoanScheduleItem)
+                .where(LoanScheduleItem.loan_id == loan.id)
+                .order_by(LoanScheduleItem.number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    last_prepayment_id = max(
+        (int(payment.id) for payment in payments if payment.is_prepayment), default=None
+    )
+
+    if schedule:
+        first = schedule[0]
+        base_outstanding = int(first.balance_paise) + int(first.principal_paise)
+        base_remaining = sum(int(line.emi_paise) for line in schedule)
+        applied = [
+            payment
+            for payment in remaining
+            if not payment.is_prepayment
+            and (last_prepayment_id is None or int(payment.id) > last_prepayment_id)
+        ]
+        loan.outstanding_principal_paise = max(
+            base_outstanding - sum(int(payment.principal_paise) for payment in applied), 0
+        )
+        loan.remaining_total_paise = max(
+            base_remaining - sum(int(payment.amount_paise) for payment in applied), 0
+        )
+        return
+
+    # Bullet loans have no schedule; without prepayments their starting balance is the
+    # principal. A prepayment-drawn-down bullet loan has no recoverable baseline.
+    if any(payment.is_prepayment for payment in payments):
+        raise DomainError(
+            "this payment cannot be reversed because the loan has no schedule baseline"
+        )
+    applied = [payment for payment in remaining if not payment.is_prepayment]
+    base = int(loan.principal_paise)
+    loan.outstanding_principal_paise = max(
+        base - sum(int(payment.principal_paise) for payment in applied), 0
+    )
+    loan.remaining_total_paise = max(
+        base - sum(int(payment.amount_paise) for payment in applied), 0
+    )
+
+
+async def remove_loan_payment(
+    session: AsyncSession, loan_id: int, payment_id: int, household_id: int
+) -> Loan:
+    """Remove the most recently recorded payment and restore the loan's balances.
+
+    Safe correction rules: the loan must be active and the payment must be the latest
+    payment recorded on it. Regular-loan prepayments are rejected because reversing them
+    would require the pre-recast schedule; gold-loan payments replay from history and can
+    be removed. Balances are recalculated rather than naively added back so overpayment
+    and final-instalment clamping stay correct.
+    """
+    loan = await _lock_loan(session, loan_id)
+    if loan is None or loan.household_id != household_id:
+        raise NotFoundError("loan not found")
+    payment = await session.get(LoanPayment, payment_id)
+    if payment is None or payment.loan_id != loan.id:
+        raise NotFoundError("payment not found")
+    if loan.status != "active":
+        raise DomainError("payments on a closed loan cannot be removed")
+    latest_payment_id = await session.scalar(
+        select(func.max(LoanPayment.id)).where(LoanPayment.loan_id == loan.id)
+    )
+    if latest_payment_id != payment.id:
+        raise DomainError("only the most recent payment can be removed")
+    if loan.type != "gold" and payment.is_prepayment:
+        raise DomainError("prepayments cannot be removed because they recast the loan schedule")
+
+    amount_paise = int(payment.amount_paise)
+    if loan.type == "gold":
+        await session.delete(payment)
+        await session.flush()
+        await refresh_loan_remaining(session, loan)
+    else:
+        await _restore_regular_balances(session, loan, int(payment.id))
+        await session.delete(payment)
+
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="loan.payment_removed",
+        summary=f"Removed payment of {format_inr(paise(amount_paise))} on {loan.name}",
+        entity_type="loan",
+        entity_id=loan.id,
+    )
+    await session.commit()
+    return loan
+
+
 async def record_prepayment(session: AsyncSession, loan_id: int, payload: PrepaymentCreate) -> LoanPayment:
-    loan = await session.get(Loan, loan_id)
+    loan = await _lock_loan(session, loan_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -565,7 +680,7 @@ async def record_prepayment(session: AsyncSession, loan_id: int, payload: Prepay
 
 
 async def close_loan(session: AsyncSession, loan_id: int, payload: CloseLoanRequest) -> Loan:
-    loan = await session.get(Loan, loan_id)
+    loan = await _lock_loan(session, loan_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -606,7 +721,7 @@ async def close_loan(session: AsyncSession, loan_id: int, payload: CloseLoanRequ
 async def update_loan(
     session: AsyncSession, loan_id: int, household_id: int, payload: LoanUpdate
 ) -> Loan:
-    loan = await session.get(Loan, loan_id)
+    loan = await _lock_loan(session, loan_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
 
@@ -785,7 +900,7 @@ async def list_payments(
 
 async def remove_loan(session: AsyncSession, loan_id: int, household_id: int) -> None:
     """Permanently remove a loan along with its schedule and payment history."""
-    loan = await session.get(Loan, loan_id)
+    loan = await _lock_loan(session, loan_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
     await session.execute(delete(LoanPayment).where(LoanPayment.loan_id == loan.id))

@@ -809,6 +809,8 @@ export const api = {
     }>(`/loans/${id}/emi-paid`, { method: 'POST', body: on ? { on } : {} }),
   recordPrepayment: (id: number, body: PrepaymentInput) =>
     request<{ id: number; amount_paise: number }>(`/loans/${id}/prepayments`, { method: 'POST', body }),
+  removeLoanPayment: (loanId: number, paymentId: number) =>
+    request<Loan>(`/loans/${loanId}/payments/${paymentId}`, { method: 'DELETE' }),
   closeLoan: (id: number, body: CloseLoanInput) =>
     request<Loan>(`/loans/${id}/close`, { method: 'POST', body }),
   removeLoan: (id: number) => request<{ status: string }>(`/loans/${id}`, { method: 'DELETE' }),

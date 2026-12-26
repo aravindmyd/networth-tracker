@@ -14,7 +14,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   TypeScript + Vite SPA, MCP Streamable HTTP server at `/mcp/`.
 - Domain + REST features: net worth, assets (including real estate cost fields, gold/silver
   by grams + purity, Bank/Cash split), loans (EMI schedules, payments, prepayments, closing,
-  gold loans with dates/rate, edit, quick "Mark EMI paid", progress, filters), insurance,
+  gold loans with dates/rate, edit, quick "Mark EMI paid", safe removal of the latest
+  recorded payment with balance recalculation, progress, filters), insurance,
   income, history/snapshots/activity, owners, global owner filter, custom views, business
   capital-account ledger (XIRR/simple returns/statements), investment ledger for
   NPS/EPF/stocks/mutual funds (contributions/redemptions/value updates, monthly investment
@@ -33,7 +34,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **223 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **235 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
 
 ---
