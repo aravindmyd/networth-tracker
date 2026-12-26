@@ -49,7 +49,7 @@ See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
 | `WT_SESSION_TTL_DAYS` | `14` | Web session lifetime (days). |
 | `WT_FORCE_HTTPS` | blank | Redirect plain HTTP to HTTPS and emit HSTS. Blank means `true` in production and `false` in development. Override with `true`/`false`. |
 | `WT_ALLOWED_ORIGINS` | empty | Comma-separated extra browser origins allowed for unsafe `/api/v1/*` requests. Same-origin requests always pass; development also allows the local Vite origins (`localhost`/`127.0.0.1` ports 5173 and 4173). |
-| `WT_IMPORT_MAX_BYTES` | `10485760` | Maximum JSON import request body size in bytes (10 MiB default). Oversized POSTs to `/api/v1/import` return HTTP 413 before parsing. |
+| `WT_IMPORT_MAX_BYTES` | `10485760` | Maximum JSON/CSV import request body size in bytes (10 MiB default). Oversized POSTs to `/api/v1/import` and `/api/v1/import/{module}.csv` return HTTP 413 before parsing. |
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` | `5` | Failed sign-in attempts allowed per client IP + email within the window before HTTP 429. |
 | `WT_AUTH_LOGIN_WINDOW_SECONDS` | `300` | Sliding window (seconds) for failed-login throttling. In-process store, single worker only. |
 

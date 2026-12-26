@@ -15,8 +15,22 @@ class _BodyTooLargeError(Exception):
     pass
 
 
+def _contains_body_too_large(exc: BaseException) -> bool:
+    if isinstance(exc, _BodyTooLargeError):
+        return True
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_contains_body_too_large(inner) for inner in exc.exceptions)
+    return False
+
+
+def _is_limited_import_path(path: str) -> bool:
+    return path == "/api/v1/import" or (
+        path.startswith("/api/v1/import/") and path.endswith(".csv")
+    )
+
+
 class ImportBodyLimitMiddleware:
-    """Reject oversized JSON import request bodies (413) before parsing/validation."""
+    """Reject oversized JSON/CSV import request bodies (413) before parsing/validation."""
 
     def __init__(self, app, max_bytes: int = 10 * 1024 * 1024) -> None:
         self.app = app
@@ -26,7 +40,7 @@ class ImportBodyLimitMiddleware:
         if (
             scope.get("type") != "http"
             or scope.get("method") != "POST"
-            or scope.get("path") != "/api/v1/import"
+            or not _is_limited_import_path(str(scope.get("path") or ""))
         ):
             await self.app(scope, receive, send)
             return
@@ -74,6 +88,12 @@ class ImportBodyLimitMiddleware:
         try:
             await self.app(scope, limited_receive, tracked_send)
         except _BodyTooLargeError:
+            if started or rejected:
+                return
+            await self._reject(send)
+        except BaseExceptionGroup as exc:
+            if not _contains_body_too_large(exc):
+                raise
             if started or rejected:
                 return
             await self._reject(send)

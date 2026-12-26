@@ -7,8 +7,9 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
 ## REST API basics
 
 - **Base URL:** `https://<your-host>/api/v1` (dev: `http://localhost:8000/api/v1`).
-- **Content type:** JSON. Money is integer **paise**; dates are ISO `YYYY-MM-DD`; months are
-  `YYYY-MM`.
+- **Content type:** JSON for normal endpoints; CSV import endpoints take raw CSV with
+  `Content-Type: text/csv; charset=utf-8`. Money is integer **paise**; dates are ISO
+  `YYYY-MM-DD`; months are `YYYY-MM`.
 - **Auth:** browser session cookie `wt_session` (`HttpOnly`) set by register/login. Every
   unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a cookie-authenticated client must
   also send `X-CSRF-Token` equal to the readable `wt_csrf` cookie. Login and register do not
@@ -96,6 +97,35 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/auth/password" \
 ```
 
 The Settings page also has a Change password form. Both require the current password.
+
+### CSV templates and import
+
+Download a quoted, headers-only template for `assets`, `loans`, `insurance` or `income`, then
+preview (`dry_run=true`, the default) and commit (`dry_run=false`):
+
+```sh
+# Template download
+curl -sS -b /tmp/wt.cookies \
+  "$BASE/api/v1/import/assets/template.csv" -o assets-template.csv
+
+# Preview: validates rows and reports counts/errors without writing anything
+curl -sS -b /tmp/wt.cookies -X POST \
+  "$BASE/api/v1/import/assets.csv?dry_run=true" \
+  -H 'Content-Type: text/csv; charset=utf-8' -H "X-CSRF-Token: $CSRF" \
+  --data-binary @assets.csv
+
+# Commit atomically (all rows or none)
+curl -sS -b /tmp/wt.cookies -X POST \
+  "$BASE/api/v1/import/assets.csv?dry_run=false" \
+  -H 'Content-Type: text/csv; charset=utf-8' -H "X-CSRF-Token: $CSRF" \
+  --data-binary @assets.csv
+```
+
+Unknown modules return `404`, wrong content types return `415`, malformed headers/CSV return
+`400`, and oversized bodies return `413` (`WT_IMPORT_MAX_BYTES`). Preview returns `200` with
+`valid`, `counts`, `warnings` and per-row `errors` (`row`, `column`, `message`); commit writes
+rows plus one `import.completed` audit event. Full column tables, formats, limits and examples
+are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
 
 ### CORS, Origin and CSRF rules
 

@@ -1,12 +1,13 @@
 # Import & export
 
 Wealth Tracker can export your household ledger as a portable JSON backup or as per-module
-CSV files, and import a JSON backup back into the current household. The same functions are
-available in **Settings → Import & export** and through the REST API.
+CSV files, import a JSON backup back into the current household, and preview/import CSV
+templates for the main modules. The same functions are available in **Settings → Import &
+export** and through the REST API.
 
-All amounts in exports are integer **paise** (`invested_paise`, `amount_paise`, …); dates are
-ISO `YYYY-MM-DD`; months are `YYYY-MM`. Exports never include login credentials, password
-hashes, sessions or agent tokens.
+All amounts in exports and CSV import templates are integer **paise** (`invested_paise`,
+`amount_paise`, …); dates are ISO `YYYY-MM-DD`; months are `YYYY-MM`. Exports never include
+login credentials, password hashes, sessions or agent tokens.
 
 > **Before importing in replace mode:** download a fresh JSON backup (or run
 > `./scripts/backup.sh` for the database). Replace mode deletes the current household ledger.
@@ -53,6 +54,9 @@ curl -sS -b /tmp/wt.cookies \
 Text cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` to
 prevent spreadsheet formula injection.
 
+These exports are for spreadsheet analysis and manual backup; they include read-only `id`
+and derived/snapshot columns and are not the same layout as the CSV import templates below.
+
 | Module | Columns |
 |---|---|
 | `assets` | `id, category, name, status, acquired_on, valuation_on, invested_paise, current_value_paise, monthly_investment_paise, owner_allocations, notes, details` |
@@ -77,6 +81,175 @@ curl -sS -b /tmp/wt.cookies \
 ```
 
 An unknown module returns `404`.
+
+## CSV import
+
+CSV import supports four main modules: `assets`, `loans`, `insurance` and `income`. Each
+module offers a downloadable headers-only template whose column names match the REST schemas.
+The workflow is **download template → fill rows → preview (`dry_run=true`) → confirm import
+(`dry_run=false`)**.
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/import/{module}/template.csv` | Download a fully quoted, headers-only CSV template |
+| `POST` | `/api/v1/import/{module}.csv?dry_run=true\|false` | Validate/preview (default `dry_run=true`) or atomically import a CSV |
+
+Both require the normal authenticated session cookie. The `POST` also requires the
+`X-CSRF-Token` header and an allowed `Origin` when sent by a browser, exactly like the JSON
+import. Unknown modules return `404`. The CSV import endpoints do not replace or alter the
+existing JSON import or CSV exports.
+
+### Templates and columns
+
+Templates contain only the header row (all cells quoted) so they cannot accidentally import
+example data.
+
+| Module | Template columns (required in **bold**) | Notes |
+|---|---|---|
+| `assets` | **category**, **name**, `owner_allocations`, `acquired_on`, `invested_paise`, `current_value_paise`, `monthly_investment_paise`, `valuation_on`, `notes`, `details` | `category` is one of `business`, `real_estate`, `nps`, `epf`, `fd`, `rd`, `gold`, `silver`, `stocks`, `mutual_funds`, `bank`, `cash`, `other`. `owner_allocations` is a JSON object of owner name → non-boolean integer percentage (0–100); `details` is a JSON object. Imported assets start `active`. |
+| `loans` | **name**, **principal_paise**, `type`, `lender`, `owner`, `annual_rate_pct`, `tenure_months`, `emi_paise`, `first_due_on`, `start_on`, `maturity_on`, `opening_paid_instalments`, `collateral` | `type` is one of `personal`, `shop`, `gold`, `other` (default `personal`). `annual_rate_pct` is a percentage (default `0`). `collateral` is a JSON object. The normal loan service generates the schedule; imported loans start `active`. |
+| `insurance` | **name**, `category`, `owner`, `insurer`, `policy_no`, `covered`, `sum_insured_paise`, `premium_paise`, `frequency`, `due_rule`, `next_due_on` | `category`: `life`, `health`, `vehicle`, `other` (default `life`). `frequency`: `monthly`, `quarterly`, `half_yearly`, `semi_annual`, `annual`, `yearly` (default `annual`). `due_rule` is a JSON object. Imported policies start `active`. |
+| `income` | **month**, **take_home_paise**, `owner` | `month` is `YYYY-MM`; `owner` is blank for the unassigned bucket or a family member name. |
+
+Optional columns may be omitted from the uploaded header; required columns must be present.
+Every header must be a known column of that module — unknown, duplicate or empty header names
+are rejected. Column order is flexible. Owner/owner-allocation names must match an existing
+family member in the household (case-insensitive; canonical spelling is stored). CSV import
+does not create family members; manage them in Settings → Family members or via JSON import.
+
+### Request format and examples
+
+Send the raw CSV text as the request body with `Content-Type: text/csv; charset=utf-8`.
+JSON/multipart bodies are not used. `dry_run` defaults to `true` for safety; pass
+`dry_run=false` only to commit.
+
+```bash
+# Download a template
+curl -sS -b /tmp/wt.cookies \
+  "https://localhost:8443/api/v1/import/assets/template.csv" \
+  -o assets-template.csv
+
+# Preview (dry-run) — validates everything, writes nothing
+curl -sS -b /tmp/wt.cookies -X POST \
+  "https://localhost:8443/api/v1/import/assets.csv?dry_run=true" \
+  -H "Content-Type: text/csv; charset=utf-8" \
+  -H "X-CSRF-Token: $(awk '$6 == "wt_csrf" { print $7 }' /tmp/wt.cookies)" \
+  --data-binary @assets.csv
+
+# Commit — all rows succeed or none are saved
+curl -sS -b /tmp/wt.cookies -X POST \
+  "https://localhost:8443/api/v1/import/assets.csv?dry_run=false" \
+  -H "Content-Type: text/csv; charset=utf-8" \
+  -H "X-CSRF-Token: $(awk '$6 == "wt_csrf" { print $7 }' /tmp/wt.cookies)" \
+  --data-binary @assets.csv
+```
+
+Example `assets.csv` (quoted fields support commas and newlines; JSON cells are quoted):
+
+```csv
+"category","name","owner_allocations","acquired_on","invested_paise","current_value_paise","monthly_investment_paise","valuation_on","notes","details"
+"real_estate","Family flat","{""Alex"": 100}","2020-04-01","500000000","650000000","0","2026-01-01","Near park, 2BHK","{""area_sqft"": 1200}"
+"stocks","Index fund","{""Alex"": 60, ""Sam"": 40}","2024-01-10","10000000","12000000","500000","2026-06-30","","{}"
+```
+
+Example `income.csv`:
+
+```csv
+"month","owner","take_home_paise"
+"2026-12","Alex","15000000"
+"2026-12","","2500000"
+```
+
+### Response and preview semantics
+
+`dry_run=true` performs the same parsing, schema checks and service/domain validation as a
+commit inside a savepoint that is always rolled back. It writes no ledger rows, creates no
+owners/activity, and never emits `import.completed`. A parseable CSV returns HTTP `200` with
+`valid: true` or `valid: false` plus row errors; file-level problems (empty/invalid/oversized
+CSV, bad headers, malformed quotes, too many rows/columns) return `400`/`413`.
+
+Each issue has `row` (header is row `1`; non-blank data rows follow as `2`, `3`, …),
+`column` (the offending column name), and `message`. For row-shape errors such as a short or
+trailing row, `column` is `null` because the error applies to the whole row.
+
+`dry_run=false` requires all rows to validate; any row error rolls back the entire import and
+returns `400` with the first errors (including row number and column) in `detail`. On success
+all rows are committed in one transaction, and one `import.completed` activity event is
+written with `module`, row count, counts by record type and warning count (no file contents or
+secrets).
+
+Example response (`dry_run=true` with one bad row):
+
+```json
+{
+  "module": "assets",
+  "dry_run": true,
+  "valid": false,
+  "total_rows": 2,
+  "valid_rows": 1,
+  "invalid_rows": 1,
+  "counts": {"assets": 1},
+  "warnings": [],
+  "errors": [
+    {
+      "row": 3,
+      "column": "invested_paise",
+      "message": "cannot be negative"
+    }
+  ],
+  "message": "Preview found 1 error(s) across 1 row(s). Fix the CSV and preview again."
+}
+```
+
+### Parsing, validation and limits
+
+- Encoding: UTF-8 with optional BOM (CRLF or LF line endings). Invalid UTF-8 and NUL/binary
+  content are rejected. The UI uploads the selected file's raw bytes so the server can
+  enforce this strictly.
+- CSV structure: strict quoting (unterminated quotes or junk after a closing quote return
+  `400`); blank lines anywhere (including before the header) are ignored; short or trailing
+  rows are reported as row errors with `column: null` (expected column count must match the
+  header). Rows are numbered with the header as row `1` and non-blank data rows as `2`, `3`, …
+  Skipped blank rows do not consume a row number. More than 64 fields in a single record is
+  rejected with `400`.
+- Headers: duplicate, empty or unknown columns are rejected with `400`; missing required
+  columns are rejected with `400`. Extra example/notes columns are never silently ignored.
+  Echoed header/error values are truncated and error lists are bounded.
+- Values: ASCII digits only for integers, dates, months and percentages (Unicode digits are
+  rejected); integer paise only for money columns (no decimals or currency symbols),
+  non-negative and within signed 64-bit range where stored in BIGINT columns; dates
+  `YYYY-MM-DD`; months `YYYY-MM`; percentages like `10.5` (0–1000, up to 8 decimals); JSON
+  object cells (`owner_allocations`, `details`, `collateral`, `due_rule`) must parse to
+  objects with finite numbers and nesting depth ≤ 32. `owner_allocations` values must be
+  non-boolean integers 0–100 (no floats or strings). Enum fields use the explicit lowercase
+  values listed above. Text lengths follow the database/API limits.
+- Domain rules: rows are created through the existing asset/loan/insurance/income services, so
+  future-dated opening investments, monthly-investment categories, loan schedule/EMI/gold-loan
+  rules, owner existence and income month rules are enforced. Rejected rows never partially
+  create records. `tenure_months` is capped at 1,200 (100 years) and total remaining CSV loan
+  schedule rows are budgeted at 50,000 to avoid unbounded schedule generation in preview
+  (gold/bullet loans and instalments already paid via `opening_paid_instalments` do not
+  consume the budget).
+- Duplicate handling: `assets`, `loans` and `insurance` append a new record for every row (no
+  name uniqueness constraint), so importing the same CSV twice duplicates those records —
+  preview first. `income` upserts by `(month, owner)` like the income API: existing rows are
+  updated and reported as preview warnings; duplicate `(month, owner)` keys within the same
+  file are row errors. Imported assets/loans/policies always start `active`; status changes or
+  payment/premium history are entered after import.
+- Limits: request body ≤ `WT_IMPORT_MAX_BYTES` (default 10 MiB; `413` before parsing), at
+  most 5,000 data rows per CSV file (`400`), at most 64 fields per record (`400`), and the loan
+  schedule budget above. Row-level errors are returned for every bad row in preview; commit
+  error summaries list the first 8 errors with truncated messages.
+
+### Not yet implemented
+
+The original Excel-spreadsheet importer (sheet-specific mapping) and CSV import for nested
+history modules (valuations, loan payments/schedules, premiums, business/investment ledger
+entries, snapshots, owners and custom views) remain planned; see
+[`TODO.md`](TODO.md#2-import-export--backup). Use JSON import for full-fidelity restore of
+history, and CSV exports for analysis.
 
 ## JSON import
 
@@ -176,12 +349,6 @@ Response example:
   imported in replace mode contains only the summary fields listed above (entity references
   and diff payloads are not restored).
 
-### Not yet implemented
-
-The original Excel-spreadsheet importer and CSV import (uploading CSV templates back into
-the app) are still planned; see [`TODO.md`](TODO.md#2-import-export--backup). Use JSON import
-for restoring backups and CSV exports for spreadsheet analysis today.
-
 ## In the UI
 
 **Settings → Import & export** provides:
@@ -190,3 +357,7 @@ for restoring backups and CSV exports for spreadsheet analysis today.
 - **CSV export** — choose a module and download its CSV.
 - **Import** — choose a `.json` backup, pick **Merge** or **Replace** (replace requires typing
   `replace`), and import. On success the page reloads and shows a summary notice.
+- **CSV import** — choose a module, download its template, select a `.csv` file, click
+  **Preview CSV** to run the dry-run, review row counts, warnings and row-level errors, then
+  click **Import N rows** to commit. The form resets after a successful import and shows busy,
+  error and success feedback.

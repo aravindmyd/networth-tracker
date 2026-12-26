@@ -13,7 +13,7 @@ from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError
 
-_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$", re.ASCII)
 
 
 def validate_month(month: str) -> None:
@@ -27,6 +27,9 @@ async def upsert_income(
     month: str,
     take_home_paise: int,
     owner: str | None = None,
+    *,
+    commit: bool = True,
+    audit: bool = True,
 ) -> IncomeRecord:
     """Set one family member's take-home income for a month (owner=None = unassigned)."""
     validate_month(month)
@@ -54,13 +57,17 @@ async def upsert_income(
         row.take_home_paise = take_home_paise
 
     who = f" for {owner_name}" if owner_name else ""
-    await record_activity(
-        session,
-        household_id=household_id,
-        action="income.updated",
-        summary=f"Take-home income for {month}{who} set",
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="income.updated",
+            summary=f"Take-home income for {month}{who} set",
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return row
 
 

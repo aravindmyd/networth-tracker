@@ -44,7 +44,9 @@ def _auto_paid_instalments(lines: list[ScheduleLine], on: date) -> int:
     return sum(1 for line in lines if line.due_date is not None and line.due_date <= on)
 
 
-async def create_loan(session: AsyncSession, payload: LoanCreate) -> Loan:
+async def create_loan(
+    session: AsyncSession, payload: LoanCreate, *, commit: bool = True, audit: bool = True
+) -> Loan:
     principal = payload.principal_paise
     rate = Decimal(payload.annual_rate_pct)
     if rate < 0:
@@ -124,19 +126,23 @@ async def create_loan(session: AsyncSession, payload: LoanCreate) -> Loan:
     session.add(loan)
     await session.flush()
     await _insert_schedule(session, loan.id, lines)
-    await record_activity(
-        session,
-        household_id=payload.household_id,
-        action="loan.created",
-        summary=(
-            f"{loan.name} created"
-            if opening_paid == 0
-            else f"{loan.name} created with {opening_paid} of {tenure} EMIs already paid"
-        ),
-        entity_type="loan",
-        entity_id=loan.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=payload.household_id,
+            action="loan.created",
+            summary=(
+                f"{loan.name} created"
+                if opening_paid == 0
+                else f"{loan.name} created with {opening_paid} of {tenure} EMIs already paid"
+            ),
+            entity_type="loan",
+            entity_id=loan.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return loan
 
 

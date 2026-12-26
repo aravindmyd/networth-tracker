@@ -5,16 +5,32 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_user, get_session
 from wealthtracker.models import User
-from wealthtracker.schemas import ExportPayload, ImportResult
+from wealthtracker.schemas import CsvImportResult, ExportPayload, ImportResult
+from wealthtracker.services import csv_import as csv_import_service
 from wealthtracker.services import export_import as transfer_service
-from wealthtracker.services.errors import DomainError
+from wealthtracker.services.errors import DomainError, NotFoundError
 
 router = APIRouter(prefix="/api/v1", tags=["import-export"])
+
+_CSV_IMPORT_REQUEST_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "text/csv": {
+                "schema": {
+                    "type": "string",
+                    "description": "Raw UTF-8 CSV file matching the module template.",
+                },
+                "example": "category,name\ncash,Wallet\n",
+            }
+        },
+    }
+}
 
 
 @router.get("/export", response_model=ExportPayload)
@@ -46,6 +62,56 @@ async def export_module(
         headers={
             "Content-Disposition": f'attachment; filename="wealth-tracker-{module}.csv"'
         },
+    )
+
+
+@router.get("/import/{module}/template.csv")
+async def import_template(
+    module: str,
+    user: User = Depends(get_current_user),
+) -> Response:
+    """Download a headers-only CSV import template for one supported module."""
+    del user
+    content = csv_import_service.template_csv(module)
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="wealth-tracker-{module}-template.csv"'
+        },
+    )
+
+
+@router.post(
+    "/import/{module}.csv",
+    response_model=CsvImportResult,
+    openapi_extra=_CSV_IMPORT_REQUEST_BODY,
+)
+async def import_module_csv(
+    module: str,
+    request: Request,
+    dry_run: bool = True,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> CsvImportResult:
+    """Validate (dry-run, default) or atomically import one module CSV.
+
+    The request body is the raw UTF-8 CSV text with `Content-Type: text/csv`.
+    """
+    if module not in csv_import_service.CSV_IMPORT_MODULES:
+        raise NotFoundError("unknown import module")
+    content_type = request.headers.get("content-type", "")
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type != "text/csv":
+        raise HTTPException(status_code=415, detail="Content-Type must be text/csv")
+    body = await request.body()
+    return await csv_import_service.import_module_csv(
+        session,
+        user.household_id,
+        module,
+        body,
+        dry_run=dry_run,
+        actor=user.name or user.email,
     )
 
 
