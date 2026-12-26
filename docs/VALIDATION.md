@@ -234,6 +234,14 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
     ₹12,000); block shows "Recorded for December 2026: ₹2,000 on 25/12/2026." and hides the invest button. Change
     amount to ₹2,500 → still recorded for December with ₹2,000; state persists after reload. EPF shows the same
     block and can set ₹1,500.
+- **Loan payment correction UI smoke** (headless Chromium 1440px, 0 page errors): seeded an active
+  Kotak-style personal loan with `opening_paid_instalments=57` and two recorded EMI payments
+  (matching the accidental-payment case). Loan detail showed only schedule row #60, a **Remove**
+  action only on the latest payment row, and the existing terms-locked note. Clicking Remove showed
+  the inline “Remove this payment?” panel with amount/date and recalculation explanation; confirming
+  showed the notice “Payment of ₹1,491.64 on 02/12/2026 removed. Loan balance and schedule updated.”,
+  expanded the payment schedule from 1 to 2 pending rows, and left Remove on the remaining payment.
+  Automated API/service tests cover removing both payments and restoring all 3 pending rows.
 - **Insurance layout regression fix**: `.policy-cols` rows used named grid areas (`main`/`premium`/`due`/`action`)
   without a desktop `grid-template-areas`, collapsing/overlapping policy rows. Added
   `grid-template-areas: 'main premium due action'`, narrowed the premium/due columns, and moved the stacked layout
@@ -283,6 +291,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/unit/domain/test_investments.py` | investment ledger replay (contribution, value update, partial/full redemption, proportional cost basis + rounding, loss), gain/simple return/XIRR, over-redemption and invalid amount/kind errors |
 | `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit; gold loans: start/closing defaults (+11 months), bullet despite tenure, rate stored, edit dates/rate/principal, invalid closing date, close date |
+| `tests/integration/test_loan_payment_removal.py` | latest payment removal API/service: recalculated balances and schedule, final-payment/overpayment zero-state restore, reduce-tenure and reduce-emi/multiple-prepayment recast baselines, full-prepayment no-baseline rejection, gold-loan replay incl. prepayment-flagged payment, bullet principal baseline, latest-only/prepayment/closed/wrong-loan rejections, CSRF, HTTP tenant isolation, audit events, unlocking terms after removing all payments |
 | `tests/integration/test_gold_loan_cash_api.py` | Gold loan API: start/closing dates default +11 months, rate, no schedule, edit terms and re-derived closing date, invalid closing/negative rate, close with closing date; separate Bank and Cash asset categories, cash single balance default, old `bank_cash` rejected, net worth lines; asset category filter (incl. owner share, status/empty/unknown) and loan type filter (combine with status/owner, totals) |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
@@ -350,6 +359,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Monthly income per family member; household total vs per-owner income in the EMI ratio
 - [x] Insurance policies: edit and remove (removes premium history, audit `policy.removed`)
 - [x] Loan detail: payments table; paid instalments hidden from the remaining schedule
+- [x] Loan payment correction: remove the latest payment on active loans with confirmation and balance/schedule recalculation; prepayments rejected, gold-loan payments replayed, audit `loan.payment_removed`, terms unlock after all payments are removed (when no prepayment remains)
 - [x] React + Vite SPA (`apps/web`) integrated with the API
 - [ ] OAuth 2.1 for MCP + scopes + agent-access API/UI
 - [ ] User invites / multiple logins per household; password reset; session-management UI; 2FA

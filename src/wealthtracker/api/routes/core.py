@@ -411,6 +411,18 @@ async def loan_schedule(
     )
 
 
+@router.delete("/loans/{loan_id}/payments/{payment_id}", response_model=LoanOut)
+async def delete_loan_payment(
+    loan_id: int,
+    payment_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> LoanOut:
+    loan = await loans_service.remove_loan_payment(session, loan_id, payment_id, household_id)
+    as_of = await loans_service.household_today(session, household_id)
+    return await loans_service.present_loan(session, loan, as_of)
+
+
 @router.post("/loans/{loan_id}/payments")
 async def record_payment(
     loan_id: int,

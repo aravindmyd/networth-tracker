@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   api,
@@ -69,6 +69,12 @@ export default function LoanDetailPage() {
   const [emiNotice, setEmiNotice] = useState<string | null>(null);
   const [emiError, setEmiError] = useState<string | null>(null);
   const [emiBusy, setEmiBusy] = useState(false);
+  const [confirmPayment, setConfirmPayment] = useState<LoanPayment | null>(null);
+  const [paymentRemoving, setPaymentRemoving] = useState(false);
+  const [paymentRemoveError, setPaymentRemoveError] = useState<string | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const paymentHeadingRef = useRef<HTMLHeadingElement>(null);
+  const paymentTriggerIdRef = useRef<string | null>(null);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -86,16 +92,80 @@ export default function LoanDetailPage() {
   const paidInstalments = loan ? loan.opening_paid_instalments + nonPrepaymentCount : 0;
   const remainingSchedule = schedule.filter((item) => item.number > paidInstalments);
   const nextEmi = isActive && remainingSchedule.length > 0 ? remainingSchedule[0] : null;
+  const latestPaymentId = payments.reduce((latest, payment) => Math.max(latest, payment.id), -1);
+  const latestPayment = payments.find((payment) => payment.id === latestPaymentId) ?? null;
+  const latestPaymentIsLockedPrepayment =
+    isActive && latestPayment?.is_prepayment === true && loan?.type !== 'gold';
+  const latestPaymentBlockedNoSchedule =
+    isActive &&
+    loan?.type !== 'gold' &&
+    latestPayment !== null &&
+    !latestPayment.is_prepayment &&
+    schedule.length === 0 &&
+    payments.some((payment) => payment.is_prepayment);
+
+  function canRemovePayment(payment: LoanPayment): boolean {
+    if (paymentRemoving || !loan || loan.status !== 'active') return false;
+    if (payment.id !== latestPaymentId) return false;
+    if (loan.type === 'gold') return true;
+    if (payment.is_prepayment) return false;
+    return !(schedule.length === 0 && payments.some((entry) => entry.is_prepayment));
+  }
 
   function startMarkEmiPaid() {
     setEditNotice(null);
     setCloseNotice(null);
     setEditing(false);
     setConfirmRemove(false);
+    setConfirmPayment(null);
+    setPaymentRemoveError(null);
+    setPaymentNotice(null);
     setEmiError(null);
     setEmiNotice(null);
     setConfirmEmiPaid(true);
     window.scrollTo(0, 0);
+  }
+
+  function startRemovePayment(payment: LoanPayment) {
+    paymentTriggerIdRef.current = `remove-payment-trigger-${payment.id}`;
+    setConfirmPayment(payment);
+    setPaymentRemoveError(null);
+    setPaymentNotice(null);
+    setEditNotice(null);
+    setEmiNotice(null);
+    setConfirmEmiPaid(false);
+    setConfirmRemove(false);
+    window.requestAnimationFrame(() => {
+      document.getElementById('remove-payment-panel')?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function closePaymentConfirm() {
+    const triggerId = paymentTriggerIdRef.current;
+    setConfirmPayment(null);
+    setPaymentRemoveError(null);
+    if (triggerId) {
+      window.requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
+    }
+  }
+
+  async function handleRemovePayment() {
+    if (!loan || !confirmPayment || paymentRemoving) return;
+    const payment = confirmPayment;
+    setPaymentRemoving(true);
+    setPaymentRemoveError(null);
+    try {
+      await api.removeLoanPayment(loan.id, payment.id);
+      setConfirmPayment(null);
+      setPaymentNotice(
+        `Payment of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)} removed. Loan balance and schedule updated.`,
+      );
+      reload();
+    } catch (err) {
+      setPaymentRemoveError(errorMessage(err));
+    } finally {
+      setPaymentRemoving(false);
+    }
   }
 
   async function markEmiPaid() {
@@ -127,8 +197,21 @@ export default function LoanDetailPage() {
   function handleSaved(updated: Loan) {
     setEditing(false);
     setEditNotice(`${updated.name} updated.`);
+    setPaymentNotice(null);
     reload();
   }
+
+  useEffect(() => {
+    if (!confirmPayment) return;
+    paymentHeadingRef.current?.focus({ preventScroll: true });
+  }, [confirmPayment]);
+
+  useEffect(() => {
+    if (confirmPayment && !payments.some((payment) => payment.id === confirmPayment.id)) {
+      setConfirmPayment(null);
+      setPaymentRemoveError(null);
+    }
+  }, [payments, confirmPayment]);
 
   async function handleRemove() {
     if (!loan || removing) return;
@@ -168,6 +251,9 @@ export default function LoanDetailPage() {
                   setEditNotice(null);
                   setConfirmRemove(false);
                   setConfirmEmiPaid(false);
+                  setConfirmPayment(null);
+                  setPaymentRemoveError(null);
+                  setPaymentNotice(null);
                   setEditing((open) => !open);
                 }}
               >
@@ -179,6 +265,9 @@ export default function LoanDetailPage() {
                 onClick={() => {
                   setEditNotice(null);
                   setEditing(false);
+                  setConfirmPayment(null);
+                  setPaymentRemoveError(null);
+                  setPaymentNotice(null);
                   setRemoveError(null);
                   setConfirmRemove(true);
                 }}
@@ -192,6 +281,7 @@ export default function LoanDetailPage() {
 
       {editNotice && <Notice>{editNotice}</Notice>}
       {emiNotice && <Notice>{emiNotice}</Notice>}
+      {paymentNotice && <Notice>{paymentNotice}</Notice>}
 
       {confirmEmiPaid && loan && nextEmi && (
         <section className="panel">
@@ -425,6 +515,55 @@ export default function LoanDetailPage() {
           {payments.length > 0 && (
             <section className="section">
               <h2 className="serif">Payments</h2>
+              {(latestPaymentIsLockedPrepayment || latestPaymentBlockedNoSchedule) && (
+                <p className="hint payments-note">
+                  {latestPaymentBlockedNoSchedule
+                    ? 'Only the most recent payment can be removed. This regular payment cannot be reversed after a full prepayment cleared the schedule.'
+                    : 'Only the most recent payment can be removed. Prepayments recast the loan schedule and cannot be removed here.'}
+                </p>
+              )}
+              {confirmPayment && (
+                <section
+                  className="panel"
+                  id="remove-payment-panel"
+                  aria-labelledby="remove-payment-title"
+                >
+                  <h3
+                    ref={paymentHeadingRef}
+                    tabIndex={-1}
+                    className="serif form-subhead"
+                    id="remove-payment-title"
+                  >
+                    Remove this payment?
+                  </h3>
+                  <p className="panel-intro">
+                    Remove the {confirmPayment.is_prepayment ? 'prepayment' : 'payment'} of{' '}
+                    <strong className="fig">{formatInr(confirmPayment.amount_paise)}</strong>{' '}
+                    dated {formatDate(confirmPayment.on)} from {loan.name}? The loan balance and
+                    remaining EMIs will be recalculated from the remaining payment history.
+                    This cannot be undone.
+                  </p>
+                  {paymentRemoveError && <ErrorNote message={paymentRemoveError} />}
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void handleRemovePayment()}
+                      disabled={paymentRemoving}
+                    >
+                      {paymentRemoving ? 'Removing…' : 'Remove payment'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      onClick={closePaymentConfirm}
+                      disabled={paymentRemoving}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </section>
+              )}
               <div className="table-scroll">
                 <table className="ledger-table">
                   <thead>
@@ -441,6 +580,7 @@ export default function LoanDetailPage() {
                         Interest
                       </th>
                       <th scope="col">Note</th>
+                      <th scope="col">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -458,6 +598,21 @@ export default function LoanDetailPage() {
                         <td className="num">{formatInr(payment.principal_paise)}</td>
                         <td className="num">{formatInr(payment.interest_paise)}</td>
                         <td>{payment.note || '—'}</td>
+                        <td>
+                          {canRemovePayment(payment) ? (
+                            <button
+                              type="button"
+                              id={`remove-payment-trigger-${payment.id}`}
+                              className="lnk-btn"
+                              aria-label={`Remove payment of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}`}
+                              onClick={() => startRemovePayment(payment)}
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
