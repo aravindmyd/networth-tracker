@@ -2,9 +2,25 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.models import ActivityEvent
+
+# Per-request audit attribution for non-web callers (for example REST bearer agent tokens).
+# Explicit source/actor arguments always win; this only fills defaults left as web/None.
+_activity_context: ContextVar[tuple[str, str | None] | None] = ContextVar(
+    "activity_context", default=None
+)
+
+
+def set_activity_context(*, source: str, actor: str | None) -> Token[tuple[str, str | None] | None]:
+    return _activity_context.set((source, actor))
+
+
+def reset_activity_context(token: Token[tuple[str, str | None] | None]) -> None:
+    _activity_context.reset(token)
 
 
 async def record_activity(
@@ -20,6 +36,13 @@ async def record_activity(
     before: dict | None = None,
     after: dict | None = None,
 ) -> ActivityEvent:
+    context = _activity_context.get()
+    if context is not None:
+        context_source, context_actor = context
+        if source == "web":
+            source = context_source
+        if actor is None:
+            actor = context_actor
     event = ActivityEvent(
         household_id=household_id,
         action=action,

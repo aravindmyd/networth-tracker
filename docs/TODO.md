@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (after self-service password reset / forgot password with email delivery).
+**Last updated:** 2026-12-26 (after Agent access UI/REST agent tokens and self-service password reset).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -30,7 +30,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   Settings change-password UI, self-service password reset (hashed single-use expiring tokens,
   enumeration-safe request answered before async background email delivery, loopback-only dev
   reset-link fallback, throttling, all-session + OAuth/MCP token revocation, 422 secret
-  sanitization, SPA `/forgot-password` and `/reset-password` pages with token URL scrubbing).
+  sanitization, SPA `/forgot-password` and `/reset-password` pages with token URL scrubbing),
+  Agent access UI (OAuth grant listing/revoke-all and hashed/scoped REST agent-token lifecycle
+  + bearer auth on domain `/api/v1` endpoints).
 - Packaging/deployment: MIT license, `wealth-tracker serve|migrate` CLI, wheel/sdist bundles
   built SPA + migrations, multi-stage non-root Dockerfile + healthcheck + startup migrations,
   `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image), `docker-compose.build.yml`, `docker-compose.development.yml`, interactive `install.sh`, `scripts/bootstrap.sh`,
@@ -38,9 +40,10 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **370 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **378 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
-  codes/tokens + password_reset_tokens).
+  codes/tokens + password_reset_tokens). REST agent tokens use existing `agent_tokens` table
+  (no migration).
 
 ---
 
@@ -52,10 +55,11 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
    `CHANGELOG.md` updates. Run `just check` before committing.
 3. Do not weaken existing security defaults or break the locked decisions at the end of this
    file.
-4. **MCP OAuth is built, management UI is Batch 2:** `/mcp/` supports OAuth 2.1 (PKCE,
-   scopes, consent screen, hashed/revocable tokens, household binding, OAuth/static fallback).
-   Dynamic client registration is public by design; keep it behind TLS/network controls and
-   finish the Agent Access management UI / REST agent tokens in Batch 2. The static
+4. **MCP OAuth and Agent access are built:** `/mcp/` supports OAuth 2.1 (PKCE, scopes,
+   consent screen, hashed/revocable tokens, household binding, OAuth/static fallback), and
+   Settings → Agent access lists/revokes OAuth grants (individually or all per client) and
+   manages hashed/scoped REST agent tokens for domain `/api/v1` endpoints. Dynamic client
+   registration is public by design; keep it behind TLS/network controls. The static
    `WT_MCP_AUTH_TOKEN` remains a shared compatibility fallback.
 
 ---
@@ -64,7 +68,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
 
 1. **UI/UX pass** (was planned next after security; independent of backend changes)
 2. **Import/export/backup** (Excel/CSV import from the original sheet, JSON backup, export UI)
-3. **Auth/OAuth + security follow-ups** (Agent Access management UI, REST agent tokens, invites, 2FA)
+3. **Auth/OAuth + security follow-ups** (invites, TOTP 2FA)
 4. **Asset-depth gaps** (units/NAV, RD/FD, bank/cash ledgers, real-estate rate, partial
    disposals, owner-split edits, attachments)
 5. **Automation & reminders** (month-end snapshots, upcoming reminders/email, recurring
@@ -92,7 +96,7 @@ Access management UI before broad public MCP exposure.
 - [x] Add a **Settings → Sessions** UI (the API `GET /auth/sessions`,
   `DELETE /auth/sessions/{id}` already exists) so users can review/revoke devices.
 - [x] Improve Settings information architecture if needed (Owners, Custom views, Income,
-  Metal rates, Change password, Sessions; later Agent access/Import-Export).
+  Metal rates, Change password, Sessions, Agent access, Import & export are built).
 - [ ] Re-run headless Chromium UI smoke (desktop + 390px, 0 page errors) and record in
   `docs/VALIDATION.md`. Automated Playwright E2E is a separate later item.
 - [x] Check login/register UX copy for password policy and rate-limit feedback; ensure
@@ -201,17 +205,33 @@ business/investment transactions, snapshots and custom views remain.
     revoke token families/previous access; RFC 7009 client_id nuance documented/tested;
     MCP auth context fail-closed, unknown tools require write, resources scoped, non-ASCII
     bearer rejected; OAuth MCP writes audit with client actor and source=agent.
-  - [ ] Batch 2: Settings **Agent access** management UI + REST agent tokens (full
-    client/token create/name/revoke UX; token list/revoke API and consent UI are built);
-    static `WT_MCP_AUTH_TOKEN` remains documented fallback until retired.
+  - [x] Settings **Agent access** management UI: lists OAuth grants grouped by client
+    (client name/id, scopes, created/last-used/expires/revoked status), revokes individual
+    grant families or all tokens for a client with inline confirmation/busy/error/success,
+    and manages REST agent tokens with one-time plaintext reveal. OAuth list includes
+    `revoked`/`expired`/`active` flags; all tokens for a client revoke via
+    `DELETE /api/v1/oauth/clients/{client_id}/tokens` with `oauth.client_tokens_revoked`
+    audit; also invalidates pending auth codes and counts them. Static `WT_MCP_AUTH_TOKEN` remains documented fallback until retired.
   - [x] Migration + comprehensive tests (PKCE, redirects, hashing, expiry, refresh
     rotation/reuse, revocation, scopes, challenges, cross-household denial, static fallback,
     migration upgrade/downgrade/create); docs updated (`SECURITY.md`, `API_AND_MCP.md`,
     `LLD.md`, `CONFIGURATION.md`, `VALIDATION.md`, `CHANGELOG.md`).
-- [ ] **REST agent tokens** (planned endpoints; `agent_tokens` table already exists):
-  - [ ] `GET /api/v1/agent-tokens`, `POST /api/v1/agent-tokens`,
-    `DELETE /api/v1/agent-tokens/{id}` with hashed tokens, scopes, last-used/revoked state,
-    and UI; decide whether they authenticate REST/MCP before or alongside OAuth.
+- [x] **REST agent tokens** (`agent_tokens` table already exists; no migration):
+  - [x] `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` (cookie + CSRF,
+    household-scoped): trimmed/validated names, trimmed/deduped `wealth:read`/`wealth:write`
+    scopes defaulting to least-privilege read, SHA-256-only storage with `wt_agent_`
+    plaintext returned once, soft revoke/idempotent, 404 cross-household, audit
+    `agent.token_created`/`agent.token_revoked`.
+  - [x] Bearer auth on domain `/api/v1` endpoints (`Authorization: Bearer wt_agent_...`):
+    fixed read scope on safe methods, write scope on unsafe methods; malformed/duplicate
+    headers 401 `invalid_request`, invalid/non-ASCII/oversized/wrong-prefix/revoked tokens
+    401 `invalid_token` (format rejected before DB lookup, constant-time hash compare),
+    403 insufficient_scope; CSRF-exempt bearer ignores any session cookie while the Origin
+    allowlist still applies; token household is authoritative with cross-household 404;
+    `last_used_at` stamped atomically only after auth + scope pass (unchanged on 401/403);
+    writes audit with `source=agent` and token-name actor; cookie-only auth/OAuth/agent-token
+    management/import-export reject bearer. MCP keeps OAuth/static only. Settings UI +
+    tests/docs cover lifecycle, scopes, tenant isolation, CSRF and audit.
 - [ ] **User invites / multiple logins per household**: invite flow, accept/register separate
   users, roles (`owner`/`member`) and authorization enforcement beyond current single owner.
 - [x] **Password reset / forgot password** using the email settings: migration
@@ -443,15 +463,15 @@ locked tool names — propose names in the PR/LLD):**
 validation, scope/permission, cross-household denial, audit), appears in the LLD catalogue,
 and does not trust client-provided household ids for OAuth calls (static fallback is legacy only).
 
-### 6.3 Other planned endpoints/settings (not implemented)
+### 6.3 Other endpoints/settings status
 
 | Planned item | Where documented | Status |
 |---|---|---|
-| `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | not implemented (`agent_tokens` table exists) |
+| `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | built (hashed scoped bearer tokens; Settings → Agent access; no migration) |
 | `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import`, `GET /api/v1/import/{module}/template.csv`, `POST /api/v1/import/{module}.csv` | LLD §7.2 | built for assets/valuations/loans/loan_payments/insurance/premiums/income/owners (see Import/Export); Excel sheet importer and CSV import for business/investment transactions, snapshots and custom views planned |
 | `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it; read-only, no email sending) |
 | `GET /api/v1/notifications` + reminder job | LLD §7.2/§11 | built (in-app notifications + optional email digest; deduped in `activity_events`) |
-| OAuth metadata/endpoints + consent UI + token list/revoke API | LLD §5.3/§8/§9 | built (see OAuth); Agent Access management UI and REST agent tokens are Batch 2 |
+| OAuth metadata/endpoints + consent UI + token list/revoke API | LLD §5.3/§8/§9 | built (see OAuth); Settings → Agent access lists/revokes grants incl. all per client and manages REST agent tokens |
 | `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_PUBLIC_BASE_URL` | LLD §4 | built and enforced |
 | `WT_STALE_VALUATION_DAYS` | CONFIGURATION, LLD §4/§6.12 | built (computed on read; no DB flag; daily reminder job creates in-app stale alerts) |
 | `WT_EMAIL_FROM`/`_API_URL`/`_API_KEY`, `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE` | `.env.example`, CONFIGURATION | built/enforced (reminder email SecretStr config + OAuth scopes) |
@@ -478,7 +498,7 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   enable Actions CI, private vulnerability reporting/security advisories, branch protection,
   topics/description, release tags + attach wheel/sdist, maybe README screenshots/demo.
 - [ ] **Public hosting/staging** smoke once a target environment is chosen; review public
-  dynamic client registration exposure and finish Agent Access UI before broad MCP exposure.
+  dynamic client registration exposure and review Agent access grants before broad MCP exposure.
 - [ ] Consider a lightweight UI/UX follow-up after E2E (component tests, visual regression)
   if the project grows.
 
@@ -505,7 +525,9 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   household-bound tokens); static `WT_MCP_AUTH_TOKEN` is an optional shared legacy fallback
   (if set, production requires ≥32 chars; leave blank for OAuth-only or set
   `WT_MCP_ENABLED=false`). Production requires an explicit HTTPS `WT_PUBLIC_BASE_URL`.
-  `/mcp` redirects 307 to `/mcp/`; clients should use the trailing slash.
+  `/mcp` redirects 307 to `/mcp/`; clients should use the trailing slash. REST agent tokens
+  (`wt_agent_`, hashed, scoped `wealth:read`/`wealth:write`, household-bound) are separate
+  and authenticate domain `/api/v1` endpoints only; management is cookie + CSRF.
 - **UI design system:** `docs/DESIGN_GUIDE.md` — clean blue Inter theme (white canvas,
   `#387ED1` primary, bordered cards, colour meanings, mobile-first). Do not add a UI
   kit/state library without agreement.

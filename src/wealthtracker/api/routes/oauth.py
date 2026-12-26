@@ -890,7 +890,10 @@ async def list_oauth_tokens(
         (
             await session.execute(
                 select(OAuthToken)
-                .where(OAuthToken.user_id == user.id)
+                .where(
+                    OAuthToken.user_id == user.id,
+                    OAuthToken.household_id == user.household_id,
+                )
                 .order_by(OAuthToken.created_at.desc(), OAuthToken.id.desc())
             )
         )
@@ -907,24 +910,31 @@ async def list_oauth_tokens(
         )
         names = {client.client_id: client.client_name for client in clients}
     now = utcnow()
-    return [
-        {
-            "id": row.id,
-            "kind": row.kind,
-            "client_id": row.client_id,
-            "client_name": names.get(row.client_id),
-            "scopes": list(row.scopes or []),
-            "audience": row.audience,
-            "created_at": as_utc(row.created_at),
-            "expires_at": as_utc(row.expires_at),
-            "revoked_at": as_utc(row.revoked_at) if row.revoked_at is not None else None,
-            "last_used_at": (
-                as_utc(row.last_used_at) if row.last_used_at is not None else None
-            ),
-            "active": row.revoked_at is None and not is_expired(row.expires_at, now),
-        }
-        for row in rows
-    ]
+    entries: list[dict[str, Any]] = []
+    for row in rows:
+        expired = is_expired(row.expires_at, now)
+        entries.append(
+            {
+                "id": row.id,
+                "kind": row.kind,
+                "client_id": row.client_id,
+                "client_name": names.get(row.client_id),
+                "scopes": list(row.scopes or []),
+                "audience": row.audience,
+                "created_at": as_utc(row.created_at),
+                "expires_at": as_utc(row.expires_at),
+                "revoked_at": (
+                    as_utc(row.revoked_at) if row.revoked_at is not None else None
+                ),
+                "last_used_at": (
+                    as_utc(row.last_used_at) if row.last_used_at is not None else None
+                ),
+                "revoked": row.revoked_at is not None,
+                "expired": expired,
+                "active": row.revoked_at is None and not expired,
+            }
+        )
+    return entries
 
 
 @router.delete("/api/v1/oauth/tokens/{token_id}")
@@ -934,7 +944,11 @@ async def revoke_oauth_token(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, str]:
     token = await session.get(OAuthToken, token_id)
-    if token is None or token.user_id != user.id:
+    if (
+        token is None
+        or token.user_id != user.id
+        or token.household_id != user.household_id
+    ):
         raise HTTPException(status_code=404, detail="OAuth token not found")
     client = await session.get(OAuthClient, token.client_id)
     actor = client.client_name if client is not None else token.client_id
@@ -951,3 +965,80 @@ async def revoke_oauth_token(
     )
     await session.commit()
     return {"status": "ok"}
+
+
+@router.delete("/api/v1/oauth/clients/{client_id}/tokens")
+async def revoke_oauth_client_tokens(
+    client_id: str,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Revoke all of the signed-in user's grants for one OAuth client (cookie + CSRF).
+
+    Also invalidates pending authorization codes for the same user/household/client so an
+    unused code cannot be exchanged for fresh tokens after revocation.
+    """
+    tokens = (
+        (
+            await session.execute(
+                select(OAuthToken).where(
+                    OAuthToken.user_id == user.id,
+                    OAuthToken.household_id == user.household_id,
+                    OAuthToken.client_id == client_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    code_ids = list(
+        (
+            await session.execute(
+                select(OAuthAuthCode.id).where(
+                    OAuthAuthCode.user_id == user.id,
+                    OAuthAuthCode.household_id == user.household_id,
+                    OAuthAuthCode.client_id == client_id,
+                    OAuthAuthCode.used_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not tokens and not code_ids:
+        raise HTTPException(status_code=404, detail="OAuth client grants not found")
+    client = await session.get(OAuthClient, client_id)
+    actor = client.client_name if client is not None else client_id
+    now = utcnow()
+    family_ids = sorted({token.family_id for token in tokens})
+    for family_id in family_ids:
+        await revoke_family(session, family_id, now)
+    revoked_codes = 0
+    if code_ids:
+        returned = (
+            await session.execute(
+                update(OAuthAuthCode)
+                .where(
+                    OAuthAuthCode.id.in_(code_ids),
+                    OAuthAuthCode.used_at.is_(None),
+                )
+                .values(used_at=now)
+                .returning(OAuthAuthCode.id)
+            )
+        ).scalars().all()
+        revoked_codes = len(returned)
+    await record_activity(
+        session,
+        household_id=user.household_id,
+        action="oauth.client_tokens_revoked",
+        summary=f"Revoked all OAuth access for {actor}",
+        entity_type="oauth_client",
+        actor=user.email,
+        source="web",
+    )
+    await session.commit()
+    return {
+        "status": "ok",
+        "revoked_grants": len(family_ids),
+        "revoked_codes": revoked_codes,
+    }
