@@ -8,30 +8,31 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 550 passed
+just test        # pytest -q  → currently 597 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71 + review hardening): **550 passed** (`pytest -q`), `ruff check
-src tests` clean, `mypy src` clean (78 source files), `npm run typecheck` clean, `npm run build`
+Current combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71/#33 + review hardening): **597 passed** (`pytest -q`), `ruff check
+src tests` clean, `mypy src` clean (79 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
 `npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (9 Node tests),
-`npm run test:ledger` passes (6 Node tests) and `npm run test:summary` passes (11 Node tests). Reminder
+`npm run test:ledger` passes (6 Node tests), `npm run test:summary` passes (11 Node tests) and
+`npm run test:deposits` passes (10 Node tests). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
 multi-worker PostgreSQL race test. Latest migration head is `c4a7e2f1d9b3` (14 revisions; 25
-application tables; issue #71 adds no migration). See the validation sections below for exact
+application tables; issues #71 and #33 add no migration). See the validation sections below for exact
 feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **550 passed** (plus 4
-navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger and
-11 asset-summary Node tests).
+cumulative or contradictory. The current combined baseline is **597 passed** (plus 4
+navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger,
+11 asset-summary and 10 deposit Node tests).
 
 ### Assets filtered XIRR and signed Total gain / loss validation (2026-12-26, issue #71, no migration; review fixes included)
 
@@ -139,6 +140,136 @@ Active assets card with signed Total gain / loss, including the review fixes:
   the in-transition active pill contrast); the Playwright smoke script and screenshots are
   temporary artifacts under `/tmp/opencode`, not committed automated browser E2E; no live
   network/email or migration was involved.
+
+### FD/RD fields and maturity calculations validation (2026-12-26, issue #33, no migration; review hardening included)
+
+Actual results after adding FD/RD deposit terms, maturity/accrual calculations, category forms
+and detail summary in existing `assets.details` JSON (migration head remains
+`c4a7e2f1d9b3`, 14 revisions; no new table/column/migration):
+
+- **Automated checks:** `.venv/bin/ruff check src tests` clean; `.venv/bin/mypy src` clean
+  (78 source files); `.venv/bin/pytest -q` → **584 passed** (537 baseline after #39 + 38 domain unit +
+  8 deposit integration + 1 reminder test); `npm --prefix apps/web run typecheck` clean;
+  `npm --prefix apps/web run build` passed (existing chunk-size advisory only; SW stamped);
+  `npm run test:navigation` 4, `test:sw` 14, `test:chart` 12, `test:donut` 23,
+  `test:realestate` 10, `test:classes` 7 and `test:deposits` **10 passed**; `git diff --check`
+  clean; Alembic `heads` = `c4a7e2f1d9b3 (head)`, 14 revision files.
+- **Domain implementation (`domain/deposits.py`):** FD `principal_paise` or RD
+  `monthly_installment_paise` (>0, ≤9×10^15 integer paise), `annual_rate_pct` 0–100 up to 4
+  decimals (plain non-negative decimal strings only; canonical string `.5`→`0.5`, scientific
+  notation/underscores rejected), `start_on` non-future ISO date (valid years 0001–0099 and
+  far-future calendar overflow converted to `DepositValidationError`, never raw ValueError),
+  `tenure_months` 1–600 with `maturity_on = add_months(start_on, tenure_months)` (month-end
+  clamping; supplied `maturity_on` accepted only as matching whole-month offset, otherwise
+  tenure derived), `compounding_frequency` `simple|annual|half_yearly|quarterly` default
+  `|monthly`, `payout_frequency` `cumulative` default/`periodic` (FD only, requires simple;
+  RD only cumulative). Decimal 50-digit math, ACT/365 elapsed years, sums rounded once
+  half-up to paise and capped at maturity value after maturity; maturity value / periodic
+  interest ≤9×10^15 paise. Formulas: FD cumulative/simple `principal × factor(days)`;
+  periodic FD current/maturity payout = principal with paid-out simple interest excluded and
+  `total_interest_paise` reported; RD installment sum over due dates `start_on + i months`,
+  paid installments counted through today, `invested_paise = paid × installment`,
+  `total_committed_paise = installment × tenure_months`. `deposit_cash_flows` supplies dated
+  cash flows for XIRR (FD principal outflow + current/maturity terminal, periodic includes
+  interest; RD negative installments on due dates + terminal current/maturity).
+  `tests/unit/domain/test_deposits.py` (38 tests): canonicalization/preserved unrelated keys,
+  maturity-only derivation and month-end clamp, defaults/periodic rules, amount/rate/tenure/
+  date bounds and wrong-kind/required fields, legacy/blank mode, FD worked values for all
+  five compounding modes (simple/annual 112000, half-yearly 112360, quarterly 112551, monthly
+  112683 on 100000 @12% 1 year), mid-term accrued 106073 and progress/status, before-start
+  and post-maturity cap, periodic payout, ACT/365 leap-year 366-day value 110029 and 29
+  Feb→28 Feb 110000, half-up 100→101 paise boundary, zero rate, RD quarterly maturity
+  6232004/mid 3043711 (6 installments)/before-start 0/simple 6228411, cash flows, overflow
+  rejection, rate parser parity (`.5`→`0.5`, `1e1`/`+7.5`/`1_0`/`7.` rejected), low years
+  0001–0099 + leap-year clamping, far-future calendar overflow (tenure and maturity-only),
+  and the shared Python-generated fixture check.
+- **Shared fixture / cross-check:** `tests/fixtures/deposit_vectors.json` contains **588 valid
+  vectors** (FD cumulative/simple across principal/rate/start/tenure/compounding/as-of;
+  periodic FD including overflow cases; RD across installment/rate/start/tenure/compounding
+  before/mid/maturity) and **14 invalid/overflow vectors** generated from the Python Decimal
+  formulas; `test_shared_frontend_deposit_vectors_match_domain` checks Python normalization/
+  projections against it, and `apps/web/tests/deposits.test.mjs` consumes the same file and
+  asserts exact `deepEqual` summaries + `null` for invalid/overflow cases + safe integers.
+- **Service/API (`services/assets.py`, `services/networth.py`, `services/reminders.py`,
+  `schemas.py`, MCP):** server-authoritative create/update (divergent `current_value_paise`
+  400; derived `invested_paise` and `acquired_on=start_on`; stored values refreshed;
+  `valuation_on=None` never stale); `AssetOut.deposit_summary` typed output; merge PATCH with
+  explicit-null clearing, opposite FD/RD key auto-drop, stale maturity recompute, partial-clear
+  400, full clear to manual mode **freezing today's effective current/invested (unless explicit
+  manual replacements are supplied)** and setting `valuation_on=today`, category round-trips
+  with malformed-stored-details rejection and divergent-value rejection, archived updates,
+  sold zero/summary-sold + revaluation-key rejection + **category-change lock** while metadata
+  edits allowed, term-deposit manual valuation rejection, **RD disposal cost basis uses
+  effective invested as of the disposal `on` date**, read-time `effective_asset_values` (no
+  GET side effects; test directly checks stale stored columns remain untouched after GET,
+  then metadata PATCH refreshes them) used by `present_asset`, unfiltered/filtered asset lists
+  (owner/custom-view scaled values, invested and summary paise), net-worth household SQL +
+  selected-owner paths, active **and archived** XIRR (sold returns none; deposit flows used
+  instead of stale stored columns) and portfolio XIRR, disposal and JSON/CSV exports; MCP
+  `_asset_dict` returns effective values and `deposit_summary` and `_present_assets` sorts
+  `list_assets` by effective current value. Term-driven FD/RD are excluded from monthly
+  valuation/stale reminders in `_candidate_for_asset`; `_event_is_unresolved` returns false
+  for persisted valuation events on term-driven deposits (converting a manual asset resolves
+  its existing reminder) while legacy manual FD/RD still get reminders.
+  `tests/integration/test_deposit_api.py` (8 integration tests): create FD/RD with
+  domain-matched summaries, divergent/matching values, maturity-date-only, invalid cases,
+  legacy manual valuations, accrued net worth totals/lines, owner + custom-view shares,
+  snapshot balances, archive/restore, sold deposit disposal/rejections/metadata, merge/clear/
+  switch/archived updates, malformed stored switch, stale-stored clear-to-manual freeze +
+  explicit replacement override, archived XIRR/list/XIRR + portfolio XIRR + sold none, RD
+  backdated disposal cost basis, far-future overflow on create/PATCH/JSON/CSV, low-year
+  create, sold category-change lock, MCP list ordering helper, JSON export/import active
+  stale-value recompute + legacy preservation + invalid-rate rejection + sold zero
+  requirement + sold round-trip, CSV template/export/import good row + preview/commit row/
+  column errors + atomic failure, MCP serializer.
+  `tests/integration/test_reminders_service.py` adds
+  `test_term_driven_deposits_skip_valuation_reminders_and_resolve_existing` covering term
+  FD excluded, legacy FD/RD reminded, and persisted valuation event resolution after
+  conversion.
+- **Frontend:** `apps/web/src/deposits.ts` implements BigInt fixed-point (40 decimal digits,
+  ln/exp series) mirroring server Decimal formulas, rate/tenure/date parsing (year 0001–0099
+  supported via `setUTCFullYear`; overflow returns null), calendar `addDepositMonths`,
+  half-up paise rounding, value/interest caps and `computeDepositSummary`; Node tests
+  `apps/web/tests/deposits.test.mjs` (10 tests) cover parsing bounds/parity, month-end clamp,
+  FD all compounding modes + mid-term/progress/cap, periodic payout + total-interest overflow
+  cap, leap-year/rounding boundary, RD quarterly/simple/mid/before-start/overflow, invalid/
+  legacy null, maturity-only derivation, and the shared 588/14 Python-generated vectors.
+  `DepositFields` renders conditional Add/Edit fields (terms toggle, FD/RD amount, rate,
+  start, tenure, compounding, payout, read-only maturity date/current value/maturity value)
+  + live preview hint; manual legacy FD/RD keeps invested/current/acquired fields and
+  valuation form; Edit unchecking terms prefills manual values and sends explicit null clear
+  keys; Edit switching category away retains stored deposit details and switching back
+  prefills terms and recomputes (matching API behavior); Asset detail shows
+  `Fixed/Recurring deposit summary` panel (status, progressbar, principal/installment, rate,
+  start/maturity, tenure, compounding/payout, RD installments/total committed, maturity
+  value, current accrued value, interest) and hides manual valuation for term deposits.
+- **Headless Chromium (actual, built SPA served single-port by FastAPI with fresh temp SQLite;
+  73/73 checks passed, 0 page errors, 0 app console errors, axe-core 0 violations):**
+  seeded term FD/RD + legacy manual FD + Switch FD; dashboard Debt allocation; Assets list
+  values; Add FD invalid rate alert and computed read-only maturity date/current/maturity
+  preview + create; periodic FD payout locks simple compounding; Add RD fixed cumulative
+  payout + installments preview + create; manual FD toggle hides deposit fields/reveals
+  invested+current and creates without summary; FD detail headline/current summary panel/
+  progressbar/no valuation form/disposal form; RD detail summary panel/installments progress;
+  legacy detail manual value/valuation form/no deposit panel; Edit term FD prefilled fields,
+  live rate change preview/save updates server summary/value, unchecking terms prefills
+  current and converts to manual mode hiding the panel; legacy Edit unchecked by default,
+  enabling terms shows deposit fields, Cancel preserves legacy; category switch FD→Other
+  retains stored deposit terms/clears summary and switching back prefills terms/recomputes
+  summary; horizontal overflow checks at 1440/1280/1024/768/390 on RD detail, legacy detail
+  and FD/RD Add forms (plus RD Edit 390); 390px deposit inputs computed 16px font and toggle
+  ≥40px; axe checks on RD detail/Edit 1440/390, legacy detail/Edit 1440/390, FD Add 1440 and
+  RD Add 390 all 0 violations. Temp script/DB/logs stayed under `/tmp/opencode` (not
+  committed).
+- **Limitations/caveats:** headless Chromium only (no live screen reader/physical mobile,
+  Firefox/Safari); axe automated only; no live PostgreSQL run (no migration/schema change);
+  FD/RD compound with ACT/365 fractional exponents (not exact quarterly-period calendar
+  counts; documented convention); values accrue by calendar day and are computed on read
+  (stored columns refresh on create/update, not on GET); historical month-end snapshots are
+  not recalculated retroactively; periodic FD models paid-out interest as excluded from
+  current value and approximates its XIRR terminal interest timing at the terminal date rather
+  than exact payout intervals; RD uses month-anniversary installment dates (not bank holiday
+  calendars).
 
 ### Asset class split — Silver / Gold Coins + Jewellery validation (2026-12-26, issue #70, no migration)
 
@@ -1377,6 +1508,10 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_asset_owner_splits_api.py` | existing-asset owner-split editing: net worth/owner-filter/custom-view rounding + combined-view asset-list values (view-only/owner-only/conflict), validation (total 100, duplicates, unknown/cross-household, existing inactive owners, zero/negative/>100, blank/long names, >100 rows, strict integer 422), single↔multi↔Unassigned + explicit `{}` create, archived edit/restore, sold ownership edit staying sold, business metadata-only ownership edit leaving ledger capital/net worth unchanged, audit no-op/metadata-only/combined/before-after/actor-source incl. single-lot metal ownership-only no-op/changed and metal-lot edit audit, PostgreSQL row-lock compile, CSRF/tenant isolation, bearer read/write scopes, Unicode casefold/ambiguous legacy owner rejection, JSON export/import round-trip + legacy zero/partial/fractional import bypass, service validation, CSV assets import rules incl. duplicate canonical owner |
 | `tests/integration/test_export_import_api.py` | JSON backup round-trip, merge/replace semantics, validation/limits, CSV module exports + formula-injection guard, auth and body limit |
 | `tests/integration/test_real_estate_rate_api.py` | area × current-rate create/validation/precision/rate history, computed net worth + owner-share filters, audit; legacy manual real estate valuations; PATCH rate/area recomputation, merge semantics/explicit null clear, history upsert/preserve/note, `source="rate"` valuations and `asset.updated`/`asset.valued`, future-date/manual-valuation/divergence rejection, rate removal; category switch recompute + malformed stored-details rejection + stored future-date rejection/correction; sold rate property metadata-only PATCH (name/notes/acquired/owner allowed; details/value/valuation rejected including explicit null) + export/import value-0 round-trip; archived rate updates append valuation; history cap 500; legacy malformed JSON backup compatibility; PostgreSQL compiled `FOR UPDATE` lock; disposal; CSRF/bearer agent source-audit/cross-household isolation; CSV template/export/import rate details + preview row/column errors and atomic rollback |
+| `tests/unit/domain/test_deposits.py` | FD/RD deposit details validation/canonicalization, maturity-date/tenure derivation, month-end clamping, amount/rate/tenure/start bounds, rate parser parity, low-year/far-future calendar bounds, legacy/manual mode, FD compounding worked examples + mid-term/progress/cap/periodic payout/leap-year/half-up, RD quarterly/simple accrual/before-start/maturity, XIRR cash flows, overflow, shared JSON fixture verification |
+| `tests/integration/test_deposit_api.py` | FD/RD create/update validation/summary, divergent value rejection, legacy manual fallback, read-time accrual (no GET side effects) in detail/list/net worth/owner+custom view/snapshots/XIRR/portfolio, archive/sold/disposal, clear-to-manual effective freeze, merge+category switch+malformed stored rejection, far-future overflow create/PATCH/import, sold category lock, RD disposal-date cost basis, MCP serializer/order, JSON/CSV export-import (stale active recompute, legacy preservation, sold 0), CSV row/column errors/atomic rollback |
+| `tests/integration/test_reminders_service.py` | Reminder windows/dedupe/delivery/isolation plus term-driven FD/RD valuation/stale reminder exemption, legacy FD/RD reminders, and persisted valuation-event resolution after conversion |
+| `apps/web/tests/deposits.test.mjs` (`npm run test:deposits`) | BigInt fixed-point FD/RD preview mirroring backend worked examples + shared 588-valid/14-invalid Python-generated fixture (`tests/fixtures/deposit_vectors.json`), periodic interest overflow cap, rate/tenure/date parsing parity (low years, scientific notation), month-end add months, invalid/legacy null handling |
 | `tests/integration/test_csv_import_api.py` | CSV templates/preview/commit for `assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`: quoted templates/auth, strict UTF-8/BOM/CRLF/header/row/field/body limits, dry-run rollback/no audit, atomic rollback (including prepayment schedule/EMI), owner duplicates including inactive owners, unique active parent-name resolution (unknown/ambiguous/cross-household plus same names in two households), valuation order/dates/sold-archived guards, payment/prepayment/premium date/order/future/over-outstanding/status rules, historical vs normal premium advancement, audit counts, CSRF/Origin/tenant isolation |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
 | `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, scheduler registration/id set and Asia/Kolkata times for 10:00 IST `daily_metal_rate_refresh`, 23:55 `month_end_snapshot`, 08:00 IST `send_reminders` and 09:00 IST `monthly_investments` |
@@ -1419,12 +1554,13 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71 + review
-  hardening) is **550 passed**. `ruff check src tests` clean, `mypy src` clean (78 source
+  combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71/#33 + review
+  hardening) is **597 passed**. `ruff check src tests` clean, `mypy src` clean (79 source
   files), `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run
   test:navigation` (4 Node tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node
   tests), `test:donut` (23 Node tests), `test:realestate` (10 Node tests), `test:classes`
-  (9 Node tests), `test:ledger` (6 Node tests) and `test:summary` (11 Node tests) pass,
+  (9 Node tests), `test:ledger` (6 Node tests), `test:summary` (11 Node tests) and
+  `test:deposits` (10 Node tests) pass, migration tests pass.
   migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
@@ -1559,7 +1695,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Recurring monthly investment scheduler job (09:00 IST, `monthly_investments`, no migration; UI monthly-plan states and audit)
 - [ ] Optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
-- [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; per-member investment sub-ledgers
+- [x] FD/RD fields and maturity calculations (issue #33, no migration; review hardening): details JSON terms, pure `domain/deposits.py` validation/formulas (Decimal/ACT/365/add_months, FD cumulative/periodic, RD installment accrual, XIRR cash flows, far-future overflow validation), server-authoritative create/update/merge/clear-to-manual effective freeze/category-switch, sold category lock + archived handling, RD disposal-date cost basis, read-time accrual in lists/net worth/owner+custom views/snapshots/XIRR (active/archived)/disposal/export, reminder exemption for term deposits while legacy reminded + persisted event resolution, JSON/CSV import-export, MCP serializer/order, Add/Edit `DepositFields` with shared BigInt preview (periodic overflow cap) + category-switch parity + Asset detail summary/progress panel, shared Python-generated 588/14 vector fixture consumed by Node, legacy manual fallback, 38 domain + 8 deposit integration + 1 reminder + 10 Node tests, headless Chromium 73/73 checks (axe 0)
+- [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), bank account transaction tracking / cash ledger; per-member investment sub-ledgers
 - [x] Edit multi-owner split percentages on existing assets (validated integer percentages totaling 100 or explicit Unassigned; single↔multi conversion; audit; immediate owner-filter/net-worth; `GET/PATCH /assets/{id}/owners` + asset PATCH; UI ownership editor; see ownership split section above)
 - [x] Real-estate current rate per sq.ft. valuation + rate history (area × rate computed value, optional dated rate history, Property rate panel; see real-estate section above)
 - [ ] Partial disposals (quantity-aware); document attachments

@@ -25,6 +25,14 @@ from wealthtracker.domain.business import (
     summarize_business,
 )
 from wealthtracker.domain.dates import business_date, business_today
+from wealthtracker.domain.deposits import (
+    DEPOSIT_CATEGORIES,
+    DepositValidationError,
+    compute_deposit_summary,
+    deposit_cash_flows,
+    deposit_effective_values,
+    normalize_deposit_details,
+)
 from wealthtracker.domain.disposal import realised_gain
 from wealthtracker.domain.formatting import format_inr, format_percent
 from wealthtracker.domain.investments import InvestmentEntry, summarize_investment
@@ -58,6 +66,7 @@ from wealthtracker.schemas import (
     AssetOut,
     AssetUpdate,
     BusinessTransactionCreate,
+    DepositSummaryOut,
     DisposalCreate,
     MetalPurchaseCreate,
     ValuationCreate,
@@ -104,6 +113,77 @@ def _real_estate_valuation_note(details: dict) -> str:
     return f"Area {area} sq.ft × {rate_text}/sq.ft"
 
 
+def _normalize_deposit_details(details: object, *, category: str, today: date) -> dict:
+    try:
+        return normalize_deposit_details(details, category=category, today=today)
+    except DepositValidationError as exc:
+        raise DomainError(str(exc)) from exc
+
+
+def _safe_deposit_summary(details: object, category: str, *, today: date) -> dict | None:
+    try:
+        return compute_deposit_summary(details, category, as_of=today)
+    except DepositValidationError:
+        return None
+
+
+def effective_asset_values(
+    asset: Asset, *, today: date | None = None
+) -> tuple[int, int]:
+    """Return ``(current_value_paise, invested_paise)`` with live RD/FD accrual.
+
+    Term-driven FD/RD assets accrue by day; their stored columns are refreshed on create/update
+    but reads/aggregations use this helper so net worth, lists, snapshots and owner/custom-view
+    shares stay current without GET side effects. Legacy/manual deposits and all other
+    categories return the stored columns unchanged.
+    """
+    day = today or business_today()
+    if asset.category in DEPOSIT_CATEGORIES and asset.status != "sold":
+        values = deposit_effective_values(asset.details or {}, asset.category, as_of=day)
+        if values is not None:
+            return values
+    return int(asset.current_value_paise or 0), int(asset.invested_paise or 0)
+
+
+def _deposit_summary_for_asset(asset: Asset, *, today: date) -> dict | None:
+    if asset.category not in DEPOSIT_CATEGORIES:
+        return None
+    summary = _safe_deposit_summary(asset.details or {}, asset.category, today=today)
+    if summary is None:
+        return None
+    if asset.status == "sold":
+        summary = dict(summary)
+        summary["current_value_paise"] = 0
+        summary["invested_paise"] = int(asset.invested_paise or 0)
+        summary["accrued_interest_paise"] = 0
+        summary["status"] = "sold"
+    return summary
+
+
+def _deposit_summary_model(summary: dict | None) -> DepositSummaryOut | None:
+    return DepositSummaryOut(**summary) if summary is not None else None
+
+
+def _scale_deposit_summary(summary: dict, share_pct: Decimal) -> dict:
+    scaled = dict(summary)
+    for key in (
+        "principal_paise",
+        "monthly_installment_paise",
+        "maturity_value_paise",
+        "current_value_paise",
+        "invested_paise",
+        "total_committed_paise",
+        "accrued_interest_paise",
+        "total_interest_paise",
+    ):
+        value = scaled.get(key)
+        if value is not None:
+            scaled[key] = int(
+                round_paise(Decimal(int(value)) * share_pct / Decimal(100))
+            )
+    return scaled
+
+
 def asset_staleness(
     asset: Asset,
     *,
@@ -148,15 +228,21 @@ def present_asset(
     today: date | None = None,
     stale_days: int = DEFAULT_STALE_VALUATION_DAYS,
 ) -> AssetOut:
-    """Serialize an asset with XIRR and computed stale-valuation metadata."""
-    age_days, stale = asset_staleness(asset, today=today, stale_days=stale_days)
+    """Serialize an asset with XIRR, live FD/RD accrual and stale-valuation metadata."""
+    day = today or business_today()
+    age_days, stale = asset_staleness(asset, today=day, stale_days=stale_days)
     available, message = jewellery_availability(asset)
+    current_value, invested = effective_asset_values(asset, today=day)
+    summary = _deposit_summary_for_asset(asset, today=day)
     updates: dict[str, object] = {
         "xirr_pct": xirr_pct,
         "valuation_age_days": age_days,
         "valuation_stale": stale,
         "current_value_available": available,
         "valuation_message": message,
+        "current_value_paise": current_value,
+        "invested_paise": invested,
+        "deposit_summary": _deposit_summary_model(summary),
     }
     return AssetOut.model_validate(asset).model_copy(update=updates)
 
@@ -664,6 +750,9 @@ async def create_asset(
     today = business_today()
     details = dict(payload.details or {})
     current_value_paise = int(payload.current_value_paise)
+    invested_paise = int(payload.invested_paise or 0)
+    acquired_on = payload.acquired_on
+    valuation_on: date | None = payload.valuation_on or today
     name = payload.name
     if payload.category.value == _JEWELLERY_CATEGORY:
         name = validate_jewellery_fields(
@@ -696,6 +785,27 @@ async def create_asset(
                 today=today,
             )
             current_value_paise = computed
+    if payload.category.value in DEPOSIT_CATEGORIES:
+        details = _normalize_deposit_details(
+            details, category=payload.category.value, today=today
+        )
+        deposit_summary = _safe_deposit_summary(
+            details, payload.category.value, today=today
+        )
+        if deposit_summary is not None:
+            computed = int(deposit_summary["current_value_paise"])
+            if current_value_paise not in (0, computed):
+                raise DomainError(
+                    "current_value_paise is calculated from the deposit terms "
+                    f"({computed} paise); leave it blank or match the calculated value"
+                )
+            if payload.valuation_on is not None and payload.valuation_on > today:
+                raise DomainError("valuation_on cannot be in the future for term deposits")
+            current_value_paise = computed
+            invested_paise = int(deposit_summary["invested_paise"])
+            acquired_on = date.fromisoformat(deposit_summary["start_on"])
+            # Term-driven deposits accrue daily and are valued on read, so no stale date.
+            valuation_on = None
     owner_allocations = await normalize_owner_allocations(
         session, payload.household_id, payload.owner_allocations
     )
@@ -704,13 +814,13 @@ async def create_asset(
         category=payload.category.value,
         name=name,
         owner_allocations=owner_allocations,
-        acquired_on=payload.acquired_on,
-        invested_paise=payload.invested_paise,
+        acquired_on=acquired_on,
+        invested_paise=invested_paise,
         current_value_paise=current_value_paise,
         monthly_investment_paise=monthly_investment,
         # A newly entered current value is as of today unless the caller supplies a date.
         # Ledger-backed assets overwrite this from their own entries below.
-        valuation_on=payload.valuation_on or today,
+        valuation_on=valuation_on,
         notes=payload.notes,
         details=details,
     )
@@ -827,6 +937,14 @@ async def record_valuation(
             "current value is calculated from area × rate for this property; "
             "update the rate or area instead"
         )
+    if (
+        asset.category in DEPOSIT_CATEGORIES
+        and deposit_effective_values(asset.details or {}, asset.category) is not None
+    ):
+        raise DomainError(
+            "current value is accrual-calculated from the deposit terms for this FD/RD; "
+            "edit the deposit details instead"
+        )
     valuation = AssetValuation(
         asset_id=asset.id,
         on=payload.on or business_today(),
@@ -886,6 +1004,14 @@ async def dispose_asset(
             "can be calculated"
         )
 
+    disposal_on = payload.on or business_today()
+    if asset.category in DEPOSIT_CATEGORIES:
+        deposit_values = deposit_effective_values(
+            asset.details or {}, asset.category, as_of=disposal_on
+        )
+        if deposit_values is not None:
+            asset.current_value_paise = deposit_values[0]
+            asset.invested_paise = deposit_values[1]
     total_cost = asset.invested_paise
     quantity = Decimal(payload.quantity_sold) if payload.quantity_sold else None
     # v1: full disposal. Proportional cost basis for partial disposals requires a
@@ -898,7 +1024,7 @@ async def dispose_asset(
     )
     disposal = Disposal(
         asset_id=asset.id,
-        on=payload.on or business_today(),
+        on=disposal_on,
         quantity_sold=quantity,
         proceeds_paise=payload.proceeds_paise,
         expenses_paise=payload.expenses_paise,
@@ -907,7 +1033,7 @@ async def dispose_asset(
     )
     asset.status = "sold"
     asset.current_value_paise = 0
-    if asset.category == _JEWELLERY_CATEGORY:
+    if asset.category == _JEWELLERY_CATEGORY or asset.category in DEPOSIT_CATEGORIES:
         asset.valuation_on = None
     session.add(disposal)
     await record_activity(
@@ -1150,8 +1276,39 @@ async def update_asset(
     resulting_category = str(new_category if new_category is not None else asset.category)
     if (
         asset.status == "sold"
+        and new_category is not None
+        and new_category != asset.category
+        and (
+            (
+                asset.category in DEPOSIT_CATEGORIES
+                and deposit_effective_values(
+                    previous_details, asset.category, as_of=today
+                )
+                is not None
+            )
+            or (
+                resulting_category in DEPOSIT_CATEGORIES
+                and deposit_effective_values(
+                    previous_details, resulting_category, as_of=today
+                )
+                is not None
+            )
+        )
+    ):
+        raise DomainError(
+            "sold term deposits cannot change category; only metadata can be changed"
+        )
+    if (
+        asset.status == "sold"
         and resulting_category == "real_estate"
         and real_estate_value_paise(asset.details or {}) is not None
+        and any(field in data for field in ("details", "current_value_paise", "valuation_on"))
+    ):
+        raise DomainError("sold assets cannot be revalued; only metadata can be changed")
+    if (
+        asset.status == "sold"
+        and resulting_category in DEPOSIT_CATEGORIES
+        and deposit_effective_values(asset.details or {}, resulting_category) is not None
         and any(field in data for field in ("details", "current_value_paise", "valuation_on"))
     ):
         raise DomainError("sold assets cannot be revalued; only metadata can be changed")
@@ -1264,6 +1421,110 @@ async def update_asset(
                         )
                         data["details"] = previous_normalized
 
+    computed_deposit: int | None = None
+    computed_deposit_invested: int | None = None
+    computed_deposit_start: date | None = None
+    deposit_terms_removed = False
+    cleared_deposit_values: tuple[int, int] | None = None
+    if resulting_category in DEPOSIT_CATEGORIES:
+        previous_deposit_category = (
+            previous_category
+            if previous_category in DEPOSIT_CATEGORIES
+            else resulting_category
+        )
+        previous_had_deposit_terms = (
+            _safe_deposit_summary(
+                previous_details, previous_deposit_category, today=today
+            )
+            is not None
+        )
+        incoming_deposit_details = data.get("details")
+        normalized_deposit: dict | None = None
+        if incoming_deposit_details is not None:
+            if isinstance(incoming_deposit_details, dict):
+                merged_details = dict(previous_details)
+                for key, value in incoming_deposit_details.items():
+                    if value is None:
+                        merged_details.pop(key, None)
+                    else:
+                        merged_details[key] = value
+                # Switching between FD and RD (or replacing FD/RD terms) drops the other
+                # kind's amount key unless the caller explicitly supplied it.
+                if (
+                    resulting_category == "fd"
+                    and "principal_paise" in incoming_deposit_details
+                    and "monthly_installment_paise" not in incoming_deposit_details
+                ):
+                    merged_details.pop("monthly_installment_paise", None)
+                if (
+                    resulting_category == "rd"
+                    and "monthly_installment_paise" in incoming_deposit_details
+                    and "principal_paise" not in incoming_deposit_details
+                ):
+                    merged_details.pop("principal_paise", None)
+                # Changing start/tenure recomputes maturity unless maturity_on is also sent;
+                # supplying maturity_on alone re-derives tenure.
+                if (
+                    "start_on" in incoming_deposit_details
+                    or "tenure_months" in incoming_deposit_details
+                ) and "maturity_on" not in incoming_deposit_details:
+                    merged_details.pop("maturity_on", None)
+                if (
+                    "maturity_on" in incoming_deposit_details
+                    and "tenure_months" not in incoming_deposit_details
+                ):
+                    merged_details.pop("tenure_months", None)
+                deposit_source: object = merged_details
+            else:
+                deposit_source = incoming_deposit_details
+            normalized_deposit = _normalize_deposit_details(
+                deposit_source, category=resulting_category, today=today
+            )
+            data["details"] = normalized_deposit
+        else:
+            try:
+                previous_normalized = _normalize_deposit_details(
+                    previous_details, category=resulting_category, today=today
+                )
+            except DomainError:
+                if previous_category != resulting_category:
+                    raise
+                previous_normalized = None
+            if previous_normalized is not None:
+                normalized_deposit = previous_normalized
+        deposit_summary = (
+            _safe_deposit_summary(normalized_deposit, resulting_category, today=today)
+            if normalized_deposit is not None
+            else None
+        )
+        if deposit_summary is not None:
+            if asset.status == "sold" and any(
+                field in data for field in ("details", "current_value_paise", "valuation_on")
+            ):
+                raise DomainError(
+                    "sold assets cannot be revalued; only metadata can be changed"
+                )
+            computed = int(deposit_summary["current_value_paise"])
+            if asset.status != "sold":
+                explicit_valuation_on = data.get("valuation_on")
+                if explicit_valuation_on is not None and explicit_valuation_on > today:
+                    raise DomainError("valuation_on cannot be in the future for term deposits")
+                if data.get("current_value_paise") is not None and int(
+                    data["current_value_paise"]
+                ) not in (0, computed):
+                    raise DomainError(
+                        "current_value_paise is calculated from the deposit terms "
+                        f"({computed} paise); leave it unchanged or match the calculated value"
+                    )
+                computed_deposit = computed
+                computed_deposit_invested = int(deposit_summary["invested_paise"])
+                computed_deposit_start = date.fromisoformat(deposit_summary["start_on"])
+        elif previous_had_deposit_terms and incoming_deposit_details is not None:
+            deposit_terms_removed = True
+            cleared_deposit_values = deposit_effective_values(
+                previous_details, previous_deposit_category, as_of=today
+            )
+
     for key, value in data.items():
         if value is not None or (
             target_category == _JEWELLERY_CATEGORY and key in {"notes", "acquired_on"}
@@ -1304,12 +1565,31 @@ async def update_asset(
     )
     if (
         computed_real_estate is None
+        and computed_deposit is None
         and data.get("current_value_paise") is not None
         and int(data["current_value_paise"]) != previous_current_value
         and data.get("valuation_on") is None
     ):
         # Directly correcting the current value is a fresh valuation as of today.
         asset.valuation_on = today
+    if resulting_category in DEPOSIT_CATEGORIES and asset.status != "sold":
+        if computed_deposit is not None and computed_deposit_invested is not None:
+            asset.current_value_paise = computed_deposit
+            asset.invested_paise = computed_deposit_invested
+            # Term-driven deposits are valued on read as of business today; no stale date.
+            asset.valuation_on = None
+            if computed_deposit_start is not None:
+                asset.acquired_on = computed_deposit_start
+        elif deposit_terms_removed:
+            # Return to manual FD/RD mode: freeze today's accrued value/invested amounts
+            # unless the caller explicitly supplied manual replacements.
+            if cleared_deposit_values is not None:
+                if data.get("current_value_paise") is None:
+                    asset.current_value_paise = cleared_deposit_values[0]
+                if data.get("invested_paise") is None:
+                    asset.invested_paise = cleared_deposit_values[1]
+            if data.get("valuation_on") is None:
+                asset.valuation_on = today
     if metal_inputs_changed:
         await apply_metal_valuation(session, asset)
     if asset.category == _JEWELLERY_CATEGORY and (
@@ -1745,6 +2025,23 @@ async def asset_xirr_pct(
             flows.append((today, current))
             return _format_xirr(xirr(flows))
 
+    if asset.category in DEPOSIT_CATEGORIES:
+        if asset.status == "sold":
+            return None
+        try:
+            deposit_flows = deposit_cash_flows(
+                asset.details or {}, asset.category, as_of=today
+            )
+        except DepositValidationError:
+            deposit_flows = None
+        if deposit_flows is not None:
+            if not deposit_flows:
+                return None
+            first_day = min(day for day, _ in deposit_flows)
+            if (today - first_day).days < MIN_XIRR_DAYS:
+                return None
+            return _format_xirr(xirr(deposit_flows))
+
     invested = int(asset.invested_paise if invested_paise is None else invested_paise)
     current = int(
         asset.current_value_paise if current_value_paise is None else current_value_paise
@@ -1891,6 +2188,22 @@ async def _portfolio_xirr_result(
                 for day, amount in asset_flows:
                     add(day, amount)
             continue
+
+        if asset.category in DEPOSIT_CATEGORIES:
+            try:
+                deposit_flows = deposit_cash_flows(
+                    asset.details or {}, asset.category, as_of=as_of
+                )
+            except DepositValidationError:
+                deposit_flows = None
+            if deposit_flows is not None:
+                if not deposit_flows:
+                    continue
+                covered += 1
+                for day, amount in deposit_flows:
+                    scaled = _scale_paise(abs(amount), share)
+                    add(day, -scaled if amount < 0 else scaled)
+                continue
 
         if asset.category in _METAL_CATEGORIES:
             purchase_flows = _metal_purchase_flows(asset)
@@ -2088,7 +2401,7 @@ async def list_assets_for_owner(
     selected = _selected_owner_keys(owner, owners)
     today = business_today()
     if not selected:
-        return [
+        presented = [
             present_asset(
                 asset,
                 xirr_pct=await asset_xirr_pct(session, asset),
@@ -2097,6 +2410,8 @@ async def list_assets_for_owner(
             )
             for asset in assets
         ]
+        presented.sort(key=lambda item: (-item.current_value_paise, item.id))
+        return presented
 
     visible: list[AssetOut] = []
     for asset in assets:
@@ -2148,15 +2463,22 @@ async def list_assets_for_owner(
                 share += Decimal(str(value))
         if share <= 0:
             continue
-        value = int(round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100)))
-        invested = int(round_paise(Decimal(int(asset.invested_paise)) * share / Decimal(100)))
+        effective_value, effective_invested = effective_asset_values(asset, today=today)
+        value = int(round_paise(Decimal(int(effective_value)) * share / Decimal(100)))
+        invested = int(
+            round_paise(Decimal(int(effective_invested)) * share / Decimal(100))
+        )
         age_days, stale = asset_staleness(asset, today=today, stale_days=stale_days)
         available, message = jewellery_availability(asset)
+        summary = _deposit_summary_for_asset(asset, today=today)
+        if summary is not None:
+            summary = _scale_deposit_summary(summary, share)
         visible.append(
             AssetOut.model_validate(asset).model_copy(
                 update={
                     "current_value_paise": value,
                     "invested_paise": invested,
+                    "deposit_summary": _deposit_summary_model(summary),
                     "xirr_pct": await asset_xirr_pct(session, asset, invested, value),
                     "valuation_age_days": age_days,
                     "valuation_stale": stale,

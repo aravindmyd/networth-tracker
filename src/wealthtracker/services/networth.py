@@ -8,6 +8,7 @@ from decimal import Decimal
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.formatting import format_percent
 from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.networth import Liability, LiabilityBasis, emi_ratio, liability_total
@@ -35,6 +36,8 @@ async def _asset_rows(
                     func.coalesce(func.sum(Asset.invested_paise), 0),
                 )
                 .where(Asset.household_id == household_id, Asset.status == "active")
+                # Term deposits accrue daily and are computed below from details as of today.
+                .where(Asset.category.not_in(["fd", "rd"]))
                 # Never sum negative values (e.g. legacy bad rate overrides).
                 .where(Asset.current_value_paise >= 0)
                 # Live-priced jewellery with a missing metal rate is explicitly unavailable
@@ -50,11 +53,50 @@ async def _asset_rows(
                 .order_by(func.sum(Asset.current_value_paise).desc())
             )
         ).all()
-        return [(category, int(value), int(invested)) for category, value, invested in rows]
+        today = business_today()
+        household_aggregated: dict[str, tuple[int, int]] = {
+            category: (int(value), int(invested))
+            for category, value, invested in rows
+        }
+        deposit_assets = (
+            (
+                await session.execute(
+                    select(Asset).where(
+                        Asset.household_id == household_id,
+                        Asset.status == "active",
+                        Asset.category.in_(["fd", "rd"]),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for asset in deposit_assets:
+            current_value, invested_value = assets_service.effective_asset_values(
+                asset, today=today
+            )
+            if current_value < 0:
+                continue
+            previous_value, previous_invested = household_aggregated.get(
+                asset.category, (0, 0)
+            )
+            household_aggregated[asset.category] = (
+                previous_value + current_value,
+                previous_invested + invested_value,
+            )
+        return sorted(
+            [
+                (category, value, invested)
+                for category, (value, invested) in household_aggregated.items()
+            ],
+            key=lambda row: row[1],
+            reverse=True,
+        )
 
     selected = {name.strip().lower() for name in owners if name and name.strip()}
     if not selected:
         return []
+    today = business_today()
     assets = (
         (
             await session.execute(
@@ -106,14 +148,19 @@ async def _asset_rows(
                 share += Decimal(str(value))
         if share <= 0:
             continue
-        if int(asset.current_value_paise or 0) < 0:
+        current_value, invested_value = assets_service.effective_asset_values(
+            asset, today=today
+        )
+        if current_value < 0:
             continue
-        if asset.category == "jewellery" and int(asset.current_value_paise or 0) <= 0:
+        if asset.category == "jewellery" and current_value <= 0:
             continue
         value = int(
-            round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100))
+            round_paise(Decimal(current_value) * share / Decimal(100))
         )
-        invested = int(round_paise(Decimal(int(asset.invested_paise)) * share / Decimal(100)))
+        invested = int(
+            round_paise(Decimal(invested_value) * share / Decimal(100))
+        )
         previous_value, previous_invested = aggregated.get(asset.category, (0, 0))
         aggregated[asset.category] = (previous_value + value, previous_invested + invested)
     return sorted(

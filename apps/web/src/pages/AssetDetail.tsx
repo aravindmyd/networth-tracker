@@ -28,7 +28,25 @@ import {
 } from '../components/ui';
 import { MetalFields } from '../components/MetalFields';
 import { JewelleryFields } from '../components/JewelleryFields';
+import { DepositFields } from '../components/DepositFields';
 import { AssetImages } from '../components/AssetImages';
+import {
+  addDepositMonths,
+  compoundingLabel,
+  computeDepositSummary,
+  COMPOUNDING_OPTIONS,
+  DEFAULT_COMPOUNDING_FREQUENCY,
+  DEFAULT_PAYOUT_FREQUENCY,
+  MAX_DEPOSIT_AMOUNT_PAISE,
+  PAYOUT_OPTIONS,
+  payoutLabel,
+  parseDepositRatePct,
+  parseIsoDate,
+  parseTenureMonths,
+  type CompoundingFrequency,
+  type DepositCategory,
+  type PayoutFrequency,
+} from '../deposits';
 import {
   formatDate,
   formatInr,
@@ -215,6 +233,11 @@ export default function AssetDetailPage() {
   const isJewelleryAsset = asset ? asset.category === 'jewellery' : false;
   const isBusinessAsset = asset ? asset.category === 'business' : false;
   const isInvestmentAsset = asset ? isInvestmentLedgerCategory(asset.category) : false;
+  const isDepositAsset = asset ? asset.category === 'fd' || asset.category === 'rd' : false;
+  const depositSummary = asset?.deposit_summary ?? null;
+  const depositProgressValue = depositSummary
+    ? Math.min(100, Math.max(0, Number.parseFloat(depositSummary.progress_pct) || 0))
+    : 0;
 
   return (
     <div className="page">
@@ -337,6 +360,24 @@ export default function AssetDetailPage() {
                     Capital currently in the business — investments + reinvested profit −
                     withdrawals
                   </p>
+                ) : isDepositAsset && depositSummary ? (
+                  <p
+                    className={`detail-change ${
+                      depositSummary.status === 'sold'
+                        ? 'muted'
+                        : depositSummary.accrued_interest_paise > 0
+                          ? 'credit'
+                          : 'muted'
+                    }`}
+                  >
+                    {depositSummary.status === 'sold'
+                      ? 'Sold — current value excluded from net worth'
+                      : depositSummary.status === 'matured'
+                        ? `Matured on ${formatDate(depositSummary.maturity_on)}`
+                        : depositSummary.payout_frequency === 'periodic'
+                          ? `Interest paid out periodically · matures ${formatDate(depositSummary.maturity_on)}`
+                          : `Accrued interest ${formatInr(depositSummary.accrued_interest_paise)} · matures ${formatDate(depositSummary.maturity_on)}`}
+                  </p>
                 ) : isInvestmentAsset ? (
                   <p
                     className={`detail-change ${
@@ -433,20 +474,26 @@ export default function AssetDetailPage() {
               {!isBusinessAsset && (
                 <div className="kv-row">
                   <dt className="muted">
-                    {isInvestmentAsset
-                      ? 'Last value update'
-                      : isJewelleryAsset
-                        ? 'Rate date'
-                        : 'Last valued'}
+                    {isDepositAsset && depositSummary
+                      ? 'Value as of'
+                      : isInvestmentAsset
+                        ? 'Last value update'
+                        : isJewelleryAsset
+                          ? 'Rate date'
+                          : 'Last valued'}
                   </dt>
                   <dd>
-                    {asset.valuation_on
-                      ? formatDate(asset.valuation_on)
-                      : isInvestmentAsset
-                        ? 'No value update yet'
-                        : isJewelleryAsset
-                          ? 'Rate unavailable'
-                          : 'Not yet valued'}
+                    {isDepositAsset && depositSummary
+                      ? depositSummary.status === 'sold'
+                        ? 'Sold — no longer accruing'
+                        : 'Today (accrues daily)'
+                      : asset.valuation_on
+                        ? formatDate(asset.valuation_on)
+                        : isInvestmentAsset
+                          ? 'No value update yet'
+                          : isJewelleryAsset
+                            ? 'Rate unavailable'
+                            : 'Not yet valued'}
                   </dd>
                 </div>
               )}
@@ -531,6 +578,124 @@ export default function AssetDetailPage() {
             </dl>
           </section>
 
+          {asset && depositSummary && (
+            <section className="panel deposit-panel" aria-labelledby="deposit-summary-title">
+              <div className="deposit-panel-head">
+                <div>
+                  <h2 className="serif" id="deposit-summary-title">
+                    {depositSummary.kind === 'fd' ? 'Fixed deposit summary' : 'Recurring deposit summary'}
+                  </h2>
+                  <p className="panel-intro">
+                    {depositSummary.kind === 'fd'
+                      ? 'Interest compounds at the selected frequency until maturity. Current value is the accrued value as of today, capped at maturity value.'
+                      : 'Monthly installments earn interest at the selected compounding frequency. Current value includes paid installments plus interest accrued to today, capped at maturity value.'}
+                    {depositSummary.payout_frequency === 'periodic' &&
+                      ' Periodic payout interest is excluded from the deposit balance.'}
+                  </p>
+                </div>
+                <span className="tag">
+                  {depositSummary.status === 'matured'
+                    ? 'Matured'
+                    : depositSummary.status === 'upcoming'
+                      ? 'Upcoming'
+                      : depositSummary.status === 'sold'
+                        ? 'Sold'
+                        : 'Active'}
+                </span>
+              </div>
+              <div className="deposit-progress-row">
+                <div
+                  className="meter"
+                  role="progressbar"
+                  aria-label="Deposit term progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(depositProgressValue)}
+                  aria-valuetext={depositSummary.progress_pct}
+                >
+                  <i style={{ width: `${depositProgressValue}%` }} />
+                </div>
+                <span className="deposit-progress-pct fig">{depositSummary.progress_pct}</span>
+              </div>
+              <dl className="kv">
+                <div className="kv-row">
+                  <dt className="muted">
+                    {depositSummary.kind === 'fd' ? 'Deposit principal' : 'Monthly installment'}
+                  </dt>
+                  <dd className="fig num">
+                    {formatInr(
+                      depositSummary.kind === 'fd'
+                        ? (depositSummary.principal_paise ?? 0)
+                        : (depositSummary.monthly_installment_paise ?? 0),
+                    )}
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt className="muted">Annual interest rate</dt>
+                  <dd className="fig num">{depositSummary.annual_rate_pct}%</dd>
+                </div>
+                <div className="kv-row">
+                  <dt className="muted">Start date</dt>
+                  <dd>{formatDate(depositSummary.start_on)}</dd>
+                </div>
+                <div className="kv-row">
+                  <dt className="muted">Maturity date</dt>
+                  <dd>
+                    {formatDate(depositSummary.maturity_on)} ({depositSummary.tenure_months}{' '}
+                    months)
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt className="muted">Compounding</dt>
+                  <dd>{compoundingLabel(depositSummary.compounding_frequency)}</dd>
+                </div>
+                <div className="kv-row">
+                  <dt className="muted">Payout</dt>
+                  <dd>{payoutLabel(depositSummary.payout_frequency)}</dd>
+                </div>
+                {depositSummary.kind === 'rd' && (
+                  <>
+                    <div className="kv-row">
+                      <dt className="muted">Installments paid</dt>
+                      <dd className="fig num">
+                        {depositSummary.installments_paid ?? 0} of{' '}
+                        {depositSummary.installments_total ?? depositSummary.tenure_months}
+                      </dd>
+                    </div>
+                    <div className="kv-row">
+                      <dt className="muted">Total committed</dt>
+                      <dd className="fig num">
+                        {formatInr(depositSummary.total_committed_paise)}
+                      </dd>
+                    </div>
+                  </>
+                )}
+                <div className="kv-row">
+                  <dt className="muted">Maturity value</dt>
+                  <dd className="fig num">{formatInr(depositSummary.maturity_value_paise)}</dd>
+                </div>
+                <div className="kv-row">
+                  <dt className="muted">Current accrued value</dt>
+                  <dd className="fig num">{formatInr(depositSummary.current_value_paise)}</dd>
+                </div>
+                <div className="kv-row">
+                  <dt className="muted">
+                    {depositSummary.payout_frequency === 'periodic'
+                      ? 'Interest over term (paid out)'
+                      : 'Interest earned to date'}
+                  </dt>
+                  <dd className="fig num">
+                    {formatInr(
+                      depositSummary.payout_frequency === 'periodic'
+                        ? depositSummary.total_interest_paise
+                        : depositSummary.accrued_interest_paise,
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          )}
+
           <AssetImages assetId={asset.id} canEdit={asset.status !== 'sold'} />
 
           {asset.valuation_stale && (
@@ -606,6 +771,17 @@ export default function AssetDetailPage() {
                 )}
                 <DisposalForm asset={asset} onDone={handleDone} />
               </div>
+            ) : isDepositAsset && depositSummary ? (
+              <>
+                <p className="state-note">
+                  Current value accrues daily from the deposit terms and is calculated as of
+                  today. Use Edit asset to update the principal/installment, rate, dates or
+                  terms; uncheck Calculate from deposit terms to return to a manual value.
+                </p>
+                <div className="detail-forms">
+                  <DisposalForm asset={asset} onDone={handleDone} />
+                </div>
+              </>
             ) : (
               <div className="detail-forms">
                 <ValuationForm asset={asset} onDone={handleDone} />
@@ -3502,6 +3678,50 @@ export function EditAssetForm({
       ? initialPurity
       : '999';
   });
+  const initialDepositCategory: DepositCategory | null =
+    asset.category === 'fd' || asset.category === 'rd' ? asset.category : null;
+  const initialDepositSummary = initialDepositCategory
+    ? computeDepositSummary(asset.details, initialDepositCategory, todayKolkata())
+    : null;
+  const initialDepositAmountKey =
+    asset.category === 'rd'
+      ? 'monthly_installment_paise'
+      : asset.category === 'fd'
+        ? 'principal_paise'
+        : asset.details?.monthly_installment_paise !== undefined &&
+            asset.details?.principal_paise === undefined
+          ? 'monthly_installment_paise'
+          : 'principal_paise';
+  const initialDepositAmount = detailNumber(asset.details, initialDepositAmountKey);
+  const [useDepositTerms, setUseDepositTerms] = useState(Boolean(initialDepositSummary));
+  const [depositAmount, setDepositAmount] = useState(() =>
+    initialDepositAmount !== null ? paiseToRupeesInput(initialDepositAmount) : '',
+  );
+  const [depositRate, setDepositRate] = useState(() => {
+    const raw = asset.details?.annual_rate_pct;
+    return typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '';
+  });
+  const [depositStartOn, setDepositStartOn] = useState(() => {
+    const raw = asset.details?.start_on;
+    return typeof raw === 'string' && raw ? raw : (asset.acquired_on ?? '');
+  });
+  const [depositTenure, setDepositTenure] = useState(() => {
+    const raw = detailNumber(asset.details, 'tenure_months');
+    return raw !== null ? String(raw) : '';
+  });
+  const [depositCompounding, setDepositCompounding] = useState<CompoundingFrequency>(() => {
+    const raw = asset.details?.compounding_frequency;
+    return COMPOUNDING_OPTIONS.some((option) => option.value === raw)
+      ? (raw as CompoundingFrequency)
+      : DEFAULT_COMPOUNDING_FREQUENCY;
+  });
+  const [depositPayout, setDepositPayout] = useState<PayoutFrequency>(() => {
+    if (asset.category === 'rd') return 'cumulative';
+    const raw = asset.details?.payout_frequency;
+    return PAYOUT_OPTIONS.some((option) => option.value === raw)
+      ? (raw as PayoutFrequency)
+      : DEFAULT_PAYOUT_FREQUENCY;
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -3520,6 +3740,9 @@ export function EditAssetForm({
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
   const isJewellery = category === 'jewellery';
+  const isDeposit = category === 'fd' || category === 'rd';
+  const depositCategory = (isDeposit ? category : 'fd') as DepositCategory;
+  const isDepositTerms = isDeposit && useDepositTerms;
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
   const isSold = asset.status === 'sold';
@@ -3590,6 +3813,28 @@ export function EditAssetForm({
     isRealEstate && parsedRatePaise !== null && parsedAreaSqft !== null
       ? realEstateValuePaise(area, parsedRatePaise)
       : null;
+
+  const depositToday = todayKolkata();
+  const depositAmountPaise =
+    isDepositTerms && depositAmount.trim() !== '' ? rupeesToPaise(depositAmount) : null;
+  const depositTenureValue = isDepositTerms ? parseTenureMonths(depositTenure) : null;
+  const depositStartValid = isDepositTerms ? parseIsoDate(depositStartOn) : null;
+  const depositMaturityPreview =
+    depositStartValid !== null && depositTenureValue !== null
+      ? addDepositMonths(depositStartValid, depositTenureValue)
+      : null;
+  const depositPreviewDetails: Record<string, unknown> = {
+    [depositCategory === 'rd' ? 'monthly_installment_paise' : 'principal_paise']:
+      depositAmountPaise,
+    annual_rate_pct: depositRate.trim(),
+    start_on: depositStartOn,
+    tenure_months: depositTenure.trim(),
+    compounding_frequency: depositCompounding,
+    payout_frequency: depositCategory === 'rd' ? 'cumulative' : depositPayout,
+  };
+  const depositPreview = isDepositTerms
+    ? computeDepositSummary(depositPreviewDetails, depositCategory, depositToday)
+    : null;
 
   const initialOwnerNames = new Set(initialOwnerEntries.map(([ownerName]) => ownerName));
   const ownerOptions = (owners ?? []).filter(
@@ -3838,6 +4083,62 @@ export function EditAssetForm({
         body.current_value_paise = currentPaise;
         body.details = details;
       }
+    } else if (isDeposit && isDepositTerms) {
+      if (
+        depositAmountPaise === null ||
+        depositAmountPaise <= 0 ||
+        depositAmountPaise > MAX_DEPOSIT_AMOUNT_PAISE
+      ) {
+        setError(
+          depositCategory === 'fd'
+            ? 'Enter the deposit amount in rupees, for example 100000.'
+            : 'Enter the monthly installment in rupees, for example 5000.',
+        );
+        return;
+      }
+      const rateValue = parseDepositRatePct(depositRate);
+      if (rateValue === null) {
+        setError('Enter an annual interest rate between 0 and 100, up to 4 decimals, e.g. 7.25.');
+        return;
+      }
+      const startValue = parseIsoDate(depositStartOn);
+      if (startValue === null) {
+        setError('Enter the deposit start date.');
+        return;
+      }
+      if (startValue > depositToday) {
+        setError('Start date cannot be in the future.');
+        return;
+      }
+      const tenureValue = parseTenureMonths(depositTenure);
+      if (tenureValue === null) {
+        setError('Enter the tenure as a whole number of months from 1 to 600.');
+        return;
+      }
+      const payoutValue: PayoutFrequency =
+        depositCategory === 'rd' ? 'cumulative' : depositPayout;
+      const compoundingValue: CompoundingFrequency =
+        payoutValue === 'periodic' ? 'simple' : depositCompounding;
+      const details: Record<string, unknown> = {
+        asset_class: assetClassOverride || null,
+        [depositCategory === 'rd' ? 'monthly_installment_paise' : 'principal_paise']:
+          depositAmountPaise,
+        annual_rate_pct: rateValue,
+        start_on: startValue,
+        tenure_months: tenureValue,
+        compounding_frequency: compoundingValue,
+        payout_frequency: payoutValue,
+      };
+      const summary = computeDepositSummary(details, depositCategory, depositToday);
+      if (summary === null) {
+        setError(
+          'Check the deposit terms: the maturity value is too large or the terms are invalid.',
+        );
+        return;
+      }
+      body.invested_paise = summary.invested_paise;
+      body.acquired_on = startValue;
+      body.details = details;
     } else if (isJewellery) {
       if (weightValue === null) {
         setError('Enter the weight in grams as a positive number, for example 10.');
@@ -3898,7 +4199,27 @@ export function EditAssetForm({
       }
       body.invested_paise = investedPaise;
       body.current_value_paise = currentPaise;
-      body.details = { ...classDetails };
+      const preservingDepositDetails =
+        !isDeposit && (asset.category === 'fd' || asset.category === 'rd');
+      body.details = isDeposit
+        ? {
+            ...classDetails,
+            asset_class: assetClassOverride || null,
+            principal_paise: null,
+            monthly_installment_paise: null,
+            annual_rate_pct: null,
+            start_on: null,
+            tenure_months: null,
+            maturity_on: null,
+            compounding_frequency: null,
+            payout_frequency: null,
+          }
+        : preservingDepositDetails
+          ? {
+              ...(asset.details ?? {}),
+              asset_class: assetClassOverride || null,
+            }
+          : { ...classDetails };
     } else {
       // Business and investment accounts derive invested/value from their ledgers.
       body.details = { ...classDetails };
@@ -3927,9 +4248,11 @@ export function EditAssetForm({
         <p className="panel-intro">
           Update the asset's details. For real estate, the total cost is recalculated from
           property price, registration charges and brokerage; setting an area and current rate
-          per sq.ft. calculates the current value as area × rate. For gold and silver, grams and
-          purity set the value from the latest metal rates. For jewellery, metal, quality and
-          net weight set the live value; buy price and purchase date are optional.
+          per sq.ft. calculates the current value as area × rate. For FD and RD, deposit terms
+          calculate the maturity date, maturity value and today&apos;s accrued value; uncheck
+          Calculate from deposit terms to return to a manual current value. For gold and silver,
+          grams and purity set the value from the latest metal rates. For jewellery, metal,
+          quality and net weight set the live value; buy price and purchase date are optional.
         </p>
       )}
       <form className="form" onSubmit={handleSubmit} noValidate>
@@ -3962,7 +4285,12 @@ export function EditAssetForm({
               disabled={categoryLocked}
               onChange={(event) => {
                 const next = event.target.value as AssetCategory;
+                const wasDeposit = category === 'fd' || category === 'rd';
                 setCategory(next);
+                if (next === 'fd' || next === 'rd') {
+                  if (!wasDeposit) setUseDepositTerms(true);
+                  if (next === 'rd') setDepositPayout('cumulative');
+                }
                 if (
                   (next === 'gold' || next === 'silver') &&
                   !purityOptions(next).some((option) => option.value === purity)
@@ -4148,7 +4476,45 @@ export function EditAssetForm({
               }
             />
           )}
-          {!isBusiness && !isInvestment && !isCash && !hasMultipleMetalLots && (
+          {!isSold && isDeposit && (
+            <DepositFields
+              category={depositCategory}
+              useTerms={useDepositTerms}
+              onUseTermsChange={(value) => {
+                setUseDepositTerms(value);
+                setError(null);
+                if (!value && depositPreview) {
+                  setInvested(paiseToRupeesInput(depositPreview.invested_paise));
+                  setCurrent(paiseToRupeesInput(depositPreview.current_value_paise));
+                  if (depositStartOn) setAcquiredOn(depositStartOn);
+                }
+              }}
+              amount={depositAmount}
+              onAmountChange={setDepositAmount}
+              rate={depositRate}
+              onRateChange={setDepositRate}
+              startOn={depositStartOn}
+              onStartOnChange={setDepositStartOn}
+              tenureMonths={depositTenure}
+              onTenureMonthsChange={setDepositTenure}
+              compounding={depositCompounding}
+              onCompoundingChange={setDepositCompounding}
+              payout={depositCategory === 'rd' ? 'cumulative' : depositPayout}
+              onPayoutChange={(value) => {
+                setDepositPayout(value);
+                if (value === 'periodic') setDepositCompounding('simple');
+              }}
+              summary={depositPreview}
+              maturityOnPreview={depositMaturityPreview}
+              idPrefix="edit-asset-deposit"
+              disabled={busy}
+            />
+          )}
+          {!isBusiness &&
+            !isInvestment &&
+            !isCash &&
+            !hasMultipleMetalLots &&
+            !(isDepositTerms && !isSold) && (
             <Field
               label={isJewellery ? 'Purchase date' : 'Acquired on'}
               htmlFor="edit-asset-acquired"
@@ -4262,7 +4628,7 @@ export function EditAssetForm({
                 </Field>
               ) : (
                 <>
-                  {!isRealEstate && !hasMultipleMetalLots && (
+                  {!isRealEstate && !hasMultipleMetalLots && !isDepositTerms && (
                     <Field
                       label={
                         isJewellery
@@ -4291,7 +4657,7 @@ export function EditAssetForm({
                       />
                     </Field>
                   )}
-                  {!isMetal && !isJewellery && (
+                  {!isMetal && !isJewellery && !isDepositTerms && (
                     <Field
                       label="Current value (₹)"
                       htmlFor="edit-asset-current"
@@ -4396,6 +4762,26 @@ export function EditAssetForm({
             )}
             {rateEntered && computedRateValue === null && (
               <> · Enter a valid area and rate to calculate the current value.</>
+            )}
+          </p>
+        )}
+        {!isSold && isDepositTerms && (
+          <p className="hint form-hint">
+            {depositPreview ? (
+              <>
+                <strong>Current value: {formatInr(depositPreview.current_value_paise)}</strong> as
+                of today ·{' '}
+                <strong>Maturity value: {formatInr(depositPreview.maturity_value_paise)}</strong>{' '}
+                on {formatShortDate(depositPreview.maturity_on)} · Invested{' '}
+                {formatInr(depositPreview.invested_paise)}
+                {depositPreview.kind === 'rd' &&
+                  ` (${depositPreview.installments_paid} of ${depositPreview.installments_total} installments paid)`}
+                {depositPreview.payout_frequency === 'periodic' &&
+                  ` · Interest paid out over term ${formatInr(depositPreview.total_interest_paise)}; excluded from current value`}
+                .
+              </>
+            ) : (
+              'Enter valid deposit terms to preview the maturity date, current accrued value and maturity value.'
             )}
           </p>
         )}

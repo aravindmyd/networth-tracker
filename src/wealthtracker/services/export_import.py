@@ -39,6 +39,12 @@ from wealthtracker.domain.amortization import (
     infer_legacy_explicit_splits,
 )
 from wealthtracker.domain.dates import business_today
+from wealthtracker.domain.deposits import (
+    DEPOSIT_CATEGORIES,
+    DepositValidationError,
+    compute_deposit_summary,
+    normalize_deposit_details,
+)
 from wealthtracker.domain.money import paise
 from wealthtracker.domain.real_estate import (
     RealEstateValidationError,
@@ -369,14 +375,15 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
 
     export_assets: list[ExportAsset] = []
     for asset in assets:
+        effective_current, effective_invested = assets_service.effective_asset_values(asset)
         export_assets.append(
             ExportAsset(
                 category=asset.category,
                 name=asset.name,
                 owner_allocations=dict(asset.owner_allocations or {}),
                 acquired_on=asset.acquired_on,
-                invested_paise=int(asset.invested_paise or 0),
-                current_value_paise=int(asset.current_value_paise or 0),
+                invested_paise=effective_invested,
+                current_value_paise=effective_current,
                 monthly_investment_paise=int(asset.monthly_investment_paise or 0),
                 valuation_on=asset.valuation_on,
                 status=asset.status,
@@ -717,23 +724,25 @@ async def export_module_csv(
                 select(Asset).where(Asset.household_id == household_id).order_by(Asset.id)
             )
         ).scalars().all()
-        rows = [
-            [
-                a.id,
-                a.category,
-                a.name,
-                a.status,
-                a.acquired_on,
-                a.valuation_on,
-                int(a.invested_paise),
-                int(a.current_value_paise),
-                int(a.monthly_investment_paise),
-                dict(a.owner_allocations or {}),
-                a.notes,
-                dict(a.details or {}),
-            ]
-            for a in assets
-        ]
+        rows = []
+        for a in assets:
+            effective_current, effective_invested = assets_service.effective_asset_values(a)
+            rows.append(
+                [
+                    a.id,
+                    a.category,
+                    a.name,
+                    a.status,
+                    a.acquired_on,
+                    a.valuation_on,
+                    effective_invested,
+                    effective_current,
+                    int(a.monthly_investment_paise),
+                    dict(a.owner_allocations or {}),
+                    a.notes,
+                    dict(a.details or {}),
+                ]
+            )
     elif module == "valuations":
         asset_names = await _household_names(session, Asset, household_id)
         if asset_names:
@@ -1166,6 +1175,25 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                         f"{path}.current_value_paise must equal area_sqft × "
                         f"rate_paise_per_sqft ({computed_value} paise)"
                     )
+        if category in DEPOSIT_CATEGORIES:
+            try:
+                normalized_deposit = normalize_deposit_details(
+                    asset.details or {}, category=category, today=business_today()
+                )
+                deposit_summary = compute_deposit_summary(
+                    normalized_deposit, category, as_of=business_today()
+                )
+            except DepositValidationError as exc:
+                raise DomainError(f"{path}.details: {exc}") from exc
+            asset.details = normalized_deposit
+            if (
+                deposit_summary is not None
+                and asset.status == "sold"
+                and int(asset.current_value_paise) != 0
+            ):
+                raise DomainError(
+                    f"{path}.current_value_paise must be 0 for a sold asset"
+                )
         if asset.monthly_investment_paise and category not in _INVESTMENT_CATEGORIES:
             raise DomainError(
                 f"{path}.monthly_investment_paise is only allowed for NPS/EPF/stocks/mutual funds"
@@ -1754,6 +1782,9 @@ async def import_payload(
         for asset, allocations in prepared_assets:
             details = asset.details
             current_value_paise = asset.current_value_paise
+            invested_paise = int(asset.invested_paise)
+            acquired_on = asset.acquired_on
+            valuation_on = asset.valuation_on
             if asset.category == "jewellery":
                 details = assets_service.normalise_jewellery_details(asset.details)
             if asset.category == "real_estate" and _has_real_estate_rate_details(
@@ -1768,16 +1799,37 @@ async def import_payload(
                 computed_value = real_estate_value_paise(details)
                 if computed_value is not None and asset.status != "sold":
                     current_value_paise = computed_value
+            if asset.category in DEPOSIT_CATEGORIES:
+                try:
+                    details = normalize_deposit_details(
+                        asset.details or {},
+                        category=asset.category,
+                        today=business_today(),
+                    )
+                    summary = compute_deposit_summary(
+                        details, asset.category, as_of=business_today()
+                    )
+                except DepositValidationError as exc:
+                    raise DomainError(f"assets.details: {exc}") from exc
+                if summary is not None:
+                    if asset.status == "sold":
+                        current_value_paise = 0
+                        valuation_on = None
+                    else:
+                        current_value_paise = int(summary["current_value_paise"])
+                        invested_paise = int(summary["invested_paise"])
+                        acquired_on = date.fromisoformat(summary["start_on"])
+                        valuation_on = None
             orm_asset = Asset(
                 household_id=household_id,
                 category=asset.category,
                 name=asset.name.strip(),
                 owner_allocations=_plain_allocation(allocations),
-                acquired_on=asset.acquired_on,
-                invested_paise=asset.invested_paise,
+                acquired_on=acquired_on,
+                invested_paise=invested_paise,
                 current_value_paise=current_value_paise,
                 monthly_investment_paise=asset.monthly_investment_paise,
-                valuation_on=asset.valuation_on,
+                valuation_on=valuation_on,
                 status=asset.status,
                 notes=asset.notes,
                 details=details,

@@ -37,6 +37,7 @@ npm run test:realestate  # real-estate area × rate helper tests (Node)
 npm run test:classes  # asset class labels/defaults/group/override tests (Node)
 npm run test:ledger  # member investment sub-ledger helper tests (Node)
 npm run test:summary  # Assets summary filter/search, signed gain/loss and XIRR card helpers (Node)
+npm run test:deposits  # FD/RD deposit summary/preview BigInt tests (Node)
 npm run preview     # serve dist/ on :4173 with API/MCP proxy
 ```
 
@@ -49,9 +50,10 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 - `src/format.ts` — `formatInr`, `formatCompact`, `formatPercent`, dates and rupee parsing
 - `src/labels.ts`, `src/metals.ts` — display labels and metal/purity helpers
 - `src/assetSummary.ts` — Assets filter/search, signed gain/loss and XIRR card helpers
+- `src/deposits.ts` — FD/RD deposit preview/validation helpers (BigInt fixed-point mirroring the backend)
 - `src/useApi.ts` — small loading/error/reload hook
 - `src/components/` — shell (`Layout`), chart, activity feed, `ErrorBoundary`, `OfflineNotice`,
-  metal fields, shared UI primitives
+  metal/deposit fields, shared UI primitives
 - `src/pages/` — Login, Register, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
   Insurance, Businesses, BusinessDetail, History, Settings (owners, views, income, metal
   override, change password)
@@ -59,7 +61,7 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
   [`docs/DESIGN_GUIDE.md`](../../docs/DESIGN_GUIDE.md))
 - `public/` — PWA manifest, icons, `offline.html` and plain-JS `sw.js` template (copied to `dist/`)
 - `scripts/stamp-service-worker.mjs` — stamps `dist/sw.js` with a deterministic build hash
-- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class and asset-summary tests (`npm test` runs all)
+- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary and deposit tests (`npm test` runs all)
 
 ## PWA / offline
 

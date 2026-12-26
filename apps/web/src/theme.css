@@ -5987,3 +5987,71 @@ a.reminder-row:hover .reminder-title {
     min-width: 560px;
   }
 }
+
+/* --- FD/RD deposits --- */
+
+.deposit-toggle {
+  align-items: center;
+  min-height: 40px;
+  padding: 4px 0;
+}
+
+.deposit-toggle.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.deposit-toggle-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.deposit-panel {
+  margin-top: 16px;
+}
+
+.deposit-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.deposit-panel-head h2 {
+  margin: 0;
+}
+
+.deposit-panel .panel-intro {
+  max-width: 70ch;
+  margin: 6px 0 0;
+}
+
+.deposit-progress-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  margin: 14px 0 6px;
+}
+
+.deposit-progress-row .meter {
+  height: 8px;
+}
+
+.deposit-progress-pct {
+  min-width: 48px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .deposit-panel-head {
+    flex-direction: column;
+  }
+
+  .deposit-toggle {
+    align-items: flex-start;
+  }
+}

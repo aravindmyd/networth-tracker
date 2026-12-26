@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.config import Settings
 from wealthtracker.domain.dates import today_in
+from wealthtracker.domain.deposits import DEPOSIT_CATEGORIES, deposit_effective_values
 from wealthtracker.domain.formatting import format_date, format_inr
 from wealthtracker.domain.money import paise
 from wealthtracker.domain.reminders import (
@@ -153,10 +154,23 @@ def _candidate_from_upcoming(item: UpcomingItemOut) -> ReminderCandidate | None:
     )
 
 
+def _is_term_driven_deposit(asset: Asset) -> bool:
+    """Whether an FD/RD asset has valid deposit terms and is valued automatically on read."""
+    return (
+        asset.category in DEPOSIT_CATEGORIES
+        and deposit_effective_values(asset.details or {}, asset.category) is not None
+    )
+
+
 def _candidate_for_asset(
     asset: Asset, today: date, stale_days: int
 ) -> ReminderCandidate | None:
     if asset.status != "active" or asset.category in LEDGER_ONLY_CATEGORIES:
+        return None
+    if _is_term_driven_deposit(asset):
+        # Term-driven FD/RD accrue/value on read as of today (valuation_on stays None) and
+        # manual valuations are rejected; neither a manual valuation reminder nor a stale
+        # warning can be resolved by the user. Legacy/manual FD/RD still get reminders.
         return None
     if asset.category == "jewellery":
         # Live-priced from global metal rates; never nudge for a manual valuation or label
@@ -460,6 +474,8 @@ def _event_is_unresolved(
             return False
         asset = assets_by_id.get(asset_id)
         if asset is None or asset.category in LEDGER_ONLY_CATEGORIES:
+            return False
+        if _is_term_driven_deposit(asset):
             return False
         if kind == ReminderKind.stale_valuation:
             _age, stale = assets_service.asset_staleness(

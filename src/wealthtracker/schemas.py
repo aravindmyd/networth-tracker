@@ -88,6 +88,31 @@ class AssetCreate(BaseModel):
     details: dict = Field(default_factory=dict)
 
 
+class DepositSummaryOut(BaseModel):
+    """Server-computed FD/RD terms, maturity value and accrued value as of today."""
+
+    kind: Literal["fd", "rd"]
+    principal_paise: int | None = None
+    monthly_installment_paise: int | None = None
+    annual_rate_pct: str
+    start_on: date
+    maturity_on: date
+    tenure_months: int
+    compounding_frequency: str
+    payout_frequency: str
+    maturity_value_paise: int
+    current_value_paise: int
+    invested_paise: int
+    total_committed_paise: int
+    accrued_interest_paise: int
+    total_interest_paise: int
+    installments_paid: int | None = None
+    installments_total: int | None = None
+    progress_pct: str
+    # active / matured / upcoming; sold rows are reported as sold with current value 0.
+    status: str = "active"
+
+
 class AssetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -103,6 +128,9 @@ class AssetOut(BaseModel):
     valuation_on: date | None
     notes: str | None
     details: dict = Field(default_factory=dict)
+    # FD/RD term-mode calculated summary (None for legacy/manual FD/RD without terms or
+    # other categories). current_value_paise/invested_paise above mirror this as of today.
+    deposit_summary: DepositSummaryOut | None = None
     # Annualised money-weighted return. Computed for list/detail responses; None when there
     # are not enough dated cash flows to calculate it.
     xirr_pct: str | None = None
