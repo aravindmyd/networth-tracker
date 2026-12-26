@@ -183,7 +183,10 @@ on the profit earned in the month, as requested; there is no business valuation 
   - the category line is shown only if the owner's capital balance is > 0.
   Owners must be attributed on each ledger entry for the owner view to include it. Existing
   `owner_allocations` on a business do not split ledger capital in the owner view (except for
-  the single-owner attribution of the opening investment at creation).
+  the single-owner attribution of the opening investment at creation). Editing a business's
+  `owner_allocations` through the asset ownership editor/PATCH validates and stores the split
+  metadata (audit `asset.owners_updated`) but never redistributes existing ledger capital; use
+  ledger transactions for capital/profit attribution.
 - Loans and income are unchanged; household net worth, owner tabs and EMI ratio reuse the same
   service.
 

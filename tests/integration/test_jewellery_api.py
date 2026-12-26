@@ -197,7 +197,7 @@ async def test_jewellery_update_revalues_and_rejects_manual_fields(client):
 async def test_jewellery_missing_rate_is_unavailable_and_excluded_from_networth(
     client, session
 ):
-    await register(client)
+    signup = await register(client)
     # Only gold/silver rates: platinum is unavailable.
     await override_rates(
         client,
@@ -229,12 +229,17 @@ async def test_jewellery_missing_rate_is_unavailable_and_excluded_from_networth(
     assert {line["category"] for line in networth["asset_lines"]} == {"jewellery"}
 
     # Owner-filtered net worth uses the owner allocation share and still excludes unavailable.
-    owner = (await client.get("/api/v1/owners")).json()[0]["name"]
-    await client.patch(
+    owner = signup["user"]["name"]
+    second = await client.post(
+        "/api/v1/owners", json={"name": "Maya"}, headers=csrf(client)
+    )
+    assert second.status_code == 200, second.text
+    split = await client.patch(
         f"/api/v1/assets/{gold['id']}",
-        json={"owner_allocations": {owner: 50}},
+        json={"owner_allocations": {owner: 50, "Maya": 50}},
         headers=csrf(client),
     )
+    assert split.status_code == 200, split.text
     owner_nw = (await client.get("/api/v1/networth", params={"owner": owner})).json()
     assert owner_nw["assets_paise"] == gold["current_value_paise"] // 2
 
@@ -495,7 +500,7 @@ async def test_jewellery_owner_and_view_filtered_lists_keep_unavailable_state(cl
             client,
             name="Owner Platinum Ring",
             invested_paise=8_000_000,
-            owner_allocations={owner: 50},
+            owner_allocations={owner: 100},
             details={"metal_type": "platinum", "quality": "950", "weight_gms": 5},
         )
     ).json()

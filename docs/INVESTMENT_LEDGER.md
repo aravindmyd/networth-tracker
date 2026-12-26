@@ -384,6 +384,8 @@ opening value update (+₹6,000, value after ₹36,000).
 - Redemption validation is chronological and amount-based; EPF/NPS statutory withdrawal rules
   and tax treatment are not enforced.
 - A single ledger per asset; owner shares remain on `assets.owner_allocations` (no per-member
-  investment sub-ledgers).
+  investment sub-ledgers), editable from the asset detail ownership editor/PATCH with the shared
+  validation rules (positive whole-number percentages totaling 100 or Unassigned) and immediate
+  owner-filter recalculation.
 - MCP tools do not yet expose the investment ledger endpoints (the asset-category description in
   the MCP tool was updated to the new categories).

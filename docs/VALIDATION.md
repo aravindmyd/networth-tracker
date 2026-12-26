@@ -8,12 +8,12 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 453 passed
+just test        # pytest -q  → currently 466 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26 after issue #64 + review hardening): **453 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-26 after issues #64/#37 + review hardening): **466 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (76 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
@@ -26,7 +26,7 @@ application tables). See the validation sections below for exact feature checks 
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **453 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **466 passed** (plus 4
 navigation, 14 SW, 12 chart and 23 donut Node tests).
 
 ### Jewellery inventory + live metal valuation + asset images validation (2026-12-26, issue #64)
@@ -104,6 +104,87 @@ and migration `c4a7e2f1d9b3`:
   but not exercised against live PostgreSQL; HEIC/GIF/PDF attachments, image captions/reordering
   and object storage remain follow-ups. No automated browser E2E was added to CI (smoke script
   was temporary).
+
+### Asset ownership split editing validation (2026-12-26, issue #37)
+
+Actual results after adding edit/correction of owner split percentages on existing assets
+(no migration added; Alembic head remains `c4a7e2f1d9b3`, 14 revisions):
+
+- **Implementation:** `PATCH /api/v1/assets/{id}` now validates/canonicalizes
+  `owner_allocations`; new `GET/PATCH /api/v1/assets/{id}/owners` endpoints expose the split
+  (PATCH accepts wrapped `{ "owner_allocations": {...} }` or a direct owner-name mapping and
+  returns `AssetOut`). Shares are whole-number integer percentages: `{}` is an intentional valid
+  Unassigned state; non-empty splits require existing household owners (existing active or
+  inactive household owners are accepted on create/update, consistent with ledger/CSV
+  resolution; UI restricts new rows to active members; names canonicalized via ordered Unicode
+  `casefold`, with legacy ambiguous casefold-duplicate owner names rejected by DB-order-
+  independent detection), no duplicates, max 100 rows, positive 1–100 shares totaling exactly
+  100. Floats/strings/booleans/fractions return 422 via strict integer schemas; semantic errors
+  return 400 `DomainError` without mutating state. `POST /assets` and CSV `assets` import apply
+  the same rules; JSON export/import intentionally accepts any finite numeric shares 0–100 per
+  entry and preserves stored allocations as-is (zero/partial/fractional values from legacy or
+  new backups). Ownership changes write `asset.owners_updated` with before/after allocations and
+  actor/source: ownership-only changed PATCH writes only it, metadata-only PATCH writes
+  `asset.updated`, combined edits write both, and ownership-only no-op/empty PATCH writes none
+  (metadata + unchanged ownership writes only `asset.updated`). Update paths lock the asset row
+  on PostgreSQL (`SELECT ... FOR UPDATE`; SQLite ignores it and remains last-writer-wins), so
+  concurrent edits serialize and audit before/after stays current. Current net-worth/owner-
+  filter/custom-view totals and lists recompute on read immediately; historical monthly
+  snapshots are untouched; business ledger capital is unaffected; loans/insurance have no split
+  allocations. Single↔multi↔Unassigned conversions and archived/sold edit behavior are
+  supported (archived/sold remain excluded from active totals; sold cannot be restored). UI adds
+  the always-visible ownership summary + **Edit ownership** entry point and a labelled
+  Owner/Share row editor with add/remove, auto remaining/100-on-remove-to-single, live total
+  feedback, client+server validation, focus handling, Unassigned/Make unassigned and preserved
+  single-owner flow; CSV import hint explains split rules.
+- **Automated checks:** `ruff check src tests` clean; `mypy src` clean (76 source files);
+  `pytest -q` — **466 passed** (453 base after #64 + 13 new tests in
+  `tests/integration/test_asset_owner_splits_api.py`); `npm --prefix apps/web run typecheck`
+  clean; `npm --prefix apps/web run build` clean (existing chunk-size advisory only);
+  `test:navigation` 4 passed, `test:sw` 14 passed, `test:chart` 12 passed, `test:donut` 23
+  passed; `git diff --check` clean. No migration added; `alembic` head verified unchanged at
+  `c4a7e2f1d9b3` (14 revision files).
+- **New tests (`tests/integration/test_asset_owner_splits_api.py`):** net worth/owner-filter/
+  custom-view and owner-scoped asset-list recalculation before/after edit (including only-
+  `view_id` and only-`owner` asset-list queries with expected scaled values, plus owner+view
+  400 conflict); canonicalization and audit summary/before/after/source; single→multi→single→
+  Unassigned; no-op ownership-only PATCH (asset and dedicated endpoints) and empty PATCH write
+  no audit; metadata-only writes `asset.updated`; combined edit writes both
+  `asset.updated` + `asset.owners_updated`; metadata + unchanged ownership writes only
+  `asset.updated`; single-lot gold ownership-only no-op/changed/combined and normal metal-lot
+  edit/audit regression coverage (caller-supplied fields captured before internal metal details
+  normalization); JSON export/import round-trip; validation (total ≠100, zero, negative, >100,
+  duplicates incl. case/whitespace, unknown/cross-household, blank/over-long names, >100
+  allocations, fractional/string/bool/None shares 422) with unchanged state on failure; create
+  validation and explicit `{}` Unassigned asset; CSRF/tenant isolation; existing inactive owner
+  accepted on create/update; Unicode casefold matching/uniqueness and legacy ambiguous owner
+  rejection (asset allocation and income resolution); archived edit + restore; sold-asset
+  ownership metadata edit staying sold/unrestorable and excluded from net worth; business
+  `owner_allocations` edit leaving ledger capital/by-owner/net-worth unchanged; direct bearer
+  read/write scope (403 read-scope PATCH, 200 write PATCH, agent actor/source); service-level
+  normalization/audit/no-op/errors; independent half-up rounding (`101 paise × 50% = 51`) and
+  custom view combined totals; PostgreSQL `SELECT ... FOR UPDATE` lock statement compile; CSV
+  `assets` template/import rules (zero/partial/bad-total/duplicate-canonical-owner row errors,
+  valid canonical split commit); JSON import preserving zero/partial/fractional legacy
+  allocations (and strict API rejection of them until corrected).
+- **Headless Chromium (`/usr/bin/chromium`, production build served by FastAPI with temp SQLite
+  and seeded metal rate, scripts under `/tmp/opencode`):** 1440×900 and 390×844 runs passed
+  with **0 page errors, 0 console errors, 0 axe WCAG 2.1 AA violations and no horizontal
+  overflow**. Verified: detail ownership summary; Edit ownership opens editor and focuses first
+  owner select; 2 initial rows; add/remove third owner; live over-100 feedback; client validation
+  blocks save and leaves API at 60/40; save 30/70 updates summary, API and owner net worth
+  (Jothika ₹7,00,000, Aravindh ₹3,50,000), and Assets owner filter shows Jothika's share;
+  single-owner asset converts to Jothika 100% and clears to Unassigned via the single-row
+  option; Cancel restores focus to Edit asset; 390px save 50/50, remove-to-single auto-100 and
+  save work; screenshots saved only to `/tmp/opencode/shots/owner-splits-*.png` (not committed).
+- **Caveats:** no DB migration or schema change; JSON import intentionally stays compatible with
+  stored numeric allocations and can also introduce zero/partial/fractional allocations from new
+  backups rather than rejecting them (API/CSV/UI enforce strict positive whole-number 100%
+  splits); monthly snapshots remain household-level historical rows (no per-owner snapshot
+  rewrite); business `owner_allocations` remains metadata and does not redistribute ledger
+  capital; loans/insurance are unchanged; PostgreSQL row-lock SQL is compile-verified but live
+  concurrency was not exercised on PostgreSQL (SQLite is single-writer/last-writer-wins);
+  automated CI browser E2E is not run in this sandbox.
 
 ### Asset allocation donut interaction validation (2026-12-26, issue #60, review hardening included)
 
@@ -892,6 +973,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_loan_recast_migration.py` | Alembic loan recast migration `b6d1f4a9c8e2`: fresh upgrade columns, batch downgrade to `9f4c2a7b1e5d`, re-upgrade, existing loan/payment preservation + base-term backfill + default `split_explicit`, historical explicit-split backfill across scheduled/bullet/gold/prepayment rows with post-upgrade replay and downgrade/re-upgrade, PostgreSQL/SQLite model DDL compilation (JSON snapshot, non-null base terms, aligned server defaults) |
 | `tests/integration/test_gold_loan_cash_api.py` | Gold loan API: start/closing dates default +11 months, rate, no schedule, edit terms and re-derived closing date, invalid closing/negative rate, close with closing date; separate Bank and Cash asset categories, cash single balance default, old `bank_cash` rejected, net worth lines; asset category filter (incl. owner share, status/empty/unknown) and loan type filter (combine with status/owner, totals) |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
+| `tests/integration/test_asset_owner_splits_api.py` | existing-asset owner-split editing: net worth/owner-filter/custom-view rounding + combined-view asset-list values (view-only/owner-only/conflict), validation (total 100, duplicates, unknown/cross-household, existing inactive owners, zero/negative/>100, blank/long names, >100 rows, strict integer 422), single↔multi↔Unassigned + explicit `{}` create, archived edit/restore, sold ownership edit staying sold, business metadata-only ownership edit leaving ledger capital/net worth unchanged, audit no-op/metadata-only/combined/before-after/actor-source incl. single-lot metal ownership-only no-op/changed and metal-lot edit audit, PostgreSQL row-lock compile, CSRF/tenant isolation, bearer read/write scopes, Unicode casefold/ambiguous legacy owner rejection, JSON export/import round-trip + legacy zero/partial/fractional import bypass, service validation, CSV assets import rules incl. duplicate canonical owner |
 | `tests/integration/test_export_import_api.py` | JSON backup round-trip, merge/replace semantics, validation/limits, CSV module exports + formula-injection guard, auth and body limit |
 | `tests/integration/test_csv_import_api.py` | CSV templates/preview/commit for `assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`: quoted templates/auth, strict UTF-8/BOM/CRLF/header/row/field/body limits, dry-run rollback/no audit, atomic rollback (including prepayment schedule/EMI), owner duplicates including inactive owners, unique active parent-name resolution (unknown/ambiguous/cross-household plus same names in two households), valuation order/dates/sold-archived guards, payment/prepayment/premium date/order/future/over-outstanding/status rules, historical vs normal premium advancement, audit counts, CSRF/Origin/tenant isolation |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
@@ -929,7 +1011,7 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26 after issue #64 + review hardening) is **453 passed**. `ruff check
+  combined baseline (verified 2026-12-26 after issues #64/#37 + review hardening) is **466 passed**. `ruff check
   src tests` clean, `mypy src` clean (76 source files), `npm run typecheck` and `npm run build`
   clean for `apps/web`, `npm run test:navigation` (4 Node tests), `npm run test:sw` (14 Node
   tests), `test:chart` (12 Node tests) and `test:donut` (23 Node tests) pass, migration tests
@@ -1025,7 +1107,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Insurance policies carry a validated family-member owner; list/owner filter; reassign/clear owner; shown in list meta
 - [x] Owner-scoped Assets list values (non-business owner_allocations share; business ledger capital; detail pages stay full); Dashboard Businesses list links to the shared business page with all members' entries
 - [x] Edit loan: metadata always; terms (principal, rate, tenure, EMI, first due, opening paid) until first payment, with schedule rebuild; locked after payment
-- [x] Assets: Edit asset (name, category, owner, values, real-estate cost fields, notes); Remove → Archived (excluded from net worth) + Restore; sold assets only via disposal
+- [x] Assets: Edit asset (name, category, owner, values, real-estate cost fields, notes) including **multi-owner split percentages** with validated Owner/Share rows, add/remove, live total feedback, audit `asset.owners_updated`, immediate net-worth/owner-filter/custom-view updates and preserved single-owner/Unassigned flow; Remove → Archived (excluded from net worth) + Restore; sold assets only via disposal
 - [x] Loans: Remove loan permanently (deletes loan, schedule, payment history; audit `loan.removed`)
 - [x] Real estate: optional area (sq.ft), registration charges, brokerage; total cost computed live and stored; shown on detail
 - [x] Business/shops: multiple business assets with a **member capital-account ledger** (`docs/BUSINESS_LEDGER.md`); no manual valuation — business value = investments + reinvested profit − capital withdrawals
@@ -1067,7 +1149,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [ ] Optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
 - [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; per-member investment sub-ledgers
-- [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
+- [x] Edit multi-owner split percentages on existing assets (validated integer percentages totaling 100 or explicit Unassigned; single↔multi conversion; audit; immediate owner-filter/net-worth; `GET/PATCH /assets/{id}/owners` + asset PATCH; UI ownership editor; see ownership split section above)
+- [ ] Partial disposals (quantity-aware); document attachments
 - [x] JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, CSV import for eight modules (`assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`) and Settings → Import & export UI
 - [ ] Remaining import: original Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`
 - [x] PWA/offline shell support (manifest/icons, production build-stamped service worker with canonical subpath-safe exclusions, allowlisted shell/static caching, safe update flow, sensitive-route no-store, offline fallback + banner; no authenticated data cache; see PWA validation section)

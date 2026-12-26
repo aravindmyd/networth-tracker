@@ -112,6 +112,11 @@ blue/green/red fills; meaning and hue family stay unchanged.
      `(1L×100% + 1cr×5%) / 1.01cr ≈ 5.94%`; with different purchase dates, combined cash
      flows weight each investment by both amount and time. The hint shows how many active
      assets are included.
+   - **Asset ownership** is shown on the detail page (each owner's canonical share, or
+     `Unassigned (not allocated to a family member)`). **Edit ownership** opens the edit panel
+     focused on the ownership editor. Existing single-owner assets keep a one-row Owner/Share
+     editor with an Unassigned option; multi-owner assets use Owner/Share rows with Add owner,
+     Remove, live total feedback and Make unassigned.
 3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
    **Last Payment / Closed** date column (last payment for active loans, closing date for closed
@@ -153,6 +158,35 @@ Gold loans use simple interest on the outstanding principal for the days since t
 payment (or pledge date), using an actual-days / 365 convention. A payment clears accrued
 interest first; only the remainder reduces principal, and subsequent interest is calculated
 on the lower principal. Remaining Total = outstanding principal + accrued unpaid interest.
+
+## Asset ownership split editor
+
+Used in the existing asset edit panel on Asset detail and Business detail (same component):
+
+- The **Ownership split** fieldset uses a visible `<legend>` and labelled fields (`Owner` /
+  `Share (%)` for a single row; `Owner 1`, `Share 1 (%)`, … for multiple rows) with
+  `aria-describedby` pointing at a polite live total status. Rows have a `Remove` button with an
+  accessible `Remove owner N` label.
+- **Add owner** is enabled only when every current row has an owner and an unused active member
+  remains; it selects the first unused active member and prefills the remaining percentage
+  (blank when the split is already 100%). Removing a row from a two-owner split resets the
+  remaining owner to 100%; removing the last owner shows the valid single-row Unassigned state.
+- **Live total feedback** is `Total: N% — M% left to allocate`, `Total: 100% — fully allocated`
+  (positive), or `Total: N% — M% over 100%` (negative); incomplete/invalid rows show a clear
+  instruction. Unassigned rows explain that household net worth includes the asset while member
+  views exclude it.
+- **Validation and states:** client validation blocks missing owners, duplicate owners,
+  shares outside whole-number 1–100 and a total other than 100%, sets `ErrorNote` (`role=alert`)
+  and focuses the offending field in validation order (blank owner row, duplicate owner, invalid
+  share, then the first share input for a total other than 100%); server 400/422 errors display
+  in the same error block while the form stays open with busy/disabled buttons (`Saving…`).
+  Success uses the existing notice and refreshes the detail summary. Metadata-only edits send
+  no `owner_allocations` payload, avoiding regressions for legacy imported splits.
+- **Focus and keyboard:** Edit ownership scrolls the ownership fieldset into view and focuses
+  its first select; Cancel returns focus to the header Edit asset button. On mobile (≤640px)
+  each row stacks the owner select full-width above share and remove; inputs use 16px text,
+  targets stay ≥40px and no horizontal overflow is introduced. Both desktop and 390px edit
+  states pass axe WCAG 2.1 AA checks with zero violations.
 
 ## Writing and data rules
 

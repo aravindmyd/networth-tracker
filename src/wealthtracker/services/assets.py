@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -51,7 +51,7 @@ from wealthtracker.schemas import (
     ValuationCreate,
 )
 from wealthtracker.services import investments as investments_service
-from wealthtracker.services.accounts import resolve_owner_name
+from wealthtracker.services.accounts import normalize_owner_allocations, resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 from wealthtracker.services.investments import is_investment_category
@@ -634,11 +634,14 @@ async def create_asset(
             valuation_on=payload.valuation_on,
         )
         details = normalise_jewellery_details(details)
+    owner_allocations = await normalize_owner_allocations(
+        session, payload.household_id, payload.owner_allocations
+    )
     asset = Asset(
         household_id=payload.household_id,
         category=payload.category.value,
         name=name,
-        owner_allocations=payload.owner_allocations,
+        owner_allocations=owner_allocations,
         acquired_on=payload.acquired_on,
         invested_paise=payload.invested_paise,
         current_value_paise=payload.current_value_paise,
@@ -858,13 +861,92 @@ async def _get_asset(session: AsyncSession, asset_id: int, household_id: int) ->
     return asset
 
 
-async def update_asset(
-    session: AsyncSession, asset_id: int, household_id: int, payload: AssetUpdate
+def _asset_lock_statement(asset_id: int, household_id: int):
+    """Row-lock select used by asset update paths (PostgreSQL; SQLite no-ops the lock)."""
+    return (
+        select(Asset)
+        .where(Asset.id == asset_id, Asset.household_id == household_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _get_asset_for_update(
+    session: AsyncSession, asset_id: int, household_id: int
 ) -> Asset:
-    asset = await _get_asset(session, asset_id, household_id)
+    """Load an asset with a row lock so concurrent Postgres updates serialize.
+
+    SQLite ignores FOR UPDATE (single writer); populate_existing refreshes an identity-map row
+    after a waiting Postgres transaction commits so audit ``before`` values are current.
+    """
+    asset = await session.scalar(_asset_lock_statement(asset_id, household_id))
+    if asset is None:
+        raise NotFoundError("asset not found")
+    return asset
+
+
+def _owner_allocations_label(allocations: Mapping[str, object]) -> str:
+    if not allocations:
+        return "Unassigned"
+    return ", ".join(f"{name} {share}%" for name, share in allocations.items())
+
+
+async def _record_owner_update(
+    session: AsyncSession,
+    asset: Asset,
+    household_id: int,
+    before: Mapping[str, object],
+    after: Mapping[str, object],
+    *,
+    actor: str | None,
+    source: str,
+) -> None:
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="asset.owners_updated",
+        summary=(
+            f"{asset.name} ownership updated to {_owner_allocations_label(after)} "
+            f"(was {_owner_allocations_label(before)})"
+        ),
+        entity_type="asset",
+        entity_id=asset.id,
+        actor=actor,
+        source=source,
+        before={"owner_allocations": dict(before)},
+        after={"owner_allocations": dict(after)},
+    )
+
+
+async def update_asset(
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    payload: AssetUpdate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
+) -> Asset:
+    asset = await _get_asset_for_update(session, asset_id, household_id)
     data = payload.model_dump(exclude_unset=True)
     if data.get("category") is not None:
         data["category"] = data["category"].value
+    previous_allocations = dict(asset.owner_allocations or {})
+    owners_changed = False
+    if "owner_allocations" in data and data["owner_allocations"] is not None:
+        normalized_allocations = await normalize_owner_allocations(
+            session, household_id, data["owner_allocations"]
+        )
+        owners_changed = normalized_allocations != previous_allocations
+        data["owner_allocations"] = normalized_allocations
+    elif "owner_allocations" in data and data["owner_allocations"] is None:
+        # Null means "leave unchanged" like other optional update fields; use {} to clear.
+        data.pop("owner_allocations", None)
+    # Capture caller-supplied metadata before the metal normalization block injects internal
+    # details (so ownership-only PATCHes on single-lot metals do not look like metadata edits).
+    supplied_other_fields = any(key != "owner_allocations" for key in data)
     new_category = data.get("category")
     stored_metal = (
         _stored_metal_purchases(asset)
@@ -1005,15 +1087,76 @@ async def update_asset(
         # Always recompute on edits/status transitions (notably archive -> restore after
         # rates changed or the required metal rate disappeared) so stale values never return.
         await apply_metal_valuation(session, asset)
-    await record_activity(
-        session,
-        household_id=household_id,
-        action="asset.updated",
-        summary=f"{asset.name} updated",
-        entity_type="asset",
-        entity_id=asset.id,
+    if audit:
+        if supplied_other_fields:
+            await record_activity(
+                session,
+                household_id=household_id,
+                action="asset.updated",
+                summary=f"{asset.name} updated",
+                entity_type="asset",
+                entity_id=asset.id,
+                actor=actor,
+                source=source,
+            )
+        if owners_changed:
+            await _record_owner_update(
+                session,
+                asset,
+                household_id,
+                previous_allocations,
+                dict(asset.owner_allocations or {}),
+                actor=actor,
+                source=source,
+            )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
+    return asset
+
+
+async def update_asset_owners(
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    owner_allocations: Mapping[str, object],
+    *,
+    commit: bool = True,
+    audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
+) -> Asset:
+    """Replace an existing asset's ownership split with validated household owners.
+
+    An empty mapping intentionally marks the asset Unassigned; any non-empty split must name
+    existing household owners with positive whole-number percentages totaling 100. Editing an
+    archived/sold asset is allowed like other asset edits; they stay excluded from active net
+    worth until restored (sold cannot be restored). Past monthly snapshots are not rewritten;
+    current net-worth and owner-filter/list reads reflect the split immediately.
+    """
+    asset = await _get_asset_for_update(session, asset_id, household_id)
+    previous_allocations = dict(asset.owner_allocations or {})
+    normalized_allocations = await normalize_owner_allocations(
+        session, household_id, owner_allocations
     )
-    await session.commit()
+    if normalized_allocations == previous_allocations:
+        return asset
+    asset.owner_allocations = normalized_allocations
+    if audit:
+        await _record_owner_update(
+            session,
+            asset,
+            household_id,
+            previous_allocations,
+            normalized_allocations,
+            actor=actor,
+            source=source,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return asset
 
 

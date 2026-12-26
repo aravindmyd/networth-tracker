@@ -156,6 +156,73 @@ More examples (business/investment ledgers, loans, insurance, income, metal rate
 [`VALIDATION.md`](VALIDATION.md#manual-api-smoke-test). Note that the example password there
 is `WealthLedger#2026`; the old short demo password is no longer accepted for new accounts.
 
+### Editing an asset's owner split
+
+Existing assets can have their ownership percentages corrected after creation. Use either the
+existing asset PATCH (combined with other edits) or the dedicated endpoints; all return the
+presented `AssetOut` including canonical `owner_allocations`.
+
+```sh
+# Read the current asset record including owner_allocations
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/owners"
+
+# Replace the split via the dedicated endpoint (wrapper or direct owner-name mapping accepted)
+curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1/owners" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"owner_allocations": {"Aravindh": 60, "Jothika": 40}}'
+
+# Or alongside other edits on the existing asset PATCH
+curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"name": "Family flat", "owner_allocations": {"Aravindh": 30, "Jothika": 70}}'
+
+# Intentional clear to Unassigned (household totals still include it; member views exclude it)
+curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1/owners" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"owner_allocations": {}}'
+```
+
+- **Share representation:** whole-number integer percentages (stored in `assets.owner_allocations`
+  as `{ "Owner": pct }`), max 100 owners, each 1–100, non-empty splits must total exactly 100.
+  Floats, strings, booleans and fractions are rejected with 422 (strict integer validation);
+  zero, negative, >100, duplicate (case/whitespace-insensitive) owners, blank/over-long names,
+  unknown or cross-household owners and wrong totals return 400 `{"detail": "..."}`.
+- **Owner eligibility:** names resolve to existing household family members using ordered
+  Unicode case-insensitive matching (Python `casefold`) and are stored with canonical spelling
+  (trimmed). Existing household owners may be active or inactive on create/update, consistent with
+  ledger/CSV owner resolution; the UI restricts new owner-row selections to active members and
+  preserves an already-used inactive owner. Legacy ambiguous casefold-duplicate owner names
+  (e.g. two rows matching the same name) are rejected with 400 rather than chosen by DB order.
+- **Unassigned vs invalid:** `{}` is a valid explicit Unassigned state (no partial clearing);
+  any other invalid update leaves the stored split, net worth and audit trail unchanged. `null`
+  for `owner_allocations` on the combined asset PATCH means "leave unchanged".
+- **Defined conversions:** single ↔ multi-owner and → `{}` Unassigned all work; archived and sold
+  assets can still have ownership metadata edited like other asset fields (they remain excluded
+  from active net worth; sold cannot be restored). Business `owner_allocations` is metadata only
+  and does not redistribute ledger capital; loans and insurance policies have no split percentages.
+- **Immediate effects:** household total value is unchanged by a pure reallocation, while
+  `GET /networth?owner=` / `?view_id=`, `GET /assets?owner=` / `?view_id=` and custom views
+  recompute on read immediately. Historical monthly snapshots are not rewritten (household-level
+  snapshots remain as recorded).
+- **Audit/auth:** changes write `asset.owners_updated` with `before_json`/`after_json`
+  `owner_allocations`, the summary `"<asset> ownership updated to ... (was ...)"`, and actor/source
+  (`web` for cookie sessions; `source="agent"` with the agent token name for bearer calls).
+  Ownership-only changed asset PATCH writes that event instead of generic `asset.updated`;
+  metadata-only PATCH writes `asset.updated`; combined edits write both; ownership-only
+  no-op/empty PATCH writes none. Update paths lock the asset row on PostgreSQL
+  (`SELECT ... FOR UPDATE`; SQLite single-writer ignores it) so concurrent edits serialize and
+  audit before/after stays current (SQLite last-writer-wins). CSRF applies to cookie PATCHes;
+  bearer tokens need `wealth:write` for PATCH and `wealth:read` for GET (403
+  `insufficient_scope` otherwise); cross-household IDs return 404.
+- **CSV and JSON:** the CSV `assets` import template keeps its `owner_allocations` JSON object
+  column and applies the same rules (whole-number positive shares totaling 100 when non-empty;
+  `{}`/blank = Unassigned; existing active or inactive household owners canonicalized; duplicate
+  canonical names rejected per row). JSON backup import intentionally retains a broader rule:
+  it accepts any finite numeric shares 0–100 per entry and preserves stored allocations as-is
+  (including zero/partial/fractional values), so it can introduce such allocations from either
+  legacy or new backups; use the API, dedicated `/owners` endpoint, CSV import or UI when strict
+  positive whole-number 100% validation is required.
+
 ### Sessions and password change
 
 ```sh

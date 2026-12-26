@@ -407,6 +407,8 @@ def _prepare_asset(
     allocations = _parse_json_object(raw, "owner_allocations", problems)
     if len(allocations) > 100:
         problems.append(("owner_allocations", "too many owner allocations (max 100)"))
+    shares_valid = True
+    share_total = 0
     for owner_name, share in allocations.items():
         owner_text = str(owner_name).strip()
         if not owner_text:
@@ -416,6 +418,7 @@ def _prepare_asset(
                 ("owner_allocations", f"{_short(owner_text)}: owner name is too long (max 80)")
             )
         if isinstance(share, bool) or not isinstance(share, int):
+            shares_valid = False
             problems.append(
                 (
                     "owner_allocations",
@@ -423,12 +426,27 @@ def _prepare_asset(
                 )
             )
         elif share < 0 or share > 100:
+            shares_valid = False
             problems.append(
                 (
                     "owner_allocations",
                     f"{_short(owner_text)}: share must be between 0 and 100",
                 )
             )
+        elif share == 0:
+            shares_valid = False
+            problems.append(
+                (
+                    "owner_allocations",
+                    f"{_short(owner_text)}: share must be greater than 0",
+                )
+            )
+        else:
+            share_total += share
+    if allocations and shares_valid and share_total != 100:
+        problems.append(
+            ("owner_allocations", f"owner shares must total 100% (got {share_total}%)")
+        )
     acquired_on = _parse_date(raw, "acquired_on", problems)
     invested = _parse_int(
         raw, "invested_paise", problems, default=0, minimum=0, maximum=INT64_MAX

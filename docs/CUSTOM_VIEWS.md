@@ -82,6 +82,11 @@ viewId?)`, `listPolicies(status, owner?, viewId?)`.
   to the selected view's total assets.
 - **Household (no owner/view)** still sums everything including unassigned and other members.
 - Single `owner=` behaviour is unchanged (now expressed as a one-member selection).
+- All combined calculations read the current `assets.owner_allocations` live; correcting a
+  split on an existing asset (`PATCH /assets/{id}` or `/assets/{id}/owners`) immediately changes
+  view net worth/list values after the next read, while historical monthly snapshots stay as
+  recorded. Split validation allows `{}` (Unassigned) or positive whole-number household-owner
+  percentages totaling 100; see `docs/API_AND_MCP.md`.
 
 ### Asset list (`services/assets.py::list_assets_for_owner(..., owners=...)`)
 
