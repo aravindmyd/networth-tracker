@@ -7,12 +7,14 @@ export const API_BASE = '/api/v1';
 export class ApiError extends Error {
   status: number;
   detail: string;
+  retryAfterSeconds: number | null;
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, retryAfterSeconds: number | null = null) {
     super(detail);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -23,8 +25,39 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+function waitLabel(seconds: number): string {
+  if (seconds >= 60) {
+    const minutes = Math.ceil(seconds / 60);
+    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  }
+  return `${Math.max(1, seconds)} ${seconds === 1 ? 'second' : 'seconds'}`;
+}
+
+function parseRetryAfter(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds);
+  const date = Date.parse(value);
+  if (!Number.isNaN(date)) {
+    const remaining = Math.ceil((date - Date.now()) / 1000);
+    return remaining > 0 ? remaining : null;
+  }
+  return null;
+}
+
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.detail;
+  if (error instanceof ApiError) {
+    if (error.status === 429 && error.retryAfterSeconds !== null) {
+      const rawBase = error.detail.replace(/\s*Try again later\.?$/i, '').trim();
+      const base = rawBase
+        ? /[.!?]$/.test(rawBase)
+          ? rawBase
+          : `${rawBase}.`
+        : 'Too many attempts.';
+      return `${base} Try again in ${waitLabel(error.retryAfterSeconds)}.`;
+    }
+    return error.detail;
+  }
   if (error instanceof Error && error.message) return error.message;
   return 'Something went wrong. Try again.';
 }
@@ -105,7 +138,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (!response.ok) {
-    throw new ApiError(response.status, await extractError(response, `Request failed (${response.status}).`));
+    const detail = await extractError(response, `Request failed (${response.status}).`);
+    const retryAfterSeconds =
+      response.status === 429 ? parseRetryAfter(response.headers.get('retry-after')) : null;
+    throw new ApiError(response.status, detail, retryAfterSeconds);
   }
 
   if (response.status === 204) return undefined as T;
@@ -128,10 +164,10 @@ async function downloadFile(path: string): Promise<{ blob: Blob; filename: strin
     throw new ApiError(401, detail);
   }
   if (!response.ok) {
-    throw new ApiError(
-      response.status,
-      await extractError(response, `Download failed (${response.status}).`),
-    );
+    const detail = await extractError(response, `Download failed (${response.status}).`);
+    const retryAfterSeconds =
+      response.status === 429 ? parseRetryAfter(response.headers.get('retry-after')) : null;
+    throw new ApiError(response.status, detail, retryAfterSeconds);
   }
   const disposition = response.headers.get('content-disposition') ?? '';
   const match = /filename="([^"]+)"/.exec(disposition);
@@ -154,6 +190,16 @@ export interface User {
 export interface AuthOut {
   user: User;
   csrf_token: string;
+}
+
+export interface Session {
+  id: number;
+  created_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  ip: string | null;
+  user_agent: string | null;
+  current: boolean;
 }
 
 export interface Owner {
@@ -593,6 +639,9 @@ export const api = {
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ status: string }>('/auth/password', { method: 'POST', body }),
+  listSessions: () => request<Session[]>('/auth/sessions'),
+  revokeSession: (id: number) =>
+    request<{ status: string }>(`/auth/sessions/${id}`, { method: 'DELETE' }),
 
   // Net worth
   netWorth: (owner?: string, viewId?: number | null) => {

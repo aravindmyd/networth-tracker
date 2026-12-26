@@ -125,6 +125,25 @@ export function formatDate(value: string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
+/** Date and 24-hour time in Asia/Kolkata from an API timestamp, e.g. "26/12/2026, 14:05 IST". */
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(value);
+  const date = new Date(hasZone ? value : `${value.replace(' ', 'T')}Z`);
+  if (Number.isNaN(date.getTime())) return formatDate(value);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('day')}/${get('month')}/${get('year')}, ${get('hour')}:${get('minute')} IST`;
+}
+
 /** Short calendar date for compact tables, e.g. "05 Jan 2019". */
 export function formatShortDate(value: string | null | undefined): string {
   if (!value) return '—';

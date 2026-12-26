@@ -70,7 +70,11 @@ export default function LoginPage() {
               placeholder="you@example.com"
             />
           </Field>
-          <Field label="Password" htmlFor="login-password">
+          <Field
+            label="Password"
+            htmlFor="login-password"
+            hint="Older shorter passwords still work. If yours is weak, change it in Settings → Change password after signing in."
+          >
             <input
               id="login-password"
               className="input"
