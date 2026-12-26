@@ -1,4 +1,4 @@
-"""APScheduler wiring: daily metal-rate refresh, reminders and month-end snapshot (Asia/Kolkata)."""
+"""APScheduler wiring: metal-rate refresh, reminders, monthly investments and month-end snapshot."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 from wealthtracker.config import Settings
 from wealthtracker.db import session_factory
 from wealthtracker.services import history as history_service
+from wealthtracker.services import investments as investments_service
 from wealthtracker.services import metal_rates as metal_rates_service
 from wealthtracker.services import reminders as reminders_service
 
@@ -56,6 +57,25 @@ async def run_reminders(settings: Settings | None = None) -> None:
         logger.exception("Daily reminder job failed; in-app upcoming obligations remain available")
 
 
+async def run_monthly_investments() -> None:
+    """Create due fixed monthly investment contributions. Never raises."""
+    try:
+        async with session_factory()() as session:
+            summary = await investments_service.run_monthly_investments(session)
+        logger.info(
+            "Monthly investments finished: %s households, %s checked, %s created, %s skipped, %s errors",
+            summary.households,
+            summary.assets_checked,
+            summary.created,
+            summary.skipped,
+            summary.errors,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception(
+            "Monthly investment job failed; contributions can still be recorded manually"
+        )
+
+
 def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
     settings = settings or Settings()
     scheduler = AsyncIOScheduler(timezone=TIMEZONE)
@@ -80,6 +100,14 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
         CronTrigger(hour=8, minute=0, timezone=TIMEZONE),
         id="send_reminders",
         kwargs={"settings": settings},
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        run_monthly_investments,
+        CronTrigger(hour=9, minute=0, timezone=TIMEZONE),
+        id="monthly_investments",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

@@ -654,6 +654,18 @@ class InvestmentTransactionOut(BaseModel):
     realised_gain_paise: int
 
 
+class MonthlyInvestmentPlanOut(BaseModel):
+    """Current-month state of an investment account's optional fixed monthly plan."""
+
+    amount_paise: int
+    month: str
+    status: Literal["unset", "inactive", "pending", "recorded", "skipped"]
+    source: Literal["auto", "manual"] | None = None
+    recorded_transaction_id: int | None = None
+    recorded_paise: int | None = None
+    recorded_on: date | None = None
+
+
 class InvestmentSummaryOut(BaseModel):
     transactions: list[InvestmentTransactionOut]
     total_contributions_paise: int
@@ -664,6 +676,7 @@ class InvestmentSummaryOut(BaseModel):
     gain_paise: int
     simple_return_pct: str | None
     xirr_pct: str | None
+    monthly_plan: MonthlyInvestmentPlanOut
 
 
 # --- Import / export ---

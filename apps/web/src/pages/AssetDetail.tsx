@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import {
   api,
@@ -1910,15 +1910,41 @@ function InvestmentPanel({
   const [confirmMonthly, setConfirmMonthly] = useState(false);
 
   const today = todayISO();
-  const monthKey = today.slice(0, 7);
+  const monthlyPlan = summary?.monthly_plan;
+  const monthKey = monthlyPlan?.month ?? today.slice(0, 7);
   const monthLabel = formatMonth(monthKey);
   const monthlyAmount = asset.monthly_investment_paise ?? 0;
-  const monthlyDone = (summary?.transactions ?? []).find(
+  const fallbackMonthlyDone = (summary?.transactions ?? []).find(
     (item) =>
       item.kind === 'investment' &&
       item.note === MONTHLY_INVESTMENT_NOTE &&
       item.on.slice(0, 7) === monthKey,
   );
+  const monthlyDone =
+    monthlyPlan?.status === 'recorded'
+      ? {
+          amount_paise: monthlyPlan.recorded_paise ?? monthlyAmount,
+          on: monthlyPlan.recorded_on ?? '',
+        }
+      : monthlyPlan
+        ? undefined
+        : fallbackMonthlyDone;
+  const monthlyPlanStatus =
+    monthlyPlan?.status ??
+    (monthlyAmount <= 0
+      ? 'unset'
+      : monthlyDone
+        ? 'recorded'
+        : active
+          ? 'pending'
+          : 'inactive');
+  const monthlyPlanSource = monthlyPlan?.source ?? (monthlyDone ? 'manual' : null);
+
+  useEffect(() => {
+    if (monthlyPlanStatus !== 'pending' || !active || monthlyAmount <= 0) {
+      setConfirmMonthly(false);
+    }
+  }, [monthlyPlanStatus, active, monthlyAmount]);
 
   const monthOptions = Array.from(
     new Set((summary?.transactions ?? []).map((item) => item.on.slice(0, 7))),
@@ -2061,6 +2087,7 @@ function InvestmentPanel({
           ? `Monthly investment set to ${formatInr(parsed)}.`
           : 'Monthly investment cleared.',
       );
+      reload();
       onAssetChanged();
     } catch (err) {
       setMonthlyError(errorMessage(err));
@@ -2143,7 +2170,28 @@ function InvestmentPanel({
 
           <section className="panel monthly-plan" aria-label="Monthly investment">
             <div className="monthly-plan-head">
-              <h3 className="serif form-subhead">Monthly investment</h3>
+              <div className="monthly-plan-title">
+                <h3 className="serif form-subhead">Monthly investment</h3>
+                {summary && monthlyAmount > 0 && (
+                  <span
+                    className={`status-pill ${
+                      monthlyPlanStatus === 'recorded' ? 'status-active' : 'status-muted'
+                    }`}
+                  >
+                    {monthlyPlanStatus === 'recorded'
+                      ? monthlyPlanSource === 'auto'
+                        ? 'Auto-recorded'
+                        : 'Recorded'
+                      : monthlyPlanStatus === 'pending'
+                        ? 'Pending'
+                        : monthlyPlanStatus === 'skipped'
+                          ? 'Skipped this month'
+                          : monthlyPlanStatus === 'inactive'
+                            ? 'Paused'
+                            : 'Not set'}
+                  </span>
+                )}
+              </div>
               {!editingMonthly && (
                 <button
                   type="button"
@@ -2169,7 +2217,7 @@ function InvestmentPanel({
                 <Field
                   label="Fixed monthly amount (₹)"
                   htmlFor="investment-monthly-amount"
-                  hint="Leave blank or 0 to clear the monthly plan."
+                  hint="Leave blank or 0 to clear the monthly plan. Active assets auto-record it monthly."
                 >
                   <input
                     id="investment-monthly-amount"
@@ -2208,12 +2256,18 @@ function InvestmentPanel({
                     <span className="muted small">per month</span>
                   </div>
                   <p className="hint">
-                    {monthlyDone
-                      ? `Recorded for ${monthLabel}: ${formatInr(monthlyDone.amount_paise)} on ${formatDate(monthlyDone.on)}.`
-                      : `One-click investment for ${monthLabel}.`}
+                    {monthlyPlanStatus === 'recorded' && monthlyDone
+                      ? `${monthlyPlanSource === 'auto' ? 'Auto-recorded' : 'Recorded'} for ${monthLabel}: ${formatInr(monthlyDone.amount_paise)} on ${formatDate(monthlyDone.on)}.`
+                      : monthlyPlanStatus === 'pending'
+                        ? `Scheduled to auto-invest for ${monthLabel} on the daily 09:00 IST check. You can record it now instead.`
+                        : monthlyPlanStatus === 'skipped'
+                          ? `Auto-investment already ran for ${monthLabel}, but the entry was edited or removed. It won't be auto-added again this month; use Add a ledger entry if you still want it.`
+                          : monthlyPlanStatus === 'inactive'
+                            ? `Monthly plan is paused while this asset is not active.`
+                            : `One-click investment for ${monthLabel}.`}
                   </p>
                 </div>
-                {!monthlyDone && active && (
+                {monthlyPlanStatus === 'pending' && active && (
                   <button
                     type="button"
                     className="btn"
@@ -2229,8 +2283,8 @@ function InvestmentPanel({
               </div>
             ) : (
               <p className="hint">
-                Set a fixed monthly amount to get a one-click monthly investment button for{' '}
-                {monthLabel}.
+                Set a fixed monthly amount to auto-invest each month (daily 09:00 IST check), or
+                use the one-click button for {monthLabel}.
               </p>
             )}
 
@@ -2239,7 +2293,7 @@ function InvestmentPanel({
               <ErrorNote message={monthlyError} />
             )}
 
-            {confirmMonthly && monthlyAmount > 0 && (
+            {confirmMonthly && monthlyPlanStatus === 'pending' && active && monthlyAmount > 0 && (
               <div className="confirm-box monthly-confirm" role="group" aria-label="Confirm monthly investment">
                 <p>
                   Record {formatInr(monthlyAmount)} as an investment in {asset.name} dated today (

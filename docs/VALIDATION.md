@@ -8,22 +8,47 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 319 passed
+just test        # pytest -q  → currently 338 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the combined Batch 1 milestone: **319 passed**, `ruff` clean, `mypy` clean,
+Expected after the combined Batch 1 + recurring-investments checkpoint: **338 passed**, `ruff` clean, `mypy` clean,
 SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
 email delivery is attempted in tests. Integration tests run against SQLite; the per-household
 `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
 reruns, not by a multi-worker PostgreSQL race test. See the OAuth validation section below for
 exact OAuth checks run.
-SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
-email delivery is attempted in tests. Integration tests run against SQLite; the per-household
-`SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
-reruns, not by a multi-worker PostgreSQL race test. See the OAuth validation section below for
-exact OAuth checks run.
+
+### Recurring monthly investments validation (2026-12-26)
+
+Actual results after issue #25 (daily monthly-investment scheduler, `monthly_plan` API state,
+Investment account UI state/notes; no database migration and no new Alembic revision):
+- `ruff check src tests` — all checks passed.
+- `mypy src` — success, no issues found in 70 source files.
+- `pytest -q` — **338 passed**, including `tests/integration/test_monthly_investments.py` for
+  fixed-date Asia/Kolkata month boundaries, idempotent reruns, manual one-click respect,
+  unrelated-note investments not suppressing the plan, catch-up within the current month
+  (including after a same-month value update) and skipped missed closed months, note-edit
+  skip / amount-edit auto retention / auto-removal skip then next-month resume, manual
+  one-click removal returning to pending then auto-created, SQLite rowid-reuse manual
+  replacement source=`manual` regression, unset/zero/non-ledger/archived/sold skips,
+  multiple households/assets with post-flush per-asset savepoint rollback, household
+  commit-failure rollback with committed-only run summary counts, redemption replay
+  interaction, `asset.investment` system/scheduler audit fingerprints, API `monthly_plan`
+  states (`pending`/`recorded` manual and auto/`skipped`/`unset`/`inactive`), PostgreSQL
+  `FOR UPDATE` lock SQL, and non-raising scheduler wrapper. The existing scheduler
+  registration test (`tests/integration/test_metals_service.py::
+  test_background_jobs_are_scheduled_in_kolkata_time`) asserts `monthly_investments` at
+  09:00 IST while existing job ids/times are unchanged.
+- `npm run typecheck && npm run build` — passed (Vite production build succeeded; only the
+  existing chunk-size advisory was printed).
+- `npm run test:navigation` — 3 navigation tests passed.
+- `git diff --check` — clean.
+- SQLite integration tests only; PostgreSQL row-lock behavior is verified by compiled SQL and
+  dedupe reruns, not a live multi-worker race. No network/email calls. No manual browser/headless
+  UI smoke was performed for this change; the AssetDetail UI was typechecked and included in
+  the production build.
 
 ### CSV history/reference import validation (2026-12-26)
 
@@ -482,7 +507,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Daily reminder job, in-app notifications and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)
 - [ ] Optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
-- [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers
+- [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; per-member investment sub-ledgers
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
 - [ ] Import of existing sheet data + export/backup + import UI
 - [ ] PWA/offline, automated browser E2E in CI

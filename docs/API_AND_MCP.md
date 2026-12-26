@@ -279,6 +279,73 @@ reconciled against current entity state, shaped like:
   at-least-once in the rare crash-after-provider-accept-before-commit window; see `docs/LLD.md`
   §11 for exact guarantees/limits.
 
+### Recurring monthly investments
+
+NPS/EPF/stocks/mutual-fund accounts with `monthly_investment_paise > 0` are automated by the
+daily `monthly_investments` scheduler job at **09:00 IST** (Asia/Kolkata), with no schema
+migration and no network/email side effects.
+
+- For every active ledger asset with a positive fixed amount, the job adds one normal
+  `investment` ledger transaction (`amount_paise = monthly_investment_paise`, note
+  `"Monthly investment"`, dated that run's business day) if the current business month has no
+  matching entry and no prior auto-run marker. Existing manual one-click entries are respected;
+  reruns in the same month are no-ops.
+- Only the current business month is processed: a missed run earlier in the month catches up on
+  the next daily run, while a fully missed closed month is skipped (no retroactive backfill).
+  Archived/sold assets, non-ledger categories and zero/unset amounts are skipped.
+- Exact edit/removal behavior: an amount- or date-only edit to an auto entry keeps the same
+  creation fingerprint and stays `recorded`/`auto` with no duplicate; editing its note away
+  from `"Monthly investment"` leaves the month `skipped` and the job does not recreate it;
+  removing an auto entry also leaves the month `skipped` until next month. Editing a manual
+  entry's note away from `"Monthly investment"` or removing it has no auto marker, so if no
+  matching entry remains the month returns to `pending` and the next run can auto-create it. A manual replacement after deleting an auto entry (even when SQLite
+  reuses the deleted rowid) reports `source: "manual"` via the fingerprint.
+- Auto entries record an `activity_events` audit row with action `asset.investment`,
+  `source: "system"`, `actor: "scheduler"`, and `after_json` containing
+  `monthly_investment: true`, `month`, `transaction_id`, `transaction_fingerprint` (`id`,
+  `asset_id`, `kind`, `note`, normalized `created_at`), `amount_paise` and
+  `dedupe_key: "monthly_investment:asset:<asset_id>:<YYYY-MM>"`. The marker also provides
+  idempotency. Households are processed under a `SELECT ... FOR UPDATE` lock on PostgreSQL
+  with per-asset savepoints; SQLite ignores row locks (run one process) and gets an explicit
+  outer transaction before savepoints so a released savepoint cannot commit early. A narrow
+  concurrent manual-add-vs-scheduler race remains because the manual HTTP endpoint does not
+  take the household lock (concurrent scheduler workers are serialized on PostgreSQL and
+  deduped by the marker); a household commit failure rolls back all its assets and is not
+  counted as created.
+
+`GET /api/v1/assets/{id}/investment` now includes a `monthly_plan` object derived from the
+asset plan, this month's ledger rows and the marker:
+
+```json
+{
+  "monthly_plan": {
+    "amount_paise": 200000,
+    "month": "2026-12",
+    "status": "recorded",
+    "source": "auto",
+    "recorded_transaction_id": 42,
+    "recorded_paise": 200000,
+    "recorded_on": "2026-12-01"
+  }
+}
+```
+
+- `status`: `unset` (amount 0), `recorded` (matching `"Monthly investment"` investment entry
+  exists in the month; takes precedence even if the asset was later archived), `inactive`
+  (asset archived/sold with no current-month entry, plan paused), `pending` (active plan due
+  this month), `skipped` (auto-run already processed this month and no matching current-month
+  entry remains, e.g. auto note edited away or auto entry removed; not re-added this month).
+- `source` (for `recorded`): `auto` only when the matched row's full creation fingerprint
+  matches the auto marker (amount/date edits keep the same row identity); `manual` when
+  recorded by the user (including the existing one-click **Invest ₹X for <Month>** action,
+  confirmation, or a replacement row that reuses a deleted SQLite rowid). Regular
+  contributions with other notes remain extra and do not suppress the monthly plan.
+  `recorded_transaction_id`/`recorded_paise`/`recorded_on` identify the matching row; all are
+  `null` when not recorded.
+- Manual `POST/PATCH/DELETE /api/v1/assets/{id}/investment-transactions` still work normally,
+  so users can record, adjust or remove monthly contributions manually. Manual entry dates,
+  ledger replay/redemption validation and active-asset rules are unchanged.
+
 ## MCP server
 
 - **Endpoint:** `https://<your-host>/mcp/` (Streamable HTTP transport; the app redirects

@@ -372,6 +372,23 @@ export interface InvestmentTransaction {
   realised_gain_paise: number;
 }
 
+export type MonthlyInvestmentPlanStatus =
+  | 'unset'
+  | 'inactive'
+  | 'pending'
+  | 'recorded'
+  | 'skipped';
+
+export interface MonthlyInvestmentPlan {
+  amount_paise: number;
+  month: string;
+  status: MonthlyInvestmentPlanStatus;
+  source: 'auto' | 'manual' | null;
+  recorded_transaction_id: number | null;
+  recorded_paise: number | null;
+  recorded_on: string | null;
+}
+
 export interface InvestmentSummary {
   transactions: InvestmentTransaction[];
   total_contributions_paise: number;
@@ -382,6 +399,7 @@ export interface InvestmentSummary {
   gain_paise: number;
   simple_return_pct: string | null;
   xirr_pct: string | null;
+  monthly_plan: MonthlyInvestmentPlan;
 }
 
 export interface InvestmentTransactionInput {
