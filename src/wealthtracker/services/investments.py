@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,10 +29,14 @@ from wealthtracker.domain.investments import (
     KIND_REDEMPTION,
     KIND_VALUE_UPDATE,
     InvestmentEntry,
+    format_share_pct,
+    parse_member_shares,
     summarize_investment,
+    summarize_member_investments,
+    xirr_with_coverage,
 )
 from wealthtracker.domain.money import paise
-from wealthtracker.models import ActivityEvent, Asset, Household, InvestmentTransaction
+from wealthtracker.models import ActivityEvent, Asset, Household, InvestmentTransaction, Owner
 from wealthtracker.schemas import InvestmentTransactionCreate
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
@@ -547,6 +552,145 @@ async def get_investment_summary(
             }
             for txn, row in zip(transactions, rows, strict=True)
         ],
+    }
+
+
+async def get_investment_member_ledgers(
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    *,
+    owner: str | None = None,
+    today: date | None = None,
+) -> dict:
+    """Derive per-member sub-ledgers from the household ledger and current ownership shares.
+
+    Historical flows are scaled by the asset's current ``owner_allocations`` split (same
+    semantics as owner-filtered net worth/asset lists). Validated splits sum to 100% and member
+    totals reconcile penny-exact to the household ledger; the household block is always the
+    full account ledger. An optional case-insensitive ``owner`` filter narrows the returned
+    ``members`` list only; reconciliation still describes the full ownership split.
+    """
+    asset = await _get_asset(session, asset_id, household_id)
+    transactions = await _transactions(session, asset.id)
+    entries = [_to_entry(txn) for txn in transactions]
+    as_of = today or business_today()
+    try:
+        summary = summarize_investment(entries, as_of)
+        shares = parse_member_shares(asset.owner_allocations or {})
+        members = summarize_member_investments(entries, shares, as_of)
+    except ValueError as exc:
+        raise DomainError(str(exc)) from exc
+
+    household_xirr, household_flow_count, household_covered = xirr_with_coverage(entries, as_of)
+    household = {
+        "total_contributions_paise": int(summary["total_contributions_paise"]),
+        "total_redemptions_paise": int(summary["total_redemptions_paise"]),
+        "total_realised_gain_paise": int(summary["total_realised_gain_paise"]),
+        "invested_paise": int(summary["invested_paise"]),
+        "current_value_paise": int(summary["current_value_paise"]),
+        "gain_paise": int(summary["gain_paise"]),
+        "simple_return_pct": summary["simple_return_pct"],
+        "xirr_pct": household_xirr,
+        "xirr_cash_flow_count": household_flow_count,
+        "xirr_covered": household_covered,
+    }
+
+    owners = list(
+        (
+            await session.execute(
+                select(Owner).where(Owner.household_id == household_id).order_by(Owner.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    active_by_key: dict[str, bool] = {}
+    for row in owners:
+        key = row.name.strip().casefold()
+        if key in active_by_key:
+            active_by_key[key] = False
+        else:
+            active_by_key[key] = bool(row.active)
+    for member in members:
+        key = str(member["owner"]).strip().casefold()
+        member["owner_active"] = active_by_key.get(key, False)
+
+    share_total = sum((share for _, share in shares), Decimal(0))
+    if not shares or share_total <= 0:
+        ownership_state = "unassigned"
+    elif share_total == Decimal(100):
+        ownership_state = "allocated"
+    elif share_total < Decimal(100):
+        ownership_state = "partial"
+    else:
+        ownership_state = "over_allocated"
+    unallocated_share = max(Decimal(0), Decimal(100) - share_total)
+
+    member_value_total = sum(int(m["current_value_paise"]) for m in members)
+    member_invested_total = sum(int(m["invested_paise"]) for m in members)
+    member_contributions_total = sum(int(m["total_contributions_paise"]) for m in members)
+    member_redemptions_total = sum(int(m["total_redemptions_paise"]) for m in members)
+    member_gain_total = sum(int(m["gain_paise"]) for m in members)
+    value_difference = int(household["current_value_paise"]) - member_value_total
+    invested_difference = int(household["invested_paise"]) - member_invested_total
+    contributions_difference = (
+        int(household["total_contributions_paise"]) - member_contributions_total
+    )
+    redemptions_difference = (
+        int(household["total_redemptions_paise"]) - member_redemptions_total
+    )
+    gain_difference = int(household["gain_paise"]) - member_gain_total
+    reconciles = all(
+        difference == 0
+        for difference in (
+            value_difference,
+            invested_difference,
+            contributions_difference,
+            redemptions_difference,
+            gain_difference,
+        )
+    )
+    reconciliation = {
+        "share_total_pct": format_share_pct(share_total),
+        "unallocated_share_pct": format_share_pct(unallocated_share),
+        "member_current_value_total_paise": member_value_total,
+        "member_invested_total_paise": member_invested_total,
+        "value_difference_paise": value_difference,
+        "invested_difference_paise": invested_difference,
+        "contributions_difference_paise": contributions_difference,
+        "redemptions_difference_paise": redemptions_difference,
+        "gain_difference_paise": gain_difference,
+        "reconciles": reconciles,
+    }
+
+    filtered_owner_text = (owner or "").strip()
+    filtered_owner = filtered_owner_text or None
+    if filtered_owner is not None:
+        owner_key = filtered_owner.casefold()
+        returned_members = [
+            member
+            for member in members
+            if str(member["owner"]).strip().casefold() == owner_key
+        ]
+    else:
+        returned_members = list(members)
+
+    return {
+        "asset_id": asset.id,
+        "asset_name": asset.name,
+        "category": asset.category,
+        "status": asset.status,
+        "as_of": as_of,
+        "ownership_state": ownership_state,
+        "filtered_owner": filtered_owner,
+        "member_count": len(returned_members),
+        "xirr_member_count": sum(
+            1 for member in returned_members if member["xirr_covered"]
+        ),
+        "household": household,
+        "members": returned_members,
+        "reconciliation": reconciliation,
     }
 
 

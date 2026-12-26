@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes; Docker Hub publishing/badges).
+**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -20,7 +20,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   income, history/snapshots/activity, owners, global owner filter, custom views, business
   capital-account ledger (XIRR/simple returns/statements), investment ledger for
   NPS/EPF/stocks/mutual funds (contributions/redemptions/value updates, monthly investment
-  plan and automatic recurring monthly investments), GoodReturns metal rates (configurable
+  plan, automatic recurring monthly investments and derived per-member sub-ledgers),
+  GoodReturns metal rates (configurable
   city, Chennai default) with scheduler/override/spot fallback, month-end auto snapshots,
   upcoming obligations, daily reminders/in-app notifications, stale-valuation indicators,
   and JSON backup/restore + CSV exports and CSV import for eight modules.
@@ -55,10 +56,10 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **518 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut/real-estate Node tests). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
+- Verification baseline: **537 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger Node tests). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
-  existing `agent_tokens` table (no migration).
+  existing `agent_tokens` table (no migration); per-member investment sub-ledgers are derived on read (no migration).
 
 ---
 
@@ -98,9 +99,9 @@ Remaining priority:
 3. **Auth/security follow-ups** (user invites/multiple logins per household; TOTP 2FA
    deferred; forced rotation for legacy weak passwords; shared rate-limit store; repository
    settings for Dependabot alerts/security updates and optional Code Scanning)
-4. **Asset-depth & loan gaps** (units/NAV, RD/FD fields, bank/cash ledgers, real-estate
-   per-sq.ft. rate, partial disposals, attachments, per-member investment sub-ledgers; owner-split
-   editing is built)
+4. **Asset-depth & loan gaps** (units/NAV, RD/FD fields, bank/cash ledgers, per-sq.ft. rate is
+   built, partial disposals, attachments; owner-split editing and derived per-member investment
+   sub-ledgers are built; per-entry historical owner attribution remains unbuilt)
 5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
    `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
@@ -373,9 +374,23 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
 - [ ] **Document attachments** for assets/loans/insurance (storage location/retention,
   access control, size/type limits, backups) — choose local/volume storage vs object store
   and document deployment impact.
-- [ ] **Per-member investment sub-ledgers** (current monthly plan supports manual one-click
-  and daily scheduled recurring contributions; per-member investment sub-ledgers remain
-  planned).
+- [x] **Per-member investment sub-ledgers** (issue #39, no migration): derived on read from
+  `investment_transactions` + current validated `owner_allocations` via
+  `GET /api/v1/assets/{id}/investment-ledger` (alias `/member-ledgers`, optional case-insensitive
+  `?owner=`); historical flows scaled by current shares (same semantics as owner-filter
+  net worth; ownership edits rescale on read while household/snapshots stay unchanged),
+  deterministic largest-remainder penny allocation with capped redemptions/losses, cost basis
+  apportioned by member cost, exact reconciliation for 100% splits, explicit Unassigned /
+  inactive owner / archived / zero-history / legacy partial or over-100 states, member XIRR
+  using scaled dated flows with `xirr_cash_flow_count`/`xirr_covered`, household totals and
+  reconciliation block; AssetDetail **By family member** tabs/stats/read-only statement with
+  keyboard arrow/Home/End semantics, loading/error/empty states and 1440/1280/1024/768/390
+  responsive layout; JSON/CSV export formats unchanged (derived on read); unit/API/service and
+  `npm run test:ledger` Node helper tests + headless Chromium axe/overflow checks.
+- [ ] **Per-entry investment owner attribution** (remaining follow-up): historical member
+  sub-ledgers apply the current split retrospectively because entries have no owner column or
+  ownership history; per-entry attribution would need a schema migration and product rules.
+- [ ] Expose investment ledger / member sub-ledger read endpoints via MCP tools/resources.
 - [ ] Category-specific asset forms/valuations for any remaining categories after the above;
   update `OWNER_FILTER`/`CUSTOM_VIEWS`/`BUSINESS_LEDGER`/`INVESTMENT_LEDGER` docs as needed.
 - [ ] If you add metric/quantity columns, keep money integer paise, use `Numeric` for rates/

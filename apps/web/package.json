@@ -16,7 +16,8 @@
     "test:chart": "node --experimental-strip-types --test tests/chart.test.mjs",
     "test:realestate": "node --experimental-strip-types --test tests/realEstate.test.mjs",
     "test:classes": "node --experimental-strip-types --test tests/assetClasses.test.mjs",
-    "test": "npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes",
+    "test:ledger": "node --experimental-strip-types --test tests/investmentLedger.test.mjs",
+    "test": "npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger",
     "test:donut": "node --experimental-strip-types --test tests/donutChart.test.mjs tests/donutInteraction.test.mjs"
   },
   "dependencies": {

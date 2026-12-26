@@ -543,6 +543,70 @@ export interface InvestmentSummary {
   monthly_plan: MonthlyInvestmentPlan;
 }
 
+export type InvestmentOwnershipState =
+  | 'unassigned'
+  | 'allocated'
+  | 'partial'
+  | 'over_allocated';
+
+export interface InvestmentLedgerTotals {
+  total_contributions_paise: number;
+  total_redemptions_paise: number;
+  total_realised_gain_paise: number;
+  invested_paise: number;
+  current_value_paise: number;
+  gain_paise: number;
+  simple_return_pct: string | null;
+  xirr_pct: string | null;
+  xirr_cash_flow_count: number;
+  xirr_covered: boolean;
+}
+
+export interface InvestmentMemberLedger {
+  owner: string;
+  share_pct: string;
+  owner_active: boolean;
+  total_contributions_paise: number;
+  total_redemptions_paise: number;
+  total_realised_gain_paise: number;
+  invested_paise: number;
+  current_value_paise: number;
+  gain_paise: number;
+  simple_return_pct: string | null;
+  xirr_pct: string | null;
+  xirr_cash_flow_count: number;
+  xirr_covered: boolean;
+  transactions: InvestmentTransaction[];
+}
+
+export interface InvestmentLedgerReconciliation {
+  share_total_pct: string;
+  unallocated_share_pct: string;
+  member_current_value_total_paise: number;
+  member_invested_total_paise: number;
+  value_difference_paise: number;
+  invested_difference_paise: number;
+  contributions_difference_paise: number;
+  redemptions_difference_paise: number;
+  gain_difference_paise: number;
+  reconciles: boolean;
+}
+
+export interface InvestmentMemberLedgers {
+  asset_id: number;
+  asset_name: string;
+  category: string;
+  status: string;
+  as_of: string;
+  ownership_state: InvestmentOwnershipState;
+  filtered_owner: string | null;
+  member_count: number;
+  xirr_member_count: number;
+  household: InvestmentLedgerTotals;
+  members: InvestmentMemberLedger[];
+  reconciliation: InvestmentLedgerReconciliation;
+}
+
 export interface InvestmentTransactionInput {
   kind: InvestmentTransactionKind;
   amount_paise: number;
@@ -1037,6 +1101,8 @@ export const api = {
       method: 'DELETE',
     }),
   getInvestmentSummary: (id: number) => request<InvestmentSummary>(`/assets/${id}/investment`),
+  getInvestmentMemberLedgers: (id: number) =>
+    request<InvestmentMemberLedgers>(`/assets/${id}/investment-ledger`),
   addInvestmentTransaction: (id: number, body: InvestmentTransactionInput) =>
     request<InvestmentTransaction>(`/assets/${id}/investment-transactions`, {
       method: 'POST',

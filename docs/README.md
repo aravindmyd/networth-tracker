@@ -38,7 +38,7 @@ installer. This page indexes the detailed docs.
 | [OWNER_FILTER.md](OWNER_FILTER.md) | Global household/member filter and per-owner values |
 | [CUSTOM_VIEWS.md](CUSTOM_VIEWS.md) | Saved groups of family members and combined calculations |
 | [BUSINESS_LEDGER.md](BUSINESS_LEDGER.md) | Business capital-account ledger, profit splits, withdrawals, XIRR, statements |
-| [INVESTMENT_LEDGER.md](INVESTMENT_LEDGER.md) | NPS/EPF/stocks/mutual-fund contribution, redemption, value updates and monthly plan |
+| [INVESTMENT_LEDGER.md](INVESTMENT_LEDGER.md) | NPS/EPF/stocks/mutual-fund contribution, redemption, value updates, monthly plan and derived per-member sub-ledgers |
 | [METAL_RATES.md](METAL_RATES.md) | Gold/silver valuation, GoodReturns city retail rates (Chennai default, configurable), spot fallback, overrides, scheduler |
 | [apps/web/README.md](../apps/web/README.md) | Frontend-specific quick reference |
 

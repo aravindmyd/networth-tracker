@@ -21,6 +21,7 @@ from wealthtracker.schemas import (
     CloseLoanRequest,
     DisposalCreate,
     EmiPaidRequest,
+    InvestmentMemberLedgersOut,
     InvestmentSummaryOut,
     InvestmentTransactionCreate,
     InvestmentTransactionOut,
@@ -282,6 +283,25 @@ async def get_investment_summary(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     return await investments_service.get_investment_summary(session, asset_id, household_id)
+
+
+@router.get(
+    "/assets/{asset_id}/investment-ledger", response_model=InvestmentMemberLedgersOut
+)
+@router.get(
+    "/assets/{asset_id}/investment-ledger/member-ledgers",
+    response_model=InvestmentMemberLedgersOut,
+)
+async def get_investment_member_ledgers(
+    asset_id: int,
+    owner: str | None = None,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Read derived per-member investment sub-ledgers for the asset ledger."""
+    return await investments_service.get_investment_member_ledgers(
+        session, asset_id, household_id, owner=owner
+    )
 
 
 @router.post(

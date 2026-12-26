@@ -35,6 +35,7 @@ npm run test:chart  # net-worth chart scale + nearest-point tests (Node)
 npm run test:donut  # allocation donut geometry/hit-test/placement + interaction tests (Node)
 npm run test:realestate  # real-estate area × rate helper tests (Node)
 npm run test:classes  # asset class labels/defaults/group/override tests (Node)
+npm run test:ledger  # member investment sub-ledger helper tests (Node)
 npm run preview     # serve dist/ on :4173 with API/MCP proxy
 ```
 

@@ -8,28 +8,30 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 518 passed
+just test        # pytest -q  → currently 537 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26 after issues #64/#37/#35 + review hardening): **518 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-26 after issues #64/#37/#35/#39 + review hardening): **537 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (77 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
-`npm run test:realestate` passes (10 Node tests) and `npm run test:classes` passes
-(7 Node tests). Reminder
+`npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (7 Node tests)
+and `npm run test:ledger` passes (6 Node tests). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
 multi-worker PostgreSQL race test. Latest migration head is `c4a7e2f1d9b3` (14 revisions; 25
-application tables). See the validation sections below for exact feature checks run.
+application tables; issue #39 adds no migration). See the validation sections below for exact
+feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **518 passed** (plus 4
-navigation, 14 SW, 12 chart, 23 donut, 10 real-estate and 7 asset-class Node tests).
+cumulative or contradictory. The current combined baseline is **537 passed** (plus 4
+navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 7 asset-class and 6 member-ledger Node
+tests).
 
 ### Asset class split — Silver / Gold Coins + Jewellery validation (2026-12-26, issue #70, no migration)
 
@@ -64,6 +66,127 @@ Coins**, adding a separate **Jewellery** class (default for `jewellery` assets),
   allocation classes remain frontend-derived (`details.asset_class` is JSON metadata), so no
   backend tests/migration were needed. Existing explicit `gold` overrides stay valid and now
   display as Silver / Gold Coins.
+
+### Per-member investment sub-ledgers validation (2026-12-26, issue #39, no migration)
+
+Actual results after adding derived per-member investment sub-ledgers over the existing
+`investment_transactions` ledger + current `owner_allocations` (no table/column/index/migration;
+Alembic head unchanged `c4a7e2f1d9b3`, 14 revisions / 25 tables):
+
+- **Implementation:** pure domain helpers in `domain/investments.py` (`parse_member_shares`,
+  `allocate_by_shares`, `summarize_member_investments`, `xirr_with_coverage`), read-only
+  service `services/investments.py::get_investment_member_ledgers`, schemas
+  `InvestmentMemberLedgersOut`/`InvestmentMemberLedgerOut`/`InvestmentLedgerTotalsOut`/
+  `InvestmentLedgerReconciliationOut`, and `GET /api/v1/assets/{id}/investment-ledger` (alias
+  `/investment-ledger/member-ledgers`, optional case-insensitive `?owner=`). Existing
+  `GET /assets/{id}/investment` response and JSON/CSV export schemas are unchanged; member
+  breakdowns are recomputed on read. `AssetDetail.tsx` adds the **By family member** panel
+  (roving-tabindex tabs with arrow/Home/End keys, member stats/tally, read-only statement,
+  loading/error/unassigned/inactive/partial/empty states); pure helpers in
+  `src/investmentLedger.ts`; styles in `theme.css`; `npm run test:ledger` wired into
+  `package.json`, `Justfile` and `.github/workflows/ci.yml`. Docs updated (`INVESTMENT_LEDGER`,
+  `API_AND_MCP`, `LLD`, `DESIGN_GUIDE`, `TODO`, `DEVELOPMENT`, this file, `CHANGELOG`).
+- **Automated checks run in the worktree:**
+  - `.venv/bin/ruff check src tests` — all checks passed.
+  - `.venv/bin/mypy src` — success, no issues found in **77 source files**.
+  - `.venv/bin/pytest -q` — **537 passed** (518 baseline + 12 new domain tests + 7 new
+    integration tests; existing investment-ledger/owner/export/import suites unchanged).
+  - `npm --prefix apps/web run typecheck` — clean.
+  - `npm --prefix apps/web run build` — passed (only the existing >500 kB chunk-size advisory;
+    SW stamped `6b78d85565c30a50`).
+  - `npm --prefix apps/web run test:navigation` — 4 passed; `test:sw` — 14 passed; `test:chart`
+    — 12 passed; `test:donut` — 23 passed; `test:realestate` — 10 passed; `test:classes` — 7
+    passed; new `test:ledger` — **6 passed** (`resolveMemberLedger`, `pruneSelectedMember`,
+    `nextMemberTabIndex`, `ownershipNotice` incl. fractional/fallback cases,
+    `xirrCoverageCaption` incl. `(false, 3)` plural).
+  - `git diff --check` — clean; `alembic heads` — `c4a7e2f1d9b3 (head)`; no files added/changed
+    under `migrations/` (14 revision files, 25 application tables).
+- **Review fixes (Important 1–2, Minor 3–6):**
+  - Legacy partial (`total_share < 100%`) redemption cost removal is now scaled by the same
+    ownership factor (`round_half_up(cost_removed × total_share ÷ 100)`) before member cost
+    apportionment, fixing distorted member invested/realised balances (e.g. `{"A":10}` with
+    100 contribution / 40 redemption at no gain now gives A contribution 10, redemption 4,
+    invested 6, value 6, realised 0; 50/25 gives 50/25/30/15 and realised 0).
+  - Reconciliation/member share percentages use a precision-preserving formatter instead of
+    1-decimal rounding: validated values stay one-decimal (`"100.0%"`), fractional legacy
+    splits report `"99.99%"` with `"0.01%"` unallocated or `"100.05%"` over-allocated, and
+    tiny non-zero shares/remainders are not collapsed to `0.0%`/`100.0%`; frontend
+    `ownershipNotice` also defensively avoids "0.0% is unallocated"/"100.0% (above 100%)" and
+    is tested with fractional inputs.
+  - Member tabs now all reference one stable existing `investment-member-panel` IDREF (no
+    dangling `aria-controls` for inactive tabs); `selectedMember` is pruned when its owner is
+    removed so re-adding that owner later cannot resurrect the old selection; roving-tab
+    keyboard logic is extracted to `nextMemberTabIndex` with Node tests.
+  - Added unit coverage for partial/fractional redemption cost basis, embedded-loss redemption
+    (cost removed > redemption / negative realised gain), negative member XIRR, seven-owner
+    larger rounding sequences, and fractional formatting plus integration tests for
+    fractional partial (`99.99%`/`0.01%`) and over (`100.05%`) imports; docs corrected
+    (value-update wording now notes rounded 0-paise deltas for tiny holders and partial cost
+    scaling).
+- **New tests:**
+  - `tests/unit/domain/test_investments.py` — 12 new tests: 50/50 member statement
+    reconciliation + XIRR/coverage, 33/33/34 three-owner largest-remainder rounding with no
+    drift and cost-basis reconciliation, capped redemption preventing a negative member
+    balance in an Alabama-paradox-style rounding case, loss/value-update allocation with no
+    negative balances, value-update-only null simple return/XIRR + unassigned/empty members,
+    deterministic alphabetical penny ties and legacy partial/fractional/over-100 allocations,
+    partial and fractional partial redemption cost-basis scaling, fractional `format_share_pct`
+    boundaries, embedded-loss redemption/negative realised gain, negative member XIRR, and
+    seven-owner larger rounding sequences.
+  - `tests/integration/test_investment_member_ledgers_api.py` — 7 tests: 60/40 split
+    reconciliation/household equality/member values/cost basis/realised gain/XIRR coverage/
+    statement rows/alias/`?owner=` case-insensitive filter/ownership rescale to 50/50/
+    Unassigned clearing keeping household unchanged; three-owner rounding + inactive owner
+    flag/filter + archived asset readability; gift value-update-only + empty budget + unassigned
+    + full redemption zero-value histories; non-ledger 400/missing 404/unauthenticated 401/
+    cross-household 404/bearer `wealth:read` 200/write-only 403/malformed bearer 401; JSON
+    backup + CSV `investment_transactions` header contract and export→replace-import
+    round-trip deriving identical member ledgers; legacy partial (85%, `reconciles: false`,
+    residual unallocated) and over-100 (120%, normalised `reconciles: true`) JSON imports;
+    fractional partial (`33.33×3` = `99.99%` / `0.01%`) and fractional over (`33.35×3` =
+    `100.05%`) share formatting and member share percentages.
+- **Headless Chromium** (built SPA served single-port by FastAPI on temp SQLite; seeded
+  60/40 NPS ₹1,20,000 value with 4 entries, Unassigned stocks ₹25,000, inactive-owner EPF
+  ₹5,500, empty-history EPF, fractional-partial `33.33×3` and fractional-over `33.35×3`
+  assets, and metal-rate override; Chromium at `/usr/bin/chromium`, Playwright-core, external
+  non-app request errors filtered): **44/44 checks passed** —
+  - 60/40 NPS showed two tabs `Aravindh 60.0%` / `Jothika 40.0%` and household ledger still
+    visible (`₹1,20,000`); Aravindh panel showed share value `₹72,000`, invested/remaining cost
+    `₹60,000` (`₹90,000` contributed), total gain `₹18,000`, simple return `20.0%`, XIRR `23.4%`
+    with `4 dated flows`, tally `₹36,000` redeemed/`₹6,000` realised, and a 4-row newest-first
+    statement starting `15/10/2026 Redemption … −₹36,000`; clicking Jothika showed `₹48,000`
+    share value, `₹40,000` invested, `₹60,000` contributed, `₹24,000` redeemed, `₹4,000`
+    realised and `₹12,000` gain.
+  - Keyboard `ArrowLeft`/`ArrowRight`/`Home`/`End` changed the selected tab and moved focus
+    with roving `tabindex`/`aria-selected` semantics.
+  - Inactive owner asset showed `Maya 100.0%`, `Inactive` badge, `inactive owner` meta, `₹5,500`
+    value and `₹5,000` invested; Unassigned asset showed the explicit unassigned message, zero
+    member tabs and the household `₹25,000` unchanged; empty-history asset showed Jothika's
+    empty-transaction state and `no dated cash flows` XIRR caption.
+  - Widths 1440/1280/1024/768/390 on both allocated and unassigned views had no document/body
+    horizontal overflow (`scrollWidth == innerWidth`) and the panel stayed within the viewport;
+    390px member tabs were 40px-high touch targets.
+  - axe-core (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `best-practice`) reported **0
+    violations** at 1440px for allocated/unassigned/inactive-owner views and at 390px for
+    allocated/unassigned views; **0 page errors**, **0 application console errors**.
+  - An ownership change made externally via `PATCH /assets/1/owners` to 50/50 reflected after
+    page reload: tabs showed 50.0% each with `₹60,000` value, `₹50,000` invested and `₹75,000`
+    contributed.
+  - All member tabs referenced the single existing `investment-member-panel` IDREF (no
+    dangling `aria-controls`, one active tabpanel); fractional-partial asset showed
+    `Partial ownership`, `Ownership shares total 99.99%; 0.01% is unallocated.` and `33.33%`
+    member shares; fractional-over asset showed `Over-allocated`,
+    `Ownership shares total 100.05% (above 100%).` and `33.35%` shares.
+  - Removing the selected Jothika owner through the Edit asset ownership editor fell back to
+    Aravindh (the remaining member); re-adding Jothika at 50/50 left Aravindh selected rather
+    than resurrecting the stale Jothika selection.
+- **Caveats:** headless Chromium only (no live screen reader/physical mobile); SQLite test
+  database only (no live PostgreSQL run — no SQL/schema changes in this feature); per-member
+  sub-ledgers use the current ownership split retrospectively (no per-entry owner column or
+  historical ownership snapshots), so changing a split rescales historical member flows while
+  household totals/monthly snapshots stay as recorded; legacy JSON-imported partial/over-100
+  allocations follow the documented rules; XIRR inherits existing `domain/returns.py`
+  solution/rounding behaviour; MCP tools do not expose these read endpoints yet.
 
 ### Real-estate current rate per sq.ft. valuation validation (2026-12-26, issue #35, no migration; review fixes included)
 
@@ -1152,6 +1275,8 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, scheduler registration/id set and Asia/Kolkata times for 10:00 IST `daily_metal_rate_refresh`, 23:55 `month_end_snapshot`, 08:00 IST `send_reminders` and 09:00 IST `monthly_investments` |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 | `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
+| `tests/integration/test_investment_member_ledgers_api.py` | derived per-member investment sub-ledgers API: 60/40 reconciliation/statement/XIRR coverage/owner filter/ownership-change rescale/Unassigned household preservation, three-owner rounding + inactive owner + archived asset, gift/empty/unassigned/full-redemption states, validation/tenant isolation/bearer scopes, JSON + CSV export/import contract/round-trip, legacy partial/over-allocated JSON imports, fractional partial/over formatting (7 tests) |
+| `apps/web/tests/investmentLedger.test.mjs` | member-ledger frontend helpers: selected-member fallback/pruning, roving tab keyboard index wrapping, ownership partial/over-allocated/fractional/mismatch notices and XIRR coverage captions (6 Node tests, `npm run test:ledger`) |
 | `tests/integration/test_views_api.py` | custom view CRUD + validation (name/members/duplicate/unknown/remove), owner+view conflict 400 across endpoints, combined net worth (summed shares, business ledger capital, loans, per-owner latest income, asset lines/share %), combined assets with category filter, combined loans with type filter, combined insurance, view update re-derived owner equivalence, removed view 404 |
 | `tests/integration/test_convenience_api.py` | Quick mark EMI paid API: scheduled split, outstanding/remaining/payment updates, sequential EMIs, no pending EMI, gold/no schedule and closed loan rejection; monthly investment setting on assets (PATCH/create validation, non-ledger rejected, quick contribution via investment transaction) |
 | `tests/integration/test_monthly_investments.py` | Recurring monthly investment scheduler: Asia/Kolkata month boundaries, idempotent reruns, manual one-click respect, unrelated-note contributions, catch-up/missed-month skips, note-edit/removal auto vs manual semantics, SQLite rowid-reuse replacement, savepoint/household rollback counts, audit fingerprints, `monthly_plan` states, non-raising scheduler wrapper and PostgreSQL `FOR UPDATE` SQL |
@@ -1184,11 +1309,12 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26 after issues #64/#37/#35 + review hardening) is **518 passed**. `ruff check
-  src tests` clean, `mypy src` clean (77 source files), `npm run typecheck` and `npm run build`
-  clean for `apps/web`, `npm run test:navigation` (4 Node tests), `npm run test:sw` (14 Node
-  tests), `test:chart` (12 Node tests), `test:donut` (23 Node tests) and `test:realestate`
-  (10 Node tests) pass, migration tests pass.
+  combined baseline (verified 2026-12-26 after issues #64/#37/#35/#39 + review hardening) is
+  **537 passed**. `ruff check src tests` clean, `mypy src` clean (77 source files), `npm run
+  typecheck` and `npm run build` clean for `apps/web`, `npm run test:navigation` (4 Node
+  tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node tests), `test:donut` (23
+  Node tests), `test:realestate` (10 Node tests), `test:classes` (7 Node tests) and
+  `test:ledger` (6 Node tests) pass, migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).
