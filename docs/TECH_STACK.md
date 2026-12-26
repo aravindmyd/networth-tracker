@@ -15,8 +15,8 @@ Chosen technologies and current implementation notes.
 | Email | Resend-compatible API via `httpx` (optional) | reminder digests and password-reset links when `WT_EMAIL_API_KEY` is configured; skipped gracefully when blank |
 | Deps/env | `uv` | `pyproject.toml` + `uv.lock`; `.env` / `WT_*` env vars |
 | Task runner | `just` | `Justfile` (all recipes have plain-command equivalents) |
-| Packaging | Docker multi-stage image + Python wheel/sdist (Hatch) | wheel bundles built SPA + migrations; `wealth-tracker` CLI |
-| Self-hosting | Docker Compose: app + PostgreSQL 16 + Caddy HTTPS | `docker-compose.yml`, `docker-compose.build.yml`, `install.sh`, bootstrap/backup/restore scripts, GHCR image workflow |
+| Packaging | Docker multi-stage image + Python wheel/sdist (Hatch) | wheel bundles built SPA + migrations; `wealth-tracker` CLI; `linux/amd64` container images published to GHCR and (after maintainer Docker Hub repo/secrets setup) Docker Hub, which is the Compose default once published |
+| Self-hosting | Docker Compose: app + PostgreSQL 16 + Caddy HTTPS | `docker-compose.yml`, `docker-compose.build.yml` (local/arm64 build override), `install.sh`, bootstrap/backup/restore scripts, GHCR + conditional Docker Hub image workflows |
 | Tests | `pytest` + `pytest-asyncio` + `httpx` | unit (domain) + integration (API/services/MCP/security/packaging) |
 | Lint/types | `ruff` + `mypy` + `tsc --noEmit` | CI runs all three plus wheel/Docker builds |
 

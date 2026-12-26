@@ -692,9 +692,9 @@ the reminder job adds monthly stale notifications using the same valuation rule.
 |---|---|---|
 | Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
 | Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
-| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import for eight modules, upcoming obligations, stale valuations, notifications, password reset (async email, OAuth revocation, 422 sanitization, loopback fallback); reminder windows/dedupe/email mocks; monthly investment job/idempotency/API state; REST agent-token lifecycle/bearer auth/scopes/audit; PWA static serving/headers/fallback/no-store/sensitive routes/explicit route order/MCP redirect headers, shell/manifest/SW/offline files, sdist/public/scripts assets; **built, 383 tests total** |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import for eight modules, upcoming obligations, stale valuations, notifications, password reset (async email, OAuth revocation, 422 sanitization, loopback fallback); reminder windows/dedupe/email mocks; monthly investment job/idempotency/API state; REST agent-token lifecycle/bearer auth/scopes/audit; PWA static serving/headers/fallback/no-store/sensitive routes/explicit route order/MCP redirect headers, shell/manifest/SW/offline files, sdist/public/scripts assets; Docker Hub/GHCR workflow YAML + Compose/installer checks; **built, 388 tests total** |
 | MCP contract | ASGI wrapper + endpoint tests | OAuth/static bearer auth (401/404, no 503 production anonymous), `/mcp/` redirect, scope-filtered `tools/list`, per-call 403 `insufficient_scope`, unknown-tool write fallback, fail-closed missing context, household binding/cross-household denial, resources, static fallback, agent audit actor/source; OAuth MCP + agent tokens covered in `tests/integration/test_oauth_mcp.py` and `tests/integration/test_agent_tokens.py` `[built]` |
-| Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build |
+| Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build, Docker Hub/GHCR workflow YAML + Compose/installer checks |
 | Migration | Alembic on disposable SQLite (CI); PostgreSQL via `just migrate` | fresh upgrade creates schema; app-level migration checks in `VALIDATION.md` |
 | Quality gates | `ruff`, `mypy` (strict checks on domain), `tsc --noEmit`, pytest | `.github/workflows/ci.yml` (`just check`) |
 
@@ -708,7 +708,7 @@ See [`VALIDATION.md`](VALIDATION.md) for the detailed test map and manual/UI smo
 - **Performance:** p95 < 300 ms for summary/list endpoints on a household dataset; indexed FKs; DB aggregation for net worth; cursor pagination.
 - **Observability:** structured logs with request id; audit log; health endpoint; error tracking hook (Sentry-compatible) `[planned]`.
 - **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention), application JSON export/import + CSV exports and CSV imports for eight modules (templates, preview, atomic commit) in Settings `[built]`; managed Postgres PITR and the original spreadsheet importer `[planned]`.
-- **Deployment:** multi-stage non-root Docker image + `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
+- **Deployment:** multi-stage non-root Docker image + `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS; Compose defaults to Docker Hub `aravindmyd/wealth-tracker` once the maintainer repo/secrets setup and first publish complete, with `WT_IMAGE` override for the GHCR mirror `ghcr.io/aravindmyd/networth-tracker` and a local source-build overlay for arm64, issues #58/#48; images are `linux/amd64` only) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ---
 
@@ -722,12 +722,12 @@ owners, change password, session list/revoke); self-service password reset (hash
 enumeration-safe request, throttling, email delivery with mocked tests, all-session revocation, SPA forgot/reset
 pages); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **383 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **388 backend tests**;
 security baseline (Argon2id policy + SecretStr masking + login throttling, secure cookies, CSRF +
 Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
 interim MCP bearer gate; `docs/SECURITY.md`); open-source packaging and home-lab deployment (MIT license,
 wheel/sdist bundling SPA + migrations + `wealth-tracker` CLI, multi-stage non-root Dockerfile,
-`docker-compose.yml` app + Postgres + Caddy HTTPS, `docker-compose.build.yml`, interactive `install.sh`, bootstrap/backup/restore scripts, GHCR image workflow, CI and
+`docker-compose.yml` app + Postgres + Caddy HTTPS (Docker Hub default once published via maintainer setup, GHCR mirror via `WT_IMAGE`, amd64 only), `docker-compose.build.yml` (source/arm64 build), interactive `install.sh`, bootstrap/backup/restore scripts, GHCR + conditional Docker Hub image workflows (Docker Hub skipped with summary notice when secrets are absent; `flavor: latest=false` on both), README Docker Hub pull-count/version badges (dynamic; populated after first publish), CI and
 community docs — `README.md`, `CONTRIBUTING.md`, `docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`,
 `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`);
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member/custom-view

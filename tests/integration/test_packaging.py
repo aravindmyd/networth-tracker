@@ -107,13 +107,14 @@ def test_home_lab_install_assets_are_present():
         assert needle in installer_text
 
     compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "ghcr.io/aravindmyd/networth-tracker" in compose
+    assert "${WT_IMAGE:-aravindmyd/wealth-tracker}:${WT_VERSION:-latest}" in compose
     assert "WT_HTTPS_PORT:-8443" in compose
     assert "caddy reverse-proxy" in compose
     assert (root / "docker-compose.build.yml").is_file()
     assert (root / "docker-compose.development.yml").is_file()
     publish = (root / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
     assert "ghcr.io" in publish and "packages: write" in publish
+    assert "aravindmyd/wealth-tracker" in publish
 
 
 def test_bootstrap_script_generates_secrets_and_preserves_existing(tmp_path):
@@ -131,6 +132,8 @@ def test_bootstrap_script_generates_secrets_and_preserves_existing(tmp_path):
     assert len(values["POSTGRES_PASSWORD"]) == 36
     assert len(values["WT_MCP_AUTH_TOKEN"]) == 64
     assert values["WT_PUBLIC_BASE_URL"] == "https://localhost:8443"
+    assert values["WT_IMAGE"] == "aravindmyd/wealth-tracker"
+    assert values["WT_VERSION"] == "latest"
     assert values["WT_DATABASE_URL"] == (
         f"postgresql+asyncpg://wealth:{values['POSTGRES_PASSWORD']}@localhost:5432/wealthtracker"
     )

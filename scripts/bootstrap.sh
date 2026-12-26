@@ -75,12 +75,19 @@ cat <<EOF
 Created $ENV_FILE with fresh secrets (mode 600).
 
 Next steps:
+  # Pull the Docker Hub image (available after maintainer setup and first publish):
+  docker compose up -d
+  # Or pull the GHCR mirror until Docker Hub is published:
+  WT_IMAGE=ghcr.io/aravindmyd/networth-tracker docker compose up -d
+  # Or build the image locally from source:
   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   Open https://localhost:8443 (accept the local Caddy certificate) or your configured
   WT_DOMAIN / WT_HTTPS_PORT.
 
-For the interactive home-lab installer (pulls the published image, writes .env and starts
-the stack), use ./install.sh instead.
+Until the Docker Hub repository is set up and .github/workflows/publish.yml succeeds,
+set WT_IMAGE=ghcr.io/aravindmyd/networth-tracker in .env or use the source build above.
+For the interactive home-lab installer (pulls an available image, falls back to GHCR or a
+source build, writes .env and starts the stack), use ./install.sh instead.
 
 Docker Compose enables MCP by default. The bearer token is WT_MCP_AUTH_TOKEN in $ENV_FILE;
 set WT_MCP_ENABLED=false there if you do not need MCP.

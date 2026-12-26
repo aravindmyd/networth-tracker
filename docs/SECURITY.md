@@ -402,6 +402,19 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
     severity; the lower-severity MEDIUM/LOW findings above still exist and remain as
     documented below the gate. Code Scanning uploads remain opt-in/disabled while
     `ENABLE_CODE_SCANNING` is unset.
+- **Container publishing** (`.github/workflows/publish.yml`): runs only on pushes to `main`
+  and `v*` tags (no pull-request or untrusted inputs), defaults to `contents: read`, and
+  grants `packages: write` only to the GHCR job using `GITHUB_TOKEN`. Runs are serialized
+  per ref without cancelling in-progress publishes (`cancel-in-progress: false`) and each
+  job times out after 30 minutes. The independent Docker Hub job uses repository secrets
+  `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` only via step-level env on its gate step and
+  login step (never job-level env, literals or `if:` expressions); the gate writes
+  `enabled=true|false` to `$GITHUB_OUTPUT` and a skip notice/summary when either secret is
+  missing, and all later steps are guarded by `steps.gate.outputs.enabled == 'true'`.
+  Checkouts disable persisted credentials. Both metadata steps set `flavor: latest=false` so
+  `v*` tags cannot retag `latest`. Live Docker Hub publishing and repository secrets are not
+  verified in this sandbox; see
+  [`DEVELOPMENT.md`](DEVELOPMENT.md#container-publishing-ghcr--docker-hub).
 - **Limits:** `pip-audit` checks locked versions against public advisory data and
   `npm audit` uses the npm registry; neither proves a package is vulnerability-free. Trivy
   covers runtime image OS/library CVEs, not the Node build stage. `ignore-unfixed: true`

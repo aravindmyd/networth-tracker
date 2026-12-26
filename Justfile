@@ -95,7 +95,7 @@ docker-run: docker-build
 up: bootstrap
 	docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
-# Pull the published image and start the home-lab stack.
+# Pull the published Docker Hub image (override WT_IMAGE for GHCR) and start the stack.
 up-image:
 	docker compose up -d
 

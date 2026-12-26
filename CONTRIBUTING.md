@@ -113,6 +113,9 @@ feedback.
 2. Bump the version in `pyproject.toml`, `apps/web/package.json`, and the FastAPI `version`
    in `src/wealthtracker/main.py` (and `cli._package_version` fallback if needed).
 3. Tag `vX.Y.Z`; build artifacts: `just package` (wheel + sdist), `just docker-build`.
+   Pushing `main` or a `v*` tag also triggers `.github/workflows/publish.yml` to publish the
+   Docker image to GHCR and (when secrets are configured) Docker Hub; one-time Docker Hub
+   repository/secrets setup is documented in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#container-publishing-ghcr--docker-hub).
 4. Update the GitHub release notes from [`CHANGELOG.md`](CHANGELOG.md) and attach the wheel
    if distributing Python packages.
 
