@@ -8,16 +8,39 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 268 passed
+just test        # pytest -q  → currently 279 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the open-source packaging milestone: **268 passed**, `ruff` clean, `mypy` clean,
+Expected after the open-source packaging milestone: **279 passed**, `ruff` clean, `mypy` clean,
 SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
 email delivery is attempted in tests. Integration tests run against SQLite; the per-household
 `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
 reruns, not by a multi-worker PostgreSQL race test.
+
+### CSV history/reference import validation (2026-12-26)
+
+Actual results after extending CSV import to `owners`, `valuations`, `loan_payments` and
+`premiums` (no database migration):
+- `ruff check src tests` — all checks passed.
+- `mypy src` — success, no issues found in 63 source files.
+- `pytest -q` — **279 passed**, including new API/service tests for quoted templates/headers,
+  dry-run rollback with no persistence/audit,
+  atomic commit and rollback (including prepayment schedule/EMI rollback), unique active
+  household parent-name resolution (unknown/ambiguous/cross-household, same names in two
+  households), owner duplicate rejection including inactive owners, valuation
+  order/backdated/existing-newer/same-date tie behavior and sold/archived rejection,
+  future/out-of-order loan payments, prepayments and premiums, `reduce_emi` and
+  over-outstanding prepayment rejection, closed-policy rejection, historical premiums not
+  advancing `next_due_on`, monthly/quarterly normal advancement, malformed/limit edge cases,
+  CSRF/Origin checks and tenant isolation.
+- `npm run typecheck && npm run build` — passed (Vite production build succeeded; only the
+  existing chunk-size advisory was printed).
+- `git diff --check` — clean.
+- No manual browser/mobile UI smoke was performed for this change; the Settings module picker
+  and hints were typechecked and included in the production build.
+>>>>>>> a91cc54 (Add CSV import for owners, valuations, payments, and premiums)
 
 ## Local run
 
@@ -306,6 +329,8 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_loan_payment_removal.py` | latest payment removal API/service: recalculated balances and schedule, final-payment/overpayment zero-state restore, reduce-tenure and reduce-emi/multiple-prepayment recast baselines, full-prepayment no-baseline rejection, gold-loan replay incl. prepayment-flagged payment, bullet principal baseline, latest-only/prepayment/closed/wrong-loan rejections, CSRF, HTTP tenant isolation, audit events, unlocking terms after removing all payments |
 | `tests/integration/test_gold_loan_cash_api.py` | Gold loan API: start/closing dates default +11 months, rate, no schedule, edit terms and re-derived closing date, invalid closing/negative rate, close with closing date; separate Bank and Cash asset categories, cash single balance default, old `bank_cash` rejected, net worth lines; asset category filter (incl. owner share, status/empty/unknown) and loan type filter (combine with status/owner, totals) |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
+| `tests/integration/test_export_import_api.py` | JSON backup round-trip, merge/replace semantics, validation/limits, CSV module exports + formula-injection guard, auth and body limit |
+| `tests/integration/test_csv_import_api.py` | CSV templates/preview/commit for `assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`: quoted templates/auth, strict UTF-8/BOM/CRLF/header/row/field/body limits, dry-run rollback/no audit, atomic rollback (including prepayment schedule/EMI), owner duplicates including inactive owners, unique active parent-name resolution (unknown/ambiguous/cross-household plus same names in two households), valuation order/dates/sold-archived guards, payment/prepayment/premium date/order/future/over-outstanding/status rules, historical vs normal premium advancement, audit counts, CSRF/Origin/tenant isolation |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
 | `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, scheduler registration/time for 10:00 IST metal refresh, 23:55 month-end snapshot and 08:00 IST `send_reminders` (Asia/Kolkata) |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |

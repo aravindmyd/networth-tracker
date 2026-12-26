@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from wealthtracker.domain.dates import add_months, business_today
+
 PASSWORD = "WealthLedger#2026"
 
 
@@ -23,6 +25,9 @@ def csrf(client) -> dict[str, str]:
 async def test_insurance_policy_and_premium(client):
     await register(client)
     headers = csrf(client)
+    today = business_today()
+    due = today.isoformat()
+    next_year = add_months(today, 12).isoformat()
 
     policy = await client.post(
         "/api/v1/insurance-policies",
@@ -34,24 +39,24 @@ async def test_insurance_policy_and_premium(client):
             "covered": "AV",
             "premium_paise": 5_261_200,
             "frequency": "annual",
-            "next_due_on": "2027-01-10",
+            "next_due_on": due,
         },
         headers=headers,
     )
     assert policy.status_code == 200, policy.text
     policy_id = policy.json()["id"]
-    assert policy.json()["next_due_on"] == "2027-01-10"
+    assert policy.json()["next_due_on"] == due
 
     premium = await client.post(
         f"/api/v1/insurance-policies/{policy_id}/premiums",
-        json={"amount_paise": 5_261_200, "on": "2027-01-10", "period_covered": "2027"},
+        json={"amount_paise": 5_261_200, "on": due, "period_covered": next_year[:4]},
         headers=headers,
     )
     assert premium.status_code == 200, premium.text
 
     refreshed = await client.get(f"/api/v1/insurance-policies/{policy_id}")
     assert refreshed.status_code == 200
-    assert refreshed.json()["next_due_on"] == "2028-01-10"
+    assert refreshed.json()["next_due_on"] == next_year
 
     policies = await client.get("/api/v1/insurance-policies")
     assert policies.status_code == 200
@@ -420,20 +425,21 @@ async def test_update_and_remove_business_transactions(client):
 async def test_remove_insurance_policy(client):
     await register(client)
     headers = csrf(client)
+    today = business_today().isoformat()
     policy = await client.post(
         "/api/v1/insurance-policies",
         json={
             "name": "LIC Health",
             "category": "health",
             "premium_paise": 2_800_000,
-            "next_due_on": "2027-01-03",
+            "next_due_on": today,
         },
         headers=headers,
     )
     policy_id = policy.json()["id"]
     paid = await client.post(
         f"/api/v1/insurance-policies/{policy_id}/premiums",
-        json={"amount_paise": 2_800_000, "on": "2027-01-03"},
+        json={"amount_paise": 2_800_000, "on": today},
         headers=headers,
     )
     assert paid.status_code == 200

@@ -505,10 +505,19 @@ async def create_asset(
     return asset
 
 
-async def record_valuation(session: AsyncSession, asset_id: int, payload: ValuationCreate) -> AssetValuation:
+async def record_valuation(
+    session: AsyncSession,
+    asset_id: int,
+    payload: ValuationCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+) -> AssetValuation:
     asset = await session.get(Asset, asset_id)
     if asset is None:
         raise NotFoundError("asset not found")
+    if asset.status != "active":
+        raise NotFoundError("asset is not active")
     if asset.category == "business":
         raise DomainError(
             "business value comes from its capital account; record investments, profits or withdrawals instead"
@@ -524,18 +533,25 @@ async def record_valuation(session: AsyncSession, asset_id: int, payload: Valuat
         source=payload.source,
         note=payload.note,
     )
-    asset.current_value_paise = payload.value_paise
-    asset.valuation_on = valuation.on
     session.add(valuation)
-    await record_activity(
-        session,
-        household_id=asset.household_id,
-        action="asset.valued",
-        summary=f"{asset.name} valued at {payload.value_paise} paise",
-        entity_type="asset",
-        entity_id=asset.id,
-    )
-    await session.commit()
+    # Always append history, but only advance the asset's current value/date when this
+    # valuation is at least as new as the stored one (same-date last write wins).
+    if asset.valuation_on is None or valuation.on >= asset.valuation_on:
+        asset.current_value_paise = payload.value_paise
+        asset.valuation_on = valuation.on
+    if audit:
+        await record_activity(
+            session,
+            household_id=asset.household_id,
+            action="asset.valued",
+            summary=f"{asset.name} valued at {payload.value_paise} paise",
+            entity_type="asset",
+            entity_id=asset.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return valuation
 
 

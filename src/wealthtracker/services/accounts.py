@@ -47,7 +47,15 @@ async def list_owners(session: AsyncSession, household_id: int) -> list[Owner]:
     return list((await session.execute(query)).scalars().all())
 
 
-async def create_owner(session: AsyncSession, household_id: int, payload: OwnerCreate) -> Owner:
+async def create_owner(
+    session: AsyncSession,
+    household_id: int,
+    payload: OwnerCreate,
+    *,
+    active: bool = True,
+    commit: bool = True,
+    audit: bool = True,
+) -> Owner:
     name = payload.name.strip()
     if not name:
         raise DomainError("owner name is required")
@@ -58,18 +66,22 @@ async def create_owner(session: AsyncSession, household_id: int, payload: OwnerC
     )
     if existing is not None:
         raise DomainError("an owner with this name already exists")
-    owner = Owner(household_id=household_id, name=name, active=True)
+    owner = Owner(household_id=household_id, name=name, active=active)
     session.add(owner)
     await session.flush()
-    await record_activity(
-        session,
-        household_id=household_id,
-        action="owner.created",
-        summary=f"Owner {owner.name} added",
-        entity_type="owner",
-        entity_id=owner.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="owner.created",
+            summary=f"Owner {owner.name} added",
+            entity_type="owner",
+            entity_id=owner.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return owner
 
 

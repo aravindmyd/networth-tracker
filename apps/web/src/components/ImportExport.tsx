@@ -22,22 +22,42 @@ const CSV_IMPORT_MODULES = [
   {
     value: 'assets',
     label: 'Assets',
-    hint: 'Required columns: category, name. Money is integer paise; owner_allocations and details are JSON objects. Each row adds a new active asset.',
+    hint: 'Required columns: category, name. Money is integer paise; owner_allocations and details are JSON objects, and allocated owners must already exist. Each row adds a new active asset.',
+  },
+  {
+    value: 'valuations',
+    label: 'Asset valuations',
+    hint: 'Required columns: asset_name, value_paise. asset_name must uniquely match an active asset in this household; source defaults to manual. Each row appends history, but backdated rows do not roll back a newer current value or valuation date. Business and investment-ledger assets are rejected.',
   },
   {
     value: 'loans',
     label: 'Loans',
-    hint: 'Required columns: name, principal_paise. Rates are percentages (e.g. 10.5); collateral is a JSON object. Each row adds a new loan with a generated schedule.',
+    hint: 'Required columns: name, principal_paise. Rates are percentages (e.g. 10.5); collateral is a JSON object and owner must already exist. Each row adds a new loan with a generated schedule.',
+  },
+  {
+    value: 'loan_payments',
+    label: 'Loan payments',
+    hint: 'Required columns: loan_name, amount_paise. loan_name must uniquely match an active loan; amount is positive, dates cannot be in the future, and rows for a loan must be non-decreasing by date within the file. principal_paise and interest_paise are optional pairs, is_prepayment uses true/false, prepayments cannot exceed outstanding principal or carry fees, and regular-loan recast mode is reduce_tenure (default) or reduce_emi. Payments update balances and prepayments recast schedules.',
   },
   {
     value: 'insurance',
     label: 'Insurance policies',
-    hint: 'Required column: name. Categories: life, health, vehicle, other. Frequencies: monthly, quarterly, half_yearly, semi_annual, annual, yearly. due_rule is a JSON object.',
+    hint: 'Required column: name. Categories: life, health, vehicle, other. Frequencies: monthly, quarterly, half_yearly, semi_annual, annual, yearly. due_rule is a JSON object and owner must already exist. Imported policies start active.',
+  },
+  {
+    value: 'premiums',
+    label: 'Insurance premiums',
+    hint: 'Required columns: policy_name, amount_paise. policy_name must uniquely match an active policy; amount is positive, dates cannot be in the future, and rows for a policy must be non-decreasing by date within the file. Historical/backdated rows (before next due and today) append history without advancing next_due_on; current or overdue payments advance it.',
   },
   {
     value: 'income',
     label: 'Monthly income',
-    hint: 'Required columns: month (YYYY-MM), take_home_paise. Existing rows for the same month and owner are updated.',
+    hint: 'Required columns: month (YYYY-MM), take_home_paise. Owner must already exist or be blank for unassigned. Existing rows for the same month and owner are updated.',
+  },
+  {
+    value: 'owners',
+    label: 'Family members',
+    hint: 'Required column: name; active is true or false (default true). Adds new family members; existing household names are rejected as duplicates, even when the existing owner is inactive.',
   },
 ] as const;
 
@@ -377,9 +397,10 @@ export function ImportExportSection() {
       <h2 className="serif">Import &amp; export</h2>
       <p className="section-intro muted">
         Download a complete JSON backup or CSV files of your household ledger. Restore a JSON
-        backup in merge or replace mode, or preview and import CSV rows for main modules. Backup
-        and format details are in <code>docs/IMPORT_EXPORT.md</code>; server-side database backup
-        scripts are described in <code>docs/DEPLOYMENT.md</code>.
+        backup in merge or replace mode, or preview and import CSV rows for the eight supported
+        ledger, history and family-member modules. Backup and format details are in
+        <code>docs/IMPORT_EXPORT.md</code>; server-side database backup scripts are described in
+        <code>docs/DEPLOYMENT.md</code>.
       </p>
 
       {notice && <Notice>{notice}</Notice>}
@@ -551,15 +572,17 @@ export function ImportExportSection() {
           <div className="card-head">
             <div>
               <h3 >CSV import</h3>
-              <p className="card-sub">Import assets, loans, insurance policies or monthly income</p>
+              <p className="card-sub">Import assets, history, insurance policies, income or family members</p>
             </div>
           </div>
           <p className="transfer-copy">
             Choose the matching module, download its template and add one row per record. Amounts
             are integer paise, dates use <code>YYYY-MM-DD</code>, months use <code>YYYY-MM</code>,
-            and nested fields are JSON objects. Family members referenced in owners or allocations
-            must already exist. Each import is all-or-nothing, and previews never change saved
-            data.
+            and nested fields are JSON objects. History rows match a unique active parent asset,
+            loan or policy name in this household, with non-decreasing dates per parent and no
+            future-dated payments or premiums. Owner fields on assets, loans, policies and income
+            must reference an existing family member. Each import is all-or-nothing, and previews
+            never change saved data.
           </p>
 
           <div className="csv-import-grid">

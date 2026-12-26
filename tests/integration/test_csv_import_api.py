@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -11,8 +12,19 @@ from httpx import ASGITransport
 from sqlalchemy import func, select
 
 from wealthtracker.auth.passwords import hash_password
+from wealthtracker.domain.dates import add_months, business_today
 from wealthtracker.main import app
-from wealthtracker.models import ActivityEvent, Household, InsurancePolicy, Owner, User
+from wealthtracker.models import (
+    ActivityEvent,
+    Asset,
+    AssetValuation,
+    Household,
+    InsurancePolicy,
+    LoanPayment,
+    Owner,
+    PremiumPayment,
+    User,
+)
 from wealthtracker.security import ImportBodyLimitMiddleware
 from wealthtracker.services import csv_import
 from wealthtracker.services.csv_import import (
@@ -78,6 +90,12 @@ async def post_csv(
 async def add_owner(client, name: str):
     response = await client.post("/api/v1/owners", json={"name": name}, headers=csrf(client))
     assert response.status_code == 200, response.text
+
+
+async def api_post(client, path: str, payload: dict):
+    response = await client.post(path, json=payload, headers=csrf(client))
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 async def test_csv_templates_auth_and_wrong_content_type(client):
@@ -1015,3 +1033,1769 @@ async def test_loan_schedule_budget_accounts_for_gold_and_opening_paid(client, m
     personal = next(loan for loan in loans if loan["type"] == "personal")
     schedule = (await client.get(f"/api/v1/loans/{personal['id']}/schedule")).json()
     assert len(schedule) == 3
+
+
+async def test_history_csv_templates_headers_and_auth(client):
+    await register(client)
+    expected = {
+        "owners": ["name", "active"],
+        "valuations": ["asset_name", "on", "value_paise", "source", "note"],
+        "loan_payments": [
+            "loan_name",
+            "on",
+            "amount_paise",
+            "principal_paise",
+            "interest_paise",
+            "fees_paise",
+            "mode",
+            "note",
+            "is_prepayment",
+        ],
+        "premiums": ["policy_name", "on", "amount_paise", "period_covered", "note"],
+    }
+    for module, headers in expected.items():
+        assert CSV_IMPORT_HEADERS[module] == headers
+        response = await client.get(f"/api/v1/import/{module}/template.csv")
+        assert response.status_code == 200, response.text
+        assert f'filename="wealth-tracker-{module}-template.csv"' in response.headers[
+            "content-disposition"
+        ]
+        assert response.text == ",".join(f'"{header}"' for header in headers) + "\n"
+        assert list(csv.reader(io.StringIO(response.text))) == [headers]
+
+    async with httpx.AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as anonymous:
+        for module in expected:
+            assert (
+                await anonymous.get(f"/api/v1/import/{module}/template.csv")
+            ).status_code == 401
+            assert (
+                await anonymous.post(
+                    f"/api/v1/import/{module}.csv",
+                    content=(",".join(f'"{col}"' for col in CSV_IMPORT_HEADERS[module]) + "\n").encode(),
+                    headers={"Content-Type": "text/csv"},
+                )
+            ).status_code == 401
+
+
+async def test_owners_csv_preview_commit_duplicates_and_validation(client, session):
+    await register(client)
+    headers = CSV_IMPORT_HEADERS["owners"]
+    content = csv_bytes(
+        headers,
+        [
+            {"name": "Sam", "active": "false"},
+            {"name": "Jordan", "active": ""},
+        ],
+    )
+    preview = await post_csv(client, "owners", content, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is True
+    assert body["counts"] == {"owners": 2}
+    assert body["warnings"] == [] and body["errors"] == []
+    assert [owner["name"] for owner in (await client.get("/api/v1/owners")).json()] == ["Alex"]
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 0
+
+    commit = await post_csv(client, "owners", content, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["counts"] == {"owners": 2}
+    owners = {row["name"]: row["active"] for row in (await client.get("/api/v1/owners")).json()}
+    assert owners == {"Alex": True, "Sam": False, "Jordan": True}
+    events = (
+        (await session.execute(select(ActivityEvent).where(ActivityEvent.action == "import.completed")))
+        .scalars()
+        .all()
+    )
+    assert len(events) == 1
+    assert events[0].after_json["module"] == "owners"
+    assert events[0].after_json["imported"] == {"owners": 2}
+    assert (
+        await session.scalar(
+            select(func.count()).select_from(ActivityEvent).where(ActivityEvent.action == "owner.created")
+        )
+    ) == 0
+
+    # Existing names are rejected case-insensitively; the same file cannot be re-imported.
+    duplicate = await post_csv(client, "owners", content, dry_run=True)
+    assert duplicate.status_code == 200, duplicate.text
+    body = duplicate.json()
+    assert body["valid"] is False
+    assert body["counts"] == {}
+    assert {(issue["row"], issue["column"]) for issue in body["errors"]} == {
+        (2, "name"),
+        (3, "name"),
+    }
+    assert all("already exists" in issue["message"] for issue in body["errors"])
+    failed = await post_csv(client, "owners", content, dry_run=False)
+    assert failed.status_code == 400
+    assert "row 2" in failed.json()["detail"]
+
+    # Duplicate names within one file roll back atomically.
+    in_file_duplicate = csv_bytes(
+        headers, [{"name": "Casey"}, {"name": "casey"}]
+    )
+    preview = await post_csv(client, "owners", in_file_duplicate, dry_run=True)
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"owners": 1}
+    assert (3, "name") in {(issue["row"], issue["column"]) for issue in body["errors"]}
+    failed = await post_csv(client, "owners", in_file_duplicate, dry_run=False)
+    assert failed.status_code == 400
+    assert "Casey" not in [row["name"] for row in (await client.get("/api/v1/owners")).json()]
+
+    invalid = csv_bytes(
+        headers,
+        [
+            {"name": "", "active": "maybe"},
+            {"name": "x" * 81, "active": "TRUE"},
+            {"name": "Valid", "active": "true"},
+        ],
+    )
+    preview = await post_csv(client, "owners", invalid, dry_run=True)
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"owners": 1}
+    locations = {(issue["row"], issue["column"]): issue["message"] for issue in body["errors"]}
+    assert locations[(2, "name")] == "is required"
+    assert locations[(2, "active")] == "must be true or false"
+    assert "at most 80" in locations[(3, "name")]
+    assert locations[(3, "active")] == "must be true or false"
+    assert (await post_csv(client, "owners", invalid, dry_run=False)).status_code == 400
+    assert "Valid" not in [row["name"] for row in (await client.get("/api/v1/owners")).json()]
+
+    missing = await post_csv(client, "owners", "active\nfalse\n", dry_run=True)
+    assert missing.status_code == 400
+    assert "Missing required CSV column" in missing.json()["detail"]
+    unknown = await post_csv(client, "owners", "name,extra\nSam,x\n", dry_run=True)
+    assert unknown.status_code == 400
+    assert "Unexpected CSV column" in unknown.json()["detail"]
+
+
+async def test_valuations_csv_preview_commit_validation_and_atomic(client, session):
+    await register(client)
+    home = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "real_estate",
+            "name": "Home",
+            "invested_paise": 100000,
+            "current_value_paise": 200000,
+            "acquired_on": "2020-04-01",
+            "valuation_on": "2025-12-31",
+            "owner_allocations": {"Alex": 100},
+        },
+    )
+    wallet = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "cash",
+            "name": "Wallet",
+            "invested_paise": 1000,
+            "current_value_paise": 1000,
+        },
+    )
+    duplicate = await api_post(
+        client,
+        "/api/v1/assets",
+        {"category": "cash", "name": "Duplicate", "invested_paise": 10, "current_value_paise": 10},
+    )
+    business = await api_post(
+        client,
+        "/api/v1/assets",
+        {"category": "business", "name": "Shop", "owner_allocations": {"Alex": 100}},
+    )
+    investments = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "stocks",
+            "name": "Index",
+            "invested_paise": 1000,
+            "current_value_paise": 1200,
+            "acquired_on": "2024-01-10",
+            "owner_allocations": {"Alex": 100},
+        },
+    )
+    del duplicate, business, investments
+    # Duplicate asset names are intentionally allowed by the asset API; reference resolution
+    # must reject the ambiguity instead of picking one.
+    await api_post(
+        client,
+        "/api/v1/assets",
+        {"category": "cash", "name": "Duplicate", "invested_paise": 20, "current_value_paise": 20},
+    )
+    foreign = Household(name="Foreign Household")
+    session.add(foreign)
+    await session.flush()
+    session.add(
+        Asset(
+            household_id=foreign.id,
+            category="cash",
+            name="Foreign Asset",
+            owner_allocations={},
+            invested_paise=10,
+            current_value_paise=10,
+        )
+    )
+    await session.commit()
+
+    headers = CSV_IMPORT_HEADERS["valuations"]
+    content = csv_bytes(
+        headers,
+        [
+            {
+                "asset_name": "Home",
+                "on": "2026-01-15",
+                "value_paise": "300000",
+                "source": "manual",
+                "note": "First valuation",
+            },
+            {
+                "asset_name": "home",
+                "on": "2026-02-15",
+                "value_paise": "350000",
+                "source": "import",
+                "note": "",
+            },
+            {
+                "asset_name": "Wallet",
+                "on": "",
+                "value_paise": "50000",
+                "source": "",
+                "note": "",
+            },
+        ],
+        bom=True,
+        crlf=True,
+    )
+    preview = await post_csv(client, "valuations", content, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is True
+    assert body["counts"] == {"valuations": 3}
+    assert body["warnings"] == [] and body["errors"] == []
+    assert (await client.get(f"/api/v1/assets/{home['id']}")).json()["current_value_paise"] == 200000
+    assert (await client.get(f"/api/v1/assets/{home['id']}/valuations")).json() == []
+    assert (await client.get(f"/api/v1/assets/{wallet['id']}/valuations")).json() == []
+    assert await session.scalar(select(func.count()).select_from(AssetValuation)) == 0
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 0
+
+    commit = await post_csv(client, "valuations", content, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["counts"] == {"valuations": 3}
+    home_after = (await client.get(f"/api/v1/assets/{home['id']}")).json()
+    assert home_after["current_value_paise"] == 350000
+    assert home_after["valuation_on"] == "2026-02-15"
+    valuations = (await client.get(f"/api/v1/assets/{home['id']}/valuations")).json()
+    assert [(row["on"], row["value_paise"], row["source"]) for row in valuations] == [
+        ("2026-02-15", 350000, "import"),
+        ("2026-01-15", 300000, "manual"),
+    ]
+    wallet_after = (await client.get(f"/api/v1/assets/{wallet['id']}")).json()
+    assert wallet_after["current_value_paise"] == 50000
+    assert wallet_after["valuation_on"] is not None
+    wallet_vals = (await client.get(f"/api/v1/assets/{wallet['id']}/valuations")).json()
+    assert len(wallet_vals) == 1 and wallet_vals[0]["source"] == "manual"
+    events = (
+        (await session.execute(select(ActivityEvent).where(ActivityEvent.action == "import.completed")))
+        .scalars()
+        .all()
+    )
+    assert len(events) == 1
+    assert events[0].after_json["imported"] == {"valuations": 3}
+    assert (
+        await session.scalar(
+            select(func.count()).select_from(ActivityEvent).where(ActivityEvent.action == "asset.valued")
+        )
+    ) == 0
+
+    mixed = csv_bytes(
+        headers,
+        [
+            {"asset_name": "Wallet", "on": "2026-03-01", "value_paise": "60000"},
+            {"asset_name": "Ghost", "on": "2026-03-01", "value_paise": "100"},
+            {"asset_name": "Shop", "value_paise": "100"},
+            {"asset_name": "Index", "value_paise": "100"},
+            {"asset_name": "Duplicate", "value_paise": "100"},
+            {"asset_name": "Foreign Asset", "value_paise": "100"},
+            {"asset_name": "Home", "value_paise": "-1"},
+            {"asset_name": "Home", "value_paise": "12.5"},
+            {"asset_name": "Home", "on": "2026-13-01", "value_paise": "100"},
+            {"asset_name": "Home", "value_paise": "9223372036854775808"},
+            {"asset_name": "Home", "value_paise": "100", "source": "s" * 21},
+            {"asset_name": "Home", "value_paise": "100", "note": "n" * 501},
+            {"asset_name": "Home", "value_paise": "١٢٣"},
+        ],
+    )
+    preview = await post_csv(client, "valuations", mixed, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"valuations": 1}
+    assert body["total_rows"] == 13
+    locations = {(issue["row"], issue["column"]): issue["message"] for issue in body["errors"]}
+    assert "not found" in locations[(3, "asset_name")]
+    assert "not allowed" in locations[(4, "asset_name")] or "business" in locations[(4, "asset_name")]
+    assert "investment ledger" in locations[(5, "asset_name")]
+    assert "ambiguous" in locations[(6, "asset_name")]
+    assert "not found" in locations[(7, "asset_name")]
+    assert locations[(8, "value_paise")] == "cannot be negative"
+    assert locations[(9, "value_paise")] == "must be an integer"
+    assert locations[(10, "on")] == "must be an ISO date (YYYY-MM-DD)"
+    assert "at most" in locations[(11, "value_paise")]
+    assert "at most 20" in locations[(12, "source")]
+    assert "at most 500" in locations[(13, "note")]
+    assert locations[(14, "value_paise")] == "must be an integer"
+    failed = await post_csv(client, "valuations", mixed, dry_run=False)
+    assert failed.status_code == 400
+    assert "row 8" in failed.json()["detail"]
+    assert (await client.get(f"/api/v1/assets/{wallet['id']}")).json()["current_value_paise"] == 50000
+    assert len((await client.get(f"/api/v1/assets/{wallet['id']}/valuations")).json()) == 1
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 1
+
+    # A semantically invalid row rolls back a valid row in the same commit transaction.
+    semantic_failure = csv_bytes(
+        headers,
+        [
+            {"asset_name": "Wallet", "on": "2026-03-01", "value_paise": "61000"},
+            {"asset_name": "Shop", "value_paise": "100"},
+        ],
+    )
+    preview = await post_csv(client, "valuations", semantic_failure, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"valuations": 1}
+    assert (3, "asset_name") in {(issue["row"], issue["column"]) for issue in body["errors"]}
+    failed = await post_csv(client, "valuations", semantic_failure, dry_run=False)
+    assert failed.status_code == 400
+    assert "row 3" in failed.json()["detail"]
+    assert (await client.get(f"/api/v1/assets/{wallet['id']}")).json()["current_value_paise"] == 50000
+    assert len((await client.get(f"/api/v1/assets/{wallet['id']}/valuations")).json()) == 1
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 1
+
+    # Missing required columns and short rows are rejected with clear diagnostics.
+    missing = await post_csv(client, "valuations", "asset_name,on\nHome,2026-01-01\n", dry_run=True)
+    assert missing.status_code == 400 and "Missing required" in missing.json()["detail"]
+    short = await post_csv(
+        client, "valuations", "asset_name,on,value_paise\nHome,2026-01-01\n", dry_run=True
+    )
+    assert short.status_code == 200
+    body = short.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["row"] == 2 and body["errors"][0]["column"] is None
+    assert "row has 2 columns; expected 3" in body["errors"][0]["message"]
+
+
+async def test_loan_payments_csv_preview_commit_prepayments_and_atomic(client, session):
+    await register(client)
+    car = await api_post(
+        client,
+        "/api/v1/loans",
+        {
+            "name": "Car Loan",
+            "type": "personal",
+            "lender": "Bank A",
+            "owner": "Alex",
+            "principal_paise": 1200000,
+            "annual_rate_pct": "10",
+            "tenure_months": 12,
+            "first_due_on": "2026-01-05",
+            "opening_paid_instalments": 0,
+        },
+    )
+    schedule = (await client.get(f"/api/v1/loans/{car['id']}/schedule")).json()
+    gold = await api_post(
+        client,
+        "/api/v1/loans",
+        {
+            "name": "Gold Loan",
+            "type": "gold",
+            "principal_paise": 5000000,
+            "annual_rate_pct": "9.5",
+            "start_on": "2026-01-01",
+            "maturity_on": "2026-12-01",
+        },
+    )
+    duplicate_one = await api_post(
+        client,
+        "/api/v1/loans",
+        {"name": "Shared Loan", "principal_paise": 100000, "tenure_months": 0},
+    )
+    await api_post(
+        client,
+        "/api/v1/loans",
+        {"name": "Shared Loan", "principal_paise": 100000, "tenure_months": 0},
+    )
+    closed = await api_post(
+        client,
+        "/api/v1/loans",
+        {
+            "name": "Old Loan",
+            "principal_paise": 100000,
+            "annual_rate_pct": "0",
+            "tenure_months": 1,
+            "first_due_on": "2026-01-05",
+            "opening_paid_instalments": 0,
+        },
+    )
+    closed_response = await client.post(
+        f"/api/v1/loans/{closed['id']}/close",
+        json={"on": "2026-01-05", "closure_type": "normal"},
+        headers=csrf(client),
+    )
+    assert closed_response.status_code == 200, closed_response.text
+    del duplicate_one
+    car_before = (await client.get(f"/api/v1/loans/{car['id']}")).json()
+
+    headers = CSV_IMPORT_HEADERS["loan_payments"]
+    content = csv_bytes(
+        headers,
+        [
+            {
+                "loan_name": "Car Loan",
+                "on": "2026-01-05",
+                "amount_paise": str(schedule[0]["emi_paise"]),
+                "fees_paise": "100",
+                "mode": "UPI",
+                "note": "First EMI",
+            },
+            {
+                "loan_name": "car loan",
+                "on": "2026-02-05",
+                "amount_paise": str(schedule[1]["emi_paise"]),
+                "principal_paise": str(schedule[1]["principal_paise"]),
+                "interest_paise": str(schedule[1]["interest_paise"]),
+                "mode": "NEFT",
+                "is_prepayment": "false",
+            },
+            {
+                "loan_name": "Gold Loan",
+                "on": "2026-01-10",
+                "amount_paise": "100000",
+                "note": "Part payment",
+            },
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", content, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is True
+    assert body["counts"] == {"loan_payments": 3}
+    assert body["warnings"] == [] and body["errors"] == []
+    assert (await client.get(f"/api/v1/loans/{car['id']}/payments")).json() == []
+    assert (await client.get(f"/api/v1/loans/{gold['id']}/payments")).json() == []
+    car_preview = (await client.get(f"/api/v1/loans/{car['id']}")).json()
+    assert car_preview["outstanding_principal_paise"] == car_before["outstanding_principal_paise"]
+    assert car_preview["remaining_total_paise"] == car_before["remaining_total_paise"]
+    assert await session.scalar(select(func.count()).select_from(LoanPayment)) == 0
+
+    commit = await post_csv(client, "loan_payments", content, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["counts"] == {"loan_payments": 3}
+    car_payments = (await client.get(f"/api/v1/loans/{car['id']}/payments")).json()
+    assert len(car_payments) == 2
+    by_date = {row["on"]: row for row in car_payments}
+    assert by_date["2026-01-05"]["amount_paise"] == schedule[0]["emi_paise"]
+    assert by_date["2026-01-05"]["principal_paise"] == schedule[0]["principal_paise"]
+    assert by_date["2026-01-05"]["interest_paise"] == schedule[0]["interest_paise"]
+    assert by_date["2026-01-05"]["fees_paise"] == 100
+    assert by_date["2026-01-05"]["mode"] == "UPI"
+    assert by_date["2026-02-05"]["principal_paise"] == schedule[1]["principal_paise"]
+    assert by_date["2026-02-05"]["interest_paise"] == schedule[1]["interest_paise"]
+    assert by_date["2026-02-05"]["is_prepayment"] is False
+    car_after = (await client.get(f"/api/v1/loans/{car['id']}")).json()
+    assert car_after["outstanding_principal_paise"] == (
+        car_before["outstanding_principal_paise"]
+        - schedule[0]["principal_paise"]
+        - schedule[1]["principal_paise"]
+    )
+    assert car_after["remaining_total_paise"] == (
+        car_before["remaining_total_paise"]
+        - schedule[0]["emi_paise"]
+        - schedule[1]["emi_paise"]
+    )
+    gold_payments = (await client.get(f"/api/v1/loans/{gold['id']}/payments")).json()
+    assert len(gold_payments) == 1
+    assert gold_payments[0]["amount_paise"] == 100000
+    assert gold_payments[0]["principal_paise"] + gold_payments[0]["interest_paise"] == 100000
+    assert gold_payments[0]["fees_paise"] == 0
+    events = (
+        (await session.execute(select(ActivityEvent).where(ActivityEvent.action == "import.completed")))
+        .scalars()
+        .all()
+    )
+    assert len(events) == 1
+    assert events[0].after_json["imported"] == {"loan_payments": 3}
+    for hidden in ("loan.payment", "loan.prepayment"):
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(ActivityEvent)
+                .where(ActivityEvent.action == hidden)
+            )
+        ) == 0
+
+    mixed = csv_bytes(
+        headers,
+        [
+            {"loan_name": "Car Loan", "on": "2026-03-05", "amount_paise": str(schedule[2]["emi_paise"])},
+            {"loan_name": "Ghost Loan", "amount_paise": "100"},
+            {"loan_name": "Shared Loan", "amount_paise": "100"},
+            {"loan_name": "Old Loan", "amount_paise": "100"},
+            {"loan_name": "Car Loan", "amount_paise": "-1"},
+            {"loan_name": "Car Loan", "amount_paise": "0"},
+            {"loan_name": "Car Loan", "amount_paise": "100", "principal_paise": "50"},
+            {
+                "loan_name": "Car Loan",
+                "amount_paise": "100",
+                "principal_paise": "90",
+                "interest_paise": "20",
+            },
+            {"loan_name": "Gold Loan", "on": "2999-01-01", "amount_paise": "100"},
+            {"loan_name": "Car Loan", "amount_paise": "100", "is_prepayment": "yes"},
+            {"loan_name": "Car Loan", "amount_paise": "100", "mode": "m" * 41},
+            {
+                "loan_name": "Car Loan",
+                "amount_paise": "100",
+                "fees_paise": "1",
+                "is_prepayment": "true",
+            },
+            {
+                "loan_name": "Car Loan",
+                "amount_paise": "100",
+                "principal_paise": "99",
+                "interest_paise": "0",
+                "is_prepayment": "true",
+            },
+            {
+                "loan_name": "Car Loan",
+                "amount_paise": "100",
+                "is_prepayment": "true",
+                "mode": "bogus",
+            },
+            {"loan_name": "Car Loan", "amount_paise": "١٠٠"},
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", mixed, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"loan_payments": 1}
+    assert body["total_rows"] == 15
+    locations = {(issue["row"], issue["column"]): issue["message"] for issue in body["errors"]}
+    assert "not found" in locations[(3, "loan_name")]
+    assert "ambiguous" in locations[(4, "loan_name")]
+    assert "loan is closed" in locations[(5, "loan_name")]
+    assert locations[(6, "amount_paise")] == "cannot be negative"
+    assert locations[(7, "amount_paise")] == "must be positive"
+    assert "provided together" in locations[(8, "interest_paise")]
+    assert "cannot exceed" in locations[(9, "principal_paise")]
+    assert "future" in locations[(10, "on")]
+    assert locations[(11, "is_prepayment")] == "must be true or false"
+    assert "at most 40" in locations[(12, "mode")]
+    assert "do not support fees" in locations[(13, "fees_paise")]
+    assert "must equal amount_paise" in locations[(14, "principal_paise")]
+    assert "reduce_tenure or reduce_emi" in locations[(15, "mode")]
+    assert locations[(16, "amount_paise")] == "must be an integer"
+    failed = await post_csv(client, "loan_payments", mixed, dry_run=False)
+    assert failed.status_code == 400
+    assert "row 6" in failed.json()["detail"]
+    assert len((await client.get(f"/api/v1/loans/{car['id']}/payments")).json()) == 2
+    car_still = (await client.get(f"/api/v1/loans/{car['id']}")).json()
+    assert car_still["outstanding_principal_paise"] == car_after["outstanding_principal_paise"]
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 1
+
+    # A semantically invalid payment rolls back the valid payment applied before it.
+    semantic_failure = csv_bytes(
+        headers,
+        [
+            {"loan_name": "Car Loan", "on": "2026-03-05", "amount_paise": str(schedule[2]["emi_paise"])},
+            {"loan_name": "Old Loan", "amount_paise": "100"},
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", semantic_failure, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"loan_payments": 1}
+    assert (3, "loan_name") in {(issue["row"], issue["column"]) for issue in body["errors"]}
+    failed = await post_csv(client, "loan_payments", semantic_failure, dry_run=False)
+    assert failed.status_code == 400
+    assert "row 3" in failed.json()["detail"]
+    assert len((await client.get(f"/api/v1/loans/{car['id']}/payments")).json()) == 2
+    car_still = (await client.get(f"/api/v1/loans/{car['id']}")).json()
+    assert car_still["outstanding_principal_paise"] == car_after["outstanding_principal_paise"]
+    assert car_still["remaining_total_paise"] == car_after["remaining_total_paise"]
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 1
+
+    # Prepayment rows recast regular-loan schedules; gold prepayments remain interest-first.
+    prepayment_headers = headers
+    prepay_csv = csv_bytes(
+        prepayment_headers,
+        [
+            {
+                "loan_name": "Car Loan",
+                "on": "2026-03-05",
+                "amount_paise": "100000",
+                "principal_paise": "100000",
+                "interest_paise": "0",
+                "mode": "reduce_tenure",
+                "note": "Bonus prepayment",
+                "is_prepayment": "true",
+            },
+            {
+                "loan_name": "Gold Loan",
+                "on": "2026-01-11",
+                "amount_paise": "50000",
+                "is_prepayment": "true",
+            },
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", prepay_csv, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["valid"] is True
+    assert preview.json()["counts"] == {"loan_payments": 2}
+    assert len((await client.get(f"/api/v1/loans/{car['id']}/payments")).json()) == 2
+    commit = await post_csv(client, "loan_payments", prepay_csv, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    car_payments = (await client.get(f"/api/v1/loans/{car['id']}/payments")).json()
+    assert len(car_payments) == 3
+    prepayment = next(row for row in car_payments if row["is_prepayment"])
+    assert prepayment["principal_paise"] == 100000 and prepayment["interest_paise"] == 0
+    assert prepayment["mode"] == "reduce_tenure"
+    gold_payments = (await client.get(f"/api/v1/loans/{gold['id']}/payments")).json()
+    assert len(gold_payments) == 2
+    assert any(row["is_prepayment"] for row in gold_payments)
+    prepayment_events = (
+        (await session.execute(select(ActivityEvent).where(ActivityEvent.action == "import.completed")))
+        .scalars()
+        .all()
+    )
+    assert len(prepayment_events) == 2
+    assert (
+        await session.scalar(
+            select(func.count()).select_from(ActivityEvent).where(ActivityEvent.action == "loan.prepayment")
+        )
+    ) == 0
+
+    # Re-importing a payment CSV appends another payment for the next scheduled instalment.
+    single = csv_bytes(
+        headers,
+        [{"loan_name": "Car Loan", "on": "2026-04-05", "amount_paise": "100"}],
+    )
+    first = await post_csv(client, "loan_payments", single, dry_run=False)
+    second = await post_csv(client, "loan_payments", single, dry_run=False)
+    assert first.status_code == 200 and second.status_code == 200
+    assert len((await client.get(f"/api/v1/loans/{car['id']}/payments")).json()) == 5
+
+
+async def test_premiums_csv_preview_commit_validation_and_atomic(client, session):
+    await register(client)
+    policy = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {
+            "name": "Term Life",
+            "category": "life",
+            "owner": "Alex",
+            "insurer": "Life Insurer",
+            "policy_no": "LP-1",
+            "premium_paise": 2500000,
+            "frequency": "annual",
+            "next_due_on": "2027-01-10",
+        },
+    )
+    no_due = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {"name": "No Due", "category": "health", "premium_paise": 1000},
+    )
+    await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {"name": "Duplicate Policy", "category": "life", "premium_paise": 1000},
+    )
+    await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {"name": "Duplicate Policy", "category": "life", "premium_paise": 1000},
+    )
+
+    headers = CSV_IMPORT_HEADERS["premiums"]
+    content = csv_bytes(
+        headers,
+        [
+            {
+                "policy_name": "Term Life",
+                "on": "2026-01-10",
+                "amount_paise": "2500000",
+                "period_covered": "2026",
+                "note": "Annual premium",
+            },
+            {
+                "policy_name": "term life",
+                "on": "2026-06-10",
+                "amount_paise": "100000",
+                "period_covered": "H1",
+            },
+            {
+                "policy_name": "No Due",
+                "on": "2025-12-01",
+                "amount_paise": "50000",
+                "period_covered": "",
+                "note": "",
+            },
+        ],
+    )
+    policy_before = (await client.get(f"/api/v1/insurance-policies/{policy['id']}")).json()
+    preview = await post_csv(client, "premiums", content, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is True
+    assert body["counts"] == {"premium_payments": 3}
+    assert body["warnings"] == [] and body["errors"] == []
+    assert (await client.get(f"/api/v1/insurance-policies/{policy['id']}/premiums")).json() == []
+    assert (await client.get(f"/api/v1/insurance-policies/{policy['id']}")).json()[
+        "next_due_on"
+    ] == policy_before["next_due_on"]
+    assert await session.scalar(select(func.count()).select_from(PremiumPayment)) == 0
+
+    commit = await post_csv(client, "premiums", content, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["counts"] == {"premium_payments": 3}
+    premiums = (await client.get(f"/api/v1/insurance-policies/{policy['id']}/premiums")).json()
+    assert len(premiums) == 2
+    by_period = {row["period_covered"]: row for row in premiums}
+    assert by_period["2026"]["amount_paise"] == 2500000
+    assert by_period["2026"]["note"] == "Annual premium"
+    assert by_period["H1"]["amount_paise"] == 100000
+    after_policy = (await client.get(f"/api/v1/insurance-policies/{policy['id']}")).json()
+    assert after_policy["next_due_on"] == policy_before["next_due_on"] == "2027-01-10"
+    no_due_premiums = (
+        await client.get(f"/api/v1/insurance-policies/{no_due['id']}/premiums")
+    ).json()
+    assert len(no_due_premiums) == 1
+    assert (await client.get(f"/api/v1/insurance-policies/{no_due['id']}")).json()[
+        "next_due_on"
+    ] is None
+    events = (
+        (await session.execute(select(ActivityEvent).where(ActivityEvent.action == "import.completed")))
+        .scalars()
+        .all()
+    )
+    assert len(events) == 1
+    assert events[0].after_json["imported"] == {"premium_payments": 3}
+    assert (
+        await session.scalar(
+            select(func.count()).select_from(ActivityEvent).where(ActivityEvent.action == "premium.paid")
+        )
+    ) == 0
+
+    mixed = csv_bytes(
+        headers,
+        [
+            {"policy_name": "No Due", "on": "2026-07-01", "amount_paise": "1000"},
+            {"policy_name": "Ghost Policy", "amount_paise": "100"},
+            {"policy_name": "Duplicate Policy", "amount_paise": "100"},
+            {"policy_name": "Term Life", "amount_paise": "-1"},
+            {"policy_name": "Term Life", "amount_paise": "0"},
+            {"policy_name": "Term Life", "on": "2026-15-01", "amount_paise": "100"},
+            {"policy_name": "Term Life", "amount_paise": "100", "period_covered": "p" * 121},
+            {"policy_name": "Term Life", "amount_paise": "100", "note": "n" * 501},
+            {"policy_name": "Term Life", "amount_paise": "٥٠"},
+        ],
+    )
+    preview = await post_csv(client, "premiums", mixed, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"premium_payments": 1}
+    assert body["total_rows"] == 9
+    locations = {(issue["row"], issue["column"]): issue["message"] for issue in body["errors"]}
+    assert "not found" in locations[(3, "policy_name")]
+    assert "ambiguous" in locations[(4, "policy_name")]
+    assert locations[(5, "amount_paise")] == "cannot be negative"
+    assert locations[(6, "amount_paise")] == "must be positive"
+    assert locations[(7, "on")] == "must be an ISO date (YYYY-MM-DD)"
+    assert "at most 120" in locations[(8, "period_covered")]
+    assert "at most 500" in locations[(9, "note")]
+    assert locations[(10, "amount_paise")] == "must be an integer"
+    failed = await post_csv(client, "premiums", mixed, dry_run=False)
+    assert failed.status_code == 400
+    assert "row 5" in failed.json()["detail"]
+    assert len((await client.get(f"/api/v1/insurance-policies/{no_due['id']}/premiums")).json()) == 1
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 1
+
+    semantic_failure = csv_bytes(
+        headers,
+        [
+            {"policy_name": "No Due", "amount_paise": "2000"},
+            {"policy_name": "Duplicate Policy", "amount_paise": "100"},
+        ],
+    )
+    preview = await post_csv(client, "premiums", semantic_failure, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"premium_payments": 1}
+    assert (3, "policy_name") in {(issue["row"], issue["column"]) for issue in body["errors"]}
+    failed = await post_csv(client, "premiums", semantic_failure, dry_run=False)
+    assert failed.status_code == 400
+    assert "row 3" in failed.json()["detail"]
+    assert len((await client.get(f"/api/v1/insurance-policies/{no_due['id']}/premiums")).json()) == 1
+    assert (await client.get(f"/api/v1/insurance-policies/{no_due['id']}")).json()[
+        "next_due_on"
+    ] is None
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "import.completed")
+        )
+    ) == 1
+
+    # Re-importing appends premium rows.
+    again = await post_csv(
+        client,
+        "premiums",
+        csv_bytes(headers, [{"policy_name": "No Due", "amount_paise": "2000"}]),
+        dry_run=False,
+    )
+    assert again.status_code == 200
+    assert len((await client.get(f"/api/v1/insurance-policies/{no_due['id']}/premiums")).json()) == 2
+
+
+async def test_history_csv_tenant_isolation_and_csrf(client, session):
+    await register(client)
+    headers = csrf(client)
+    asset = await api_post(
+        client,
+        "/api/v1/assets",
+        {"category": "cash", "name": "Household A Cash", "invested_paise": 100, "current_value_paise": 100},
+    )
+    loan = await api_post(
+        client,
+        "/api/v1/loans",
+        {
+            "name": "Household A Loan",
+            "principal_paise": 100000,
+            "annual_rate_pct": "0",
+            "tenure_months": 12,
+            "first_due_on": "2026-01-05",
+            "opening_paid_instalments": 0,
+        },
+    )
+    policy = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {"name": "Household A Policy", "category": "life", "premium_paise": 100},
+    )
+    asset_a, loan_a, policy_a = asset, loan, policy
+
+    # Missing/wrong CSRF and hostile Origin are rejected for every new module.
+    for module in ("owners", "valuations", "loan_payments", "premiums"):
+        template_body = ",".join(f'"{col}"' for col in CSV_IMPORT_HEADERS[module])
+        missing_csrf = await client.post(
+            f"/api/v1/import/{module}.csv?dry_run=true",
+            content=template_body.encode(),
+            headers={"Content-Type": "text/csv"},
+        )
+        assert missing_csrf.status_code == 403, (module, missing_csrf.text)
+        wrong_csrf = await client.post(
+            f"/api/v1/import/{module}.csv?dry_run=true",
+            content=template_body.encode(),
+            headers={"Content-Type": "text/csv", "X-CSRF-Token": "wrong"},
+        )
+        assert wrong_csrf.status_code == 403, (module, wrong_csrf.text)
+        evil_origin = await client.post(
+            f"/api/v1/import/{module}.csv?dry_run=true",
+            content=template_body.encode(),
+            headers={**headers, "Content-Type": "text/csv", "Origin": "https://evil.example"},
+        )
+        assert evil_origin.status_code == 403, (module, evil_origin.text)
+
+    other_household = Household(name="Other household")
+    session.add(other_household)
+    await session.flush()
+    session.add(Owner(household_id=other_household.id, name="Other", active=True))
+    session.add(
+        User(
+            household_id=other_household.id,
+            email="other@example.com",
+            name="Other",
+            password_hash=hash_password(PASSWORD),
+            role="owner",
+        )
+    )
+    await session.commit()
+    assert (await client.post("/api/v1/auth/logout", headers=headers)).status_code == 200
+    login = await client.post(
+        "/api/v1/auth/login", json={"email": "other@example.com", "password": PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+
+    # The other household cannot resolve household A's asset/loan/policy names.
+    for module, row, column in (
+        ("valuations", {"asset_name": "Household A Cash", "value_paise": "200"}, "asset_name"),
+        ("loan_payments", {"loan_name": "Household A Loan", "amount_paise": "100"}, "loan_name"),
+        ("premiums", {"policy_name": "Household A Policy", "amount_paise": "100"}, "policy_name"),
+    ):
+        preview = await post_csv(
+            client,
+            module,
+            csv_bytes(CSV_IMPORT_HEADERS[module], [row]),
+            dry_run=True,
+        )
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert body["valid"] is False
+        assert (2, column) in {(issue["row"], issue["column"]) for issue in body["errors"]}
+        assert "not found" in body["errors"][0]["message"]
+        commit = await post_csv(
+            client,
+            module,
+            csv_bytes(CSV_IMPORT_HEADERS[module], [row]),
+            dry_run=False,
+        )
+        assert commit.status_code == 400
+    assert await session.scalar(select(func.count()).select_from(AssetValuation)) == 0
+    assert await session.scalar(select(func.count()).select_from(LoanPayment)) == 0
+    assert await session.scalar(select(func.count()).select_from(PremiumPayment)) == 0
+
+    today = business_today()
+    other_asset = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "cash",
+            "name": "Household A Cash",
+            "invested_paise": 100,
+            "current_value_paise": 500,
+            "valuation_on": (today - timedelta(days=10)).isoformat(),
+        },
+    )
+    other_loan = await api_post(
+        client,
+        "/api/v1/loans",
+        {
+            "name": "Household A Loan",
+            "principal_paise": 100000,
+            "annual_rate_pct": "0",
+            "tenure_months": 12,
+            "first_due_on": (today - timedelta(days=30)).isoformat(),
+            "opening_paid_instalments": 0,
+        },
+    )
+    other_policy = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {
+            "name": "Household A Policy",
+            "category": "life",
+            "premium_paise": 100,
+            "frequency": "annual",
+            "next_due_on": add_months(today, 6).isoformat(),
+        },
+    )
+    # Same parent names now exist in both households: imports must resolve only the
+    # current household's records and never touch the other tenant's rows.
+    for module, row in (
+        (
+            "valuations",
+            {
+                "asset_name": "Household A Cash",
+                "on": today.isoformat(),
+                "value_paise": "777",
+            },
+        ),
+        (
+            "loan_payments",
+            {
+                "loan_name": "Household A Loan",
+                "on": (today - timedelta(days=10)).isoformat(),
+                "amount_paise": "100",
+            },
+        ),
+        (
+            "premiums",
+            {
+                "policy_name": "Household A Policy",
+                "on": (today - timedelta(days=60)).isoformat(),
+                "amount_paise": "100",
+            },
+        ),
+    ):
+        commit = await post_csv(
+            client,
+            module,
+            csv_bytes(CSV_IMPORT_HEADERS[module], [row]),
+            dry_run=False,
+        )
+        assert commit.status_code == 200, (module, commit.text)
+    assert (await client.get(f"/api/v1/assets/{other_asset['id']}")).json()[
+        "current_value_paise"
+    ] == 777
+    assert len(
+        (await client.get(f"/api/v1/assets/{other_asset['id']}/valuations")).json()
+    ) == 1
+    assert len(
+        (await client.get(f"/api/v1/loans/{other_loan['id']}/payments")).json()
+    ) == 1
+    assert len(
+        (
+            await client.get(
+                f"/api/v1/insurance-policies/{other_policy['id']}/premiums"
+            )
+        ).json()
+    ) == 1
+
+    # Owner names are scoped per household: the same name can be created in another tenant.
+    owner_csv = csv_bytes(CSV_IMPORT_HEADERS["owners"], [{"name": "Alex"}])
+    preview = await post_csv(client, "owners", owner_csv, dry_run=True)
+    assert preview.status_code == 200 and preview.json()["valid"] is True
+    commit = await post_csv(client, "owners", owner_csv, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    names = [row["name"] for row in (await client.get("/api/v1/owners")).json()]
+    assert names == ["Other", "Alex"]
+
+    # Original household data was untouched.
+    assert (await client.post("/api/v1/auth/logout", headers=csrf(client))).status_code == 200
+    assert (
+        await client.post(
+            "/api/v1/auth/login", json={"email": "alex@example.com", "password": PASSWORD}
+        )
+    ).status_code == 200
+    assert [row["name"] for row in (await client.get("/api/v1/owners")).json()] == ["Alex"]
+    assert (await client.get("/api/v1/assets?status=all")).json()[0]["name"] == "Household A Cash"
+    assert (await client.get(f"/api/v1/assets/{asset_a['id']}")).json()[
+        "current_value_paise"
+    ] == 100
+    assert (await client.get(f"/api/v1/assets/{asset_a['id']}/valuations")).json() == []
+    assert (await client.get(f"/api/v1/loans/{loan_a['id']}/payments")).json() == []
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{policy_a['id']}/premiums")
+    ).json() == []
+
+
+async def test_history_csv_minimal_headers_malformed_and_row_limit(client, session, monkeypatch):
+    await register(client)
+    await api_post(
+        client,
+        "/api/v1/assets",
+        {"category": "cash", "name": "Cash", "invested_paise": 100, "current_value_paise": 100},
+    )
+    await api_post(
+        client,
+        "/api/v1/loans",
+        {"name": "Loan", "principal_paise": 100000, "annual_rate_pct": "0", "tenure_months": 0},
+    )
+    await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {"name": "Policy", "category": "life", "premium_paise": 100},
+    )
+
+    # Optional columns may be omitted from uploaded headers for every new module.
+    for module, content in (
+        ("owners", "name\nNew Member\n"),
+        ("valuations", "asset_name,value_paise\nCash,123\n"),
+        ("loan_payments", "loan_name,amount_paise\nLoan,100\n"),
+        ("premiums", "policy_name,amount_paise\nPolicy,100\n"),
+    ):
+        preview = await post_csv(client, module, content, dry_run=True)
+        assert preview.status_code == 200, (module, preview.text)
+        body = preview.json()
+        assert body["valid"] is True, (module, body)
+        assert sum(body["counts"].values()) == 1
+        assert body["total_rows"] == 1
+    assert [owner["name"] for owner in (await client.get("/api/v1/owners")).json()] == ["Alex"]
+    assert await session.scalar(select(func.count()).select_from(AssetValuation)) == 0
+    assert await session.scalar(select(func.count()).select_from(LoanPayment)) == 0
+    assert await session.scalar(select(func.count()).select_from(PremiumPayment)) == 0
+
+    malformed = await post_csv(
+        client,
+        "premiums",
+        'policy_name,amount_paise\nPolicy,"100\n',
+        dry_run=True,
+    )
+    assert malformed.status_code == 400
+    assert "malformed csv" in malformed.json()["detail"].lower()
+
+    too_many_fields = b"name,active\n" + b",".join([b"x"] * 65) + b"\n"
+    field_error = await post_csv(client, "owners", too_many_fields, dry_run=True)
+    assert field_error.status_code == 400
+    assert "too many columns" in field_error.json()["detail"]
+
+    monkeypatch.setattr(csv_import, "MAX_CSV_IMPORT_ROWS", 1)
+    row_error = await post_csv(
+        client,
+        "owners",
+        "name\nFirst\nSecond\n",
+        dry_run=True,
+    )
+    assert row_error.status_code == 400
+    assert "too many rows (max 1)" in row_error.json()["detail"]
+    assert [owner["name"] for owner in (await client.get("/api/v1/owners")).json()] == ["Alex"]
+
+
+async def test_valuations_csv_order_existing_newer_ties_and_inactive_assets(client, session):
+    await register(client)
+    today = business_today()
+    headers = CSV_IMPORT_HEADERS["valuations"]
+
+    descending = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "cash",
+            "name": "Descending",
+            "invested_paise": 100,
+            "current_value_paise": 100,
+            "valuation_on": (today - timedelta(days=100)).isoformat(),
+        },
+    )
+    csv_rows = [
+        {
+            "asset_name": "Descending",
+            "on": (today - timedelta(days=10)).isoformat(),
+            "value_paise": "300000",
+        },
+        {
+            "asset_name": "Descending",
+            "on": (today - timedelta(days=20)).isoformat(),
+            "value_paise": "250000",
+        },
+        {
+            "asset_name": "Descending",
+            "on": (today - timedelta(days=30)).isoformat(),
+            "value_paise": "200000",
+        },
+    ]
+    commit = await post_csv(client, "valuations", csv_bytes(headers, csv_rows), dry_run=False)
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["counts"] == {"valuations": 3}
+    desc_after = (await client.get(f"/api/v1/assets/{descending['id']}")).json()
+    assert desc_after["current_value_paise"] == 300000
+    assert desc_after["valuation_on"] == (today - timedelta(days=10)).isoformat()
+    history = (await client.get(f"/api/v1/assets/{descending['id']}/valuations")).json()
+    assert [(row["on"], row["value_paise"]) for row in history] == [
+        ((today - timedelta(days=10)).isoformat(), 300000),
+        ((today - timedelta(days=20)).isoformat(), 250000),
+        ((today - timedelta(days=30)).isoformat(), 200000),
+    ]
+
+    existing_newer = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "cash",
+            "name": "Existing Newer",
+            "invested_paise": 100,
+            "current_value_paise": 500000,
+            "valuation_on": (today - timedelta(days=5)).isoformat(),
+        },
+    )
+    older_csv = csv_bytes(
+        headers,
+        [
+            {
+                "asset_name": "Existing Newer",
+                "on": (today - timedelta(days=20)).isoformat(),
+                "value_paise": "100000",
+            }
+        ],
+    )
+    commit = await post_csv(client, "valuations", older_csv, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    newer_after = (await client.get(f"/api/v1/assets/{existing_newer['id']}")).json()
+    assert newer_after["current_value_paise"] == 500000
+    assert newer_after["valuation_on"] == (today - timedelta(days=5)).isoformat()
+    assert len(
+        (await client.get(f"/api/v1/assets/{existing_newer['id']}/valuations")).json()
+    ) == 1
+
+    tie = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "cash",
+            "name": "Same Date Tie",
+            "invested_paise": 100,
+            "current_value_paise": 100,
+            "valuation_on": (today - timedelta(days=3)).isoformat(),
+        },
+    )
+    tie_csv = csv_bytes(
+        headers,
+        [
+            {
+                "asset_name": "Same Date Tie",
+                "on": (today - timedelta(days=3)).isoformat(),
+                "value_paise": "150",
+            },
+            {
+                "asset_name": "Same Date Tie",
+                "on": (today - timedelta(days=3)).isoformat(),
+                "value_paise": "170",
+            },
+        ],
+    )
+    commit = await post_csv(client, "valuations", tie_csv, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    tie_after = (await client.get(f"/api/v1/assets/{tie['id']}")).json()
+    assert tie_after["current_value_paise"] == 170
+    assert tie_after["valuation_on"] == (today - timedelta(days=3)).isoformat()
+    assert len((await client.get(f"/api/v1/assets/{tie['id']}/valuations")).json()) == 2
+
+    archived = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "cash",
+            "name": "Archived Asset",
+            "invested_paise": 100,
+            "current_value_paise": 100,
+            "valuation_on": (today - timedelta(days=20)).isoformat(),
+        },
+    )
+    archived_patch = await client.patch(
+        f"/api/v1/assets/{archived['id']}",
+        json={"status": "archived"},
+        headers=csrf(client),
+    )
+    assert archived_patch.status_code == 200, archived_patch.text
+    sold = await api_post(
+        client,
+        "/api/v1/assets",
+        {
+            "category": "cash",
+            "name": "Sold Asset",
+            "invested_paise": 100,
+            "current_value_paise": 100,
+            "valuation_on": (today - timedelta(days=20)).isoformat(),
+        },
+    )
+    disposed = await client.post(
+        f"/api/v1/assets/{sold['id']}/disposals",
+        json={"proceeds_paise": 150, "on": today.isoformat()},
+        headers=csrf(client),
+    )
+    assert disposed.status_code == 200, disposed.text
+    inactive_baseline = {
+        inactive["id"]: (await client.get(f"/api/v1/assets/{inactive['id']}")).json()
+        for inactive in (archived, sold)
+    }
+
+    for inactive in (archived, sold):
+        api_attempt = await client.post(
+            f"/api/v1/assets/{inactive['id']}/valuations",
+            json={"value_paise": 999, "on": today.isoformat()},
+            headers=csrf(client),
+        )
+        assert api_attempt.status_code == 404, api_attempt.text
+        assert "not active" in api_attempt.json()["detail"]
+    inactive_csv = csv_bytes(
+        headers,
+        [
+            {"asset_name": "Archived Asset", "value_paise": "999"},
+            {"asset_name": "Sold Asset", "value_paise": "999"},
+        ],
+    )
+    preview = await post_csv(client, "valuations", inactive_csv, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {}
+    assert body["errors"][0]["column"] == "asset_name"
+    assert "not active" in body["errors"][0]["message"]
+    assert {(issue["row"], issue["column"]) for issue in body["errors"]} == {
+        (2, "asset_name"),
+        (3, "asset_name"),
+    }
+    failed = await post_csv(client, "valuations", inactive_csv, dry_run=False)
+    assert failed.status_code == 400
+    for inactive in (archived, sold):
+        after = (await client.get(f"/api/v1/assets/{inactive['id']}")).json()
+        assert after["current_value_paise"] == inactive_baseline[inactive["id"]][
+            "current_value_paise"
+        ]
+        assert after["valuation_on"] == inactive_baseline[inactive["id"]]["valuation_on"]
+        assert (
+            await client.get(f"/api/v1/assets/{inactive['id']}/valuations")
+        ).json() == []
+
+
+async def test_loan_payments_csv_date_guards_prepayment_rollback_and_reduce_emi(
+    client, session
+):
+    await register(client)
+    today = business_today()
+    headers = CSV_IMPORT_HEADERS["loan_payments"]
+
+    guard_loan = await api_post(
+        client,
+        "/api/v1/loans",
+        {
+            "name": "Guard Loan",
+            "type": "personal",
+            "owner": "Alex",
+            "principal_paise": 1200000,
+            "annual_rate_pct": "10",
+            "tenure_months": 12,
+            "first_due_on": (today - timedelta(days=90)).isoformat(),
+            "opening_paid_instalments": 0,
+        },
+    )
+    order_loan = await api_post(
+        client,
+        "/api/v1/loans",
+        {
+            "name": "Order Loan",
+            "type": "personal",
+            "owner": "Alex",
+            "principal_paise": 1200000,
+            "annual_rate_pct": "10",
+            "tenure_months": 12,
+            "first_due_on": (today - timedelta(days=90)).isoformat(),
+            "opening_paid_instalments": 0,
+        },
+    )
+    before_detail = (await client.get(f"/api/v1/loans/{guard_loan['id']}")).json()
+    before_schedule = (await client.get(f"/api/v1/loans/{guard_loan['id']}/schedule")).json()
+
+    reduce_emi_csv = csv_bytes(
+        headers,
+        [
+            {
+                "loan_name": "Guard Loan",
+                "on": (today - timedelta(days=5)).isoformat(),
+                "amount_paise": "100000",
+                "principal_paise": "100000",
+                "interest_paise": "0",
+                "mode": "reduce_emi",
+                "note": "Reduce EMI",
+                "is_prepayment": "true",
+            }
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", reduce_emi_csv, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is True
+    assert body["counts"] == {"loan_payments": 1}
+    # Preview rollback must restore schedule, EMI, tenure and outstanding balances.
+    assert (await client.get(f"/api/v1/loans/{guard_loan['id']}")).json() == before_detail
+    assert (
+        await client.get(f"/api/v1/loans/{guard_loan['id']}/schedule")
+    ).json() == before_schedule
+    assert (await client.get(f"/api/v1/loans/{guard_loan['id']}/payments")).json() == []
+    assert await session.scalar(select(func.count()).select_from(LoanPayment)) == 0
+    assert (
+        await session.scalar(
+            select(func.count())
+            .select_from(ActivityEvent)
+            .where(ActivityEvent.action == "loan.prepayment")
+        )
+    ) == 0
+
+    commit = await post_csv(client, "loan_payments", reduce_emi_csv, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["counts"] == {"loan_payments": 1}
+    after_reduce = (await client.get(f"/api/v1/loans/{guard_loan['id']}")).json()
+    assert after_reduce["emi_paise"] < before_detail["emi_paise"]
+    assert after_reduce["outstanding_principal_paise"] == (
+        before_detail["outstanding_principal_paise"] - 100000
+    )
+    after_schedule = (
+        await client.get(f"/api/v1/loans/{guard_loan['id']}/schedule")
+    ).json()
+    assert len(after_schedule) >= 12
+    assert after_reduce["tenure_months"] == len(after_schedule)
+    payments = (await client.get(f"/api/v1/loans/{guard_loan['id']}/payments")).json()
+    assert len(payments) == 1
+    assert payments[0]["is_prepayment"] is True
+    assert payments[0]["mode"] == "reduce_emi"
+
+    future = (today + timedelta(days=30)).isoformat()
+    future_regular = csv_bytes(
+        headers,
+        [{"loan_name": "Guard Loan", "on": future, "amount_paise": "1000"}],
+    )
+    preview = await post_csv(client, "loan_payments", future_regular, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["column"] == "on"
+    assert "future" in body["errors"][0]["message"]
+    assert (await post_csv(client, "loan_payments", future_regular, dry_run=False)).status_code == 400
+
+    future_prepayment = csv_bytes(
+        headers,
+        [
+            {
+                "loan_name": "Guard Loan",
+                "on": future,
+                "amount_paise": "1000",
+                "principal_paise": "1000",
+                "interest_paise": "0",
+                "is_prepayment": "true",
+            }
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", future_prepayment, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["column"] == "on"
+    assert "future" in body["errors"][0]["message"]
+
+    # Non-decreasing dates per loan within the CSV file; the first valid row is rolled back.
+    order_before = (await client.get(f"/api/v1/loans/{order_loan['id']}")).json()
+    out_of_order = csv_bytes(
+        headers,
+        [
+            {
+                "loan_name": "Order Loan",
+                "on": (today - timedelta(days=10)).isoformat(),
+                "amount_paise": "1000",
+            },
+            {
+                "loan_name": "Order Loan",
+                "on": (today - timedelta(days=20)).isoformat(),
+                "amount_paise": "1000",
+            },
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", out_of_order, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"loan_payments": 1}
+    assert (3, "on") in {(issue["row"], issue["column"]) for issue in body["errors"]}
+    assert "previous row's date" in next(
+        issue["message"] for issue in body["errors"] if issue["row"] == 3
+    )
+    assert (await post_csv(client, "loan_payments", out_of_order, dry_run=False)).status_code == 400
+    assert (await client.get(f"/api/v1/loans/{order_loan['id']}/payments")).json() == []
+    assert (await client.get(f"/api/v1/loans/{order_loan['id']}")).json() == order_before
+
+    # Out-of-order against already-recorded history is rejected for regular payments and
+    # prepayments (date cannot precede the latest recorded payment).
+    earlier_regular = csv_bytes(
+        headers,
+        [
+            {
+                "loan_name": "Guard Loan",
+                "on": (today - timedelta(days=10)).isoformat(),
+                "amount_paise": "1000",
+            }
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", earlier_regular, dry_run=True)
+    assert preview.status_code == 200
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["column"] == "on"
+    assert "before the last payment date" in body["errors"][0]["message"]
+
+    earlier_prepay = csv_bytes(
+        headers,
+        [
+            {
+                "loan_name": "Guard Loan",
+                "on": (today - timedelta(days=10)).isoformat(),
+                "amount_paise": "1000",
+                "principal_paise": "1000",
+                "interest_paise": "0",
+                "is_prepayment": "true",
+            }
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", earlier_prepay, dry_run=True)
+    assert preview.status_code == 200
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["column"] == "on"
+    assert "before the last payment date" in body["errors"][0]["message"]
+
+    over_outstanding = after_reduce["outstanding_principal_paise"] + 1
+    over_csv = csv_bytes(
+        headers,
+        [
+            {
+                "loan_name": "Guard Loan",
+                "on": today.isoformat(),
+                "amount_paise": str(over_outstanding),
+                "principal_paise": str(over_outstanding),
+                "interest_paise": "0",
+                "is_prepayment": "true",
+            }
+        ],
+    )
+    preview = await post_csv(client, "loan_payments", over_csv, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["column"] == "amount_paise"
+    assert "exceed outstanding" in body["errors"][0]["message"]
+    failed = await post_csv(client, "loan_payments", over_csv, dry_run=False)
+    assert failed.status_code == 400
+    assert (await client.get(f"/api/v1/loans/{guard_loan['id']}/payments")).json() == payments
+    assert (await client.get(f"/api/v1/loans/{guard_loan['id']}")).json() == after_reduce
+
+    assert csv_import._payment_error_column("no remaining instalments to recast") == "mode"
+    assert csv_import._payment_error_column("loan is closed") == "loan_name"
+    assert csv_import._payment_error_column("payment cannot exceed total outstanding of x") == "amount_paise"
+    assert csv_import._payment_error_column("prepayment cannot exceed outstanding principal") == "amount_paise"
+
+
+async def test_premiums_csv_date_guards_status_order_and_advance_rules(client, session):
+    await register(client)
+    today = business_today()
+    headers = CSV_IMPORT_HEADERS["premiums"]
+
+    backfill = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {
+            "name": "Backfill Policy",
+            "category": "life",
+            "premium_paise": 1000,
+            "frequency": "annual",
+            "next_due_on": add_months(today, 6).isoformat(),
+        },
+    )
+    monthly = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {
+            "name": "Monthly Policy",
+            "category": "health",
+            "premium_paise": 1000,
+            "frequency": "monthly",
+            "next_due_on": today.isoformat(),
+        },
+    )
+    quarterly = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {
+            "name": "Quarterly Policy",
+            "category": "vehicle",
+            "premium_paise": 1000,
+            "frequency": "quarterly",
+            "next_due_on": today.isoformat(),
+        },
+    )
+    closed = await api_post(
+        client,
+        "/api/v1/insurance-policies",
+        {
+            "name": "Closed Policy",
+            "category": "life",
+            "premium_paise": 1000,
+            "frequency": "annual",
+            "next_due_on": today.isoformat(),
+        },
+    )
+    updated = await client.patch(
+        f"/api/v1/insurance-policies/{closed['id']}",
+        json={"status": "cancelled"},
+        headers=csrf(client),
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["status"] == "cancelled"
+
+    future = (today + timedelta(days=30)).isoformat()
+    future_csv = csv_bytes(
+        headers,
+        [{"policy_name": "Backfill Policy", "on": future, "amount_paise": "1000"}],
+    )
+    preview = await post_csv(client, "premiums", future_csv, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["column"] == "on"
+    assert "future" in body["errors"][0]["message"]
+    assert (await post_csv(client, "premiums", future_csv, dry_run=False)).status_code == 400
+    future_api = await client.post(
+        f"/api/v1/insurance-policies/{backfill['id']}/premiums",
+        json={"amount_paise": 1000, "on": future},
+        headers=csrf(client),
+    )
+    assert future_api.status_code == 400, future_api.text
+    assert "future" in future_api.json()["detail"]
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{backfill['id']}")
+    ).json()["next_due_on"] == add_months(today, 6).isoformat()
+
+    closed_api = await client.post(
+        f"/api/v1/insurance-policies/{closed['id']}/premiums",
+        json={"amount_paise": 1000, "on": today.isoformat()},
+        headers=csrf(client),
+    )
+    assert closed_api.status_code == 400, closed_api.text
+    assert "not active" in closed_api.json()["detail"]
+    closed_csv = csv_bytes(
+        headers,
+        [{"policy_name": "Closed Policy", "on": today.isoformat(), "amount_paise": "1000"}],
+    )
+    preview = await post_csv(client, "premiums", closed_csv, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["errors"][0]["column"] == "policy_name"
+    assert "not active" in body["errors"][0]["message"]
+    assert (await post_csv(client, "premiums", closed_csv, dry_run=False)).status_code == 400
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{closed['id']}/premiums")
+    ).json() == []
+
+    out_of_order = csv_bytes(
+        headers,
+        [
+            {
+                "policy_name": "Monthly Policy",
+                "on": (today - timedelta(days=10)).isoformat(),
+                "amount_paise": "1000",
+            },
+            {
+                "policy_name": "Monthly Policy",
+                "on": (today - timedelta(days=20)).isoformat(),
+                "amount_paise": "1000",
+            },
+        ],
+    )
+    preview = await post_csv(client, "premiums", out_of_order, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["valid"] is False
+    assert body["counts"] == {"premium_payments": 1}
+    assert (3, "on") in {(issue["row"], issue["column"]) for issue in body["errors"]}
+    assert "previous row's date" in next(
+        issue["message"] for issue in body["errors"] if issue["row"] == 3
+    )
+    assert (await post_csv(client, "premiums", out_of_order, dry_run=False)).status_code == 400
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{monthly['id']}/premiums")
+    ).json() == []
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{monthly['id']}")
+    ).json()["next_due_on"] == today.isoformat()
+
+    # Historical/backfilled rows append history but do not advance a future next_due_on.
+    historical = csv_bytes(
+        headers,
+        [
+            {
+                "policy_name": "Backfill Policy",
+                "on": (today - timedelta(days=120)).isoformat(),
+                "amount_paise": "1000",
+            },
+            {
+                "policy_name": "Backfill Policy",
+                "on": (today - timedelta(days=30)).isoformat(),
+                "amount_paise": "1000",
+            },
+        ],
+    )
+    commit = await post_csv(client, "premiums", historical, dry_run=False)
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["counts"] == {"premium_payments": 2}
+    assert len(
+        (
+            await client.get(f"/api/v1/insurance-policies/{backfill['id']}/premiums")
+        ).json()
+    ) == 2
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{backfill['id']}")
+    ).json()["next_due_on"] == add_months(today, 6).isoformat()
+
+    # Normal current payments on/after next_due_on advance monthly/quarterly schedules.
+    monthly_commit = await post_csv(
+        client,
+        "premiums",
+        csv_bytes(
+            headers,
+            [
+                {
+                    "policy_name": "Monthly Policy",
+                    "on": today.isoformat(),
+                    "amount_paise": "1000",
+                }
+            ],
+        ),
+        dry_run=False,
+    )
+    assert monthly_commit.status_code == 200, monthly_commit.text
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{monthly['id']}")
+    ).json()["next_due_on"] == add_months(today, 1).isoformat()
+
+    quarterly_commit = await post_csv(
+        client,
+        "premiums",
+        csv_bytes(
+            headers,
+            [
+                {
+                    "policy_name": "Quarterly Policy",
+                    "on": today.isoformat(),
+                    "amount_paise": "1000",
+                }
+            ],
+        ),
+        dry_run=False,
+    )
+    assert quarterly_commit.status_code == 200, quarterly_commit.text
+    assert (
+        await client.get(f"/api/v1/insurance-policies/{quarterly['id']}")
+    ).json()["next_due_on"] == add_months(today, 3).isoformat()
