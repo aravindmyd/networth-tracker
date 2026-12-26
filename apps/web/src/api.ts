@@ -599,6 +599,25 @@ export interface Activity {
   entity_id: number | null;
 }
 
+export type UpcomingKind =
+  | 'emi'
+  | 'insurance_premium'
+  | 'loan_maturity'
+  | 'gold_loan_maturity';
+
+export interface UpcomingItem {
+  kind: UpcomingKind;
+  title: string;
+  due_date: string;
+  days_until: number;
+  overdue: boolean;
+  amount_paise: number | null;
+  source_type: 'loan' | 'insurance_policy';
+  source_id: number;
+  loan_id: number | null;
+  policy_id: number | null;
+}
+
 export interface MetalRates {
   fetched_at: string;
   gold24k_per_gram: number | null;
@@ -797,6 +816,10 @@ export const api = {
   createSnapshot: (body: { month: string; note?: string }) =>
     request<Snapshot>('/history/snapshots', { method: 'POST', body }),
   listActivity: (limit = 50) => request<Activity[]>(`/activity?limit=${limit}`),
+  listUpcoming: (days?: number) => {
+    const query = days === undefined ? '' : `?days=${days}`;
+    return request<UpcomingItem[]>(`/upcoming${query}`);
+  },
 
   // Metal rates
   latestMetalRates: () => request<MetalRates>('/metal-rates/latest'),

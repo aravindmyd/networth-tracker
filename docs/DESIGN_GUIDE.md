@@ -50,7 +50,9 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
 
 1. **Dashboard** — Net Worth, Total Assets, Total Liabilities and Total Invested, each
    compared with the previous month-end snapshot; high-level asset allocation donut
-   (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other); loan summary; net worth
+   (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other); loan summary; **Coming
+   up** (household-wide unpaid EMIs, insurance premiums and loan/gold-loan maturities due in
+   the next 60 days and overdue, grouped by urgency with links to loan/insurance); net worth
    trend and recent activity. Month-end snapshots save automatically on the last day of each
    month at 23:55 IST.
 2. **Assets** — summary cards (Total Assets, Total Invested, active count and **Portfolio

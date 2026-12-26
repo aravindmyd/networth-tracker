@@ -344,7 +344,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] React + Vite SPA (`apps/web`) integrated with the API
 - [ ] OAuth 2.1 for MCP + scopes + agent-access API/UI
 - [ ] User invites / multiple logins per household; password reset; session-management UI; 2FA
-- [ ] Month-end auto snapshots; email reminders + `/upcoming` + Dashboard "Coming up"; optional Indian retail metal-rate provider/markup
+- [x] Month-end auto snapshots; `GET /api/v1/upcoming` + Dashboard "Coming up"
+- [ ] Email reminders/notifications; optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
 - [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments

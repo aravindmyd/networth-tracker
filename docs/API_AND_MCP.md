@@ -113,6 +113,52 @@ via `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS`), further atte
 HTTP **429** with a `Retry-After` header until the window passes. Successful login clears the
 counter. The limiter is in-process (single worker).
 
+### Upcoming obligations
+
+```sh
+# Upcoming EMIs, insurance premiums and loan/gold-loan maturities (default 60 days)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/upcoming"
+
+# Wider window (days must be an integer from 1 to 365; invalid values return 422)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/upcoming?days=90"
+```
+
+`GET /api/v1/upcoming` is authenticated and scoped to the signed-in household. It is
+read-only and returns a JSON array sorted by `(due_date, kind, source_id)` with items shaped
+like:
+
+```json
+{
+  "kind": "emi",
+  "title": "Car loan — EMI #4",
+  "due_date": "2026-01-25",
+  "days_until": 10,
+  "overdue": false,
+  "amount_paise": 200000,
+  "source_type": "loan",
+  "source_id": 12,
+  "loan_id": 12,
+  "policy_id": null
+}
+```
+
+- `kind` is one of `emi`, `insurance_premium`, `loan_maturity`, `gold_loan_maturity`.
+- `days_until` is relative to today's date in the household's timezone (default
+  `Asia/Kolkata`); negative values mean overdue (`overdue: true`). Overdue unpaid items are
+  included regardless of the future window.
+- Active loan EMIs come from remaining unpaid schedule items (recorded EMI payments and
+  prepayment recasts are respected; closed loans are excluded). Regular loan maturity is
+  derived from the last pending instalment unless `maturity_on` is set; gold-loan maturity
+  uses `maturity_on` (legacy/imported gold loans with a NULL `maturity_on` fall back to
+  `start_on` + 11 months, and are skipped if both are NULL) and its amount includes accrued
+  unpaid interest through today in the household timezone, matching loan detail.
+- Active insurance premiums use `next_due_on` (advanced by the policy frequency when a
+  premium is recorded); policies without a next due date or with non-active status are
+  excluded.
+- `amount_paise` is integer paise (nullable). Reminder emails and the planned
+  `get_upcoming_obligations` MCP tool are not implemented yet; the Dashboard "Coming up"
+  section consumes this endpoint.
+
 ## MCP server
 
 - **Endpoint:** `https://<your-host>/mcp/` (Streamable HTTP transport; the app redirects

@@ -150,8 +150,15 @@ async def compute_net_worth(
         loan_query = loan_query.where(func.lower(Loan.owner).in_(lowered))
     loans = list((await session.execute(loan_query)).scalars().all())
     liabilities = []
+    gold_as_of = (
+        await loans_service.household_today(session, household_id)
+        if any(loan.type == "gold" for loan in loans)
+        else None
+    )
     for loan in loans:
-        principal_paise, remaining_paise = await loans_service.loan_balances(session, loan)
+        principal_paise, remaining_paise = await loans_service.loan_balances(
+            session, loan, gold_as_of
+        )
         liabilities.append(
             Liability(
                 principal=paise(principal_paise),

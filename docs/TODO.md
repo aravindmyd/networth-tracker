@@ -242,8 +242,9 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
     or closure dates, monthly valuation reminders.
   - Deduplicate per period; log/audit; graceful failure when email is unconfigured; tests
     mock email transport.
-- [ ] **`GET /api/v1/upcoming`** and **Dashboard "Coming up"** section for upcoming EMIs,
-  premiums, expiries and reminders.
+- [x] **`GET /api/v1/upcoming`** and **Dashboard "Coming up"** section for upcoming EMIs,
+  premiums and loan/gold-loan maturities (read-only, overdue included, default 60-day window;
+  reminder emails/notifications remain planned above).
 - [ ] **Automatic recurring monthly investment** for NPS/EPF/stocks/MF (extend the existing
   `monthly_investment_paise` plan: scheduled creation/postponed month logic, idempotency,
   UI state).
@@ -261,7 +262,9 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
   `spot`); document and add tests if added.
 - [ ] Add new settings to `docs/CONFIGURATION.md`, `.env.example` and production guardrails
   if sensitive; update `LLD.md` §11 job/reminder semantics and docs.
-- [ ] Add `GET /upcoming` to endpoint catalogue and MCP tool catalogue (see below).
+- [x] Add `GET /upcoming` to the endpoint catalogue (`docs/LLD.md` §7.2 and
+  `docs/API_AND_MCP.md`).
+- [ ] Add the planned `get_upcoming_obligations` MCP tool (not implemented; see §6.2).
 
 **Done when:** jobs are idempotent, tested without real network/email, and visible in the UI
 (upcoming list, triggers, notification/alerts as designed).
@@ -296,7 +299,7 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
 **Planned tools (documented in `docs/LLD.md` §8.1, not yet implemented):**
 
 - [ ] `get_net_worth_history` — historical net-worth/snapshot series
-- [ ] `get_upcoming_obligations` — upcoming EMIs/premiums/expiries (depends on `GET /upcoming` / reminders)
+- [ ] `get_upcoming_obligations` — upcoming EMIs/premiums/expiries (`GET /upcoming` is built; MCP tool not implemented and reminders remain planned)
 - [ ] `list_insurance_policies` — list policies (read)
 - [ ] `create_insurance_policy` — create policy (write)
 - [ ] `record_premium_payment` — record premium payment (write)
@@ -337,7 +340,7 @@ and does not trust client-provided household ids once OAuth is in place.
 |---|---|---|
 | `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | not implemented (`agent_tokens` table exists) |
 | `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import` | LLD §7.2 | built (see Import/Export); CSV/Excel importers planned |
-| `GET /api/v1/upcoming` | LLD §7.2 | not implemented (see Automation) |
+| `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it; no email sending) |
 | OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
 | `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_STALE_VALUATION_DAYS` | LLD §4 | settings not added yet |
 | `WT_EMAIL_*`, `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`, `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
