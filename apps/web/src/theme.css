@@ -1631,6 +1631,98 @@ kbd {
   display: block;
   width: 100%;
   height: 100%;
+  overflow: visible;
+  touch-action: manipulation;
+}
+
+.donut-segment-group {
+  outline: none;
+}
+
+.donut-segment {
+  opacity: 0.88;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease,
+    stroke-width 120ms ease;
+}
+
+.donut-wrap.has-active .donut-segment {
+  opacity: 0.32;
+}
+
+.donut-wrap.has-active .donut-segment.is-active {
+  opacity: 1;
+  stroke-width: 24;
+}
+
+.donut-focus-ring {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.donut-segment-group:focus-visible .donut-focus-ring {
+  opacity: 1;
+}
+
+.donut-tooltip {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 4px 14px rgba(24, 39, 75, 0.12);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.donut-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.donut-tooltip-swatch {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.donut-tooltip-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.donut-tooltip-value {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.donut-tooltip-share {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.donut-tooltip-action {
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .donut-center {
@@ -4075,9 +4167,9 @@ a.upcoming-row:hover .upcoming-title {
   }
 
   .donut-wrap {
-    flex-basis: 116px;
-    width: 116px;
-    height: 116px;
+    flex-basis: 124px;
+    width: 124px;
+    height: 124px;
   }
 
   .donut-value {
@@ -4095,6 +4187,7 @@ a.upcoming-row:hover .upcoming-title {
   .legend-row {
     grid-template-columns: 7px minmax(0, 1fr) 44px;
     column-gap: 7px;
+    min-height: 40px;
     padding: 4px 2px;
     font-size: 11.5px;
   }
@@ -4440,9 +4533,9 @@ a.upcoming-row:hover .upcoming-title {
   }
 
   .donut-wrap {
-    flex-basis: 104px;
-    width: 104px;
-    height: 104px;
+    flex-basis: 116px;
+    width: 116px;
+    height: 116px;
   }
 
   .policy-mobile-grid {

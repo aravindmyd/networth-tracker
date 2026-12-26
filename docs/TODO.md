@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips and review hardening; Docker Hub publishing/badges).
+**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction and review hardening; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -55,7 +55,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
 - Verification baseline: **388 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart Node tests). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
+  build/typecheck + navigation/SW/chart/donut Node tests). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens). REST agent tokens use existing `agent_tokens` table
   (no migration).
 
@@ -85,12 +85,12 @@ self-service password reset, Settings Sessions UI + Settings UX pass, JSON backu
 CSV exports/CSV import for the eight supported modules + Settings Import & export UI, loan
 payment removal, month-end snapshots, upcoming obligations, reminders/in-app notifications,
 stale valuations, gold-loan interest accrual, recurring monthly investments, the PWA/offline
-shell, the full UI/UX responsive + accessibility pass and the History net-worth chart
-focus/axis/interactive-tooltip fix (`#26`, `#59`).
+shell, the full UI/UX responsive + accessibility pass, the History net-worth chart
+focus/axis/interactive-tooltip fix (`#26`, `#59`) and the Asset Allocation donut interaction
+(`#60`).
 
 Remaining priority:
-1. **UI follow-ups** (Asset Allocation donut interactivity `#60`; remaining smoke and
-   browser E2E; independent of backend changes)
+1. **UI follow-ups** (remaining smoke and browser E2E; independent of backend changes)
 2. **Import/export remaining** (original Excel workbook importer blocked on a real example;
    CSV import for `business_transactions`, `investment_transactions`, `snapshots`,
    `custom_views`)
@@ -137,7 +137,7 @@ registration exposure and grant lifecycle before broad public MCP exposure.
 - [x] Fix any bugs found without hiding them (add regression notes/tests where possible).
 - [x] Review follow-up hardening: overflow-safe deduplicated chart scale, dense-chart nearest-x/roving-tabindex interaction with Escape dismissal, modal stack (Cmd/Ctrl+K guard, Escape/Tab ownership), menu Tab to next/previous tabbable, mobile 16px inputs/40px+ targets, conditional error/notice focus (only after lost focus), combobox/listbox search palette, session-hint recovery without weakening cookies/auth, sign-out focus.
 - [x] Fix tracked bug **#59**: History/Dashboard net-worth chart now renders compact INR Y-axis labels with aligned gridlines and hover/focus/touch tooltips for every snapshot (including dense 24-point charts at 390px, single/tiny/negative/huge-value scales, Escape dismissal and roving keyboard focus); regression tests in `apps/web/tests/chart.test.mjs` (`npm run test:chart`, wired into `just ui-test`/CI).
-- [ ] **Asset Allocation donut interactivity (#60, queued):** hover/focus highlight, tooltip with category/amount/share, keyboard/touch support and optional drill-down action; not started in this pass.
+- [x] **Asset Allocation donut interactivity (#60):** Dashboard `DonutChart` now highlights the hovered/focused slice with dimmed neighbours and a distinct focus-visible double ring, shows a fixed clamped portal tooltip inside `<main>` with category label, full INR amount, canonical share % and grouped action text (`View assets in Other` for Gold & Silver/Cash/Other), uses concise slice labels + `aria-describedby` instructions (no duplicate tooltip description), supports roving keyboard focus (Arrow/Home/End, Enter/Space, Escape dismissal, hover restore unless dismissed, synthetic click activation), mouse click and touch first-tap select / second-tap open with outside-tap dismissal, pointercancel reset, and resets in a layout effect by slice identity on data changes. Legend rows drive the same highlight/tooltip on hover/focus, keep click navigation, use canonical share labels and are 40px touch targets on mobile (mobile donut 116px; tiny sub-pixel slices rely on legend/keyboard/hover as documented). Pure helpers `apps/web/src/donutChart.ts` and `apps/web/src/donutInteraction.ts` with 23 Node tests across `apps/web/tests/donutChart.test.mjs` and `apps/web/tests/donutInteraction.test.mjs` (`npm run test:donut`, wired into `just ui-test`/CI); headless Chromium verification at 1440px and 390px recorded in `docs/VALIDATION.md`.
 
 **Done when:** all screens pass the responsive/accessibility/design checklist, headless smoke
 has 0 page errors, and `docs/VALIDATION.md` records the pass.

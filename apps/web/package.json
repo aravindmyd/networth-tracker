@@ -14,7 +14,8 @@
     "test:navigation": "node --experimental-strip-types --test tests/navigation.test.mjs",
     "test:sw": "node --test tests/sw.test.mjs",
     "test:chart": "node --experimental-strip-types --test tests/chart.test.mjs",
-    "test": "npm run test:navigation && npm run test:sw && npm run test:chart"
+    "test": "npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut",
+    "test:donut": "node --experimental-strip-types --test tests/donutChart.test.mjs tests/donutInteraction.test.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

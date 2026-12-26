@@ -108,6 +108,12 @@ export function isAssetGroup(value: string | null): value is AssetGroup {
   return ASSET_GROUPS.some((group) => group.value === value);
 }
 
+/** Filter-pill label for the Assets group that a high-level class maps to. */
+export function assetGroupLabelForClass(value: AssetClass): string {
+  const group = assetGroupForClass(value);
+  return ASSET_GROUPS.find((item) => item.value === group)?.label ?? 'Other';
+}
+
 export function isInvestmentLedgerCategory(category: string): boolean {
   return INVESTMENT_LEDGER_CATEGORIES.includes(category);
 }

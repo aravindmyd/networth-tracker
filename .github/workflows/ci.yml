@@ -46,6 +46,7 @@ jobs:
       - run: npm run test:navigation
       - run: npm run test:sw
       - run: npm run test:chart
+      - run: npm run test:donut
       - run: npm run build
 
   package:
