@@ -405,7 +405,9 @@ def _validate_monthly_investment(category: str, amount: int) -> int:
     return amount
 
 
-async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
+async def create_asset(
+    session: AsyncSession, payload: AssetCreate, *, commit: bool = True, audit: bool = True
+) -> Asset:
     if (
         (payload.category.value == "business" or is_investment_category(payload.category.value))
         and payload.acquired_on is not None
@@ -487,15 +489,19 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
             asset.valuation_on = _rate_effective_date(rate)
         elif asset.current_value_paise == 0:
             asset.current_value_paise = asset.invested_paise
-    await record_activity(
-        session,
-        household_id=payload.household_id,
-        action="asset.created",
-        summary=f"{asset.name} added",
-        entity_type="asset",
-        entity_id=asset.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=payload.household_id,
+            action="asset.created",
+            summary=f"{asset.name} added",
+            entity_type="asset",
+            entity_id=asset.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return asset
 
 

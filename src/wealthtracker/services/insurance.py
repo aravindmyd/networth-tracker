@@ -18,7 +18,9 @@ from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import NotFoundError
 
 
-async def create_policy(session: AsyncSession, payload: PolicyCreate) -> InsurancePolicy:
+async def create_policy(
+    session: AsyncSession, payload: PolicyCreate, *, commit: bool = True, audit: bool = True
+) -> InsurancePolicy:
     owner = await resolve_owner_name(session, payload.household_id, payload.owner)
     policy = InsurancePolicy(
         household_id=payload.household_id,
@@ -37,15 +39,19 @@ async def create_policy(session: AsyncSession, payload: PolicyCreate) -> Insuran
     )
     session.add(policy)
     await session.flush()
-    await record_activity(
-        session,
-        household_id=payload.household_id,
-        action="policy.created",
-        summary=f"{policy.name} added",
-        entity_type="insurance_policy",
-        entity_id=policy.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=payload.household_id,
+            action="policy.created",
+            summary=f"{policy.name} added",
+            entity_type="insurance_policy",
+            entity_id=policy.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return policy
 
 

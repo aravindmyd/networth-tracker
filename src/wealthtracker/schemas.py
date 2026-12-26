@@ -827,3 +827,31 @@ class ImportResult(BaseModel):
     imported: dict[str, int]
     skipped: dict[str, int]
     message: str
+
+
+class CsvImportIssue(BaseModel):
+    row: int | None = Field(
+        default=None,
+        description="CSV row number (header is row 1; blank lines are ignored).",
+    )
+    column: str | None = Field(
+        default=None,
+        description=(
+            "Column name for field errors, or null for row-level errors such as a "
+            "wrong column count."
+        ),
+    )
+    message: str
+
+
+class CsvImportResult(BaseModel):
+    module: str
+    dry_run: bool
+    valid: bool
+    total_rows: int
+    valid_rows: int
+    invalid_rows: int
+    counts: dict[str, int] = Field(default_factory=dict)
+    warnings: list[CsvImportIssue] = Field(default_factory=list)
+    errors: list[CsvImportIssue] = Field(default_factory=list)
+    message: str

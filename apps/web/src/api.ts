@@ -106,6 +106,10 @@ async function extractError(response: Response, fallback: string): Promise<strin
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** Raw body (e.g. CSV import Blob/ArrayBuffer). Takes precedence over JSON body. */
+  rawBody?: BodyInit;
+  /** Content-Type for rawBody; defaults to text/csv; charset=utf-8. */
+  contentType?: string;
   /** Set to false on the login call so a 401 is shown on the form instead of redirecting. */
   handle401?: boolean;
 }
@@ -113,7 +117,11 @@ interface RequestOptions {
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (options.rawBody !== undefined) {
+    headers['Content-Type'] = options.contentType ?? 'text/csv; charset=utf-8';
+  } else if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   if (method !== 'GET') {
     const csrf = readCookie('wt_csrf');
     if (csrf) headers['X-CSRF-Token'] = csrf;
@@ -125,7 +133,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       method,
       headers,
       credentials: 'include',
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.rawBody !== undefined
+          ? options.rawBody
+          : options.body === undefined
+            ? undefined
+            : JSON.stringify(options.body),
     });
   } catch {
     throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
@@ -648,6 +661,25 @@ export interface ImportResult {
   message: string;
 }
 
+export interface CsvImportIssue {
+  row: number | null;
+  column: string | null;
+  message: string;
+}
+
+export interface CsvImportResult {
+  module: string;
+  dry_run: boolean;
+  valid: boolean;
+  total_rows: number;
+  valid_rows: number;
+  invalid_rows: number;
+  counts: Record<string, number>;
+  warnings: CsvImportIssue[];
+  errors: CsvImportIssue[];
+  message: string;
+}
+
 // --- Endpoints ---
 
 export const api = {
@@ -840,4 +872,11 @@ export const api = {
       body: payload,
     });
   },
+  importCsvTemplate: (module: string) =>
+    downloadFile(`/import/${encodeURIComponent(module)}/template.csv`),
+  importCsv: (module: string, csv: Blob, dryRun: boolean) =>
+    request<CsvImportResult>(
+      `/import/${encodeURIComponent(module)}.csv?dry_run=${dryRun ? 'true' : 'false'}`,
+      { method: 'POST', rawBody: csv, contentType: 'text/csv; charset=utf-8' },
+    ),
 };

@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     # Comma-separated extra origins allowed for unsafe API requests; development also allows
     # the local Vite dev/preview origins.
     allowed_origins: str = ""
-    # Maximum JSON import request body size in bytes (protects the import endpoint from
+    # Maximum JSON/CSV import request body size in bytes (protects the import endpoints from
     # oversized payloads before validation; default 10 MiB).
     import_max_bytes: int = 10 * 1024 * 1024
     # Active assets with a known valuation_on older than this many days are flagged stale

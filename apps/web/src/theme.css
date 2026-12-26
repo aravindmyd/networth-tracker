@@ -4322,9 +4322,135 @@ a.upcoming-row:hover .upcoming-title {
   margin-top: 14px;
 }
 
+.transfer-card-wide {
+  grid-column: 1 / -1;
+}
+
+.transfer-template-button {
+  white-space: nowrap;
+}
+
+.csv-preview {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+}
+
+.csv-preview.is-valid {
+  border-color: #cfe6d9;
+  background: #f6fbf8;
+}
+
+.csv-preview.is-invalid {
+  border-color: #f3cccc;
+  background: #fff8f8;
+}
+
+.csv-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.csv-preview-head span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.csv-preview-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.csv-preview-title:focus {
+  outline: none;
+}
+
+.csv-preview-title:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.csv-preview-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.csv-preview-stats > div {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.csv-preview-stats dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.csv-preview-stats dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.csv-issues {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.csv-issues h4 {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.csv-issues ul {
+  max-height: 220px;
+  margin: 0;
+  padding-left: 18px;
+  overflow-y: auto;
+}
+
+.csv-issues li + li {
+  margin-top: 2px;
+}
+
+.csv-issues-warning h4 {
+  color: #8a6100;
+}
+
+.csv-issues-warning ul {
+  color: #6b4d00;
+}
+
+.csv-issues-error h4 {
+  color: var(--negative);
+}
+
+.csv-issues-error ul {
+  color: var(--negative);
+}
+
 @media (max-width: 768px) {
   .transfer-grid {
     grid-template-columns: 1fr;
+  }
+
+  .transfer-card-wide {
+    grid-column: auto;
   }
 
   .transfer-card {
