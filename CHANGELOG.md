@@ -78,6 +78,28 @@ All notable changes to Wealth Tracker are documented here. The format follows
 - Partial loan payments now split principal and interest in proportion to the amount paid;
   payment/premium activity summaries format amounts as rupees.
 
+### Security
+
+- **Dependency and supply-chain scanning**: weekly Dependabot updates for Python (`uv`),
+  npm (`apps/web`), Docker and GitHub Actions with `chore(deps)` commit prefixes; a new
+  `.github/workflows/security.yml` runs `pip-audit` against exported `uv.lock` dependencies
+  and `npm audit --audit-level=high` for the SPA, builds the Docker image without pushing,
+  generates an SPDX SBOM, and scans runtime OS/library packages with Trivy (`HIGH,CRITICAL`,
+  `ignore-unfixed`, `limit-severities-for-sarif` so SARIF/gating ignore lower severities).
+  SARIF is stored as a `trivy-sarif` artifact whenever Trivy produces it, alongside the
+  `sbom-spdx` artifact; GitHub Code Scanning ingestion is opt-in via repository variable
+  `ENABLE_CODE_SCANNING=true` (currently disabled; requires Code Scanning/GitHub Advanced
+  Security enabled for the private repo; `actions: read` + `security-events: write` are
+  granted on the container job for when it is enabled). Actions are pinned to verified
+  commit SHAs with version comments. The first CI run verified Python/npm audits, image
+  build, SBOM and Trivy execution and observed only MEDIUM/LOW findings (`pip 25.0.1`,
+  `rsa 0.9.10` in the `uv` binary) and no HIGH/CRITICAL. The second CI run (51913216974)
+  passed the gated Trivy step with zero HIGH/CRITICAL (empty 552-byte SARIF); lower-severity
+  findings remain and are not in gated SARIF. Code Scanning upload failed only because it is
+  not enabled for the repo and is now skipped by default; first fully green run pending
+  this gate. Documented in [`docs/SECURITY.md`](docs/SECURITY.md) and
+  [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+
 ## [0.1.0] - 2026-12-25
 
 First public-ready milestone: a self-hostable household net-worth ledger with REST API, MCP

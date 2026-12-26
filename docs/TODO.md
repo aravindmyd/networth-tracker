@@ -31,7 +31,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image), `docker-compose.build.yml`, `docker-compose.development.yml`, interactive `install.sh`, `scripts/bootstrap.sh`,
   `backup.sh`, `restore.sh`, docs (`README.md`, `docs/README.md`, `DEPLOYMENT.md`,
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
-  CI (backend/frontend/wheel/Docker), issue/PR templates.
+  CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
+  issue/PR templates.
 - Verification baseline: **148 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
 
@@ -166,8 +167,26 @@ CSV/Excel importers remain.
   revokes other active sessions with busy/error/success states. Keeps API integration.
 - [ ] **Shared rate-limit store** for multi-worker deployments (Redis/Postgres) and optional
   per-account lockout/notification; current limiter is in-process single-worker only.
-- [ ] Dependency/security scanning in CI (e.g. pip/npm audit or Dependabot), SBOM/image
-  scanning, and production monitoring notes; no secrets in logs/repo.
+- [x] **Dependency/security scanning in CI** (implemented and run in CI; first fully green
+  run pending opt-in Code Scanning gate): weekly Dependabot for `uv` (root), npm
+  (`/apps/web`), Docker (`/`) and GitHub Actions (`/`) with `chore(deps)` prefixes;
+  `.github/workflows/security.yml` runs `pip-audit` on locked runtime+dev requirements
+  (markers evaluated for runner OS), `npm audit --audit-level=high`, builds the image
+  without pushing, generates an SPDX SBOM, scans OS/libs with Trivy (`HIGH,CRITICAL`,
+  `ignore-unfixed`, `limit-severities-for-sarif: true`), and stores SARIF as a `trivy-sarif`
+  artifact when Trivy produces it plus the `sbom-spdx` artifact; Code Scanning ingestion is
+  opt-in via repository variable `ENABLE_CODE_SCANNING == 'true'` (currently disabled;
+  requires Code Scanning/GitHub Advanced Security enabled for this private repo).
+  Security workflow actions are pinned to verified commit SHAs; documented in
+  `docs/SECURITY.md` and `docs/DEVELOPMENT.md`. Local `pip-audit`/`npm audit` were clean.
+  The first CI run verified Python/npm audits, image build, SBOM and Trivy execution, and
+  observed only MEDIUM/LOW findings (`pip 25.0.1`, `rsa 0.9.10` in the `uv` binary) and no
+  HIGH/CRITICAL. The second CI run (51913216974) passed the gated Trivy step with zero
+  HIGH/CRITICAL (empty 552-byte SARIF) and uploaded the SARIF artifact; lower-severity
+  findings remain and are not in the gated SARIF. Code Scanning upload was the only failure
+  (not enabled for the repo) and is now skipped by default; first green run pending.
+- [ ] Production monitoring notes (structured logs/request ids, error tracking, backup/job
+  alerts); no secrets in logs/repo.
 - [ ] Review whether CSRF/Origin/SameSite behavior needs extra hardening after invites/OAuth
   and document decisions in `docs/SECURITY.md`.
 

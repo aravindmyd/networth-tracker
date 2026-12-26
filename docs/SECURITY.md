@@ -130,6 +130,71 @@ OAuth 2.1 is still pending. Until then:
 - Change-password UI in Settings calls `POST /auth/password` (current password required,
   policy enforced, other sessions revoked).
 
+### Dependency and supply-chain scanning
+- **Dependabot** (`.github/dependabot.yml`) checks weekly for updates to Python
+  dependencies (`uv.lock` at `/`), npm packages (`/apps/web`), Docker base images (`/`) and
+  GitHub Actions (`/`), using `chore(deps)` commit prefixes. Minor/patch Python, npm and
+  Actions updates are grouped; major updates and Docker base-image updates open separately.
+  Actions stay pinned to release tags in the CI/publish workflows, while the security
+  workflow pins them to verified commit SHAs with version comments so Dependabot can update
+  them.
+- **Security workflow** (`.github/workflows/security.yml`) runs on every pull request, on
+  pushes to `main`, and weekly on a schedule (plus manual dispatch). It grants
+  `contents: read` everywhere; the container job adds `actions: read` and
+  `security-events: write` for optional SARIF upload (private repositories need
+  `actions: read` so `github/codeql-action/upload-sarif` can read workflow-run metadata).
+  Code Scanning ingestion is opt-in via repository variable
+  `ENABLE_CODE_SCANNING == 'true'` and is currently disabled because this private
+  repository does not have Code Scanning/GitHub Advanced Security enabled. The workflow
+  uses no repository secrets, never pushes an image, and disables persisted checkout
+  credentials (`persist-credentials: false`). Only pull-request runs cancel in-progress
+  runs; weekly and `main` runs are not cancelled by pushes. Audits time out after 10
+  minutes and the container scan after 30.
+  - **Python:** exports locked runtime + dev dependencies from `uv.lock` with
+    `uv export --frozen --all-extras --no-emit-project --no-hashes` (the local project
+    package is excluded cleanly) and runs `pip-audit==2.10.1` with
+    `--no-deps --disable-pip --strict`. Platform-marker dependencies are included in the
+    export; `pip-audit` evaluates markers for the CI OS. Known vulnerabilities in the locked
+    dependencies fail the job. The lockfile audit was clean when the workflow was added.
+  - **npm:** installs from `apps/web/package-lock.json` (`npm ci`) and runs
+    `npm audit --audit-level=high`. High/critical advisories fail the job; low/moderate
+    findings are reported without blocking. The audit was clean when the workflow was added.
+  - **Container:** builds the Docker image locally without pushing and generates an SPDX
+    JSON SBOM with Syft (`anchore/sbom-action`), uploaded as the `sbom-spdx` artifact when
+    generated (an SBOM generation failure fails the job). Trivy scans runtime OS packages and
+    libraries (`vuln-type: os,library`) at `HIGH,CRITICAL` severity with
+    `ignore-unfixed: true` and `limit-severities-for-sarif: true`; fixable
+    high/critical findings fail the job. `limit-severities-for-sarif: true` is required
+    because `trivy-action` otherwise unsets the severity filter for SARIF output, allowing
+    lower-severity findings to affect `exit-code`; with the input enabled, both the SARIF
+    report and the exit code are limited to the gated HIGH/CRITICAL range (lower-severity
+    findings are not represented in SARIF). In the initial CI run on PR #4, Trivy scanned
+    successfully and reported only MEDIUM/LOW findings (`pip 25.0.1` and `rsa 0.9.10` in the
+    bundled `uv` binary), with no HIGH/CRITICAL findings — this is not a clean
+    full-severity report. When Trivy produces SARIF (including when it exits non-zero on
+    findings), it is always stored as the `trivy-sarif` workflow artifact; if Trivy fails
+    before producing SARIF, no SARIF artifact is uploaded. GitHub Code Scanning ingestion is
+    opt-in: the upload step runs only when repository variable
+    `ENABLE_CODE_SCANNING == 'true'`. To enable it, first enable Code Scanning/GitHub
+    Advanced Security (Code Security) for the repository, then create a repository variable
+    at **Settings → Secrets and variables → Actions → Variables → New repository variable**
+    named `ENABLE_CODE_SCANNING` with value `true`. It is currently unset/disabled, so no
+    Code Scanning alerts are uploaded yet; when enabled, upload failures are tolerated only
+    on fork pull requests (read-only token), while failures on `main`, scheduled runs or
+    same-repository PRs surface. In the second CI run (run 51913216974) the gated Trivy step
+    passed with zero HIGH/CRITICAL findings and produced an empty 552-byte SARIF; the
+    lower-severity MEDIUM/LOW findings above still exist and are not included in that gated
+    SARIF. The first fully green security workflow run is pending this opt-in gate change.
+- **Limits:** `pip-audit` checks locked versions against public advisory data and
+  `npm audit` uses the npm registry; neither proves a package is vulnerability-free. Trivy
+  covers runtime image OS/library CVEs, not the Node build stage. `ignore-unfixed: true`
+  suppresses unfixed findings, and only fixable HIGH/CRITICAL findings fail the job; lower
+  severities are not gated. A fixable high/critical CVE will fail CI until the base image or
+  dependency is updated. The initial CI run found only MEDIUM/LOW findings in the bundled
+  `uv` binary (`pip 25.0.1`, `rsa 0.9.10`); the Dockerfile/base image was not changed for
+  those non-gating findings. Docker/Trivy cannot be run in sandboxes without Docker, so CI
+  is the source of truth for the container scan.
+
 ## 3. Configuration reference (security)
 
 | Variable | Default | Notes |
@@ -196,8 +261,8 @@ builds the wheel and Docker image.
 - TOTP 2FA and recovery codes.
 - Session-management UI in Settings (API already lists/revokes sessions; UI still pending).
 - Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
-- Dependency/security scanning in CI, automated browser E2E, monitoring/error tracking, and
-  automated off-host backup rotation/verification.
+- Automated browser E2E in CI, monitoring/error tracking (including production monitoring
+  notes), and automated off-host backup rotation/verification.
 - Password hashes remain the only credential store; there is no MFA yet. Database backups
   (`scripts/backup.sh`) exist but are manual/scheduled by the operator and contain sensitive
   financial data — store them encrypted and off-host, and protect `.env` secrets separately.
