@@ -10,7 +10,7 @@ self-hosting with Docker see [`DEPLOYMENT.md`](DEPLOYMENT.md); for architecture 
 |---|---|---|
 | Python | 3.12+ | backend (`uv` manages a 3.12 toolchain if needed) |
 | [`uv`](https://docs.astral.sh/uv/) | latest | Python dependencies and builds (`uv.lock`) |
-| Node.js + npm | 20.19+ (22 LTS recommended, see `.nvmrc`) | React SPA (`apps/web`) |
+| Node.js + npm | 22 (>=22.12, CI uses Node 22; see `.nvmrc`) | React SPA (`apps/web`); navigation tests use Node TS type stripping |
 | Docker + Compose v2 | 24+ | local PostgreSQL (`docker-compose.development.yml`) and optional container testing |
 | [`just`](https://github.com/casey/just) | latest | task shortcuts (`Justfile`); all recipes have plain-command equivalents |
 
@@ -201,9 +201,10 @@ bordered cards; CSS tokens in `src/theme.css` loaded after base `src/styles.css`
 cd apps/web
 npm ci
 npm run dev          # Vite dev server, proxies /api and /mcp to localhost:8000
-npm run build        # tsc --noEmit && vite build -> apps/web/dist
+npm run build        # tsc --noEmit && vite build && stamp dist/sw.js -> apps/web/dist
 npm run typecheck    # tsc --noEmit
 npm run test:navigation  # safe next-route navigation tests
+npm run test:sw      # service-worker cache/offline policy tests (Node)
 npm run preview      # serve dist on :4173 with proxy
 ```
 
@@ -217,6 +218,23 @@ npm run preview      # serve dist on :4173 with proxy
   page padding switch at 768px, with a 390px mobile layout smoke-tested.
 - When adding API fields, update `src/api.ts` types and the relevant form/detail page. Manual
   changes to `apps/web/dist` are never committed.
+- PWA/offline changes live in `apps/web/public/` (`manifest.webmanifest`, `sw.js`,
+  `offline.html`, `icons/`), `scripts/stamp-service-worker.mjs` and
+  `src/components/OfflineNotice.tsx`. `npm run build` stamps the `__WT_BUILD_VERSION__`
+  placeholder in `dist/sw.js` with a content hash of the built dist (including the SW
+  template), so changed builds automatically produce new `sw.js` bytes and new
+  `wealth-tracker-shell-<hash>`/`wealth-tracker-assets-<hash>` cache names; do not manually
+  bump a cache version. The worker canonicalizes app-relative paths (subpath `BASE_URL`
+  scope, decoding/dot normalization, rejecting encoded separators) and must keep excluding
+  `/api`, `/mcp`, `/oauth`, `/.well-known`, `/health`, docs/OpenAPI, `sw.js`, non-GET/range/
+  auth/cross-origin requests and `no-store`/`private`/`Vary: *|Cookie|Authorization`
+  responses; never cache authenticated data. Shell navigations/manifest are network-first
+  (shell updates only for validated shell HTML, skipping sensitive routes and offline/error
+  pages); cache-first is restricted to `/assets/`, `/icons/`, `/manifest.webmanifest` and
+  `/offline.html`, leaving all other same-origin GETs network-only. First install uses
+  `skipWaiting()` + activate cleanup/`clients.claim()`; updates wait for old clients to
+  close before activating/deleting old caches. `Set-Cookie` checks are defense-in-depth only
+  (browsers hide it from SW responses); backend `no-store`/`private` headers are authoritative.
 
 ## Tests and quality gates
 
@@ -291,8 +309,9 @@ The app ships in two forms:
    - `migrations/` → `wealthtracker/migrations/`;
    - the `wealth-tracker` console script (`wealthtracker.cli:main`).
    Set `WT_SKIP_WEB_BUILD=1` to skip the npm build when `apps/web/dist` is already built.
-   The sdist includes the frontend sources, tests, scripts, deploy files and docs, and
-   excludes `node_modules`/build caches. Install the wheel in a clean venv and check
+   The sdist includes the frontend sources, tests, scripts, `public/` PWA assets and docs,
+   and excludes `node_modules`/build caches. The wheel contains the stamped `sw.js` (no
+   `__WT_BUILD_VERSION__` placeholder), manifest, offline page and all icons. Install the wheel in a clean venv and check
    `wealth-tracker migrate`, `wealth-tracker serve`, `/` and `/health` before releasing.
 
 Versioning is manual (`version` in `pyproject.toml`, `apps/web/package.json`, FastAPI
@@ -309,6 +328,13 @@ the PR that changes user-facing behavior.
   the repo `migrations/`.
 - Path traversal in static serving is prevented by resolving and checking the candidate stays
   inside the SPA directory.
+- `apps/web/public/` (manifest, service worker template, `offline.html`, icons) is copied by
+  Vite into `dist/` and therefore bundled in the wheel/sdist; `apps/web/scripts/` is in the
+  sdist so the build hook can stamp the SW when building from sdist. `index.html` uses Vite
+  `%BASE_URL%` for manifest/icon paths; the service worker is registered only in production
+  builds and uses the Vite base as its scope. Backend static serving keeps sensitive SPA
+  routes (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/oauth/consent`)
+  `no-store`; `/mcp` 307 redirects also receive security headers and `no-store`.
 
 ## CI
 
@@ -316,8 +342,8 @@ the PR that changes user-facing behavior.
 
 - **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
   `pytest -q`.
-- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run build` (`tsc --noEmit && vite build`).
-- **package:** `uv build` and verifies the wheel bundles the SPA, migrations and CLI.
+- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run test:sw`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
+- **package:** `uv build` and verifies the wheel bundles the SPA (including stamped `sw.js`, manifest, offline page and SVG/PNG/maskable/apple-touch/favicon icons), migrations and CLI.
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
 
 `.github/workflows/security.yml` runs on pull requests, pushes to `main`, weekly (Monday

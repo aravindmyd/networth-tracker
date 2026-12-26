@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -139,3 +141,63 @@ def test_bootstrap_script_generates_secrets_and_preserves_existing(tmp_path):
     )
     assert "Using existing" in second.stdout
     assert env_file.read_text(encoding="utf-8") == original
+
+
+def test_pwa_public_assets_are_present_and_sdist_includes_them():
+    web = PROJECT_ROOT / "apps" / "web"
+    public = web / "public"
+    required = [
+        "manifest.webmanifest",
+        "sw.js",
+        "offline.html",
+        "icons/icon.svg",
+        "icons/icon-192.png",
+        "icons/icon-512.png",
+        "icons/icon-maskable-512.png",
+        "icons/apple-touch-icon.png",
+        "icons/favicon-32.png",
+    ]
+    for relative in required:
+        assert (public / relative).is_file(), relative
+
+    manifest = json.loads((public / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["name"] == "Wealth Tracker"
+    assert manifest["short_name"]
+    assert manifest["description"]
+    assert manifest["start_url"] == "./"
+    assert manifest["scope"] == "./"
+    assert manifest["display"] == "standalone"
+    assert manifest["background_color"].startswith("#")
+    assert manifest["theme_color"].startswith("#")
+    purposes = {icon["purpose"] for icon in manifest["icons"]}
+    assert {"any", "maskable"} <= purposes
+    for icon in manifest["icons"]:
+        assert (public / icon["src"]).is_file(), icon["src"]
+
+    index = (web / "index.html").read_text(encoding="utf-8")
+    assert 'rel="manifest"' in index
+    assert "%BASE_URL%manifest.webmanifest" in index
+    assert "apple-touch-icon" in index
+
+    pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"/apps/web/public"' in pyproject
+    assert '"/apps/web/scripts"' in pyproject
+    hatch = (PROJECT_ROOT / "hatch_build.py").read_text(encoding="utf-8")
+    assert "wealthtracker/static" in hatch
+
+    sw_source = (public / "sw.js").read_text(encoding="utf-8")
+    assert "__WT_BUILD_VERSION__" in sw_source
+    stamp_script = web / "scripts" / "stamp-service-worker.mjs"
+    assert stamp_script.is_file()
+    package = json.loads((web / "package.json").read_text(encoding="utf-8"))
+    assert "stamp-service-worker.mjs" in package["scripts"]["build"]
+    assert package["engines"]["node"].startswith(">=22")
+    assert package["scripts"]["test:sw"].startswith("node --test")
+    assert "--experimental-strip-types" not in package["scripts"]["test:sw"]
+
+    # When a local build exists, verify the build stamped the SW placeholder and caches.
+    built_sw = web / "dist" / "sw.js"
+    if built_sw.is_file():
+        built = built_sw.read_text(encoding="utf-8")
+        assert "__WT_BUILD_VERSION__" not in built
+        assert re.search(r"const CACHE_VERSION = '[0-9a-f]{16}';", built)

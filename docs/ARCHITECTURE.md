@@ -109,10 +109,17 @@ apps/web/src/
 ├── ownerFilter.tsx      Global household/member/custom-view selection (persisted)
 ├── format.ts / labels.ts / metals.ts
 ├── styles.css           Ledger design system (tokens + components)
-├── components/          Layout, Chart, ActivityFeed, ErrorBoundary, MetalFields, ui
+├── components/          Layout, Chart, ActivityFeed, ErrorBoundary, OfflineNotice, MetalFields, ui
 └── pages/               Login, Register, ForgotPassword, ResetPassword, Dashboard,
                          Assets, AssetDetail, Loans, LoanDetail, Insurance, Businesses,
                          BusinessDetail, History, Notifications, Settings, OAuthConsent
+apps/web/public/
+├── manifest.webmanifest PWA manifest (relative scope/start_url, 192/512/maskable icons)
+├── sw.js                Plain-JS service worker template (shell/static cache only; stamped at build)
+├── offline.html         Precached offline navigation fallback page
+└── icons/               Branded SVG + PNG icons (192/512/maskable, apple-touch, favicon)
+apps/web/scripts/
+└── stamp-service-worker.mjs  Replaces SW build-version placeholder with a dist content hash
 ```
 
 Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/businesses`,
@@ -120,6 +127,25 @@ Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/b
 `/forgot-password`, `/reset-password`, `/oauth/consent`. The SPA is same-origin in
 production; there is no CORS middleware by design. The design tokens and component rules
 live in [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md).
+
+**Offline model:** production builds register `sw.js` (scope from Vite `BASE_URL`) stamped with
+a build-content hash so each changed build produces new worker bytes and versioned caches.
+It precaches the validated shell HTML plus extracted same-origin JS/CSS assets, manifest,
+icons and `offline.html` (skipping HTML/non-allowlisted URLs), serves navigations/manifest
+network-first (updating only the root shell URL for actual shell HTML; never offline/error/
+sensitive routes), falls back to cached shell then `offline.html` then a minimal no-store 503,
+and cache-first only `/assets/*`, `/icons/*`, `/manifest.webmanifest` (network-first) and
+`/offline.html`. Paths are canonicalized app-relative (subpath-safe, decoded/normalized,
+encoded separators rejected); it never intercepts/caches `/api`, `/mcp`, `/oauth`,
+`/.well-known`, `/health`, docs/OpenAPI, `sw.js`, non-GET/range/authorized/cross-origin
+requests or responses with `no-store`/`private` or `Vary: *|Cookie|Authorization` (the
+`Set-Cookie` check is defense-in-depth only since browsers hide that header), so authenticated
+ledger data and writes always require the network. First install skips waiting and claims
+clients; updates wait for old clients to close before activating/deleting old caches. FastAPI
+serves the shell/metadata with `no-cache` (revalidation), forces `no-store` on API/MCP/auth/
+health and sensitive SPA routes (`/login`, `/register`, `/forgot-password`,
+`/reset-password`, `/oauth/consent`), and applies security headers/no-store to `/mcp`
+redirects. Vite dev does not register the worker.
 
 ## MCP integration
 

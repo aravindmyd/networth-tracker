@@ -45,7 +45,8 @@
 - 📦 **Import & export** — full versioned JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, and template-based CSV import for assets, valuations, loans, loan payments, insurance, premiums, income and family members from Settings or the REST API
 - 👥 **Family members & custom views** — split assets/loans/policies between family members, filter every screen by member, or save combined views such as "Me + Spouse"
 - 🤖 **AI assistant integration** — built-in [MCP server](docs/MCP_SERVER.md) for Claude, Cursor and other MCP clients with OAuth 2.1 (PKCE consent, scoped household-bound tokens) or an optional legacy static token
-- 📱 **Responsive design** — desktop sidebar, tablet/mobile bottom navigation, compact cards and bottom-sheet dialogs; works in the browser (PWA/offline support remains planned)
+- 📱 **Responsive design** — desktop sidebar, tablet/mobile bottom navigation, compact cards and bottom-sheet dialogs; no separate app required
+- 📲 **Installable PWA shell** — web app manifest, icons and a production-only, build-stamped service worker cache only the app shell, manifest/icons/offline page and hashed static assets for offline launch; API/MCP/auth/health and arbitrary responses are never cached, shell updates replace the cache network-first, and changes still need a network connection
 - 🔐 **Security-focused** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF and Origin checks, login throttling, strict security headers/CSP, production guardrails and HTTPS-first deployment
 
 ## Quick Start
@@ -139,7 +140,7 @@ Also see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CO
 - 🔐 **Security vulnerabilities** — report privately, see [`SECURITY.md`](SECURITY.md)
 - 🤝 **Contributing** — read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md); good first issues are labeled
 
-> **Project status:** early (0.1.x) but actively used. Built features include OAuth 2.1 MCP + Settings Agent access/REST agent tokens, self-service password reset, Settings sessions/UX, JSON backup/restore + CSV exports/import for eight modules, reminders/in-app notifications, stale valuations and recurring monthly investments. Remaining roadmap items include user invites/multiple logins per family member, TOTP 2FA, the original Excel workbook importer, CSV import for remaining ledger/history modules, PWA/offline support and automated browser E2E — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+> **Project status:** early (0.1.x) but actively used. Built features include OAuth 2.1 MCP + Settings Agent access/REST agent tokens, self-service password reset, Settings sessions/UX, JSON backup/restore + CSV exports/import for eight modules, reminders/in-app notifications, stale valuations, recurring monthly investments and an installable PWA/offline shell (app shell/static assets only; authenticated data is never cached and writes require network). Remaining roadmap items include user invites/multiple logins per family member, TOTP 2FA, the original Excel workbook importer, CSV import for remaining ledger/history modules, and automated browser E2E — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
 
 ## License
 

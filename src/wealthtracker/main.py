@@ -100,18 +100,47 @@ async def health() -> dict[str, str]:
     return {"status": "ok", "app": settings.app_name, "environment": settings.environment}
 
 
-# Serve the built React SPA when available, with client-side routing fallback. The build may
-# come from the wheel (wealthtracker/static), WT_STATIC_DIR, or apps/web/dist in a checkout.
-# Vite emits JS/CSS under /assets/*; real files are served directly, while the client route
-# "/assets" (the Assets page) and all other non-file paths fall back to index.html.
-if _SPA_DIST is not None:
-    _SPA_DIR = _SPA_DIST.resolve()
+def _spa_file_response(path: Path) -> FileResponse:
+    """Serve a built SPA file with safe caching/type headers.
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    The HTML shell and PWA metadata must revalidate (`no-cache`) so service-worker/shell
+    updates are picked up, while API/MCP/auth responses remain `no-store` (security.py).
+    Hashed assets keep the default response; service workers always re-check `sw.js`.
+    """
+    headers: dict[str, str] = {}
+    media_type: str | None = None
+    if path.name == "manifest.webmanifest":
+        media_type = "application/manifest+json"
+        headers["Cache-Control"] = "no-cache"
+    elif path.name == "sw.js":
+        headers["Cache-Control"] = "no-cache"
+        headers["Service-Worker-Allowed"] = "/"
+    elif path.name in {"index.html", "offline.html"}:
+        headers["Cache-Control"] = "no-cache"
+    return FileResponse(path, media_type=media_type, headers=headers or None)
+
+
+def register_spa_routes(application: FastAPI, static_dir: Path) -> None:
+    """Mount the built SPA static files + client-side routing fallback on ``application``.
+
+    Vite emits JS/CSS under /assets/*; real files (including manifest.webmanifest, sw.js,
+    offline.html and icons) are served directly, while the client route "/assets" (the
+    Assets page) and all other non-file paths fall back to index.html. Paths under /api/
+    and /mcp/ are never shadowed by the SPA fallback.
+    """
+    spa_dir = static_dir.resolve()
+
+    @application.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str) -> FileResponse:
         if full_path.startswith(("api/", "mcp/")) or full_path in {"api", "mcp"}:
             raise HTTPException(status_code=404, detail="Not found")
-        candidate = (_SPA_DIR / full_path).resolve()
-        if full_path and candidate.is_file() and _SPA_DIR in candidate.parents:
-            return FileResponse(candidate)
-        return FileResponse(_SPA_DIR / "index.html")
+        candidate = (spa_dir / full_path).resolve()
+        if full_path and candidate.is_file() and spa_dir in candidate.parents:
+            return _spa_file_response(candidate)
+        return _spa_file_response(spa_dir / "index.html")
+
+
+# Serve the built React SPA when available. The build may come from the wheel
+# (wealthtracker/static), WT_STATIC_DIR, or apps/web/dist in a checkout.
+if _SPA_DIST is not None:
+    register_spa_routes(app, _SPA_DIST)
