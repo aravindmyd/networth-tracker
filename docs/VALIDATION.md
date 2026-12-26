@@ -16,8 +16,8 @@ just package     # wheel + sdist (bundles SPA + migrations)
 Current combined baseline (verified 2026-12-26): **388 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (73 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
-test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests) and `npm run
-test:chart` passes (12 Node tests). Reminder
+test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
+test:chart` passes (12 Node tests) and `npm run test:donut` passes (23 Node tests). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
@@ -27,7 +27,9 @@ application tables). See the validation sections below for exact feature checks 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
 cumulative or contradictory. The current combined baseline is **388 passed** (plus 4
-navigation, 14 SW and 12 chart Node tests).
+navigation, 14 SW, 12 chart and 23 donut Node tests).
+
+### Asset allocation donut interaction validation (2026-12-26, issue #60, review hardening included)
 
 ### Docker Hub publishing & badges validation (2026-12-26, issue #58, follows GHCR workflow #48)
 

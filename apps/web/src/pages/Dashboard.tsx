@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   api,
   type Activity,
@@ -11,6 +12,7 @@ import {
 } from '../api';
 import { DonutChart, type DonutSegment } from '../components/charts';
 import { NetWorthChart } from '../components/Chart';
+import { formatDonutShare } from '../donutChart';
 import {
   IconAssets,
   IconCalendar,
@@ -42,6 +44,7 @@ import {
   assetClass,
   assetClassLabel,
   assetGroupForClass,
+  assetGroupLabelForClass,
 } from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
@@ -302,6 +305,10 @@ function DashboardContent({
   viewingOwner: string | null;
   viewingView: CustomView | null;
 }) {
+  const navigate = useNavigate();
+  const [legendHoverId, setLegendHoverId] = useState<string | null>(null);
+  const [legendFocusId, setLegendFocusId] = useState<string | null>(null);
+  const externalActiveId = legendHoverId ?? legendFocusId;
   const { networth: nw, activeLoans, assets, activity, history } = data;
   const sortedHistory = [...history].sort((a, b) => a.month.localeCompare(b.month));
   const filteredView = Boolean(viewingOwner || viewingView);
@@ -345,20 +352,34 @@ function DashboardContent({
     nw.assets_paise > 0
       ? nw.assets_paise
       : [...classTotals.values()].reduce((sum, value) => sum + value, 0);
-  const allocationLines = [...classTotals.entries()]
+  const rawAllocationLines = [...classTotals.entries()]
     .filter(([, value]) => value > 0)
-    .map(([key, value]) => ({
-      key,
-      value,
-      share: allocationTotal > 0 ? (value / allocationTotal) * 100 : 0,
-    }))
+    .map(([key, value]) => ({ key, value }))
     .sort((a, b) => b.value - a.value);
+  // Canonical share total for visible slices: legend labels and donut tooltip use the same text.
+  const allocationShareTotal = rawAllocationLines.reduce((sum, line) => sum + line.value, 0);
+  const allocationLines = rawAllocationLines.map((line) => {
+    const share = allocationShareTotal > 0 ? (line.value / allocationShareTotal) * 100 : 0;
+    const group = assetGroupForClass(line.key);
+    return {
+      ...line,
+      share,
+      shareLabel: formatDonutShare(share / 100),
+      group,
+      actionLabel: `View assets in ${assetGroupLabelForClass(line.key)}`,
+      href: `/assets?category=${group}`,
+    };
+  });
 
   const segments: DonutSegment[] = allocationLines.map((line) => ({
+    id: line.key,
     label: assetClassLabel(line.key),
     value: line.value,
     share: line.share,
+    shareLabel: line.shareLabel,
     color: CLASS_COLORS[line.key],
+    href: line.href,
+    actionLabel: line.actionLabel,
   }));
 
   const chartHistory = filteredView ? [] : sortedHistory.slice(-12);
@@ -516,23 +537,38 @@ function DashboardContent({
                 segments={segments}
                 centerValue={formatCompact(allocationTotal)}
                 centerLabel="Assets"
-                ariaLabel={`Asset allocation across ${allocationLines.length} asset classes, total ${formatInr(allocationTotal)}`}
+                ariaLabel={`Asset allocation across ${allocationLines.length} asset ${
+                  allocationLines.length === 1 ? 'class' : 'classes'
+                }, total ${formatInr(allocationTotal)}`}
+                onSegmentAction={(segment) => {
+                  if (segment.href) navigate(segment.href);
+                }}
+                externalActiveId={externalActiveId}
               />
               <div className="allocation-legend">
                 {allocationLines.map((line) => (
                   <Link
                     key={line.key}
-                    to={`/assets?category=${assetGroupForClass(line.key)}`}
+                    to={line.href}
                     className="legend-row"
-                    title={`${assetClassLabel(line.key)}: ${formatInr(line.value)}`}
+                    title={`${assetClassLabel(line.key)}: ${formatInr(line.value)} (${line.shareLabel})`}
+                    onMouseEnter={() => setLegendHoverId(line.key)}
+                    onMouseLeave={() =>
+                      setLegendHoverId((current) => (current === line.key ? null : current))
+                    }
+                    onFocus={() => setLegendFocusId(line.key)}
+                    onBlur={() =>
+                      setLegendFocusId((current) => (current === line.key ? null : current))
+                    }
                   >
                     <span
                       className="legend-dot"
                       style={{ background: CLASS_COLORS[line.key] }}
                     />
                     <span className="legend-label">{assetClassLabel(line.key)}</span>
-                    <span className="legend-share fig">{line.share.toFixed(1)}%</span>
+                    <span className="legend-share fig">{line.shareLabel}</span>
                     <span className="legend-value fig">{formatInr(line.value)}</span>
+                    <span className="sr-only">{line.actionLabel}</span>
                   </Link>
                 ))}
               </div>

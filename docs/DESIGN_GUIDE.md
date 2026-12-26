@@ -52,7 +52,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
 | Summary cards | Small blue/red/green icon tile, muted label, bold tabular figure |
 | Breakpoints | 768px (mobile cards and 16px padding) and 1024px (mobile shell) |
 | Motion | 100–120ms response to interaction; respect `prefers-reduced-motion` |
-| Charts | Net-worth line charts show compact INR Y-axis ticks with aligned hairline gridlines; the scale keeps ticks near the data for tiny ranges and falls back safely for zero/single/negative/huge inputs. Visible snapshot markers use nearest-x pointer/touch selection (no overlapping hit circles), one roving tab stop with Arrow/Home/End navigation, accessible point labels and a hover/focus/touch tooltip with month + full amount; Escape dismisses the tooltip without moving focus and there is no duplicate native `<title>` tooltip |
+| Charts | Net-worth line charts show compact INR Y-axis ticks with aligned hairline gridlines; the scale keeps ticks near the data for tiny ranges and falls back safely for zero/single/negative/huge inputs. Visible snapshot markers use nearest-x pointer/touch selection (no overlapping hit circles), one roving tab stop with Arrow/Home/End navigation, accessible point labels and a hover/focus/touch tooltip with month + full amount; Escape dismisses the tooltip without moving focus and there is no duplicate native `<title>` tooltip. The asset-allocation donut highlights the active slice (dimming neighbours and widening its stroke) with a rich tooltip for label, full INR amount, canonical share % and a grouped action (`View assets`, or `View assets in Other` for Gold & Silver/Cash/Other); keyboard focus shows a distinct primary-dark/white double ring. It uses contiguous angle hit testing, one roving tab stop with Arrow/Home/End, concise slice labels plus `aria-describedby` instructions (no duplicated tooltip description), Enter/synthetic click to open the matching `/assets?category=...` filter, Escape dismissal without moving focus, hover previews that restore keyboard focus unless dismissed, a fixed viewport-clamped tooltip that flips below the sticky header and stacks above it (roomier side fallback), legend hover/focus as an accessible proxy, canonical legend/tooltip share labels, first/second touch tap with outside-tap dismissal and pointercancel reset, and reduced-motion-safe transitions. Legend rows are 40px touch targets on mobile and the mobile donut is larger (116px at 390px). |
 
 ## Accessibility & interaction
 
@@ -64,18 +64,23 @@ blue/green/red fills; meaning and hue family stay unchanged.
 ## Page coverage
 
 1. **Dashboard** — Net Worth, Total Assets, Total Liabilities and Total Invested, each
-   compared with the previous month-end snapshot; high-level asset allocation donut
-   (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other); loan summary; **Coming
-   up** (household-wide unpaid EMIs, insurance premiums and loan/gold-loan maturities due in
-   the next 60 days and overdue, grouped by urgency with links to loan/insurance); net worth
-   trend (compact Y-axis ticks, aligned gridlines and interactive snapshot tooltips) and
-   recent activity. Month-end snapshots save automatically on the last day of each
+   compared with the previous month-end snapshot; interactive high-level asset allocation
+   donut (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other) with hover/focus/
+   touch highlight, focus-visible ring, breakdown tooltip (label, INR amount, canonical share
+   %) and an Assets drill-down (Gold & Silver, Cash and Other map explicitly to the Assets
+   Other group with "View assets in Other"); legend rows mirror the highlight/tooltip on
+   hover/focus while keeping click navigation; loan summary; **Coming up** (household-wide unpaid EMIs, insurance
+   premiums and loan/gold-loan maturities due in the next 60 days and overdue, grouped by
+   urgency with links to loan/insurance); net worth trend (compact Y-axis ticks, aligned
+   gridlines and interactive snapshot tooltips) and recent activity. Month-end snapshots save automatically on the last day of each
    month at 23:55 IST.
 2. **Assets** — summary cards (Total Assets, Total Invested, active count and **Portfolio
    XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Other), search,
    status filter, desktop table and mobile cards. Gain/Loss is shown in rupees and XIRR as an
    annualised percentage; each asset also shows its high-level class. FD and RD categories
-   are available, and any asset can override its chart class.
+   are available, and any asset can override its chart class. Allocation classes without a
+   dedicated pill (Gold & Silver, Cash) drill into the **Other** group (`?category=other`),
+   and the donut/legend action text says "View assets in Other" for them.
    - XIRR requires a purchase/opening date (or dated contribution history) and at least 30
      days of history; otherwise it shows “—” with a tooltip instead of an absurd one-day
      annualised figure.
