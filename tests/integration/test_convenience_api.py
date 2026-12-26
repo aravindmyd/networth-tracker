@@ -78,6 +78,10 @@ async def test_mark_emi_paid_quick_action(client):
     after_second = (await client.get(f"/api/v1/loans/{loan_id}")).json()
     assert after_second["outstanding_principal_paise"] == 0
     assert after_second["remaining_total_paise"] == 0
+    assert after_second["last_payment_on"] == "2027-02-05"
+    listed = (await client.get("/api/v1/loans", params={"status": "all"})).json()
+    listed_loan = next(row for row in listed if row["id"] == loan_id)
+    assert listed_loan["last_payment_on"] == "2027-02-05"
 
     no_pending = await client.post(f"/api/v1/loans/{loan_id}/emi-paid", headers=headers)
     assert no_pending.status_code == 400
@@ -123,6 +127,9 @@ async def test_mark_emi_paid_quick_action(client):
         headers=headers,
     )
     assert closed.status_code == 200, closed.text
+    closed_body = closed.json()
+    assert closed_body["closed_on"] == "2027-01-02"
+    assert closed_body["last_payment_on"] == "2027-01-02"
     closed_quick = await client.post(f"/api/v1/loans/{closed_id}/emi-paid", headers=headers)
     assert closed_quick.status_code == 400
     assert "loan is closed" in closed_quick.json()["detail"]

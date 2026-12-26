@@ -344,6 +344,7 @@ export default function LoansPage() {
                       <th scope="col" className="num">Outstanding</th>
                       <th scope="col" className="num">EMI</th>
                       <th scope="col">Progress</th>
+                      <th scope="col">Last Payment / Closed</th>
                       <th scope="col" aria-label="Actions" />
                     </tr>
                   </thead>
@@ -377,6 +378,24 @@ export default function LoansPage() {
                         </td>
                         <td>
                           <LoanProgress loan={loan} />
+                        </td>
+                        <td>
+                          {loan.status === 'closed' ? (
+                            <>
+                              <div className="fig">
+                                {loan.closed_on || loan.last_payment_on ? (
+                                  formatShortDate(loan.closed_on ?? loan.last_payment_on)
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </div>
+                              <div className="table-secondary-text">Closed</div>
+                            </>
+                          ) : loan.last_payment_on ? (
+                            <span className="fig">{formatShortDate(loan.last_payment_on)}</span>
+                          ) : (
+                            <span className="muted">No payments</span>
+                          )}
                         </td>
                         <td className="cell-actions">
                           {loan.status === 'active' && (
@@ -485,7 +504,17 @@ function LoanMobileCard({
               EMI {formatInr(loan.emi_paise)} · {Math.round(pct)}%
             </div>
           )}
-          {!isActive && <div className="mobile-card-meta">Closed loan</div>}
+          {!isActive && (
+            <div className="mobile-card-meta">
+              Closed{loan.closed_on ? ` ${formatShortDate(loan.closed_on)}` : ' loan'}
+            </div>
+          )}
+          {isActive && (
+            <div className="mobile-card-meta">
+              Last payment{' '}
+              {loan.last_payment_on ? formatShortDate(loan.last_payment_on) : 'not recorded'}
+            </div>
+          )}
         </div>
         <div className="mobile-card-side">
           <div className="mobile-card-value fig">

@@ -46,7 +46,9 @@ All notable changes to Wealth Tracker are documented here. The format follows
 - **Assets** now shows Gain/Loss in rupees and XIRR instead of a misleading gain percentage;
   the Assets table also shows each asset's high-level class.
 - **Loans** shows Remaining Total as the headline figure with Outstanding Principal below it;
-  gold-loan payment dialogs explain interest-first allocation.
+  gold-loan payment dialogs explain interest-first allocation. The loans table now includes a
+  **Last Payment / Closed** column (last payment date for active loans, closing date for
+  closed loans), with equivalent dates on mobile cards.
 - **UI refresh**: white canvas, `#387ED1` primary, Inter typography, bordered cards and a
   responsive 220px sidebar / 56px header shell with mobile bottom navigation.
 - **Dashboard, Assets, Loans and Insurance** redesigned with summary cards, filter pills,

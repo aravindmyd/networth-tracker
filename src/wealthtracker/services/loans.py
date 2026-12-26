@@ -263,17 +263,18 @@ async def loan_balances(
 async def present_loan(
     session: AsyncSession, loan: Loan, as_of: date | None = None
 ) -> LoanOut:
-    """Serialize a loan with live gold-loan accrual, without writing to the database."""
+    """Serialize a loan with live gold accrual and last-payment date, without DB writes."""
     out = LoanOut.model_validate(loan)
-    if loan.type != "gold" or loan.status != "active":
-        return out
-    principal, remaining = await loan_balances(session, loan, as_of)
-    return out.model_copy(
-        update={
-            "outstanding_principal_paise": principal,
-            "remaining_total_paise": remaining,
-        }
-    )
+    updates: dict = {
+        "last_payment_on": await session.scalar(
+            select(func.max(LoanPayment.on)).where(LoanPayment.loan_id == loan.id)
+        )
+    }
+    if loan.type == "gold" and loan.status == "active":
+        principal, remaining = await loan_balances(session, loan, as_of)
+        updates["outstanding_principal_paise"] = principal
+        updates["remaining_total_paise"] = remaining
+    return out.model_copy(update=updates)
 
 
 async def refresh_loan_remaining(

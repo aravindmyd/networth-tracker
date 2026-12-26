@@ -149,6 +149,7 @@ class LoanOut(BaseModel):
     remaining_total_paise: int
     status: str
     closed_on: date | None
+    last_payment_on: date | None = None
     closure_type: str | None
     collateral: dict
 

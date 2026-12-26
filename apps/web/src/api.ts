@@ -342,6 +342,7 @@ export interface Loan {
   remaining_total_paise: number;
   status: string;
   closed_on: string | null;
+  last_payment_on: string | null;
   closure_type: string | null;
   collateral: Record<string, unknown>;
 }

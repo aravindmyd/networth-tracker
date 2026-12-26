@@ -1941,7 +1941,8 @@ kbd {
   padding-right: 2px;
 }
 
-.assets-table {
+.assets-table,
+.loans-table {
   min-width: 960px;
 }
 

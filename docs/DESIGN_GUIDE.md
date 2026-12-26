@@ -79,7 +79,8 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
      assets are included.
 3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
-   **Record Payment** dropdown.
+   **Last Payment / Closed** date column (last payment for active loans, closing date for closed
+   loans); **Record Payment** dropdown.
 4. **Insurance** — policy summary, category pills, annualised premium, next-due countdown,
    status pills, renewal reminders and row actions.
 5. **Businesses** — business list with capital, invested, profit and XIRR; business detail
