@@ -8,12 +8,12 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 370 passed
+just test        # pytest -q  → currently 378 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the combined Batch 1 + recurring-investments checkpoint: **370 passed**, `ruff` clean, `mypy` clean,
+Expected after the combined Batch 2 recurring-investments + password-reset + agent-access checkpoint: **378 passed**, `ruff` clean, `mypy` clean,
 SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
 email delivery is attempted in tests. Integration tests run against SQLite; the per-household
 `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
@@ -99,6 +99,53 @@ Actual results after extending CSV import to `owners`, `valuations`, `loan_payme
 - `git diff --check` — clean.
 - No manual browser/mobile UI smoke was performed for this change; the Settings module picker
   and hints were typechecked and included in the production build.
+
+### Agent access + REST agent tokens validation (2026-12-26)
+
+Actual results after adding Settings → Agent access, OAuth grant listing/revoke-all and REST
+agent-token lifecycle/bearer auth (no database migration; existing `agent_tokens` table):
+- `ruff check src tests` — all checks passed.
+- `mypy src` — success, no issues found in 72 source files.
+- `pytest -q` — **327 passed**, including:
+  - `tests/integration/test_agent_tokens.py`: agent-token create/list/revoke lifecycle;
+    trimmed/validated names and trimmed/deduped scopes; default least-privilege `wealth:read`;
+    invalid/empty scopes and blank/control/long names rejected 400; cookie POST/DELETE
+    require CSRF; plaintext `wt_agent_...` returned once from create and absent from DB
+    (SHA-256 hash only), list, and audit events; idempotent soft revoke, cross-household 404,
+    and `agent.token_created` / `agent.token_revoked` audit with actor email/source web and
+    no secrets.
+  - Bearer behavior: read token works on safe GET `/networth` without cookies/CSRF and gets
+    403 `insufficient_scope` on unsafe POST `/assets`; write-only token gets 403 on GET but
+    creates assets without CSRF; read+write token works for both; client-supplied
+    `household_id` is ignored/overridden; malformed/missing/duplicate headers (including
+    non-Bearer schemes and whitespace in credentials) return 401 `invalid_request`;
+    non-ASCII, oversized, wrong-prefix, unknown and revoked tokens return 401 `invalid_token`
+    (format/prefix rejected before the DB hash lookup); a valid bearer header ignores a
+    present session cookie (including no-CSRF POST) while an invalid bearer header does not
+    fall back to the cookie. `last_used_at` is NOT changed by 401/403 failures (verified with
+    seeded timestamps across insufficient scope, invalid formats and revoked tokens) and IS
+    stamped atomically after successful in-scope read/write calls; bearer writes audit
+    `source="agent"` with token-name actor; cross-household tokens list/read only their own
+    household; bearer requests are rejected 401 on all cookie-only endpoint families (auth
+    /me, sessions, logout, password; OAuth consent/tokens/clients; agent-token management;
+    JSON/CSV export/import) even when a valid cookie is also present; management endpoints
+    remain cookie + CSRF.
+  - `tests/integration/test_oauth_mcp.py` also covers the expanded OAuth token listing fields
+    (`client_name`/`client_id`/scopes/created/last-used/expires/revoked/expired/active, no
+    hashes) with seeded expired/revoked rows, CSRF-protected
+    `DELETE /api/v1/oauth/clients/{client_id}/tokens` revoking all of the user's grant
+    families for one client (with `revoked_grants`/`revoked_codes` counts) while other
+    clients/users stay active, pending unused authorization-code invalidation (including
+    when only a pending code exists and after cross-user/household seeding), audit
+    `oauth.client_tokens_revoked`, unknown client 404, and revoked access/refresh failures.
+- `npm run typecheck && npm run build` — passed (Vite production build succeeded; existing
+  chunk-size advisory only). `npm run test:navigation` — 3 passed.
+- `git diff --check` — clean.
+- **Manual browser/mobile smoke:** not performed for this change (no headless Chromium or
+  Playwright is available in this sandbox). The new Settings Agent access component is
+  typechecked and included in the production build; field states, confirmation panels,
+  focus handling and responsive CSS were implemented following existing Settings/Sessions
+  patterns. Browser verification at desktop and 390px remains recommended.
 
 ## Local run
 
@@ -403,7 +450,8 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails (OAuth-only, explicit https public base, static fallback strength); MCP bearer-token gate wrapper (401 challenges, non-ASCII header, production OAuth-only 401) and actual `/mcp/` |
 
 | `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite |
-| `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management, 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
+| `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management (incl. token listing fields and revoke-all-for-client with audit), 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
+| `tests/integration/test_agent_tokens.py` | Settings/REST agent-token lifecycle: create/list/revoke, one-time plaintext and SHA-256-at-rest checks, name/scope trim/dedupe/validation and least-privilege default, CSRF on cookie management, bearer read/write scope enforcement, CSRF-exempt bearer (cookie ignored when Authorization present), malformed/duplicate/non-ASCII/oversized/wrong-prefix/revoked 401s, `last_used_at` unchanged on 401/403 and atomic update on success, household isolation/cross-household 404, cookie-only endpoint-family bearer rejection, `source=agent` audit attribution |
 | `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `9f4c2a7b1e5d`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
 | `tests/integration/test_password_reset.py` | Password reset API/security: enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
 | `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d`: fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
@@ -418,10 +466,9 @@ also exercises the real Alembic environment via the packaged entry point.
 Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no live Postgres or
 browser E2E in this sandbox):
 
-- Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); the current
-  combined suite after the password-reset branch is **351 passed**. `ruff check src tests`
-  clean, `mypy src` clean, `npm run typecheck` and `npm run build` clean for `apps/web`,
-  `npm run test:navigation` (4 Node tests) passes, migration tests pass.
+- Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current combined suite after Batch 2 (recurring investments, password reset, agent access) is **378 passed**. `ruff check src tests` clean, `mypy src` clean,
+  `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run test:navigation`
+  (4 Node tests) passes, migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).
@@ -535,9 +582,9 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Loan detail: payments table; paid instalments hidden from the remaining schedule
 - [x] Loan payment correction: remove the latest payment on active loans with confirmation and balance/schedule recalculation; prepayments rejected, gold-loan payments replayed, audit `loan.payment_removed`, terms unlock after all payments are removed (when no prepayment remains)
 - [x] React + Vite SPA (`apps/web`) integrated with the API
-- [x] OAuth 2.1 for MCP (metadata, PKCE auth-code flow, consent screen, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens, household binding, static fallback, token list/revoke API); Batch 2 Agent access management UI + REST agent tokens remain planned
-- [x] Self-service password reset / forgot password (hashed single-use expiring tokens, email delivery via existing Resend-compatible settings, enumeration-safe request, throttling, all-session revocation, SPA `/forgot-password` and `/reset-password`)
-- [ ] User invites / multiple logins per household; 2FA; forced rotation for legacy weak passwords
+- [x] OAuth 2.1 for MCP (metadata, PKCE auth-code flow, consent screen, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens, household binding, static fallback, token list/revoke API); Settings Agent access UI (OAuth grants list/revoke individual/all per client; REST agent tokens create-once/list/revoke) + REST bearer agent-token authentication (scoped read/write, household-bound, CSRF-exempt bearer, cookie-only management protected)
+- [x] Self-service password reset / forgot password (hashed single-use expiring tokens, email delivery via existing Resend-compatible settings, enumeration-safe request, throttling, all-session + OAuth token revocation, SPA `/forgot-password` and `/reset-password`)
+- [ ] User invites / multiple logins per household; TOTP 2FA; forced rotation for legacy weak passwords
 - [x] Month-end auto snapshots; `GET /api/v1/upcoming` + Dashboard "Coming up"
 - [x] Daily reminder job, in-app notifications and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)
 - [ ] Optional Indian retail metal-rate provider/markup

@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from wealthtracker.api.routes import (
     account,
+    agent_tokens,
     auth,
     core,
     export_import,
@@ -19,6 +20,7 @@ from wealthtracker.api.routes import (
 
 router = APIRouter()
 router.include_router(auth.router)
+router.include_router(agent_tokens.router)
 router.include_router(oauth.router)
 router.include_router(account.router)
 router.include_router(core.router)

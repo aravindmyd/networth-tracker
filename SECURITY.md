@@ -46,10 +46,12 @@ Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
   consent screen, hashed/rotating/revocable tokens, household binding) plus an optional
   shared static bearer token (`WT_MCP_AUTH_TOKEN`) for compatibility. Production requires an
   explicit https `WT_PUBLIC_BASE_URL`; dynamic registration is unauthenticated by design but
-  rate limited/body capped, and the Agent Access management UI is pending. Keep MCP behind
-  TLS/network controls until reviewed, or set `WT_MCP_ENABLED=false`.
-- **Single owner login per household.** User invites, separate family member logins, password
-  reset, session-management UI and TOTP 2FA are not implemented yet.
+  rate limited/body capped. **Settings → Agent access** reviews/revokes OAuth grants and
+  manages hashed, scoped, household-bound REST agent tokens (`Authorization: Bearer` on
+  domain `/api/v1` endpoints). Keep MCP behind TLS/network controls until reviewed, or set
+  `WT_MCP_ENABLED=false`.
+- **Single owner login per household.** User invites, separate family member logins,
+  password reset and TOTP 2FA are not implemented yet.
 - **Run behind HTTPS.** Production mode forces `Secure` cookies and HTTPS redirect; do not
   expose plain HTTP or the raw app port to untrusted networks.
 - **Login throttling is in-process** and assumes a single app worker. Multiple workers need a

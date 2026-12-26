@@ -1,7 +1,7 @@
 # Security
 
 This document records the security model, the hardening implemented so far, how to deploy
-securely, and what is still pending (invites, 2FA, agent-access management UI).
+securely, and what is still pending (invites, 2FA).
 
 ## 1. Passwords in sign-in / sign-up requests
 
@@ -224,7 +224,15 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   `client_id` is required to revoke when provided; a mismatched `client_id` is a 200 no-op,
   while omission of `client_id` still revokes based on possession of the token secret.
   `GET /api/v1/oauth/tokens` lists the signed-in user grants without hashes and
-  `DELETE /api/v1/oauth/tokens/{id}` revokes a family (ownership checked, CSRF protected).
+  `DELETE /api/v1/oauth/tokens/{id}` revokes a family (ownership + household checked, CSRF
+  protected). `GET /api/v1/oauth/tokens` exposes client name/id, scopes, created/last-used/
+  expiry/revoked timestamps and active/revoked/expired flags (never token hashes or plaintext).
+  `DELETE /api/v1/oauth/clients/{client_id}/tokens` revokes all of the signed-in user's OAuth
+  grant families and unused pending authorization codes for one client (ownership + household
+  checked, CSRF protected, audit `oauth.client_tokens_revoked`; succeeds when only pending
+  codes exist and returns `{status, revoked_grants, revoked_codes}`). `revoke_family` also
+  marks any unused codes in the family as used so revocation cannot leave an exchangeable
+  code. Settings → Agent access surfaces these grants and revocations.
 - MCP resource server: `Authorization: Bearer wt_at_...` validates hash, expiry, revocation,
   active user, canonical audience (explicit `WT_PUBLIC_BASE_URL` in production; request
   origin in development) and scopes. Missing/invalid/expired/revoked tokens return `401`
@@ -252,6 +260,50 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 - Dynamic registration is unauthenticated by design (RFC 7591); it is rate limited and body
   capped, but can still create client records. Restrict network exposure or add a proxy
   rate limit/WAF if publicly exposed. The in-process OAuth limiter assumes a single worker.
+
+### REST agent tokens (Settings → Agent access)
+- `agent_tokens` (existing table; no new migration) stores SHA-256 hashes only. Tokens are
+  generated with `secrets` (`wt_agent_` + 256-bit random suffix); the plaintext appears only in
+  the `POST /api/v1/agent-tokens` response and is never stored, listed, logged or written to
+  audit/before/after JSON. Name is trimmed/validated (1–120 chars, no control characters).
+- REST agent scopes are fixed to `wealth:read`/`wealth:write` (MCP OAuth scopes remain
+  configurable via `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`); input is trimmed/deduped and
+  unsupported values or an explicit empty list return 400. Omitted scopes default to
+  least-privilege `wealth:read`.
+- Management routes (`GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}`) are
+  session-cookie + CSRF only and household-scoped; revoking sets `revoked=true` (soft, idempotent)
+  and cross-household token IDs return 404. Create/revoke audit events
+  (`agent.token_created` / `agent.token_revoked`, source `web`, actor user email) contain no
+  secrets.
+- Bearer authentication is accepted on domain `/api/v1` endpoints via
+  `Authorization: Bearer wt_agent_...`. Malformed headers (missing/duplicate Authorization,
+  non-Bearer scheme or whitespace in the credential) return 401 with
+  `WWW-Authenticate: Bearer error="invalid_request"`. Candidate format is checked before any
+  DB hash lookup (must be ASCII `wt_agent_` + URL-safe chars, <=512 chars); non-ASCII,
+  oversized, wrong-prefix, unknown or revoked tokens return 401
+  (`WWW-Authenticate: Bearer error="invalid_token"`). The indexed hash lookup is followed by
+  an `hmac.compare_digest` check. `household_id` comes exclusively from the token row
+  (client-supplied household IDs are ignored/overridden). Scope is enforced before
+  `last_used_at` is touched: read scope on safe methods (`GET`/`HEAD`/`OPTIONS`), write scope
+  on unsafe methods (`POST`/`PUT`/`PATCH`/`DELETE`); missing scope returns 403 with
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope=...` and does not update
+  `last_used_at`. Only then is `last_used_at` stamped atomically with
+  `UPDATE ... WHERE id=? AND revoked=false` (and committed); 401/403 requests leave
+  `last_used_at` unchanged. Write-only and read-only tokens remain confined to their granted
+  operations. Repeated invalid bearer attempts are not separately rate limited yet (the
+  in-process limiter covers login and OAuth endpoints; add a shared/in-process bearer limiter
+  if exposed to hostile networks).
+- When an `Authorization` header is present the request is authenticated as bearer only; the
+  session cookie is ignored and an invalid token cannot fall back to a valid cookie. Bearer
+  requests are CSRF-exempt (no ambient cookie credential) but unsafe `/api/v1/*` requests still
+  pass the Origin allowlist. Cookie requests keep the CSRF-token requirement unchanged.
+- Sensitive cookie-only endpoints (auth/sessions, OAuth consent/token management, agent-token
+  management, JSON/CSV export/import) reject requests carrying an `Authorization` header, so an
+  agent token cannot mint/revoke tokens, change the password or download backups. MCP `/mcp/`
+  keeps OAuth 2.1/static-token authentication and does not accept agent tokens.
+- Bearer writes are audited with `source="agent"` and the token name as actor through a
+  request-scoped audit context; cookie/web writes remain `source="web"`. Token names are shown
+  as agent markers in the activity feed.
 
 ### Other
 - Tenant isolation: every REST query scopes by the authenticated user's `household_id` (except
@@ -434,16 +486,31 @@ PostgreSQL/SQLite model DDL compilation (live PostgreSQL execution remains pendi
 routes), reset-token query stripping and backend-path detection; packaging/CLI tests cover the
 example env file and migration CLI.
 
+`tests/integration/test_agent_tokens.py` covers REST agent-token create/list/revoke, one-time
+plaintext response and SHA-256-only storage (plaintext absent from DB/list/audit), scope
+trimming/dedupe/validation and least-privilege default, 403 CSRF protection for cookie
+management, bearer authentication with read/write scope enforcement, CSRF-exempt bearer calls
+(including with a session cookie present), 401 invalid/revoked/fallback rejection, malformed
+(missing/duplicate/wrong-scheme/whitespace) and non-ASCII/oversized/wrong-prefix Authorization
+handling, `last_used_at` unchanged on 401/403 and updated on successful read/write, household
+isolation/cross-household 404, bearer rejection across cookie-only endpoint families (auth,
+sessions, OAuth consent/token management, agent-token management, import/export), and
+`source=agent` audit attribution. `test_oauth_mcp.py` covers OAuth listing fields including
+seeded revoked/expired flags, revoke-all-for-client with pending authorization-code
+invalidation and cross-user/household isolation. `apps/web/tests/navigation.test.mjs` tests `next` open-redirect hardening
+and backend-path detection; packaging/CLI tests cover the example env file and migration CLI.
+
 ## 6. Still pending (security-focused auth milestones)
 
-- Agent-access management UI (Batch 2; OAuth 2.1 flow, consent UI, token list/revoke API and
-  MCP household-bound scopes are built) and optional REST PAT (`agent_tokens`) issuance.
-  The static `WT_MCP_AUTH_TOKEN` fallback remains shared across legacy callers.
+- The static `WT_MCP_AUTH_TOKEN` fallback remains a shared compatibility token across legacy
+  callers; prefer per-user OAuth 2.1 grants (Settings → Agent access shows/revokes them) or
+  household-bound REST agent tokens for `/api/v1`.
 - User invites / separate logins for family members; role enforcement beyond `owner`.
 - Forced rotation for legacy weak passwords (users are guided to change them; self-service
   password reset is built and uses the configured email provider).
 - TOTP 2FA and recovery codes.
-- Session-management UI in Settings (API already lists/revokes sessions; UI still pending).
+- Session-management UI in Settings is built alongside Agent access (keep both covered by
+  smoke checks when changing auth UI).
 - Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
 - Automated browser E2E in CI, monitoring/error tracking (including production monitoring
   notes), and automated off-host backup rotation/verification.

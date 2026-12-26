@@ -318,6 +318,30 @@ class AuthOut(BaseModel):
     csrf_token: str
 
 
+# --- Agent access ---
+
+
+class AgentTokenCreate(BaseModel):
+    name: str
+    scopes: list[str] | str | None = None
+    # Backwards/ergonomically convenient alias for a space-separated scope string.
+    scope: str | None = None
+
+
+class AgentTokenOut(BaseModel):
+    id: int
+    name: str
+    scopes: list[str]
+    last_used_at: datetime | None
+    revoked: bool
+    active: bool
+
+
+class AgentTokenCreatedOut(AgentTokenOut):
+    token: str
+    token_type: str = "Bearer"
+
+
 # --- Insurance ---
 
 

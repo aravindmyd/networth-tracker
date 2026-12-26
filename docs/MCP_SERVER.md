@@ -28,8 +28,12 @@ MCP supports OAuth 2.1 (recommended) with a static bearer fallback.
 - Access tokens are opaque, stored only as SHA-256 hashes, expire after
   `WT_ACCESS_TOKEN_TTL_MIN` (default 30 min), refresh after `WT_REFRESH_TOKEN_TTL_DAYS`
   (default 30 days), and are bound to the canonical `/mcp/` audience, scopes, user and
-  household. `POST /oauth/revoke`, `GET /api/v1/oauth/tokens` and
-  `DELETE /api/v1/oauth/tokens/{id}` revoke/list grants (no token hashes exposed).
+  household. `POST /oauth/revoke`, `GET /api/v1/oauth/tokens`,
+  `DELETE /api/v1/oauth/tokens/{id}` and `DELETE /api/v1/oauth/clients/{client_id}/tokens`
+  list/revoke grants (including all of a client's grants for the signed-in user; no token
+  hashes exposed). Settings → Agent access provides the same management UI. REST agent
+  tokens created in Settings are scoped hashed bearer tokens for domain `/api/v1` endpoints
+  only and are **not** accepted by `/mcp/`.
 - Scopes: read tools/resources require `wealth:read`; write tools require `wealth:write`.
   `tools/list` hides tools outside the token scopes and calling them returns HTTP 403
   `insufficient_scope`. Unknown tools require write scope and missing request auth context
@@ -147,8 +151,11 @@ The MCP endpoint is stateless and needs no sticky sessions.
 
 - Treat `WT_MCP_AUTH_TOKEN` like a password; rotate it by updating `.env` and running
   `docker compose up -d app`.
-- Prefer OAuth 2.1 with least-privilege scopes; keep MCP behind TLS/network controls while
-  dynamic client registration and the Agent Access management UI are reviewed.
+- Prefer OAuth 2.1 with least-privilege scopes; keep MCP behind TLS/network controls and
+  review dynamic client registration exposure before opening `/mcp/` publicly.
+- Review Settings → Agent access periodically and revoke OAuth grants or REST agent tokens
+  you no longer use (revoking one OAuth token revokes its access + refresh family; revoking
+  a client revokes all of its grants for your user).
 - Every MCP write records an `activity_events` row with `source=agent`; OAuth calls show the
   OAuth client name as the actor marker in the activity feed (static fallback shows a generic
   Agent marker).

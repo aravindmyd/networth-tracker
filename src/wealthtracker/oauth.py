@@ -316,10 +316,18 @@ async def issue_token_pair(
 async def revoke_family(
     session: AsyncSession, family_id: str, now: datetime | None = None
 ) -> None:
+    current = now or utcnow()
     await session.execute(
         update(OAuthToken)
         .where(OAuthToken.family_id == family_id, OAuthToken.revoked_at.is_(None))
-        .values(revoked_at=now or utcnow())
+        .values(revoked_at=current)
+    )
+    # Invalidate any still-pending authorization code in the same family so revoking a grant
+    # cannot leave an unused code exchangeable for fresh tokens.
+    await session.execute(
+        update(OAuthAuthCode)
+        .where(OAuthAuthCode.family_id == family_id, OAuthAuthCode.used_at.is_(None))
+        .values(used_at=current)
     )
 
 

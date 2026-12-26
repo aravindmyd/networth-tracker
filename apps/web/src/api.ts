@@ -221,6 +221,41 @@ export interface Owner {
   active: boolean;
 }
 
+export interface OAuthToken {
+  id: number;
+  kind: string;
+  client_id: string;
+  client_name: string | null;
+  scopes: string[];
+  audience: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  revoked: boolean;
+  expired: boolean;
+  active: boolean;
+}
+
+export interface AgentToken {
+  id: number;
+  name: string;
+  scopes: string[];
+  last_used_at: string | null;
+  revoked: boolean;
+  active: boolean;
+}
+
+export interface AgentTokenCreated extends AgentToken {
+  token: string;
+  token_type: string;
+}
+
+export interface AgentTokenInput {
+  name: string;
+  scopes?: string[];
+}
+
 export interface CustomView {
   id: number;
   name: string;
@@ -761,6 +796,21 @@ export const api = {
     request<OAuthConsentDetails>(`/oauth/consent?${params.toString()}`),
   decideOAuthConsent: (body: OAuthConsentDecisionInput) =>
     request<{ redirect_to: string }>('/oauth/consent', { method: 'POST', body }),
+
+  // Agent access: OAuth grants for MCP + REST agent tokens
+  listOAuthTokens: () => request<OAuthToken[]>('/oauth/tokens'),
+  revokeOAuthToken: (id: number) =>
+    request<{ status: string }>(`/oauth/tokens/${id}`, { method: 'DELETE' }),
+  revokeOAuthClientTokens: (clientId: string) =>
+    request<{ status: string; revoked_grants: number; revoked_codes: number }>(
+      `/oauth/clients/${encodeURIComponent(clientId)}/tokens`,
+      { method: 'DELETE' },
+    ),
+  listAgentTokens: () => request<AgentToken[]>('/agent-tokens'),
+  createAgentToken: (body: AgentTokenInput) =>
+    request<AgentTokenCreated>('/agent-tokens', { method: 'POST', body }),
+  revokeAgentToken: (id: number) =>
+    request<{ status: string }>(`/agent-tokens/${id}`, { method: 'DELETE' }),
 
   // Net worth
   netWorth: (owner?: string, viewId?: number | null) => {

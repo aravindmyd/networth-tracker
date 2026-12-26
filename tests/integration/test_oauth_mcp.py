@@ -1597,3 +1597,248 @@ def test_mcp_auth_context_defaults_fail_closed():
         == "wealth:write"
     )
     assert required_scope_for_tool_name(None, "wealth:read", "wealth:write") == "wealth:write"
+
+
+async def test_oauth_token_listing_fields_and_revoke_all_for_client(client, session):
+    signup = await register_user(client, email="grants@example.com")
+    first_client_id = (
+        await register_client(client, client_name="Grants Agent One")
+    ).json()["client_id"]
+    second_client_id = (
+        await register_client(client, client_name="Grants Agent Two")
+    ).json()["client_id"]
+    first_tokens = await obtain_tokens(client, first_client_id)
+    second_tokens = await obtain_tokens(client, second_client_id)
+
+    listed = await client.get("/api/v1/oauth/tokens")
+    assert listed.status_code == 200
+    entries = listed.json()
+    assert entries
+    for entry in entries:
+        assert "token_hash" not in entry
+        assert "token" not in entry
+        assert entry["client_name"] in {"Grants Agent One", "Grants Agent Two"}
+        assert entry["client_id"].startswith("wtc_")
+        assert set(entry["scopes"]) == {"wealth:read", "wealth:write"}
+        assert entry["kind"] in {"access", "refresh"}
+        assert entry["created_at"]
+        assert entry["expires_at"]
+        assert "last_used_at" in entry
+        assert "revoked_at" in entry
+        assert isinstance(entry["revoked"], bool)
+        assert isinstance(entry["expired"], bool)
+        assert isinstance(entry["active"], bool)
+
+    blocked = await client.delete(f"/api/v1/oauth/clients/{first_client_id}/tokens")
+    assert blocked.status_code == 403
+    revoked = await client.delete(
+        f"/api/v1/oauth/clients/{first_client_id}/tokens",
+        headers=csrf_headers(client),
+    )
+    assert revoked.status_code == 200
+    assert revoked.json() == {
+        "status": "ok",
+        "revoked_grants": 1,
+        "revoked_codes": 0,
+    }
+
+    refreshed = (await client.get("/api/v1/oauth/tokens")).json()
+    first_rows = [row for row in refreshed if row["client_id"] == first_client_id]
+    second_rows = [row for row in refreshed if row["client_id"] == second_client_id]
+    assert first_rows and second_rows
+    assert all(row["revoked"] is True and row["active"] is False for row in first_rows)
+    assert any(row["active"] is True for row in second_rows)
+
+    async with mcp_client_context() as mcp_client:
+        denied = await mcp_client.post(
+            "/mcp/",
+            headers=mcp_headers(first_tokens["access_token"]),
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert denied.status_code == 401
+    refresh_denied = await refresh_tokens(
+        client, first_client_id, first_tokens["refresh_token"]
+    )
+    assert refresh_denied.status_code == 400
+    refresh_ok = await refresh_tokens(
+        client, second_client_id, second_tokens["refresh_token"]
+    )
+    assert refresh_ok.status_code == 200, refresh_ok.text
+
+    unknown = await client.delete(
+        "/api/v1/oauth/clients/wtc_unknown/tokens", headers=csrf_headers(client)
+    )
+    assert unknown.status_code == 404
+
+    async with session_factory()() as fresh:
+        events = (
+            await fresh.execute(
+                select(ActivityEvent).where(
+                    ActivityEvent.household_id == signup["user"]["household_id"],
+                    ActivityEvent.action == "oauth.client_tokens_revoked",
+                )
+            )
+        ).scalars().all()
+    assert len(events) == 1
+    assert events[0].actor == signup["user"]["email"]
+    assert events[0].source == "web"
+    assert "Grants Agent One" in events[0].summary
+
+
+async def test_oauth_token_listing_seeded_revoked_and_expired_flags(client):
+    await register_user(client, email="flags@example.com")
+    client_id = (
+        await register_client(client, client_name="Flags Agent")
+    ).json()["client_id"]
+    tokens = await obtain_tokens(client, client_id)
+    now = datetime.now(UTC)
+    async with session_factory()() as fresh:
+        access = await fresh.scalar(
+            select(OAuthToken).where(
+                OAuthToken.token_hash == hash_token(tokens["access_token"])
+            )
+        )
+        refresh = await fresh.scalar(
+            select(OAuthToken).where(
+                OAuthToken.token_hash == hash_token(tokens["refresh_token"])
+            )
+        )
+        assert access is not None and refresh is not None
+        access.expires_at = now - timedelta(seconds=1)
+        refresh.revoked_at = now
+        await fresh.commit()
+        access_id = access.id
+        refresh_id = refresh.id
+
+    listed = await client.get("/api/v1/oauth/tokens")
+    assert listed.status_code == 200
+    by_id = {row["id"]: row for row in listed.json()}
+    access_row = by_id[access_id]
+    refresh_row = by_id[refresh_id]
+    assert access_row["revoked"] is False
+    assert access_row["expired"] is True
+    assert access_row["active"] is False
+    assert refresh_row["revoked"] is True
+    assert refresh_row["expired"] is False
+    assert refresh_row["active"] is False
+    assert refresh_row["revoked_at"] is not None
+    assert access_row["revoked_at"] is None
+
+
+async def test_revoke_all_client_invalidates_pending_codes_and_isolates_users(client, session):
+    signup = await register_user(client, email="pending-codes@example.com")
+    client_id = (
+        await register_client(client, client_name="Pending Code Agent")
+    ).json()["client_id"]
+
+    # A pending authorization code with no issued tokens yet.
+    pending_code, pending_verifier = await authorize_code(
+        client, client_id, scope="wealth:read"
+    )
+
+    # Another user/household with the same registered client has a token family and a pending
+    # authorization code; revoking the first user's grants must not touch these.
+    other_household = Household(name="Other household")
+    session.add(other_household)
+    await session.flush()
+    other_user = User(
+        household_id=other_household.id,
+        email="other-pending@example.com",
+        name="Other",
+        password_hash=hash_password(PASSWORD),
+    )
+    session.add(other_user)
+    await session.commit()
+    async with session_factory()() as fresh:
+        client_row = await fresh.get(OAuthClient, client_id)
+        assert client_row is not None
+        other_issued = await issue_token_pair(
+            fresh,
+            client=client_row,
+            user_id=other_user.id,
+            household_id=other_household.id,
+            scopes=["wealth:read"],
+            audience="http://test/mcp/",
+            settings=Settings(),
+        )
+        await fresh.commit()
+        other_token = await fresh.scalar(
+            select(OAuthToken).where(
+                OAuthToken.token_hash == hash_token(other_issued.access_token)
+            )
+        )
+        assert other_token is not None
+        other_token_id = other_token.id
+    other_code = "wt_ac_other_pending_code"
+    other_verifier = "o" * 43
+    async with session_factory()() as fresh:
+        fresh.add(
+            OAuthAuthCode(
+                code_hash=hash_token(other_code),
+                family_id="other_pending_family",
+                client_id=client_id,
+                user_id=other_user.id,
+                household_id=other_household.id,
+                redirect_uri=REDIRECT_URI,
+                scopes=["wealth:read"],
+                audience="http://test/mcp/",
+                code_challenge=pkce_s256(other_verifier),
+                code_challenge_method="S256",
+                expires_at=datetime.now(UTC) + timedelta(minutes=10),
+            )
+        )
+        await fresh.commit()
+
+    # No issued tokens for this user yet, only a pending code: endpoint succeeds and revokes it.
+    revoked = await client.delete(
+        f"/api/v1/oauth/clients/{client_id}/tokens",
+        headers=csrf_headers(client),
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json() == {
+        "status": "ok",
+        "revoked_grants": 0,
+        "revoked_codes": 1,
+    }
+
+    # The pending code can no longer be exchanged.
+    denied = await exchange_code(client, client_id, pending_code, pending_verifier)
+    assert denied.status_code == 400, denied.text
+    async with session_factory()() as fresh:
+        used_code = await fresh.scalar(
+            select(OAuthAuthCode).where(
+                OAuthAuthCode.code_hash == hash_token(pending_code)
+            )
+        )
+        other_code_row = await fresh.scalar(
+            select(OAuthAuthCode).where(OAuthAuthCode.code_hash == hash_token(other_code))
+        )
+        other_token_row = await fresh.get(OAuthToken, other_token_id)
+        assert used_code is not None and used_code.used_at is not None
+        assert other_code_row is not None and other_code_row.used_at is None
+        assert other_token_row is not None and other_token_row.revoked_at is None
+
+    # The other household's pending code still exchanges normally under its own user.
+    other_exchange = await exchange_code(client, client_id, other_code, other_verifier)
+    assert other_exchange.status_code == 200, other_exchange.text
+    async with session_factory()() as fresh:
+        new_access = await fresh.scalar(
+            select(OAuthToken).where(
+                OAuthToken.token_hash == hash_token(other_exchange.json()["access_token"])
+            )
+        )
+        assert new_access is not None
+        assert new_access.user_id == other_user.id
+        assert new_access.household_id == other_household.id
+
+    # Nothing remains for the first user, so a repeat revoke is a 404 and the other user's
+    # token/code state is still untouched.
+    repeat = await client.delete(
+        f"/api/v1/oauth/clients/{client_id}/tokens",
+        headers=csrf_headers(client),
+    )
+    assert repeat.status_code == 404
+    async with session_factory()() as fresh:
+        other_token_row = await fresh.get(OAuthToken, other_token_id)
+        assert other_token_row is not None and other_token_row.revoked_at is None
+    assert signup["user"]["household_id"] != other_household.id

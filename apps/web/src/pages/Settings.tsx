@@ -19,6 +19,7 @@ import {
   type Session,
 } from '../api';
 import { useAuth } from '../auth';
+import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
 import {
   ErrorBlock,
@@ -232,32 +233,7 @@ export default function SettingsPage() {
       />
       <ChangePasswordSection />
 
-      <section className="section" id="agent">
-        <h2 className="serif">Agent access</h2>
-        <p className="section-intro muted">
-          Connect an AI agent to read this ledger and record entries through the Model Context
-          Protocol (MCP). The endpoint speaks Streamable HTTP.
-        </p>
-        <dl className="kv settings-kv">
-          <div className="kv-row">
-            <dt className="muted">MCP endpoint</dt>
-            <dd className="fig break">{window.location.origin}/mcp</dd>
-          </div>
-          <div className="kv-row">
-            <dt className="muted">Transport</dt>
-            <dd>Streamable HTTP</dd>
-          </div>
-          <div className="kv-row">
-            <dt className="muted">Authentication</dt>
-            <dd>OAuth 2.1 (authorization code + PKCE)</dd>
-          </div>
-        </dl>
-        <p className="section-intro muted agent-note">
-          OAuth 2.1 is available for MCP clients using authorization code + PKCE with consent.
-          Token management and agent-token UI are planned. Entries written by an agent show a marker like{' '}
-          <span className="agent">Claude, agent</span> in the activity feed.
-        </p>
-      </section>
+      <AgentAccessSection />
     </div>
   );
 }

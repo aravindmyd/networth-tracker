@@ -14,7 +14,9 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a cookie-authenticated client must
   also send `X-CSRF-Token` equal to the readable `wt_csrf` cookie. Login, register and the
   public password-reset request/confirm endpoints do not require a CSRF token (but still
-  reject cross-site `Origin` headers).
+  reject cross-site `Origin` headers). Domain `/api/v1` endpoints also accept a scoped
+  **REST agent token** as `Authorization: Bearer wt_agent_...`; see
+  [REST agent tokens](#rest-agent-tokens).
 - **Errors:** non-2xx responses have `{"detail": "..."}` (or a validation list in `detail`
   for 422 containing only `type`, `loc` and `msg`; `input`/`ctx` are stripped so submitted
   passwords, tokens or other secrets are never echoed). Common codes: 400 domain
@@ -23,9 +25,11 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   login/reset attempts (with `Retry-After`).
 - **Tenant isolation:** the household is derived from the signed-in user; IDs from another
   household return 404.
-- **REST API** stays on session cookies + CSRF; REST agent tokens / agent-access management
-  UI are planned for Batch 2. MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the
-  interim static `WT_MCP_AUTH_TOKEN` fallback documented below).
+- **REST API** accepts session cookies + CSRF (browser/UI) or scoped hashed REST agent tokens
+  (`Authorization: Bearer wt_agent_...`) on domain endpoints. Management routes (auth/sessions,
+  OAuth consent/token management, agent-token management, import/export) stay cookie + CSRF
+  only. MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
+  `WT_MCP_AUTH_TOKEN` fallback documented below); agent tokens are not valid at `/mcp/`.
 
 ### First-run registration
 
@@ -153,6 +157,87 @@ curl -sS -X POST "$BASE/api/v1/auth/password-reset/confirm" \
   URL/history (`history.replaceState`) before submit/error/success; `/reset-password`
   responses use `Referrer-Policy: no-referrer`. `next` is preserved through Login → Forgot
   password → back to sign in with the existing same-origin `safeNextPath` validation.
+
+### REST agent tokens
+
+Signed-in users can create scoped bearer tokens for scripts and CLI/HTTP agents. Management is
+cookie + CSRF protected (`GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}`)
+and lives in **Settings → Agent access**. Tokens are bound to the signed-in user's household,
+stored only as SHA-256 hashes, and the plaintext `token` is returned **once** from the create
+call (never from list or later responses).
+
+```sh
+# Create a token (defaults to read-only wealth:read if scopes is omitted)
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/agent-tokens" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"name": "Claude REST", "scopes": ["wealth:read", "wealth:write"]}'
+
+# Response (HTTP 200): {"id": 1, "name": "Claude REST", "scopes": [...],
+#   "last_used_at": null, "revoked": false, "active": true,
+#   "token": "wt_agent_...", "token_type": "Bearer"} — copy token now.
+
+# List (never returns hashes/plaintext)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/agent-tokens"
+
+# Use it on domain endpoints — no cookie or CSRF header is needed
+AGENT_TOKEN=wt_agent_...
+curl -sS -H "Authorization: Bearer $AGENT_TOKEN" "$BASE/api/v1/networth"
+curl -sS -H "Authorization: Bearer $AGENT_TOKEN" -X POST "$BASE/api/v1/assets" \
+  -H 'Content-Type: application/json' \
+  -d '{"category": "cash", "name": "Agent cash", "invested_paise": 100000}'
+
+# Revoke (cookie + CSRF); the token is soft-revoked and immediately returns 401
+curl -sS -b /tmp/wt.cookies -X DELETE "$BASE/api/v1/agent-tokens/1" \
+  -H "X-CSRF-Token: $CSRF"
+```
+
+- **Request:** `name` (trimmed, 1–120 chars, no control characters) and optional `scopes`
+  (list of fixed REST scopes `wealth:read` / `wealth:write`, or a space-separated string;
+  `scope` string alias also accepted). Scopes are trimmed and deduped; unsupported values or
+  an empty explicit list return `400`. Omitted scopes default to least-privilege
+  `wealth:read`. REST agent scopes are fixed to these two values; MCP OAuth scopes remain
+  configurable via `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`.
+- **Scopes:** safe methods (`GET`/`HEAD`/`OPTIONS`) require `wealth:read`; unsafe methods
+  (`POST`/`PUT`/`PATCH`/`DELETE`) require `wealth:write`. Write-only tokens cannot read and
+  read-only tokens cannot write. Missing scope returns `403 {"detail": "Insufficient scope: ..."}`
+  with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<required>"`.
+- **Auth errors and lifecycle:** malformed/missing/duplicate `Authorization` headers or
+  non-Bearer schemes return `401` with `WWW-Authenticate: Bearer error="invalid_request"`.
+  Non-ASCII, oversized, wrong-prefix, unknown or revoked tokens return `401` with
+  `WWW-Authenticate: Bearer error="invalid_token"` (candidate format/prefix is rejected before
+  the DB hash lookup). Successful bearer authentication updates `last_used_at` atomically
+  only after authentication and scope pass; 401/403 responses leave `last_used_at` unchanged.
+  When an `Authorization` header is present it selects bearer auth and the session cookie is
+  ignored (no fallback); invalid bearer fails even if a valid cookie was sent. Bearer calls
+  are CSRF-exempt because they do not use ambient cookie auth, but unsafe requests with an
+  `Origin` header still pass the same Origin allowlist. Cookie requests keep the existing
+  CSRF requirement.
+- **Tenant isolation and audit:** the token's `household_id` is authoritative; request bodies
+  cannot override it and cross-household IDs resolve as `404`. Bearer writes record activity
+  with `source="agent"` and the token name as actor. Management create/revoke records
+  `agent.token_created` / `agent.token_revoked` audit events with the user's email as actor;
+  no plaintext or hash is logged or audited.
+- **Boundaries:** agent tokens cannot call auth/session routes, OAuth consent or token
+  management, agent-token management, or JSON/CSV import/export; those stay cookie-only and
+  reject bearer headers. MCP `/mcp/` keeps OAuth 2.1/static auth and does not accept agent
+  tokens.
+
+### Agent access UI (Settings)
+
+**Settings → Agent access** shows the MCP endpoint (`<origin>/mcp/`) and REST base
+(`<origin>/api/v1`) plus:
+
+- **MCP OAuth grants** grouped by registered client, with client name/ID, active scopes
+  (derived from active tokens; previously granted scopes are labelled separately when no
+  tokens are active), each access/refresh token's kind, scopes, created/last-used/expires/
+  revoked timestamps and status (Active/Revoked/Expired). Active token counts are shown
+  accurately (access + refresh rows are separate tokens); individual tokens or all active
+  tokens for a client can be revoked after an inline confirmation, with busy state, inline
+  errors and success notices.
+- **REST agent tokens** with a name field, read/write scope checkboxes (read defaults on),
+  one-time plaintext token reveal with Copy and "I have saved it" dismiss, and a list of
+  existing tokens (name, scopes, status, last used) with confirmed revocation. Token creation
+  and revocation require the normal cookie + CSRF session.
 
 ### Loan payment correction
 
@@ -438,9 +523,10 @@ asset plan, this month's ledger rows and the marker:
   `wealth://household/summary`; templates `wealth://assets/{asset_id}` and
   `wealth://loans/{loan_id}`.
 - **Current limitations:** newer features (investment and business ledgers, insurance,
-  income, views) are not all exposed through MCP; agent-access management UI and REST agent
-  tokens are Batch 2. Keep MCP behind TLS and consider network restrictions if enabling
-  dynamic client registration on a public host.
+  income, views) are not all exposed through MCP. Settings → Agent access manages MCP OAuth
+  grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at
+  `/mcp/`). Keep MCP behind TLS and consider network restrictions if enabling dynamic client
+  registration on a public host.
 
 ### OAuth 2.1 flow
 
@@ -491,10 +577,16 @@ asset plan, this month's ledger rows and the marker:
    `client_id`) revokes the token family; unknown/mismatched tokens still return 200 per RFC
    7009. Public-client nuance: a mismatched `client_id` is a no-op, while omitting
    `client_id` still revokes based on possession of the token secret. Signed-in users can
-   list their grants without hashes via `GET /api/v1/oauth/tokens` (cookie auth) and revoke
-   via `DELETE /api/v1/oauth/tokens/{id}` (cookie + CSRF). Agent-access management UI is
-   Batch 2. The per-IP OAuth rate limiter is in-process (single worker); dynamic
-   registration remains public per RFC 7591, so review network exposure/rate limits.
+   list their tokens without hashes via `GET /api/v1/oauth/tokens` (cookie auth; includes
+   client id/name, scopes, created/last-used/expires/revoked timestamps and active/revoked/
+   expired state), revoke one grant family via `DELETE /api/v1/oauth/tokens/{id}` (cookie +
+   CSRF), or revoke all of their grants and pending authorization codes for one client via
+   `DELETE /api/v1/oauth/clients/{client_id}/tokens` (cookie + CSRF, audit
+   `oauth.client_tokens_revoked`; succeeds even when only pending codes exist and returns
+   `{status, revoked_grants, revoked_codes}`). Settings → Agent access exposes these actions.
+   The per-IP
+   OAuth rate limiter is in-process (single worker); dynamic registration remains public per
+   RFC 7591, so review network exposure/rate limits.
 
 ### OAuth discovery and registration example
 

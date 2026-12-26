@@ -58,7 +58,10 @@ async def csrf_middleware(request: Request, call_next):
     if request.method in _UNSAFE and path.startswith("/api/v1/"):
         if not _origin_allowed(request):
             return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
-        if path not in _EXEMPT and request.cookies.get(SESSION_COOKIE):
+        uses_bearer = request.headers.get("authorization", "").strip().lower().startswith(
+            "bearer "
+        )
+        if path not in _EXEMPT and request.cookies.get(SESSION_COOKIE) and not uses_bearer:
             csrf_cookie = request.cookies.get(CSRF_COOKIE)
             header = request.headers.get(CSRF_HEADER)
             if (
