@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 PASSWORD = "WealthLedger#2026"
 
 
@@ -82,3 +84,59 @@ async def test_asset_xirr_and_fd_rd_categories(client):
 
     detail = (await client.get(f"/api/v1/assets/{flat['id']}")).json()
     assert detail["xirr_pct"] == "14.9%"
+
+    networth = (await client.get("/api/v1/networth")).json()
+    assert networth["portfolio_xirr_pct"] is not None
+    assert networth["asset_count"] == 4
+    assert networth["xirr_asset_count"] == 3  # Bank FD has no purchase date
+
+
+async def test_short_history_hides_one_day_xirr_but_feeds_portfolio(client):
+    await register(client, email="short@example.com")
+    headers = csrf(client)
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+
+    async def create(payload):
+        response = await client.post("/api/v1/assets", json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    await create(
+        {
+            "category": "nps",
+            "name": "NPS corpus",
+            "invested_paise": 100_000_000,
+            "current_value_paise": 120_000_000,
+            "acquired_on": yesterday,
+        }
+    )
+    await create(
+        {
+            "category": "real_estate",
+            "name": "Home",
+            "invested_paise": 50_000_000,
+            "current_value_paise": 80_000_000,
+            "acquired_on": (date.today() - timedelta(days=1825)).isoformat(),
+        }
+    )
+    await create(
+        {
+            "category": "gold",
+            "name": "Gold coins",
+            "invested_paise": 10_000_000,
+            "current_value_paise": 15_000_000,
+            "acquired_on": (date.today() - timedelta(days=1095)).isoformat(),
+            "valuation_on": date.today().isoformat(),
+        }
+    )
+
+    rows = {row["name"]: row for row in (await client.get("/api/v1/assets")).json()}
+    # One day of growth must not be annualised into an absurd XIRR.
+    assert rows["NPS corpus"]["xirr_pct"] is None
+    assert rows["Home"]["xirr_pct"] is not None
+    assert rows["Gold coins"]["xirr_pct"] is not None
+
+    networth = (await client.get("/api/v1/networth")).json()
+    assert networth["portfolio_xirr_pct"] is not None
+    assert networth["asset_count"] == 3
+    assert networth["xirr_asset_count"] == 3

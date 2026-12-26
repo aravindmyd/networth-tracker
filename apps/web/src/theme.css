@@ -1438,9 +1438,26 @@ kbd {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.summary-cards-4,
-.dash-stats {
+.summary-cards-4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dash-stats {
+  grid-template-columns: minmax(0, 1.35fr) repeat(4, minmax(0, 1fr));
+}
+
+.dash-stats .stat-card-value {
+  font-size: 18px;
+}
+
+@media (max-width: 1439px) and (min-width: 1025px) {
+  .dash-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .dash-stats .stat-card-value {
+    font-size: 20px;
+  }
 }
 
 .stat-card {
@@ -3549,11 +3566,27 @@ kbd {
   }
 
   .assets-page .summary-cards {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .assets-page .summary-cards .stat-card:nth-child(n + 2) {
-    display: none;
+  .assets-page .summary-cards .stat-card {
+    gap: 8px;
+    padding: 11px 10px;
+  }
+
+  .assets-page .summary-cards .stat-card-icon {
+    flex-basis: 30px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .assets-page .summary-cards .stat-card-value {
+    font-size: 14px;
+    letter-spacing: -0.03em;
+  }
+
+  .assets-page .summary-cards .stat-card-hint {
+    font-size: 10.5px;
   }
 
   .dash-stats {

@@ -432,6 +432,9 @@ export interface NetWorth {
   monthly_income_paise: number;
   emi_ratio_pct: string | null;
   asset_lines: NetWorthAssetLine[];
+  portfolio_xirr_pct: string | null;
+  xirr_asset_count: number;
+  asset_count: number;
 }
 
 export type PolicyCategory = 'life' | 'health' | 'vehicle' | 'other';

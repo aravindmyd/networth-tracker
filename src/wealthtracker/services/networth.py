@@ -12,6 +12,7 @@ from wealthtracker.domain.formatting import format_percent
 from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.networth import Liability, LiabilityBasis, emi_ratio, liability_total
 from wealthtracker.models import Asset, BusinessTransaction, Loan
+from wealthtracker.services import assets as assets_service
 from wealthtracker.services import income as income_service
 from wealthtracker.services import loans as loans_service
 
@@ -168,6 +169,7 @@ async def compute_net_worth(
         )
 
     ratio = emi_ratio(paise(monthly_emi_paise), paise(income_paise))
+    portfolio = await assets_service.portfolio_xirr(session, household_id, selected_owners)
 
     return {
         "household_id": household_id,
@@ -179,4 +181,5 @@ async def compute_net_worth(
         "monthly_income_paise": int(income_paise),
         "emi_ratio_pct": format_percent(ratio) if ratio is not None else None,
         "asset_lines": asset_lines,
+        **portfolio,
     }

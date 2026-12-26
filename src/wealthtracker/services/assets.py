@@ -47,6 +47,9 @@ from wealthtracker.services.errors import DomainError, NotFoundError
 from wealthtracker.services.investments import is_investment_category
 
 _METAL_CATEGORIES = ("gold", "silver")
+# Annualising a few days of return produces absurd XIRR numbers. Wait for at least a month
+# of dated history before showing an annualised return.
+MIN_XIRR_DAYS = 30
 
 
 def _metal_inputs(asset: Asset) -> tuple[Decimal, str] | None:
@@ -624,6 +627,28 @@ async def remove_business_transaction(
     await session.commit()
 
 
+async def _investment_transactions(
+    session: AsyncSession, asset_id: int
+) -> list[InvestmentTransaction]:
+    return list(
+        (
+            await session.execute(
+                select(InvestmentTransaction)
+                .where(InvestmentTransaction.asset_id == asset_id)
+                .order_by(InvestmentTransaction.on, InvestmentTransaction.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _format_xirr(rate: float | None) -> str | None:
+    if rate is None:
+        return None
+    return format_percent(Decimal(str(rate * 100)))
+
+
 async def asset_xirr_pct(
     session: AsyncSession,
     asset: Asset,
@@ -634,22 +659,17 @@ async def asset_xirr_pct(
 
     Ledger-backed businesses and investment accounts use their full cash-flow history.
     Simple assets use the purchase outflow and the latest valuation as the terminal inflow.
+    Returns ``None`` when dates/history are missing or cover less than 30 days, so a freshly
+    entered asset never shows an absurd one-day annualised return.
     """
+    today = date.today()
     if asset.category == "business":
         business_entries = [_to_entry(t) for t in await _business_transactions(session, asset.id)]
-        return summarize_business(business_entries, date.today())["xirr_pct"]
+        if not business_entries or (today - min(e.on for e in business_entries)).days < MIN_XIRR_DAYS:
+            return None
+        return summarize_business(business_entries, today)["xirr_pct"]
     if is_investment_category(asset.category):
-        transactions = list(
-            (
-                await session.execute(
-                    select(InvestmentTransaction)
-                    .where(InvestmentTransaction.asset_id == asset.id)
-                    .order_by(InvestmentTransaction.on, InvestmentTransaction.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        transactions = await _investment_transactions(session, asset.id)
         investment_entries = [
             InvestmentEntry(
                 kind=txn.kind,
@@ -660,7 +680,14 @@ async def asset_xirr_pct(
             )
             for txn in transactions
         ]
-        return summarize_investment(investment_entries, date.today())["xirr_pct"]
+        flow_dates = [
+            entry.on
+            for entry in investment_entries
+            if entry.kind in ("investment", "redemption")
+        ]
+        if not flow_dates or (today - min(flow_dates)).days < MIN_XIRR_DAYS:
+            return None
+        return summarize_investment(investment_entries, today)["xirr_pct"]
 
     invested = int(asset.invested_paise if invested_paise is None else invested_paise)
     current = int(
@@ -668,13 +695,138 @@ async def asset_xirr_pct(
     )
     if invested <= 0 or current <= 0 or asset.acquired_on is None:
         return None
-    as_of = asset.valuation_on or date.today()
-    if as_of < asset.acquired_on:
+    as_of = asset.valuation_on or today
+    if as_of < asset.acquired_on or (as_of - asset.acquired_on).days < MIN_XIRR_DAYS:
         return None
-    rate = xirr([(asset.acquired_on, -invested), (as_of, current)])
-    if rate is None:
-        return None
-    return format_percent(Decimal(str(rate * 100)))
+    return _format_xirr(xirr([(asset.acquired_on, -invested), (as_of, current)]))
+
+
+def _scale_paise(amount_paise: int, share_pct: Decimal) -> int:
+    return int(round_paise(Decimal(int(amount_paise)) * share_pct / Decimal(100)))
+
+
+async def portfolio_xirr(
+    session: AsyncSession,
+    household_id: int,
+    owners: Sequence[str] | None = None,
+) -> dict:
+    """Money-weighted XIRR of all active assets, combining their dated cash flows.
+
+    Assets without a purchase/opening date or contribution history cannot contribute dated
+    cash flows, so they are excluded from the return and reported in the coverage counts.
+    For an owner/view filter, non-business assets are scaled by the selected ownership share
+    and business cash flows are limited to the selected members.
+    """
+    selected: set[str] | None = None
+    if owners is not None:
+        selected = {
+            key for key in (owner_key(str(name)) for name in owners if str(name).strip()) if key
+        }
+    assets = list(
+        (
+            await session.execute(
+                select(Asset)
+                .where(Asset.household_id == household_id, Asset.status == "active")
+                .order_by(Asset.current_value_paise.desc(), Asset.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    as_of = date.today()
+    flows: dict[date, int] = {}
+    covered = 0
+    visible = 0
+
+    def add(day: date, amount: int) -> None:
+        if amount:
+            flows[day] = flows.get(day, 0) + amount
+
+    for asset in assets:
+        if asset.category == "business":
+            transactions = await _business_transactions(session, asset.id)
+            capital = 0
+            business_flows: list[tuple[date, int]] = []
+            matched = False
+            for txn in transactions:
+                if selected is not None and owner_key(txn.owner) not in selected:
+                    continue
+                matched = True
+                amount = int(txn.amount_paise)
+                if txn.kind == KIND_INVESTMENT:
+                    capital += amount
+                    business_flows.append((txn.on, -amount))
+                elif txn.kind == KIND_PROFIT:
+                    reinvested = int(txn.reinvested_paise or 0)
+                    taken = amount - reinvested
+                    capital += reinvested
+                    if taken > 0:
+                        business_flows.append((txn.on, taken))
+                elif txn.kind == KIND_WITHDRAWAL:
+                    capital -= amount
+                    business_flows.append((txn.on, amount))
+            if selected is not None and not matched:
+                continue
+            visible += 1
+            if capital > 0:
+                business_flows.append((as_of, capital))
+            if business_flows:
+                covered += 1
+                for day, amount in business_flows:
+                    add(day, amount)
+            continue
+
+        if selected is None:
+            share = Decimal(100)
+        else:
+            share = sum(
+                (
+                    Decimal(str(value))
+                    for key, value in (asset.owner_allocations or {}).items()
+                    if owner_key(str(key)) in selected and value not in (None, "")
+                ),
+                Decimal(0),
+            )
+        if share <= 0:
+            continue
+        visible += 1
+
+        if is_investment_category(asset.category):
+            asset_flows: list[tuple[date, int]] = []
+            for inv_txn in await _investment_transactions(session, asset.id):
+                amount = _scale_paise(int(inv_txn.amount_paise), share)
+                if inv_txn.kind == "investment":
+                    asset_flows.append((inv_txn.on, -amount))
+                elif inv_txn.kind == "redemption":
+                    asset_flows.append((inv_txn.on, amount))
+            value = _scale_paise(int(asset.current_value_paise), share)
+            if value > 0:
+                asset_flows.append((as_of, value))
+            if asset_flows:
+                covered += 1
+                for day, amount in asset_flows:
+                    add(day, amount)
+            continue
+
+        if asset.acquired_on is None:
+            continue
+        invested = _scale_paise(int(asset.invested_paise), share)
+        value = _scale_paise(int(asset.current_value_paise), share)
+        if invested <= 0 or value <= 0:
+            continue
+        covered += 1
+        add(asset.acquired_on, -invested)
+        add(as_of, value)
+
+    flow_items = sorted(flows.items())
+    rate = xirr(flow_items)
+    if rate is not None and (as_of - flow_items[0][0]).days < MIN_XIRR_DAYS:
+        rate = None
+    return {
+        "portfolio_xirr_pct": _format_xirr(rate),
+        "xirr_asset_count": covered,
+        "asset_count": visible,
+    }
 
 
 async def list_assets_for_owner(

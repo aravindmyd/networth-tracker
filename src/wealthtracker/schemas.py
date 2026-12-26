@@ -202,6 +202,10 @@ class NetWorthOut(BaseModel):
     monthly_income_paise: int
     emi_ratio_pct: str | None
     asset_lines: list[NetWorthAssetLine]
+    # Money-weighted XIRR across assets with dated cash flows, plus coverage counts.
+    portfolio_xirr_pct: str | None = None
+    xirr_asset_count: int = 0
+    asset_count: int = 0
 
 
 # --- Auth ---

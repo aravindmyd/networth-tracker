@@ -20,7 +20,7 @@ one private place you control.
 - **Household net worth** — assets, liabilities, invested capital, monthly EMI ratio, income
   and high-level asset-class allocation (Business, Equity, Real Estate, Debt, Gold & Silver,
   Cash, Other); month-end snapshots (auto-saved at 23:55 IST on the last day), previous-month
-  comparisons and activity history.
+  comparisons, portfolio XIRR and activity history.
 - **Owners and custom views** — split assets/loans/policies between family members, filter
   every screen by member, or save combined views such as "Me + Spouse".
 - **Assets** — real estate, stocks, mutual funds, NPS, EPF, FD, RD, gold, silver, bank, cash

@@ -53,10 +53,19 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
    (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other); loan summary; net worth
    trend and recent activity. Month-end snapshots save automatically on the last day of each
    month at 23:55 IST.
-2. **Assets** — summary cards, grouped filter pills (All, Real Estate, Business, Equity,
-   Debt, Other), search, status filter, desktop table and mobile cards. Gain/Loss is shown in
-   rupees and XIRR as an annualised percentage; each asset also shows its high-level class.
-   FD and RD categories are available, and any asset can override its chart class.
+2. **Assets** — summary cards (Total Assets, Total Invested, active count and **Portfolio
+   XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Other), search,
+   status filter, desktop table and mobile cards. Gain/Loss is shown in rupees and XIRR as an
+   annualised percentage; each asset also shows its high-level class. FD and RD categories
+   are available, and any asset can override its chart class.
+   - XIRR requires a purchase/opening date (or dated contribution history) and at least 30
+     days of history; otherwise it shows “—” with a tooltip instead of an absurd one-day
+     annualised figure.
+   - For EPF/NPS accumulated over years, enter the first contribution date and total
+     contributed for an opening-date approximation, or record yearly contributions in the
+     investment ledger for exact XIRR.
+   - **Portfolio XIRR** is money-weighted from combined dated cash flows across covered
+     assets; the hint shows how many active assets are included.
 3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
    **Record Payment** dropdown.

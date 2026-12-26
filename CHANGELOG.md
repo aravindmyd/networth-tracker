@@ -17,6 +17,14 @@ All notable changes to Wealth Tracker are documented here. The format follows
   (EPF, NPS, FD, RD), Gold & Silver, Cash and Other, with a per-asset override and new FD/RD
   asset categories.
 - **FD & RD asset categories** for fixed and recurring deposits.
+- **Portfolio XIRR** on the Dashboard and Assets summary cards: a money-weighted XIRR built
+  from the combined dated cash flows of all assets with purchase/opening dates or
+  contribution history, with coverage counts for excluded assets.
+- **Opening-date guidance for XIRR**: acquisition/first-contribution dates are required for
+  new investment assets, and XIRR is hidden until at least 30 days of dated history exists
+  to avoid absurd one-day annualised returns (important for EPF/NPS balances accumulated
+  over years).
+
 
 ### Changed
 

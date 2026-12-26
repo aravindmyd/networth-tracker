@@ -122,10 +122,18 @@ export default function AssetsPage() {
   const categoryParam = params.get('category');
   const group = isAssetGroup(categoryParam) ? categoryParam : 'all';
 
-  const { data: allAssets, loading, error, reload } = useApi(
-    () => api.listAssets(status, ownerParam, undefined, viewParam),
+  const { data, loading, error, reload } = useApi(
+    async () => {
+      const [assets, networth] = await Promise.all([
+        api.listAssets(status, ownerParam, undefined, viewParam),
+        api.netWorth(ownerParam, viewParam),
+      ]);
+      return { assets, networth };
+    },
     [status, ownerParam, viewParam, viewKey],
   );
+  const allAssets = data?.assets;
+  const networth = data?.networth;
 
   // The mobile "Add new" sheet links here with ?new=1. Open the form even if already mounted.
   useEffect(() => {
@@ -275,7 +283,7 @@ export default function AssetsPage() {
         <ErrorBlock message={error} onRetry={reload} />
       ) : allAssets ? (
         <>
-          <div className="summary-cards summary-cards-3">
+          <div className="summary-cards summary-cards-4">
             <StatCard
               label="Total Assets"
               value={formatInr(totalValue)}
@@ -294,7 +302,45 @@ export default function AssetsPage() {
               icon={<IconAssets size={20} />}
               tone="blue"
             />
+            <StatCard
+              label="Portfolio XIRR"
+              value={
+                <span
+                  className={
+                    !networth?.portfolio_xirr_pct
+                      ? 'muted'
+                      : networth.portfolio_xirr_pct.startsWith('-')
+                        ? 'loss'
+                        : 'gain'
+                  }
+                >
+                  {networth?.portfolio_xirr_pct ?? '—'}
+                </span>
+              }
+              hint={
+                networth && networth.xirr_asset_count > 0
+                  ? `Weighted across ${networth.xirr_asset_count} of ${networth.asset_count} assets`
+                  : 'Add purchase dates or contribution history'
+              }
+              hintTone="muted"
+              icon={<IconTrendingUp size={20} />}
+              tone={
+                !networth?.portfolio_xirr_pct
+                  ? 'neutral'
+                  : networth.portfolio_xirr_pct.startsWith('-')
+                    ? 'red'
+                    : 'green'
+              }
+            />
           </div>
+
+          {networth && networth.asset_count > 0 && (
+            <p className="dash-compare-note assets-xirr-note">
+              Portfolio XIRR is money-weighted from the dated cash flows of{' '}
+              {networth.xirr_asset_count} of {networth.asset_count} active assets. Add a purchase
+              date, opening date or contribution history to include the rest.
+            </p>
+          )}
 
           <div className="filter-bar">
             <Tabs
@@ -393,7 +439,16 @@ export default function AssetsPage() {
                           <td className="num fig">{formatInr(asset.invested_paise)}</td>
                           <td className="num fig strong">{formatInr(asset.current_value_paise)}</td>
                           <td className={`num fig gainloss ${change.className}`}>{change.text}</td>
-                          <td className={`num fig gainloss ${xirr.className}`}>{xirr.text}</td>
+                          <td
+                            className={`num fig gainloss ${xirr.className}`}
+                            title={
+                              asset.xirr_pct
+                                ? 'Annualised money-weighted return'
+                                : 'XIRR needs a purchase/opening date and at least 30 days of dated history.'
+                            }
+                          >
+                            {xirr.text}
+                          </td>
                           <td className="num muted">{formatShortDate(asset.valuation_on)}</td>
                           <td className="cell-action">
                             <ActionMenu
@@ -442,7 +497,14 @@ export default function AssetsPage() {
                           <div className={`mobile-card-change fig ${change.className}`}>
                             {change.text}
                           </div>
-                          <div className={`mobile-card-xirr fig ${xirr.className}`}>
+                          <div
+                            className={`mobile-card-xirr fig ${xirr.className}`}
+                            title={
+                              asset.xirr_pct
+                                ? 'Annualised money-weighted return'
+                                : 'Add a purchase/opening date or contribution history for XIRR.'
+                            }
+                          >
                             XIRR {xirr.text}
                           </div>
                         </div>
@@ -506,6 +568,18 @@ function AddAssetForm({
   const isMetal = category === 'gold' || category === 'silver';
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
+  const needsAcquiredDate = [
+    'real_estate',
+    'stocks',
+    'mutual_funds',
+    'nps',
+    'epf',
+    'fd',
+    'rd',
+    'gold',
+    'silver',
+    'other',
+  ].includes(category);
 
   useEffect(() => {
     if (isMetal && !purityOptions(category).some((option) => option.value === purity)) {
@@ -556,6 +630,13 @@ function AddAssetForm({
                 : isCash
                   ? 'Enter the cash balance in rupees, for example 5000.'
                   : 'Enter the invested amount in rupees, for example 500000.',
+      );
+      return;
+    }
+
+    if (needsAcquiredDate && !acquiredOn) {
+      setError(
+        'Enter the date this asset was acquired or first funded so XIRR can be calculated.',
       );
       return;
     }
@@ -836,9 +917,23 @@ function AddAssetForm({
           )}
           {!isCash && (
             <Field
-              label={isBusiness || isInvestment ? 'Opening investment date' : 'Acquired on'}
+              label={
+                isBusiness
+                  ? 'Business start date'
+                  : isInvestment
+                    ? 'First contribution date'
+                    : 'Acquired on'
+              }
               htmlFor="asset-acquired"
-              hint={isBusiness || isInvestment ? 'Optional. Defaults to today.' : 'Optional.'}
+              hint={
+                isInvestment
+                  ? 'Used for XIRR. For EPF/NPS accumulated over years, enter the first contribution date and total contributed, or add yearly contributions on the asset page for exact XIRR.'
+                  : isBusiness
+                    ? 'Optional. Defaults to today.'
+                    : needsAcquiredDate
+                      ? 'Required for XIRR. Enter the original purchase date.'
+                      : 'Optional.'
+              }
             >
               <input
                 id="asset-acquired"

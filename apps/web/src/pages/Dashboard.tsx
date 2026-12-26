@@ -287,11 +287,37 @@ function DashboardContent({
           tone="blue"
         />
         <StatCard
-          className="stat-card-emi"
-          label="Monthly EMI"
-          value={formatInr(nw.monthly_emi_paise)}
-          icon={<IconLoans size={20} />}
-          tone="blue"
+          className="stat-card-xirr"
+          label="Portfolio XIRR"
+          value={
+            <span
+              className={
+                nw.portfolio_xirr_pct === null
+                  ? 'muted'
+                  : nw.portfolio_xirr_pct.startsWith('-')
+                    ? 'loss'
+                    : 'gain'
+              }
+            >
+              {nw.portfolio_xirr_pct ?? '—'}
+            </span>
+          }
+          hint={
+            <span title="Money-weighted XIRR from the combined dated cash flows of assets with purchase/opening dates or contribution history.">
+              {nw.xirr_asset_count > 0
+                ? `Weighted across ${nw.xirr_asset_count} of ${nw.asset_count} assets`
+                : 'Add purchase dates or contribution history'}
+            </span>
+          }
+          hintTone="muted"
+          icon={<IconTrendingUp size={20} />}
+          tone={
+            nw.portfolio_xirr_pct === null
+              ? 'neutral'
+              : nw.portfolio_xirr_pct.startsWith('-')
+                ? 'red'
+                : 'green'
+          }
         />
       </div>
 

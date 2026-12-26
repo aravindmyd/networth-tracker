@@ -2434,6 +2434,18 @@ export function EditAssetForm({
   const isMetal = category === 'gold' || category === 'silver';
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
+  const needsAcquiredDate = [
+    'real_estate',
+    'stocks',
+    'mutual_funds',
+    'nps',
+    'epf',
+    'fd',
+    'rd',
+    'gold',
+    'silver',
+    'other',
+  ].includes(category);
   const categoryLocked =
     asset.category === 'business' || isInvestmentLedgerCategory(asset.category);
   const categoryOptions = categoryLocked
@@ -2704,7 +2716,15 @@ export function EditAssetForm({
             />
           )}
           {!isBusiness && !isInvestment && !isCash && (
-            <Field label="Acquired on" htmlFor="edit-asset-acquired" hint="Optional.">
+            <Field
+              label="Acquired on"
+              htmlFor="edit-asset-acquired"
+              hint={
+                needsAcquiredDate
+                  ? 'Needed for XIRR. Enter the original purchase date.'
+                  : 'Optional.'
+              }
+            >
               <input
                 id="edit-asset-acquired"
                 className="input"
@@ -2865,7 +2885,8 @@ export function EditAssetForm({
         {isInvestment && (
           <p className="hint form-hint">
             The invested cost and current value come from the investment account ledger. Add,
-            edit or remove investments, redemptions and value updates there.
+            edit or remove investments, redemptions and value updates there. XIRR uses those
+            entry dates; edit the opening entries to correct the first contribution date.
           </p>
         )}
         {error && <ErrorNote message={error} />}
