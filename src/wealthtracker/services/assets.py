@@ -9,6 +9,12 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.asset_classes import (
+    asset_group,
+    asset_search_text,
+    valid_asset_group,
+    valid_asset_status_filter,
+)
 from wealthtracker.domain.business import (
     KIND_INVESTMENT,
     KIND_PROFIT,
@@ -1760,35 +1766,65 @@ def _scale_paise(amount_paise: int, share_pct: Decimal) -> int:
     return int(round_paise(Decimal(int(amount_paise)) * share_pct / Decimal(100)))
 
 
-async def portfolio_xirr(
-    session: AsyncSession,
-    household_id: int,
-    owners: Sequence[str] | None = None,
-) -> dict:
-    """Money-weighted XIRR of all active assets, combining their dated cash flows.
+def _selected_owner_keys(owner: str, owners: Sequence[str] | None) -> set[str] | None:
+    """Normalize owner/view names to lower-case member keys (None = whole household).
 
-    Assets without a purchase/opening date or contribution history cannot contribute dated
-    cash flows, so they are excluded from the return and reported in the coverage counts.
-    For an owner/view filter, non-business assets are scaled by the selected ownership share
-    and business cash flows are limited to the selected members.
+    Whitespace-only owner names mean "no owner filter" (matching net-worth/loan filters and
+    the Assets page), and surrounding whitespace is trimmed like other owner resolution.
     """
-    selected: set[str] | None = None
     if owners is not None:
-        selected = {
-            key for key in (owner_key(str(name)) for name in owners if str(name).strip()) if key
-        }
-    assets = list(
-        (
-            await session.execute(
-                select(Asset)
-                .where(Asset.household_id == household_id, Asset.status == "active")
-                .order_by(Asset.current_value_paise.desc(), Asset.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    as_of = business_today()
+        names = [str(name).strip() for name in owners if str(name).strip()]
+    elif owner and str(owner).strip():
+        names = [str(owner).strip()]
+    else:
+        return None
+    selected = {key for key in (owner_key(name) for name in names) if key}
+    return selected or None
+
+
+def _owner_share_for(asset: Asset, selected: set[str] | None) -> Decimal:
+    if selected is None:
+        return Decimal(100)
+    share = Decimal(0)
+    for key, value in (asset.owner_allocations or {}).items():
+        if owner_key(str(key)) in selected and value not in (None, ""):
+            share += Decimal(str(value))
+    return share
+
+
+def _business_selected_capital(
+    transactions: Sequence[BusinessTransaction], selected: set[str]
+) -> int:
+    """Selected members' capital balance for visibility matching the Assets list."""
+    capital = 0
+    for txn in transactions:
+        if owner_key(txn.owner) not in selected:
+            continue
+        amount = int(txn.amount_paise)
+        if txn.kind == KIND_INVESTMENT:
+            capital += amount
+        elif txn.kind == KIND_PROFIT:
+            capital += int(txn.reinvested_paise or 0)
+        elif txn.kind == KIND_WITHDRAWAL:
+            capital -= amount
+    return capital
+
+
+async def _portfolio_xirr_result(
+    session: AsyncSession,
+    assets: Sequence[Asset],
+    selected: set[str] | None,
+    as_of: date,
+    *,
+    business_transactions: Mapping[int, Sequence[BusinessTransaction]] | None = None,
+) -> dict:
+    """Accumulate combined dated cash flows for ``assets`` and compute money-weighted XIRR.
+
+    Shared by household portfolio XIRR and the filtered Assets summary endpoint. Assets
+    without dated flows are excluded from the return and reported in the coverage count.
+    A caller that already loaded business ledgers for owner visibility can pass them via
+    ``business_transactions`` so each business is queried at most once.
+    """
     flows: dict[date, int] = {}
     covered = 0
     visible = 0
@@ -1799,7 +1835,10 @@ async def portfolio_xirr(
 
     for asset in assets:
         if asset.category == "business":
-            transactions = await _business_transactions(session, asset.id)
+            if business_transactions is not None and asset.id in business_transactions:
+                transactions: Sequence[BusinessTransaction] = business_transactions[asset.id]
+            else:
+                transactions = await _business_transactions(session, asset.id)
             capital = 0
             business_flows: list[tuple[date, int]] = []
             matched = False
@@ -1831,17 +1870,7 @@ async def portfolio_xirr(
                     add(day, amount)
             continue
 
-        if selected is None:
-            share = Decimal(100)
-        else:
-            share = sum(
-                (
-                    Decimal(str(value))
-                    for key, value in (asset.owner_allocations or {}).items()
-                    if owner_key(str(key)) in selected and value not in (None, "")
-                ),
-                Decimal(0),
-            )
+        share = _owner_share_for(asset, selected)
         if share <= 0:
             continue
         visible += 1
@@ -1894,6 +1923,142 @@ async def portfolio_xirr(
     }
 
 
+async def portfolio_xirr(
+    session: AsyncSession,
+    household_id: int,
+    owners: Sequence[str] | None = None,
+) -> dict:
+    """Money-weighted XIRR of all active assets, combining their dated cash flows.
+
+    Assets without a purchase/opening date or contribution history cannot contribute dated
+    cash flows, so they are excluded from the return and reported in the coverage counts.
+    For an owner/view filter, non-business assets are scaled by the selected ownership share
+    and business cash flows are limited to the selected members.
+    """
+    selected = None
+    if owners is not None:
+        selected = {
+            key for key in (owner_key(str(name)) for name in owners if str(name).strip()) if key
+        }
+    assets = list(
+        (
+            await session.execute(
+                select(Asset)
+                .where(Asset.household_id == household_id, Asset.status == "active")
+                .order_by(Asset.current_value_paise.desc(), Asset.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await _portfolio_xirr_result(session, assets, selected, business_today())
+
+
+async def _filtered_visible_assets(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    status: str,
+    group: str,
+    search: str | None,
+    selected: set[str] | None,
+) -> tuple[list[Asset], dict[int, list[BusinessTransaction]]]:
+    """Assets in the Assets-page filter scope, using list visibility rules.
+
+    Status is filtered in SQL. Group and search stay in Python because a valid
+    ``details.asset_class`` override and the derived label search text depend on JSON
+    metadata/label maps; doing them in Python preserves exact parity with the Assets page.
+    Business ledgers loaded for member visibility are returned for reuse by XIRR flows.
+    """
+    query = select(Asset).where(Asset.household_id == household_id)
+    if status != "all":
+        query = query.where(Asset.status == status)
+    query = query.order_by(Asset.current_value_paise.desc(), Asset.id)
+    assets = list((await session.execute(query)).scalars().all())
+    needle = (search or "").strip().lower()
+    visible: list[Asset] = []
+    business_transactions: dict[int, list[BusinessTransaction]] = {}
+    for asset in assets:
+        if group != "all" and asset_group(asset.category, asset.details) != group:
+            continue
+        if needle:
+            haystack = asset_search_text(
+                name=asset.name,
+                category=asset.category,
+                details=asset.details,
+                owner_names=list((asset.owner_allocations or {}).keys()),
+                status=asset.status,
+            ).lower()
+            if needle not in haystack:
+                continue
+        if selected is not None:
+            if asset.category == "business":
+                transactions = await _business_transactions(session, asset.id)
+                business_transactions[asset.id] = transactions
+                if _business_selected_capital(transactions, selected) <= 0:
+                    continue
+            elif _owner_share_for(asset, selected) <= 0:
+                continue
+        visible.append(asset)
+    return visible, business_transactions
+
+
+async def filtered_asset_xirr(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    status: str = "active",
+    group: str = "all",
+    search: str | None = None,
+    owner: str = "",
+    owners: Sequence[str] | None = None,
+) -> dict:
+    """Money-weighted XIRR for the Assets page's current filter scope.
+
+    ``group`` uses the frontend Assets filter groups (honoring valid ``details.asset_class``
+    overrides) and ``search`` mirrors the page's searchable fields. Owner/view scope applies
+    the same visibility and share scaling as the Assets list. XIRR is defined for active
+    assets only: sold/archived/all statuses return ``xirr_pct=null`` with
+    ``xirr_applicable=false`` and still report the filtered ``asset_count``.
+    """
+    if not valid_asset_status_filter(status):
+        raise DomainError("status must be one of: active, sold, archived, all")
+    if not valid_asset_group(group):
+        raise DomainError(
+            "group must be one of: all, real_estate, business, equity, debt, coins, "
+            "jewellery, other"
+        )
+    selected = _selected_owner_keys(owner, owners)
+    assets, business_transactions = await _filtered_visible_assets(
+        session,
+        household_id,
+        status=status,
+        group=group,
+        search=search,
+        selected=selected,
+    )
+    result: dict[str, object] = {
+        "xirr_pct": None,
+        "xirr_asset_count": 0,
+        "asset_count": len(assets),
+        "status": status,
+        "group": group,
+        "xirr_applicable": status == "active",
+    }
+    if status != "active":
+        return result
+    summary = await _portfolio_xirr_result(
+        session,
+        assets,
+        selected,
+        business_today(),
+        business_transactions=business_transactions,
+    )
+    result["xirr_pct"] = summary["portfolio_xirr_pct"]
+    result["xirr_asset_count"] = summary["xirr_asset_count"]
+    return result
+
+
 async def list_assets_for_owner(
     session: AsyncSession,
     household_id: int,
@@ -1920,15 +2085,7 @@ async def list_assets_for_owner(
         query = query.where(Asset.category == category.strip())
     query = query.order_by(Asset.current_value_paise.desc(), Asset.id)
     assets = list((await session.execute(query)).scalars().all())
-    selected = {
-        key
-        for key in (
-            [owner_key(str(name)) for name in owners if name and str(name).strip()]
-            if owners is not None
-            else ([owner_key(owner)] if owner_key(owner) else [])
-        )
-        if key
-    }
+    selected = _selected_owner_keys(owner, owners)
     today = business_today()
     if not selected:
         return [

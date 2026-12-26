@@ -208,8 +208,9 @@ npm run test:sw      # service-worker cache/offline policy tests (Node)
 npm run test:chart   # net-worth chart scale/nearest-point tests (Node)
 npm run test:donut   # allocation donut geometry/hit-test/placement + interaction state tests (Node)
 npm run test:realestate  # real-estate area × rate BigInt/limits/note/history tests (Node)
-npm run test:classes  # asset class labels, defaults, group mappings and override tests (Node)
+npm run test:classes  # asset class labels, defaults, group mappings, prototype-key and shared-fixture parity tests (Node)
 npm run test:ledger  # member investment sub-ledger helper tests (selection, ownership notices, XIRR coverage) (Node)
+npm run test:summary  # Assets summary filter/search, signed gain/loss (incl. no-buy-price jewellery) and XIRR card helpers (Node)
 npm run preview      # serve dist on :4173 with proxy
 ```
 
@@ -219,8 +220,9 @@ npm run preview      # serve dist on :4173 with proxy
   development Origin allowlist.
 - Auth state is `src/auth.tsx`; global owner/custom-view state is `src/ownerFilter.tsx`.
   Money formatting helpers are in `src/format.ts`; real-estate area × rate parsing/preview
-  helpers (exact BigInt half-up) are in `src/realEstate.ts`; API types mirror schemas in
-  `api.ts`.
+  helpers (exact BigInt half-up) are in `src/realEstate.ts`; Assets summary filter/search,
+  signed gain/loss and XIRR-card label/hint helpers are in `src/assetSummary.ts`; API types
+  mirror schemas in `api.ts`.
 - Keep pages keyboard-accessible and mobile-first; the shell switches at 1024px and cards/
   page padding switch at 768px, with a 390px mobile layout smoke-tested.
 - When adding API fields, update `src/api.ts` types and the relevant form/detail page. Manual
@@ -414,7 +416,7 @@ installer fallbacks, and unit-test the installer `.env` helpers without requirin
 
 - **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
   `pytest -q`.
-- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
+- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
 - **package:** `uv build` and verifies the wheel bundles the SPA (including stamped `sw.js`, manifest, offline page and SVG/PNG/maskable/apple-touch/favicon icons), migrations and CLI.
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
 

@@ -12,9 +12,12 @@ from wealthtracker.config import Settings
 from wealthtracker.models import Asset, Loan, LoanScheduleItem
 from wealthtracker.schemas import (
     AssetCreate,
+    AssetGroup,
     AssetOut,
     AssetOwnersUpdate,
+    AssetStatusFilter,
     AssetUpdate,
+    AssetXirrOut,
     BusinessSummaryOut,
     BusinessTransactionCreate,
     BusinessTransactionOut,
@@ -109,6 +112,43 @@ async def list_assets(
         owner or "",
         category,
         stale_days=settings.stale_valuation_days,
+    )
+
+
+@router.get("/assets/xirr", response_model=AssetXirrOut)
+async def get_asset_xirr(
+    status: AssetStatusFilter = AssetStatusFilter.active,
+    group: AssetGroup = AssetGroup.all,
+    search: str | None = None,
+    owner: str | None = None,
+    view_id: int | None = None,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Filtered money-weighted XIRR for the Assets summary card.
+
+    Scoped by owner/view plus the Assets page group pill, search query and status filter.
+    Only active assets produce XIRR; sold/archived/all statuses return ``xirr_pct=null``
+    and ``xirr_applicable=false`` with the matching asset count.
+    """
+    _reject_owner_and_view(owner, view_id)
+    if view_id is not None:
+        members = await views_service.view_members(session, view_id, household_id)
+        return await assets_service.filtered_asset_xirr(
+            session,
+            household_id,
+            status=status.value,
+            group=group.value,
+            search=search,
+            owners=members,
+        )
+    return await assets_service.filtered_asset_xirr(
+        session,
+        household_id,
+        status=status.value,
+        group=group.value,
+        search=search,
+        owner=owner or "",
     )
 
 

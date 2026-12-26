@@ -1,0 +1,88 @@
+{
+  "asset_classes": [
+    { "value": "business", "label": "Business" },
+    { "value": "equity", "label": "Equity" },
+    { "value": "real_estate", "label": "Real Estate" },
+    { "value": "debt", "label": "Debt" },
+    { "value": "gold", "label": "Silver / Gold Coins" },
+    { "value": "jewellery", "label": "Jewellery" },
+    { "value": "cash", "label": "Cash" },
+    { "value": "other", "label": "Other" }
+  ],
+  "asset_groups": [
+    { "value": "all", "label": "All" },
+    { "value": "real_estate", "label": "Real Estate" },
+    { "value": "business", "label": "Business" },
+    { "value": "equity", "label": "Equity" },
+    { "value": "debt", "label": "Debt" },
+    { "value": "coins", "label": "Silver / Gold Coins" },
+    { "value": "jewellery", "label": "Jewellery" },
+    { "value": "other", "label": "Other" }
+  ],
+  "asset_categories": [
+    { "value": "business", "label": "Business" },
+    { "value": "real_estate", "label": "Real estate" },
+    { "value": "stocks", "label": "Stocks" },
+    { "value": "mutual_funds", "label": "Mutual funds" },
+    { "value": "nps", "label": "NPS" },
+    { "value": "epf", "label": "EPF" },
+    { "value": "fd", "label": "FD" },
+    { "value": "rd", "label": "RD" },
+    { "value": "gold", "label": "Gold" },
+    { "value": "silver", "label": "Silver" },
+    { "value": "jewellery", "label": "Jewellery" },
+    { "value": "bank", "label": "Bank" },
+    { "value": "cash", "label": "Cash" },
+    { "value": "other", "label": "Other" }
+  ],
+  "status_labels": {
+    "active": "Active",
+    "sold": "Sold",
+    "archived": "Archived",
+    "closed": "Closed",
+    "lapsed": "Lapsed",
+    "matured": "Matured"
+  },
+  "default_class_by_category": {
+    "business": "business",
+    "real_estate": "real_estate",
+    "stocks": "equity",
+    "mutual_funds": "equity",
+    "nps": "debt",
+    "epf": "debt",
+    "fd": "debt",
+    "rd": "debt",
+    "gold": "gold",
+    "silver": "gold",
+    "jewellery": "jewellery",
+    "bank": "cash",
+    "cash": "cash",
+    "other": "other"
+  },
+  "class_groups": {
+    "business": "business",
+    "equity": "equity",
+    "real_estate": "real_estate",
+    "debt": "debt",
+    "gold": "coins",
+    "jewellery": "jewellery",
+    "cash": "other",
+    "other": "other"
+  },
+  "category_groups": {
+    "business": "business",
+    "real_estate": "real_estate",
+    "stocks": "equity",
+    "mutual_funds": "equity",
+    "nps": "debt",
+    "epf": "debt",
+    "fd": "debt",
+    "rd": "debt",
+    "gold": "coins",
+    "silver": "coins",
+    "jewellery": "jewellery",
+    "bank": "other",
+    "cash": "other",
+    "other": "other"
+  }
+}

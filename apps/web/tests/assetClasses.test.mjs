@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
+  ASSET_CATEGORIES,
   ASSET_CLASSES,
   ASSET_GROUPS,
   assetClass,
@@ -8,9 +10,12 @@ import {
   assetGroup,
   assetGroupForClass,
   assetGroupLabelForClass,
+  categoryLabel,
   defaultAssetClass,
   defaultCategoryForGroup,
+  isAssetClass,
   isAssetGroup,
+  statusLabel,
 } from '../src/labels.ts';
 
 test('asset class catalogue renames gold class and adds separate jewellery class', () => {
@@ -120,5 +125,43 @@ test('Add asset from each filter group prefills a matching category', () => {
     if (group !== 'all') {
       assert.equal(assetGroup(category), group, `${group} -> ${category} belongs to the group`);
     }
+  }
+});
+
+
+test('prototype-key overrides are ignored and labels use own keys only', () => {
+  for (const key of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    assert.equal(isAssetClass(key), false, key);
+    assert.equal(assetClass({ category: 'jewellery', details: { asset_class: key } }), 'jewellery', key);
+    assert.equal(assetClass({ category: 'gold', details: { asset_class: key } }), 'gold', key);
+  }
+  assert.equal(assetClassLabel('constructor'), 'Constructor');
+  assert.equal(categoryLabel('toString'), 'ToString');
+  assert.equal(statusLabel('constructor'), 'Constructor');
+  // Search text must also fall back to the default class/category labels.
+  assert.equal(assetClassLabel('gold'), 'Silver / Gold Coins');
+});
+
+test('asset taxonomy matches the shared Python/TypeScript fixture', () => {
+  const fixture = JSON.parse(
+    readFileSync(new URL('../../../tests/fixtures/asset_taxonomy.json', import.meta.url), 'utf8'),
+  );
+  assert.deepEqual(ASSET_CLASSES, fixture.asset_classes);
+  assert.deepEqual(ASSET_GROUPS, fixture.asset_groups);
+  assert.deepEqual(ASSET_CATEGORIES, fixture.asset_categories);
+  for (const [status, label] of Object.entries(fixture.status_labels)) {
+    assert.equal(statusLabel(status), label, status);
+  }
+  for (const item of fixture.asset_classes) {
+    assert.equal(assetClassLabel(item.value), item.label, item.value);
+  }
+  for (const [category, expected] of Object.entries(fixture.default_class_by_category)) {
+    assert.equal(defaultAssetClass(category), expected, category);
+  }
+  for (const [value, expected] of Object.entries(fixture.class_groups)) {
+    assert.equal(assetGroupForClass(value), expected, value);
+  }
+  for (const [category, expected] of Object.entries(fixture.category_groups)) {
+    assert.equal(assetGroup(category), expected, category);
   }
 });

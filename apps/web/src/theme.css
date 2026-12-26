@@ -4578,6 +4578,10 @@ a.upcoming-row:hover .upcoming-title {
 }
 
 @media (max-width: 420px) {
+  .assets-page .summary-cards {
+    grid-template-columns: 1fr;
+  }
+
   .topbar-brand {
     padding-left: 0;
     gap: 5px;

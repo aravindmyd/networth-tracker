@@ -36,6 +36,7 @@ npm run test:donut  # allocation donut geometry/hit-test/placement + interaction
 npm run test:realestate  # real-estate area × rate helper tests (Node)
 npm run test:classes  # asset class labels/defaults/group/override tests (Node)
 npm run test:ledger  # member investment sub-ledger helper tests (Node)
+npm run test:summary  # Assets summary filter/search, signed gain/loss and XIRR card helpers (Node)
 npm run preview     # serve dist/ on :4173 with API/MCP proxy
 ```
 
@@ -47,6 +48,7 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 - `src/ownerFilter.tsx` — persisted global Household/member/custom-view selection
 - `src/format.ts` — `formatInr`, `formatCompact`, `formatPercent`, dates and rupee parsing
 - `src/labels.ts`, `src/metals.ts` — display labels and metal/purity helpers
+- `src/assetSummary.ts` — Assets filter/search, signed gain/loss and XIRR card helpers
 - `src/useApi.ts` — small loading/error/reload hook
 - `src/components/` — shell (`Layout`), chart, activity feed, `ErrorBoundary`, `OfflineNotice`,
   metal fields, shared UI primitives
@@ -57,7 +59,7 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
   [`docs/DESIGN_GUIDE.md`](../../docs/DESIGN_GUIDE.md))
 - `public/` — PWA manifest, icons, `offline.html` and plain-JS `sw.js` template (copied to `dist/`)
 - `scripts/stamp-service-worker.mjs` — stamps `dist/sw.js` with a deterministic build hash
-- `tests/` — Node navigation, service-worker, chart, donut, real-estate and asset-class tests (`npm test` runs all)
+- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class and asset-summary tests (`npm test` runs all)
 
 ## PWA / offline
 

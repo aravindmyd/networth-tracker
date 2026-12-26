@@ -398,6 +398,15 @@ export interface Asset {
   xirr_pct: string | null;
 }
 
+export interface AssetXirr {
+  xirr_pct: string | null;
+  xirr_asset_count: number;
+  asset_count: number;
+  status: string;
+  group: string;
+  xirr_applicable: boolean;
+}
+
 export interface AssetImage {
   id: number;
   asset_id: number;
@@ -1028,6 +1037,20 @@ export const api = {
     if (category) query.set('category', category);
     if (viewId) query.set('view_id', String(viewId));
     return request<Asset[]>(`/assets?${query.toString()}`);
+  },
+  assetXirr: (params: {
+    status: AssetStatusFilter;
+    group?: string;
+    search?: string;
+    owner?: string | null;
+    viewId?: number | null;
+  }) => {
+    const query = new URLSearchParams({ status: params.status, group: params.group ?? 'all' });
+    if (params.owner) query.set('owner', params.owner);
+    if (params.viewId) query.set('view_id', String(params.viewId));
+    const search = params.search?.trim();
+    if (search) query.set('search', search);
+    return request<AssetXirr>(`/assets/xirr?${query.toString()}`);
   },
   getAsset: (id: number) => request<Asset>(`/assets/${id}`),
   createAsset: (body: AssetCreateInput) => request<Asset>('/assets', { method: 'POST', body }),
