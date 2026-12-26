@@ -12,9 +12,10 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
 | N1 | Retirement category | Remove "Retirement and FI"; add **NPS** and **EPF** as separate categories (not one combined category). Existing `retirement` assets are migrated to `nps` so no data is lost. |
 | N2 | Ledger entry types | **A** — monthly investment, redemption and value update (interest/market growth). Statement shows Date, Type, Amount, Invested, Value after and Note; the running value reconciles to the current value. |
 | N3 | Redemption | **A** — partial or full, any amount up to the value available on that date. Value drops by the redeemed amount; invested cost is reduced proportionally; realised gain/loss is tracked; contributions can continue afterwards. |
-| N4 | Monthly investment UX | **A** — manual "Add a ledger entry" form each month; date defaults to today and any non-future date works; entries can be edited or removed. No automatic recurring transactions. |
+| N4 | Monthly investment UX | **A** — manual "Add a ledger entry" form each month; date defaults to today and any non-future date works; entries can be edited or removed. The optional fixed monthly plan also supports manual one-click and scheduled monthly creation (N7). |
 | N5 | Scope | **B** — **NPS, EPF, Stocks and Mutual funds** all use this ledger. Gold/silver, real estate, bank, cash, other and business do not. (Business keeps its own capital-account ledger in `docs/BUSINESS_LEDGER.md`.) |
 | N6 | Returns shown | **A** — current value, invested, gain, XIRR and simple return, plus a statement filtered by entry type and month. |
+| N7 | Recurring monthly automation (issue #25) | Automate the existing optional `monthly_investment_paise` plan. A daily 09:00 IST scheduler job creates one current-month contribution per active ledger asset per business month (Asia/Kolkata), using the existing `investment_transactions` row and an `activity_events` dedupe marker (no migration). Manual one-click/edits remain; an existing `"Monthly investment"` entry or a previously auto-processed month is never duplicated. Missed closed months are skipped, not backfilled. |
 
 ## 2. Categories and migration
 
@@ -127,7 +128,24 @@ investment ledger instead of a valuation"), `POST /assets/{id}/disposals` (400 "
 redemption in the investment ledger instead of a disposal"), PATCH of `invested_paise`,
 `current_value_paise`, `valuation_on`, and PATCH of category to/from a ledger category (or
 business). Audit events: `asset.investment`, `asset.redemption`, `asset.value_update`,
-`asset.investment_updated`, `asset.investment_removed`.
+`asset.investment_updated`, `asset.investment_removed`; scheduled monthly contributions use
+`asset.investment` with `source="system"` and `actor="scheduler"`.
+
+`GET /assets/{id}/investment` also returns **`monthly_plan`** for the current business month
+(Asia/Kolkata), derived from `assets.monthly_investment_paise`, this month's ledger rows and
+the scheduler's dedupe marker (no schema change):
+
+| Field | Meaning |
+|---|---|
+| `amount_paise` | Current fixed monthly amount (0 when unset). |
+| `month` | Business month evaluated, `YYYY-MM`. |
+| `status` | `unset` (amount 0), `recorded` (this month's `"Monthly investment"` entry exists; takes precedence even if the asset was later archived), `inactive` (asset not active and no matching entry / plan paused), `pending` (active plan awaiting this month's entry), or `skipped` (auto-run already processed this month and no matching current-month entry exists, e.g. the auto entry's note was edited away or the auto entry was removed; not re-added this month). |
+| `source` | For `recorded`: `auto` when created by the scheduler, `manual` when recorded by the user; otherwise `null`. |
+| `recorded_transaction_id`, `recorded_paise`, `recorded_on` | Matching row when `recorded`; otherwise `null`. |
+
+A matching current-month entry is `kind="investment"` with note exactly `"Monthly investment"`
+and `on` in the evaluated month. Regular extra/variable contributions with other notes remain
+extra contributions and do not suppress the monthly plan.
 
 Example response (`GET /assets/{id}/investment`):
 
@@ -164,7 +182,16 @@ Example response (`GET /assets/{id}/investment`):
   "current_value_paise": 6000000,
   "gain_paise": 1000000,
   "simple_return_pct": "20.0%",
-  "xirr_pct": "20.7%"
+  "xirr_pct": "20.7%",
+  "monthly_plan": {
+    "amount_paise": 0,
+    "month": "2026-12",
+    "status": "unset",
+    "source": null,
+    "recorded_transaction_id": null,
+    "recorded_paise": null,
+    "recorded_on": null
+  }
 }
 ```
 
@@ -207,7 +234,7 @@ Example response (`GET /assets/{id}/investment`):
   and `invested_paise` (cost basis). Owner-filtered net worth and asset lists use the member's
   `owner_allocations` percentage of both (see `docs/OWNER_FILTER.md`).
 
-### 5.1 Monthly investment plan (one-click monthly contribution)
+### 5.1 Monthly investment plan (one-click + scheduled monthly contribution)
 
 For NPS/EPF/stocks/mutual funds, an optional fixed monthly amount can be saved on the asset:
 
@@ -217,24 +244,71 @@ For NPS/EPF/stocks/mutual funds, an optional fixed monthly amount can be saved o
   negative; must be 0 for non-ledger categories (positive on real estate/other → 400). Also
   accepted on `POST /assets` for ledger categories. Not part of the ledger totals; purely a
   saved plan amount.
-- **UI:** the Investment account section shows a **Monthly investment** block above the
-  statement. With no amount it shows "Set amount"; clicking reveals `#investment-monthly-amount`
-  and "Save monthly amount". With an amount it shows `₹X per month`, a "Change amount" link, and
-  — if this month's contribution is not yet recorded and the asset is active — a primary button
-  **Invest ₹X for <Month>** (e.g. "Invest ₹2,000 for December 2026"). Clicking opens an inline
-  confirmation box ("Record ₹2,000 as an investment in NPS Tier 1 dated today (25/12/2026)?");
-  confirming posts a normal `POST /assets/{id}/investment-transactions`
+- **Scheduled job:** the APScheduler job `monthly_investments` runs **daily at 09:00 IST**
+  (Asia/Kolkata) and is idempotent per asset/month:
+  - For every household, active `nps`/`epf`/`stocks`/`mutual_funds` asset with
+    `monthly_investment_paise > 0` is eligible. Archived/sold assets, non-ledger categories
+    and zero/unset amounts are skipped.
+  - If this month already has a matching `investment` row (note exactly `"Monthly
+    investment"`) it is respected (manual one-click or a prior auto entry) and nothing is
+    added. The auto-run marker in `activity_events.after_json` also stores an immutable
+    creation fingerprint for the auto row (`id`, `asset_id`, `kind`, `note`, normalised
+    `created_at`; no schema change), so a manual replacement that reuses a deleted SQLite
+    rowid is still reported as `source = "manual"` and never mislabelled auto.
+  - Otherwise it adds a normal `investment` entry dated **that run's business day** (typically
+    the 1st; a later daily run catches up within the same month), with amount
+    `monthly_investment_paise` and note `"Monthly investment"`, replays the full ledger using
+    the existing validation, re-syncs asset cost/value, and records an `asset.investment`
+    audit event with `source="system"`, `actor="scheduler"` and `after_json` containing
+    `monthly_investment: true`, `month`, `transaction_id`, `transaction_fingerprint`,
+    `amount_paise` and `dedupe_key` (`monthly_investment:asset:<id>:<YYYY-MM>`).
+  - **Edit / removal / skip semantics:**
+    - An amount- or date-only edit to an auto entry keeps the same row creation identity, so
+      it stays `recorded` with `source = "auto"` and is not duplicated.
+    - Editing an auto entry's note away from `"Monthly investment"` leaves no matching
+      current-month entry while the auto marker remains, so the month becomes `skipped` and
+      the scheduler does not recreate it for the rest of that month.
+    - Removing an auto entry also leaves the marker in place: the month is `skipped` and not
+      recreated until next month.
+    - Editing/removing a **manual** one-click entry has no auto marker; if no matching entry
+      remains, the month returns to `pending` and the next daily run auto-creates it.
+  - **Missed/postponed months:** only the current business month is ever processed. A missed
+    run earlier in the same month is caught up on the next daily run (entry dated that day);
+    a month with no run at all is **skipped** (no retroactive backfill in a later month).
+    Users can still add a manual entry for a missed month.
+  - Households are processed under a `SELECT ... FOR UPDATE` household row lock on PostgreSQL
+    (SQLite ignores it; use one scheduler process), with per-asset savepoints and rollback
+    isolation so one failure does not block other assets/households; on SQLite an explicit
+    outer transaction is started before savepoints because pysqlite does not begin one for
+    SELECT-only transactions (otherwise a released SAVEPOINT could commit early). No
+    network/email. A narrow manual-vs-scheduler race remains because the manual HTTP add
+    endpoint does not take the household lock; concurrent scheduler workers are serialized on
+    PostgreSQL and deduped by the marker. Commit failures roll back the whole household and
+    are not counted as created in the run summary.
+- **Manual one-click/UI:** the Investment account section shows a **Monthly investment** block
+  above the statement with a status pill (`Pending`, `Recorded`, `Auto-recorded`, `Paused`,
+  `Skipped this month`). With no amount it shows "Set amount"; clicking reveals
+  `#investment-monthly-amount` and "Save monthly amount". With an amount it shows `₹X per
+  month`, a "Change amount" link, and — when the state is `pending` and the asset is active —
+  a primary button **Invest ₹X for <Month>** (e.g. "Invest ₹2,000 for December 2026"). Clicking
+  opens an inline confirmation box ("Record ₹2,000 as an investment in NPS Tier 1 dated today
+  (25/12/2026)?"); confirming posts a normal `POST /assets/{id}/investment-transactions`
   `{kind:"investment", amount_paise: monthly_investment_paise, on: today, note:"Monthly
-  investment"}`.
-- **Recorded state:** the block finds this month's quick entry among statement transactions
-  (`kind === "investment"`, note exactly `"Monthly investment"`, entry month = current month).
-  When present it shows `Recorded for <Month>: ₹X on <dd/mm/yyyy>`, hides the quick button for
-  the rest of the month, and changing the monthly amount keeps the month marked recorded. The
-  regular **Add a ledger entry** form remains available for extra or variable contributions
-  (their notes won't be `"Monthly investment"`, so they do not suppress the quick button).
-- **Scope/limits:** this is a manual one-click action per month with confirmation (no automatic
-  scheduler/recurring job); if the server/browser isn't opened, nothing is auto-posted. The
-  entry can be edited/removed in the statement like any other investment.
+  investment"}`, which the job recognises as already recorded for the month.
+- **Recorded state:** the block uses `monthly_plan` from `GET /assets/{id}/investment` (and
+  finds this month's matching entry). When recorded it shows `Recorded for <Month>: ₹X on
+  <dd/mm/yyyy>` for a manual entry or `Auto-recorded for <Month>: ₹X on <dd/mm/yyyy>` for the
+  scheduler, hides the quick button for the rest of the month, and changing the monthly amount
+  keeps the month marked recorded. The regular **Add a ledger entry** form remains available
+  for extra or variable contributions; notes other than `"Monthly investment"` do not suppress
+  the monthly plan. Editing/removing auto entries is allowed in the statement like any other
+  investment: note edits away from `"Monthly investment"` or removal of the auto entry leave
+  the month `skipped` (no re-creation this month), while amount/date-only edits keep it
+  `recorded` / `Auto-recorded`; removing a manual one-click entry returns the month to
+  `pending` so the next scheduler run can create it.
+- **No migration:** this feature adds no table/column/index; the auto-run dedupe marker lives
+  in the existing `activity_events.after_json` and the contribution lives in
+  `investment_transactions`.
 
 ## 6. Worked example (verified in headless Chromium)
 
@@ -270,6 +344,19 @@ opening value update (+₹6,000, value after ₹36,000).
   monthly amount PATCH/create/validation (negative, non-ledger rejected, 0 clears), NPS quick
   contribution as a normal investment transaction updates contributions/value and persists the
   monthly setting.
+- `tests/integration/test_metals_service.py::test_background_jobs_are_scheduled_in_kolkata_time` —
+  asserts `monthly_investments` is registered at 09:00 Asia/Kolkata alongside the unchanged
+  existing jobs.
+- `tests/integration/test_monthly_investments.py` — fixed-date/Asia-Kolkata month-boundary
+  handling, idempotent reruns, manual one-click respect, manual-note variants not suppressing
+  the plan, catch-up within the current month (including after a same-month value update) and
+  skipped missed closed months, auto-entry note-edit skip / amount-edit auto retention /
+  removal skip then next-month resume, manual one-click removal returning to pending then
+  auto-created, SQLite rowid-reuse manual replacement source=`manual` regression, unset/zero/
+  non-ledger/archived/sold skips, multiple households/assets with post-flush per-asset
+  savepoint rollback, household commit-failure rollback and run-summary counts, redemption
+  interaction, audit markers/fingerprints, API `monthly_plan` states, PostgreSQL household
+  lock SQL and non-raising scheduler wrapper.
 - `tests/unit/domain/test_investments.py` — replay rows/running balances, proportional cost
   basis (including rounding and loss), full redemption, value-update-only holding, XIRR 10%
   one-year, redemption exceeding available value, invalid kinds/amounts.
@@ -289,7 +376,11 @@ opening value update (+₹6,000, value after ₹36,000).
   are tracked as a rupee account ledger for now.
 - No per-month summary table for investment accounts (the statement has type/month filters; each
   row shows running invested and value).
-- No automatic recurring monthly contribution; entries are manual.
+- Recurring monthly contributions are optional per-asset fixed amounts; there is no separate
+  skip/postpone queue or per-month schedule editor. Missed closed months are skipped; the
+  current month's auto entry can be skipped by editing its note away from `"Monthly
+  investment"` or removing it (amount/date-only edits stay recorded/auto; removing a manual
+  one-click entry returns the month to `pending` and allows auto-creation on the next run).
 - Redemption validation is chronological and amount-based; EPF/NPS statutory withdrawal rules
   and tax treatment are not enforced.
 - A single ledger per asset; owner shares remain on `assets.owner_allocations` (no per-member

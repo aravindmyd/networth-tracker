@@ -3,13 +3,22 @@
 Each asset in ``INVESTMENT_CATEGORIES`` keeps dated ledger entries (contribution, redemption,
 value update). The ledger is the source of truth for ``invested_paise`` (current cost basis)
 and ``current_value_paise``; see ``domain/investments.py`` for the pure replay and return logic.
+
+An asset can also carry an optional fixed ``monthly_investment_paise``. The
+``run_monthly_investments`` scheduler job creates one ``investment`` entry per active ledger
+asset per business month (Asia/Kolkata), using the existing ``investment_transactions`` table
+and an ``activity_events`` dedupe marker (no schema migration). Existing month entries created
+manually with note ``"Monthly investment"`` are respected, and once an auto entry has been
+created for a month it is not recreated if the user later edits or removes it.
 """
 
 from __future__ import annotations
 
-from datetime import date
+import logging
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import business_today
@@ -22,13 +31,25 @@ from wealthtracker.domain.investments import (
     summarize_investment,
 )
 from wealthtracker.domain.money import paise
-from wealthtracker.models import Asset, InvestmentTransaction
+from wealthtracker.models import ActivityEvent, Asset, Household, InvestmentTransaction
 from wealthtracker.schemas import InvestmentTransactionCreate
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
+logger = logging.getLogger(__name__)
+
 INVESTMENT_CATEGORIES = ("nps", "epf", "stocks", "mutual_funds")
+MONTHLY_INVESTMENT_NOTE = "Monthly investment"
 _SORT_INFINITY = 10**18
+
+
+@dataclass
+class MonthlyInvestmentRunSummary:
+    households: int = 0
+    assets_checked: int = 0
+    created: int = 0
+    skipped: int = 0
+    errors: int = 0
 
 
 def is_investment_category(category: str) -> bool:
@@ -49,8 +70,10 @@ def _sorted(entries: list[InvestmentEntry]) -> list[InvestmentEntry]:
     return sorted(entries, key=lambda e: (e.on, e.id if e.id is not None else _SORT_INFINITY))
 
 
-def _validate(kind: str, amount_paise: int, on_date: date) -> None:
-    if on_date > business_today():
+def _validate(
+    kind: str, amount_paise: int, on_date: date, *, today: date | None = None
+) -> None:
+    if on_date > (today or business_today()):
         raise DomainError("transaction date cannot be in the future")
     if kind in (KIND_INVESTMENT, KIND_REDEMPTION):
         if amount_paise <= 0:
@@ -62,11 +85,141 @@ def _validate(kind: str, amount_paise: int, on_date: date) -> None:
         raise DomainError("unknown investment entry kind")
 
 
-def _summarize(entries: list[InvestmentEntry]) -> dict:
+def _summarize(entries: list[InvestmentEntry], *, today: date | None = None) -> dict:
     try:
-        return summarize_investment(entries, business_today())
+        return summarize_investment(entries, today or business_today())
     except ValueError as exc:
         raise DomainError(str(exc)) from exc
+
+
+def _month_key(day: date) -> str:
+    return day.strftime("%Y-%m")
+
+
+def _monthly_dedupe_key(asset_id: int, month: str) -> str:
+    return f"monthly_investment:asset:{asset_id}:{month}"
+
+
+def _monthly_match(
+    transactions: list[InvestmentTransaction], month: str
+) -> InvestmentTransaction | None:
+    for transaction in transactions:
+        if (
+            transaction.kind == KIND_INVESTMENT
+            and transaction.note == MONTHLY_INVESTMENT_NOTE
+            and _month_key(transaction.on) == month
+        ):
+            return transaction
+    return None
+
+
+async def _monthly_auto_events(
+    session: AsyncSession, household_id: int, asset_id: int
+) -> list[ActivityEvent]:
+    return list(
+        (
+            await session.execute(
+                select(ActivityEvent)
+                .where(
+                    ActivityEvent.household_id == household_id,
+                    ActivityEvent.action == "asset.investment",
+                    ActivityEvent.entity_type == "asset",
+                    ActivityEvent.entity_id == asset_id,
+                    ActivityEvent.source == "system",
+                )
+                .order_by(ActivityEvent.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _find_monthly_marker(
+    events: list[ActivityEvent], asset_id: int, month: str
+) -> ActivityEvent | None:
+    key = _monthly_dedupe_key(asset_id, month)
+    for event in events:
+        after = event.after_json if isinstance(event.after_json, dict) else {}
+        if after.get("dedupe_key") == key:
+            return event
+    return None
+
+
+def _timestamp_fingerprint(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, datetime):
+        return str(value)
+    value = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return value.isoformat(timespec="microseconds")
+
+
+def _transaction_fingerprint(transaction: InvestmentTransaction) -> dict:
+    """Creation-identity fingerprint for an auto-created monthly ledger row.
+
+    ``id`` alone is unsafe on SQLite because rowids can be reused after deletion. The
+    fingerprint includes the immutable creation timestamp plus asset/kind/note; mutable
+    amount/date edits keep the same row identity, while a replacement row (even with a reused
+    id and identical month/amount/note) has a new creation timestamp.
+    """
+    return {
+        "id": transaction.id,
+        "asset_id": transaction.asset_id,
+        "kind": transaction.kind,
+        "note": transaction.note,
+        "created_at": _timestamp_fingerprint(transaction.created_at),
+    }
+
+
+def _marker_matches_transaction(
+    marker: ActivityEvent | None, transaction: InvestmentTransaction
+) -> bool:
+    if marker is None:
+        return False
+    after = marker.after_json if isinstance(marker.after_json, dict) else {}
+    fingerprint = after.get("transaction_fingerprint")
+    return isinstance(fingerprint, dict) and fingerprint == _transaction_fingerprint(transaction)
+
+
+def _monthly_plan_state(
+    asset: Asset,
+    transactions: list[InvestmentTransaction],
+    marker: ActivityEvent | None,
+    today: date,
+) -> dict:
+    amount = int(asset.monthly_investment_paise or 0)
+    month = _month_key(today)
+    matched = _monthly_match(transactions, month)
+    state: dict = {
+        "amount_paise": amount,
+        "month": month,
+        "status": "pending",
+        "source": None,
+        "recorded_transaction_id": None,
+        "recorded_paise": None,
+        "recorded_on": None,
+    }
+    if amount <= 0:
+        state["amount_paise"] = 0
+        state["status"] = "unset"
+        return state
+    if matched is not None:
+        state.update(
+            {
+                "status": "recorded",
+                "source": "auto" if _marker_matches_transaction(marker, matched) else "manual",
+                "recorded_transaction_id": matched.id,
+                "recorded_paise": int(matched.amount_paise),
+                "recorded_on": matched.on,
+            }
+        )
+        return state
+    if asset.status != "active":
+        state["status"] = "inactive"
+    elif marker is not None:
+        state["status"] = "skipped"
+    return state
 
 
 async def _get_asset(session: AsyncSession, asset_id: int, household_id: int) -> Asset:
@@ -94,10 +247,12 @@ async def _transactions(session: AsyncSession, asset_id: int) -> list[Investment
     )
 
 
-async def sync_investment_asset(session: AsyncSession, asset: Asset) -> None:
+async def sync_investment_asset(
+    session: AsyncSession, asset: Asset, *, today: date | None = None
+) -> None:
     """Derive asset invested (cost basis), current value and last value-update date."""
     transactions = await _transactions(session, asset.id)
-    summary = _summarize([_to_entry(txn) for txn in transactions])
+    summary = _summarize([_to_entry(txn) for txn in transactions], today=today)
     asset.invested_paise = summary["invested_paise"]
     asset.current_value_paise = summary["current_value_paise"]
     value_dates = [txn.on for txn in transactions if txn.kind == KIND_VALUE_UPDATE]
@@ -191,15 +346,193 @@ async def add_investment_transaction(
     return transaction
 
 
+async def _record_monthly_investment(
+    session: AsyncSession, asset: Asset, as_of: date
+) -> InvestmentTransaction | None:
+    """Create this month's fixed contribution for one active asset if still due."""
+    amount = int(asset.monthly_investment_paise or 0)
+    if (
+        amount <= 0
+        or asset.status != "active"
+        or not is_investment_category(asset.category)
+    ):
+        return None
+    month = _month_key(as_of)
+    transactions = await _transactions(session, asset.id)
+    if _monthly_match(transactions, month) is not None:
+        return None
+    events = await _monthly_auto_events(session, asset.household_id, asset.id)
+    if _find_monthly_marker(events, asset.id, month) is not None:
+        return None
+
+    _validate(KIND_INVESTMENT, amount, as_of, today=as_of)
+    existing = [_to_entry(txn) for txn in transactions]
+    candidate = InvestmentEntry(
+        kind=KIND_INVESTMENT,
+        on=as_of,
+        amount_paise=amount,
+        note=MONTHLY_INVESTMENT_NOTE,
+    )
+    _summarize(_sorted([*existing, candidate]), today=as_of)
+
+    created_at = datetime.now(UTC)
+    if created_at.microsecond == 0:
+        # Keep the timestamp distinguishable from SQLite's second-precision CURRENT_TIMESTAMP
+        # even in the unlikely event the clock lands exactly on a whole second.
+        created_at = created_at.replace(microsecond=1)
+    transaction = InvestmentTransaction(
+        asset_id=asset.id,
+        kind=KIND_INVESTMENT,
+        on=as_of,
+        amount_paise=amount,
+        note=MONTHLY_INVESTMENT_NOTE,
+        # Explicit high-precision UTC timestamp makes the marker fingerprint distinct even
+        # when SQLite reuses a deleted row's id within the same second as a manual insert.
+        created_at=created_at,
+    )
+    session.add(transaction)
+    await session.flush()
+    await sync_investment_asset(session, asset, today=as_of)
+    await record_activity(
+        session,
+        household_id=asset.household_id,
+        action="asset.investment",
+        summary=f"Monthly investment of {format_inr(paise(amount))} recorded in {asset.name}",
+        entity_type="asset",
+        entity_id=asset.id,
+        actor="scheduler",
+        source="system",
+        after={
+            "monthly_investment": True,
+            "month": month,
+            "dedupe_key": _monthly_dedupe_key(asset.id, month),
+            "transaction_id": transaction.id,
+            "transaction_fingerprint": _transaction_fingerprint(transaction),
+            "amount_paise": amount,
+        },
+    )
+    return transaction
+
+
+def _household_lock_statement(household_id: int):
+    """Per-household row lock used to serialize monthly-plan runs across workers (PostgreSQL)."""
+    return select(Household).where(Household.id == household_id).with_for_update()
+
+
+async def _ensure_sqlite_outer_transaction(session: AsyncSession) -> None:
+    """Work around pysqlite legacy mode not starting a transaction for SELECTs.
+
+    Without an explicit outer transaction, releasing the first per-asset SAVEPOINT would
+    commit it on SQLite, so a later household rollback (or commit failure) could not undo
+    earlier assets. PostgreSQL already has an outer transaction from the row-lock SELECT.
+    """
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "sqlite":
+        await session.execute(text("BEGIN"))
+
+
+async def run_monthly_investments(
+    session: AsyncSession, *, today: date | None = None
+) -> MonthlyInvestmentRunSummary:
+    """Create the current month's fixed contribution for every eligible investment asset.
+
+    The job is safe to rerun (idempotent per asset/month), processes each household under a
+    ``SELECT ... FOR UPDATE`` row lock (PostgreSQL; SQLite ignores it), isolates asset and
+    household failures with savepoints/rollbacks, and only ever handles the current business
+    month (Asia/Kolkata). Missed closed months are skipped rather than backfilled.
+    """
+    as_of = today or business_today()
+    summary = MonthlyInvestmentRunSummary()
+    household_ids = list(
+        (await session.execute(select(Household.id).order_by(Household.id))).scalars().all()
+    )
+    # End the id-list transaction so each household lock starts a fresh transaction.
+    await session.commit()
+
+    for household_id in household_ids:
+        summary.households += 1
+        household_checked = 0
+        household_created = 0
+        household_skipped = 0
+        household_errors = 0
+        try:
+            household = await session.scalar(_household_lock_statement(household_id))
+            if household is None:
+                await session.commit()
+                continue
+            assets = list(
+                (
+                    await session.execute(
+                        select(Asset)
+                        .where(
+                            Asset.household_id == household_id,
+                            Asset.status == "active",
+                            Asset.category.in_(list(INVESTMENT_CATEGORIES)),
+                            Asset.monthly_investment_paise > 0,
+                        )
+                        .order_by(Asset.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if assets:
+                await _ensure_sqlite_outer_transaction(session)
+            for asset in assets:
+                household_checked += 1
+                asset_id = asset.id
+                try:
+                    async with session.begin_nested():
+                        transaction = await _record_monthly_investment(session, asset, as_of)
+                except Exception as exc:  # noqa: BLE001
+                    household_errors += 1
+                    logger.warning(
+                        "Monthly investment failed for asset %s in household %s (%s)",
+                        asset_id,
+                        household_id,
+                        type(exc).__name__,
+                    )
+                    continue
+                if transaction is not None:
+                    household_created += 1
+                else:
+                    household_skipped += 1
+            await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            await session.rollback()
+            summary.errors += 1
+            logger.warning(
+                "Monthly investment run failed for household %s (%s)",
+                household_id,
+                type(exc).__name__,
+            )
+            continue
+        # Only count creations/skips after the household transaction commits, so rolled-back
+        # rows are never reported as created.
+        summary.assets_checked += household_checked
+        summary.created += household_created
+        summary.skipped += household_skipped
+        summary.errors += household_errors
+    return summary
+
+
 async def get_investment_summary(
-    session: AsyncSession, asset_id: int, household_id: int
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    *,
+    today: date | None = None,
 ) -> dict:
     asset = await _get_asset(session, asset_id, household_id)
     transactions = await _transactions(session, asset.id)
-    summary = _summarize([_to_entry(txn) for txn in transactions])
+    as_of = today or business_today()
+    summary = _summarize([_to_entry(txn) for txn in transactions], today=as_of)
     rows = summary.pop("rows")
+    events = await _monthly_auto_events(session, household_id, asset.id)
+    marker = _find_monthly_marker(events, asset.id, _month_key(as_of))
     return {
         **summary,
+        "monthly_plan": _monthly_plan_state(asset, transactions, marker, as_of),
         "transactions": [
             {
                 "id": txn.id,

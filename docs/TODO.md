@@ -35,7 +35,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **319 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **338 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `3c9f2a7b1d4e` (11 revisions; OAuth clients/auth
   codes/tokens).
 
@@ -271,9 +271,9 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
 - [ ] **Document attachments** for assets/loans/insurance (storage location/retention,
   access control, size/type limits, backups) — choose local/volume storage vs object store
   and document deployment impact.
-- [ ] **Per-member investment sub-ledgers** and optional **recurring monthly investment
-  automation** (current monthly plan is manual one-click; schema/UI/history for scheduled
-  contributions).
+- [ ] **Per-member investment sub-ledgers** (current monthly plan supports manual one-click
+  and daily scheduled recurring contributions; per-member investment sub-ledgers remain
+  planned).
 - [ ] Category-specific asset forms/valuations for any remaining categories after the above;
   update `OWNER_FILTER`/`CUSTOM_VIEWS`/`BUSINESS_LEDGER`/`INVESTMENT_LEDGER` docs as needed.
 - [ ] If you add metric/quantity columns, keep money integer paise, use `Numeric` for rates/
@@ -286,7 +286,7 @@ work with correct cost basis, and owner splits/attachments are safely editable.
 
 ## 5. Automation, jobs & reminders
 
-Daily metal-rate refresh, month-end auto snapshots and daily reminders/notifications are built. Planned jobs/settings:
+Daily metal-rate refresh, month-end auto snapshots, daily reminders/notifications and recurring monthly investments are built. Planned jobs/settings:
 
 - [x] **Month-end auto snapshots** (last day ~23:55 IST): compute net worth + lines, upsert
   auto snapshot, skip locked months; tested via the scheduler and history service.
@@ -308,9 +308,23 @@ Daily metal-rate refresh, month-end auto snapshots and daily reminders/notificat
 - [x] **`GET /api/v1/upcoming`** and **Dashboard "Coming up"** section for upcoming EMIs,
   premiums and loan/gold-loan maturities (read-only, overdue included, default 60-day window;
   scheduled reminders/notifications are built above).
-- [ ] **Automatic recurring monthly investment** for NPS/EPF/stocks/MF (extend the existing
-  `monthly_investment_paise` plan: scheduled creation/postponed month logic, idempotency,
-  UI state).
+- [x] **Automatic recurring monthly investment** for NPS/EPF/stocks/MF (issue #25): daily
+  09:00 IST `monthly_investments` scheduler job creates one current-month `investment` entry
+  per active ledger asset with `monthly_investment_paise > 0` (note `"Monthly investment"`),
+  idempotent per asset/business month (Asia/Kolkata) using the existing ledger row and an
+  `activity_events` dedupe marker plus immutable creation fingerprint (no migration, so
+  SQLite rowid reuse after deleting an auto row stays `manual`). Respects manual one-click
+  entries and unrelated-note contributions remain extra; missed days within the month catch
+  up dated on the run day, missed closed months are skipped (no backfill); note edits away
+  from `"Monthly investment"` or removal of an auto entry skip the rest of that month while
+  amount/date-only edits stay recorded/auto; removing a manual one-click entry returns to
+  pending and the next run may auto-create; archived/sold/non-ledger/unset skipped;
+  per-household PostgreSQL `FOR UPDATE` lock, per-asset savepoint isolation (SQLite explicit
+  outer transaction), household commit-failure rollback with committed-only run counts,
+  `asset.investment` system/scheduler audit. `GET /assets/{id}/investment` exposes
+  `monthly_plan` (`status`, `source`, recorded details) and the Investment account UI shows
+  Pending/Recorded/Auto-recorded/Paused/Skipped states while preserving the one-click
+  confirmation flow. Details in `docs/INVESTMENT_LEDGER.md` §5.1.
 - [x] **Gold-loan interest auto-calculation**: simple interest (actual days / 365) accrues on
   the outstanding principal, payments clear accrued interest first, and remaining total
   includes interest accrued to date. Closure amount input remains manual.
