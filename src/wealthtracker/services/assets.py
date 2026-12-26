@@ -38,6 +38,7 @@ from wealthtracker.schemas import (
     AssetUpdate,
     BusinessTransactionCreate,
     DisposalCreate,
+    MetalPurchaseCreate,
     ValuationCreate,
 )
 from wealthtracker.services import investments as investments_service
@@ -69,6 +70,98 @@ def _metal_inputs(asset: Asset) -> tuple[Decimal, str] | None:
 
 async def _latest_metal_rate(session: AsyncSession) -> MetalRate | None:
     return await session.scalar(select(MetalRate).order_by(MetalRate.id.desc()).limit(1))
+
+
+def _stored_metal_purchases(asset: Asset) -> list[dict]:
+    details = asset.details or {}
+    raw = details.get("metal_purchases")
+    if not isinstance(raw, list):
+        return []
+    purchases: list[dict] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        entry.setdefault("id", index + 1)
+        purchases.append(entry)
+    return purchases
+
+
+def _metal_opening_purchase(asset: Asset) -> dict | None:
+    """Synthetic opening lot for gold/silver assets created before purchase lots existed."""
+    if asset.category not in _METAL_CATEGORIES or int(asset.invested_paise) <= 0:
+        return None
+    raw_grams = (asset.details or {}).get("grams")
+    if raw_grams is None:
+        return None
+    try:
+        grams = Decimal(str(raw_grams))
+    except Exception:  # noqa: BLE001
+        return None
+    if grams <= 0:
+        return None
+    return {
+        "id": 0,
+        "on": asset.acquired_on.isoformat() if asset.acquired_on else None,
+        "grams": float(grams),
+        "amount_paise": int(asset.invested_paise),
+        "note": "Opening holding",
+    }
+
+
+def _metal_purchase_entries(asset: Asset) -> list[dict]:
+    stored = _stored_metal_purchases(asset)
+    if stored:
+        return stored
+    opening = _metal_opening_purchase(asset)
+    return [opening] if opening is not None else []
+
+
+def _metal_purchase_flows(asset: Asset) -> list[tuple[date, int]]:
+    """Dated purchase outflows (positive amounts) used for metal XIRR."""
+    flows: list[tuple[date, int]] = []
+    for purchase in _metal_purchase_entries(asset):
+        on_value = purchase.get("on")
+        amount = int(purchase.get("amount_paise") or 0)
+        if not on_value or amount <= 0:
+            continue
+        try:
+            day = date.fromisoformat(str(on_value)[:10])
+        except ValueError:
+            continue
+        flows.append((day, amount))
+    return sorted(flows, key=lambda item: item[0])
+
+
+def _sync_metal_purchases(asset: Asset, purchases: list[dict]) -> None:
+    total_grams = sum((Decimal(str(p.get("grams", 0))) for p in purchases), Decimal(0))
+    total_invested = sum(int(p.get("amount_paise") or 0) for p in purchases)
+    dates: list[date] = []
+    for purchase in purchases:
+        on_value = purchase.get("on")
+        if not on_value:
+            continue
+        try:
+            dates.append(date.fromisoformat(str(on_value)[:10]))
+        except ValueError:
+            continue
+    details = dict(asset.details or {})
+    details["metal_purchases"] = purchases
+    details["grams"] = float(total_grams)
+    asset.details = details
+    asset.invested_paise = total_invested
+    if dates:
+        asset.acquired_on = min(dates)
+
+
+async def _set_metal_value_from_latest_rate(session: AsyncSession, asset: Asset) -> None:
+    rate = await _latest_metal_rate(session)
+    computed = _computed_metal_value(asset, rate)
+    if computed is not None:
+        asset.current_value_paise = computed
+        asset.valuation_on = date.today()
+    else:
+        asset.current_value_paise = int(asset.invested_paise)
 
 
 def _computed_metal_value(asset: Asset, rate: MetalRate | None) -> int | None:
@@ -290,6 +383,24 @@ async def create_asset(session: AsyncSession, payload: AssetCreate) -> Asset:
         # Cash has a single balance; a blank current value means the same as the entered amount.
         asset.current_value_paise = asset.invested_paise
     if asset.category in _METAL_CATEGORIES:
+        metal_inputs = _metal_inputs(asset)
+        if (
+            metal_inputs is not None
+            and asset.invested_paise > 0
+            and not _stored_metal_purchases(asset)
+        ):
+            grams, _ = metal_inputs
+            details = dict(asset.details or {})
+            details["metal_purchases"] = [
+                {
+                    "id": 1,
+                    "on": (asset.acquired_on or date.today()).isoformat(),
+                    "grams": float(grams),
+                    "amount_paise": int(asset.invested_paise),
+                    "note": "Opening purchase",
+                }
+            ]
+            asset.details = details
         rate = await _latest_metal_rate(session)
         computed = _computed_metal_value(asset, rate)
         if computed is not None:
@@ -408,6 +519,43 @@ async def update_asset(
     if data.get("category") is not None:
         data["category"] = data["category"].value
     new_category = data.get("category")
+    stored_metal = (
+        _stored_metal_purchases(asset)
+        if asset.category in _METAL_CATEGORIES
+        and (new_category is None or new_category in _METAL_CATEGORIES)
+        else []
+    )
+    if len(stored_metal) > 1:
+        # With multiple purchase lots, the lots are authoritative for total grams, invested
+        # cost and opening date. Use the purchase panel to add/remove lots.
+        data.pop("invested_paise", None)
+        data.pop("acquired_on", None)
+        if data.get("details") is not None:
+            incoming_details = dict(data["details"])
+            lots = incoming_details.get("metal_purchases") or stored_metal
+            incoming_details["metal_purchases"] = lots
+            incoming_details["grams"] = float(
+                sum((Decimal(str(p.get("grams", 0))) for p in lots), Decimal(0))
+            )
+            data["details"] = incoming_details
+    elif len(stored_metal) == 1:
+        # A single opening purchase can still be corrected from the normal edit form.
+        lot = dict(stored_metal[0])
+        if data.get("details") is not None:
+            incoming_details = dict(data["details"])
+            if incoming_details.get("grams") is not None:
+                lot["grams"] = float(Decimal(str(incoming_details["grams"])))
+            incoming_details["metal_purchases"] = [lot]
+            data["details"] = incoming_details
+        if data.get("invested_paise") is not None:
+            lot["amount_paise"] = int(data["invested_paise"])
+        if data.get("acquired_on") is not None:
+            lot["on"] = data["acquired_on"].isoformat()
+        # Keep the lot in sync even when the edit only touched notes/name.
+        if data.get("details") is None:
+            data["details"] = {**(asset.details or {}), "metal_purchases": [lot]}
+        else:
+            data["details"]["metal_purchases"] = [lot]
     if new_category is not None and new_category != asset.category:
         if asset.category == "business" or new_category == "business":
             raise DomainError("business assets cannot be changed to or from another category")
@@ -449,6 +597,93 @@ async def update_asset(
         household_id=household_id,
         action="asset.updated",
         summary=f"{asset.name} updated",
+        entity_type="asset",
+        entity_id=asset.id,
+    )
+    await session.commit()
+    return asset
+
+
+async def add_metal_purchase(
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    payload: MetalPurchaseCreate,
+) -> Asset:
+    """Add a gold/silver purchase lot; invested cost and grams are rebuilt from all lots."""
+    asset = await _get_asset(session, asset_id, household_id)
+    if asset.category not in _METAL_CATEGORIES:
+        raise DomainError("metal purchases are only supported for gold and silver assets")
+    if asset.status != "active":
+        raise DomainError("purchases can only be added to an active gold or silver holding")
+    grams = Decimal(str(payload.grams))
+    if grams <= 0:
+        raise DomainError("grams must be positive")
+    if payload.amount_paise <= 0:
+        raise DomainError("purchase amount must be positive")
+    on_date = payload.on or date.today()
+    if on_date > date.today():
+        raise DomainError("purchase date cannot be in the future")
+
+    purchases = _stored_metal_purchases(asset)
+    if not purchases:
+        opening = _metal_opening_purchase(asset)
+        if opening is not None:
+            if not opening.get("on"):
+                opening["on"] = on_date.isoformat()
+            purchases = [opening]
+    next_id = max((int(p.get("id") or 0) for p in purchases), default=0) + 1
+    purchases.append(
+        {
+            "id": next_id,
+            "on": on_date.isoformat(),
+            "grams": float(grams),
+            "amount_paise": int(payload.amount_paise),
+            "note": (payload.note or "").strip() or None,
+        }
+    )
+    purchases.sort(key=lambda p: (str(p.get("on") or ""), int(p.get("id") or 0)))
+    _sync_metal_purchases(asset, purchases)
+    await _set_metal_value_from_latest_rate(session, asset)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="asset.metal_purchase",
+        summary=(
+            f"Added {grams.normalize()} g {asset.category} to {asset.name} for "
+            f"{format_inr(paise(payload.amount_paise))}"
+        ),
+        entity_type="asset",
+        entity_id=asset.id,
+    )
+    await session.commit()
+    return asset
+
+
+async def remove_metal_purchase(
+    session: AsyncSession, asset_id: int, purchase_id: int, household_id: int
+) -> Asset:
+    asset = await _get_asset(session, asset_id, household_id)
+    if asset.category not in _METAL_CATEGORIES:
+        raise DomainError("metal purchases are only supported for gold and silver assets")
+    if asset.status != "active":
+        raise DomainError("purchases can only be removed from an active gold or silver holding")
+    purchases = _stored_metal_purchases(asset)
+    target = next((p for p in purchases if int(p.get("id") or 0) == purchase_id), None)
+    if target is None:
+        raise NotFoundError("purchase not found")
+    if len(purchases) <= 1:
+        raise DomainError(
+            "cannot remove the only purchase; record a sale or archive the asset instead"
+        )
+    remaining = [p for p in purchases if int(p.get("id") or 0) != purchase_id]
+    _sync_metal_purchases(asset, remaining)
+    await _set_metal_value_from_latest_rate(session, asset)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="asset.metal_purchase_removed",
+        summary=f"Removed a {asset.category} purchase from {asset.name}",
         entity_type="asset",
         entity_id=asset.id,
     )
@@ -689,6 +924,18 @@ async def asset_xirr_pct(
             return None
         return summarize_investment(investment_entries, today)["xirr_pct"]
 
+    if asset.category in _METAL_CATEGORIES:
+        purchase_flows = _metal_purchase_flows(asset)
+        current = int(
+            asset.current_value_paise if current_value_paise is None else current_value_paise
+        )
+        if purchase_flows and current > 0:
+            if (today - purchase_flows[0][0]).days < MIN_XIRR_DAYS:
+                return None
+            flows = [(day, -amount) for day, amount in purchase_flows]
+            flows.append((today, current))
+            return _format_xirr(xirr(flows))
+
     invested = int(asset.invested_paise if invested_paise is None else invested_paise)
     current = int(
         asset.current_value_paise if current_value_paise is None else current_value_paise
@@ -812,6 +1059,16 @@ async def portfolio_xirr(
                 for day, amount in asset_flows:
                     add(day, amount)
             continue
+
+        if asset.category in _METAL_CATEGORIES:
+            purchase_flows = _metal_purchase_flows(asset)
+            value = _scale_paise(int(asset.current_value_paise), share)
+            if purchase_flows and value > 0:
+                covered += 1
+                for day, amount in purchase_flows:
+                    add(day, -_scale_paise(amount, share))
+                add(as_of, value)
+                continue
 
         if asset.acquired_on is None:
             continue

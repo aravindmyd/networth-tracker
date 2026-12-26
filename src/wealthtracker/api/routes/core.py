@@ -24,6 +24,7 @@ from wealthtracker.schemas import (
     LoanCreate,
     LoanOut,
     LoanUpdate,
+    MetalPurchaseCreate,
     NetWorthOut,
     PaymentCreate,
     PaymentOut,
@@ -134,6 +135,36 @@ async def list_valuations(
     session: AsyncSession = Depends(get_session),
 ):
     return await assets_service.list_valuations(session, asset_id, household_id)
+
+
+@router.post("/assets/{asset_id}/metal-purchases", response_model=AssetOut)
+async def add_metal_purchase(
+    asset_id: int,
+    payload: MetalPurchaseCreate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> AssetOut:
+    asset = await assets_service.add_metal_purchase(session, asset_id, household_id, payload)
+    out = AssetOut.model_validate(asset)
+    return out.model_copy(
+        update={"xirr_pct": await assets_service.asset_xirr_pct(session, asset)}
+    )
+
+
+@router.delete("/assets/{asset_id}/metal-purchases/{purchase_id}", response_model=AssetOut)
+async def remove_metal_purchase(
+    asset_id: int,
+    purchase_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> AssetOut:
+    asset = await assets_service.remove_metal_purchase(
+        session, asset_id, purchase_id, household_id
+    )
+    out = AssetOut.model_validate(asset)
+    return out.model_copy(
+        update={"xirr_pct": await assets_service.asset_xirr_pct(session, asset)}
+    )
 
 
 @router.get("/assets/{asset_id}/business", response_model=BusinessSummaryOut)

@@ -303,7 +303,7 @@ function DashboardContent({
             </span>
           }
           hint={
-            <span title="Money-weighted XIRR from the combined dated cash flows of assets with purchase/opening dates or contribution history.">
+            <span title="Money-weighted XIRR from combined dated cash flows — not a simple average of each asset’s XIRR — across assets with purchase/opening dates or contribution history.">
               {nw.xirr_asset_count > 0
                 ? `Weighted across ${nw.xirr_asset_count} of ${nw.asset_count} assets`
                 : 'Add purchase dates or contribution history'}

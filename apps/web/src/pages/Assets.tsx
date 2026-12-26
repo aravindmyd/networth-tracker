@@ -336,9 +336,10 @@ export default function AssetsPage() {
 
           {networth && networth.asset_count > 0 && (
             <p className="dash-compare-note assets-xirr-note">
-              Portfolio XIRR is money-weighted from the dated cash flows of{' '}
-              {networth.xirr_asset_count} of {networth.asset_count} active assets. Add a purchase
-              date, opening date or contribution history to include the rest.
+              Portfolio XIRR is money-weighted from combined dated cash flows — not a simple
+              average of each asset’s XIRR — across {networth.xirr_asset_count} of{' '}
+              {networth.asset_count} active assets. Add a purchase date, opening date or
+              contribution history to include the rest.
             </p>
           )}
 
@@ -927,7 +928,7 @@ function AddAssetForm({
               htmlFor="asset-acquired"
               hint={
                 isInvestment
-                  ? 'Used for XIRR. For EPF/NPS accumulated over years, enter the first contribution date and total contributed, or add yearly contributions on the asset page for exact XIRR.'
+                  ? 'Used for XIRR. Tracking from today? Pick today, enter the current balance as both opening contribution and current value, then add monthly contributions on the asset page. For older EPF/NPS, enter the first contribution date and total contributed instead.'
                   : isBusiness
                     ? 'Optional. Defaults to today.'
                     : needsAcquiredDate

@@ -314,6 +314,13 @@ export interface DisposalInput {
   note?: string;
 }
 
+export interface MetalPurchaseInput {
+  grams: string | number;
+  amount_paise: number;
+  on?: string;
+  note?: string;
+}
+
 export type LoanType = 'personal' | 'shop' | 'gold' | 'other';
 export type LoanStatusFilter = 'active' | 'closed' | 'all';
 
@@ -593,6 +600,10 @@ export const api = {
     request<{ id: number; value_paise: number }>(`/assets/${id}/valuations`, { method: 'POST', body }),
   disposeAsset: (id: number, body: DisposalInput) =>
     request<{ id: number; cost_basis_paise: number }>(`/assets/${id}/disposals`, { method: 'POST', body }),
+  addMetalPurchase: (id: number, body: MetalPurchaseInput) =>
+    request<Asset>(`/assets/${id}/metal-purchases`, { method: 'POST', body }),
+  removeMetalPurchase: (id: number, purchaseId: number) =>
+    request<Asset>(`/assets/${id}/metal-purchases/${purchaseId}`, { method: 'DELETE' }),
   getBusinessSummary: (id: number) => request<BusinessSummary>(`/assets/${id}/business`),
   addBusinessTransaction: (id: number, body: BusinessTransactionInput) =>
     request<BusinessTransaction>(`/assets/${id}/business-transactions`, { method: 'POST', body }),

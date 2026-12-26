@@ -9,6 +9,8 @@ export function MetalFields({
   purity,
   onPurityChange,
   idPrefix,
+  gramsReadOnly = false,
+  gramsHint,
 }: {
   category: string;
   grams: string;
@@ -16,10 +18,12 @@ export function MetalFields({
   purity: string;
   onPurityChange: (value: string) => void;
   idPrefix: string;
+  gramsReadOnly?: boolean;
+  gramsHint?: string;
 }) {
   return (
     <>
-      <Field label="Weight (grams)" htmlFor={`${idPrefix}-grams`}>
+      <Field label="Weight (grams)" htmlFor={`${idPrefix}-grams`} hint={gramsHint}>
         <input
           id={`${idPrefix}-grams`}
           className="input fig"
@@ -29,6 +33,7 @@ export function MetalFields({
           onChange={(event) => onGramsChange(event.target.value)}
           placeholder="e.g. 10"
           autoComplete="off"
+          disabled={gramsReadOnly}
         />
       </Field>
       <Field label="Purity" htmlFor={`${idPrefix}-purity`}>

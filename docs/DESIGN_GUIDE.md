@@ -63,9 +63,20 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
      annualised figure.
    - For EPF/NPS accumulated over years, enter the first contribution date and total
      contributed for an opening-date approximation, or record yearly contributions in the
-     investment ledger for exact XIRR.
+     investment ledger for exact XIRR. To simply track from today, use today as the first
+     contribution date and set both opening contribution and current value to the current
+     balance; add monthly contributions and value updates from the asset page. XIRR then
+     measures performance since tracking started (shown after 30 days of dated history).
+   - Gold and silver holdings support **purchase lots**: add each purchase with its date,
+     grams and amount paid. Total grams, invested cost and current metal value update from
+     the lots, and XIRR uses each dated purchase as a cash outflow and the current value as
+     the terminal inflow.
    - **Portfolio XIRR** is money-weighted from combined dated cash flows across covered
-     assets; the hint shows how many active assets are included.
+     assets — not a simple average of each asset’s XIRR. For example, 1L of stocks at 100%
+     plus 1cr of real estate at 5% over the same period contributes roughly
+     `(1L×100% + 1cr×5%) / 1.01cr ≈ 5.94%`; with different purchase dates, combined cash
+     flows weight each investment by both amount and time. The hint shows how many active
+     assets are included.
 3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
    **Record Payment** dropdown.

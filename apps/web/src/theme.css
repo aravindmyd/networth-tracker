@@ -3144,6 +3144,25 @@ kbd {
   margin-top: 8px;
 }
 
+.metal-purchases-wrap {
+  margin-top: 4px;
+}
+
+.metal-purchases-table {
+  min-width: 430px;
+}
+
+.metal-purchase-total {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.metal-purchase-form {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
 .monthly-plan {
   margin-top: 18px;
 }

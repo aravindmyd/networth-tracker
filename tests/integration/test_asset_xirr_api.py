@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
+
+from wealthtracker.models import MetalRate
 
 PASSWORD = "WealthLedger#2026"
 
@@ -165,3 +168,76 @@ async def test_real_estate_xirr_with_legacy_valuation_date_equal_to_acquired(cli
     assert rows["Legacy flat"]["xirr_pct"] is not None
     detail = (await client.get(f"/api/v1/assets/{created.json()['id']}")).json()
     assert detail["xirr_pct"] == rows["Legacy flat"]["xirr_pct"]
+
+
+async def test_gold_purchase_lots_update_value_and_xirr(client, session):
+    await register(client, email="gold@example.com")
+    headers = csrf(client)
+    session.add(
+        MetalRate(
+            gold24k_per_gram=Decimal("6545"),
+            gold22k_per_gram=Decimal("6000"),
+            gold18k_per_gram=Decimal("4910"),
+            silver999_per_gram=Decimal("80"),
+            source="test",
+        )
+    )
+    await session.commit()
+
+    acquired = date.today() - timedelta(days=365)
+    created = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "gold",
+            "name": "Gold SIP",
+            "invested_paise": 5_000_000,  # ₹50,000 for 10 g
+            "acquired_on": acquired.isoformat(),
+            "details": {"grams": 10, "purity": "916"},
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    asset = created.json()
+    assert asset["current_value_paise"] == 6_000_000  # 10 g × ₹6,000
+    assert len(asset["details"]["metal_purchases"]) == 1
+
+    added = await client.post(
+        f"/api/v1/assets/{asset['id']}/metal-purchases",
+        json={
+            "grams": "5",
+            "amount_paise": 2_750_000,  # ₹27,500 for 5 g
+            "on": (date.today() - timedelta(days=180)).isoformat(),
+            "note": "Monthly gold buy",
+        },
+        headers=headers,
+    )
+    assert added.status_code == 200, added.text
+    body = added.json()
+    assert body["invested_paise"] == 7_750_000
+    assert body["current_value_paise"] == 9_000_000  # 15 g × ₹6,000
+    assert body["details"]["grams"] == 15.0
+    assert len(body["details"]["metal_purchases"]) == 2
+    assert body["xirr_pct"] is not None
+
+    rows = {row["name"]: row for row in (await client.get("/api/v1/assets")).json()}
+    assert rows["Gold SIP"]["xirr_pct"] == body["xirr_pct"]
+
+    networth = (await client.get("/api/v1/networth")).json()
+    assert networth["portfolio_xirr_pct"] is not None
+    assert networth["xirr_asset_count"] == 1
+
+    purchase_id = next(
+        p["id"] for p in body["details"]["metal_purchases"] if p["note"] == "Monthly gold buy"
+    )
+    removed = await client.delete(
+        f"/api/v1/assets/{asset['id']}/metal-purchases/{purchase_id}", headers=headers
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["current_value_paise"] == 6_000_000
+    assert len(removed.json()["details"]["metal_purchases"]) == 1
+
+    last_id = removed.json()["details"]["metal_purchases"][0]["id"]
+    cannot_remove_last = await client.delete(
+        f"/api/v1/assets/{asset['id']}/metal-purchases/{last_id}", headers=headers
+    )
+    assert cannot_remove_last.status_code == 400

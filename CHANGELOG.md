@@ -23,7 +23,11 @@ All notable changes to Wealth Tracker are documented here. The format follows
 - **Opening-date guidance for XIRR**: acquisition/first-contribution dates are required for
   new investment assets, and XIRR is hidden until at least 30 days of dated history exists
   to avoid absurd one-day annualised returns (important for EPF/NPS balances accumulated
-  over years).
+  over years). Adding an EPF/NPS balance with today’s date starts “tracking from today”;
+  monthly contributions and value updates build XIRR from that point.
+- **Gold & silver purchase lots**: record each monthly/coin/jewellery purchase with date,
+  grams and amount paid. Total grams, invested cost, current metal value and XIRR update from
+  the lots; lots can be added or removed from the asset page.
 
 ### Fixed
 

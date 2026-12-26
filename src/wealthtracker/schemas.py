@@ -6,6 +6,7 @@ Money is returned as integer paise; clients format using ``domain.formatting``.
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
 
@@ -89,6 +90,13 @@ class ValuationCreate(BaseModel):
     value_paise: int
     on: date | None = None
     source: str = "manual"
+    note: str | None = None
+
+
+class MetalPurchaseCreate(BaseModel):
+    grams: Decimal
+    amount_paise: int
+    on: date | None = None
     note: str | None = None
 
 

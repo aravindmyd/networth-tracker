@@ -36,8 +36,9 @@ one private place you control.
   redemption, value-update ledgers, cost basis, XIRR and an optional monthly investment plan.
 - **Insurance and income** — policies by owner with premium payments; monthly take-home
   income per family member.
-- **Gold and silver** — weight + purity valuation using daily Indian retail rates from
-  GoodReturns (Chennai by default), with manual override and an optional spot provider.
+- **Gold and silver** — purchase lots (date, grams, amount paid), weight + purity valuation
+  using daily Indian retail rates from GoodReturns (Chennai by default), XIRR from purchase
+  dates, manual override and an optional spot provider.
 - **MCP server** — Streamable HTTP endpoint exposing read/write tools and resources for
   trusted AI assistants (interim bearer-token gate; OAuth 2.1 planned).
 - **Security-focused** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF and Origin

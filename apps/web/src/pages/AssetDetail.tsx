@@ -30,6 +30,7 @@ import {
   formatInr,
   formatMonth,
   formatRateValue,
+  formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
   todayISO,
@@ -289,6 +290,25 @@ export default function AssetDetailPage() {
                 <dt className="muted">Invested</dt>
                 <dd className="fig num">{formatInr(asset.invested_paise)}</dd>
               </div>
+              <div className="kv-row">
+                <dt className="muted">XIRR</dt>
+                <dd
+                  className={`fig num ${
+                    !asset.xirr_pct
+                      ? 'muted'
+                      : asset.xirr_pct.startsWith('-')
+                        ? 'debit'
+                        : 'credit'
+                  }`}
+                  title={
+                    asset.xirr_pct
+                      ? 'Annualised money-weighted return'
+                      : 'Needs a purchase/opening date and at least 30 days of dated history.'
+                  }
+                >
+                  {asset.xirr_pct ?? '—'}
+                </dd>
+              </div>
               {!isBusinessAsset && (
                 <div className="kv-row">
                   <dt className="muted">
@@ -378,6 +398,11 @@ export default function AssetDetailPage() {
                 Contributions, redemptions and value updates are recorded in the investment
                 account above. Use Remove to archive the account when it is no longer active.
               </p>
+            ) : isMetalAsset ? (
+              <div className="detail-forms">
+                <MetalPurchasePanel asset={asset} onDone={handleDone} />
+                <DisposalForm asset={asset} onDone={handleDone} />
+              </div>
             ) : (
               <div className="detail-forms">
                 <ValuationForm asset={asset} onDone={handleDone} />
@@ -387,6 +412,230 @@ export default function AssetDetailPage() {
         </>
       )}
     </div>
+  );
+}
+
+interface MetalPurchaseRow {
+  id?: number;
+  on?: string | null;
+  grams?: number | string;
+  amount_paise?: number;
+  note?: string | null;
+}
+
+function metalPurchaseRows(asset: Asset): { rows: MetalPurchaseRow[]; stored: boolean } {
+  const raw = asset.details?.metal_purchases;
+  if (Array.isArray(raw) && raw.length > 0) {
+    return {
+      rows: raw.filter(
+        (item): item is MetalPurchaseRow => Boolean(item) && typeof item === 'object',
+      ),
+      stored: true,
+    };
+  }
+  const grams = asset.details?.grams;
+  if (grams !== undefined && grams !== null) {
+    return {
+      rows: [
+        {
+          id: 0,
+          on: asset.acquired_on,
+          grams: Number(grams),
+          amount_paise: asset.invested_paise,
+          note: 'Opening holding',
+        },
+      ],
+      stored: false,
+    };
+  }
+  return { rows: [], stored: false };
+}
+
+function MetalPurchasePanel({
+  asset,
+  onDone,
+}: {
+  asset: Asset;
+  onDone: (message: string) => void;
+}) {
+  const { rows, stored } = metalPurchaseRows(asset);
+  const [purchaseDate, setPurchaseDate] = useState(todayISO());
+  const [grams, setGrams] = useState('');
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState<number | null>(null);
+  const metalName = asset.category === 'silver' ? 'silver' : 'gold';
+  const totalGrams = rows.reduce((sum, row) => sum + Number(row.grams ?? 0), 0);
+  const totalInvested = rows.reduce((sum, row) => sum + Number(row.amount_paise ?? 0), 0);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const gramsText = grams.trim();
+    if (!/^\d+(\.\d{1,3})?$/.test(gramsText) || Number(gramsText) <= 0) {
+      setError('Enter the weight in grams, for example 2.5.');
+      return;
+    }
+    const amountPaise = rupeesToPaise(amount);
+    if (amountPaise === null || amountPaise <= 0) {
+      setError('Enter the amount paid in rupees, for example 15000.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.addMetalPurchase(asset.id, {
+        grams: gramsText,
+        amount_paise: amountPaise,
+        ...(purchaseDate ? { on: purchaseDate } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      const addedGrams = gramsText;
+      setGrams('');
+      setAmount('');
+      setNote('');
+      setPurchaseDate(todayISO());
+      onDone(`Purchase of ${addedGrams} g ${metalName} added.`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemove(row: MetalPurchaseRow) {
+    if (removingId !== null || typeof row.id !== 'number') return;
+    setRemovingId(row.id);
+    setError(null);
+    try {
+      await api.removeMetalPurchase(asset.id, row.id);
+      onDone('Purchase removed. Holdings and XIRR were recalculated.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  return (
+    <section className="panel metal-purchase-panel">
+      <h2 className="serif">Accumulate {metalName}</h2>
+      <p className="panel-intro">
+        Add every purchase — monthly buys, coins or jewellery. Total grams and invested cost
+        update from the lots below; current value uses the latest {metalName} rate and XIRR
+        uses each purchase date and amount.
+      </p>
+
+      {rows.length === 0 ? (
+        <EmptyState title={`No ${metalName} purchases yet`}>
+          Add the first purchase below to start tracking grams and XIRR.
+        </EmptyState>
+      ) : (
+        <div className="table-scroll metal-purchases-wrap">
+          <table className="data-table metal-purchases-table">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col" className="num">Grams</th>
+                <th scope="col" className="num">Amount Paid</th>
+                <th scope="col">Note</th>
+                {stored && rows.length > 1 && <th scope="col" aria-label="Actions" />}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => {
+                const rowId = typeof row.id === 'number' ? row.id : index;
+                return (
+                  <tr key={rowId}>
+                    <td className="fig">
+                      {row.on ? formatShortDate(row.on) : <span className="muted">Not set</span>}
+                    </td>
+                    <td className="num fig">{Number(row.grams ?? 0)} g</td>
+                    <td className="num fig strong">{formatInr(Number(row.amount_paise ?? 0))}</td>
+                    <td className="muted">{row.note || '—'}</td>
+                    {stored && rows.length > 1 && (
+                      <td className="cell-action">
+                        <button
+                          type="button"
+                          className="lnk-btn"
+                          onClick={() => void handleRemove(row)}
+                          disabled={removingId !== null}
+                        >
+                          {removingId === row.id ? 'Removing…' : 'Remove'}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="hint metal-purchase-total">
+        Total holding <strong className="fig">{totalGrams} g</strong> · Invested{' '}
+        <strong className="fig">{formatInr(totalInvested)}</strong>
+      </p>
+
+      <form className="form metal-purchase-form" onSubmit={handleSubmit} noValidate>
+        <h3 className="form-subhead">Add purchase</h3>
+        <div className="form-grid form-grid-2">
+          <Field label="Purchase date" htmlFor="metal-purchase-date">
+            <input
+              id="metal-purchase-date"
+              className="input"
+              type="date"
+              value={purchaseDate}
+              onChange={(event) => setPurchaseDate(event.target.value)}
+            />
+          </Field>
+          <Field label="Weight (grams)" htmlFor="metal-purchase-grams">
+            <input
+              id="metal-purchase-grams"
+              className="input fig"
+              type="text"
+              inputMode="decimal"
+              value={grams}
+              onChange={(event) => setGrams(event.target.value)}
+              placeholder="e.g. 2.5"
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Amount paid (₹)" htmlFor="metal-purchase-amount">
+            <input
+              id="metal-purchase-amount"
+              className="input fig"
+              type="text"
+              inputMode="decimal"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              placeholder="e.g. 15000"
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="Note" htmlFor="metal-purchase-note" hint="Optional.">
+            <input
+              id="metal-purchase-note"
+              className="input"
+              type="text"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="e.g. Monthly gold buy"
+              autoComplete="off"
+            />
+          </Field>
+        </div>
+        {error && <ErrorNote message={error} />}
+        <div className="form-actions">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Adding purchase…' : 'Add purchase'}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -2434,6 +2683,10 @@ export function EditAssetForm({
   const isMetal = category === 'gold' || category === 'silver';
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
+  const metalLots = Array.isArray(asset.details?.metal_purchases)
+    ? asset.details.metal_purchases
+    : [];
+  const hasMultipleMetalLots = isMetal && metalLots.length > 1;
   const needsAcquiredDate = [
     'real_estate',
     'stocks',
@@ -2713,9 +2966,15 @@ export function EditAssetForm({
               purity={purity}
               onPurityChange={setPurity}
               idPrefix="edit-asset-metal"
+              gramsReadOnly={hasMultipleMetalLots}
+              gramsHint={
+                hasMultipleMetalLots
+                  ? 'Total from purchase entries on the asset page.'
+                  : undefined
+              }
             />
           )}
-          {!isBusiness && !isInvestment && !isCash && (
+          {!isBusiness && !isInvestment && !isCash && !hasMultipleMetalLots && (
             <Field
               label="Acquired on"
               htmlFor="edit-asset-acquired"
@@ -2807,7 +3066,7 @@ export function EditAssetForm({
                 </Field>
               ) : (
                 <>
-                  {!isRealEstate && (
+                  {!isRealEstate && !hasMultipleMetalLots && (
                     <Field
                       label={isMetal ? 'Purchase price (₹)' : 'Invested amount (₹)'}
                       htmlFor="edit-asset-invested"
@@ -2861,6 +3120,9 @@ export function EditAssetForm({
                 <strong>Current value: {formatInr(metalPreviewPaise)}</strong> ({grams} g ×{' '}
                 {formatRateValue(selectedRate)}/g, {purityLabel(category, purity)}). Updates
                 automatically with the daily metal rates.
+                {hasMultipleMetalLots
+                  ? ' Grams and invested cost come from the purchase entries on this asset’s page.'
+                  : ''}
               </>
             ) : (
               <>
