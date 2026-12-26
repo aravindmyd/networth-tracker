@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from wealthtracker.auth.passwords import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
+from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
 
 
 class AssetCategory(StrEnum):
@@ -124,7 +125,7 @@ class LoanCreate(BaseModel):
     owner: str | None = None
     principal_paise: int
     annual_rate_pct: str = "0"
-    tenure_months: int = 0
+    tenure_months: int = Field(default=0, ge=0, le=MAX_LOAN_TENURE_MONTHS)
     emi_paise: int | None = None
     first_due_on: date | None = None
     # Gold loans: start (pledging) date and closing/maturity date (default start + 11 months).
@@ -155,6 +156,7 @@ class LoanOut(BaseModel):
     status: str
     closed_on: date | None
     last_payment_on: date | None = None
+    has_legacy_prepayment: bool = False
     closure_type: str | None
     collateral: dict
 
@@ -174,22 +176,32 @@ class PaymentCreate(BaseModel):
     principal_paise: int | None = None
     interest_paise: int | None = None
     fees_paise: int = 0
-    mode: str | None = None
-    note: str | None = None
+    mode: str | None = Field(default=None, max_length=40)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class PrepaymentCreate(BaseModel):
     amount_paise: int
     on: date | None = None
-    mode: str = "reduce_tenure"  # reduce_tenure / reduce_emi
-    note: str | None = None
+    mode: str = Field(default="reduce_tenure", max_length=40)  # reduce_tenure / reduce_emi
+    note: str | None = Field(default=None, max_length=500)
+
+
+class PaymentUpdate(BaseModel):
+    on: date | None = None
+    amount_paise: int | None = None
+    principal_paise: int | None = None
+    interest_paise: int | None = None
+    fees_paise: int | None = None
+    mode: str | None = Field(default=None, max_length=40)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class CloseLoanRequest(BaseModel):
     on: date | None = None
     final_payment_paise: int = 0
     closure_type: str = "normal"
-    note: str | None = None
+    note: str | None = Field(default=None, max_length=500)
 
 
 class EmiPaidRequest(BaseModel):
@@ -551,7 +563,9 @@ class LoanUpdate(BaseModel):
     # Terms: editable only while the loan is active and no payments have been recorded.
     principal_paise: int | None = None
     annual_rate_pct: str | None = None
-    tenure_months: int | None = None
+    tenure_months: int | None = Field(
+        default=None, ge=0, le=MAX_LOAN_TENURE_MONTHS
+    )
     emi_paise: int | None = None
     first_due_on: date | None = None
     start_on: date | None = None
@@ -596,6 +610,7 @@ class PaymentOut(BaseModel):
     mode: str | None
     note: str | None
     is_prepayment: bool
+    split_explicit: bool = False
 
 
 class PremiumPaymentOut(BaseModel):
@@ -813,6 +828,8 @@ class ExportLoanPayment(TransferModel):
     mode: str | None = None
     note: str | None = None
     is_prepayment: bool = False
+    recast_snapshot: dict[str, Any] | None = None
+    split_explicit: bool = False
 
 
 class ExportLoan(TransferModel):
@@ -824,6 +841,8 @@ class ExportLoan(TransferModel):
     annual_rate_pct: Decimal
     tenure_months: int = 0
     emi_paise: int = 0
+    base_tenure_months: int | None = None
+    base_emi_paise: int | None = None
     first_due_on: date | None = None
     start_on: date | None = None
     maturity_on: date | None = None

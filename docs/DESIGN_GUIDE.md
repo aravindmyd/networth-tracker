@@ -133,8 +133,10 @@ blue/green/red fills; meaning and hue family stay unchanged.
 - **Add Payment with Date** — records an amount and the date it was paid.
 - **View Payment History** — lists payments and prepayments for that loan.
 
-Each option opens a focused dialog or bottom sheet; history is read-only. The loan detail
-page keeps direct payment, prepayment, close and edit workflows.
+Each option opens a focused dialog or bottom sheet; history there is read-only. The loan
+detail page keeps direct payment, prepayment, close and edit workflows, and its Payments
+table supports editing/removing any recorded payment or prepayment on an active loan with
+inline confirmation/eligibility messaging.
 
 ### Gold loan payments
 

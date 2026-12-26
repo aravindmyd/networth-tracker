@@ -180,7 +180,7 @@ export function ErrorNote({ message }: { message: string }) {
   );
 }
 
-export function Notice({ children }: { children: ReactNode }) {
+export function Notice({ children, id }: { children: ReactNode; id?: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
   const contentKey =
     typeof children === 'string' || typeof children === 'number' ? String(children) : '';
@@ -189,7 +189,7 @@ export function Notice({ children }: { children: ReactNode }) {
     if (focusLostToBody()) ref.current?.focus();
   }, [contentKey]);
   return (
-    <p ref={ref} className="notice" role="status" tabIndex={-1}>
+    <p ref={ref} id={id} className="notice" role="status" tabIndex={-1}>
       {children}
     </p>
   );

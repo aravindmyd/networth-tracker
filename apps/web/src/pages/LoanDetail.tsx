@@ -7,6 +7,7 @@ import {
   type CloseLoanInput,
   type Loan,
   type LoanPayment,
+  type LoanPaymentUpdateInput,
   type LoanType,
   type LoanUpdateInput,
   type PaymentInput,
@@ -73,8 +74,12 @@ export default function LoanDetailPage() {
   const [paymentRemoving, setPaymentRemoving] = useState(false);
   const [paymentRemoveError, setPaymentRemoveError] = useState<string | null>(null);
   const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const [editPayment, setEditPayment] = useState<LoanPayment | null>(null);
+  const [pendingPaymentFocusId, setPendingPaymentFocusId] = useState<number | null>(null);
+  const [pendingNoticeFocus, setPendingNoticeFocus] = useState(false);
   const paymentHeadingRef = useRef<HTMLHeadingElement>(null);
   const paymentTriggerIdRef = useRef<string | null>(null);
+  const editTriggerIdRef = useRef<string | null>(null);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -92,24 +97,23 @@ export default function LoanDetailPage() {
   const paidInstalments = loan ? loan.opening_paid_instalments + nonPrepaymentCount : 0;
   const remainingSchedule = schedule.filter((item) => item.number > paidInstalments);
   const nextEmi = isActive && remainingSchedule.length > 0 ? remainingSchedule[0] : null;
-  const latestPaymentId = payments.reduce((latest, payment) => Math.max(latest, payment.id), -1);
-  const latestPayment = payments.find((payment) => payment.id === latestPaymentId) ?? null;
-  const latestPaymentIsLockedPrepayment =
-    isActive && latestPayment?.is_prepayment === true && loan?.type !== 'gold';
-  const latestPaymentBlockedNoSchedule =
-    isActive &&
-    loan?.type !== 'gold' &&
-    latestPayment !== null &&
-    !latestPayment.is_prepayment &&
-    schedule.length === 0 &&
-    payments.some((payment) => payment.is_prepayment);
+  const paymentsEditable = isActive;
+  const hasLegacyPrepayment = loan?.has_legacy_prepayment === true;
+  const latestPaymentId = payments.reduce(
+    (latest, payment) => Math.max(latest, payment.id),
+    -1,
+  );
+
+  function canEditPayment(): boolean {
+    return paymentsEditable && !hasLegacyPrepayment;
+  }
 
   function canRemovePayment(payment: LoanPayment): boolean {
-    if (paymentRemoving || !loan || loan.status !== 'active') return false;
-    if (payment.id !== latestPaymentId) return false;
-    if (loan.type === 'gold') return true;
-    if (payment.is_prepayment) return false;
-    return !(schedule.length === 0 && payments.some((entry) => entry.is_prepayment));
+    if (!paymentsEditable) return false;
+    if (hasLegacyPrepayment) {
+      return !payment.is_prepayment && payment.id === latestPaymentId;
+    }
+    return true;
   }
 
   function startMarkEmiPaid() {
@@ -129,12 +133,15 @@ export default function LoanDetailPage() {
   function startRemovePayment(payment: LoanPayment) {
     paymentTriggerIdRef.current = `remove-payment-trigger-${payment.id}`;
     setConfirmPayment(payment);
+    setEditPayment(null);
     setPaymentRemoveError(null);
     setPaymentNotice(null);
     setEditNotice(null);
     setEmiNotice(null);
     setConfirmEmiPaid(false);
     setConfirmRemove(false);
+    setPendingPaymentFocusId(null);
+    setPendingNoticeFocus(false);
     window.requestAnimationFrame(() => {
       document.getElementById('remove-payment-panel')?.scrollIntoView({ block: 'nearest' });
     });
@@ -149,6 +156,39 @@ export default function LoanDetailPage() {
     }
   }
 
+  function startEditPayment(payment: LoanPayment) {
+    editTriggerIdRef.current = `edit-payment-trigger-${payment.id}`;
+    setEditPayment(payment);
+    setConfirmPayment(null);
+    setPaymentRemoveError(null);
+    setPaymentNotice(null);
+    setEditNotice(null);
+    setEmiNotice(null);
+    setConfirmEmiPaid(false);
+    setConfirmRemove(false);
+    setPendingPaymentFocusId(null);
+    setPendingNoticeFocus(false);
+    window.requestAnimationFrame(() => {
+      document.getElementById('edit-payment-panel')?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function closeEditPayment() {
+    const triggerId = editTriggerIdRef.current;
+    setEditPayment(null);
+    if (triggerId) {
+      window.requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
+    }
+  }
+
+  function handlePaymentEdited(updated: LoanPayment, message: string) {
+    setEditPayment(null);
+    setPaymentNotice(message);
+    setPendingPaymentFocusId(updated.id);
+    setPendingNoticeFocus(false);
+    reload();
+  }
+
   async function handleRemovePayment() {
     if (!loan || !confirmPayment || paymentRemoving) return;
     const payment = confirmPayment;
@@ -157,9 +197,16 @@ export default function LoanDetailPage() {
     try {
       await api.removeLoanPayment(loan.id, payment.id);
       setConfirmPayment(null);
+      const label = payment.is_prepayment ? 'Prepayment' : 'Payment';
+      const recalculationCopy =
+        loan.type === 'gold'
+          ? 'Gold-loan accrued interest, balance and later payment allocations recalculated.'
+          : 'Loan balance, schedule and later payment allocations recalculated.';
       setPaymentNotice(
-        `Payment of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)} removed. Loan balance and schedule updated.`,
+        `${label} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)} removed. ${recalculationCopy}`,
       );
+      setPendingPaymentFocusId(null);
+      setPendingNoticeFocus(true);
       reload();
     } catch (err) {
       setPaymentRemoveError(errorMessage(err));
@@ -212,6 +259,36 @@ export default function LoanDetailPage() {
       setPaymentRemoveError(null);
     }
   }, [payments, confirmPayment]);
+
+  useEffect(() => {
+    if (editPayment && !payments.some((payment) => payment.id === editPayment.id)) {
+      setEditPayment(null);
+    }
+  }, [payments, editPayment]);
+
+  useEffect(() => {
+    if (pendingPaymentFocusId === null) return;
+    if (!payments.some((payment) => payment.id === pendingPaymentFocusId)) {
+      if (!loading) setPendingPaymentFocusId(null);
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(`edit-payment-trigger-${pendingPaymentFocusId}`)?.focus({
+        preventScroll: true,
+      });
+      setPendingPaymentFocusId(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [payments, pendingPaymentFocusId, loading]);
+
+  useEffect(() => {
+    if (!pendingNoticeFocus) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById('payment-notice')?.focus({ preventScroll: true });
+      setPendingNoticeFocus(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingNoticeFocus, paymentNotice]);
 
   async function handleRemove() {
     if (!loan || removing) return;
@@ -281,7 +358,7 @@ export default function LoanDetailPage() {
 
       {editNotice && <Notice>{editNotice}</Notice>}
       {emiNotice && <Notice>{emiNotice}</Notice>}
-      {paymentNotice && <Notice>{paymentNotice}</Notice>}
+      {paymentNotice && <Notice id="payment-notice">{paymentNotice}</Notice>}
 
       {confirmEmiPaid && loan && nextEmi && (
         <section className="panel">
@@ -515,12 +592,35 @@ export default function LoanDetailPage() {
           {payments.length > 0 && (
             <section className="section">
               <h2 className="serif">Payments</h2>
-              {(latestPaymentIsLockedPrepayment || latestPaymentBlockedNoSchedule) && (
+              {!paymentsEditable ? (
                 <p className="hint payments-note">
-                  {latestPaymentBlockedNoSchedule
-                    ? 'Only the most recent payment can be removed. This regular payment cannot be reversed after a full prepayment cleared the schedule.'
-                    : 'Only the most recent payment can be removed. Prepayments recast the loan schedule and cannot be removed here.'}
+                  This loan is closed, so its payments are locked and cannot be edited or
+                  removed.
                 </p>
+              ) : (
+                <>
+                  <p className="hint payments-note">
+                    Edit or remove any recorded payment or prepayment. Balances, schedules and
+                    later payment allocations are recalculated from the remaining history;
+                    removing a regular-loan prepayment reverses its recast.
+                  </p>
+                  {hasLegacyPrepayment && (
+                    <p className="hint payments-note">
+                      This loan has a legacy prepayment without a recast snapshot. Editing
+                      and prepayment reversal are locked; only removing the latest payment
+                      is available when it is a regular payment.
+                    </p>
+                  )}
+                </>
+              )}
+              {editPayment && (
+                <PaymentEditPanel
+                  key={editPayment.id}
+                  loan={loan}
+                  payment={editPayment}
+                  onCancel={closeEditPayment}
+                  onSaved={handlePaymentEdited}
+                />
               )}
               {confirmPayment && (
                 <section
@@ -539,8 +639,12 @@ export default function LoanDetailPage() {
                   <p className="panel-intro">
                     Remove the {confirmPayment.is_prepayment ? 'prepayment' : 'payment'} of{' '}
                     <strong className="fig">{formatInr(confirmPayment.amount_paise)}</strong>{' '}
-                    dated {formatDate(confirmPayment.on)} from {loan.name}? The loan balance and
-                    remaining EMIs will be recalculated from the remaining payment history.
+                    dated {formatDate(confirmPayment.on)} from {loan.name}?{' '}
+                    {loan.type === 'gold'
+                      ? 'Gold-loan accrued interest, the outstanding balance and later payment allocations will be recalculated from the pledge date.'
+                      : confirmPayment.is_prepayment
+                        ? 'Its recast will be reversed and the loan schedule, balance and later payment allocations recalculated from the remaining history.'
+                        : 'The loan balance, schedule and later payment allocations will be recalculated from the remaining history.'}{' '}
                     This cannot be undone.
                   </p>
                   {paymentRemoveError && <ErrorNote message={paymentRemoveError} />}
@@ -604,16 +708,41 @@ export default function LoanDetailPage() {
                         <td className="num">{formatInr(payment.interest_paise)}</td>
                         <td>{payment.note || '—'}</td>
                         <td>
-                          {canRemovePayment(payment) ? (
-                            <button
-                              type="button"
-                              id={`remove-payment-trigger-${payment.id}`}
-                              className="lnk-btn"
-                              aria-label={`Remove payment of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}`}
-                              onClick={() => startRemovePayment(payment)}
-                            >
-                              Remove
-                            </button>
+                          {paymentsEditable ? (
+                            <div className="payment-row-actions">
+                              <button
+                                type="button"
+                                id={`edit-payment-trigger-${payment.id}`}
+                                className="lnk-btn"
+                                disabled={!canEditPayment()}
+                                title={
+                                  !canEditPayment()
+                                    ? 'Editing is locked on a loan with a legacy prepayment'
+                                    : undefined
+                                }
+                                aria-label={`Edit ${payment.is_prepayment ? 'prepayment' : 'payment'} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}${!canEditPayment() ? ' (locked: legacy prepayment)' : ''}`}
+                                onClick={() => startEditPayment(payment)}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                id={`remove-payment-trigger-${payment.id}`}
+                                className="lnk-btn"
+                                disabled={!canRemovePayment(payment)}
+                                title={
+                                  !canRemovePayment(payment)
+                                    ? payment.is_prepayment
+                                      ? 'Prepayments cannot be reversed on a loan with a legacy prepayment'
+                                      : 'Only the latest payment can be removed on a loan with a legacy prepayment, and only when it is a regular payment'
+                                    : undefined
+                                }
+                                aria-label={`Remove ${payment.is_prepayment ? 'prepayment' : 'payment'} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}${!canRemovePayment(payment) ? ' (locked: legacy prepayment)' : ''}`}
+                                onClick={() => startRemovePayment(payment)}
+                              >
+                                Remove
+                              </button>
+                            </div>
                           ) : (
                             <span className="muted">—</span>
                           )}
@@ -628,6 +757,186 @@ export default function LoanDetailPage() {
         </>
       )}
     </div>
+  );
+}
+
+const PAYMENT_MODES = ['', 'UPI', 'Bank transfer', 'Cash', 'Cheque', 'Auto debit'];
+
+function PaymentEditPanel({
+  loan,
+  payment,
+  onCancel,
+  onSaved,
+}: {
+  loan: Loan;
+  payment: LoanPayment;
+  onCancel: () => void;
+  onSaved: (payment: LoanPayment, message: string) => void;
+}) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const isGold = loan.type === 'gold';
+  const isPrepayment = payment.is_prepayment;
+  const hasRecastMode = isPrepayment && !isGold && loan.tenure_months > 0;
+  const [onDate, setOnDate] = useState(payment.on);
+  const [amount, setAmount] = useState(paiseToRupeesInput(payment.amount_paise));
+  const [prepayMode, setPrepayMode] = useState<PrepaymentMode>(
+    payment.mode === 'reduce_emi' ? 'reduce_emi' : 'reduce_tenure',
+  );
+  const [paymentMode, setPaymentMode] = useState(payment.mode ?? '');
+  const [note, setNote] = useState(payment.note ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    headingRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError(null);
+    if (!onDate) {
+      setError('Choose a payment date.');
+      return;
+    }
+    if (onDate > todayISO()) {
+      setError('Payment date cannot be in the future.');
+      return;
+    }
+    const amountPaise = rupeesToPaise(amount);
+    if (amountPaise === null || amountPaise <= 0) {
+      setError('Enter a payment amount greater than zero, for example 48117.');
+      return;
+    }
+    const body: LoanPaymentUpdateInput = { on: onDate, amount_paise: amountPaise };
+    if (hasRecastMode) body.mode = prepayMode;
+    else if (!isPrepayment) body.mode = paymentMode.trim() ? paymentMode.trim() : null;
+    body.note = note.trim() ? note.trim() : null;
+    setBusy(true);
+    try {
+      const updated = await api.updateLoanPayment(loan.id, payment.id, body);
+      const label = isPrepayment ? 'Prepayment' : 'Payment';
+      const recalculationCopy =
+        isGold
+          ? 'Gold-loan accrued interest, balance and later payment allocations recalculated.'
+          : 'Loan balance, schedule and later payment allocations recalculated.';
+      onSaved(
+        updated,
+        `${label} of ${formatInr(amountPaise)} on ${formatDate(onDate)} updated. ${recalculationCopy}`,
+      );
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      className="panel"
+      id="edit-payment-panel"
+      aria-labelledby="edit-payment-title"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !busy) {
+          event.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      <h3 ref={headingRef} tabIndex={-1} className="serif form-subhead" id="edit-payment-title">
+        Edit {isPrepayment ? 'prepayment' : 'payment'}
+      </h3>
+      <p className="panel-intro">
+        Correct the recorded {isPrepayment ? 'prepayment' : 'payment'} on {loan.name}. Saving
+        recalculates the loan balance and remaining EMIs from the corrected history.
+        {hasRecastMode
+          ? ' Changing a prepayment re-runs its recast and can change later payment splits and the schedule.'
+          : ''}
+      </p>
+      <form className="form" onSubmit={handleSubmit} noValidate>
+        <div className="form-grid form-grid-2">
+          <Field label="Payment date" htmlFor="edit-payment-date">
+            <input
+              id="edit-payment-date"
+              className="input"
+              type="date"
+              value={onDate}
+              max={todayISO()}
+              onChange={(event) => setOnDate(event.target.value)}
+            />
+          </Field>
+          <Field label="Amount (₹)" htmlFor="edit-payment-amount">
+            <input
+              id="edit-payment-amount"
+              className="input fig"
+              type="text"
+              inputMode="decimal"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              placeholder="e.g. 48117"
+              autoComplete="off"
+            />
+          </Field>
+        </div>
+        {hasRecastMode ? (
+          <Field label="Effect on the loan" htmlFor="edit-payment-mode">
+            <select
+              id="edit-payment-mode"
+              className="input"
+              value={prepayMode}
+              onChange={(event) => setPrepayMode(event.target.value as PrepaymentMode)}
+            >
+              <option value="reduce_tenure">Reduce tenure, keep the EMI</option>
+              <option value="reduce_emi">Reduce EMI, keep the remaining tenure</option>
+            </select>
+          </Field>
+        ) : !isPrepayment ? (
+          <Field label="Payment mode" htmlFor="edit-payment-mode">
+            <select
+              id="edit-payment-mode"
+              className="input"
+              value={paymentMode}
+              onChange={(event) => setPaymentMode(event.target.value)}
+            >
+              {paymentMode && !PAYMENT_MODES.includes(paymentMode) && (
+                <option value={paymentMode}>{paymentMode}</option>
+              )}
+              {PAYMENT_MODES.map((option) => (
+                <option key={option || 'none'} value={option}>
+                  {option || 'Not specified'}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+        <Field label="Note" htmlFor="edit-payment-note">
+          <input
+            id="edit-payment-note"
+            className="input"
+            type="text"
+            value={note}
+            maxLength={500}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="Optional"
+            autoComplete="off"
+          />
+        </Field>
+        {isGold && isPrepayment ? (
+          <p className="hint form-hint">
+            Gold-loan payments clear accrued interest first; saving recalculates interest for
+            this date and all later payments from the pledge date.
+          </p>
+        ) : null}
+        {error && <ErrorNote message={error} />}
+        <div className="form-actions">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -1265,6 +1574,7 @@ function PaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void })
             className="input"
             type="text"
             value={note}
+            maxLength={500}
             onChange={(event) => setNote(event.target.value)}
             placeholder="Optional"
             autoComplete="off"

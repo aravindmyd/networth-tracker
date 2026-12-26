@@ -3603,6 +3603,17 @@ a.upcoming-row:hover .upcoming-title {
   min-width: 860px;
 }
 
+.payment-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.payments-note {
+  margin: 0 0 12px;
+}
+
 .statement-actions {
   text-align: right;
   white-space: nowrap;

@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "3c9f2a7b1d4e"
-HEAD = "9f4c2a7b1e5d"
+HEAD = "b6d1f4a9c8e2"  # latest head (adds loan recast snapshots)
 
 
 def _config() -> Config:

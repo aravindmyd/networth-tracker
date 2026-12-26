@@ -1532,6 +1532,8 @@ async def test_loan_payments_csv_preview_commit_prepayments_and_atomic(client, s
     assert by_date["2026-02-05"]["principal_paise"] == schedule[1]["principal_paise"]
     assert by_date["2026-02-05"]["interest_paise"] == schedule[1]["interest_paise"]
     assert by_date["2026-02-05"]["is_prepayment"] is False
+    assert by_date["2026-01-05"]["split_explicit"] is False
+    assert by_date["2026-02-05"]["split_explicit"] is True
     car_after = (await client.get(f"/api/v1/loans/{car['id']}")).json()
     assert car_after["outstanding_principal_paise"] == (
         car_before["outstanding_principal_paise"]

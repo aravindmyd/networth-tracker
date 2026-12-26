@@ -8,12 +8,12 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 388 passed
+just test        # pytest -q  → currently 416 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26): **388 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-26): **416 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (73 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
@@ -21,15 +21,143 @@ test:chart` passes (12 Node tests) and `npm run test:donut` passes (23 Node test
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
-multi-worker PostgreSQL race test. Latest migration head is `9f4c2a7b1e5d` (12 revisions; 24
+multi-worker PostgreSQL race test. Latest migration head is `b6d1f4a9c8e2` (13 revisions; 24
 application tables). See the validation sections below for exact feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **388 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **416 passed** (plus 4
 navigation, 14 SW, 12 chart and 23 donut Node tests).
 
 ### Asset allocation donut interaction validation (2026-12-26, issue #60, review hardening included)
+
+Actual results after making the Dashboard allocation `DonutChart` interactive and applying the
+review hardening (no backend, migration or unrelated net-worth chart changes; `DonutChart` is
+only consumed on Dashboard and its actions reuse the existing Assets `?category=` filters):
+
+- **Implementation:**
+  - Hover/focus highlights the active slice (active opacity `1`/stroke `24px`, neighbours
+    dimmed to `0.32`) and renders a breakdown tooltip with category label, full Indian-grouped
+    INR amount, canonical share % and grouped action text (`View assets in Real Estate`,
+    `... in Other`, etc.). Gold & Silver, Cash and Other explicitly map to the Assets **Other**
+    group (`?category=other`) and say so in slice aria labels, legend `sr-only` action text and
+    tooltip actions. Legend rows drive the same highlight/tooltip on hover/focus while keeping
+    normal click navigation, and share the exact formatted percentage with the tooltip
+    (computed once from the visible-slice total via `formatDonutShare`; normalize helper does
+    not re-divide already-normalized fractions).
+  - Keyboard focus shows a distinct high-contrast focus-visible double ring drawn with the
+    slice geometry (2px `--primary-dark` outer stroke at width 34 plus a 3px white gap at width
+    30) instead of relying on a 2px same-color width bump. One roving tab stop uses
+    ArrowLeft/Right/Up/Down + Home/End; Enter/Space and assistive-tech synthetic clicks
+    (`detail === 0` or zero/non-finite coordinates) open the active/focused slice's filtered
+    Assets list. Concise slice aria labels (`Label: ₹amount, share% share. View assets in X`)
+    are associated via `aria-describedby` with an `sr-only` keyboard instruction element; the
+    visual tooltip is not referenced a second time, avoiding duplicate announcements.
+  - Interaction state is pure (`apps/web/src/donutInteraction.ts`) with separate hover,
+    keyboard focus, focus-inside, dismissed and last-touch-tap fields. Pointer leave restores
+    the keyboard-focused slice unless Escape dismissed it; pointer hover temporarily previews
+    a slice; Escape hides without moving focus; arrows/Enter reopen; blur moving focus between
+    sibling slices is ignored so touch switching A→B arms B and the next tap on B activates;
+    mouse outside pointerdown clears active state while preserving focus; touch outside
+    pointerdown blurs and clears active state plus stale double-tap state; `pointercancel`
+    resets the pending touch tap. Pointer type resets after each click so a synthetic click
+    after a touch pointerdown still activates the focused slice, and default action labels are
+    resolved at render time so prop changes update labels without stale memoized items.
+    Data changes reset in a `useLayoutEffect` keyed by slice identity, restore roving focus if
+    the chart had focus and the slice still exists, and truncate stale refs.
+  - Tooltip is a fixed portal inside `<main>` (not clipped by cards), `pointer-events: none`,
+    `z-index: 90` above the `z-index: 40` topbar, with wrapping (`max-width: min(260px,
+    100vw - 16px)`, `overflow-wrap: anywhere`). Placement derives the measured topbar bottom
+    (+8px gap; pure fallback 56+8px), flips below when above collides with the header and there
+    is room, and otherwise selects the side with more available vertical space before clamping
+    inside the viewport. No native `<title>`, no unused `data-placement` attribute and no
+    non-animating tooltip transition remain. Shared constants drive viewBox size, center,
+    radius and start rotation. Mobile donut is larger (124px <=768px, 116px at 390px) and
+    legend rows are 40px touch targets.
+  - Empty/zero, single full-circle, many tiny (`<0.1%` formatted) and long-label cases are
+    handled via pure helpers.
+- **Committed tests:** `apps/web/src/donutChart.ts` + `apps/web/src/donutInteraction.ts` with
+  **23 Node tests** across `apps/web/tests/donutChart.test.mjs` (10: normalized/fallback shares
+  and no re-normalization, shared constants, dash offsets/angles/midpoints, single full
+  circle, tiny slices (`<0.1%`), contiguous angle hit-testing for many/zero slices and
+  bounds/non-finite points, viewport clamping/flipping, both-sides-blocked roomier-side
+  fallback and custom header clearance) and `apps/web/tests/donutInteraction.test.mjs` (13:
+  initial/hover/focus/external priority, pointer leave restores focus, Escape dismissal
+  persistence + arrow reopen, focus/blur, touch first/second tap + focus between tap/click +
+  mouse click, touch A→B→B with intra-chart blur/focus, outside pointerdown touch/mouse focus
+  behavior, pointercancel reset, keyboard roving/bounds/activation keys, synthetic activation
+  and synthetic click-coordinate detection after touch state, default action-label
+  resolution, identity-based data-change reset).
+  `npm run test:donut` runs both files and is wired into `apps/web/package.json` (`npm test`),
+  `Justfile` `ui-test` and `.github/workflows/ci.yml`.
+- **Headless Chromium verification (actual):** `playwright-core` 1.66.1 driving
+  `/usr/bin/chromium` (Chromium 159 headless); production `vite build` served single-port by
+  FastAPI with a seeded SQLite copy (15 active assets across 7 classes: Real Estate 92.8%,
+  Gold & Silver 2.4%, Debt 2.4%, Business 1.3%, Equity 0.8%, Cash 0.2%, Other 0.1%) and a
+  fresh disposable SQLite household for empty/single-category states. All scripts and temp
+  databases stayed under `/tmp/opencode` (nothing committed).
+  - **Main script — 35/35 checks passed:** desktop 1440px: structure (7 segments/legend links,
+    1 roving tab stop, 0 native `<title>`), concise slice aria labels + `aria-describedby`
+    instructions (and no tooltip id description duplication), all 7 legend hrefs/actions
+    mapped correctly (Gold & Silver + Cash → `View assets in Other`, `?category=other`),
+    hover on all 7 slices including 0.1% Other with matching tooltip and identical legend share,
+    fixed `MAIN` portal/no card clipping/in-viewport, hidden focus ring on hover; legend hover
+    (Gold & Silver → Cash) and pointer leave; legend keyboard focus -> tooltip; legend click
+    opens `/assets?category=other` with Other (6) listing Wedding Gold/Household Cash/Art
+    Collection; keyboard Tab lands on slice with `:focus-visible`, ring opacity `1`, widths
+    `34px`/`30px`, strokes `rgb(35, 90, 156)`/`rgb(255, 255, 255)`; Arrow/End/Escape/Arrow/Home
+    roving; pointer leave restores keyboard focus (Real Estate) and hover after Escape previews
+    Debt then hides on leave, arrows reopen Gold & Silver; outside pointerdown clears tooltip/
+    active and preserves focused slice; synthetic click `detail: 0, clientX/Y: 0` on focused
+    Gold & Silver opens `/assets?category=other`; mouse click Business opens
+    `/assets?category=business`; reduced-motion computed transitions `0s`; long-label stress
+    wraps at 260px width inside viewport; axe WCAG 2.0/2.1 A/AA + best-practice **0 violations**
+    with focused slice/tooltip/focus ring; 0 console/page errors. 390×844 touch/mobile: 7
+    segments/1 tab stop/no horizontal overflow, 116px donut, seven 40px legend rows, measured
+    thin arcs (Other 0.32px, Cash 0.54px, Equity 1.99px, Business 3.20px, Debt 6.06px,
+    Gold & Silver 6.24px); legend focus proxies tiny Other slice highlight/tooltip with
+    matching 0.1% share and action `View assets in Other →`; legend tap opens Assets Other;
+    first tap Debt shows tooltip without navigating; outside tap on card subtitle clears
+    tooltip/highlight and moves focus to `<main>`; stale double-tap state is cleared (next tap
+    on Debt shows tooltip without navigating, following tap opens `/assets?category=debt`);
+    `pointercancel` resets pending tap state (next Equity tap stays on Dashboard, following tap
+    opens `/assets?category=equity`); touch switch Debt → Business shows the Business tooltip
+    without navigating and the next tap on Business opens `/assets?category=business`
+    (A→B→B regression); a synthetic click (`detail: 0`, `0,0` coords) immediately after a
+    touch tap on Debt still opens `/assets?category=debt`; centre tap clears; near-sticky-header scroll flips the
+    Real Estate tooltip below (`segY 137.88`, tooltip top `147.88` > header bottom `54`,
+    within viewport, z-index `90` > `40`); long-label stress wraps at 260px inside 390px; axe
+    **0 violations** with tooltip open; 0 console/page errors.
+  - **Edge script — 14/14 checks passed (re-run after final fixes):** fresh household Dashboard shows the "No active
+    assets yet" allocation empty state with no broken donut (axe 0); after adding a single
+    `other` asset, the donut renders one full-circle link with no dash array, concise SVG label
+    `Asset allocation across 1 asset class, total ₹12,345`, slice aria `Other: ₹12,345, 100.0%
+    share. View assets in Other`, instructions association, 2 focus-ring circles, legend share
+    `100.0%`/action/href `?category=other`; hover shows 100% tooltip matching legend share and
+    fixed `MAIN` portal; legend focus drives the same tooltip; legend click opens Assets Other
+    (1) with asset listed (axe 0 on that page); at 390px touch the first tap shows the 100%
+    tooltip within the viewport, outside tap clears tooltip/highlight, stale double-tap is
+    cleared (next tap shows tooltip, following tap opens filtered Assets); 0 console/page
+    errors.
+- **Checks run after the review fixes:**
+  - `.venv/bin/ruff check src tests` — all checks passed.
+  - `.venv/bin/mypy src` — success, no issues found in 73 source files.
+  - `.venv/bin/pytest -q` — **383 passed** (no new Python tests).
+  - `npm --prefix apps/web run typecheck && npm --prefix apps/web run build` — passed (Vite
+    production build, stamped `sw.js`; existing >500 kB chunk-size advisory only).
+  - `npm --prefix apps/web run test:navigation` — 4 passed; `npm run test:sw` — 14 passed;
+    `npm run test:chart` — 12 passed; `npm run test:donut` — **23 passed**.
+  - `git diff --check` — clean.
+- **Limitations/caveats:** headless Chromium only (no live screen reader, physical touch
+  device, Firefox/Safari or print check); axe is automated only. On mobile 390px the seeded
+  tiny arcs remain physically sub-pixel or a few pixels wide (measured above), so direct touch
+  targets realistic slices (Debt/Gold & Silver ~6px); tiny slices are accessed through the
+  40px legend rows (hover/focus proxy + click navigation), keyboard roving, or exact desktop
+  hover. Long-label verification used a CSS stress injection into the live tooltip DOM because
+  allocation class labels are a fixed set. Identity-based data-change reset and interaction
+  edge states are covered by pure Node tests; the browser script did not mutate data in place
+  while a slice was focused. No committed browser E2E suite was added (still tracked in
+  `docs/TODO.md` §7).
 
 ### Docker Hub publishing & badges validation (2026-12-26, issue #58, follows GHCR workflow #48)
 
@@ -81,6 +209,66 @@ existing GHCR workflow, switching the default Compose image to Docker Hub via `W
   Hub job is skipped by design with a summary notice, and GHCR/CI continue. Images are
   intentionally `linux/amd64` only (arm64/QEMU is deferred; use `docker-compose.build.yml` on
   arm64 hosts).
+
+### Loan payment editing / prepayment reversal validation (2026-12-26, issue #29)
+
+Actual results after adding arbitrary payment/prepayment edit + reversal with deterministic
+history replay (migration `b6d1f4a9c8e2` adds `loans.base_tenure_months`/`base_emi_paise` and
+`loan_payments.recast_snapshot`):
+- `ruff check src tests` — all checks passed.
+- `mypy src` — success, no issues found in 73 source files.
+- `pytest -q` — **416 passed** (final combined baseline after rebasing onto `main`: 383 base +
+  28 new loan tests — 24 in `tests/integration/test_loan_payment_editing.py` and 4 in
+  `tests/integration/test_loan_recast_migration.py` — plus 5 Docker Hub tests already on `main`;
+  existing payment-removal/migration/CSV tests were updated for the new head, capabilities
+  and explicit-split marker).
+- `npm --prefix apps/web run typecheck` — passed; `npm --prefix apps/web run build` — passed
+  (Vite production build; only the existing chunk-size advisory).
+- `npm --prefix apps/web run test:navigation` — 4 passed; `test:sw` — 14 passed;
+  `test:chart` — 12 passed.
+- `git diff --check` — clean.
+- Migration checks (`test_loan_recast_migration.py`): fresh `alembic upgrade head`, downgrade
+  to `9f4c2a7b1e5d` via batch table operations, re-upgrade, existing loan/payment data
+  preservation + base backfill across upgrade/downgrade/re-upgrade on SQLite, historical
+  custom-split backfill (non-gold no-prepayment scheduled/bullet marked explicit, auto row
+  stays auto, gold/prepayment loans skipped) verified by replay after upgrade, and PostgreSQL/
+  SQLite model DDL compilation for the new columns (`recast_snapshot` JSON none-as-null,
+  `split_explicit` boolean non-null server default false, non-null base terms with aligned
+  server defaults). Live PostgreSQL execution was not run in this sandbox.
+- Feature tests cover: edit/delete earlier payments (including opening_paid_instalments > 0),
+  partial vs exact vs extra split rules, explicit principal/interest split persistence across
+  unrelated edits/deletes and PATCH split overrides (amount-only clears marker; invalid/conflicting
+  splits rejected), historical custom-split inference across old backups, shared 1200-month
+  tenure cap boundary, Mark EMI paid overpayment clamp, PATCH loan legacy-flag consistency,
+  reduce-tenure/reduce-EMI/multiple-prepayment recast snapshots and
+  recomputation, full prepayment reversal with a later regular payment, bullet prepayment
+  edit/reversal, gold simple-interest replay after earlier edits/removals (interest/principal
+  allocations and live remaining total), prepayment date/order/mode/amount/fee/split
+  validation, note ≤500/mode ≤40 (422) plus note-only/fee edits and JSON export/import
+  round-trip, closed/legacy guards (`has_legacy_prepayment`, HTTP 400), CSRF, HTTP tenant
+  isolation (404), direct bearer read/write scope checks on new PATCH/DELETE routes with audit
+  actor/source assertions, audit events (`loan.payment_updated`/`loan.payment_removed`/
+  `loan.prepayment_reversed`), term-edit base rebuild, import rejected bad base/snapshot/split
+  payloads, old-backup fallback, and corrupt-base fallback when schedule rows exist.
+- **Headless Chromium smoke** (`/usr/bin/chromium`, production build served by FastAPI with a
+  temp SQLite database and temp scripts under `/tmp/opencode`, 26 checks passed): signed in via
+  UI, opened a seeded active loan detail; verified eligibility note, Edit/Remove on all 4
+  payment rows, Edit heading focus, Escape cancel + focus restoration, prepayment recast-mode
+  field, editing ₹1,000 → ₹1,200 (paise 100000 → 120000) with mode `reduce_tenure` →
+  `reduce_emi` and note, success notice + updated row text, focus back on the reloaded row's
+  Edit trigger, Remove confirmation explaining recast reversal/recalculation, Cancel focus
+  restoration, confirm removal leaving 3 rows (Edit/Remove on all), focus on the payment
+  notice after reload, closed-loan locked note and no action controls, gold prepayment
+  confirmation copy mentioning accrued interest/pledge date (not recast), legacy-loan note
+  with disabled ineligible controls and only latest-regular Remove enabled, disabled-remove
+  tooltips accurately distinguishing prepayments from non-latest regular payments, no horizontal page
+  overflow at 1440px or 390px (detail and edit panel), and 0 page/console errors. The browser
+  script is manual temp tooling outside the repo, not CI E2E.
+- Caveats: integration/migration tests use SQLite (PostgreSQL DDL compiled only); legacy
+  non-gold prepayments recorded before snapshots remain protected from edit/reversal with
+  HTTP 400 (`DomainError`) while latest regular-payment removal keeps the old fallback; auto
+  splits may be recalculated when an earlier payment/prepayment changes, while explicit
+  splits are preserved when valid (invalid/conflicting explicit splits reject with 400).
 
 ### Full UI/UX responsive + accessibility pass (2026-12-26, issues #26 and #59, review hardening included)
 
@@ -561,7 +749,8 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 - **Loan payment correction UI smoke** (headless Chromium 1440px, 0 page errors): seeded an active
   Kotak-style personal loan with `opening_paid_instalments=57` and two recorded EMI payments
   (matching the accidental-payment case). Loan detail showed only schedule row #60, a **Remove**
-  action only on the latest payment row, and the existing terms-locked note. Clicking Remove showed
+  action only on the latest payment row, and the existing terms-locked note (historical
+  latest-only flow later replaced by the issue #29 edit/reversal flow above). Clicking Remove showed
   the inline “Remove this payment?” panel with amount/date and recalculation explanation; confirming
   showed the notice “Payment of ₹1,491.64 on 02/12/2026 removed. Loan balance and schedule updated.”,
   expanded the payment schedule from 1 to 2 pending rows, and left Remove on the remaining payment.
@@ -622,7 +811,9 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/unit/domain/test_investments.py` | investment ledger replay (contribution, value update, partial/full redemption, proportional cost basis + rounding, loss), gain/simple return/XIRR, over-redemption and invalid amount/kind errors |
 | `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit; gold loans: start/closing defaults (+11 months), bullet despite tenure, rate stored, edit dates/rate/principal, invalid closing date, close date |
-| `tests/integration/test_loan_payment_removal.py` | latest payment removal API/service: recalculated balances and schedule, final-payment/overpayment zero-state restore, reduce-tenure and reduce-emi/multiple-prepayment recast baselines, full-prepayment no-baseline rejection, gold-loan replay incl. prepayment-flagged payment, bullet principal baseline, latest-only/prepayment/closed/wrong-loan rejections, CSRF, HTTP tenant isolation, audit events, unlocking terms after removing all payments |
+| `tests/integration/test_loan_payment_removal.py` | payment removal/reversal API/service: recalculated balances and schedule, final-payment/overpayment zero-state restore, reduce-tenure/reduce-emi/multiple-prepayment recasts and full-prepayment reversal, gold-loan replay incl. prepayment-flagged payment, bullet principal baseline, closed/wrong-loan/prepayment-alias rejections, CSRF, HTTP tenant isolation, audit events, unlocking terms after removing all payments |
+| `tests/integration/test_loan_payment_editing.py` | payment/prepayment edit + reversal API/service: older payment edit/delete, date-order/future/split/fee/amount/note/mode/prepayment-mode validation, partial/exact/extra split replay, explicit split persistence across replay + PATCH override/amount-clear semantics + invalid/conflicting splits, opening_paid_instalments edit/reversal, shared tenure cap boundary (create/update/import), Mark EMI paid overpayment clamp, prepayment recast snapshots + reduce-tenure/reduce-EMI/edit/reverse recomputation, full prepayment reversal with later regular payment, bullet prepayment edit/delete, gold simple-interest replay after earlier edit/delete, closed/wrong-loan/CSRF/HTTP tenant isolation, direct bearer read/write scope + audit actor/source, term-edit base rebuild, legacy no-snapshot flag/guard + PATCH flag consistency, note/fee-only edits, import base/snapshot/split validation, old-backup fallback and historical custom-split inference (incl. prepayment conservative marker), JSON export/import round-trip, corrupt-base service fallback |
+| `tests/integration/test_loan_recast_migration.py` | Alembic loan recast migration `b6d1f4a9c8e2`: fresh upgrade columns, batch downgrade to `9f4c2a7b1e5d`, re-upgrade, existing loan/payment preservation + base-term backfill + default `split_explicit`, historical explicit-split backfill across scheduled/bullet/gold/prepayment rows with post-upgrade replay and downgrade/re-upgrade, PostgreSQL/SQLite model DDL compilation (JSON snapshot, non-null base terms, aligned server defaults) |
 | `tests/integration/test_gold_loan_cash_api.py` | Gold loan API: start/closing dates default +11 months, rate, no schedule, edit terms and re-derived closing date, invalid closing/negative rate, close with closing date; separate Bank and Cash asset categories, cash single balance default, old `bank_cash` rejected, net worth lines; asset category filter (incl. owner share, status/empty/unknown) and loan type filter (combine with status/owner, totals) |
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
 | `tests/integration/test_export_import_api.py` | JSON backup round-trip, merge/replace semantics, validation/limits, CSV module exports + formula-injection guard, auth and body limit |
@@ -645,9 +836,9 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `apps/web/tests/sw.test.mjs` | Service worker policy via Node VM: root/subpath canonical app-relative path normalization + encoded/dot-segment exclusions, API/MCP/OAuth/health/docs/cross-origin/non-GET/range/auth exclusions, allowlisted static-only cache policy, `no-store`/`private`/comma-list `Vary`/opaque cacheability, shell extraction skipping HTML/other links, install precache + prune + HTML rejection, first-install vs update waiting `skipWaiting` semantics, cache-first static vs network-first manifest/navigation validated-shell update (never offline/error/sensitive poisoning) + root-index normalization + offline shell/`offline.html`/503 fallbacks, subpath scope caching, activate old-cache cleanup + claim |
 | `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management (incl. token listing fields and revoke-all-for-client with audit), 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
 | `tests/integration/test_agent_tokens.py` | Settings/REST agent-token lifecycle: create/list/revoke, one-time plaintext and SHA-256-at-rest checks, name/scope trim/dedupe/validation and least-privilege default, CSRF on cookie management, bearer read/write scope enforcement, CSRF-exempt bearer (cookie ignored when Authorization present), malformed/duplicate/non-ASCII/oversized/wrong-prefix/revoked 401s, `last_used_at` unchanged on 401/403 and atomic update on success, household isolation/cross-household 404, cookie-only endpoint-family bearer rejection, `source=agent` audit attribution |
-| `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `9f4c2a7b1e5d`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
+| `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `b6d1f4a9c8e2`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
 | `tests/integration/test_password_reset.py` | Password reset API/security: enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
-| `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d`: fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
+| `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d` (updated to current head `b6d1f4a9c8e2`): fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
 | `tests/unit/test_password_reset_service.py` | Reset base-URL selection/validation (configured public origin, loopback-only dev fallback, non-loopback/malformed rejection, production missing), reset link/email content, mocked Resend payload/headers/log hygiene, unconfigured skip, password payload masking |
 
 DB-backed tests use in-memory SQLite (`aiosqlite` + `StaticPool`) for speed; migration files are validated
@@ -660,7 +851,7 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26) is **388 passed**. `ruff check src tests` clean,
+  combined baseline (verified 2026-12-26) is **416 passed**. `ruff check src tests` clean,
   `mypy src` clean (73 source files), `npm run typecheck` and `npm run build` clean for
   `apps/web`, `npm run test:navigation` (4 Node tests) and `npm run test:sw` (14 Node tests)
   pass, migration tests pass.
@@ -728,11 +919,13 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
-Current head: `9f4c2a7b1e5d` (12 revisions).
+Current head: `b6d1f4a9c8e2` (13 revisions).
 
-Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes) → `9f4c2a7b1e5d` password_reset_tokens (unique SHA-256 token_hash, user/household FKs, expires_at, used_at, revoked_at, created_at).
+Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes) → `9f4c2a7b1e5d` password_reset_tokens (unique SHA-256 token_hash, user/household FKs, expires_at, used_at, revoked_at, created_at) → `b6d1f4a9c8e2` loans.base_tenure_months/base_emi_paise (non-null, server default 0 + backfill from current terms) and loan_payments.recast_snapshot (nullable JSON none-as-null) + split_explicit (Boolean non-null server default false), with batch-table downgrade.
 
 Migration `9f4c2a7b1e5d` adds `password_reset_tokens`; verified via `tests/integration/test_password_reset_migration.py` (fresh upgrade/downgrade/re-upgrade, existing-data preservation on SQLite, PostgreSQL/SQLite DDL compile); live PostgreSQL execution remains a deploy/CI check.
+
+Migration `b6d1f4a9c8e2` adds loan recast/base-term columns; verified via `tests/integration/test_loan_recast_migration.py` (fresh upgrade/downgrade/re-upgrade, existing loan/payment preservation + backfill on SQLite, PostgreSQL/SQLite model DDL compile); live PostgreSQL execution remains a deploy/CI check.
 
 Migration `83e80a78197a` was verified against SQLite with seeded data: a business asset plus transaction and a gold asset; after upgrade business values are 0 with no rows, gold untouched. Migration `5483abce7074` was verified against SQLite with seeded retirement/stocks/mutual-funds/other assets and an insurance policy: retirement became nps, opening investment/value-update rows replayed to the same invested/current values, the mutual-funds asset with no acquired date got today's date, other assets were untouched, and insurance_policies gained the owner column. Migration `97500caf4cc6` was verified against SQLite with a seeded `bank_cash` asset and gold loan: the asset became `bank`, both loan date columns were added (existing gold loan dates null until edited), other data untouched. Migration `eb8fdacf889b` adds the `custom_views` table (fresh `alembic upgrade head` on SQLite verified). Migration `0475fd7ba6ba` adds `assets.monthly_investment_paise` with server default 0 (verified via fresh `alembic upgrade head` and existing rows default to 0). Migration `3c9f2a7b1d4e` adds the three OAuth 2.1 tables; verified via `tests/integration/test_oauth_migration.py` (fresh upgrade/downgrade/re-upgrade and populated pre-upgrade database preservation on SQLite); PostgreSQL execution remains a deploy/CI check.
 
@@ -777,8 +970,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Monthly income per family member; household total vs per-owner income in the EMI ratio
 - [x] Insurance policies: edit and remove (removes premium history, audit `policy.removed`)
 - [x] Loan detail: payments table; paid instalments hidden from the remaining schedule
-- [x] Loan payment correction: remove the latest payment on active loans with confirmation and balance/schedule recalculation; prepayments rejected, gold-loan payments replayed, audit `loan.payment_removed`, terms unlock after all payments are removed (when no prepayment remains)
-- [ ] Loan payment editing / prepayment reversal follow-ups (older payment corrections and reversing regular-loan prepayments remain planned)
+- [x] Loan payment correction: remove or edit any payment/prepayment on active loans with confirmation/edit panel and deterministic balance/schedule/later-allocation replay; regular prepayment recast snapshots + reversal, gold simple-interest replay, bullet prepayments, audit `loan.payment_updated`/`loan.payment_removed`/`loan.prepayment_reversed`, legacy no-snapshot guard, terms unlock after all payments are removed
+- [x] Loan payment editing / prepayment reversal follow-ups (older payment corrections and reversing/recasting regular-loan prepayments built in issue #29, migration `b6d1f4a9c8e2`)
 - [x] React + Vite SPA (`apps/web`) integrated with the API
 - [x] OAuth 2.1 for MCP (metadata, PKCE auth-code flow, consent screen, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens, household binding, static fallback, token list/revoke API)
 - [x] Settings → Agent access UI (OAuth grants list/revoke individual/all per client; REST agent tokens create-once/list/revoke) + REST bearer agent-token authentication (scoped read/write, household-bound, CSRF-exempt bearer, cookie-only management protected)
