@@ -20,8 +20,9 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   429 too many login attempts.
 - **Tenant isolation:** the household is derived from the signed-in user; IDs from another
   household return 404.
-- **REST API tokens / agent tokens** are not implemented yet (planned with OAuth 2.1). The
-  bearer token currently protects MCP only.
+- **REST API** stays on session cookies + CSRF; REST agent tokens / agent-access management
+  UI are planned for Batch 2. MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the
+  interim static `WT_MCP_AUTH_TOKEN` fallback documented below).
 
 ### First-run registration
 
@@ -283,29 +284,120 @@ reconciled against current entity state, shaped like:
 - **Endpoint:** `https://<your-host>/mcp/` (Streamable HTTP transport; the app redirects
   `/mcp` → `/mcp/` with 307 so clients that omit the trailing slash still work). Dev:
   `http://localhost:8000/mcp/`.
-- **SDK:** official `mcp` Python SDK v2 (`MCPServer`), stateless HTTP session manager.
-- **Auth:** interim static bearer token. When `WT_MCP_AUTH_TOKEN` is set, every request must
-  include `Authorization: Bearer <token>` (constant-time compare). Missing/wrong → 401 with
-  `WWW-Authenticate: Bearer`. In development an empty token allows unauthenticated local use;
-  production requires a ≥32-char token or `WT_MCP_ENABLED=false` (startup fails otherwise).
-  If disabled, `/mcp/` returns 404.
+- **SDK:** official `mcp` Python SDK v2 (`MCPServer`), Streamable HTTP session manager.
+- **Auth:** OAuth 2.1 resource server with Protected Resource Metadata, mandatory PKCE
+  (`S256`), scoped, revocable, household-bound opaque access/refresh tokens. The optional
+  static `WT_MCP_AUTH_TOKEN` Bearer fallback remains accepted (full legacy scopes) when
+  explicitly configured; production allows OAuth-only with it empty, requires an explicit
+  https `WT_PUBLIC_BASE_URL`, and rejects a configured static token shorter than 32 chars
+  (startup guardrail). `WT_MCP_ENABLED=false` disables all MCP access with 404. Development
+  with an empty static token still allows unauthenticated local use; non-ASCII Bearer
+  headers are rejected cleanly.
+- **Scopes:** `wealth:read` (read tools/resources) and `wealth:write` (write tools),
+  configurable with `WT_MCP_READ_SCOPE` / `WT_MCP_WRITE_SCOPE`. `tools/list` is filtered to
+  the token scopes; calling a tool outside scope returns HTTP 403 with
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope="<required>"`.
+- **Challenges:** missing/invalid/expired/revoked tokens return 401 with
+  `WWW-Authenticate: Bearer ... resource_metadata="<base>/.well-known/oauth-protected-resource", scope="wealth:read wealth:write"`
+  (invalid tokens include `error="invalid_token"`).
+- **Household binding and audit:** OAuth tool calls always use the token household. Passing
+  a matching `household_id` is allowed, a different `household_id` is rejected with a tool
+  error, and assets/loans/resources from another household are treated as not found. OAuth
+  callers may omit `household_id` on tools that accept it. The static fallback keeps the
+  legacy explicit `household_id` behavior (default 1). MCP write tools record
+  `source=agent`; OAuth calls use the OAuth client name as the actor marker in activity.
+- **Fail-closed scope defaults:** missing request authentication context denies tools and
+  resources (no implicit read/write scopes), and unknown tool names require the write scope.
+  Read tools/resources require `wealth:read`; write tools require `wealth:write`.
 - **Tools and resources:** see [`LLD.md` §8](LLD.md#8-mcp-server-mcp). Read tools:
   `get_net_worth`, `list_assets`, `get_asset`, `list_loans`, `get_loan`,
   `list_transactions`. Write tools: `create_asset`, `record_valuation`, `dispose_asset`,
   `create_loan`, `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
   `wealth://household/summary`; templates `wealth://assets/{asset_id}` and
   `wealth://loans/{loan_id}`.
-- **Current limitations:** tools accept explicit `household_id` defaults and assume a
-  single-household deployment; there are no OAuth scopes yet, and newer features (investment
-  and business ledgers, insurance, income, views) are not all exposed through MCP. Keep MCP
-  private (WireGuard/Tailscale/LAN) or disabled until OAuth 2.1 arrives. Do not expose it to
-  the public internet.
+- **Current limitations:** newer features (investment and business ledgers, insurance,
+  income, views) are not all exposed through MCP; agent-access management UI and REST agent
+  tokens are Batch 2. Keep MCP behind TLS and consider network restrictions if enabling
+  dynamic client registration on a public host.
+
+### OAuth 2.1 flow
+
+1. **Discovery:** `GET /.well-known/oauth-protected-resource` (also at
+   `/.well-known/oauth-protected-resource/mcp`) returns the canonical resource
+   `<base>/mcp/`, `authorization_servers: [<base>]`, supported scopes
+   (`wealth:read`, `wealth:write`), `bearer_methods_supported: ["header"]` and documentation
+   links. `GET /.well-known/oauth-authorization-server` (also
+   `/.well-known/openid-configuration`) advertises the endpoints, `S256` PKCE and public
+   clients (`token_endpoint_auth_method=none`). Set `WT_PUBLIC_BASE_URL` to the canonical
+   public https origin (required in production; blank derives from request Host in
+   development only, to avoid Host-header poisoning).
+2. **Dynamic client registration:** `POST /oauth/register` accepts JSON
+   `{client_name, redirect_uris, grant_types?, response_types?, token_endpoint_auth_method?,
+   scope?}` and returns `client_id` (no secret; public clients). Redirect URIs must be HTTPS
+   or loopback HTTP (`localhost`, `127.0.0.1`, `::1`), 1–10 unique exact URIs, with no
+   fragments, credentials or wildcards. Scopes default to `wealth:read`; unsupported grant
+   types or auth methods are rejected. Duplicate JSON keys are rejected; registration is
+   rate limited per IP (`WT_OAUTH_REGISTER_MAX_REQUESTS`, 429 + `Retry-After`) and body
+   capped (`WT_OAUTH_MAX_BODY_BYTES`, 413).
+3. **Authorization:** open `GET /oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=wealth:read%20wealth:write&state=...&code_challenge=...&code_challenge_method=S256[&resource=<base>/mcp/]`.
+   Unauthenticated browsers redirect to `/login?next=...`; the SPA validates `next` as a
+   same-origin safe path, preserves it through Register, and performs a full-page navigation
+   for backend `/oauth/authorize` paths. Signed-in users review the consent screen at
+   `/oauth/consent` (client name, redirect URI, resource and requested scopes) and approve
+   or deny via the CSRF-protected `/api/v1/oauth/consent` API; the screen submits the
+   server-validated details fields rather than raw query parameters. Repeated query/form/JSON
+   parameters are rejected with `invalid_request`. Approval redirects to the registered
+   redirect URI with `code` + `state` (10-minute single-use hashed code bound to a token
+   family); denial returns `error=access_denied`. Replaying a used code revokes that family.
+   Requests missing PKCE S256, using an unregistered redirect URI, requesting scopes outside
+   the client grant, or a non-canonical resource are rejected; consent decisions are rate
+   limited per IP.
+4. **Token exchange:** `POST /oauth/token` with
+   `grant_type=authorization_code&code=...&redirect_uri=...&client_id=...&code_verifier=...`
+   (form-encoded; JSON is also accepted) returns `access_token`, `token_type: Bearer`,
+   `expires_in` (default 1800s), `refresh_token` and `scope`. Access TTL is
+   `WT_ACCESS_TOKEN_TTL_MIN` (default 30 min); refresh TTL is `WT_REFRESH_TOKEN_TTL_DAYS`
+   (default 30 days). Tokens are stored only as SHA-256 hashes, bound to the canonical
+   `/mcp/` audience, scopes, user and household. Token/revocation endpoints are rate limited
+   per IP and body capped; expired codes/tokens are purged opportunistically on consent,
+   token and revocation operations.
+5. **Refresh and rotation:** `POST /oauth/token` with `grant_type=refresh_token&refresh_token=...&client_id=...`
+   rotates both tokens and revokes the previous access token in the family; the old refresh
+   token is revoked and reuse of it revokes the whole family. Optional `scope` may narrow
+   but not broaden the grant.
+6. **Revocation and management:** `POST /oauth/revoke` with `token` (and optionally
+   `client_id`) revokes the token family; unknown/mismatched tokens still return 200 per RFC
+   7009. Public-client nuance: a mismatched `client_id` is a no-op, while omitting
+   `client_id` still revokes based on possession of the token secret. Signed-in users can
+   list their grants without hashes via `GET /api/v1/oauth/tokens` (cookie auth) and revoke
+   via `DELETE /api/v1/oauth/tokens/{id}` (cookie + CSRF). Agent-access management UI is
+   Batch 2. The per-IP OAuth rate limiter is in-process (single worker); dynamic
+   registration remains public per RFC 7591, so review network exposure/rate limits.
+
+### OAuth discovery and registration example
+
+```sh
+BASE=https://wealth.example.com
+
+curl -sS "$BASE/.well-known/oauth-protected-resource"
+curl -sS "$BASE/.well-known/oauth-authorization-server"
+
+# Register a public PKCE client (redirect URI must be HTTPS or loopback HTTP)
+curl -sS -X POST "$BASE/oauth/register" \
+  -H "Content-Type: application/json" \
+  -d "{\"client_name\":\"Example MCP client\",\"redirect_uris\":[\"https://client.example/callback\"],\"scope\":\"wealth:read wealth:write\"}"
+```
+
+For PKCE, generate `code_verifier` (43–128 unreserved characters) and
+`code_challenge = BASE64URL(SHA256(code_verifier))` without padding; authorize in a browser
+at the returned `authorization_endpoint`, then exchange the code with the verifier above.
+No plaintext access or refresh tokens are stored or logged server-side.
 
 ### MCP client configuration
 
-Use the URL with the trailing slash and send the bearer token as an `Authorization` header.
-Client configuration format varies; the shape for clients that support remote Streamable
-HTTP servers is:
+Use the URL with the trailing slash. OAuth-capable MCP clients can use the advertised
+Protected Resource Metadata and browser consent flow directly. Clients that only support a
+static remote header can continue using the interim shared token:
 
 ```json
 {
@@ -321,34 +413,34 @@ HTTP servers is:
 }
 ```
 
-For the default Compose deployment the token is generated into `.env` by
-`install.sh` or `scripts/bootstrap.sh` (`grep WT_MCP_AUTH_TOKEN .env`). If a client only supports stdio
-servers, use your client's HTTP-to-stdio bridge and forward the same header; see the client's
-documentation for the exact syntax.
+For the default Compose deployment the static token is generated into `.env` by
+`install.sh` or `scripts/bootstrap.sh` (`grep WT_MCP_AUTH_TOKEN .env`). If a client only
+supports stdio servers, use an HTTP-to-stdio bridge and forward the Authorization header;
+see the client documentation for syntax.
 
 ### MCP smoke test with curl
 
 ```sh
+TOKEN=REPLACE_WITH_OAUTH_ACCESS_TOKEN_OR_WT_MCP_AUTH_TOKEN
+
 curl -sS -X POST "https://localhost:8443/mcp/" \
-  -H "Authorization: Bearer $WT_MCP_AUTH_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "initialize",
-    "params": {
-      "protocolVersion": "2025-06-18",
-      "capabilities": {},
-      "clientInfo": {"name": "curl-smoke", "version": "0.1"}
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d "{
+    \"jsonrpc\": \"2.0\",
+    \"id\": 1,
+    \"method\": \"initialize\",
+    \"params\": {
+      \"protocolVersion\": \"2025-06-18\",
+      \"capabilities\": {},
+      \"clientInfo\": {\"name\": \"curl-smoke\", \"version\": \"0.1\"}
     }
-  }'
+  }"
 ```
 
 The Streamable HTTP transport replies with an `Mcp-Session-Id` header (and an SSE/JSON
 body). Subsequent JSON-RPC calls (`tools/list`, `tools/call`, `resources/read`, …) must send
-that session id header. A normal MCP client handles this handshake for you.
-
-Without a token in development, omit the `Authorization` header. In production
-`WT_MCP_AUTH_TOKEN` must be at least 32 characters unless MCP is disabled; OAuth 2.1 with
-per-token scopes and household binding is on the roadmap ([`LLD.md`](LLD.md#9-auth--security-built-baseline-oauth-21--invites--2fa-planned)).
+that session id header. A normal MCP client handles this handshake for you. A missing or
+invalid token returns 401 with a `WWW-Authenticate` header pointing at the Protected
+Resource Metadata; a tool call outside the token scopes returns 403 `insufficient_scope`.

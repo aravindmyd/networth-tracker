@@ -32,7 +32,7 @@ secondary); **2A** owner allocations; **3A** MCP read + controlled writes.
                     ┌──────────────▼───────────────┐
    MCP clients ───► │  FastAPI app                 │
    /mcp/ (bearer,   │  ├─ api/  (REST routers)     │
-   OAuth 2.1 plan)  │  ├─ mcp/  (MCPServer)        │
+   OAuth 2.1)  │  ├─ mcp/  (MCPServer)        │
                     │  └─ auth/ (sessions)         │
                     └──────────────┬───────────────┘
                                    │
@@ -61,9 +61,9 @@ src/wealthtracker/
 ├── cli.py                   # `wealth-tracker serve|migrate` console script
 ├── resources.py             # locate bundled SPA build + migrations (wheel or checkout)
 ├── config.py                # Settings (pydantic-settings, WT_ prefix), production guardrails
-├── security.py              # HTTPS redirect, headers/CSP/no-store, MCP bearer-token gate
+├── security.py              # HTTPS redirect, headers/CSP/no-store; re-exports MCP auth wrapper
 ├── db.py                    # async engine, session factory, Base
-├── models.py                # SQLAlchemy ORM models (21 tables)
+├── models.py                # SQLAlchemy ORM models (23 tables incl. OAuth clients/codes/tokens)
 ├── schemas.py               # Pydantic request/response models (SecretStr for passwords)
 ├── domain/                  # pure logic, no I/O (strict mypy)
 │   ├── money.py             # Paise, rounding, rupee conversion
@@ -80,12 +80,13 @@ src/wealthtracker/
 │   └── csv_import.py [built] (CSV templates + preview/atomic import for 8 modules); Excel sheet importer [planned]
 ├── api/
 │   ├── deps.py              # session/current_user/current_household
-│   └── routes/              # auth, account, views, core (networth/assets/loans), insurance,
+│   └── routes/              # auth, oauth, account, views, core (networth/assets/loans), insurance,
 │                            # income, history, metal_rates, upcoming, notifications
-├── mcp/server.py            # MCPServer v2, mount at /mcp/ (tools + resources) [built]
+├── mcp/server.py            # MCPServer v2, mount at /mcp/ (tools + resources, scope/household checks) [built]
+├── mcp/auth.py              # OAuth/static bearer auth wrapper, scopes, request auth context [built]
 ├── auth/                    # passwords, cookies, csrf, tokens, rate_limit [built]
 ├── jobs/scheduler.py        # APScheduler: metal-rate refresh, snapshots, reminders [built]
-└── oauth.py / scopes.py     # OAuth 2.1 resource server + scopes [planned, when split out]
+└── oauth.py                 # OAuth 2.1 metadata helpers, PKCE, redirect validation, hashed tokens [built]
 ```
 
 > There is no server-rendered template layer: `main.py` serves the REST API, the MCP endpoint,
@@ -114,12 +115,14 @@ complete reference, including Compose/container/script variables, is
 | `WT_FORCE_HTTPS` | unset | blank = true in production, false otherwise; HTTPS redirect + HSTS |
 | `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins allowed for unsafe API requests |
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` | 5 / 300 `[built]` | failed-login throttle per IP+email (in-process) |
-| `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | true / empty `[built]` | interim MCP bearer-token gate; production requires token ≥32 chars unless disabled |
+| `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | true / empty `[built]` | MCP disable switch + optional static bearer fallback accepted alongside OAuth access tokens; production allows OAuth-only with empty token; if set in production it must be ≥32 chars |
 | `WT_METAL_PROVIDER` / `_GOODRETURNS_CITY` / `_GOODRETURNS_*_URL` / `_RATE_*` / `_SCHEDULER_ENABLED` | goodreturns / chennai / derived city pages / 10 / true | Gold/silver provider and daily refresh scheduler; see `CONFIGURATION.md` |
 | `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | `wealth@example.com` / `https://api.resend.com/emails` / empty `[built]` | Resend-compatible reminder email; blank/whitespace sender/URL reset to defaults, invalid values rejected, blank key disables outbound email (in-app notifications still recorded); API key is `SecretStr` (masked in repr/model_dump/logs) |
-| `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write | planned OAuth scopes (configured, not enforced yet) |
-| `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[planned]` | OAuth access token lifetime |
-| `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[planned]` | refresh token lifetime |
+| `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write `[built]` | OAuth scopes enforced for `tools/list` filtering, per-tool calls and resource reads |
+| `WT_PUBLIC_BASE_URL` | empty `[built]` | canonical public origin for OAuth issuer/resource metadata and token audience; **required https origin in production** (prevents Host-header poisoning); blank derives from request origin in development |
+| `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[built]` | OAuth access token lifetime in minutes (1–1440) |
+| `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[built]` | OAuth refresh token lifetime in days (1–3650) |
+| `WT_OAUTH_MAX_BODY_BYTES` / `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` / `WT_OAUTH_*_MAX_REQUESTS` | 65536 / 60 / 60-300 `[built]` | OAuth/consent body cap and per-IP in-process rate limits for register/token/consent/revoke |
 | `WT_STALE_VALUATION_DAYS` | 45 `[built]` | stale-valuation threshold in days (1–3650); computed on read |
 
 ---
@@ -176,17 +179,17 @@ complete reference, including Compose/container/script variables, is
 
 **agent_tokens** — `id`, `household_id`, `name`, `token_hash` unique, `scopes`, `last_used_at`, `revoked`.
 
-### 5.3 Auth tables and planned additions
+### 5.3 Auth tables
 
 **users** `[built]` — `id`, `household_id`, `email` unique, `password_hash` (argon2id), `name`, `role` (owner/member), `active`, `created_at`, `last_login_at`.
 
 **user_sessions** `[built]` — `id`, `user_id`, `token_hash` unique, `csrf_token`, `created_at`, `expires_at`, `revoked_at`, `ip`, `user_agent`.
 
-**oauth_clients** `[planned]` — `client_id` PK, `client_name`, `redirect_uris` JSON, `grant_types`, `scopes`, `created_at`.
+**oauth_clients** `[built]` — `client_id` PK, `client_name`, `redirect_uris` JSON, `grant_types` JSON, `scopes` JSON, `token_endpoint_auth_method` (`none`), `created_at`. Dynamically registered public clients are PKCE-only and store no client secret.
 
-**oauth_auth_codes** — `id`, `code_hash`, `client_id`, `user_id`, `redirect_uri`, `scopes`, `code_challenge`, `code_challenge_method` (S256), `expires_at`, `used_at`.
+**oauth_auth_codes** `[built]` — `id`, `code_hash` unique SHA-256, `family_id` (token-family binding for replay revocation), `client_id` FK, `user_id` FK, `household_id` FK, `redirect_uri`, `scopes` JSON, `audience` (canonical `/mcp/` resource), `code_challenge`, `code_challenge_method` (`S256`), `expires_at` (10 min), `used_at` (single-use), `created_at`.
 
-**oauth_tokens** — `id`, `token_hash` unique, `kind` (access/refresh), `client_id`, `user_id`, `household_id`, `scopes`, `audience` (canonical MCP URI), `expires_at`, `revoked_at`, `created_at`.
+**oauth_tokens** `[built]` — `id`, `token_hash` unique SHA-256, `kind` (`access`/`refresh`), `family_id` (rotation/reuse family), `client_id` FK, `user_id` FK, `household_id` FK, `scopes` JSON, `audience` (canonical `/mcp/` resource), `expires_at`, `revoked_at`, `last_used_at`, `created_at`. Access/refresh token plaintext is returned only in the token response and never stored or logged.
 
 **idempotency_keys** — `id`, `household_id`, `key`, `endpoint`, `request_hash`, `status_code`, `response_json`, `created_at`, `expires_at`; unique `(household_id, key)`.
 
@@ -288,7 +291,7 @@ complete reference, including Compose/container/script variables, is
 
 ### 7.1 Conventions
 - JSON only. Request/response bodies use **paise integers** for money; ISO dates (`YYYY-MM-DD`); months `YYYY-MM`.
-- Auth `[built]`: web session cookie (`wt_session` HttpOnly/Secure in prod/SameSite=Lax) + `X-CSRF-Token` on unsafe methods. Unsafe requests with an `Origin` header must pass the Origin allowlist (same host, dev Vite origins, or `WT_ALLOWED_ORIGINS`). Login is throttled per IP+email. There is no REST bearer-token support yet; MCP uses the interim bearer token described in §8.
+- Auth `[built]`: web session cookie (`wt_session` HttpOnly/Secure in prod/SameSite=Lax) + `X-CSRF-Token` on unsafe methods. Unsafe requests with an `Origin` header must pass the Origin allowlist (same host, dev Vite origins, or `WT_ALLOWED_ORIGINS`). Login is throttled per IP+email. There is no REST bearer-token support yet; MCP uses OAuth 2.1 tokens with optional static fallback described in §8/§9.
 - Tenant `[built]`: REST endpoints derive `household_id` from the authenticated user; client-supplied household ids are never trusted. (MCP tools still take `household_id` arguments in the single-household beta.)
 - Errors `[built]`: `{"detail": ...}` with 400/401/403/404/409/422/429/500. Structured error envelopes with request ids are `[planned]`.
 - Idempotency: unsafe requests accept `Idempotency-Key`; replay returns stored response `[planned]`.
@@ -309,6 +312,19 @@ complete reference, including Compose/container/script variables, is
 | GET/PATCH | `/household` `[built]` | read/update household name, timezone, FY start |
 | GET/POST | `/owners` · PATCH `/owners/{id}` `[built]` | owner list, add, edit/deactivate |
 | GET/POST | `/views` · PATCH/DELETE `/views/{id}` `[built]` | custom views (saved member groups): list, create, update name/members, remove; validated names/members, audit `view.*` |
+
+**OAuth 2.1 for MCP** `[built]`
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/.well-known/oauth-protected-resource` (+ `/mcp` aliases) | Protected Resource Metadata: canonical `/mcp/` resource, authorization server, scopes, documentation |
+| GET | `/.well-known/oauth-authorization-server` (+ `/.well-known/openid-configuration`) | Authorization-server metadata: endpoints, PKCE S256, public clients, scopes |
+| POST | `/oauth/register` | Dynamic public client registration (validated redirect URIs, no secret, least-privilege scopes) |
+| GET | `/oauth/authorize` | Browser authorization endpoint (validates request, redirects to login/consent) |
+| POST | `/oauth/token` | Authorization-code + PKCE exchange and refresh-token rotation (family revocation on reuse) |
+| POST | `/oauth/revoke` | RFC 7009 token-family revocation |
+| GET/POST | `/api/v1/oauth/consent` `[cookie + CSRF]` | Consent details and approve/deny decision (issues single-use hashed code) |
+| GET | `/api/v1/oauth/tokens` `[cookie]` | Signed-in user OAuth token grants (no hashes) |
+| DELETE | `/api/v1/oauth/tokens/{id}` `[cookie + CSRF]` | Revoke one OAuth grant family (ownership checked) |
 
 **Net worth** `[built]`
 | Method | Path | Purpose |
@@ -384,8 +400,8 @@ complete reference, including Compose/container/script variables, is
 
 - **SDK:** official `mcp` Python SDK v2 (`mcp.server.mcpserver.MCPServer`), mounted as Streamable HTTP ASGI at `/mcp/` (the app redirects `/mcp` → `/mcp/` with 307); target spec `2026-07-28`. The session-manager lifespan runs inside the FastAPI lifespan.
 - **State:** stateless HTTP session manager; opaque ids; cursor pagination; write tools accept `idempotency_key` `[planned]`.
-- **Scopes:** `wealth:read` (all reads), `wealth:write` (mutations). `tools/list` filtered by scope `[planned]`.
-- **Auth `[built interim]`:** static `WT_MCP_AUTH_TOKEN` bearer gate (`Authorization: Bearer`, constant-time compare; 401 with `WWW-Authenticate: Bearer`), disabled by `WT_MCP_ENABLED=false` (404). Production requires a ≥32-char token unless disabled (startup guardrail); development allows an empty token. OAuth 2.1 resource server with Protected Resource Metadata, PKCE and audience-bound tokens is `[planned]`. Client setup: `docs/API_AND_MCP.md`.
+- **Scopes `[built]`:** `wealth:read` (read tools/resources) and `wealth:write` (mutation tools), configurable via `WT_MCP_READ_SCOPE` / `WT_MCP_WRITE_SCOPE`. `tools/list` is filtered by the token scopes; per-tool and resource calls enforce the required scope (`403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope=...` when missing).
+- **Auth `[built]`:** OAuth 2.1 access tokens (`Authorization: Bearer wt_at_...`, hashed lookup, expiry, revocation, audience and active-user checks) plus the optional static `WT_MCP_AUTH_TOKEN` fallback (constant-time compare; legacy full scopes, explicit `household_id` accepted for compatibility). `401` challenges include `resource_metadata="<base>/.well-known/oauth-protected-resource"` and `scope="wealth:read wealth:write"`; invalid/expired tokens use `error="invalid_token"`, and non-ASCII bearer headers are rejected safely. `WT_MCP_ENABLED=false` returns `404` for all MCP access. Production allows OAuth-only with an empty static token (still requires explicit https `WT_PUBLIC_BASE_URL`); a configured static token must be ≥32 chars. Development with an empty static token keeps local unauthenticated use; missing request auth context defaults fail-closed (no implicit read/write scopes), and unknown tool names require write scope. OAuth tool calls always bind to the token household: a supplied mismatching `household_id` is rejected with a tool error, and asset/loan resources are checked against the same household. MCP write tools audit with `source="agent"` and OAuth client name as actor. Client setup: `docs/API_AND_MCP.md`.
 
 ### 8.1 Tool catalogue
 | Tool | Scope | Input | Behaviour |
@@ -404,7 +420,7 @@ complete reference, including Compose/container/script variables, is
 | `record_prepayment` | write | `loan_id, amount_paise, mode?` | recast schedule (date <= today, non-decreasing, <= outstanding) |
 | `close_loan` | write | `loan_id, final_payment_paise?, closure_type?` | close/archive |
 
-Planned tools: `get_net_worth_history`, `get_upcoming_obligations`, `list_insurance_policies`, `create_insurance_policy`, `record_premium_payment`, `update_monthly_income`.
+OAuth tool calls may omit `household_id` (the token household is used); static/non-OAuth callers may still pass `household_id` with the legacy default of 1. Planned tools: `get_net_worth_history`, `get_upcoming_obligations`, `list_insurance_policies`, `create_insurance_policy`, `record_premium_payment`, `update_monthly_income`.
 Not exposed: hard delete, import/export, settings, user/token management.
 
 ### 8.2 Resources
@@ -422,7 +438,7 @@ Not exposed: hard delete, import/export, settings, user/token management.
 
 ---
 
-## 9. Auth & security `[built baseline; OAuth 2.1 / invites / 2FA planned]`
+## 9. Auth & security `[built baseline incl. OAuth 2.1; invites / 2FA planned]`
 
 **Full security documentation: `docs/SECURITY.md`.** The web-session baseline is built:
 - Email + password; **Argon2id** (time=3, memory=64 MiB, parallel=4); secrets masked via Pydantic
@@ -438,18 +454,50 @@ Not exposed: hard delete, import/export, settings, user/token management.
   `WT_ALLOWED_ORIGINS`).
 - Security middleware: production HTTPS→307 redirect, HSTS on secure responses, strict CSP in
   production, `nosniff`/`DENY`/`Referrer-Policy`/`Permissions-Policy`/COOP/noindex, and
-  `Cache-Control: no-store` for `/api`, `/mcp` and HTML. Production config guardrails fail
-  closed on weak secret, `auto_create_tables=true`, or missing MCP token.
+  `Cache-Control: no-store` for `/api`, `/oauth`, `/.well-known/oauth-*`, `/mcp` and HTML.
+  Production config guardrails fail closed on weak secret, `auto_create_tables=true`, missing
+  explicit https `WT_PUBLIC_BASE_URL`, or a configured static MCP token shorter than 32 chars.
 - First-run registration only when no user exists (409 after).
-- **MCP interim gate**: `WT_MCP_AUTH_TOKEN` bearer token (constant-time check) when set;
-  disabled via `WT_MCP_ENABLED=false`; production requires a ≥32-char token unless disabled
-  (development allows local unauthenticated use). OAuth 2.1 below is still pending.
+- **MCP auth**: OAuth 2.1 access tokens and optional static `WT_MCP_AUTH_TOKEN` fallback
+  (constant-time check) when set; disabled via `WT_MCP_ENABLED=false`; production allows
+  OAuth-only with empty static token (explicit https `WT_PUBLIC_BASE_URL` required), and a
+  configured static token must be ≥32 chars (development allows local unauthenticated use).
+  OAuth tokens are opaque random strings stored SHA-256-hashed with canonical `/mcp/`
+  audience, scopes, user/household binding, expiry and revocation; refresh rotation revokes
+  the previous access token and reuse revokes the whole token family.
 
-**OAuth 2.1 for MCP `[planned]`**
-- Resource server metadata: `/.well-known/oauth-protected-resource` (resource = canonical `/mcp` URI, authorization servers, scopes).
-- Authorization code + PKCE (S256) with consent screen; refresh tokens; access tokens JWT or opaque (hashed at rest), audience-bound, short TTL.
-- Scopes `wealth:read`, `wealth:write`; least-privilege consent; revocation in Settings → Agent access.
-- Local CLI/stdio agents may use a revocable PAT (`agent_tokens`, hashed) with the same scopes `[optional]`.
+**OAuth 2.1 for MCP `[built]`**
+- Protected Resource Metadata at `/.well-known/oauth-protected-resource` (plus path-specific
+  aliases) lists canonical resource `<base>/mcp/`, authorization server `<base>`, supported
+  scopes and documentation. Authorization server metadata at
+  `/.well-known/oauth-authorization-server` advertises endpoints, `S256` PKCE and public
+  clients (`token_endpoint_auth_method=none`).
+- Dynamic public client registration (`POST /oauth/register`) validates redirect URIs (HTTPS
+  or loopback HTTP only, no fragments/credentials/wildcards, unique, 1–10 entries), limits
+  grant types to `authorization_code`/`refresh_token`, rejects client secrets and defaults to
+  least-privilege `wealth:read`.
+- Authorization code + mandatory PKCE `S256`: `GET /oauth/authorize` redirects unauthenticated
+  browsers to `/login?next=...` (SPA `next` validation rejects off-origin/control/auth-loop
+  targets, preserves `next` through Register and does a full-page navigation for backend
+  `/oauth/authorize`) and signed-in users to the SPA consent screen `/oauth/consent`;
+  `GET/POST /api/v1/oauth/consent` (cookie + CSRF) returns validated decision fields and
+  issues a single-use 10-minute hashed code bound to client, user, household, redirect URI,
+  scopes, audience and token family. Repeated query/form/JSON parameters are rejected
+  `invalid_request`. `POST /oauth/token` exchanges code + verifier, rotates refresh tokens
+  (revoking the previous access token) and revokes families on reuse; replay of a used code
+  revokes the family issued by its first exchange; `POST /oauth/revoke` revokes a token family
+  (missing public-client `client_id` allowed; mismatch is a 200 no-op).
+- Access/refresh tokens use configurable TTLs (`WT_ACCESS_TOKEN_TTL_MIN=30`,
+  `WT_REFRESH_TOKEN_TTL_DAYS=30`) and never log plaintext. Expired codes/tokens are purged
+  opportunistically on consent/token/revocation operations. `GET /api/v1/oauth/tokens`
+  lists the signed-in user OAuth grants (no hashes) and `DELETE /api/v1/oauth/tokens/{id}`
+  revokes a family. OAuth register/token/consent/revoke endpoints enforce per-IP in-process
+  rate limits and request body caps; dynamic registration remains unauthenticated per RFC
+  7591 and needs TLS/network exposure review. Full Agent access management UI remains Batch 2.
+- Scopes `wealth:read`/`wealth:write` filter `tools/list` and are enforced per tool/resource
+  call; MCP tools bind to the OAuth token household and reject mismatched `household_id`.
+- Local CLI/stdio agents may use a revocable PAT (`agent_tokens`, hashed) with the same scopes
+  `[optional/planned]`.
 
 **Tenant isolation**
 - Every query filters by `household_id` derived from the session/token. No request body/query may override it.
@@ -549,8 +597,8 @@ the reminder job adds monthly stale notifications using the same valuation rule.
 |---|---|---|
 | Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
 | Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
-| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import for eight modules, upcoming obligations, stale valuations, reminder notifications; **built, 279 tests total** |
-| MCP contract | ASGI wrapper + endpoint tests | bearer gate 401/503/404, `/mcp` → `/mcp/` redirect; full MCP client tool-call tests `[planned]` |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import for eight modules, upcoming obligations, stale valuations, notifications; reminder windows/dedupe/email mocks; **built, 319 tests total** |
+| MCP contract | ASGI wrapper + endpoint tests | OAuth/static bearer auth (401/404, no 503 production anonymous), `/mcp` → `/mcp/` redirect, scope-filtered `tools/list`, per-call 403 `insufficient_scope`, unknown-tool write fallback, fail-closed missing context, household binding/cross-household denial, resources, static fallback, agent audit actor/source; `tests/integration/test_oauth_mcp.py` `[built]` |
 | Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build |
 | Migration | Alembic on disposable SQLite (CI); PostgreSQL via `just migrate` | fresh upgrade creates schema; app-level migration checks in `VALIDATION.md` |
 | Quality gates | `ruff`, `mypy` (strict checks on domain), `tsc --noEmit`, pytest | `.github/workflows/ci.yml` (`just check`) |
@@ -571,13 +619,13 @@ See [`VALIDATION.md`](VALIDATION.md) for the detailed test map and manual/UI smo
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + ten migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split, custom views, monthly investment amount);
+**Built & tested:** scaffold/tooling; domain layer; models + eleven migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split, custom views, monthly investment amount, OAuth 2.1 clients/codes/tokens);
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
 owners, change password, session list/revoke); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **268 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **308 backend tests**;
 security baseline (Argon2id policy + SecretStr masking + login throttling, secure cookies, CSRF +
 Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
 interim MCP bearer gate; `docs/SECURITY.md`); open-source packaging and home-lab deployment (MIT license,
@@ -610,7 +658,7 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 10:00 IST, and **monthly income per family member**.
 
 **Next / known gaps (in order):**
-1. OAuth 2.1 for MCP (resource-server metadata, PKCE flow, scopes `wealth:read`/`wealth:write`) + agent-access endpoints/UI.
+1. Agent-access management UI / REST agent-token management (Batch 2; OAuth 2.1 flow, consent UI and token list/revoke API are built).
 2. User invites (separate logins per family member), password reset, session-management UI, TOTP 2FA.
 3. Remaining automation: recurring monthly investment creation/postponement and optional password-reset emails. Daily reminders (EMI/premium/maturity/valuation/stale), in-app notifications, optional Resend-compatible email digests and the 08:00 IST job are built. Metal rates use GoodReturns retail pages for the configured city (Chennai default via `WT_METAL_GOODRETURNS_CITY`; explicit URL overrides available; spot provider via `WT_METAL_PROVIDER=spot`); markup/duty calculation and additional retail providers remain optional.
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
@@ -630,5 +678,5 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 - **Types:** currently hand-maintained in `apps/web/src/api.ts`; generating a TypeScript client from FastAPI's OpenAPI (`openapi-typescript` / `orval`) in CI is `[planned]`.
 - **Errors:** read `detail`; 401 → login redirect; 403/422/400 → inline error text (no separate permission toast yet).
 - **Money:** API returns paise integers; the UI formats with the same Indian rules (`format_inr` / `format_compact`) — a TS port of `domain/formatting.py`.
-- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (owners, custom views, income, metal rates, import & export; agent access/sessions UI planned; change password), Login `/login`, Register `/register`.
+- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (owners, custom views, income, metal rates, import & export, sessions, change password; Agent access management UI planned), Login `/login` (supports safe `next` return for OAuth), Register `/register`, OAuth consent `/oauth/consent`.
 - **Dev orchestration `[built]`:** `just dev` = `.env` + `uv sync` + Postgres (`docker-compose.development.yml`) + migrations + `npm ci` + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just serve` builds the SPA and serves everything on `:8000`. Contributor guide: `docs/DEVELOPMENT.md`.

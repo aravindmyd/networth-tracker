@@ -722,6 +722,11 @@ export const api = {
   revokeSession: (id: number) =>
     request<{ status: string }>(`/auth/sessions/${id}`, { method: 'DELETE' }),
 
+  oauthConsent: (params: URLSearchParams) =>
+    request<OAuthConsentDetails>(`/oauth/consent?${params.toString()}`),
+  decideOAuthConsent: (body: OAuthConsentDecisionInput) =>
+    request<{ redirect_to: string }>('/oauth/consent', { method: 'POST', body }),
+
   // Net worth
   netWorth: (owner?: string, viewId?: number | null) => {
     const query = new URLSearchParams();
@@ -910,3 +915,35 @@ export const api = {
       { method: 'POST', rawBody: csv, contentType: 'text/csv; charset=utf-8' },
     ),
 };
+
+export interface OAuthConsentScopeDetail {
+  scope: string;
+  label: string;
+  description: string;
+}
+
+export interface OAuthConsentDetails {
+  client_id: string;
+  client_name: string;
+  redirect_uri: string;
+  resource: string;
+  scopes: string[];
+  scope_details: OAuthConsentScopeDetail[];
+  state: string | null;
+  response_type: string;
+  code_challenge: string;
+  code_challenge_method: string;
+  user: { email: string; name: string };
+}
+
+export interface OAuthConsentDecisionInput {
+  response_type: string;
+  client_id: string;
+  redirect_uri: string;
+  scope?: string | null;
+  state?: string | null;
+  code_challenge: string;
+  code_challenge_method: string;
+  resource?: string | null;
+  decision: 'approve' | 'deny';
+}

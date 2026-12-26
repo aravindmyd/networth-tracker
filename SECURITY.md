@@ -34,7 +34,7 @@ your image after security updates.
 
 The full security model — password transport (HTTPS + server-side Argon2id), password policy,
 session cookies, CSRF/Origin checks, login throttling, security headers/CSP, production
-guardrails, MCP bearer gate, and the list of still-pending controls — is documented in
+guardrails, MCP OAuth 2.1/static-fallback authentication, and the list of still-pending controls — is documented in
 **[`docs/SECURITY.md`](docs/SECURITY.md)**.
 
 Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
@@ -42,9 +42,12 @@ Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
 
 ### Important current limitations (0.1.x)
 
-- **MCP authentication is an interim static bearer token** (`WT_MCP_AUTH_TOKEN`), shared by
-  all MCP callers. OAuth 2.1 with scopes and per-token household binding is not implemented.
-  Keep MCP on a private network or set `WT_MCP_ENABLED=false`.
+- **MCP authentication supports OAuth 2.1** (PKCE, scoped `wealth:read`/`wealth:write`,
+  consent screen, hashed/rotating/revocable tokens, household binding) plus an optional
+  shared static bearer token (`WT_MCP_AUTH_TOKEN`) for compatibility. Production requires an
+  explicit https `WT_PUBLIC_BASE_URL`; dynamic registration is unauthenticated by design but
+  rate limited/body capped, and the Agent Access management UI is pending. Keep MCP behind
+  TLS/network controls until reviewed, or set `WT_MCP_ENABLED=false`.
 - **Single owner login per household.** User invites, separate family member logins, password
   reset, session-management UI and TOTP 2FA are not implemented yet.
 - **Run behind HTTPS.** Production mode forces `Secure` cookies and HTTPS redirect; do not

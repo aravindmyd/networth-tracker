@@ -100,3 +100,54 @@ def test_email_settings_read_environment(monkeypatch):
     assert settings.email_configured is True
     assert "re_env_key" not in repr(settings)
     assert "re_env_key" not in settings.model_dump_json()
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("", ""),
+        ("   ", ""),
+        ("https://wealth.example.com/", "https://wealth.example.com"),
+        ("http://localhost:8000/", "http://localhost:8000"),
+    ],
+)
+def test_public_base_url_normalisation(value, expected):
+    assert Settings(_env_file=None, public_base_url=value).public_base_url == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "wealth.example.com",
+        "ftp://wealth.example.com",
+        "http://wealth.example.com",
+        "http://localhost.evil.example",
+        "https://user:pass@wealth.example.com",
+        "https://wealth.example.com/path",
+        "https://wealth.example.com?x=1",
+        "https://wealth.example.com/#fragment",
+        "https://exa mple.com",
+        "https://example.com\t",
+        " https://wealth.example.com",
+        "https://wealth.example.com:99999",
+        "https://wealth.example.com:0",
+        "https://wealth.example.com:abc",
+        "https://wealth.example.com:",
+        "https://*.example.com",
+        "https://wealth.example.com\\evil",
+    ],
+)
+def test_public_base_url_rejects_non_origins(value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, public_base_url=value)
+
+
+def test_oauth_token_ttls_are_bounded():
+    settings = Settings(_env_file=None)
+    assert settings.access_token_ttl_min == 30
+    assert settings.refresh_token_ttl_days == 30
+    for value in (0, -1, 1441):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, access_token_ttl_min=value)
+    for value in (0, -1, 3651):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, refresh_token_ttl_days=value)

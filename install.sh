@@ -175,7 +175,7 @@ collect_config() {
         info "Install dir : ${INSTALL_DIR}"
         info "App URL     : https://localhost:${WT_HTTPS_PORT} (accept the local certificate once)"
         info "Timezone    : ${TZ}"
-        info "MCP server  : enabled (bearer token generated)"
+        info "MCP server  : enabled (OAuth 2.1 + static fallback token generated)"
     else
         USE_DEFAULTS=false
         printf "\n"
@@ -271,10 +271,17 @@ do_install() {
         WT_MCP_ENABLED=$(env_value .env WT_MCP_ENABLED)
         WT_MCP_ENABLED="${WT_MCP_ENABLED:-true}"
     else
-        local secret_key postgres_password mcp_token
+        local secret_key postgres_password mcp_token public_base_url port_suffix
         secret_key=$(gen_hex 32)
         postgres_password=$(gen_hex 18)
         mcp_token=$(gen_hex 32)
+        port_suffix=":${WT_HTTPS_PORT}"
+        [ "$WT_HTTPS_PORT" = "443" ] && port_suffix=""
+        if [ "$WT_DOMAIN" = "localhost" ]; then
+            public_base_url="https://localhost${port_suffix}"
+        else
+            public_base_url="https://${WT_DOMAIN}${port_suffix}"
+        fi
 
         info "Writing .env"
         umask 077
@@ -293,6 +300,9 @@ POSTGRES_PASSWORD=${postgres_password}
 POSTGRES_DB=wealthtracker
 WT_MCP_ENABLED=${WT_MCP_ENABLED}
 WT_MCP_AUTH_TOKEN=${mcp_token}
+WT_PUBLIC_BASE_URL=${public_base_url}
+WT_ACCESS_TOKEN_TTL_MIN=30
+WT_REFRESH_TOKEN_TTL_DAYS=30
 EOF
         chmod 600 .env
         umask 022

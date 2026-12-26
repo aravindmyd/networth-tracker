@@ -70,6 +70,7 @@ WT_HTTPS_PORT=8443
 WT_APP_PORT=8000
 WT_SECRET_KEY=$(openssl rand -hex 32)
 POSTGRES_PASSWORD=$(openssl rand -hex 18)
+WT_PUBLIC_BASE_URL=https://localhost:8443
 WT_MCP_AUTH_TOKEN=$(openssl rand -hex 32)
 EOF
 chmod 600 .env
@@ -102,7 +103,7 @@ Wealth Tracker shows XIRR per asset and a money-weighted **Portfolio XIRR** on t
 
 ## AI Assistants (MCP)
 
-Wealth Tracker exposes a built-in [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server at `/mcp/`, so AI assistants like Claude, Cursor or pi can read your ledger and record entries programmatically. Point your MCP client at `https://your-host:8443/mcp/` with the Bearer token from `.env` (`WT_MCP_AUTH_TOKEN`) and ask things like *"what is my net worth?"* or *"list my active loans"*. MCP uses a static bearer token for now (OAuth 2.1 is planned); keep it private or disable it with `WT_MCP_ENABLED=false`.
+Wealth Tracker exposes a built-in [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server at `/mcp/`, so AI assistants like Claude, Cursor or pi can read your ledger and record entries programmatically. Point your MCP client at `https://your-host:8443/mcp/` and connect with OAuth 2.1 (Protected Resource Metadata, PKCE authorization-code flow, browser consent, scoped `wealth:read`/`wealth:write`, revocable household-bound tokens), or keep the optional static bearer token in `.env` (`WT_MCP_AUTH_TOKEN`) as a legacy fallback. Production requires an explicit https `WT_PUBLIC_BASE_URL` (set by installer/bootstrap and Compose); leave `WT_MCP_AUTH_TOKEN` empty for OAuth-only MCP or set `WT_MCP_ENABLED=false` to disable MCP entirely.
 
 See [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) for client configuration, tools and proxy notes.
 
@@ -136,7 +137,7 @@ Also see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CO
 - 🔐 **Security vulnerabilities** — report privately, see [`SECURITY.md`](SECURITY.md)
 - 🤝 **Contributing** — read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md); good first issues are labeled
 
-> **Project status:** early (0.1.x) but actively used. Multi-user invites, OAuth 2.1 for MCP, password reset, 2FA and CSV/Excel importers are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+> **Project status:** early (0.1.x) but actively used. Multi-user invites, Agent Access management UI, password reset, 2FA and CSV/Excel importers are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
 
 ## License
 

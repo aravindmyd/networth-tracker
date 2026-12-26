@@ -128,6 +128,7 @@ def test_bootstrap_script_generates_secrets_and_preserves_existing(tmp_path):
     assert len(values["WT_SECRET_KEY"]) == 64
     assert len(values["POSTGRES_PASSWORD"]) == 36
     assert len(values["WT_MCP_AUTH_TOKEN"]) == 64
+    assert values["WT_PUBLIC_BASE_URL"] == "https://localhost:8443"
     assert values["WT_DATABASE_URL"] == (
         f"postgresql+asyncpg://wealth:{values['POSTGRES_PASSWORD']}@localhost:5432/wealthtracker"
     )

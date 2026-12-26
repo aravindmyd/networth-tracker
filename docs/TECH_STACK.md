@@ -8,8 +8,8 @@ Chosen technologies and current implementation notes.
 | Web/API | FastAPI (async) + Pydantic v2 | one process serves REST, MCP and the built SPA |
 | Frontend | React 19 + TypeScript + Vite (SPA), React Router 7 | hand-rolled CSS design system; typed `fetch` wrapper; no UI kit/state library |
 | Design system | Clean compact UI: Inter typography, white canvas, `#387ED1` primary, bordered cards, responsive mobile shell | see [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md) |
-| MCP | official `mcp` Python SDK v2 (`MCPServer`) | Streamable HTTP at `/mcp/`; interim bearer-token gate, OAuth 2.1 planned |
-| Auth (web) | email + password sessions | Argon2id, server-side hashed session tokens, HttpOnly cookie + CSRF double-submit, login throttling; MCP OAuth 2.1 / invites / 2FA planned |
+| MCP | official `mcp` Python SDK v2 (`MCPServer`) | Streamable HTTP at `/mcp/`; OAuth 2.1 (PKCE, consent, scopes, hashed/revocable household-bound tokens) + static bearer fallback |
+| Auth (web) | email + password sessions | Argon2id, server-side hashed session tokens, HttpOnly cookie + CSRF double-submit, login throttling; MCP OAuth 2.1 built; invites, password reset, 2FA and Agent Access UI planned |
 | Database | PostgreSQL + SQLAlchemy 2.0 (async, `asyncpg`) + Alembic | SQLite (`aiosqlite`) for tests and zero-Docker fallback; money as integer paise (`BigInteger`) |
 | Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST), month-end snapshots (last day 23:55 IST), daily reminders/in-app notifications (08:00 IST) |
 | Email | Resend-compatible API via `httpx` (optional) | reminder digests when `WT_EMAIL_API_KEY` is configured; skipped gracefully when blank; password reset planned |

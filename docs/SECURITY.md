@@ -1,7 +1,7 @@
 # Security
 
 This document records the security model, the hardening implemented so far, how to deploy
-securely, and what is still pending (OAuth 2.1 for MCP, invites, password reset, 2FA).
+securely, and what is still pending (invites, password reset, 2FA, agent-access management UI).
 
 ## 1. Passwords in sign-in / sign-up requests
 
@@ -99,24 +99,85 @@ At startup, `WT_ENVIRONMENT=production` fails closed unless:
 - `WT_SECRET_KEY` is set to a non-default value of at least 32 characters;
 - `WT_AUTO_CREATE_TABLES=false` (apply migrations with `just migrate`; the Compose entrypoint
   runs `wealth-tracker migrate` on startup);
-- `WT_MCP_AUTH_TOKEN` is at least 32 characters if MCP is enabled, or `WT_MCP_ENABLED=false`.
+- `WT_PUBLIC_BASE_URL` is set to the canonical public https origin (required so OAuth
+  metadata and token audience cannot be Host-header poisoned);
+- if MCP is enabled and `WT_MCP_AUTH_TOKEN` is set, the static fallback is at least 32
+  characters. Leave it empty for OAuth-only MCP or set `WT_MCP_ENABLED=false` (which also
+  disables OAuth).
 Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECURE`.
 
-### MCP endpoint (interim gate)
-OAuth 2.1 is still pending. Until then:
-- The endpoint is mounted at `/mcp/`; a request to `/mcp` is redirected (307) to `/mcp/` so
-  clients that omit the trailing slash work.
-- If `WT_MCP_AUTH_TOKEN` is set, every `/mcp/...` request must send
-  `Authorization: Bearer <token>` (constant-time compare). Missing/wrong token → 401 with
-  `WWW-Authenticate: Bearer`.
-- If empty: development allows local unauthenticated MCP use; production fails closed (startup
-  error; requests return 503 if reached).
-- `WT_MCP_ENABLED=false` disables the endpoint (404).
-- `install.sh` and `scripts/bootstrap.sh` generate a random 64-hex-character token for Docker Compose; store
-  it only in `.env` and trusted client configuration.
-- MCP tools currently take `household_id` arguments and assume a single-household deployment;
-  OAuth tokens and tenant binding are part of the pending OAuth milestone. Do not expose MCP
-  to untrusted networks until OAuth 2.1 is implemented.
+### MCP endpoint (OAuth 2.1 + static fallback)
+- The endpoint is mounted at `/mcp/`; `/mcp` redirects (307) to `/mcp/`.
+- Protected Resource Metadata at `/.well-known/oauth-protected-resource` (with `/mcp`
+  path aliases) advertises the canonical `<base>/mcp/` resource, authorization server
+  `<base>`, `wealth:read`/`wealth:write` scopes, Bearer header method and documentation.
+  Authorization-server metadata at `/.well-known/oauth-authorization-server` advertises
+  authorization, token, registration and revocation endpoints, `S256` PKCE and public
+  clients (`token_endpoint_auth_method=none`). Production requires explicit
+  `WT_PUBLIC_BASE_URL` (https) so metadata and token audience cannot be poisoned via the
+  Host header; development derives it from the request origin.
+- MCP OAuth clients dynamically register with `POST /oauth/register` (public PKCE clients,
+  no client secret). Redirect URIs are validated at registration and matched exactly:
+  HTTPS or HTTP only on loopback hosts (`localhost`, `127.0.0.1`, `::1`), 1–10 unique
+  entries, no fragments, credentials or wildcards. Grant types are limited to
+  `authorization_code` + optional `refresh_token`; scopes must be supported and default to
+  least-privilege `wealth:read`. Registration, token, consent and revocation endpoints are
+  rate limited per client IP (`WT_OAUTH_*_MAX_REQUESTS` / window, 429 + `Retry-After`,
+  in-process single-worker limiter) and capped by `WT_OAUTH_MAX_BODY_BYTES` (413).
+- Authorization code flow: `GET /oauth/authorize` validates client, exact redirect URI,
+  `response_type=code`, mandatory PKCE `S256`, requested scopes and optional canonical
+  resource. Repeated query/form/JSON keys are rejected as `invalid_request` to prevent
+  parameter-smuggling confusion. Unauthenticated browsers redirect to `/login?next=...`;
+  the SPA validates `next` as same-origin, preserves it through Register and performs a
+  full-page navigation for backend `/oauth/authorize` paths. Signed-in users land on the
+  consent screen `/oauth/consent` (backed by cookie + CSRF protected `GET/POST
+  /api/v1/oauth/consent`, which returns validated fields for the decision payload).
+  Approving creates a single-use 10-minute authorization code bound to client, user,
+  household, redirect URI, scopes, audience and token family; the code itself is stored
+  only as a SHA-256 hash. Denial redirects with `error=access_denied`. Replaying an already
+  used code revokes the token family issued by the first exchange.
+- `POST /oauth/token` exchanges codes (PKCE verifier checked against the stored S256
+  challenge, redirect URI/client matched, code consumed atomically) and refreshes tokens.
+  Refresh tokens rotate on every use AND the previous access token in the family is revoked;
+  reuse of a rotated refresh token revokes the entire token family. Access tokens default
+  to 30 minutes (`WT_ACCESS_TOKEN_TTL_MIN`) and refresh tokens to 30 days
+  (`WT_REFRESH_TOKEN_TTL_DAYS`). Tokens are opaque random strings stored only as SHA-256
+  hashes with kind, family, client, user, household, scopes, canonical `/mcp/` audience,
+  expiry, revocation and last-used timestamp; plaintext values appear only in the token
+  response and are never logged or stored. Expired auth codes/tokens are purged
+  opportunistically on consent/token/revocation operations (no extra migration/job).
+- `POST /oauth/revoke` revokes the token family. RFC 7009 public-client nuance: a matching
+  `client_id` is required to revoke when provided; a mismatched `client_id` is a 200 no-op,
+  while omission of `client_id` still revokes based on possession of the token secret.
+  `GET /api/v1/oauth/tokens` lists the signed-in user grants without hashes and
+  `DELETE /api/v1/oauth/tokens/{id}` revokes a family (ownership checked, CSRF protected).
+- MCP resource server: `Authorization: Bearer wt_at_...` validates hash, expiry, revocation,
+  active user, canonical audience (explicit `WT_PUBLIC_BASE_URL` in production; request
+  origin in development) and scopes. Missing/invalid/expired/revoked tokens return `401`
+  with `WWW-Authenticate: Bearer ... resource_metadata="<base>/.well-known/oauth-protected-resource", scope="wealth:read wealth:write"`
+  (invalid tokens add `error="invalid_token"`). Non-ASCII bearer credentials are rejected
+  safely (constant-time byte comparison for the static fallback).
+- Scopes: read tools/resources require `wealth:read`, write tools require `wealth:write`.
+  `tools/list` is filtered to the token grants; a per-call scope denial returns HTTP `403`
+  with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<required>"` and an
+  `insufficient_scope` JSON error. Unknown tool names require write scope (fail closed);
+  missing request auth context denies all tools/resources instead of granting read+write.
+  Write-only/read-only tokens cannot call tools or resources outside their scope.
+- Household binding and audit: OAuth MCP tool calls always operate on the token household.
+  Supplying a different `household_id` returns a tool error, and assets/loans belonging to
+  another household are treated as not found (reads, writes and resources). MCP write
+  tools record audit events with `source="agent"` and the OAuth client name as actor (the
+  UI shows that marker); static fallback writes use `source="agent"` without a client name.
+  The interim static token keeps legacy explicit-`household_id` behavior for compatibility.
+- Interim static fallback: when `WT_MCP_AUTH_TOKEN` is set, that shared Bearer token is
+  accepted (constant-time compare) with full read+write scopes alongside OAuth tokens.
+  Production allows OAuth-only MCP with the static token empty; a configured static token
+  must be >=32 chars. `WT_MCP_ENABLED=false` disables all MCP/OAuth access (404).
+  Development with an empty static token still permits local unauthenticated MCP use;
+  production with no bearer token returns 401 OAuth/static challenges instead of 503.
+- Dynamic registration is unauthenticated by design (RFC 7591); it is rate limited and body
+  capped, but can still create client records. Restrict network exposure or add a proxy
+  rate limit/WAF if publicly exposed. The in-process OAuth limiter assumes a single worker.
 
 ### Other
 - Tenant isolation: every REST query scopes by the authenticated user's `household_id` (except
@@ -209,7 +270,15 @@ OAuth 2.1 is still pending. Until then:
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` | 5 | failed attempts per IP+email per window |
 | `WT_AUTH_LOGIN_WINDOW_SECONDS` | 300 | throttling window |
 | `WT_MCP_ENABLED` | true | false disables `/mcp` |
-| `WT_MCP_AUTH_TOKEN` | empty | interim Bearer token; required ≥32 chars in production if MCP enabled |
+| `WT_MCP_AUTH_TOKEN` | empty | optional shared Bearer fallback; if set in production (MCP enabled) must be ≥32 chars; empty allows OAuth-only |
+| `WT_PUBLIC_BASE_URL` | empty | required in production: explicit canonical https origin for OAuth issuer/resource metadata and token audience |
+| `WT_ACCESS_TOKEN_TTL_MIN` | 30 | OAuth access token lifetime in minutes (1–1440) |
+| `WT_REFRESH_TOKEN_TTL_DAYS` | 30 | OAuth refresh token lifetime in days (1–3650) |
+| `WT_OAUTH_MAX_BODY_BYTES` | 65536 | OAuth/consent POST body cap (413 above limit) |
+| `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` | 60 | Per-IP OAuth rate-limit window (in-process) |
+| `WT_OAUTH_REGISTER_MAX_REQUESTS` | 60 | Registration requests per IP/window |
+| `WT_OAUTH_TOKEN_MAX_REQUESTS` | 300 | Token/revocation requests per IP/window |
+| `WT_OAUTH_CONSENT_MAX_REQUESTS` | 60 | Consent decisions per IP/window |
 | `WT_AUTO_CREATE_TABLES` | true | production must be false |
 
 ## 4. Production checklist
@@ -224,9 +293,11 @@ The fastest secure path is the bundled Compose stack (`./install.sh`, or
 2. Use production mode with a random 32+ character `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES=false`,
    `WT_FORCE_HTTPS=true` (default in prod), and a real `WT_DATABASE_URL`. `install.sh`,
    `scripts/bootstrap.sh` and `docker-compose.yml` do this for you. Verify `.env` permissions (`600`) and never commit it.
-3. Choose MCP: keep the generated random `WT_MCP_AUTH_TOKEN` (≥32 chars) for trusted agents
-   only, or set `WT_MCP_ENABLED=false` until OAuth 2.1 is ready. Do not expose `/mcp/` to the
-   internet.
+3. Choose MCP: OAuth 2.1 with PKCE, scopes and consent is built for per-user agents; keep the
+   generated random `WT_MCP_AUTH_TOKEN` (≥32 chars) for legacy trusted clients, or set
+   `WT_MCP_ENABLED=false` to disable MCP entirely. Set `WT_PUBLIC_BASE_URL` if the public
+   origin differs from the request Host. Review dynamic client registration exposure before
+   opening `/mcp/` to untrusted networks.
 4. Run migrations automatically via the container entrypoint (`WT_RUN_MIGRATIONS=true` in
    Compose) or `wealth-tracker migrate` / `just migrate`; schedule `scripts/backup.sh`
    (gzipped `pg_dump` with retention) and copy backups off-host.
@@ -246,17 +317,31 @@ register/login/change-password policy and compatibility for existing short passw
 flags (`HttpOnly`, `SameSite=Lax`, Secure option, non-HttpOnly CSRF), login rate limiting (429 +
 Retry-After, clear on success), CSRF token + Origin rejection (evil origin, same-origin, dev Vite
 origin, cross-site login), security headers/no-store/HSTS/CSP, HTTPS redirect in middleware,
-production configuration guardrails, MCP bearer-token gate (401/404/503/200 wrapper + actual
-`/mcp/` endpoint and `/mcp` redirect), and password change policy. Packaging/CLI tests in
-`tests/integration/test_packaging.py` cover the example env file and migration CLI; CI also
-builds the wheel and Docker image.
+production configuration guardrails (OAuth-only and explicit https public base), MCP
+bearer-token gate (401 challenges, non-ASCII header handling, production OAuth-only 401,
+actual `/mcp/` endpoint and `/mcp` redirect), and password change policy.
+`tests/integration/test_oauth_mcp.py` covers OAuth metadata, dynamic client registration and
+redirect validation, authorization login/consent/deny, logged-out authorize -> login -> consent
+flow, duplicate parameter rejection, validated consent field submission, PKCE
+valid/invalid/expired/reused codes (replay revokes family), token hashing and TTLs, refresh
+rotation/reuse/scope narrowing/expiry and previous-access revocation, access expiry,
+revocation and token management (including RFC 7009 client_id nuance), OAuth rate limits and
+body caps, opportunistic expired code/token cleanup, `WWW-Authenticate` challenges,
+scope-filtered `tools/list` and per-call 403 denials, unknown-tool fail-closed scope,
+fail-closed default auth context, OAuth household binding and cross-household
+asset/loan/resource denial, resource scope checks for read/write/other-household tokens,
+static-token fallback with non-ASCII header handling, agent audit actor/source, and
+`WT_MCP_ENABLED=false`. `tests/integration/test_oauth_migration.py` verifies fresh upgrade,
+downgrade/re-upgrade, upgrading existing data, FK/nullability/unique-index metadata and model
+DDL compilation for SQLite and PostgreSQL (live PostgreSQL execution remains pending).
+`apps/web/tests/navigation.test.mjs` tests `next` open-redirect hardening and backend-path
+detection; packaging/CLI tests cover the example env file and migration CLI.
 
 ## 6. Still pending (security-focused auth milestones)
 
-- OAuth 2.1 resource server for MCP (metadata, PKCE authorization-code flow, scopes
-  `wealth:read`/`wealth:write`, agent-access UI, token revocation, per-token household binding).
-  The static `WT_MCP_AUTH_TOKEN` gate is only an interim measure and is shared across all MCP
-  callers.
+- Agent-access management UI (Batch 2; OAuth 2.1 flow, consent UI, token list/revoke API and
+  MCP household-bound scopes are built) and optional REST PAT (`agent_tokens`) issuance.
+  The static `WT_MCP_AUTH_TOKEN` fallback remains shared across legacy callers.
 - User invites / separate logins for family members; role enforcement beyond `owner`.
 - Password reset / forgot-password flow (requires email) and forced rotation for legacy weak
   passwords.

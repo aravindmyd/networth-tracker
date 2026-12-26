@@ -12,12 +12,14 @@ from wealthtracker.api.routes import (
     insurance,
     metal_rates,
     notifications,
+    oauth,
     upcoming,
     views,
 )
 
 router = APIRouter()
 router.include_router(auth.router)
+router.include_router(oauth.router)
 router.include_router(account.router)
 router.include_router(core.router)
 router.include_router(insurance.router)

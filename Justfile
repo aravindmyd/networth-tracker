@@ -41,6 +41,9 @@ ui-install:
 ui-build: ui-install
 	cd apps/web && npm run build
 
+ui-test:
+	cd apps/web && npm run test:navigation
+
 ui-dev:
 	cd apps/web && npm run dev -- --host 0.0.0.0 --port 5173
 
@@ -70,7 +73,7 @@ typecheck:
 	uv run mypy src
 
 # Run the full local check suite used by CI.
-check: lint typecheck test ui-build
+check: lint typecheck test ui-test ui-build
 
 # --- Packaging -----------------------------------------------------------------------------
 

@@ -27,6 +27,13 @@ random_hex() {
 secret_key=$(random_hex 32)
 postgres_password=$(random_hex 18)
 mcp_token=$(random_hex 32)
+wt_domain=${WT_DOMAIN:-localhost}
+wt_https_port=${WT_HTTPS_PORT:-8443}
+if [ "$wt_https_port" = "443" ]; then
+    public_base_url="https://${wt_domain}"
+else
+    public_base_url="https://${wt_domain}:${wt_https_port}"
+fi
 
 tmp_file="${ENV_FILE}.tmp.$$"
 trap 'rm -f "$tmp_file"' EXIT HUP INT TERM
@@ -34,7 +41,8 @@ trap 'rm -f "$tmp_file"' EXIT HUP INT TERM
 awk \
     -v secret_key="$secret_key" \
     -v postgres_password="$postgres_password" \
-    -v mcp_token="$mcp_token" '
+    -v mcp_token="$mcp_token" \
+    -v public_base_url="$public_base_url" '
     /^WT_SECRET_KEY=/ {
         print "WT_SECRET_KEY=" secret_key
         next
@@ -45,6 +53,10 @@ awk \
     }
     /^WT_MCP_AUTH_TOKEN=/ {
         print "WT_MCP_AUTH_TOKEN=" mcp_token
+        next
+    }
+    /^WT_PUBLIC_BASE_URL=/ {
+        print "WT_PUBLIC_BASE_URL=" public_base_url
         next
     }
     /^WT_DATABASE_URL=/ {

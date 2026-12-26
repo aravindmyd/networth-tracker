@@ -1,14 +1,21 @@
-"""Security middleware: HTTPS redirect, browser security headers and MCP bearer-token gate."""
+"""Security middleware: HTTPS redirect, browser headers and MCP auth wrapper re-export."""
 
 from __future__ import annotations
 
-import hmac
-
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 
 from wealthtracker.config import Settings
+from wealthtracker.mcp.auth import mcp_auth_app
+
+__all__ = [
+    "ImportBodyLimitMiddleware",
+    "OAuthBodyLimitMiddleware",
+    "mcp_auth_app",
+    "security_middleware",
+]
 
 _BODY_TOO_LARGE = b'{"detail":"Request body too large"}'
+_OAUTH_BODY_TOO_LARGE = b'{"error":"invalid_request","error_description":"Request body too large"}'
 
 
 class _BodyTooLargeError(Exception):
@@ -29,18 +36,22 @@ def _is_limited_import_path(path: str) -> bool:
     )
 
 
-class ImportBodyLimitMiddleware:
-    """Reject oversized JSON/CSV import request bodies (413) before parsing/validation."""
+class _BodyLimitMiddleware:
+    payload: bytes = _BODY_TOO_LARGE
 
     def __init__(self, app, max_bytes: int = 10 * 1024 * 1024) -> None:
         self.app = app
         self.max_bytes = max_bytes
 
+    def _matches(self, method: str, path: str) -> bool:
+        raise NotImplementedError
+
     async def __call__(self, scope, receive, send) -> None:
         if (
             scope.get("type") != "http"
-            or scope.get("method") != "POST"
-            or not _is_limited_import_path(str(scope.get("path") or ""))
+            or not self._matches(
+                str(scope.get("method") or ""), str(scope.get("path") or "")
+            )
         ):
             await self.app(scope, receive, send)
             return
@@ -105,11 +116,32 @@ class ImportBodyLimitMiddleware:
                 "status": 413,
                 "headers": [
                     (b"content-type", b"application/json"),
-                    (b"content-length", str(len(_BODY_TOO_LARGE)).encode("ascii")),
+                    (b"content-length", str(len(self.payload)).encode("ascii")),
                 ],
             }
         )
-        await send({"type": "http.response.body", "body": _BODY_TOO_LARGE})
+        await send({"type": "http.response.body", "body": self.payload})
+
+
+class ImportBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Reject oversized JSON/CSV import request bodies (413) before parsing/validation."""
+
+    payload = _BODY_TOO_LARGE
+
+    def _matches(self, method: str, path: str) -> bool:
+        return method == "POST" and _is_limited_import_path(path)
+
+
+class OAuthBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Reject oversized OAuth registration/token/consent/revoke request bodies (413)."""
+
+    payload = _OAUTH_BODY_TOO_LARGE
+    _paths = frozenset(
+        {"/oauth/register", "/oauth/token", "/oauth/revoke", "/api/v1/oauth/consent"}
+    )
+
+    def _matches(self, method: str, path: str) -> bool:
+        return method == "POST" and path in self._paths
 
 
 _CSP = (
@@ -158,48 +190,12 @@ def security_middleware(settings: Settings):
             or path.startswith("/api/")
             or path == "/mcp"
             or path.startswith("/mcp/")
+            or path == "/oauth"
+            or path.startswith("/oauth/")
+            or path.startswith("/.well-known/oauth-")
             or (response.headers.get("content-type", "").startswith("text/html"))
         ):
             headers.setdefault("Cache-Control", "no-store")
         return response
 
     return middleware
-
-
-def mcp_auth_app(inner, settings: Settings):
-    """ASGI wrapper enforcing the interim MCP bearer token (OAuth 2.1 still pending).
-
-    - ``WT_MCP_ENABLED=false`` disables the endpoint (404).
-    - If ``WT_MCP_AUTH_TOKEN`` is set, requests must send ``Authorization: Bearer <token>``.
-    - If it is empty, development allows local unauthenticated use; production fails closed.
-    """
-
-    async def app(scope, receive, send):
-        if scope["type"] != "http":
-            return await inner(scope, receive, send)
-        if not settings.mcp_enabled:
-            response = JSONResponse({"detail": "MCP is disabled"}, status_code=404)
-            await response(scope, receive, send)
-            return
-        token = settings.mcp_auth_token.strip()
-        if token:
-            raw_headers = {
-                key.decode("latin-1").lower(): value.decode("latin-1")
-                for key, value in scope.get("headers") or []
-            }
-            provided = raw_headers.get("authorization", "")
-            if not hmac.compare_digest(provided, f"Bearer {token}"):
-                response = JSONResponse(
-                    {"detail": "MCP authentication required"},
-                    status_code=401,
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-                await response(scope, receive, send)
-                return
-        elif settings.is_production:
-            response = JSONResponse({"detail": "MCP is not configured"}, status_code=503)
-            await response(scope, receive, send)
-            return
-        return await inner(scope, receive, send)
-
-    return app

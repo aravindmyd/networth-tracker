@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (after UI refresh, home-lab installer, import/export and sessions UI work).
+**Last updated:** 2026-12-26 (after OAuth 2.1 for MCP with scopes, consent UI and household-bound tokens).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -25,8 +25,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   legacy short passwords can still log in), `SecretStr` auth payloads, rehash on login,
   dummy-hash unknown-user verify, login throttling, `HttpOnly`/`SameSite`/`Secure`(prod)
   cookies, CSRF constant-time compare + Origin allowlist, HTTPS redirect/HSTS/CSP/security
-  headers/no-store, production fail-closed guardrails, interim MCP bearer-token gate, Settings
-  change-password UI.
+  headers/no-store, production fail-closed guardrails, OAuth 2.1 for MCP (PKCE, scopes,
+  consent UI, hashed/revocable/household-bound tokens) plus interim MCP static-token fallback,
+  Settings change-password UI.
 - Packaging/deployment: MIT license, `wealth-tracker serve|migrate` CLI, wheel/sdist bundles
   built SPA + migrations, multi-stage non-root Dockerfile + healthcheck + startup migrations,
   `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image), `docker-compose.build.yml`, `docker-compose.development.yml`, interactive `install.sh`, `scripts/bootstrap.sh`,
@@ -34,8 +35,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **246 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
+- Verification baseline: **319 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck). Latest migration head: `3c9f2a7b1d4e` (11 revisions; OAuth clients/auth
+  codes/tokens).
 
 ---
 
@@ -47,9 +49,11 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
    `CHANGELOG.md` updates. Run `just check` before committing.
 3. Do not weaken existing security defaults or break the locked decisions at the end of this
    file.
-4. **MCP OAuth is pending:** do not expose `/mcp/` to untrusted networks until OAuth 2.1 with
-   per-token household binding is implemented. The static `WT_MCP_AUTH_TOKEN` is interim and
-   shared by all callers.
+4. **MCP OAuth is built, management UI is Batch 2:** `/mcp/` supports OAuth 2.1 (PKCE,
+   scopes, consent screen, hashed/revocable tokens, household binding, OAuth/static fallback).
+   Dynamic client registration is public by design; keep it behind TLS/network controls and
+   finish the Agent Access management UI / REST agent tokens in Batch 2. The static
+   `WT_MCP_AUTH_TOKEN` remains a shared compatibility fallback.
 
 ---
 
@@ -57,7 +61,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
 
 1. **UI/UX pass** (was planned next after security; independent of backend changes)
 2. **Import/export/backup** (Excel/CSV import from the original sheet, JSON backup, export UI)
-3. **Auth/OAuth + security follow-ups** (OAuth 2.1 for MCP is the largest security gap)
+3. **Auth/OAuth + security follow-ups** (Agent Access management UI, REST agent tokens, invites, password reset, 2FA)
 4. **Asset-depth gaps** (units/NAV, RD/FD, bank/cash ledgers, real-estate rate, partial
    disposals, owner-split edits, attachments)
 5. **Automation & reminders** (month-end snapshots, upcoming reminders/email, recurring
@@ -65,8 +69,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
 7. **PWA/offline, automated browser E2E, monitoring and release housekeeping**
 
-Security/auth item 3 can be pulled ahead if MCP will be exposed sooner; do not enable public
-MCP before it.
+OAuth 2.1 for MCP is built; review dynamic client registration exposure and finish the Agent
+Access management UI before broad public MCP exposure.
 
 ---
 
@@ -163,25 +167,44 @@ business/investment transactions, snapshots and custom views remain.
 
 ## 3. Auth, OAuth & security follow-ups
 
-- [ ] **OAuth 2.1 for MCP** (major pending security item; `authlib` already a dependency, OAuth
-  tables are specified in `LLD.md` §5.3 but not created):
-  - [ ] Protected Resource Metadata endpoint (e.g.
-    `/.well-known/oauth-protected-resource`) with canonical `/mcp/` resource, authorization
-    server metadata, scopes.
-  - [ ] Authorization-code flow with **PKCE (S256)**, redirect URI validation, consent/approve
-    UI and token endpoint; OAuth client registration/management.
-  - [ ] Hashed access/refresh tokens, TTLs (`WT_ACCESS_TOKEN_TTL_MIN=30`,
-    `WT_REFRESH_TOKEN_TTL_DAYS=30` planned), audience binding, revocation;
-    `401 WWW-Authenticate` with `resource_metadata`/`scope`, `403 insufficient_scope`.
-  - [ ] Scopes `wealth:read` / `wealth:write`: filter `tools/list` and enforce per-call;
-    MCP tools must bind to the token's `household_id` instead of trusting a `household_id`
-    argument.
-  - [ ] Agent-access API + Settings UI to list/create/revoke OAuth clients/tokens; audit
-    (`agent.token_created` etc.); keep the interim static `WT_MCP_AUTH_TOKEN` only as a
-    documented fallback/disable switch, or retire it once OAuth works.
-  - [ ] Migrations for `oauth_clients`, `oauth_auth_codes`, `oauth_tokens` (and any consent/
-    idempotency tables); tests for PKCE, scopes, token expiry/revocation, cross-household
-    denial; update `docs/SECURITY.md`, `docs/API_AND_MCP.md`, `docs/LLD.md`.
+- [x] **OAuth 2.1 for MCP** (`oauth_clients`, `oauth_auth_codes`, `oauth_tokens` migration
+  `3c9f2a7b1d4e`):
+  - [x] Protected Resource Metadata (`/.well-known/oauth-protected-resource` + `/mcp`
+    aliases) with canonical `/mcp/` resource, authorization server, scopes and documentation;
+    authorization-server metadata at `/.well-known/oauth-authorization-server` (and
+    `/.well-known/openid-configuration`).
+  - [x] Dynamic public client registration (`POST /oauth/register`) with strict redirect URI
+    validation (HTTPS or loopback HTTP, no fragments/credentials/wildcards), least-privilege
+    default `wealth:read`, no client secrets.
+  - [x] Authorization-code flow with mandatory **PKCE S256**, exact redirect URI validation,
+    logged-in consent screen (`/oauth/consent` SPA backed by CSRF-protected
+    `GET/POST /api/v1/oauth/consent`), single-use 10-minute hashed codes, token endpoint
+    (`POST /oauth/token`) with code exchange and refresh rotation (reuse revokes family).
+  - [x] Hashed opaque access/refresh tokens (SHA-256 at rest, no plaintext logging), TTLs
+    `WT_ACCESS_TOKEN_TTL_MIN=30` and `WT_REFRESH_TOKEN_TTL_DAYS=30`, canonical resource
+    audience, scopes, user/household binding, revocation (`POST /oauth/revoke` and
+    `GET/DELETE /api/v1/oauth/tokens`).
+  - [x] MCP resource server: accepts OAuth access tokens alongside optional static
+    `WT_MCP_AUTH_TOKEN` fallback (`WT_MCP_ENABLED=false` disables all); 401
+    `WWW-Authenticate` with `resource_metadata`/`scope`/`invalid_token`; 403
+    `insufficient_scope`; `tools/list` filtered and per-call scope enforcement for
+    `wealth:read`/`wealth:write`; OAuth tools bound to token household and mismatched
+    `household_id` rejected, cross-household assets/loans denied.
+  - [x] Review hardening: OAuth-only production allowed with explicit https
+    `WT_PUBLIC_BASE_URL`; static fallback optional if configured (>=32 chars); duplicate
+    query/form/JSON parameters rejected and consent UI submits validated details; logged-out
+    authorize -> login/register `next` safe flow fixed; per-IP OAuth rate limits, 64 KiB body
+    caps and opportunistic expired code/token cleanup; auth-code replay and refresh rotation
+    revoke token families/previous access; RFC 7009 client_id nuance documented/tested;
+    MCP auth context fail-closed, unknown tools require write, resources scoped, non-ASCII
+    bearer rejected; OAuth MCP writes audit with client actor and source=agent.
+  - [ ] Batch 2: Settings **Agent access** management UI + REST agent tokens (full
+    client/token create/name/revoke UX; token list/revoke API and consent UI are built);
+    static `WT_MCP_AUTH_TOKEN` remains documented fallback until retired.
+  - [x] Migration + comprehensive tests (PKCE, redirects, hashing, expiry, refresh
+    rotation/reuse, revocation, scopes, challenges, cross-household denial, static fallback,
+    migration upgrade/downgrade/create); docs updated (`SECURITY.md`, `API_AND_MCP.md`,
+    `LLD.md`, `CONFIGURATION.md`, `VALIDATION.md`, `CHANGELOG.md`).
 - [ ] **REST agent tokens** (planned endpoints; `agent_tokens` table already exists):
   - [ ] `GET /api/v1/agent-tokens`, `POST /api/v1/agent-tokens`,
     `DELETE /api/v1/agent-tokens/{id}` with hashed tokens, scopes, last-used/revoked state,
@@ -376,12 +399,14 @@ locked tool names — propose names in the PR/LLD):**
 - [ ] Insurance/income/owners/custom views parity (read at minimum; writes where safe and
   scoped). Keep hard deletes/import/user-token management out of MCP unless explicitly
   designed.
-- [ ] Replace MCP `household_id` parameters with authenticated tenant binding once OAuth
-  lands; keep `idempotency_key` on write tools; filter/enforce scopes.
+- [x] OAuth token household binding replaces trusted `household_id` for OAuth MCP calls
+  (mismatch rejected; cross-household assets/loans denied); static fallback retains legacy
+  `household_id` compatibility. Remaining: keep `idempotency_key` on write tools and add
+  scopes for planned tools.
 
 **MCP acceptance criteria:** each new tool/resource has a typed schema, tests (success,
 validation, scope/permission, cross-household denial, audit), appears in the LLD catalogue,
-and does not trust client-provided household ids once OAuth is in place.
+and does not trust client-provided household ids for OAuth calls (static fallback is legacy only).
 
 ### 6.3 Other planned endpoints/settings (not implemented)
 
@@ -391,10 +416,11 @@ and does not trust client-provided household ids once OAuth is in place.
 | `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import`, `GET /api/v1/import/{module}/template.csv`, `POST /api/v1/import/{module}.csv` | LLD §7.2 | built for assets/valuations/loans/loan_payments/insurance/premiums/income/owners (see Import/Export); Excel sheet importer and CSV import for business/investment transactions, snapshots and custom views planned |
 | `GET /api/v1/upcoming` | LLD §7.2 | built (Dashboard "Coming up" consumes it; read-only, no email sending) |
 | `GET /api/v1/notifications` + reminder job | LLD §7.2/§11 | built (in-app notifications + optional email digest; deduped in `activity_events`) |
-| OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
-| `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS` | LLD §4 | settings not added yet |
+| OAuth metadata/endpoints + consent UI + token list/revoke API | LLD §5.3/§8/§9 | built (see OAuth); Agent Access management UI and REST agent tokens are Batch 2 |
+| `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_PUBLIC_BASE_URL` | LLD §4 | built and enforced |
 | `WT_STALE_VALUATION_DAYS` | CONFIGURATION, LLD §4/§6.12 | built (computed on read; no DB flag; daily reminder job creates in-app stale alerts) |
-| `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE`, `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
+| `WT_EMAIL_FROM`/`_API_URL`/`_API_KEY`, `WT_MCP_READ_SCOPE`/`WT_MCP_WRITE_SCOPE` | `.env.example`, CONFIGURATION | built/enforced (reminder email SecretStr config + OAuth scopes) |
+| `WT_METAL_RATE_BASE_URL`/`_API_KEY` | `.env.example`, CONFIGURATION | configured/reserved but not wired/enforced |
 | Reminder emails, scheduled stale/valuation notifications | LLD §11 | built for reminders/in-app + optional email; persistent stale flags remain unimplemented (staleness computed on read) |
 
 ---
@@ -416,8 +442,8 @@ and does not trust client-provided household ids once OAuth is in place.
 - [ ] **GitHub/release setup** (maintainer action outside code where needed): push repo,
   enable Actions CI, private vulnerability reporting/security advisories, branch protection,
   topics/description, release tags + attach wheel/sdist, maybe README screenshots/demo.
-- [ ] **Public hosting/staging** smoke once a target environment is chosen; keep MCP private
-  until OAuth 2.1 lands.
+- [ ] **Public hosting/staging** smoke once a target environment is chosen; review public
+  dynamic client registration exposure and finish Agent Access UI before broad MCP exposure.
 - [ ] Consider a lightweight UI/UX follow-up after E2E (component tests, visual regression)
   if the project grows.
 
@@ -433,15 +459,18 @@ and does not trust client-provided household ids once OAuth is in place.
   Money math/rules belong in pure `domain/`; transactions + `activity_events` audit in
   services. No raw SQL with user input.
 - **Tenant isolation:** REST household comes from authenticated user; never trust
-  client-supplied `household_id` for REST. MCP currently passes `household_id` (temporary
-  beta) — bind to OAuth token when OAuth lands.
+  client-supplied `household_id` for REST. OAuth MCP calls are bound to the token household
+  (mismatched `household_id` rejected; cross-household assets/loans denied); the static
+  `WT_MCP_AUTH_TOKEN` fallback keeps legacy explicit `household_id` compatibility.
 - **Passwords/transport:** passwords are sent once over HTTPS JSON and hashed server-side
   with Argon2id; **do not** add client-side password hashing. Keep production HTTPS/secure
   cookies/CSP guardrails fail-closed. Legacy short passwords must still be able to sign in;
   new/changed passwords follow the 12–128 char policy.
-- **MCP interim auth:** static `WT_MCP_AUTH_TOKEN` is temporary/shared; production requires
-  ≥32 chars or `WT_MCP_ENABLED=false`; OAuth 2.1 is the real target. `/mcp` redirects 307 to
-  `/mcp/`; clients should use the trailing slash.
+- **MCP auth:** OAuth 2.1 is the primary path (PKCE, scopes, consent, hashed/revocable
+  household-bound tokens); static `WT_MCP_AUTH_TOKEN` is an optional shared legacy fallback
+  (if set, production requires ≥32 chars; leave blank for OAuth-only or set
+  `WT_MCP_ENABLED=false`). Production requires an explicit HTTPS `WT_PUBLIC_BASE_URL`.
+  `/mcp` redirects 307 to `/mcp/`; clients should use the trailing slash.
 - **UI design system:** `docs/DESIGN_GUIDE.md` — clean blue Inter theme (white canvas,
   `#387ED1` primary, bordered cards, colour meanings, mobile-first). Do not add a UI
   kit/state library without agreement.

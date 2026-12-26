@@ -38,6 +38,24 @@ async def get_current_session(
     return user, row
 
 
+async def resolve_session_user(request: Request, session: AsyncSession) -> User | None:
+    """Return the signed-in active user for a cookie session, or None (browser redirects)."""
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    row = await session.scalar(
+        select(UserSession).where(UserSession.token_hash == hash_token(token))
+    )
+    if row is None or row.revoked_at is not None or _as_utc(row.expires_at) <= datetime.now(
+        UTC
+    ):
+        return None
+    user = await session.get(User, row.user_id)
+    if user is None or not user.active:
+        return None
+    return user
+
+
 async def get_current_user(pair: tuple[User, UserSession] = Depends(get_current_session)) -> User:
     return pair[0]
 
@@ -49,6 +67,7 @@ async def get_current_household(user: User = Depends(get_current_user)) -> int:
 __all__ = [
     "get_session",
     "get_current_session",
+    "resolve_session_user",
     "get_current_user",
     "get_current_household",
 ]

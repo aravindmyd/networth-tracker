@@ -11,24 +11,62 @@ programmatically.
 
 ## Authentication
 
-MCP uses an interim static Bearer token (`WT_MCP_AUTH_TOKEN`). When the token is set, every
-request must send `Authorization: Bearer <WT_MCP_AUTH_TOKEN>`. Missing or wrong tokens return
-`401` with `WWW-Authenticate: Bearer`.
+MCP supports OAuth 2.1 (recommended) with a static bearer fallback.
 
-- In production (including Docker Compose), the token must be at least 32 characters when MCP is
-  enabled; startup fails closed otherwise.
-- `install.sh` and `scripts/bootstrap.sh` generate a random 64-character token into `.env`.
-- Development with an empty token allows unauthenticated local MCP use.
-- Set `WT_MCP_ENABLED=false` to disable the endpoint entirely (`/mcp/` returns 404).
+### OAuth 2.1 (recommended)
 
-Read the token from `.env`:
+- Discovery: `GET /.well-known/oauth-protected-resource` (and
+  `/.well-known/oauth-protected-resource/mcp`) advertises the canonical `<base>/mcp/`
+  resource, authorization server, scopes `wealth:read`/`wealth:write` and documentation;
+  `GET /.well-known/oauth-authorization-server` advertises the authorization, token,
+  dynamic registration and revocation endpoints (`S256` PKCE, public clients).
+- Register a public client with `POST /oauth/register` (validated HTTPS or loopback HTTP
+  redirect URIs; no client secret; read-only default scope). Authorize in a browser via
+  `GET /oauth/authorize` with `code_challenge_method=S256`; sign in and approve on the
+  consent screen at `/oauth/consent`. Exchange the single-use code at `POST /oauth/token`
+  with the PKCE verifier; refresh tokens rotate on use and reuse revokes the token family.
+- Access tokens are opaque, stored only as SHA-256 hashes, expire after
+  `WT_ACCESS_TOKEN_TTL_MIN` (default 30 min), refresh after `WT_REFRESH_TOKEN_TTL_DAYS`
+  (default 30 days), and are bound to the canonical `/mcp/` audience, scopes, user and
+  household. `POST /oauth/revoke`, `GET /api/v1/oauth/tokens` and
+  `DELETE /api/v1/oauth/tokens/{id}` revoke/list grants (no token hashes exposed).
+- Scopes: read tools/resources require `wealth:read`; write tools require `wealth:write`.
+  `tools/list` hides tools outside the token scopes and calling them returns HTTP 403
+  `insufficient_scope`. Unknown tools require write scope and missing request auth context
+  fails closed. OAuth tool calls are bound to the token household: a supplied mismatched
+  `household_id` is rejected and cross-household assets/loans/resources are not found.
+- Authorization-code replay revokes the token family from the first exchange; refresh
+  rotation revokes the previous access token and refresh reuse revokes the family. Repeated
+  query/form/JSON parameters are rejected; expired codes/tokens are purged opportunistically.
+  Register/token/consent/revoke endpoints are per-IP rate limited (`WT_OAUTH_*`) and body
+  capped (`WT_OAUTH_MAX_BODY_BYTES`). The in-process limiter assumes one worker.
+- Set `WT_PUBLIC_BASE_URL` to the canonical public https origin in production (required; in
+  development blank derives from the request Host) and review network exposure for the public
+  `/oauth/register` endpoint. Full details and examples: [`API_AND_MCP.md`](API_AND_MCP.md).
+
+### Static fallback (legacy)
+
+When `WT_MCP_AUTH_TOKEN` is set, every `/mcp/` request may instead send
+`Authorization: Bearer <WT_MCP_AUTH_TOKEN>` (constant-time compare). This shared token has
+full legacy scopes and keeps explicit `household_id` arguments for compatibility. Missing or
+wrong tokens return `401` with a `WWW-Authenticate` header that includes the Protected
+Resource Metadata URL and supported scopes.
+
+- Production allows OAuth-only MCP with `WT_MCP_AUTH_TOKEN` empty; when set while MCP is
+  enabled, the static token must be at least 32 characters. Production startup also requires
+  explicit https `WT_PUBLIC_BASE_URL`.
+- `install.sh` and `scripts/bootstrap.sh` write `WT_PUBLIC_BASE_URL` and generate a random
+  64-character fallback token into `.env` (remove or blank it for OAuth-only).
+- Development with an empty static token allows unauthenticated local MCP use.
+- Set `WT_MCP_ENABLED=false` to disable all MCP access (including OAuth); `/mcp/` returns 404.
+
+Read the static token from `.env`:
 
 ```bash
 grep WT_MCP_AUTH_TOKEN .env
 ```
 
-The installer prints the token once at the end of installation. OAuth 2.1 discovery and dynamic
-client registration are planned for a follow-up phase.
+The installer prints the token once at the end of installation.
 
 ## Client configuration
 
@@ -78,8 +116,9 @@ Once connected you can ask things like:
 | Resource template | `wealth://loans/{loan_id}` | Loan details |
 
 Newer features (business and investment ledgers, insurance, income, custom views) are not all
-exposed through MCP yet; use the REST API for those. Tools currently assume a single-household
-deployment and accept explicit `household_id` defaults.
+exposed through MCP yet; use the REST API for those. OAuth calls are bound to the token
+household (explicit matching `household_id` is optional); static fallback keeps legacy
+`household_id` defaults.
 
 ## Running behind a reverse proxy (Docker)
 
@@ -108,7 +147,8 @@ The MCP endpoint is stateless and needs no sticky sessions.
 
 - Treat `WT_MCP_AUTH_TOKEN` like a password; rotate it by updating `.env` and running
   `docker compose up -d app`.
-- Keep MCP private (LAN, WireGuard/Tailscale or behind an authenticated proxy) until OAuth 2.1
-  scopes land.
-- Every write records an `activity_events` row; agent-sourced entries show an agent marker in the
-  activity feed once agent tokens are implemented.
+- Prefer OAuth 2.1 with least-privilege scopes; keep MCP behind TLS/network controls while
+  dynamic client registration and the Agent Access management UI are reviewed.
+- Every MCP write records an `activity_events` row with `source=agent`; OAuth calls show the
+  OAuth client name as the actor marker in the activity feed (static fallback shows a generic
+  Agent marker).

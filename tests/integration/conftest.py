@@ -3,8 +3,22 @@ import pytest
 from httpx import ASGITransport
 from sqlalchemy.pool import StaticPool
 
+from wealthtracker.api.routes import oauth as oauth_routes
 from wealthtracker.db import Base, get_engine, init_db, session_factory
 from wealthtracker.main import app
+
+
+def _clear_oauth_limiters() -> None:
+    oauth_routes.oauth_register_limiter.clear_all()
+    oauth_routes.oauth_token_limiter.clear_all()
+    oauth_routes.oauth_consent_limiter.clear_all()
+
+
+@pytest.fixture(autouse=True)
+def _reset_oauth_limiters():
+    _clear_oauth_limiters()
+    yield
+    _clear_oauth_limiters()
 
 
 @pytest.fixture()
