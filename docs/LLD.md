@@ -75,17 +75,17 @@ src/wealthtracker/
 ├── services/                # orchestration + transactions + audit (all built)
 │   ├── networth.py, assets.py, loans.py, insurance.py, income.py,
 │   ├── accounts.py, views.py, history.py, metal_rates.py, investments.py,
-│   ├── audit.py, errors.py, email.py, password_reset.py, reminders.py
+│   ├── audit.py, errors.py, email.py, password_reset.py, reminders.py, agent_tokens.py
 │   ├── export_import.py [built] (JSON backup/restore + CSV exports)
 │   └── csv_import.py [built] (CSV templates + preview/atomic import for 8 modules); Excel sheet importer [planned]
 ├── api/
 │   ├── deps.py              # session/current_user/current_household
-│   └── routes/              # auth, oauth, account, views, core (networth/assets/loans), insurance,
-│                            # income, history, metal_rates, upcoming, notifications
+│   └── routes/              # auth, oauth, account, agent_tokens, views, core (networth/assets/loans),
+│                            # insurance, income, history, metal_rates, upcoming, notifications, export_import
 ├── mcp/server.py            # MCPServer v2, mount at /mcp/ (tools + resources, scope/household checks) [built]
 ├── mcp/auth.py              # OAuth/static bearer auth wrapper, scopes, request auth context [built]
 ├── auth/                    # passwords, cookies, csrf, tokens, rate_limit [built]
-├── jobs/scheduler.py        # APScheduler: metal-rate refresh, snapshots, reminders [built]
+├── jobs/scheduler.py        # APScheduler: metal-rate refresh, snapshots, reminders, monthly investments [built]
 └── oauth.py                 # OAuth 2.1 metadata helpers, PKCE, redirect validation, hashed tokens [built]
 ```
 
@@ -117,7 +117,7 @@ complete reference, including Compose/container/script variables, is
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` | 5 / 300 `[built]` | failed-login throttle per IP+email (in-process) |
 | `WT_PASSWORD_RESET_TTL_MIN` / `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` / `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` / `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | 30 / 5 / 10 / 900 `[built]` | password-reset token lifetime (1–1440 min) and per-IP(+email) in-process throttles |
 | `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | true / empty `[built]` | MCP disable switch + optional static bearer fallback accepted alongside OAuth access tokens; production allows OAuth-only with empty token; if set in production it must be ≥32 chars |
-| `WT_METAL_PROVIDER` / `_GOODRETURNS_CITY` / `_GOODRETURNS_*_URL` / `_RATE_*` / `_SCHEDULER_ENABLED` | goodreturns / chennai / derived city pages / 10 / true | Gold/silver provider and daily refresh scheduler; see `CONFIGURATION.md` |
+| `WT_METAL_PROVIDER` / `_GOODRETURNS_CITY` / `_GOODRETURNS_*_URL` / `_RATE_*` / `_SCHEDULER_ENABLED` | goodreturns / chennai / derived city pages / 10 / true | Gold/silver provider and APScheduler master switch (daily rate refresh, month-end snapshots, 08:00 IST reminders, 09:00 IST monthly investments); see `CONFIGURATION.md` |
 | `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | `wealth@example.com` / `https://api.resend.com/emails` / empty `[built]` | Resend-compatible email for reminder digests and password-reset links; blank/whitespace sender/URL reset to defaults, invalid values rejected, blank key disables outbound email (in-app notifications still recorded; reset requests return generic success without sending); API key is `SecretStr` (masked in repr/model_dump/logs) |
 | `WT_MCP_READ_SCOPE` / `_WRITE_SCOPE` | wealth:read / wealth:write `[built]` | OAuth scopes enforced for `tools/list` filtering, per-tool calls and resource reads |
 | `WT_PUBLIC_BASE_URL` | empty `[built]` | canonical public origin for OAuth issuer/resource metadata, token audience and password-reset email links; **required https origin in production** (prevents Host-header poisoning); blank derives OAuth URLs from request origin in development, while password-reset links accept only loopback dev fallback origins (`localhost`, `127.0.0.1`, `::1` with valid port) |
@@ -194,9 +194,9 @@ complete reference, including Compose/container/script variables, is
 
 **oauth_tokens** `[built]` — `id`, `token_hash` unique SHA-256, `kind` (`access`/`refresh`), `family_id` (rotation/reuse family), `client_id` FK, `user_id` FK, `household_id` FK, `scopes` JSON, `audience` (canonical `/mcp/` resource), `expires_at`, `revoked_at`, `last_used_at`, `created_at`. Access/refresh token plaintext is returned only in the token response and never stored or logged.
 
-**idempotency_keys** — `id`, `household_id`, `key`, `endpoint`, `request_hash`, `status_code`, `response_json`, `created_at`, `expires_at`; unique `(household_id, key)`.
+**idempotency_keys** `[planned]` — `id`, `household_id`, `key`, `endpoint`, `request_hash`, `status_code`, `response_json`, `created_at`, `expires_at`; unique `(household_id, key)`.
 
-**Asset quantity fields** (for partial disposals) — `assets.quantity_total` Numeric nullable, `assets.quantity_unit` (g / units / sqft).
+**Asset quantity fields** `[planned]` (for partial disposals) — `assets.quantity_total` Numeric nullable, `assets.quantity_unit` (g / units / sqft).
 
 ---
 
@@ -259,12 +259,12 @@ complete reference, including Compose/container/script variables, is
 - Gold/silver assets store `details.grams` and `details.purity` (gold: 999/916/750; silver: 999/925). Purchase price = `invested_paise`.
 - Per-gram rupee rate by purity: gold 999→`gold24k_per_gram`, 916→`gold22k_per_gram` (or derived 24K×916/999), 750→`gold18k_per_gram` (or 24K×750/999); silver 999→`silver999_per_gram`, 925→999×925/999.
 - Current value = round_half_up(grams × rupees_per_gram × 100) paise. It is set on create/edit and recomputed for all active metal assets whenever a new `metal_rates` row is stored (manual override or live refresh). Metal assets without grams/purity keep their manual value. When a rate is applied, `valuation_on` is the rate's `fetched_at` converted to `Asia/Kolkata` (not the edit date); metadata-only PATCHes (name/notes) do not revalue or refresh it, while edits to grams/purity/lots/invested cost/acquired date/category reapply the latest rate.
-- **Daily job:** APScheduler `AsyncIOScheduler` (Asia/Kolkata) started in FastAPI lifespan runs `run_metal_rate_refresh` at `WT_METAL_RATE_REFRESH_HOUR:00` (default 10:00). The live provider is selected by `WT_METAL_PROVIDER` (default `goodreturns`): it fetches the GoodReturns gold and silver pages for `WT_METAL_GOODRETURNS_CITY` (default `chennai`; explicit `_GOODRETURNS_GOLD_URL`/`_SILVER_URL` override the derived URLs): 24K/22K/18K per gram and silver 999 per gram — Indian retail rates including duty/premiums, excluding GST/TCS/making charges — stores a non-override `MetalRate` with `source="goodreturns.in <City>"` (e.g. `goodreturns.in Chennai`) and revalues holdings. `WT_METAL_PROVIDER=spot` instead converts gold-api.com XAU/XAG spot (USD/oz) × USD/INR from open.er-api.com (`source="gold-api.com spot × USD/INR"`; excludes Indian duty, so lower than retail). Failures are logged and the last known rates stay. `POST /metal-rates/refresh` triggers the same flow on demand; `WT_METAL_SCHEDULER_ENABLED=false` disables the scheduler. See `docs/METAL_RATES.md`.
+- **Daily job:** APScheduler `AsyncIOScheduler` (Asia/Kolkata) started in FastAPI lifespan runs job `daily_metal_rate_refresh` (`run_metal_rate_refresh`) at `WT_METAL_RATE_REFRESH_HOUR:00` (default 10:00). The live provider is selected by `WT_METAL_PROVIDER` (default `goodreturns`): it fetches the GoodReturns gold and silver pages for `WT_METAL_GOODRETURNS_CITY` (default `chennai`; explicit `_GOODRETURNS_GOLD_URL`/`_SILVER_URL` override the derived URLs): 24K/22K/18K per gram and silver 999 per gram — Indian retail rates including duty/premiums, excluding GST/TCS/making charges — stores a non-override `MetalRate` with `source="goodreturns.in <City>"` (e.g. `goodreturns.in Chennai`) and revalues holdings. `WT_METAL_PROVIDER=spot` instead converts gold-api.com XAU/XAG spot (USD/oz) × USD/INR from open.er-api.com (`source="gold-api.com spot × USD/INR"`; excludes Indian duty, so lower than retail). Failures are logged and the last known rates stay. `POST /metal-rates/refresh` triggers the same flow on demand; `WT_METAL_SCHEDULER_ENABLED=false` disables all APScheduler jobs (metal refresh, month-end snapshots, daily reminders and monthly investments). See `docs/METAL_RATES.md`.
 - UI: Add/Edit gold/silver shows weight (g), purity and purchase price with a live computed current-value preview; Settings has a "Refresh live rates now" button.
 
-### 6.9 Snapshots `[planned]`
-- Month-end (IST) job computes net worth + per-category lines and upserts `monthly_snapshots` (`source=auto`).
-- Imported months are `locked=true`; auto months recalculate on backdated changes; manual corrections recorded as notes + audit.
+### 6.9 Snapshots `[built]`
+- Month-end (IST) job at 23:55 on the last day computes net worth + per-category lines for every household and upserts `monthly_snapshots` (`source=auto`), skipping locked months. Manual `POST /history/snapshots` records `source=manual`; each snapshot job/manual call recalculates only its target month when unlocked, while locked months are left unchanged.
+- JSON export/import preserves snapshots and their `locked` flag (merge updates unlocked months; locked months are skipped in merge and replaced in replace mode). The Dashboard compares current totals with the previous month-end snapshot where available.
 
 ### 6.10 Investment-account ledger (NPS, EPF, stocks, mutual funds) `[built]`
 **Full specification: `docs/INVESTMENT_LEDGER.md`.**
@@ -294,8 +294,6 @@ complete reference, including Compose/container/script variables, is
 
 ### 7.1 Conventions
 - JSON only. Request/response bodies use **paise integers** for money; ISO dates (`YYYY-MM-DD`); months `YYYY-MM`.
-### 7.1 Conventions
-- JSON only. Request/response bodies use **paise integers** for money; ISO dates (`YYYY-MM-DD`); months `YYYY-MM`.
 - Auth `[built]`: web session cookie (`wt_session` HttpOnly/Secure in prod/SameSite=Lax) + `X-CSRF-Token` on unsafe methods. Unsafe requests with an `Origin` header must pass the Origin allowlist (same host, dev Vite origins, or `WT_ALLOWED_ORIGINS`). Login and password-reset requests are throttled per IP(+email), reset confirm per IP; reset request/confirm are CSRF-token exempt like login/register. Reset request responses are identical for known/unknown/inactive emails; deliverable requests commit hashed token + pending audit before responding and send email/update audit status in a background task. Reset links use `WT_PUBLIC_BASE_URL` (mandatory https in prod; loopback-only dev fallback). Confirmation revokes all sessions, other reset tokens and OAuth/MCP tokens/pending codes; normal password change also revokes OAuth grants. **REST agent tokens** use `Authorization: Bearer wt_agent_...` on domain `/api/v1` endpoints: hashed lookup, household binding, safe methods require `wealth:read` and unsafe methods require `wealth:write` (403 `insufficient_scope`; invalid/revoked 401). When an `Authorization` header is present, bearer auth is authoritative and the session cookie is ignored; bearer calls are CSRF-exempt (no ambient cookie credential) but still pass the Origin allowlist. Cookie-only endpoints (auth/sessions, OAuth consent and token management, agent-token management, import/export) reject bearer headers. MCP keeps OAuth 2.1 tokens plus optional static fallback described in §8/§9 and does not accept agent tokens.
 - Tenant `[built]`: REST endpoints derive `household_id` from the authenticated user or agent token; client-supplied household ids are never trusted. (MCP tools still take `household_id` arguments in the single-household beta.)
 - Errors `[built]`: `{"detail": ...}` with 400/401/403/404/409/422/429/500. Validation 422 errors are sanitized to `type`/`loc`/`msg` only (no `input`/`ctx`, so passwords/tokens are never echoed). Structured error envelopes with request ids are `[planned]`.
@@ -315,7 +313,8 @@ complete reference, including Compose/container/script variables, is
 | POST | `/auth/password` `[built]` | change password (revokes other sessions) |
 | POST | `/auth/password-reset/request` `[built]` | email a single-use reset link; always generic success (no enumeration), throttled per IP+email; async background delivery after committing pending token/audit (no token when email/origin unavailable) |
 | POST | `/auth/password-reset/confirm` `[built]` | consume token + set policy-compliant password; revokes all sessions, other reset tokens and OAuth/MCP tokens/pending codes, generic invalid/expired error, throttled per IP |
-| GET/DELETE | `/auth/sessions` `[built]` | list / revoke sessions |
+| GET | `/auth/sessions` `[built]` | list sessions |
+| DELETE | `/auth/sessions/{id}` `[built]` | revoke one session |
 | GET/PATCH | `/household` `[built]` | read/update household name, timezone, FY start |
 | GET/POST | `/owners` · PATCH `/owners/{id}` `[built]` | owner list, add, edit/deactivate |
 | GET/POST | `/views` · PATCH/DELETE `/views/{id}` `[built]` | custom views (saved member groups): list, create, update name/members, remove; validated names/members, audit `view.*` |
@@ -339,7 +338,7 @@ complete reference, including Compose/container/script variables, is
 |---|---|---|
 | GET | `/networth?basis=remaining_total\|principal&owner=&view_id=` | summary: assets, liabilities, net worth, invested, monthly EMI, income, EMI ratio, category lines; `owner` shows that owner's share; `view_id` shows a custom view's combined totals (`owner` and `view_id` are mutually exclusive) |
 
-**Assets** `[built]` (list pagination/filters `[planned]`)
+**Assets** `[built]` (category/status/owner filters built; cursor pagination `[planned]`)
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/assets?status=active\|sold\|archived\|all&category=&owner=&view_id=` | list; `category` filters by asset type; `owner` or `view_id` (mutually exclusive) returns only that member's/custom view's assets valued at their combined share (business = combined ledger capital); rows include computed `valuation_age_days`/`valuation_stale` `[built]` |
@@ -380,7 +379,7 @@ complete reference, including Compose/container/script variables, is
 **Income** `[built]`
 `GET /income` (all records: month, owner, take_home_paise), `GET /income/latest` (latest record per owner + unassigned), `PUT /income/{month}` `{take_home_paise, owner?}` (owner must be an existing family member or null).
 
-**History & activity** `[built]` (filters/range `[planned]`)
+**History & activity** `[built]` (entity filters built; full date/actor/range filters `[planned]`)
 `GET /history` (snapshots), `POST /history/snapshots` (manual/auto upsert; locked months are not overwritten),
 `GET /activity?entity_type=&entity_id=&limit=` (excludes system `reminder.*` and `reminders.*` events; those remain in the DB for notifications/audit). Full date/actor filters `[planned]`.
 
@@ -391,7 +390,7 @@ complete reference, including Compose/container/script variables, is
 `GET /notifications?limit=1..200` (default 50; authenticated household only) returns unresolved persisted reminder events newest-first as `{id, occurred_at, kind, title, summary, due_date, days_until, overdue, amount_paise, source_type, source_id, loan_id, policy_id, asset_id, period}` (`kind` = `emi`, `insurance_premium`, `loan_maturity`, `gold_loan_maturity`, `valuation`, `stale_valuation`). Before returning, each event is reconciled against the household's current state (`GET /upcoming` semantics for EMIs/premiums/maturities, active asset state for valuation/stale) and resolved reminders are omitted — paying an EMI, advancing a premium, closing a loan/policy, revaluing an asset or clearing staleness hides the stale alert. `days_until`/`overdue` are recomputed relative to the household-timezone today; `period` remains the original due date or `YYYY-MM`. Backed by `activity_events` (`action = reminder.<kind>`, `source = system`, structured metadata + `dedupe_key` + delivery metadata in `after_json`) with no new migration; the header bell popover and `/notifications` page consume it with loading/empty/error states. `GET /activity` excludes `reminder.*`/`reminders.*` system rows so the normal activity feed and Dashboard recent activity show only user actions.
 
 **Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live rates from the configured provider now — GoodReturns retail rates for the configured city, Chennai default; revalues metal assets).
-**Import/export** `[built JSON backup/restore, CSV exports and CSV import for assets/valuations/loans/loan_payments/insurance/premiums/income/owners; Excel sheet importer planned]`
+**Import/export** `[built JSON backup/restore, CSV exports for all 12 modules and CSV import for assets/valuations/loans/loan_payments/insurance/premiums/income/owners; Excel sheet importer and CSV import for business_transactions/investment_transactions/snapshots/custom_views are planned]`
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/export` | Versioned full household JSON backup (attachment; excludes credentials/sessions/tokens) |
@@ -555,18 +554,22 @@ async def compute_net_worth(session, household_id, basis=LiabilityBasis.REMAININ
 async def create_asset(session, payload: AssetCreate) -> Asset
 async def record_valuation(session, asset_id, payload: ValuationCreate) -> AssetValuation
 async def dispose_asset(session, asset_id, payload: DisposalCreate) -> Disposal
-# planned: update_asset, list_asset_detail, archive_asset
+async def update_asset(session, asset_id, household_id, payload: AssetUpdate) -> Asset  # edits + archive/restore via status
+async def list_valuations(session, asset_id, household_id) -> list[AssetValuation]
 
 # loans
 async def create_loan(session, payload: LoanCreate) -> Loan
 async def record_payment(session, loan_id, payload: PaymentCreate) -> LoanPayment
 async def record_prepayment(session, loan_id, payload: PrepaymentCreate) -> LoanPayment
 async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
-# planned: update_loan_terms, reopen_loan, list_schedule, list_payments
+async def update_loan(session, loan_id, household_id, payload: LoanUpdate) -> Loan
+async def remove_loan_payment(session, loan_id, payment_id, household_id) -> Loan
+async def list_payments(session, loan_id, household_id) -> list[LoanPayment]
+# not built: reopen_loan (closed loans stay closed); schedule is returned via loan presentation/routes
 ```
 - Each mutating service: validate → mutate → append `activity_events` → `commit()`; returns ORM object or DTO.
 - Errors: `NotFoundError` → 404; `DomainError` → 400/409; mapped centrally in the API.
-- Services include assets (valuation history on active assets; current value advances only for newest date, same-date last write wins), loans (future/out-of-order payment and prepayment guards, prepayment capped at outstanding principal), insurance (active-policy premiums, future-date guard, historical/backdated rows do not advance `next_due_on`), income (upsert per month), snapshots (build/list), history (activity query), metal rates (latest/override/refresh), household export/import (JSON backup/restore + CSV exports), and CSV import (templates, strict parsing, unique active household parent-name resolution, per-parent non-decreasing dates, owner duplicate rejection, rolled-back dry-run preview, atomic commit for assets/valuations/loans/loan_payments/insurance/premiums/income/owners). The sheet-specific Excel importer and CSV import for business/investment transactions, snapshots and custom views remain planned.
+- Services include assets (valuation history on active assets; current value advances only for newest date, same-date last write wins; business/investment ledgers), loans (future/out-of-order payment and prepayment guards, prepayment capped at outstanding principal, safe removal of the latest payment with balance recalculation and `loan.payment_removed` audit), insurance (active-policy premiums, future-date guard, historical/backdated rows do not advance `next_due_on`), income (upsert per month), snapshots (auto/manual build + list, locked-month protection), history (activity query excluding system reminders), metal rates (latest/override/refresh), household export/import (JSON backup/restore + CSV exports), CSV import (templates, strict parsing, unique active household parent-name resolution, per-parent non-decreasing dates, owner duplicate rejection, rolled-back dry-run preview, atomic commit for assets/valuations/loans/loan_payments/insurance/premiums/income/owners), and REST agent-token lifecycle/scoped bearer auth. The sheet-specific Excel importer and CSV import for business/investment transactions, snapshots and custom views remain planned.
 
 ```python
 # upcoming / reminders / email
@@ -579,6 +582,20 @@ async def send_email(settings, *, to, subject, text, transport=None, timeout=10.
 # row (SELECT ... FOR UPDATE on PostgreSQL), dedupes per entity/period, retries previously failed
 # deliveries via after_json (`email_status`, `email_attempts`), records a non-notification audit
 # row action "reminders.run", and isolates per-household and per-subsystem (savepoint) failures.
+
+# export / import / CSV import
+async def build_export(session, household_id) -> ExportPayload
+async def export_module_csv(session, household_id, module) -> str
+async def import_payload(session, household_id, payload, *, mode="merge", actor=None) -> ImportResult
+async def import_module_csv(session, household_id, module, content, *, dry_run=True, actor=None) -> CsvImportResult
+
+# recurring monthly investments
+async def run_monthly_investments(session, *, today=None) -> MonthlyInvestmentRunSummary
+
+# REST agent tokens
+async def list_agent_tokens(session, household_id) -> list[AgentToken]
+async def create_agent_token(session, household_id, payload, *, settings=None, actor=None, source="web") -> tuple[AgentToken, str]
+async def revoke_agent_token(session, household_id, token_id, *, actor=None, source="web") -> AgentToken
 
 # password reset / email
 async def request_password_reset(session, settings, email, *, request_base_url) -> PasswordResetDelivery | None
@@ -602,11 +619,11 @@ async def send_password_reset_email(settings, *, to, link, ttl_minutes, transpor
 
 ---
 
-## 11. Jobs `[partially built]` (APScheduler, IST)
+## 11. Jobs `[built]` (APScheduler, IST)
 
 | Job | Schedule | Behaviour |
 |---|---|---|
-| `refresh_metal_rates` `[built]` | daily 10:00 IST | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
+| `daily_metal_rate_refresh` `[built]` | daily 10:00 IST | fetch 24K/22K/18K + silver 999 per gram; insert `metal_rates`; on failure keep last known; manual overrides never overwritten |
 | `month_end_snapshot` `[built]` | last day, 23:55 IST | compute net worth + lines; upsert auto snapshot; skip locked months |
 | `send_reminders` `[built]` | daily 08:00 IST | persists in-app reminders and optional Resend-compatible digest: EMIs start 3 days before and catch up on days 0–2 or once when overdue (stable `3d` window key), insurance premiums and loan/gold-loan maturities at exact 30/7/1 days before, monthly valuation reminders for active non-business assets not valued in the current month and stale-valuation alerts for active assets older than `WT_STALE_VALUATION_DAYS` (stale replaces the generic monthly alert for that asset); per-entity/period dedupe via `activity_events` `reminder.<kind>` + `after_json.dedupe_key` (due date + window or `YYYY-MM`); household row lock (`SELECT ... FOR UPDATE`) spans detection/write/send/commit; subsystem queries use savepoints; failed email deliveries retry on later runs without duplicate in-app notifications; skips email gracefully when `WT_EMAIL_API_KEY` is blank |
 | `monthly_investments` `[built]` | daily 09:00 IST | for each household, active `nps`/`epf`/`stocks`/`mutual_funds` assets with `monthly_investment_paise > 0` and no current-month `"Monthly investment"` entry get one normal `investment` transaction dated that run day, full ledger replay/sync and an `asset.investment` audit (`source=system`, `actor=scheduler`, `after_json.dedupe_key = monthly_investment:asset:<id>:<YYYY-MM>` + creation `transaction_fingerprint`); per-asset/month idempotent (manual one-click/prior auto marker respected; SQLite rowid-reuse replacement stays manual); current-month catch-up only, missed closed months skipped; note edit away/removal of auto entry -> `skipped` for the rest of the month (amount/date-only edit stays recorded/auto), removing manual one-click -> `pending` and next run may auto-create; archived/sold/unset skipped; per-household `SELECT ... FOR UPDATE` lock on PostgreSQL (SQLite single process + explicit outer transaction before savepoints) with per-asset savepoints and household commit-failure rollback; committed-only run summary counts; no network/email, no migration |
@@ -690,7 +707,7 @@ See [`VALIDATION.md`](VALIDATION.md) for the detailed test map and manual/UI smo
 
 ## 15. Build status & roadmap
 
-**Built & tested:** scaffold/tooling; domain layer; models + twelve migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split, custom views, monthly investment amount, OAuth 2.1 clients/codes/tokens, password reset tokens); Settings → Agent access (OAuth grant review/revoke incl. all tokens per client; hashed REST agent-token lifecycle and scoped bearer auth with no new migration);
+**Built & tested:** scaffold/tooling; domain layer; models + twelve migrations (initial schema, auth tables, loan opening-paid, asset details/business transactions, income & business-transaction owners, business ledger reinvested profit + reset, investment ledger + insurance owner, gold loan dates + Bank/Cash split, custom views, monthly investment amount, OAuth 2.1 clients/codes/tokens, password reset tokens); OAuth 2.1 for MCP (PKCE consent, scoped hashed/revocable household-bound tokens); Settings → Agent access (OAuth grant review/revoke incl. all tokens per client; hashed REST agent-token lifecycle and scoped bearer auth with no new migration); Settings UX pass (section cards, sticky section navigator/responsive chips, styled file picker, two-step CSV import) and Settings Sessions UI;
 net-worth/assets/loans services (including **loans already in progress**: opening paid instalments / auto count, original
 instalment numbering preserved across payments and prepayment recasts); **auth foundation** (users, argon2id passwords,
 hashed session tokens, session + CSRF cookies, register/login/logout/me, tenant isolation); account endpoints (household,
@@ -731,14 +748,13 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 10:00 IST, and **monthly income per family member**.
 
 **Next / known gaps (in order):**
-1. User invites (separate logins per family member), TOTP 2FA, forced rotation for legacy weak passwords.
-2. Remaining automation: optional retail metal markup/duty calculation and additional providers remain optional.
-3. Built: daily reminders (EMI/premium/maturity/valuation/stale), in-app notifications, optional Resend-compatible email digests, password-reset emails, recurring monthly investments (09:00 IST), OAuth 2.1, Settings agent access UI and REST agent tokens. Metal rates use GoodReturns retail pages for the configured city (Chennai default via `WT_METAL_GOODRETURNS_CITY`; explicit URL overrides available; spot provider via `WT_METAL_PROVIDER=spot`).
-4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
-5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; per-member investment sub-ledgers.
-6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
-7. Import/export: JSON backup/restore + CSV exports + CSV templates/import (`assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`) + Settings UI `[built]`; remaining: sheet-specific Excel importer and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`.
-8. PWA/offline support, automated browser E2E in CI, monitoring/error tracking and multi-worker-safe rate limiting; production staging deployment and public hosting are deployment tasks (Docker Compose/TLS/backups are now provided, see `docs/DEPLOYMENT.md`).
+1. User invites (separate logins per family member); TOTP 2FA (deferred); forced rotation for legacy weak passwords; shared rate-limit store.
+2. Remaining automation: optional retail metal markup/duty calculation and additional providers; optional persistent stale-flag storage; planned `get_upcoming_obligations` MCP tool.
+3. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, general API/agent rate limiting (REST agent bearer auth/OAuth token lifecycle are built).
+4. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; per-member investment sub-ledgers.
+5. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments; loan payment editing/removal of older payments and regular-loan prepayment reversal follow-ups.
+6. Remaining import: sheet-specific Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`; JSON backup/restore, CSV exports and eight-module CSV imports + Settings UI are `[built]`.
+7. PWA/offline support, automated browser E2E in CI, monitoring/error tracking; production staging deployment and public hosting are deployment tasks (Docker Compose/TLS/backups are provided, see `docs/DEPLOYMENT.md`).
 
 ---
 
@@ -751,5 +767,5 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 - **Types:** currently hand-maintained in `apps/web/src/api.ts`; generating a TypeScript client from FastAPI's OpenAPI (`openapi-typescript` / `orval`) in CI is `[planned]`.
 - **Errors:** read `detail`; 401 → login redirect; 403/422/400 → inline error text (no separate permission toast yet).
 - **Money:** API returns paise integers; the UI formats with the same Indian rules (`format_inr` / `format_compact`) — a TS port of `domain/formatting.py`.
-- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (owners, custom views, income, metal rates, import & export, sessions, change password, agent access: MCP OAuth grants + REST agent tokens), Login `/login` (supports safe `next` return for OAuth; links to Forgot password), Register `/register`, Forgot password `/forgot-password`, Reset password `/reset-password?token=…`, OAuth consent `/oauth/consent`.
+- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, Businesses `/businesses`, Business detail `/businesses/:id`, History `/history`, Notifications `/notifications` (header bell popover links here), Settings `/settings` (section cards + sticky section navigator; Household, Family members, Custom views, Monthly income, Metal rates, Import & export, Sessions, Change password, Agent access: MCP OAuth grants + REST agent tokens), Login `/login` (supports safe `next` return for OAuth; links to Forgot password), Register `/register`, Forgot password `/forgot-password`, Reset password `/reset-password?token=…`, OAuth consent `/oauth/consent`.
 - **Dev orchestration `[built]`:** `just dev` = `.env` + `uv sync` + Postgres (`docker-compose.development.yml`) + migrations + `npm ci` + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just serve` builds the SPA and serves everything on `:8000`. Contributor guide: `docs/DEVELOPMENT.md`.

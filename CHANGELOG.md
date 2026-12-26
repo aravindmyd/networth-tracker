@@ -9,6 +9,19 @@ All notable changes to Wealth Tracker are documented here. The format follows
 ### Added
 
 - **Agent access UI + REST agent tokens (no migration)**: Settings → Agent access now lists
+the MCP endpoint and REST base, groups OAuth grants by registered client with token kind,
+scopes, created/last-used/expires/revoked status and per-token or per-client revocation
+(including pending authorization-code invalidation and `oauth.client_tokens_revoked` audit),
+and manages household-bound REST agent tokens (`GET/POST /api/v1/agent-tokens`,
+`DELETE /api/v1/agent-tokens/{id}`) with validated/deduped `wealth:read`/`wealth:write`
+scopes (least-privilege read default), one-time plaintext reveal, SHA-256-only storage and
+soft revoke. Domain `/api/v1` endpoints accept `Authorization: Bearer wt_agent_...` with
+CSRF-exempt bearer auth (Origin still enforced), authoritative token household, atomic
+`last_used_at` updates only after auth + scope pass, 401 `invalid_request`/`invalid_token`,
+403 `insufficient_scope` and `source=agent` audit with the token name as actor; cookie-only
+auth/OAuth/agent-token management and import/export endpoints reject bearer headers, and
+MCP `/mcp/` continues to accept OAuth 2.1/static tokens only. Tests cover lifecycle,
+scopes, tenant isolation, CSRF/bearer behavior, audit attribution and OAuth revoke-all.
 - **Password reset / forgot password with email delivery** (migration `9f4c2a7b1e5d` adds `password_reset_tokens` with a unique SHA-256 `token_hash`, user/household foreign keys, `expires_at`, `used_at`, `revoked_at`, `created_at`): public `POST /api/v1/auth/password-reset/request` accepts an email and always returns the same generic status/body for known, unknown and inactive accounts; unknown/inactive requests create nothing, while deliverable active requests commit a pending 256-bit single-use hashed token + audit event before responding and send the email/update audit status in an async `BackgroundTasks` job (no provider wait on the request path; a crash may leave the audit `pending`; response timing is not claimed to be perfectly equalized). Requests are rate-limited per IP+email. Request links target `/reset-password?token=…` on `WT_PUBLIC_BASE_URL` (mandatory https in production), with a **loopback-only** development fallback (`localhost`, `127.0.0.1`, `::1` with valid port; arbitrary/malformed Host headers are rejected). If `WT_EMAIL_API_KEY` is blank or no trusted origin exists, no token is created and the `auth.password_reset_requested` audit event records `email_status: skipped`/`email_detail`; audit rows store no actor email, token, recipient or body. `POST /api/v1/auth/password-reset/confirm` validates expiry/single-use under a row lock, enforces the existing 12–128 character policy/strength checks, updates the Argon2id hash, marks the token used, revokes every active session for the user, all unrevoked OAuth/MCP access and refresh tokens, pending OAuth authorization codes, and other unused reset tokens; it clears auth cookies, returns a generic invalid/expired error for unknown/used/expired tokens, and is rate-limited per IP. Normal change-password also revokes OAuth/MCP tokens and pending codes. Expired/used/revoked reset tokens are purged opportunistically. Both reset endpoints are CSRF-token exempt like login/register but still Origin-checked; validation 422 responses strip `input`/`ctx` so passwords/tokens are never echoed on any endpoint. SPA adds a "Forgot password?" link on Login, `/forgot-password` (email form, generic success state, loading/error, safe `next` preservation) and `/reset-password` (new password + confirmation with policy guidance, invalid/expired state, success link back to sign in); the reset page captures the token in state and strips it from the URL/history via `history.replaceState`, and `/reset-password` responses use `Referrer-Policy: no-referrer`. Audit actions `auth.password_reset_requested`/`auth.password_reset_completed`. Tests use mocked email transports/senders only; includes migration upgrade/downgrade and PostgreSQL/SQLite DDL compile checks.
 - **Recurring monthly investments for NPS/EPF/stocks/mutual funds**: daily `monthly_investments` APScheduler job at 09:00 IST automates the existing `monthly_investment_paise` plan for active ledger assets (fixed contribution dated the run day, note `"Monthly investment"`, full ledger replay/sync). Idempotent per asset/month in Asia/Kolkata: respects existing manual one-click entries and prior auto-run `activity_events` markers, catches up within the current month, skips fully missed closed months (no backfill), resumes next month, and skips archived/sold/non-ledger/unset assets. Exact edit semantics: amount/date-only edits to an auto entry stay recorded/auto with no duplicate; editing its note away from `"Monthly investment"` or removing an auto entry leaves that month `skipped` (not recreated until next month); editing a manual entry's note away from `"Monthly investment"` or removing it returns the month to `pending` so the next run can auto-create it. Auto entries audit `asset.investment` with `source="system"`, `actor="scheduler"` and structured `after_json` dedupe keys plus an immutable creation fingerprint (SQLite rowid reuse after deletion stays `manual`). Households use a `FOR UPDATE` lock on PostgreSQL with per-asset savepoints, SQLite-safe outer transaction before savepoints, household commit-failure rollback, and committed-only run summary counts. `GET /api/v1/assets/{id}/investment` adds a derived `monthly_plan` object (`amount_paise`, `month`, `status` unset/inactive/pending/recorded/skipped, `source` auto/manual, recorded transaction/amount/date); the Investment account UI shows Pending/Recorded/Auto-recorded/Paused/Skipped state, gates the confirmation box to pending active plans, and preserves the existing one-click **Invest ₹X for <Month>** flow. **No database migration**; no network/email side effects.
 - **Reminder emails + in-app notifications**: daily `send_reminders` scheduler job at 08:00 IST records per-period-deduplicated reminders as `activity_events` (no migration) for loan EMIs (3 days before, with catch-up on days 0–2 and once when overdue using a stable 3-day key), insurance premiums and loan/gold-loan maturities 30/7/1 days before, monthly valuation reminders for active non-business assets, and stale-valuation alerts using `WT_STALE_VALUATION_DAYS`. Notifications are exposed via authenticated, household-scoped `GET /api/v1/notifications` (reconciled against current state so resolved obligations are hidden) and surfaced in a header bell popover plus a responsive `/notifications` page (empty/loading/error states); system reminder rows are excluded from the normal `/activity` feed. Optional Resend-compatible `httpx` email digests use a `SecretStr` `WT_EMAIL_API_KEY` (masked in repr/model_dump/logs), `WT_EMAIL_FROM`/`WT_EMAIL_API_URL` with startup validation, timeout handling, graceful skip when unconfigured, and retry of failed deliveries on later runs without duplicate in-app notifications. Per-household `SELECT ... FOR UPDATE` locking, savepoint-based subsystem failure isolation, descriptive `reminders.run` audits, and mocked-transport tests only (no live email delivery).
@@ -145,14 +158,18 @@ All notable changes to Wealth Tracker are documented here. The format follows
   `ENABLE_CODE_SCANNING=true` (currently disabled; requires Code Scanning/GitHub Advanced
   Security enabled for the private repo; `actions: read` + `security-events: write` are
   granted on the container job for when it is enabled). Actions are pinned to verified
-  commit SHAs with version comments. The first CI run verified Python/npm audits, image
-  build, SBOM and Trivy execution and observed only MEDIUM/LOW findings (`pip 25.0.1`,
-  `rsa 0.9.10` in the `uv` binary) and no HIGH/CRITICAL. The second CI run (51913216974)
-  passed the gated Trivy step with zero HIGH/CRITICAL (empty 552-byte SARIF); lower-severity
-  findings remain and are not in gated SARIF. Code Scanning upload failed only because it is
-  not enabled for the repo and is now skipped by default; first fully green run pending
-  this gate. Documented in [`docs/SECURITY.md`](docs/SECURITY.md) and
-  [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+  commit SHAs with version comments. GitHub Actions runs on `main` at `fe9cc1c` completed
+  successfully: [CI run 51946338422](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338422),
+  [Security run 51946338459](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338459)
+  and [Publish Docker image run 51946338370](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338370).
+  The Security run's gated Trivy step passed with zero HIGH/CRITICAL findings at the gated
+  severity; known lower-severity MEDIUM/LOW findings (`pip 25.0.1`, `rsa 0.9.10` in the
+  bundled `uv` binary) remain below the gate and are not included in gated SARIF. Code
+  Scanning upload is opt-in via repository variable `ENABLE_CODE_SCANNING=true` and remains
+  disabled (the private repository does not have Code Scanning/GitHub Advanced Security
+  enabled), so no Code Scanning alerts are uploaded; Dependabot alerts and security updates
+  also need enabling in the repository's GitHub settings. Documented in
+  [`docs/SECURITY.md`](docs/SECURITY.md) and [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## [0.1.0] - 2026-12-25
 
@@ -209,7 +226,7 @@ server, and Docker Compose deployment.
   `WT_MCP_AUTH_TOKEN`; production fails closed.
 - Interim MCP bearer-token gate with disable switch and dev-only unauthenticated fallback.
 
-### Known limitations
+### Known limitations (as of 0.1.0; see Unreleased above for features added since)
 
 - MCP OAuth 2.1, user invites/multiple logins, password reset, session-management UI and
   TOTP 2FA are planned.

@@ -38,12 +38,14 @@
 - 🏦 **Loans** — EMI schedules, payments, prepayments (reduce tenure/EMI), closing, progress, last payment/closed dates and owner/type filters. Gold loans accrue simple interest (actual days ÷ 365); payments clear interest first, then reduce principal
 - 🪙 **Gold & silver purchase lots** — record monthly buys, coins or jewellery with date, grams and amount paid; total grams, invested cost, current value from daily Indian retail rates and XIRR update automatically
 - 🏢 **Business capital accounts** — investment/profit/withdrawal ledger, per-member capital accounts, XIRR, simple returns, statements and monthly profit history
-- 📈 **Investment accounts** — NPS, EPF, stocks and mutual funds with contribution, redemption and value-update ledgers, cost basis, XIRR and an optional monthly investment plan
+- 📈 **Investment accounts** — NPS, EPF, stocks and mutual funds with contribution, redemption and value-update ledgers, cost basis, XIRR, an optional monthly investment plan and daily scheduled recurring monthly contributions
 - 🛡️ **Insurance & income** — policies by owner with premiums, renewal reminders and next-due countdowns; monthly take-home income per family member
-- 📦 **Import & export** — full versioned JSON backup/restore (safe merge or confirmed replace) and per-module CSV exports from Settings or the REST API
+- 🔔 **Reminders & notifications** — daily in-app reminders for EMIs, premiums, maturities, monthly valuations and stale valuations, Dashboard "Coming up" obligations, header bell + `/notifications` page, and an optional Resend-compatible email digest
+- 🔑 **Password reset & Agent access** — self-service email password reset, session review/revocation in Settings → Sessions, and OAuth grant review/revocation plus scoped REST agent tokens in Settings → Agent access
+- 📦 **Import & export** — full versioned JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, and template-based CSV import for assets, valuations, loans, loan payments, insurance, premiums, income and family members from Settings or the REST API
 - 👥 **Family members & custom views** — split assets/loans/policies between family members, filter every screen by member, or save combined views such as "Me + Spouse"
-- 🤖 **AI assistant integration** — built-in [MCP server](docs/MCP_SERVER.md) for Claude, Cursor and other MCP clients
-- 📱 **Responsive design** — desktop sidebar, tablet/mobile bottom navigation, compact cards and bottom-sheet dialogs; no separate app required
+- 🤖 **AI assistant integration** — built-in [MCP server](docs/MCP_SERVER.md) for Claude, Cursor and other MCP clients with OAuth 2.1 (PKCE consent, scoped household-bound tokens) or an optional legacy static token
+- 📱 **Responsive design** — desktop sidebar, tablet/mobile bottom navigation, compact cards and bottom-sheet dialogs; works in the browser (PWA/offline support remains planned)
 - 🔐 **Security-focused** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF and Origin checks, login throttling, strict security headers/CSP, production guardrails and HTTPS-first deployment
 
 ## Quick Start
@@ -115,7 +117,7 @@ See [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) for client configuration, tools a
 docker compose pull && docker compose up -d      # upgrade to the latest image
 ```
 
-Database migrations run automatically on app startup. Data lives in Docker volumes (`wealthtracker_pgdata`, `caddy_data`): `docker compose down` keeps everything, while `docker compose down -v` deletes it. Application-level JSON backup/restore and CSV exports are available in **Settings → Import & export** (see [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md)).
+Database migrations run automatically on app startup. Data lives in Docker volumes (`wealthtracker_pgdata`, `caddy_data`): `docker compose down` keeps everything, while `docker compose down -v` deletes it. Application-level JSON backup/restore, CSV exports and CSV import (eight modules) are available in **Settings → Import & export** (see [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md)); the original Excel workbook importer remains planned.
 
 ## Documentation
 
@@ -123,7 +125,7 @@ Database migrations run automatically on app startup. Data lives in Docker volum
 |---|---|
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Home-lab installer, Docker Compose, HTTPS/domains, reverse proxy, backups, upgrades, troubleshooting |
 | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Every `WT_*` and Docker Compose variable |
-| [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md) | JSON backup/restore (merge vs replace), CSV exports and validation rules |
+| [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md) | JSON backup/restore (merge vs replace), CSV exports, CSV import templates/validation rules and Settings UI |
 | [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) | MCP setup, authentication, client config and tools |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Local setup, tests, migrations, frontend workflow, packaging and CI |
 | [`docs/README.md`](docs/README.md) | Full documentation index incl. architecture, API, security and feature deep-dives |
@@ -137,7 +139,7 @@ Also see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CO
 - 🔐 **Security vulnerabilities** — report privately, see [`SECURITY.md`](SECURITY.md)
 - 🤝 **Contributing** — read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md); good first issues are labeled
 
-> **Project status:** early (0.1.x) but actively used. Multi-user invites, 2FA and the original Excel importer are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+> **Project status:** early (0.1.x) but actively used. Built features include OAuth 2.1 MCP + Settings Agent access/REST agent tokens, self-service password reset, Settings sessions/UX, JSON backup/restore + CSV exports/import for eight modules, reminders/in-app notifications, stale valuations and recurring monthly investments. Remaining roadmap items include user invites/multiple logins per family member, TOTP 2FA, the original Excel workbook importer, CSV import for remaining ledger/history modules, PWA/offline support and automated browser E2E — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
 
 ## License
 

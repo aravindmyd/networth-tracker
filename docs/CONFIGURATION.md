@@ -93,7 +93,7 @@ Default provider uses Indian retail rates published on GoodReturns for the confi
 | `WT_METAL_RATE_SILVER_URL` | `https://api.gold-api.com/price/XAG` | Spot provider silver endpoint. |
 | `WT_METAL_RATE_FX_URL` | `https://open.er-api.com/v6/latest/USD` | Spot provider USD/INR endpoint. |
 | `WT_METAL_RATE_REFRESH_HOUR` | `10` | Daily refresh hour in `Asia/Kolkata` (0–23). |
-| `WT_METAL_SCHEDULER_ENABLED` | `true` | Start the in-process APScheduler (daily metal-rate refresh, month-end snapshots and the daily 08:00 IST reminder job). Set `false` when offline (manual refresh/override and in-app upcoming views still work; scheduled reminders and snapshots pause). |
+| `WT_METAL_SCHEDULER_ENABLED` | `true` | Master switch for the in-process APScheduler: daily metal-rate refresh at `WT_METAL_RATE_REFRESH_HOUR` IST (default 10:00), month-end snapshots at 23:55 IST on the last day, daily reminders/in-app notifications at 08:00 IST and recurring monthly investments at 09:00 IST. Set `false` when offline: manual refresh/override and in-app upcoming views still work, but all four APScheduler jobs pause (metal refresh, snapshots, reminders, monthly investments). |
 
 The stored `MetalRate.source` label follows the gold URL: GoodReturns hosts are shown as
 `goodreturns.in <City>` (e.g. `goodreturns.in Mumbai`, `goodreturns.in New Delhi`), while a
