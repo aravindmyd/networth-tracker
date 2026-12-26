@@ -1,4 +1,5 @@
 # Build the app image locally from this checkout instead of pulling the published image.
+# Overrides the WT_IMAGE / WT_VERSION image reference in docker-compose.yml.
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 services:

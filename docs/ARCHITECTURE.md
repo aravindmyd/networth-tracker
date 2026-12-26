@@ -24,10 +24,17 @@ flowchart LR
 
 - **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
   Caddy terminates TLS and reverse-proxies to it. PostgreSQL runs in a separate container.
+  The Compose stack defaults to the Docker Hub image (`aravindmyd/wealth-tracker`), which is
+  pullable once the maintainer repository/secrets setup and first publish complete; the GHCR
+  mirror (`ghcr.io/aravindmyd/networth-tracker`) is selectable via `WT_IMAGE`, and
+  `docker-compose.build.yml` builds locally (required on arm64 since published images are
+  `linux/amd64` only).
 - **In development**, Vite serves the SPA on port 5173 and proxies `/api` and `/mcp` to
   FastAPI on port 8000. PostgreSQL is started by `docker-compose.development.yml` (or use SQLite).
 - **Packaging**, the React build is bundled into the Python wheel at `wealthtracker/static`
   and Alembic migrations at `wealthtracker/migrations`, so the wheel is self-contained.
+  Container images are published to GHCR by `.github/workflows/publish.yml` and, once
+  maintainer Docker Hub setup/secrets exist, also to Docker Hub (the Compose default).
 
 ## Request lifecycle
 

@@ -13,6 +13,8 @@ DEFAULT_INSTALL_DIR="/opt/wealth-tracker"
 DEFAULT_DOMAIN="localhost"
 DEFAULT_HTTPS_PORT="8443"
 DEFAULT_APP_PORT="8000"
+DEFAULT_IMAGE="aravindmyd/wealth-tracker"
+GHCR_IMAGE="ghcr.io/aravindmyd/networth-tracker"
 
 # Interactive prompts read from /dev/tty (see ask/confirm), so the script
 # works even when piped via 'curl ... | bash'. Require a usable terminal.
@@ -110,6 +112,20 @@ env_value() {
     local file="$1" key="$2"
     [ -f "$file" ] || return 0
     sed -n "s/^${key}=//p" "$file" | tail -n 1 | sed -e 's/^"//' -e 's/"$//'
+}
+
+set_env_value() {
+    # set_env_value <file> <key> <value> — update or append KEY=VALUE, keeping mode 600
+    local file="$1" key="$2" value="$3" tmp
+    tmp="${file}.tmp.$$"
+    awk -v key="$key" -v value="$value" '
+        BEGIN { done = 0 }
+        index($0, key "=") == 1 { print key "=" value; done = 1; next }
+        { print }
+        END { if (!done) print key "=" value }
+    ' "$file" > "$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$file"
 }
 
 # ── Checks ────────────────────────────────────
@@ -258,7 +274,7 @@ do_install() {
     rm -rf "$tmp_extract"
 
     if [ -f .env ]; then
-        info "Keeping existing .env (not modified)"
+        info "Keeping existing .env (existing settings preserved)"
         WT_DOMAIN=$(env_value .env WT_DOMAIN)
         WT_DOMAIN="${WT_DOMAIN:-$DEFAULT_DOMAIN}"
         WT_HTTPS_PORT=$(env_value .env WT_HTTPS_PORT)
@@ -303,6 +319,8 @@ WT_MCP_AUTH_TOKEN=${mcp_token}
 WT_PUBLIC_BASE_URL=${public_base_url}
 WT_ACCESS_TOKEN_TTL_MIN=30
 WT_REFRESH_TOKEN_TTL_DAYS=30
+WT_IMAGE=${WT_IMAGE:-$DEFAULT_IMAGE}
+WT_VERSION=${WT_VERSION:-latest}
 EOF
         chmod 600 .env
         umask 022
@@ -310,23 +328,36 @@ EOF
         MCP_TOKEN="$mcp_token"
     fi
 
-    # Prefer the published image; fall back to building from source if the registry is
-    # unreachable or the image is not available.
+    # Prefer the published Docker Hub image; fall back to the GHCR mirror, then to building
+    # from source if neither registry image is available.
     INSTALL_MODE="image"
     info "Pulling Docker images (this may take a few minutes)..."
     if docker compose pull >/dev/null 2>&1; then
         success "Images pulled"
         info "Starting services..."
         docker compose up -d
-    elif [ -f docker-compose.build.yml ] && [ -f Dockerfile ]; then
-        warn "Prebuilt image not available; building locally from source"
-        INSTALL_MODE="build"
-        info "Building and starting services..."
-        docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
     else
-        error "Could not pull images and no source is available to build locally."
-        printf "\n  Check your network/registry access, then run: ${BOLD}docker compose pull${NC}\n\n"
-        exit 1
+        local configured_image
+        configured_image="${WT_IMAGE:-$(env_value .env WT_IMAGE)}"
+        configured_image="${configured_image:-$DEFAULT_IMAGE}"
+        if [ "$configured_image" = "$DEFAULT_IMAGE" ] \
+            && WT_IMAGE="$GHCR_IMAGE" docker compose pull >/dev/null 2>&1; then
+            warn "Docker Hub image unavailable; using the GHCR mirror ${GHCR_IMAGE}"
+            set_env_value .env WT_IMAGE "$GHCR_IMAGE"
+            info "Updated .env: WT_IMAGE=${GHCR_IMAGE} (set WT_IMAGE=${DEFAULT_IMAGE} to switch back to Docker Hub)"
+            success "Images pulled"
+            info "Starting services..."
+            WT_IMAGE="$GHCR_IMAGE" docker compose up -d
+        elif [ -f docker-compose.build.yml ] && [ -f Dockerfile ]; then
+            warn "Prebuilt image not available; building locally from source"
+            INSTALL_MODE="build"
+            info "Building and starting services..."
+            docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+        else
+            error "Could not pull images and no source is available to build locally."
+            printf "\n  Check your network/registry access, then run: ${BOLD}docker compose pull${NC}\n\n"
+            exit 1
+        fi
     fi
     success "Services started"
 

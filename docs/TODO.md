@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips and review hardening).
+**Last updated:** 2026-12-26 (docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips and review hardening; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -47,12 +47,14 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   Offline scope is shell/static only (no authenticated data cache; writes require network).
 - Packaging/deployment: MIT license, `wealth-tracker serve|migrate` CLI, wheel/sdist bundles
   built SPA + migrations, multi-stage non-root Dockerfile + healthcheck + startup migrations,
-  `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image), `docker-compose.build.yml`, `docker-compose.development.yml`, interactive `install.sh`, `scripts/bootstrap.sh`,
+  `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS; Docker Hub image default once published via maintainer repo/secrets setup, `WT_IMAGE` override for GHCR mirror, amd64-only; issues #58/#48), `docker-compose.build.yml` (source/arm64 build), `docker-compose.development.yml`, interactive `install.sh` (Docker Hub -> GHCR ->
+  source fallback; updates `WT_IMAGE` in `.env` only when GHCR fallback succeeds and logs it), `scripts/bootstrap.sh`,
   `backup.sh`, `restore.sh`, docs (`README.md`, `docs/README.md`, `DEPLOYMENT.md`,
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
-  issue/PR templates.
-- Verification baseline: **383 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
+  maintainer setup notes.
+- Verification baseline: **388 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck + navigation/SW/chart Node tests). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens). REST agent tokens use existing `agent_tokens` table
   (no migration).
@@ -593,6 +595,13 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
 - [ ] **Deployment validation**: CI currently builds the Docker image; add a Compose smoke
   test (e.g. spin up app+db+Caddy or app+db with healthcheck) where feasible; verify
   restore-from-backup procedure; document PostgreSQL major-upgrade path.
+- [ ] **Docker Hub publishing setup** (maintainer action outside code; issue #58, follow-up
+  to GHCR workflow #48): create the public Docker Hub repository `aravindmyd/wealth-tracker`,
+  create a push-scoped personal access token (**Read & Write**, or `Read, Write, Delete`
+  where split) and add repository secrets `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`; then verify
+  the first `publish.yml` Docker Hub run/tags and that the README pull-count/version badges
+  populate. The workflow skips Docker Hub cleanly while secrets are absent; live publish,
+  secrets and badge data were not verified in the development sandbox.
 - [ ] **GitHub repository settings & release housekeeping** (maintainer action outside
   code): enable Dependabot alerts and security updates, optionally enable Code Scanning/
   GitHub Advanced Security and set repository variable `ENABLE_CODE_SCANNING=true`, verify

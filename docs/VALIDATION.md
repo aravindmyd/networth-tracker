@@ -8,12 +8,12 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 383 passed
+just test        # pytest -q  → currently 388 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26): **383 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-26): **388 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (73 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests) and `npm run
@@ -26,8 +26,59 @@ application tables). See the validation sections below for exact feature checks 
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **383 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **388 passed** (plus 4
 navigation, 14 SW and 12 chart Node tests).
+
+### Docker Hub publishing & badges validation (2026-12-26, issue #58, follows GHCR workflow #48)
+
+Actual results after adding Docker Hub publishing (`aravindmyd/wealth-tracker`) alongside the
+existing GHCR workflow, switching the default Compose image to Docker Hub via `WT_IMAGE`/
+`WT_VERSION`, adding installer GHCR/source fallbacks and README Docker Hub badges/setup docs
+(no backend or migration changes):
+
+- `ruff check src tests` — all checks passed.
+- `mypy src` — success, no issues found in 73 source files.
+- `pytest -q` — **388 passed** (383 baseline + 5 new tests in
+  `tests/integration/test_docker_publish.py`; `test_packaging.py` and the bootstrap test were
+  updated for the new image defaults/override).
+- New tests parse `.github/workflows/publish.yml` with PyYAML and assert: independent GHCR and
+  Docker Hub jobs (no `needs`), default `contents: read` with `packages: write` only on GHCR,
+  30-minute timeout on both jobs, `cancel-in-progress: false` so publishes are not partially
+  cancelled, GHCR login/metadata/build retained (`latest` on default branch, semver, `sha`,
+  `linux/amd64`), Docker Hub login/push via `docker.io`, `aravindmyd/wealth-tracker` `latest`
+  on the default branch plus semver/`major.minor`/`sha-*` tags, `flavor: latest=false` on
+  **both** metadata steps (so semver tags never auto-add/retag `latest`), OCI labels and
+  `org.opencontainers.image.version` manifest annotation, `linux/amd64`, no job-level
+  credential env, Docker Hub secrets referenced only in step-level env on the gate and login
+  steps (twice each), no `secrets.*` in any `if:`, gate writing `enabled=true|false` to
+  `$GITHUB_OUTPUT` and a skip summary/notice, every subsequent Docker Hub step guarded by
+  `steps.gate.outputs.enabled == 'true'`, release-tag action pins and disabled persisted
+  checkout credentials. They also parse Compose files for the Docker Hub default reference,
+  GHCR/env overrides, local build override and `.env.example` values (including
+  `WT_VERSION=0.1.0` without a leading `v` and Docker Hub availability caveat), check
+  installer/bootstrap references and accurate GHCR-fallback `.env` update messaging, docs
+  availability/platform/Raspberry Pi/source-overlay/`flavor` caveats, and unit-test the
+  extracted installer `env_value`/`set_env_value` shell helpers (last value/quotes/missing
+  file, replacing existing keys without touching comments/prefix-similar keys, appending
+  missing keys, preserving mode `600`). `sh -n` (and `bash -n` where available) syntax is
+  checked for installer/boot/backup/restore/entrypoint scripts.
+- `pyproject.toml` now declares `pyyaml>=6.0` in the `dev` extra and `uv.lock` was relocked
+  (`uv lock`, 73 packages) so `uv sync --frozen --extra dev` in CI provides the YAML parser
+  used by tests.
+- Workflow/Compose YAML syntax (`yaml.safe_load`), `sh -n install.sh`,
+  `sh -n scripts/*.sh`, `npm --prefix apps/web run typecheck`, `npm --prefix apps/web run
+  build` (stamped service worker `f082bb790fd2a984`), `npm --prefix apps/web run
+  test:navigation` (4), `test:sw` (14), `test:chart` (12) and `git diff --check` — passed;
+  only the existing Vite chunk-size advisory printed.
+- **Not verified here:** Docker daemon/image build/push, live Docker Hub or GHCR publishing,
+  Docker Hub repository existence, repository secrets, tag overwrite behavior, pull-count/
+  version badge data (dynamic shields.io metrics) or arm64 execution. The public Docker Hub
+  repository `aravindmyd/wealth-tracker` and `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository
+  secrets must be created by a maintainer; until then the Compose Docker Hub default is not
+  pullable (use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` or a source build), the Docker
+  Hub job is skipped by design with a summary notice, and GHCR/CI continue. Images are
+  intentionally `linux/amd64` only (arm64/QEMU is deferred; use `docker-compose.build.yml` on
+  arm64 hosts).
 
 ### Full UI/UX responsive + accessibility pass (2026-12-26, issues #26 and #59, review hardening included)
 
@@ -607,7 +658,7 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26) is **383 passed**. `ruff check src tests` clean,
+  combined baseline (verified 2026-12-26) is **388 passed**. `ruff check src tests` clean,
   `mypy src` clean (73 source files), `npm run typecheck` and `npm run build` clean for
   `apps/web`, `npm run test:navigation` (4 Node tests) and `npm run test:sw` (14 Node tests)
   pass, migration tests pass.
@@ -744,4 +795,4 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [ ] Remaining import: original Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`
 - [x] PWA/offline shell support (manifest/icons, production build-stamped service worker with canonical subpath-safe exclusions, allowlisted shell/static caching, safe update flow, sensitive-route no-store, offline fallback + banner; no authenticated data cache; see PWA validation section)
 - [ ] Automated browser E2E in CI (headless Chromium PWA smoke was manual, not wired into CI)
-- [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `docker-compose.yml` (app + Postgres + Caddy HTTPS), `docker-compose.build.yml`, interactive `install.sh`, Caddyfiles, bootstrap/backup/restore scripts, GHCR image workflow; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)
+- [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `docker-compose.yml` (app + Postgres + Caddy HTTPS; Docker Hub image default via `WT_IMAGE`, GHCR mirror override), `docker-compose.build.yml`, interactive `install.sh` (Docker Hub -> GHCR -> source fallback), Caddyfiles, bootstrap/backup/restore scripts, Docker Hub + GHCR image workflows (Docker Hub skipped cleanly until repository secrets exist; issues #58/#48), README Docker Hub pull quick-start/link/pull-count + version badges and maintainer setup; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)

@@ -3,6 +3,8 @@
 **Wealth Tracker** is a free, open-source, self-hosted household net-worth ledger for Indian families. Track assets, loans, insurance, gold & silver, business capital and investments in one private place you control — with a REST API and an MCP server for AI assistants.
 
 [![CI](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml)
+[![Docker Pulls](https://img.shields.io/docker/pulls/aravindmyd/wealth-tracker?logo=docker&logoColor=white)](https://hub.docker.com/r/aravindmyd/wealth-tracker)
+[![Docker Image Version](https://img.shields.io/docker/v/aravindmyd/wealth-tracker?sort=semver&logo=docker&logoColor=white)](https://hub.docker.com/r/aravindmyd/wealth-tracker/tags)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![React 19 + Vite](https://img.shields.io/badge/UI-React%2019%20%2B%20Vite-61DAFB.svg?logo=react&logoColor=white)](apps/web/package.json)
@@ -51,6 +53,16 @@
 
 ## Quick Start
 
+### Pull from Docker Hub
+
+Once the maintainer setup below is complete and `.github/workflows/publish.yml` has completed its first successful Docker Hub push, pull the public image:
+
+```bash
+docker pull aravindmyd/wealth-tracker:latest
+```
+
+The image is published at [hub.docker.com/r/aravindmyd/wealth-tracker](https://hub.docker.com/r/aravindmyd/wealth-tracker) (`latest` tracks `main`; `v*` git tags add image tags `X.Y.Z`, `X.Y` and `sha-*` and never overwrite `latest`) and is mirrored to GHCR at `ghcr.io/aravindmyd/networth-tracker`. Until the Docker Hub repository/image exists, use the GHCR mirror or build locally. The Docker Compose stack below defaults to Docker Hub (`aravindmyd/wealth-tracker`); if that image is not yet pullable, set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, use `docker-compose.build.yml`, or use the installer (which falls back to GHCR and then a local source build). The pull-count and version badges above are live dynamic shields.io metrics that populate only after the first publish; no pull or popularity numbers are claimed here.
+
 ### Option 1 — Automated installer (recommended)
 
 Requires Docker. Installs and starts Wealth Tracker interactively:
@@ -59,7 +71,7 @@ Requires Docker. Installs and starts Wealth Tracker interactively:
 curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/install.sh | sudo bash
 ```
 
-The installer verifies Docker and Compose, asks for default or custom settings (install dir, domain, ports, timezone, MCP), generates secure secrets into a `.env` (mode 600), downloads the compose file and source, pulls the published image (or builds locally if unavailable), starts the stack and prints the URL, MCP token and management commands.
+The installer verifies Docker and Compose, asks for default or custom settings (install dir, domain, ports, timezone, MCP), generates secure secrets into a `.env` (mode 600), downloads the compose file and source, pulls the Docker Hub image if available (falling back to the GHCR mirror, then to building locally if no image is available), starts the stack and prints the URL, MCP token and management commands. Existing `.env` files are preserved; if the GHCR fallback is used the installer updates `WT_IMAGE` in `.env` to the GHCR mirror and logs how to switch back.
 
 ### Option 2 — Docker Compose (manual)
 
@@ -83,6 +95,8 @@ docker compose up -d
 
 Open **https://localhost:8443** (accept the local Caddy certificate once) and create your first household and owner account.
 
+`docker compose up -d` pulls `aravindmyd/wealth-tracker:latest` from Docker Hub by default once that image has been published (see the maintainer setup below). If it is not available yet, add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to `.env` to pull the GHCR mirror, or use the source build below. Set `WT_VERSION` to pin an image tag such as `0.1.0` (no leading `v`; a git tag `v0.1.0` publishes image tag `0.1.0`).
+
 ```bash
 docker compose logs -f                        # follow logs
 docker compose pull && docker compose up -d   # update to the latest image
@@ -91,6 +105,7 @@ docker compose down                           # stop (data volumes are kept)
 
 > **Building from source:** clone the repository and run
 > `./scripts/bootstrap.sh && docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+> The build override uses `wealth-tracker:local` and ignores the registry image settings.
 
 ### Option 3 — Existing reverse proxy / custom domain
 
@@ -119,6 +134,19 @@ docker compose pull && docker compose up -d      # upgrade to the latest image
 ```
 
 Database migrations run automatically on app startup. Data lives in Docker volumes (`wealthtracker_pgdata`, `caddy_data`): `docker compose down` keeps everything, while `docker compose down -v` deletes it. Application-level JSON backup/restore, CSV exports and CSV import (eight modules) are available in **Settings → Import & export** (see [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md)); the original Excel workbook importer remains planned.
+
+## Container image publishing (maintainers)
+
+`.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` to GHCR on pushes to `main` (`latest`, `sha-*`) and `v*` tags (semver tags, `sha-*`), and — once the setup below is complete — mirrors the same image to Docker Hub as `aravindmyd/wealth-tracker`. Both metadata steps set `flavor: latest=false`, so `latest` is only pushed by default-branch builds and a `v*` tag never moves `latest` backwards. Images are built for `linux/amd64` only; arm64 hosts (for example a 64-bit Raspberry Pi) must use the local source build (`docker-compose.build.yml`) until multi-arch publishing is tested. The GHCR job only uses the built-in `GITHUB_TOKEN` and stays independent. The Docker Hub job checks credentials in a gate step and is skipped (with a summary notice) when secrets are missing, so main builds do not fail before setup. Until the Docker Hub repository exists and the first push succeeds, the Compose default Docker Hub image is not yet pullable; use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` or a source build in the meantime.
+
+One-time Docker Hub setup (maintainer action outside the repository):
+
+1. Create the **public** Docker Hub repository `aravindmyd/wealth-tracker` (pushes do not create repositories automatically).
+2. Create a Docker Hub personal access token with push access to that repository: **Read & Write** (or `Read, Write, Delete` where scopes are split so `latest`/existing tags can be replaced); no account/admin scope is required.
+3. Add repository secrets `DOCKERHUB_USERNAME` (`aravindmyd`) and `DOCKERHUB_TOKEN` (the token) under GitHub **Settings → Secrets and variables → Actions**. Never commit tokens or echo them in workflow logs.
+4. Push to `main` or a `v*` tag and verify both jobs; the Docker Hub pull-count/version badges only show live data after the image is publicly available.
+
+See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#container-publishing-ghcr--docker-hub) for workflow details and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for registry/image overrides.
 
 ## Documentation
 
