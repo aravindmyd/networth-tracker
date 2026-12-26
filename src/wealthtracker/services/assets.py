@@ -31,6 +31,12 @@ from wealthtracker.domain.metals import (
     rate_for_purity,
 )
 from wealthtracker.domain.money import paise, round_paise
+from wealthtracker.domain.real_estate import (
+    RealEstateValidationError,
+    normalize_real_estate_details,
+    real_estate_value_paise,
+    upsert_rate_history,
+)
 from wealthtracker.domain.returns import xirr
 from wealthtracker.domain.valuations import DEFAULT_STALE_VALUATION_DAYS, valuation_status
 from wealthtracker.models import (
@@ -63,6 +69,33 @@ _JEWELLERY_METAL_LABELS = {"gold": "Gold", "silver": "Silver", "platinum": "Plat
 # Annualising a few days of return produces absurd XIRR numbers. Wait for at least a month
 # of dated history before showing an annualised return.
 MIN_XIRR_DAYS = 30
+
+
+def _normalize_real_estate_details(details: object, *, today: date) -> dict:
+    try:
+        return normalize_real_estate_details(details, today=today)
+    except RealEstateValidationError as exc:
+        raise DomainError(str(exc)) from exc
+
+
+def _stored_real_estate_rate(details: dict) -> int | None:
+    raw = details.get("rate_paise_per_sqft")
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        value = Decimal(str(raw))
+    except Exception:  # noqa: BLE001
+        return None
+    if not value.is_finite() or value != value.to_integral_value():
+        return None
+    return int(value)
+
+
+def _real_estate_valuation_note(details: dict) -> str:
+    area = details.get("area_sqft")
+    rate = _stored_real_estate_rate(details)
+    rate_text = format_inr(paise(rate)) if rate is not None else "rate"
+    return f"Area {area} sq.ft × {rate_text}/sq.ft"
 
 
 def asset_staleness(
@@ -622,7 +655,9 @@ async def create_asset(
     monthly_investment = _validate_monthly_investment(
         payload.category.value, int(payload.monthly_investment_paise or 0)
     )
+    today = business_today()
     details = dict(payload.details or {})
+    current_value_paise = int(payload.current_value_paise)
     name = payload.name
     if payload.category.value == _JEWELLERY_CATEGORY:
         name = validate_jewellery_fields(
@@ -634,6 +669,27 @@ async def create_asset(
             valuation_on=payload.valuation_on,
         )
         details = normalise_jewellery_details(details)
+    if payload.category.value == "real_estate":
+        details = _normalize_real_estate_details(details, today=today)
+        computed = real_estate_value_paise(details)
+        if computed is not None:
+            if current_value_paise not in (0, computed):
+                raise DomainError(
+                    "current_value_paise is calculated as area_sqft × rate_paise_per_sqft "
+                    f"({computed} paise); leave it blank or match the calculated value"
+                )
+            if payload.valuation_on is not None and payload.valuation_on > today:
+                raise DomainError("valuation_on cannot be in the future for rate-driven real estate")
+            effective_on = payload.valuation_on or today
+            details = _normalize_real_estate_details(
+                upsert_rate_history(
+                    details,
+                    on=effective_on,
+                    rate_paise_per_sqft=int(details["rate_paise_per_sqft"]),
+                ),
+                today=today,
+            )
+            current_value_paise = computed
     owner_allocations = await normalize_owner_allocations(
         session, payload.household_id, payload.owner_allocations
     )
@@ -644,11 +700,11 @@ async def create_asset(
         owner_allocations=owner_allocations,
         acquired_on=payload.acquired_on,
         invested_paise=payload.invested_paise,
-        current_value_paise=payload.current_value_paise,
+        current_value_paise=current_value_paise,
         monthly_investment_paise=monthly_investment,
         # A newly entered current value is as of today unless the caller supplies a date.
         # Ledger-backed assets overwrite this from their own entries below.
-        valuation_on=payload.valuation_on or business_today(),
+        valuation_on=payload.valuation_on or today,
         notes=payload.notes,
         details=details,
     )
@@ -757,6 +813,14 @@ async def record_valuation(
             "jewellery is valued automatically from weight, quality and live metal rates; "
             "edit the item or update metal rates instead"
         )
+    if (
+        asset.category == "real_estate"
+        and real_estate_value_paise(asset.details or {}) is not None
+    ):
+        raise DomainError(
+            "current value is calculated from area × rate for this property; "
+            "update the rate or area instead"
+        )
     valuation = AssetValuation(
         asset_id=asset.id,
         on=payload.on or business_today(),
@@ -854,9 +918,25 @@ async def dispose_asset(
     return disposal
 
 
-async def _get_asset(session: AsyncSession, asset_id: int, household_id: int) -> Asset:
-    asset = await session.get(Asset, asset_id)
-    if asset is None or asset.household_id != household_id:
+def _asset_for_update_query(asset_id: int, household_id: int):
+    """Row-locking read for asset updates (PostgreSQL FOR UPDATE; SQLite ignores it)."""
+    return (
+        select(Asset)
+        .where(Asset.id == asset_id, Asset.household_id == household_id)
+        .with_for_update()
+    )
+
+
+async def _get_asset(
+    session: AsyncSession, asset_id: int, household_id: int, *, for_update: bool = False
+) -> Asset:
+    if for_update:
+        asset = await session.scalar(_asset_for_update_query(asset_id, household_id))
+    else:
+        asset = await session.get(Asset, asset_id)
+        if asset is not None and asset.household_id != household_id:
+            asset = None
+    if asset is None:
         raise NotFoundError("asset not found")
     return asset
 
@@ -989,6 +1069,7 @@ async def update_asset(
     previous_current_value = int(asset.current_value_paise or 0)
     previous_invested = int(asset.invested_paise or 0)
     previous_acquired_on = asset.acquired_on
+    previous_valuation_on = asset.valuation_on
     previous_details = dict(asset.details or {})
     previous_status = asset.status
     target_category = new_category or asset.category
@@ -1058,11 +1139,156 @@ async def update_asset(
         if asset.status == "sold":
             raise DomainError("sold assets cannot be restored; add a new asset instead")
         data["status"] = new_status
+
+    today = business_today()
+    resulting_category = str(new_category if new_category is not None else asset.category)
+    if (
+        asset.status == "sold"
+        and resulting_category == "real_estate"
+        and real_estate_value_paise(asset.details or {}) is not None
+        and any(field in data for field in ("details", "current_value_paise", "valuation_on"))
+    ):
+        raise DomainError("sold assets cannot be revalued; only metadata can be changed")
+    computed_real_estate: int | None = None
+    rate_changed = False
+    valuation_date_changed = False
+    if resulting_category == "real_estate":
+        incoming_estate_details = data.get("details")
+        if incoming_estate_details is not None:
+            if isinstance(incoming_estate_details, dict):
+                merged_details = dict(previous_details)
+                for key, value in incoming_estate_details.items():
+                    if value is None:
+                        merged_details.pop(key, None)
+                    else:
+                        merged_details[key] = value
+                details_source: object = merged_details
+            else:
+                details_source = incoming_estate_details
+            normalized = _normalize_real_estate_details(details_source, today=today)
+            previous_rate = (
+                _stored_real_estate_rate(previous_details)
+                if previous_category == "real_estate"
+                else None
+            )
+            new_rate = _stored_real_estate_rate(normalized)
+            rate_changed = new_rate is not None and new_rate != previous_rate
+            computed = real_estate_value_paise(normalized)
+            if computed is not None:
+                explicit_valuation_on = data.get("valuation_on")
+                effective_valuation_on = explicit_valuation_on or previous_valuation_on
+                if (
+                    asset.status != "sold"
+                    and effective_valuation_on is not None
+                    and effective_valuation_on > today
+                ):
+                    raise DomainError(
+                        "valuation_on cannot be in the future for rate-driven real estate"
+                    )
+                if data.get("current_value_paise") is not None and int(
+                    data["current_value_paise"]
+                ) not in (0, computed):
+                    raise DomainError(
+                        "current_value_paise is calculated as area_sqft × "
+                        f"rate_paise_per_sqft ({computed} paise); leave it unchanged or "
+                        "match the calculated value"
+                    )
+                valuation_date_changed = (
+                    explicit_valuation_on is not None
+                    and explicit_valuation_on != previous_valuation_on
+                )
+                if (rate_changed or valuation_date_changed) and new_rate is not None:
+                    effective_on = explicit_valuation_on or today
+                    normalized = _normalize_real_estate_details(
+                        upsert_rate_history(
+                            normalized,
+                            on=effective_on,
+                            rate_paise_per_sqft=new_rate,
+                        ),
+                        today=today,
+                    )
+            data["details"] = normalized
+            computed_real_estate = computed
+        else:
+            previous_normalized: dict | None
+            try:
+                previous_normalized = _normalize_real_estate_details(
+                    previous_details, today=today
+                )
+            except DomainError:
+                if previous_category != "real_estate":
+                    raise
+                previous_normalized = None
+            if previous_normalized is not None:
+                computed = real_estate_value_paise(previous_normalized)
+                if computed is not None:
+                    explicit_valuation_on = data.get("valuation_on")
+                    effective_valuation_on = explicit_valuation_on or previous_valuation_on
+                    if (
+                        asset.status != "sold"
+                        and effective_valuation_on is not None
+                        and effective_valuation_on > today
+                    ):
+                        raise DomainError(
+                            "valuation_on cannot be in the future for rate-driven real estate"
+                        )
+                    if data.get("current_value_paise") is not None and int(
+                        data["current_value_paise"]
+                    ) not in (0, computed):
+                        raise DomainError(
+                            "current_value_paise is calculated as area_sqft × "
+                            f"rate_paise_per_sqft ({computed} paise); leave it unchanged or "
+                            "match the calculated value"
+                        )
+                    computed_real_estate = computed
+                    valuation_date_changed = (
+                        explicit_valuation_on is not None
+                        and explicit_valuation_on != previous_valuation_on
+                    )
+                    new_rate = _stored_real_estate_rate(previous_normalized)
+                    if valuation_date_changed and new_rate is not None:
+                        effective_on = explicit_valuation_on or today
+                        previous_normalized = _normalize_real_estate_details(
+                            upsert_rate_history(
+                                previous_normalized,
+                                on=effective_on,
+                                rate_paise_per_sqft=new_rate,
+                            ),
+                            today=today,
+                        )
+                        data["details"] = previous_normalized
+
     for key, value in data.items():
         if value is not None or (
             target_category == _JEWELLERY_CATEGORY and key in {"notes", "acquired_on"}
         ):
             setattr(asset, key, value)
+
+    rate_driven_value_changed = False
+    if (
+        resulting_category == "real_estate"
+        and computed_real_estate is not None
+        and asset.status != "sold"
+    ):
+        asset.current_value_paise = computed_real_estate
+        if (
+            rate_changed
+            or valuation_date_changed
+            or computed_real_estate != previous_current_value
+        ):
+            rate_driven_value_changed = True
+            if data.get("valuation_on") is None:
+                asset.valuation_on = today
+            session.add(
+                AssetValuation(
+                    asset_id=asset.id,
+                    on=asset.valuation_on or today,
+                    value_paise=computed_real_estate,
+                    source="rate",
+                    note=_real_estate_valuation_note(dict(asset.details or {})),
+                )
+            )
+
     metal_inputs_changed = asset.category in _METAL_CATEGORIES and (
         asset.category != previous_category
         or int(asset.invested_paise or 0) != previous_invested
@@ -1071,12 +1297,13 @@ async def update_asset(
         or _metal_details_key(asset.details or {}) != _metal_details_key(previous_details)
     )
     if (
-        data.get("current_value_paise") is not None
+        computed_real_estate is None
+        and data.get("current_value_paise") is not None
         and int(data["current_value_paise"]) != previous_current_value
         and data.get("valuation_on") is None
     ):
         # Directly correcting the current value is a fresh valuation as of today.
-        asset.valuation_on = business_today()
+        asset.valuation_on = today
     if metal_inputs_changed:
         await apply_metal_valuation(session, asset)
     if asset.category == _JEWELLERY_CATEGORY and (
@@ -1087,13 +1314,19 @@ async def update_asset(
         # Always recompute on edits/status transitions (notably archive -> restore after
         # rates changed or the required metal rate disappeared) so stale values never return.
         await apply_metal_valuation(session, asset)
+    summary = f"{asset.name} updated"
+    if rate_driven_value_changed and computed_real_estate is not None:
+        summary = (
+            f"{asset.name} updated; valued at {format_inr(paise(computed_real_estate))} "
+            "from area × rate"
+        )
     if audit:
         if supplied_other_fields:
             await record_activity(
                 session,
                 household_id=household_id,
                 action="asset.updated",
-                summary=f"{asset.name} updated",
+                summary=summary,
                 entity_type="asset",
                 entity_id=asset.id,
                 actor=actor,
@@ -1106,6 +1339,20 @@ async def update_asset(
                 household_id,
                 previous_allocations,
                 dict(asset.owner_allocations or {}),
+                actor=actor,
+                source=source,
+            )
+        if rate_driven_value_changed and computed_real_estate is not None:
+            await record_activity(
+                session,
+                household_id=household_id,
+                action="asset.valued",
+                summary=(
+                    f"{asset.name} valued at {format_inr(paise(computed_real_estate))} "
+                    "from area × rate"
+                ),
+                entity_type="asset",
+                entity_id=asset.id,
                 actor=actor,
                 source=source,
             )

@@ -37,6 +37,7 @@ import {
   paiseToRupeesInput,
   rupeesToPaise,
   todayISO,
+  todayKolkata,
 } from '../format';
 import {
   ASSET_CATEGORIES,
@@ -56,6 +57,15 @@ import {
   statusLabel,
 } from '../labels';
 import { metalRateForPurity, metalValuePaise, parsePositiveNumber } from '../metals';
+import {
+  canUpsertRateHistory,
+  MAX_RATE_HISTORY_ENTRIES,
+  parseAreaSqft,
+  parseRateHistory,
+  parseRatePaise,
+  realEstateValuePaise,
+  upsertRateHistory,
+} from '../realEstate';
 import { useApi } from '../useApi';
 
 function detailNumber(details: Record<string, unknown> | undefined, key: string): number | null {
@@ -171,6 +181,17 @@ export default function AssetDetailPage() {
   const gain = asset ? asset.current_value_paise - asset.invested_paise : 0;
   const owners = asset ? Object.entries(asset.owner_allocations ?? {}) : [];
   const areaSqft = asset ? detailNumber(asset.details, 'area_sqft') : null;
+  const ratePaisePerSqft = asset
+    ? detailNumber(asset.details, 'rate_paise_per_sqft')
+    : null;
+  const isRateDrivenRealEstate = Boolean(
+    asset &&
+      asset.category === 'real_estate' &&
+      areaSqft !== null &&
+      areaSqft > 0 &&
+      ratePaisePerSqft !== null &&
+      ratePaisePerSqft > 0,
+  );
   const basePrice = asset ? detailNumber(asset.details, 'base_price_paise') : null;
   const registrationCharges = asset ? detailNumber(asset.details, 'registration_paise') : null;
   const brokerageCharges = asset ? detailNumber(asset.details, 'brokerage_paise') : null;
@@ -463,6 +484,22 @@ export default function AssetDetailPage() {
                   <dd className="fig num">{areaSqft.toLocaleString('en-IN')} sq.ft</dd>
                 </div>
               )}
+              {asset.category === 'real_estate' &&
+                ratePaisePerSqft !== null &&
+                ratePaisePerSqft > 0 && (
+                  <div className="kv-row">
+                    <dt className="muted">Current rate</dt>
+                    <dd className="fig num">{formatInr(ratePaisePerSqft)}/sq.ft</dd>
+                  </div>
+                )}
+              {isRateDrivenRealEstate && areaSqft !== null && ratePaisePerSqft !== null && (
+                <div className="kv-row">
+                  <dt className="muted">Rate valuation</dt>
+                  <dd className="fig num">
+                    {areaSqft.toLocaleString('en-IN')} sq.ft × {formatInr(ratePaisePerSqft)}
+                  </dd>
+                </div>
+              )}
               {asset.category === 'real_estate' && basePrice !== null && (
                 <div className="kv-row">
                   <dt className="muted">Property price</dt>
@@ -500,7 +537,9 @@ export default function AssetDetailPage() {
                   ? 'Record a value update in the investment account below to refresh it.'
                   : isMetalAsset || isJewelleryAsset
                     ? 'Refresh live metal rates in Settings to revalue this holding.'
-                    : 'Record a fresh valuation below to bring it up to date.'}
+                    : isRateDrivenRealEstate
+                      ? 'Update the property rate below to refresh its valuation.'
+                      : 'Record a fresh valuation below to bring it up to date.'}
               </p>
             </div>
           )}
@@ -549,6 +588,14 @@ export default function AssetDetailPage() {
             ) : isMetalAsset ? (
               <div className="detail-forms">
                 <MetalPurchasePanel asset={asset} onDone={handleDone} />
+                <DisposalForm asset={asset} onDone={handleDone} />
+              </div>
+            ) : asset.category === 'real_estate' ? (
+              <div className="detail-forms">
+                <RealEstateRatePanel asset={asset} onDone={handleDone} />
+                {!isRateDrivenRealEstate && (
+                  <ValuationForm asset={asset} onDone={handleDone} />
+                )}
                 <DisposalForm asset={asset} onDone={handleDone} />
               </div>
             ) : (
@@ -792,6 +839,195 @@ function MetalPurchasePanel({
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+function RealEstateRatePanel({
+  asset,
+  onDone,
+}: {
+  asset: Asset;
+  onDone: (message: string) => void;
+}) {
+  const area = detailNumber(asset.details, 'area_sqft');
+  const currentRate = detailNumber(asset.details, 'rate_paise_per_sqft');
+  const history = parseRateHistory(asset.details?.rate_history);
+  const today = todayKolkata();
+  const [rate, setRate] = useState(() =>
+    currentRate !== null && currentRate > 0 ? paiseToRupeesInput(currentRate) : '',
+  );
+  const [effectiveOn, setEffectiveOn] = useState(today);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setRate(currentRate !== null && currentRate > 0 ? paiseToRupeesInput(currentRate) : '');
+  }, [currentRate]);
+
+  const hasArea = area !== null && area > 0;
+  const parsedRate = parseRatePaise(rate, rupeesToPaise);
+  const previewValue =
+    hasArea && parsedRate !== null ? realEstateValuePaise(String(area), parsedRate) : null;
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    if (!hasArea) {
+      setError('Add the area in sq.ft via Edit asset before setting a rate.');
+      return;
+    }
+    if (parsedRate === null) {
+      setError('Enter the current rate in rupees per sq.ft, for example 5000.');
+      return;
+    }
+    if (!effectiveOn) {
+      setError('Choose the date this rate applies from.');
+      return;
+    }
+    if (effectiveOn > today) {
+      setError('Rate date cannot be in the future.');
+      return;
+    }
+    if (previewValue === null) {
+      setError('Area × rate is too large; check the area and current rate.');
+      return;
+    }
+    const noteText = note.trim();
+    if (noteText.length > 200) {
+      setError('Rate note must be 200 characters or fewer.');
+      return;
+    }
+    if (!canUpsertRateHistory(history, effectiveOn)) {
+      setError(
+        `Rate history is limited to ${MAX_RATE_HISTORY_ENTRIES} entries; update an existing dated rate instead.`,
+      );
+      return;
+    }
+    const nextHistory = upsertRateHistory(history, {
+      on: effectiveOn,
+      rate_paise_per_sqft: parsedRate,
+      ...(noteText ? { note: noteText } : {}),
+    });
+    const details = {
+      rate_paise_per_sqft: parsedRate,
+      rate_history: nextHistory,
+    };
+    const rateChanged = currentRate === null || currentRate !== parsedRate;
+    const dateChanged = effectiveOn !== (asset.valuation_on ?? today);
+    const body: AssetUpdateInput = { details };
+    if (rateChanged || dateChanged) body.valuation_on = effectiveOn;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateAsset(asset.id, body);
+      setRate(paiseToRupeesInput(parsedRate));
+      setEffectiveOn(today);
+      setNote('');
+      onDone(
+        `Rate updated to ${formatInr(parsedRate)}/sq.ft — ${updated.name} valued at ${formatInr(updated.current_value_paise)}.`,
+      );
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2 className="serif">Property rate</h2>
+      <p className="panel-intro">
+        {hasArea
+          ? `Current value is calculated from area × rate. ${
+              currentRate !== null && currentRate > 0
+                ? `${area.toLocaleString('en-IN')} sq.ft × ${formatInr(currentRate)}/sq.ft = ${formatInr(asset.current_value_paise)}.`
+                : `Enter a rate per sq.ft to value the ${area.toLocaleString('en-IN')} sq.ft area.`
+            }`
+          : 'Add the area in sq.ft via Edit asset to value this property from a rate per sq.ft. Its current value stays manual until both area and rate are set.'}
+      </p>
+      {hasArea && (
+        <form className="form" onSubmit={handleSubmit} noValidate>
+          <div className="form-grid form-grid-2">
+            <Field
+              label="Current rate (₹ per sq.ft)"
+              htmlFor="real-estate-rate"
+              hint={
+                previewValue !== null
+                  ? `Area × rate = ${formatInr(previewValue)}`
+                  : 'Positive rupees per sq.ft.'
+              }
+            >
+              <input
+                id="real-estate-rate"
+                className="input fig"
+                type="text"
+                inputMode="decimal"
+                value={rate}
+                onChange={(event) => setRate(event.target.value)}
+                placeholder="e.g. 5000"
+                autoComplete="off"
+              />
+            </Field>
+            <Field
+              label="Rate date"
+              htmlFor="real-estate-rate-date"
+              hint="The dated rate history entry and valuation date use this date."
+            >
+              <input
+                id="real-estate-rate-date"
+                className="input"
+                type="date"
+                max={today}
+                value={effectiveOn}
+                onChange={(event) => setEffectiveOn(event.target.value)}
+              />
+            </Field>
+            <Field
+              label="Rate note"
+              htmlFor="real-estate-rate-note"
+              hint="Optional, up to 200 characters."
+              className="span-2"
+            >
+              <input
+                id="real-estate-rate-note"
+                className="input"
+                type="text"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder="e.g. Broker quote"
+                maxLength={200}
+                autoComplete="off"
+              />
+            </Field>
+          </div>
+          {error && <ErrorNote message={error} />}
+          <div className="form-actions">
+            <button type="submit" className="btn" disabled={busy}>
+              {busy ? 'Updating rate…' : 'Update rate'}
+            </button>
+          </div>
+        </form>
+      )}
+      <h3 className="rate-history-title">Rate history</h3>
+      {history.length > 0 ? (
+        <ul className="rate-history-list">
+          {[...history].reverse().map((entry) => (
+            <li key={entry.on} className="rate-history-row">
+              <span className="muted">{formatDate(entry.on)}</span>
+              <span className="fig num rate-history-rate">
+                {formatInr(entry.rate_paise_per_sqft)}/sq.ft
+              </span>
+              {entry.note && <span className="rate-history-note muted">{entry.note}</span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="hint">
+          No dated rate history yet. Updating the rate adds an entry automatically.
+        </p>
+      )}
     </section>
   );
 }
@@ -2943,6 +3179,11 @@ export function EditAssetForm({
     const value = detailNumber(asset.details, 'area_sqft');
     return value !== null ? String(value) : '';
   });
+  const [rate, setRate] = useState(() => {
+    const value = detailNumber(asset.details, 'rate_paise_per_sqft');
+    return value !== null && value > 0 ? paiseToRupeesInput(value) : '';
+  });
+  const existingRateHistory = parseRateHistory(asset.details?.rate_history);
   const initialGrams = detailNumber(asset.details, 'grams');
   const initialPurity = typeof asset.details?.purity === 'string' ? asset.details.purity : '';
   const [grams, setGrams] = useState(initialGrams !== null ? String(initialGrams) : '');
@@ -2972,6 +3213,7 @@ export function EditAssetForm({
   const isJewellery = category === 'jewellery';
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
+  const isSold = asset.status === 'sold';
   const metalLots = Array.isArray(asset.details?.metal_purchases)
     ? asset.details.metal_purchases
     : [];
@@ -3031,6 +3273,13 @@ export function EditAssetForm({
     parsedBrokerage !== null &&
     parsedBrokerage >= 0
       ? parsedBase + parsedRegistration + parsedBrokerage
+      : null;
+  const rateEntered = isRealEstate && rate.trim() !== '';
+  const parsedRatePaise = rateEntered ? parseRatePaise(rate, rupeesToPaise) : null;
+  const parsedAreaSqft = area.trim() === '' ? null : parseAreaSqft(area);
+  const computedRateValue =
+    isRealEstate && parsedRatePaise !== null && parsedAreaSqft !== null
+      ? realEstateValuePaise(area, parsedRatePaise)
       : null;
 
   const initialOwnerNames = new Set(initialOwnerEntries.map(([ownerName]) => ownerName));
@@ -3202,7 +3451,7 @@ export function EditAssetForm({
 
     const body: AssetUpdateInput = {
       name: trimmedName,
-      category,
+      ...(isSold ? {} : { category }),
       acquired_on: acquiredOn || null,
       notes: notes.trim(),
     };
@@ -3211,7 +3460,9 @@ export function EditAssetForm({
       ? { asset_class: assetClassOverride }
       : {};
 
-    if (isRealEstate) {
+    if (isSold) {
+      // Sold assets accept metadata-only edits; the server locks value/details fields.
+    } else if (isRealEstate) {
       const base = rupeesToPaise(basePrice);
       if (base === null || base <= 0) {
         setError('Enter the property price in rupees, for example 4500000.');
@@ -3229,28 +3480,55 @@ export function EditAssetForm({
       }
       let areaValue: number | null = null;
       if (area.trim() !== '') {
-        if (!/^\d+(\.\d+)?$/.test(area.trim()) || Number(area.trim()) <= 0) {
-          setError('Enter the area in sq.ft as a positive number, or leave it blank.');
+        areaValue = parseAreaSqft(area);
+        if (areaValue === null) {
+          setError(
+            'Enter the area in sq.ft as a positive number (up to 10,000,000 and 6 decimals), or leave it blank.',
+          );
           return;
         }
-        areaValue = Number(area.trim());
       }
       const total = base + reg + brok;
-      const currentPaise = current.trim() === '' ? total : rupeesToPaise(current);
-      if (currentPaise === null || currentPaise < 0) {
-        setError('Enter the current value in rupees, for example 650000.');
-        return;
-      }
+      // Real-estate details PATCH merges into stored details; explicit null clears a key.
       const details: Record<string, unknown> = {
         ...classDetails,
         base_price_paise: base,
         registration_paise: reg,
         brokerage_paise: brok,
+        area_sqft: areaValue,
+        rate_paise_per_sqft: null,
       };
-      if (areaValue !== null) details.area_sqft = areaValue;
-      body.invested_paise = total;
-      body.current_value_paise = currentPaise;
-      body.details = details;
+      if (!assetClassOverride) details.asset_class = null;
+      if (existingRateHistory.length > 0) details.rate_history = existingRateHistory;
+      if (rateEntered) {
+        if (parsedRatePaise === null) {
+          setError(
+            'Enter the current rate in rupees per sq.ft, for example 5000, or leave it blank.',
+          );
+          return;
+        }
+        if (areaValue === null) {
+          setError('Enter the area in sq.ft to value the property from a current rate.');
+          return;
+        }
+        if (computedRateValue === null) {
+          setError('Area × rate is too large; check the area and current rate.');
+          return;
+        }
+        details.rate_paise_per_sqft = parsedRatePaise;
+        body.invested_paise = total;
+        // Rate-driven value is calculated by the server from area × rate.
+        body.details = details;
+      } else {
+        const currentPaise = current.trim() === '' ? total : rupeesToPaise(current);
+        if (currentPaise === null || currentPaise < 0) {
+          setError('Enter the current value in rupees, for example 650000.');
+          return;
+        }
+        body.invested_paise = total;
+        body.current_value_paise = currentPaise;
+        body.details = details;
+      }
     } else if (isJewellery) {
       if (weightValue === null) {
         setError('Enter the weight in grams as a positive number, for example 10.');
@@ -3331,12 +3609,20 @@ export function EditAssetForm({
   return (
     <section className="panel">
       <h2 className="serif">Edit asset</h2>
-      <p className="panel-intro">
-        Update the asset's details. For real estate, the total cost is recalculated from property
-        price, registration charges and brokerage. For gold and silver, grams and purity set the
-        value from the latest metal rates. For jewellery, metal, quality and net weight set the
-        live value; buy price and purchase date are optional.
-      </p>
+      {isSold ? (
+        <p className="panel-intro">
+          This asset is sold. Only metadata — name, owner, acquired date and notes — can be
+          edited; its value and property details are locked so the sale record cannot be revalued.
+        </p>
+      ) : (
+        <p className="panel-intro">
+          Update the asset's details. For real estate, the total cost is recalculated from
+          property price, registration charges and brokerage; setting an area and current rate
+          per sq.ft. calculates the current value as area × rate. For gold and silver, grams and
+          purity set the value from the latest metal rates. For jewellery, metal, quality and
+          net weight set the live value; buy price and purchase date are optional.
+        </p>
+      )}
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
           <Field label="Name" htmlFor="edit-asset-name">
@@ -3349,6 +3635,8 @@ export function EditAssetForm({
               autoComplete="off"
             />
           </Field>
+          {!isSold && (
+            <>
           <Field
             label="Category"
             htmlFor="edit-asset-category"
@@ -3408,6 +3696,8 @@ export function EditAssetForm({
               ))}
             </select>
           </Field>
+            </>
+          )}
           <fieldset
             ref={ownershipFieldsetRef}
             className="ownership-editor span-2"
@@ -3522,7 +3812,7 @@ export function EditAssetForm({
                 )}
             </div>
           </fieldset>
-          {isJewellery && (
+          {!isSold && isJewellery && (
             <JewelleryFields
               metalType={metalType}
               onMetalTypeChange={setMetalType}
@@ -3533,7 +3823,7 @@ export function EditAssetForm({
               idPrefix="edit-asset-jewellery"
             />
           )}
-          {isMetal && (
+          {!isSold && isMetal && (
             <MetalFields
               category={category}
               grams={grams}
@@ -3571,7 +3861,7 @@ export function EditAssetForm({
             </Field>
           )}
 
-          {isRealEstate && (
+          {!isSold && isRealEstate && (
             <>
               <Field label="Property price (₹)" htmlFor="edit-asset-base">
                 <input
@@ -3584,7 +3874,11 @@ export function EditAssetForm({
                   autoComplete="off"
                 />
               </Field>
-              <Field label="Area (sq.ft)" htmlFor="edit-asset-area" hint="Optional.">
+              <Field
+                label="Area (sq.ft)"
+                htmlFor="edit-asset-area"
+                hint="Optional. Positive number, up to 6 decimals."
+              >
                 <input
                   id="edit-asset-area"
                   className="input fig"
@@ -3593,6 +3887,22 @@ export function EditAssetForm({
                   value={area}
                   onChange={(event) => setArea(event.target.value)}
                   placeholder="e.g. 1200"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Current rate (₹ per sq.ft)"
+                htmlFor="edit-asset-rate"
+                hint="Optional. Needs an area; current value becomes area × rate and a dated rate entry is added when it changes."
+              >
+                <input
+                  id="edit-asset-rate"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(event) => setRate(event.target.value)}
+                  placeholder="e.g. 5000"
                   autoComplete="off"
                 />
               </Field>
@@ -3627,7 +3937,7 @@ export function EditAssetForm({
             </>
           )}
 
-          {!isBusiness && !isInvestment && (
+          {!isSold && !isBusiness && !isInvestment && (
             <>
               {isCash ? (
                 <Field label="Cash balance (₹)" htmlFor="edit-asset-cash">
@@ -3673,14 +3983,31 @@ export function EditAssetForm({
                     </Field>
                   )}
                   {!isMetal && !isJewellery && (
-                    <Field label="Current value (₹)" htmlFor="edit-asset-current">
+                    <Field
+                      label="Current value (₹)"
+                      htmlFor="edit-asset-current"
+                      hint={
+                        isRealEstate && rateEntered
+                          ? 'Calculated as area × current rate.'
+                          : undefined
+                      }
+                    >
                       <input
                         id="edit-asset-current"
                         className="input fig"
                         type="text"
                         inputMode="decimal"
-                        value={current}
+                        value={
+                          isRealEstate && rateEntered
+                            ? computedRateValue !== null
+                              ? paiseToRupeesInput(computedRateValue)
+                              : ''
+                            : current
+                        }
                         onChange={(event) => setCurrent(event.target.value)}
+                        readOnly={isRealEstate && rateEntered}
+                        aria-readonly={isRealEstate && rateEntered ? true : undefined}
+                        placeholder={isRealEstate && rateEntered ? 'Calculated' : undefined}
                         autoComplete="off"
                       />
                     </Field>
@@ -3702,7 +4029,7 @@ export function EditAssetForm({
           </Field>
         </div>
 
-        {isJewellery && (
+        {!isSold && isJewellery && (
           <p className="hint form-hint">
             {metalPreviewPaise !== null && selectedRate !== null ? (
               <>
@@ -3729,7 +4056,7 @@ export function EditAssetForm({
             )}
           </p>
         )}
-        {isMetal && (
+        {!isSold && isMetal && (
           <p className="hint form-hint">
             {metalPreviewPaise !== null && selectedRate !== null ? (
               <>
@@ -3747,10 +4074,20 @@ export function EditAssetForm({
             )}
           </p>
         )}
-        {isRealEstate && (
+        {!isSold && isRealEstate && (
           <p className="hint form-hint">
             <strong>Total cost: {totalCost !== null ? formatInr(totalCost) : '—'}</strong> (property
             price + registration charges + brokerage)
+            {rateEntered && computedRateValue !== null && parsedRatePaise !== null && (
+              <>
+                {' · '}
+                <strong>Current value: {formatInr(computedRateValue)}</strong> ({area.trim()}{' '}
+                sq.ft × {formatInr(parsedRatePaise)}/sq.ft)
+              </>
+            )}
+            {rateEntered && computedRateValue === null && (
+              <> · Enter a valid area and rate to calculate the current value.</>
+            )}
           </p>
         )}
         {isBusiness && (

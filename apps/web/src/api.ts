@@ -422,6 +422,7 @@ export interface AssetUpdateInput {
   invested_paise?: number;
   current_value_paise?: number;
   monthly_investment_paise?: number;
+  valuation_on?: string | null;
   notes?: string | null;
   details?: Record<string, unknown>;
   status?: 'active' | 'archived' | 'sold';

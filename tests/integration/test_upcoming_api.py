@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 
 from wealthtracker.auth.passwords import hash_password
+from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.gold_loan import gold_interest_paise
 from wealthtracker.models import Household, Loan, User
 from wealthtracker.services import loans as loans_service
@@ -264,7 +265,7 @@ async def test_upcoming_respects_explicit_and_auto_opening_paid_instalments(clie
     assert wide[-1]["amount_paise"] == 800_000
 
     # Omitted opening_paid_instalments auto-counts instalments due on/before server today.
-    actual_today = date.today()
+    actual_today = business_today()
     monkeypatch.setattr(upcoming_service, "today_in", lambda timezone_name=None: actual_today)
     monkeypatch.setattr(loans_service, "today_in", lambda timezone_name=None: actual_today)
     first_due = actual_today - timedelta(days=75)

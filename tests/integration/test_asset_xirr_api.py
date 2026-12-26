@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.models import MetalRate
 
 PASSWORD = "WealthLedger#2026"
@@ -97,7 +98,7 @@ async def test_asset_xirr_and_fd_rd_categories(client):
 async def test_short_history_hides_one_day_xirr_but_feeds_portfolio(client):
     await register(client, email="short@example.com")
     headers = csrf(client)
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    yesterday = (business_today() - timedelta(days=1)).isoformat()
 
     async def create(payload):
         response = await client.post("/api/v1/assets", json=payload, headers=headers)
@@ -119,7 +120,7 @@ async def test_short_history_hides_one_day_xirr_but_feeds_portfolio(client):
             "name": "Home",
             "invested_paise": 50_000_000,
             "current_value_paise": 80_000_000,
-            "acquired_on": (date.today() - timedelta(days=1825)).isoformat(),
+            "acquired_on": (business_today() - timedelta(days=1825)).isoformat(),
         }
     )
     await create(
@@ -128,8 +129,8 @@ async def test_short_history_hides_one_day_xirr_but_feeds_portfolio(client):
             "name": "Gold coins",
             "invested_paise": 10_000_000,
             "current_value_paise": 15_000_000,
-            "acquired_on": (date.today() - timedelta(days=1095)).isoformat(),
-            "valuation_on": date.today().isoformat(),
+            "acquired_on": (business_today() - timedelta(days=1095)).isoformat(),
+            "valuation_on": business_today().isoformat(),
         }
     )
 
@@ -148,7 +149,7 @@ async def test_short_history_hides_one_day_xirr_but_feeds_portfolio(client):
 async def test_real_estate_xirr_with_legacy_valuation_date_equal_to_acquired(client):
     await register(client, email="realestate@example.com")
     headers = csrf(client)
-    acquired = date.today() - timedelta(days=1825)
+    acquired = business_today() - timedelta(days=1825)
     created = await client.post(
         "/api/v1/assets",
         json={
@@ -184,7 +185,7 @@ async def test_gold_purchase_lots_update_value_and_xirr(client, session):
     )
     await session.commit()
 
-    acquired = date.today() - timedelta(days=365)
+    acquired = business_today() - timedelta(days=365)
     created = await client.post(
         "/api/v1/assets",
         json={
@@ -206,7 +207,7 @@ async def test_gold_purchase_lots_update_value_and_xirr(client, session):
         json={
             "grams": "5",
             "amount_paise": 2_750_000,  # ₹27,500 for 5 g
-            "on": (date.today() - timedelta(days=180)).isoformat(),
+            "on": (business_today() - timedelta(days=180)).isoformat(),
             "note": "Monthly gold buy",
         },
         headers=headers,

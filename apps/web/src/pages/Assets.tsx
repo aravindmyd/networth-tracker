@@ -37,7 +37,7 @@ import {
 } from '../components/icons';
 import { MetalFields } from '../components/MetalFields';
 import { JewelleryFields } from '../components/JewelleryFields';
-import { formatInr, formatRateValue, formatShortDate, rupeesToPaise } from '../format';
+import { formatInr, formatRateValue, formatShortDate, paiseToRupeesInput, rupeesToPaise } from '../format';
 import {
   ASSET_CATEGORIES,
   ASSET_CLASSES,
@@ -60,6 +60,11 @@ import {
 } from '../labels';
 import { metalRateForPurity, metalValuePaise, parsePositiveNumber } from '../metals';
 import { useOwnerFilter } from '../ownerFilter';
+import {
+  parseAreaSqft,
+  parseRatePaise,
+  realEstateValuePaise,
+} from '../realEstate';
 import { useApi } from '../useApi';
 
 const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
@@ -613,6 +618,7 @@ function AddAssetForm({
   const [registration, setRegistration] = useState('');
   const [brokerage, setBrokerage] = useState('');
   const [area, setArea] = useState('');
+  const [rate, setRate] = useState('');
   const [grams, setGrams] = useState('');
   const [purity, setPurity] = useState('999');
   const [metalType, setMetalType] = useState('gold');
@@ -688,6 +694,13 @@ function AddAssetForm({
     parsedBrokerage >= 0
       ? parsedBase + parsedRegistration + parsedBrokerage
       : null;
+  const rateEntered = isRealEstate && rate.trim() !== '';
+  const parsedRatePaise = rateEntered ? parseRatePaise(rate, rupeesToPaise) : null;
+  const parsedAreaSqft = area.trim() === '' ? null : parseAreaSqft(area);
+  const computedRateValue =
+    isRealEstate && parsedRatePaise !== null && parsedAreaSqft !== null
+      ? realEstateValuePaise(area, parsedRatePaise)
+      : null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -729,6 +742,7 @@ function AddAssetForm({
     }
 
     let totalInvestedPaise = investedPaise;
+    let rateComputedPaise: number | null = null;
     const details: Record<string, unknown> = {};
     if (assetClassOverride) details.asset_class = assetClassOverride;
     if (isRealEstate) {
@@ -742,11 +756,31 @@ function AddAssetForm({
       }
       let areaValue: number | null = null;
       if (area.trim() !== '') {
-        if (!/^\d+(\.\d+)?$/.test(area.trim()) || Number(area.trim()) <= 0) {
-          setError('Enter the area in sq.ft as a positive number, or leave it blank.');
+        areaValue = parseAreaSqft(area);
+        if (areaValue === null) {
+          setError(
+            'Enter the area in sq.ft as a positive number (up to 10,000,000 and 6 decimals), or leave it blank.',
+          );
           return;
         }
-        areaValue = Number(area.trim());
+      }
+      if (rateEntered) {
+        if (parsedRatePaise === null) {
+          setError(
+            'Enter the current rate in rupees per sq.ft, for example 5000, or leave it blank.',
+          );
+          return;
+        }
+        if (areaValue === null) {
+          setError('Enter the area in sq.ft to value the property from a current rate.');
+          return;
+        }
+        rateComputedPaise = realEstateValuePaise(area, parsedRatePaise);
+        if (rateComputedPaise === null) {
+          setError('Area × rate is too large; check the area and current rate.');
+          return;
+        }
+        details.rate_paise_per_sqft = parsedRatePaise;
       }
       totalInvestedPaise = investedPaise + parsedRegistration + parsedBrokerage;
       details.base_price_paise = investedPaise;
@@ -779,14 +813,14 @@ function AddAssetForm({
     }
 
     // Business value comes from its capital ledger, never from a manual current value.
-    const currentPaise = isBusiness
-      ? totalInvestedPaise
-      : current.trim() === ''
-        ? totalInvestedPaise
-        : rupeesToPaise(current);
-    if (currentPaise === null || currentPaise < 0) {
-      setError('Enter the current value in rupees, for example 650000.');
-      return;
+    // Rate-driven real estate omits current_value_paise so the server computes area × rate.
+    let currentPaise: number | null = isBusiness ? totalInvestedPaise : null;
+    if (!isBusiness && rateComputedPaise === null) {
+      currentPaise = current.trim() === '' ? totalInvestedPaise : rupeesToPaise(current);
+      if (currentPaise === null || currentPaise < 0) {
+        setError('Enter the current value in rupees, for example 650000.');
+        return;
+      }
     }
 
     const body: AssetCreateInput = {
@@ -794,7 +828,9 @@ function AddAssetForm({
       name: trimmedName,
       invested_paise: totalInvestedPaise,
     };
-    if (!isBusiness && !isJewellery) body.current_value_paise = currentPaise;
+    if (!isBusiness && !isJewellery && rateComputedPaise === null && currentPaise !== null) {
+      body.current_value_paise = currentPaise;
+    }
     if (owner) body.owner_allocations = { [owner]: 100 };
     if (isRealEstate || isMetal || isJewellery || assetClassOverride) body.details = details;
     if (isMetal) body.current_value_paise = metalPreviewPaise ?? totalInvestedPaise;
@@ -820,10 +856,11 @@ function AddAssetForm({
         ledger values it from the latest metal rates. For jewellery, choose the metal, quality and
         net weight and the item is valued from live rates (photos can be added after saving). For
         real estate, add registration charges and brokerage and the total cost is worked out for
-        you. For a business, the opening investment is the first ledger entry — add more capital,
-        profit and withdrawals from its capital account. For NPS, EPF, stocks and mutual funds, the
-        opening amount starts an investment account where you can log monthly investments,
-        redemptions and value updates.
+        you; adding an area and a current rate per sq.ft. values the property as area × rate and
+        starts rate history. For a business, the opening investment is the first ledger entry —
+        add more capital, profit and withdrawals from its capital account. For NPS, EPF, stocks
+        and mutual funds, the opening amount starts an investment account where you can log
+        monthly investments, redemptions and value updates.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -964,11 +1001,13 @@ function AddAssetForm({
               label="Current value (₹)"
               htmlFor="asset-current"
               hint={
-                isRealEstate
-                  ? 'Leave blank to use the total cost.'
-                  : isInvestment
-                    ? 'Optional. Leave blank to equal the opening amount; a different amount is recorded as an opening value update.'
-                    : 'Leave blank to use the invested amount.'
+                isRealEstate && rateEntered
+                  ? 'Calculated as area × current rate.'
+                  : isRealEstate
+                    ? 'Leave blank to use the total cost.'
+                    : isInvestment
+                      ? 'Optional. Leave blank to equal the opening amount; a different amount is recorded as an opening value update.'
+                      : 'Leave blank to use the invested amount.'
               }
             >
               <input
@@ -976,16 +1015,28 @@ function AddAssetForm({
                 className="input fig"
                 type="text"
                 inputMode="decimal"
-                value={current}
+                value={
+                  isRealEstate && rateEntered
+                    ? computedRateValue !== null
+                      ? paiseToRupeesInput(computedRateValue)
+                      : ''
+                    : current
+                }
                 onChange={(event) => setCurrent(event.target.value)}
-                placeholder="e.g. 650000"
+                readOnly={isRealEstate && rateEntered}
+                aria-readonly={isRealEstate && rateEntered ? true : undefined}
+                placeholder={isRealEstate && rateEntered ? 'Calculated' : 'e.g. 650000'}
                 autoComplete="off"
               />
             </Field>
           )}
           {isRealEstate && (
             <>
-              <Field label="Area (sq.ft)" htmlFor="asset-area-sqft" hint="Optional.">
+              <Field
+                label="Area (sq.ft)"
+                htmlFor="asset-area-sqft"
+                hint="Optional. Positive number, up to 6 decimals."
+              >
                 <input
                   id="asset-area-sqft"
                   className="input fig"
@@ -994,6 +1045,22 @@ function AddAssetForm({
                   value={area}
                   onChange={(event) => setArea(event.target.value)}
                   placeholder="e.g. 1200"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Current rate (₹ per sq.ft)"
+                htmlFor="asset-rate"
+                hint="Optional. Needs an area; current value becomes area × rate and a dated rate entry is added."
+              >
+                <input
+                  id="asset-rate"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(event) => setRate(event.target.value)}
+                  placeholder="e.g. 5000"
                   autoComplete="off"
                 />
               </Field>
@@ -1122,6 +1189,16 @@ function AddAssetForm({
           <p className="hint form-hint">
             <strong>Total cost: {totalCostPaise !== null ? formatInr(totalCostPaise) : '—'}</strong>{' '}
             (property price + registration charges + brokerage)
+            {rateEntered && computedRateValue !== null && parsedRatePaise !== null && (
+              <>
+                {' · '}
+                <strong>Current value: {formatInr(computedRateValue)}</strong> ({area.trim()}{' '}
+                sq.ft × {formatInr(parsedRatePaise)}/sq.ft)
+              </>
+            )}
+            {rateEntered && computedRateValue === null && (
+              <> · Enter a valid area and rate to calculate the current value.</>
+            )}
           </p>
         )}
         {error && <ErrorNote message={error} />}

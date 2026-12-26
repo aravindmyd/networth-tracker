@@ -8,16 +8,17 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 466 passed
+just test        # pytest -q  → currently 518 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Current combined baseline (verified 2026-12-26 after issues #64/#37 + review hardening): **466 passed** (`pytest -q`), `ruff check
-src tests` clean, `mypy src` clean (76 source files), `npm run typecheck` clean, `npm run build`
+Current combined baseline (verified 2026-12-26 after issues #64/#37/#35 + review hardening): **518 passed** (`pytest -q`), `ruff check
+src tests` clean, `mypy src` clean (77 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
-test:chart` passes (12 Node tests) and `npm run test:donut` passes (23 Node tests). Reminder
+test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests) and
+`npm run test:realestate` passes (10 Node tests). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
@@ -26,8 +27,141 @@ application tables). See the validation sections below for exact feature checks 
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **466 passed** (plus 4
-navigation, 14 SW, 12 chart and 23 donut Node tests).
+cumulative or contradictory. The current combined baseline is **518 passed** (plus 4
+navigation, 14 SW, 12 chart, 23 donut and 10 real-estate Node tests).
+
+### Real-estate current rate per sq.ft. valuation validation (2026-12-26, issue #35, no migration; review fixes included)
+
+Actual results after adding area × current-rate valuation and dated rate history in existing
+`assets.details` JSON and applying the review fixes below (migration head unchanged
+`c4a7e2f1d9b3`, 14 revisions; no new migration, columns or tables by this branch):
+
+- **Implementation (post-review):**
+  - `domain/real_estate.py` validates/normalizes `details.area_sqft` (finite Decimal > 0,
+    ≤ 10,000,000, at most 6 decimals, canonical int/float) and `details.rate_paise_per_sqft`
+    (positive integer paise 1–1,000,000,000; rate requires area); computes
+    `current_value_paise = round_half_up(area × rate)` with Decimal/paise precision and caps
+    computed value at 9,000,000,000,000,000 paise (JS-safe). Optional `rate_history` requires
+    a list of `{on, rate_paise_per_sqft, note?}` objects (≤500 unique non-future ISO dates,
+    notes ≤200 chars, unknown keys rejected; input order flexible, normalized ascending).
+    `upsert_rate_history` replaces same-date entries preserving an existing note unless a new
+    note is supplied. Other details keys are preserved.
+  - `services/assets.py`: rate-driven real estate is server-authoritative on create/update;
+    `current_value_paise` omitted/0 or exact computed value accepted on both create and PATCH
+    (divergent manual value 400), future `valuation_on` rejected for rate-driven create/PATCH
+    (legacy no-rate future dates still allowed). Real-estate `PATCH details` **merges**
+    supplied keys into stored details with explicit `null` clearing (area-only edits preserve
+    rate/cost fields; clearing rate returns to manual mode with history retained), and
+    switching a category into `real_estate` with details omitted re-validates stored details
+    (malformed stored fields raise 400 instead of being swallowed), rejects a stored future
+    `valuation_on` when the resulting value is rate-driven, and otherwise recomputes,
+    rejecting divergent values. Rate/area/explicit valuation-date changes update
+    `valuation_on`, append `asset_valuations` (`source="rate"`, note `Area … sq.ft ×
+    …/sq.ft`) and audit `asset.updated` + `asset.valued` for active **and archived** assets;
+    sold rate-driven assets skip recomputation/valuation/rate audits, keep
+    `current_value_paise=0`, and reject PATCH keys `details`/`current_value_paise`/
+    `valuation_on` including explicit `null` while metadata PATCH remains allowed. Removing
+    rate returns to manual valuation (history retained). The 500-entry history cap rejects
+    over-cap explicit payloads and automatic appends without partial writes. `update_asset`
+    reads the asset with `SELECT ... FOR UPDATE` (`_asset_for_update_query`; SQLite ignores
+    it, PostgreSQL SQL compile verified, no live PG run). `record_valuation` rejects
+    rate-driven real estate; net worth, owner-share lists, XIRR, stale age, disposal and
+    snapshots read the stored derived value unchanged.
+  - `services/export_import.py`: JSON import validates/normalizes real-estate details and
+    computed values only when rate/rate-history fields are present; active/archived assets
+    require `current_value_paise == computed`, sold rate-driven assets require and preserve
+    `current_value_paise == 0` (no override), and older backups without rate fields preserve
+    raw legacy details (including invalid/over-precision/zero area) with manual values. CSV
+    export/templates/import carry `details` JSON; CSV rows go through `create_asset`, so
+    strict area/rate validation and rate computation always apply (row/column errors for
+    rate-without-area, >500/duplicate/future history, or divergent current values).
+  - Frontend: `src/realEstate.ts` exact BigInt half-up helpers and `canUpsertRateHistory`;
+    `upsertRateHistory` preserves same-date notes when a blank note is submitted and no
+    longer silently trims at 500 (panel shows a role=alert cap error). Add/Edit real-estate
+    forms add "Current rate (₹ per sq.ft)"; current value becomes read-only with live exact
+    preview when a rate is entered. Edit sends explicit nulls for cleared area/rate/asset
+    class (matching merge semantics) and preserves existing rate history. Asset detail summary
+    shows Area, Current rate and Rate valuation; Property rate panel sends rate/history
+    updates, sends `valuation_on` when rate or date changes (same-rate/new-date updates
+    valuation/audit consistently), resets date to today after save, and renders newest-first
+    Rate history. Sold assets show a metadata-only Edit form (name/owner/acquired date/notes)
+    with locked value/property fields hidden and an explanatory notice; it PATCHes only
+    allowlisted metadata. Legacy assets keep manual valuation; area-less properties show
+    guidance. Theme read-only background uses `var(--surface-soft)`.
+- **Automated checks run in the worktree:**
+  - `.venv/bin/ruff check src tests` — all checks passed.
+  - `.venv/bin/mypy src` — success, no issues found in **77 source files**.
+  - `.venv/bin/pytest -q` — **518 passed** (466 baseline after #64/#37 + 33
+    `tests/unit/domain/test_real_estate.py` domain tests + 19
+    `tests/integration/test_real_estate_rate_api.py` integration tests).
+  - `npm --prefix apps/web run typecheck` — passed.
+  - `npm --prefix apps/web run build` — passed (stamped SW `17984658c16f65fd`; only existing
+    >500 kB chunk-size advisory).
+  - `npm --prefix apps/web run test:navigation` — 4 passed; `test:sw` — 14 passed;
+    `test:chart` — 12 passed; `test:donut` — 23 passed; `test:realestate` — **10 passed**
+    (new `apps/web/tests/realEstate.test.mjs`, wired into `package.json`, `Justfile ui-test`
+    and CI frontend job).
+  - `git diff --check` — clean; `alembic heads` — `c4a7e2f1d9b3 (head)`, 14 revisions.
+- **New/updated coverage (33 unit + 19 integration + 10 Node):**
+  - Unit/integration: area/rate normalization, bounds, half-up precision, rate history
+    sorting/limiting/duplicates/future/note/unknown-key validation, unknown detail
+    preservation; rate-driven create/validation/computed value/preserved costs/seeded history/
+    net worth/owner-share scaling/audit; legacy no-rate manual values + valuations; PATCH rate/
+    area recomputation, same-date upsert/preserved note when omitted, `source="rate"`
+    valuations and audits, manual valuation/divergence/future-date rejection, explicit-null
+    rate removal; **sold rate-driven metadata PATCH keeps value 0, rejects details/value/
+    valuation PATCHes, and JSON export→import round-trips sold value 0 (nonzero sold import
+    rejected)**; future `valuation_on` create/PATCH rejection (and legacy no-rate future
+    allowance); **category switch to other and back recomputes from stored details / rejects
+    divergence**; **category switch from malformed `other` details to real estate returns
+    400 (no swallowed DomainError), and stored future `valuation_on` on `other` is rejected
+    when switching into real estate (then corrected with a non-future date)**; **merge PATCH
+    area-only, area+rate, null-cleared cost/rate**; **archived rate change appends valuation/
+    audit while excluded from net worth**; **history cap 500 rejects automatic append without
+    partial write and permits same-date replacement**; **same-date API rate update preserves
+    history note and PATCH current_value 0 computes**; **sold metadata edit allows name/
+    notes/acquired_on/owner_allocations while details/current_value/valuation keys (including
+    explicit null) return 400**; **legacy JSON import with malformed/over-precision/zero area
+    and no rate fields preserved**; CSRF 403, agent bearer update/audit, cross-household 404;
+    disposal; CSV template/export/import rate details and preview row/column errors + atomic
+    rollback; PostgreSQL compiled `SELECT ... FOR UPDATE` lock assertion.
+  - Node (`realEstate.test.mjs`): exact BigInt half-up boundaries (0.5 paise → 1,
+    0.499999 → 0, 0.000001 sq.ft × rate), six-decimal areas, leading zeros, exact max value
+    and overflow rejection, area/rate parsing bounds, rate history sorting/filtering,
+    same-date note preservation, chronological append without silent trimming, 500-entry cap
+    helper (same-date replacement allowed).
+- **Headless Chromium verification (actual):** `playwright-core` 1.66.1 + `/usr/bin/chromium`
+  headless against the built SPA served single-port by FastAPI with a fresh seeded SQLite
+  household (rate-driven `Lakeview Flat` 1,200.5 sq.ft × ₹5,000/sq.ft with 30-day-old rate
+  history, legacy manual `Old Plot` 900 sq.ft; metal rates seeded). All artifacts stayed
+  under `/tmp/opencode`; no committed browser E2E test.
+  - **60/60 checks passed:** Add form rate-without-area validation error, read-only computed
+    current input `4000000` for 1,000 sq.ft × ₹4,000, hint total cost/current value; created
+    detail showed ₹40,00,000, 1,000 sq.ft, ₹4,000/sq.ft, Rate valuation and seeded history;
+    Edit form loaded ₹4,000 rate, read-only preview ₹45,00,000 at ₹4,500, hint updated,
+    saving updated detail and replaced same-day history entry; **clearing rate in Edit made
+    current value editable, PATCHed explicit null, returned to manual ₹50,00,000 while
+    keeping area/cost fields and Rate history**; seeded detail showed initial equation and
+    1-entry history; invalid rate `0` alert left value unchanged; rate panel live preview
+    `Area × rate = ₹66,02,750`, update to ₹5,500 saved notice/value and appended second dated
+    history entry with note; **second same-date blank-note update succeeded and preserved
+    "Broker quote"**; legacy `Old Plot` kept ₹18,00,000/manual valuation form and offered
+    first rate with empty history; **sold `Sold Rate Flat` detail showed ₹0/Sold, Edit opened
+    a metadata-only form explaining the lock, hid category/rate/current fields, kept name/
+    owner/acquired/notes, PATCHed only `{name, acquired_on, notes, owner_allocations}` (no
+    details/current_value/valuation_on), kept ₹0 after save/reload and showed no Property
+    rate panel; 390px sold edit form had no overflow and axe 0**; 1440px and 390px detail/
+    edit/add had no horizontal overflow, mobile rate input 16px font, Update rate button
+    40px height; axe WCAG A/AA + best-practice **0 violations** on 1440 rate detail, 1440
+    updated rate detail, sold edit (1440/390), 390 rate detail, 390 edit form, 390 add form;
+    0 page errors and 0 console errors.
+- **Limitations/caveats:** headless Chromium only (no live screen reader, physical mobile
+  device, Firefox/Safari); axe is automated only. UI can add/correct a dated rate entry and
+  shows a cap error at 500 entries, but removing arbitrary older history rows still requires
+  API/import replacement; no automatic market-rate lookup/benchmark feed; historical
+  month-end snapshots are not recalculated retroactively; live PostgreSQL was not run
+  (no migration/schema change; lock SQL compiled for PostgreSQL and tested, SQLite ignores
+  `FOR UPDATE`).
 
 ### Jewellery inventory + live metal valuation + asset images validation (2026-12-26, issue #64)
 
@@ -966,6 +1100,8 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/unit/domain/test_disposal.py` | realised gain/loss, proportional cost basis |
 | `tests/unit/domain/test_business.py` | XIRR (10% one-year, same-day, no sign change), member balances, business totals, by-owner, monthly profit/return rows |
 | `tests/unit/domain/test_investments.py` | investment ledger replay (contribution, value update, partial/full redemption, proportional cost basis + rounding, loss), gain/simple return/XIRR, over-redemption and invalid amount/kind errors |
+| `tests/unit/domain/test_real_estate.py` | real-estate area/rate normalization and validation (finite/positive/decimals/bounds/types), integer paise rate and requires-area rule, half-up Decimal value and value cap, rate-history sort/limit/unique/future/note/unknown-key validation, same-date upsert and preservation, unknown detail keys preserved |
+| `apps/web/tests/realEstate.test.mjs` | real-estate frontend helpers: area/rate parsing bounds, exact BigInt half-up (0.5 paise, 6-decimal areas, leading zeros), exact max value/overflow, history filtering/sorting, same-date note preservation, chronological append, 500-entry cap replacement rule |
 | `tests/integration/test_networth_service.py` | DB aggregation, principal vs remaining-total basis |
 | `tests/integration/test_loans_service.py` | create schedule, payment, close; mid-life loans (explicit + auto opening paid), prepayment recast + instalment numbering; edit terms rebuild, lock after payment, opening-paid edit; gold loans: start/closing defaults (+11 months), bullet despite tenure, rate stored, edit dates/rate/principal, invalid closing date, close date |
 | `tests/integration/test_loan_payment_removal.py` | payment removal/reversal API/service: recalculated balances and schedule, final-payment/overpayment zero-state restore, reduce-tenure/reduce-emi/multiple-prepayment recasts and full-prepayment reversal, gold-loan replay incl. prepayment-flagged payment, bullet principal baseline, closed/wrong-loan/prepayment-alias rejections, CSRF, HTTP tenant isolation, audit events, unlocking terms after removing all payments |
@@ -975,6 +1111,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_api.py` | auth flow, CSRF, tenant isolation, core API roundtrip, in-progress loan, edit loan details/terms + lock after payment, remove loan (schedule/payments/audit), edit/archive/restore asset |
 | `tests/integration/test_asset_owner_splits_api.py` | existing-asset owner-split editing: net worth/owner-filter/custom-view rounding + combined-view asset-list values (view-only/owner-only/conflict), validation (total 100, duplicates, unknown/cross-household, existing inactive owners, zero/negative/>100, blank/long names, >100 rows, strict integer 422), single↔multi↔Unassigned + explicit `{}` create, archived edit/restore, sold ownership edit staying sold, business metadata-only ownership edit leaving ledger capital/net worth unchanged, audit no-op/metadata-only/combined/before-after/actor-source incl. single-lot metal ownership-only no-op/changed and metal-lot edit audit, PostgreSQL row-lock compile, CSRF/tenant isolation, bearer read/write scopes, Unicode casefold/ambiguous legacy owner rejection, JSON export/import round-trip + legacy zero/partial/fractional import bypass, service validation, CSV assets import rules incl. duplicate canonical owner |
 | `tests/integration/test_export_import_api.py` | JSON backup round-trip, merge/replace semantics, validation/limits, CSV module exports + formula-injection guard, auth and body limit |
+| `tests/integration/test_real_estate_rate_api.py` | area × current-rate create/validation/precision/rate history, computed net worth + owner-share filters, audit; legacy manual real estate valuations; PATCH rate/area recomputation, merge semantics/explicit null clear, history upsert/preserve/note, `source="rate"` valuations and `asset.updated`/`asset.valued`, future-date/manual-valuation/divergence rejection, rate removal; category switch recompute + malformed stored-details rejection + stored future-date rejection/correction; sold rate property metadata-only PATCH (name/notes/acquired/owner allowed; details/value/valuation rejected including explicit null) + export/import value-0 round-trip; archived rate updates append valuation; history cap 500; legacy malformed JSON backup compatibility; PostgreSQL compiled `FOR UPDATE` lock; disposal; CSRF/bearer agent source-audit/cross-household isolation; CSV template/export/import rate details + preview row/column errors and atomic rollback |
 | `tests/integration/test_csv_import_api.py` | CSV templates/preview/commit for `assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`: quoted templates/auth, strict UTF-8/BOM/CRLF/header/row/field/body limits, dry-run rollback/no audit, atomic rollback (including prepayment schedule/EMI), owner duplicates including inactive owners, unique active parent-name resolution (unknown/ambiguous/cross-household plus same names in two households), valuation order/dates/sold-archived guards, payment/prepayment/premium date/order/future/over-outstanding/status rules, historical vs normal premium advancement, audit counts, CSRF/Origin/tenant isolation |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
 | `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, scheduler registration/id set and Asia/Kolkata times for 10:00 IST `daily_metal_rate_refresh`, 23:55 `month_end_snapshot`, 08:00 IST `send_reminders` and 09:00 IST `monthly_investments` |
@@ -1011,11 +1148,11 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26 after issues #64/#37 + review hardening) is **466 passed**. `ruff check
-  src tests` clean, `mypy src` clean (76 source files), `npm run typecheck` and `npm run build`
+  combined baseline (verified 2026-12-26 after issues #64/#37/#35 + review hardening) is **518 passed**. `ruff check
+  src tests` clean, `mypy src` clean (77 source files), `npm run typecheck` and `npm run build`
   clean for `apps/web`, `npm run test:navigation` (4 Node tests), `npm run test:sw` (14 Node
-  tests), `test:chart` (12 Node tests) and `test:donut` (23 Node tests) pass, migration tests
-  pass.
+  tests), `test:chart` (12 Node tests), `test:donut` (23 Node tests) and `test:realestate`
+  (10 Node tests) pass, migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).
@@ -1110,6 +1247,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Assets: Edit asset (name, category, owner, values, real-estate cost fields, notes) including **multi-owner split percentages** with validated Owner/Share rows, add/remove, live total feedback, audit `asset.owners_updated`, immediate net-worth/owner-filter/custom-view updates and preserved single-owner/Unassigned flow; Remove → Archived (excluded from net worth) + Restore; sold assets only via disposal
 - [x] Loans: Remove loan permanently (deletes loan, schedule, payment history; audit `loan.removed`)
 - [x] Real estate: optional area (sq.ft), registration charges, brokerage; total cost computed live and stored; shown on detail
+- [x] Real estate: area × current rate per sq.ft. valuation (details JSON, no migration), validated derivation/precedence over manual value (future dates rejected rate-driven including stored dates on category switch, malformed stored details rejected, merge PATCH with explicit null clear, category round-trip recompute), dated rate history seeded/upserted preserving notes and rejecting beyond 500 entries, AssetValuation `rate` rows + audit for active/archived, sold assets stay 0 and reject value/detail/valuation keys including explicit null while SPA sold edit is metadata-only, row-locked PATCH, Add/Edit rate inputs with read-only computed value + explicit-null clear, detail Property rate panel/history, manual legacy preservation, JSON/CSV import-export compatibility (sold/legacy backups)
 - [x] Business/shops: multiple business assets with a **member capital-account ledger** (`docs/BUSINESS_LEDGER.md`); no manual valuation — business value = investments + reinvested profit − capital withdrawals
 - [x] Gold loan: Loan / account ID and Gross weight captured on add/edit and shown in list/detail; **Start date (pledging), Closing date (default start + 11 months, editable) and Annual interest rate** on add/edit; bullet (no EMI schedule) with rate stored; list/detail show dates, rate and (when closed) Closed on; close form has Closed on date
 - [x] Loans list progress: visible `%` beside the bar, hover/aria title (`NN% repaid`) on the meter, and `% repaid` in row meta for mobile
@@ -1148,8 +1286,9 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Recurring monthly investment scheduler job (09:00 IST, `monthly_investments`, no migration; UI monthly-plan states and audit)
 - [ ] Optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
-- [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; per-member investment sub-ledgers
+- [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; per-member investment sub-ledgers
 - [x] Edit multi-owner split percentages on existing assets (validated integer percentages totaling 100 or explicit Unassigned; single↔multi conversion; audit; immediate owner-filter/net-worth; `GET/PATCH /assets/{id}/owners` + asset PATCH; UI ownership editor; see ownership split section above)
+- [x] Real-estate current rate per sq.ft. valuation + rate history (area × rate computed value, optional dated rate history, Property rate panel; see real-estate section above)
 - [ ] Partial disposals (quantity-aware); document attachments
 - [x] JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, CSV import for eight modules (`assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`) and Settings → Import & export UI
 - [ ] Remaining import: original Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`
