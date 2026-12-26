@@ -1,7 +1,9 @@
 """Metal rate service: latest rate, manual overrides and daily live refresh.
 
-Live rates default to Indian retail rates published by GoodReturns for a city (Chennai by
-default). ``WT_METAL_PROVIDER=spot`` switches to the international spot provider
+Live rates default to Indian retail rates published by GoodReturns for a configured city
+(Chennai by default via ``WT_METAL_GOODRETURNS_CITY``; explicit gold/silver URL settings
+override the derived city pages). ``WT_METAL_PROVIDER=spot`` switches to the international
+spot provider
 (gold-api.com XAU/XAG × USD/INR), which excludes Indian import duty/GST/premiums and is
 therefore lower than local retail rates. The provider used is recorded in ``MetalRate.source``.
 """
@@ -191,15 +193,26 @@ async def fetch_live_rates(settings: Settings | None = None) -> dict[str, Decima
 
 
 def rate_source(settings: Settings | None = None) -> str:
-    """Human-readable source label stored with a live rate."""
+    """Human-readable source label stored with a live rate.
+
+    The GoodReturns label follows the gold URL: GoodReturns hosts are shown as
+    ``goodreturns.in <City>`` derived from the URL path, while other hosts use their
+    hostname. Silver-only URL overrides do not change this label.
+    """
     settings = settings or Settings()
     provider = settings.metal_provider.strip().lower()
     if provider == "spot":
         return "gold-api.com spot × USD/INR"
     if provider == "goodreturns":
-        slug = urlparse(settings.metal_goodreturns_gold_url).path.rstrip("/").rsplit("/", 1)[-1]
-        city = slug.removesuffix(".html").replace("-", " ").strip().title()
-        return f"goodreturns.in {city}" if city else "goodreturns.in"
+        gold_url = settings.metal_goodreturns_gold_url
+        parsed = urlparse(gold_url)
+        host = (parsed.hostname or "").lower()
+        if host == "goodreturns.in" or host.endswith(".goodreturns.in"):
+            slug = parsed.path.rstrip("/").rsplit("/", 1)[-1]
+            slug = re.sub(r"(?i)\.html$", "", slug)
+            city = re.sub(r"[-_\s]+", " ", slug).strip().title()
+            return f"goodreturns.in {city}" if city else "goodreturns.in"
+        return host or gold_url or "unknown"
     return settings.metal_provider
 
 

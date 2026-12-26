@@ -1,9 +1,12 @@
 """Application configuration loaded from the environment."""
 
-from typing import Any, Literal
+import re
+from typing import Any, Literal, Self
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_GOODRETURNS_CITY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 class Settings(BaseSettings):
@@ -85,8 +88,12 @@ class Settings(BaseSettings):
     # Live metal-rate provider: "goodreturns" (Indian retail rates, default) or "spot"
     # (international spot converted with USD/INR; excludes Indian duty/GST/premiums).
     metal_provider: str = "goodreturns"
-    metal_goodreturns_gold_url: str = "https://www.goodreturns.in/gold-rates/chennai.html"
-    metal_goodreturns_silver_url: str = "https://www.goodreturns.in/silver-rates/chennai.html"
+    # GoodReturns city slug (e.g. chennai, mumbai, new-delhi). Normalised to lowercase with
+    # repeated/leading/trailing hyphens collapsed/stripped; gold/silver URLs derive from this
+    # city unless explicitly overridden below.
+    metal_goodreturns_city: str = "chennai"
+    metal_goodreturns_gold_url: str = ""
+    metal_goodreturns_silver_url: str = ""
     # Spot provider endpoints (used only when WT_METAL_PROVIDER=spot).
     metal_rate_base_url: str = ""
     metal_rate_api_key: str = ""
@@ -102,3 +109,35 @@ class Settings(BaseSettings):
 
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"
+
+    @field_validator("metal_goodreturns_city", mode="before")
+    @classmethod
+    def _normalise_metal_goodreturns_city(cls, value: Any) -> str:
+        if value is None:
+            return "chennai"
+        if not isinstance(value, str):
+            raise ValueError("WT_METAL_GOODRETURNS_CITY must be a string city slug")
+        raw = value.strip().lower()
+        if not raw:
+            return "chennai"
+        slug = re.sub(r"[\s_]+", "-", raw)
+        slug = re.sub(r"-+", "-", slug).strip("-")
+        if len(slug) > 64 or not _GOODRETURNS_CITY_RE.fullmatch(slug):
+            raise ValueError(
+                "WT_METAL_GOODRETURNS_CITY must be a simple GoodReturns city slug "
+                "(letters, digits and single hyphens, e.g. chennai or new-delhi)"
+            )
+        return slug
+
+    @model_validator(mode="after")
+    def _derive_metal_goodreturns_urls(self) -> Self:
+        city = self.metal_goodreturns_city
+        gold_url = self.metal_goodreturns_gold_url.strip()
+        silver_url = self.metal_goodreturns_silver_url.strip()
+        self.metal_goodreturns_gold_url = (
+            gold_url or f"https://www.goodreturns.in/gold-rates/{city}.html"
+        )
+        self.metal_goodreturns_silver_url = (
+            silver_url or f"https://www.goodreturns.in/silver-rates/{city}.html"
+        )
+        return self

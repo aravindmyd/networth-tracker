@@ -18,7 +18,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   income, history/snapshots/activity, owners, global owner filter, custom views, business
   capital-account ledger (XIRR/simple returns/statements), investment ledger for
   NPS/EPF/stocks/mutual funds (contributions/redemptions/value updates, monthly investment
-  plan), GoodReturns Chennai metal rates with scheduler/override/spot fallback.
+  plan), GoodReturns metal rates (configurable city, Chennai default) with
+  scheduler/override/spot fallback.
 - Security baseline: Argon2id explicit params + password policy (12–128 chars for new/change;
   legacy short passwords can still log in), `SecretStr` auth payloads, rehash on login,
   dummy-hash unknown-user verify, login throttling, `HttpOnly`/`SameSite`/`Secure`(prod)
@@ -232,9 +233,13 @@ Daily metal-rate refresh and month-end auto snapshots are built. Planned jobs/se
   includes interest accrued to date. Closure amount input remains manual.
 - [ ] **Stale valuation flag job** (`WT_STALE_VALUATION_DAYS=45` planned setting) and UI
   indicator on manual valuations.
-- [ ] Optional: configurable GoodReturns city/markup or other retail metal providers
-  (`WT_METAL_PROVIDER` currently `goodreturns` Chennai or `spot`); document and add tests
-  if added.
+- [x] Configurable GoodReturns city (`WT_METAL_GOODRETURNS_CITY`, default `chennai`;
+  validated/normalised slug derives gold/silver URLs unless explicit
+  `WT_METAL_GOODRETURNS_GOLD_URL`/`WT_METAL_GOODRETURNS_SILVER_URL` override them); source
+  label reflects the city; docs/tests updated.
+- [ ] Optional: configurable retail markup/duty calculator (`WT_METAL_MARKUP_PCT` not added)
+  or other retail metal providers (`WT_METAL_PROVIDER` currently supports `goodreturns` and
+  `spot`); document and add tests if added.
 - [ ] Add new settings to `docs/CONFIGURATION.md`, `.env.example` and production guardrails
   if sensitive; update `LLD.md` §11 job/reminder semantics and docs.
 - [ ] Add `GET /upcoming` to endpoint catalogue and MCP tool catalogue (see below).
