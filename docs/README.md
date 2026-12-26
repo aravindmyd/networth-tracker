@@ -11,6 +11,7 @@ installer. This page indexes the detailed docs.
 | [DEPLOYMENT.md](DEPLOYMENT.md) | self-hosters / home lab | Installer, Docker Compose, HTTPS with Caddy (localhost, public domain, LAN, external proxy), configuration, volumes, backup/restore, upgrades, operations, troubleshooting, security checklist |
 | [CONFIGURATION.md](CONFIGURATION.md) | operators / developers | Complete reference for every `WT_*`, Compose, container, script and build variable |
 | [MCP_SERVER.md](MCP_SERVER.md) | AI-agent users | MCP endpoint, bearer-token auth, client configuration, tools/resources and reverse-proxy notes |
+| [IMPORT_EXPORT.md](IMPORT_EXPORT.md) | users / operators | JSON backup/restore (merge vs replace), CSV module exports, validation rules and Settings UI |
 | [API_AND_MCP.md](API_AND_MCP.md) | integrators / AI-agent users | REST authentication with curl, CSRF/Origin/rate-limit rules, MCP details and smoke test |
 | [SECURITY.md](SECURITY.md) | operators / reviewers | Password transport explanation, implemented controls, production guardrails, remaining security work |
 | [SECURITY.md (policy)](../SECURITY.md) | reporters | How to report a vulnerability privately |

@@ -76,7 +76,7 @@ src/wealthtracker/
 │   ├── networth.py, assets.py, loans.py, insurance.py, income.py,
 │   ├── accounts.py, views.py, history.py, metal_rates.py, investments.py,
 │   ├── audit.py, errors.py
-│   └── import_export.py, snapshots.py [planned]
+│   └── export_import.py [built]; snapshots/importer modules [planned]
 ├── api/
 │   ├── deps.py              # session/current_user/current_household
 │   └── routes/              # auth, account, views, core (networth/assets/loans), insurance,
@@ -353,7 +353,14 @@ complete reference, including Compose/container/script variables, is
 `GET /activity?entity_type=&entity_id=&limit=`. `GET /upcoming` and full date/actor filters `[planned]`.
 
 **Metal rates** `[built]`: `GET /metal-rates/latest`, `PUT /metal-rates/override` (manual override row; revalues metal assets), `POST /metal-rates/refresh` (fetch live rates from the configured provider now — GoodReturns Chennai retail by default; revalues metal assets).
-**Agent tokens, import/export** `[planned]`: `GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`; `GET /export`, `GET /export/{module}.csv`, `POST /import`.
+**Import/export** `[built external JSON/CSV exports; CSV/Excel importers planned]`
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/export` | Versioned full household JSON backup (attachment; excludes credentials/sessions/tokens) |
+| GET | `/export/{module}.csv` | Flat CSV for one module (assets, valuations, loans, loan_payments, insurance, premiums, income, business_transactions, investment_transactions, snapshots, owners, custom_views) |
+| POST | `/import?mode=merge\|replace&confirm=replace` | Import a JSON backup; merge is additive, replace requires `confirm=replace`; single transaction, validates everything first, records `import.completed` |
+
+**Agent tokens** `[planned]`: `GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`. See [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md).
 
 ---
 
@@ -382,7 +389,7 @@ complete reference, including Compose/container/script variables, is
 | `close_loan` | write | `loan_id, final_payment_paise?, closure_type?` | close/archive |
 
 Planned tools: `get_net_worth_history`, `get_upcoming_obligations`, `list_insurance_policies`, `create_insurance_policy`, `record_premium_payment`, `update_monthly_income`.
-Not exposed: hard delete, import, settings, user/token management.
+Not exposed: hard delete, import/export, settings, user/token management.
 
 ### 8.2 Resources
 - `wealth://household/summary` — net-worth snapshot JSON `[built]`
@@ -455,7 +462,7 @@ async def close_loan(session, loan_id, payload: CloseLoanRequest) -> Loan
 ```
 - Each mutating service: validate → mutate → append `activity_events` → `commit()`; returns ORM object or DTO.
 - Errors: `NotFoundError` → 404; `DomainError` → 400/409; mapped centrally in the API.
-- Planned services: insurance (create/update policy, record premium, advance next due), income (upsert per month), snapshots (build/list), history (activity query), metal rates (latest/override/refresh), import/export.
+- Services include insurance (create/update policy, record premium, advance next due), income (upsert per month), snapshots (build/list), history (activity query), metal rates (latest/override/refresh), and household export/import (JSON backup/restore + CSV exports). CSV/Excel importers remain planned.
 
 ---
 
@@ -487,7 +494,7 @@ Jobs are idempotent (unique keys per run/period) and log to `activity_events` wh
 |---|---|---|
 | Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
 | Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
-| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions; **built, 126 tests total** |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export; **built, 148 tests total** |
 | MCP contract | ASGI wrapper + endpoint tests | bearer gate 401/503/404, `/mcp` → `/mcp/` redirect; full MCP client tool-call tests `[planned]` |
 | Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build |
 | Migration | Alembic on disposable SQLite (CI); PostgreSQL via `just migrate` | fresh upgrade creates schema; app-level migration checks in `VALIDATION.md` |
@@ -502,7 +509,7 @@ See [`VALIDATION.md`](VALIDATION.md) for the detailed test map and manual/UI smo
 - **Security:** TLS only in prod; secrets via env; parameterised ORM queries; household scoping; token hashing; login/agent rate limits; audit log.
 - **Performance:** p95 < 300 ms for summary/list endpoints on a household dataset; indexed FKs; DB aggregation for net worth; cursor pagination.
 - **Observability:** structured logs with request id; audit log; health endpoint; error tracking hook (Sentry-compatible) `[planned]`.
-- **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention) `[built]`; managed Postgres PITR and application JSON export `[planned]`.
+- **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention) and application JSON export/import + CSV exports in Settings `[built]`; managed Postgres PITR, CSV import and the original spreadsheet importer `[planned]`.
 - **Deployment:** multi-stage non-root Docker image + `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ---
@@ -554,7 +561,7 @@ from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL
 4. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, rate limiting.
 5. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet), RD/FD fields, bank account transaction tracking / cash ledger, real-estate current rate per sq.ft.; optional recurring monthly investment automation and per-member investment sub-ledgers.
 6. Partial disposals (quantity-aware); edit of multi-owner split percentages; document attachments.
-7. Import/export (CSV/Excel templates, JSON backup/restore, sheet-specific importer) + import UI.
+7. Import/export: JSON backup/restore + CSV exports + Settings UI `[built]`; remaining: CSV templates/import and sheet-specific Excel importer.
 8. PWA/offline support, automated browser E2E in CI, monitoring/error tracking and multi-worker-safe rate limiting; production staging deployment and public hosting are deployment tasks (Docker Compose/TLS/backups are now provided, see `docs/DEPLOYMENT.md`).
 
 ---
@@ -568,5 +575,5 @@ from GoodReturns Chennai (default provider; spot provider optional via `WT_METAL
 - **Types:** currently hand-maintained in `apps/web/src/api.ts`; generating a TypeScript client from FastAPI's OpenAPI (`openapi-typescript` / `orval`) in CI is `[planned]`.
 - **Errors:** read `detail`; 401 → login redirect; 403/422/400 → inline error text (no separate permission toast yet).
 - **Money:** API returns paise integers; the UI formats with the same Indian rules (`format_inr` / `format_compact`) — a TS port of `domain/formatting.py`.
-- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (owners, custom views, income, metal rates, change password; agent access and import/export planned), Login `/login`, Register `/register`.
+- **Screen map:** Dashboard `/`, Assets `/assets`, Asset detail `/assets/:id`, Loans `/loans` (+ Active/Closed tabs), Loan detail `/loans/:id`, Insurance `/insurance`, History `/history`, Settings `/settings` (owners, custom views, income, metal rates, import & export; agent access/sessions UI planned; change password), Login `/login`, Register `/register`.
 - **Dev orchestration `[built]`:** `just dev` = `.env` + `uv sync` + Postgres (`docker-compose.development.yml`) + migrations + `npm ci` + backend reload + Vite dev server (UI `:5173`, API `:8000`); `just serve` builds the SPA and serves everything on `:8000`. Contributor guide: `docs/DEVELOPMENT.md`.

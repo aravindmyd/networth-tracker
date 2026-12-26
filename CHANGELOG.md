@@ -8,6 +8,7 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 ### Added
 
+- **Import & export**: Settings section and REST endpoints for full versioned JSON household backup/restore (`GET /api/v1/export`, `POST /api/v1/import` with additive merge or confirmed atomic replace) and per-module CSV exports (`GET /api/v1/export/{module}.csv`). Excludes auth/session/agent secrets, guards CSV formula injection, validates before writing, records `import.completed`, and documents formats/merge vs replace in `docs/IMPORT_EXPORT.md`.
 - **Gold-loan interest accrual**: payments clear simple interest accrued on the outstanding
   principal for the days since the last payment (actual/365) before reducing principal;
   remaining total includes interest accrued to date, and lower principal is used thereafter.

@@ -1,7 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-25 (after the open-source/security/packaging milestone, commit
-`6bfbaed`).
+**Last updated:** 2026-12-26 (after UI refresh, home-lab installer and import/export work).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -32,7 +31,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `backup.sh`, `restore.sh`, docs (`README.md`, `docs/README.md`, `DEPLOYMENT.md`,
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), issue/PR templates.
-- Verification baseline: **126 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **148 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck). Latest migration head: `0475fd7ba6ba` (10 revisions).
 
 ---
@@ -97,8 +96,8 @@ has 0 page errors, and `docs/VALIDATION.md` records the pass.
 
 ## 2. Import, export & backup
 
-The database backup scripts (`scripts/backup.sh` / `restore.sh`) exist, but application-level
-import/export and the original spreadsheet import are not implemented.
+The database backup scripts (`scripts/backup.sh` / `restore.sh`), application-level JSON
+backup/restore and CSV exports are built. CSV/Excel importers remain planned.
 
 - [ ] **Original Excel sheet importer**: inspect the user's workbook structure and add a
   sheet-specific importer (household/owners/assets/loans/insurance/income/gold/business/
@@ -107,22 +106,25 @@ import/export and the original spreadsheet import are not implemented.
 - [ ] **CSV import** for main modules (assets, loans, insurance, income, transactions/ledgers
   where sensible) with downloadable templates matching the API schemas/money conventions.
   Upload size/type limits; reject unexpected columns safely.
-- [ ] **Planned REST endpoints** (from `docs/LLD.md` §7):
-  - [ ] `GET /api/v1/export` — full JSON household export (household, owners, assets,
-    valuations, disposals, loans/payments/schedules, insurance/premiums, income, business +
-    investment transactions, custom views, metal overrides/snapshots/activity as appropriate).
-  - [ ] `GET /api/v1/export/{module}.csv` — CSV exports per module.
-  - [ ] `POST /api/v1/import` — JSON restore/import with validation (define merge vs replace
-    behavior explicitly; default to safe/non-destructive or clearly confirmed replace).
-- [ ] **Import/Export UI** in Settings: download export, upload import with preview/errors,
-  explicit confirmation for destructive operations, link to backup docs for server-side DB
-  backups.
-- [ ] Tests: round-trip export/import, invalid files, permission/tenant isolation, large-ish
-  sample, audit events; document formats in a new `docs/IMPORT_EXPORT.md` (and link in
-  `docs/README.md`); update `LLD.md` endpoint catalogue.
+- [x] **REST endpoints** (from `docs/LLD.md` §7):
+  - [x] `GET /api/v1/export` — full versioned JSON household export (household, owners,
+    assets + valuations/disposals/ledgers, loans + schedules/payments, insurance/premiums,
+    income, custom views, snapshots, reduced activity summaries; excludes auth/session/tokens
+    and global metal rates).
+  - [x] `GET /api/v1/export/{module}.csv` — per-module CSV exports (paise integers, ISO dates,
+    formula-injection guarded, JSON-encoded nested fields).
+  - [x] `POST /api/v1/import?mode=merge|replace&confirm=replace` — JSON restore/import with
+    validation; merge is additive/safe, replace requires explicit `confirm=replace` and runs
+    atomically.
+- [x] **Import/Export UI** in Settings: download JSON backup, CSV module export, upload JSON
+  import with merge/replace selection and typed `replace` confirmation; links to backup docs.
+- [x] Tests: JSON round-trip, merge/replace, invalid files/atomic replace, locked snapshots,
+  formula-injection guard, tenant isolation, audit events; documented in
+  `docs/IMPORT_EXPORT.md` and linked in `docs/README.md`; endpoint catalogue updated.
 
 **Done when:** a user can migrate their existing sheet via a tested path and can download a
-portable JSON/CSV backup and restore it safely.
+portable JSON/CSV backup and restore it safely. JSON backup/restore + CSV exports are built;
+CSV/Excel importers remain.
 
 ---
 
@@ -308,7 +310,7 @@ and does not trust client-provided household ids once OAuth is in place.
 | Planned item | Where documented | Status |
 |---|---|---|
 | `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | not implemented (`agent_tokens` table exists) |
-| `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import` | LLD §7.2 | not implemented (see Import/Export) |
+| `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import` | LLD §7.2 | built (see Import/Export); CSV/Excel importers planned |
 | `GET /api/v1/upcoming` | LLD §7.2 | not implemented (see Automation) |
 | OAuth metadata/endpoints + agent-access API | LLD §5.3/§8/§9 | not implemented (see OAuth) |
 | `WT_ACCESS_TOKEN_TTL_MIN`, `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_STALE_VALUATION_DAYS` | LLD §4 | settings not added yet |

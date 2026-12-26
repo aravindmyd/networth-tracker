@@ -40,6 +40,7 @@
 - 🏢 **Business capital accounts** — investment/profit/withdrawal ledger, per-member capital accounts, XIRR, simple returns, statements and monthly profit history
 - 📈 **Investment accounts** — NPS, EPF, stocks and mutual funds with contribution, redemption and value-update ledgers, cost basis, XIRR and an optional monthly investment plan
 - 🛡️ **Insurance & income** — policies by owner with premiums, renewal reminders and next-due countdowns; monthly take-home income per family member
+- 📦 **Import & export** — full versioned JSON backup/restore (safe merge or confirmed replace) and per-module CSV exports from Settings or the REST API
 - 👥 **Family members & custom views** — split assets/loans/policies between family members, filter every screen by member, or save combined views such as "Me + Spouse"
 - 🤖 **AI assistant integration** — built-in [MCP server](docs/MCP_SERVER.md) for Claude, Cursor and other MCP clients
 - 📱 **Responsive design** — desktop sidebar, tablet/mobile bottom navigation, compact cards and bottom-sheet dialogs; no separate app required
@@ -113,7 +114,7 @@ See [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) for client configuration, tools a
 docker compose pull && docker compose up -d      # upgrade to the latest image
 ```
 
-Database migrations run automatically on app startup. Data lives in Docker volumes (`wealthtracker_pgdata`, `caddy_data`): `docker compose down` keeps everything, while `docker compose down -v` deletes it.
+Database migrations run automatically on app startup. Data lives in Docker volumes (`wealthtracker_pgdata`, `caddy_data`): `docker compose down` keeps everything, while `docker compose down -v` deletes it. Application-level JSON backup/restore and CSV exports are available in **Settings → Import & export** (see [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md)).
 
 ## Documentation
 
@@ -121,6 +122,7 @@ Database migrations run automatically on app startup. Data lives in Docker volum
 |---|---|
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Home-lab installer, Docker Compose, HTTPS/domains, reverse proxy, backups, upgrades, troubleshooting |
 | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Every `WT_*` and Docker Compose variable |
+| [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md) | JSON backup/restore (merge vs replace), CSV exports and validation rules |
 | [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) | MCP setup, authentication, client config and tools |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Local setup, tests, migrations, frontend workflow, packaging and CI |
 | [`docs/README.md`](docs/README.md) | Full documentation index incl. architecture, API, security and feature deep-dives |
@@ -134,7 +136,7 @@ Also see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CO
 - 🔐 **Security vulnerabilities** — report privately, see [`SECURITY.md`](SECURITY.md)
 - 🤝 **Contributing** — read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md); good first issues are labeled
 
-> **Project status:** early (0.1.x) but actively used. Multi-user invites, OAuth 2.1 for MCP, password reset, 2FA and import/export are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+> **Project status:** early (0.1.x) but actively used. Multi-user invites, OAuth 2.1 for MCP, password reset, 2FA and CSV/Excel importers are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
 
 ## License
 

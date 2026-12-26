@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
@@ -609,3 +609,193 @@ class InvestmentSummaryOut(BaseModel):
     gain_paise: int
     simple_return_pct: str | None
     xirr_pct: str | None
+
+
+# --- Import / export ---
+
+EXPORT_FORMAT = "wealthtracker.export"
+EXPORT_VERSION = 1
+
+
+class TransferModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ExportHousehold(TransferModel):
+    name: str
+    timezone: str = "Asia/Kolkata"
+    financial_year_start_month: int = 4
+
+
+class ExportOwner(TransferModel):
+    name: str
+    active: bool = True
+
+
+class ExportCustomView(TransferModel):
+    name: str
+    members: list[str] = Field(default_factory=list)
+
+
+class ExportValuation(TransferModel):
+    on: date
+    value_paise: int
+    source: str = "manual"
+    note: str | None = None
+
+
+class ExportDisposal(TransferModel):
+    on: date
+    quantity_sold: Decimal | None = None
+    proceeds_paise: int
+    expenses_paise: int = 0
+    cost_basis_paise: int = 0
+    note: str | None = None
+
+
+class ExportBusinessTransaction(TransferModel):
+    kind: str
+    owner: str | None = None
+    on: date
+    amount_paise: int
+    reinvested_paise: int = 0
+    note: str | None = None
+
+
+class ExportInvestmentTransaction(TransferModel):
+    kind: str
+    on: date
+    amount_paise: int
+    note: str | None = None
+
+
+class ExportAsset(TransferModel):
+    category: str
+    name: str
+    owner_allocations: dict[str, Any] = Field(default_factory=dict)
+    acquired_on: date | None = None
+    invested_paise: int = 0
+    current_value_paise: int = 0
+    monthly_investment_paise: int = 0
+    valuation_on: date | None = None
+    status: str = "active"
+    notes: str | None = None
+    details: dict = Field(default_factory=dict)
+    valuations: list[ExportValuation] = Field(default_factory=list)
+    disposals: list[ExportDisposal] = Field(default_factory=list)
+    business_transactions: list[ExportBusinessTransaction] = Field(default_factory=list)
+    investment_transactions: list[ExportInvestmentTransaction] = Field(default_factory=list)
+
+
+class ExportScheduleItem(TransferModel):
+    number: int
+    due_on: date | None = None
+    emi_paise: int
+    principal_paise: int
+    interest_paise: int
+    balance_paise: int
+
+
+class ExportLoanPayment(TransferModel):
+    on: date
+    amount_paise: int
+    principal_paise: int = 0
+    interest_paise: int = 0
+    fees_paise: int = 0
+    mode: str | None = None
+    note: str | None = None
+    is_prepayment: bool = False
+
+
+class ExportLoan(TransferModel):
+    type: str = "personal"
+    name: str
+    lender: str | None = None
+    owner: str | None = None
+    principal_paise: int
+    annual_rate_pct: Decimal
+    tenure_months: int = 0
+    emi_paise: int = 0
+    first_due_on: date | None = None
+    start_on: date | None = None
+    maturity_on: date | None = None
+    opening_paid_instalments: int = 0
+    outstanding_principal_paise: int = 0
+    remaining_total_paise: int = 0
+    status: str = "active"
+    closed_on: date | None = None
+    closure_type: str | None = None
+    collateral: dict = Field(default_factory=dict)
+    schedule: list[ExportScheduleItem] = Field(default_factory=list)
+    payments: list[ExportLoanPayment] = Field(default_factory=list)
+
+
+class ExportPremiumPayment(TransferModel):
+    on: date
+    amount_paise: int
+    period_covered: str | None = None
+    note: str | None = None
+
+
+class ExportPolicy(TransferModel):
+    category: str
+    name: str
+    owner: str | None = None
+    insurer: str | None = None
+    policy_no: str | None = None
+    covered: str | None = None
+    sum_insured_paise: int | None = None
+    premium_paise: int = 0
+    frequency: str = "annual"
+    due_rule: dict = Field(default_factory=dict)
+    next_due_on: date | None = None
+    status: str = "active"
+    premiums: list[ExportPremiumPayment] = Field(default_factory=list)
+
+
+class ExportIncome(TransferModel):
+    month: str
+    owner: str | None = None
+    take_home_paise: int
+
+
+class ExportSnapshot(TransferModel):
+    month: str
+    source: str = "manual"
+    assets_paise: int
+    liabilities_paise: int
+    net_worth_paise: int
+    invested_paise: int = 0
+    note: str | None = None
+    locked: bool = False
+
+
+class ExportActivity(TransferModel):
+    occurred_at: datetime
+    actor: str | None = None
+    source: str = "web"
+    action: str
+    summary: str
+
+
+class ExportPayload(TransferModel):
+    format: str
+    version: int
+    exported_at: datetime | None = None
+    household: ExportHousehold
+    owners: list[ExportOwner] = Field(default_factory=list)
+    custom_views: list[ExportCustomView] = Field(default_factory=list)
+    assets: list[ExportAsset] = Field(default_factory=list)
+    loans: list[ExportLoan] = Field(default_factory=list)
+    insurance_policies: list[ExportPolicy] = Field(default_factory=list)
+    income: list[ExportIncome] = Field(default_factory=list)
+    snapshots: list[ExportSnapshot] = Field(default_factory=list)
+    activity: list[ExportActivity] = Field(default_factory=list)
+
+
+class ImportResult(BaseModel):
+    mode: Literal["merge", "replace"]
+    household_updated: bool
+    imported: dict[str, int]
+    skipped: dict[str, int]
+    message: str

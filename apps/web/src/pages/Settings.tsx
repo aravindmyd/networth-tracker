@@ -17,6 +17,7 @@ import {
   type Owner,
 } from '../api';
 import { useAuth } from '../auth';
+import { ImportExportSection } from '../components/ImportExport';
 import {
   ErrorBlock,
   ErrorNote,
@@ -112,6 +113,7 @@ export default function SettingsPage() {
       <CustomViewsSection />
       <IncomeSection />
       <MetalRatesSection />
+      <ImportExportSection />
 
       <section className="section" id="agent">
         <h2 className="serif">Agent access</h2>
