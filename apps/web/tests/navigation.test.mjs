@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isBackendNavigationPath,
   safeNextPath,
+  stripQueryParam,
 } from '../src/navigation.ts';
 
 test('safeNextPath accepts same-origin app and OAuth paths', () => {
@@ -21,11 +22,33 @@ test('safeNextPath rejects open redirects and auth recursion', () => {
     '/oauth\\evil.example',
     '/login',
     '/register?next=/x',
+    '/forgot-password',
+    '/forgot-password?next=/assets',
+    '/reset-password?token=abc',
+    '/reset-password/abc',
     '/oauth/authorize\\n',
     '/%0d%0aSet-Cookie:x',
   ]) {
     assert.equal(safeNextPath(value), null, String(value));
   }
+});
+
+test('stripQueryParam removes reset tokens from the URL', () => {
+  assert.equal(
+    stripQueryParam(
+      'https://wealth.example/reset-password?token=secret-token&next=%2Fassets#top',
+      'token',
+    ),
+    '/reset-password?next=%2Fassets#top',
+  );
+  assert.equal(
+    stripQueryParam('https://wealth.example/reset-password?token=secret-token', 'token'),
+    '/reset-password',
+  );
+  assert.equal(
+    stripQueryParam('https://wealth.example/reset-password?next=%2Fassets', 'token'),
+    'https://wealth.example/reset-password?next=%2Fassets',
+  );
 });
 
 test('backend navigation detection', () => {

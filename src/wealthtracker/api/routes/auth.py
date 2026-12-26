@@ -1,11 +1,11 @@
-"""Auth routes: first-run register, login, logout, me."""
+"""Auth routes: first-run register, login/logout, me, password change and reset."""
 
 from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +18,11 @@ from wealthtracker.auth.passwords import (
     validate_password_strength,
     verify_password,
 )
-from wealthtracker.auth.rate_limit import login_rate_limiter
+from wealthtracker.auth.rate_limit import (
+    login_rate_limiter,
+    password_reset_confirm_limiter,
+    password_reset_request_limiter,
+)
 from wealthtracker.auth.tokens import generate_token, hash_token
 from wealthtracker.config import Settings
 from wealthtracker.models import Household, Owner, User, UserSession
@@ -26,11 +30,15 @@ from wealthtracker.schemas import (
     AuthOut,
     LoginRequest,
     PasswordChange,
+    PasswordResetConfirm,
+    PasswordResetOut,
+    PasswordResetRequest,
     RegisterRequest,
     SessionOut,
     UserOut,
 )
 from wealthtracker.services import accounts as accounts_service
+from wealthtracker.services import password_reset as password_reset_service
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 settings = Settings()
@@ -111,6 +119,82 @@ async def register(
     token, csrf, ttl = _issue_session(session, user, request)
     await session.commit()
     return _auth_response(response, user, csrf, token, ttl)
+
+
+@router.post("/password-reset/request", response_model=PasswordResetOut)
+async def request_password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+) -> PasswordResetOut:
+    email = payload.email.strip().lower()
+    limiter_key = _login_limiter_key(request, email)
+    retry_after = password_reset_request_limiter.retry_after(
+        limiter_key,
+        max_attempts=settings.password_reset_request_max_requests,
+        window_seconds=settings.password_reset_rate_limit_window_seconds,
+    )
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many password reset requests. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    password_reset_request_limiter.record_failure(
+        limiter_key, window_seconds=settings.password_reset_rate_limit_window_seconds
+    )
+    delivery = await password_reset_service.request_password_reset(
+        session,
+        settings,
+        email,
+        request_base_url=str(request.base_url),
+    )
+    if delivery is not None:
+        background_tasks.add_task(
+            password_reset_service.deliver_password_reset_email,
+            event_id=delivery.event_id,
+            to=delivery.to,
+            raw_token=delivery.raw_token,
+            base_url=delivery.base_url,
+            ttl_minutes=delivery.ttl_minutes,
+            settings=settings,
+        )
+    return PasswordResetOut(message=password_reset_service.RESET_REQUEST_MESSAGE)
+
+
+@router.post("/password-reset/confirm", response_model=PasswordResetOut)
+async def confirm_password_reset(
+    payload: PasswordResetConfirm,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> PasswordResetOut:
+    limiter_key = request.client.host if request.client else "unknown"
+    retry_after = password_reset_confirm_limiter.retry_after(
+        limiter_key,
+        max_attempts=settings.password_reset_confirm_max_attempts,
+        window_seconds=settings.password_reset_rate_limit_window_seconds,
+    )
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many password reset attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    password_reset_confirm_limiter.record_failure(
+        limiter_key, window_seconds=settings.password_reset_rate_limit_window_seconds
+    )
+    await password_reset_service.confirm_password_reset(
+        session,
+        payload.token,
+        payload.new_password.get_secret_value(),
+    )
+    password_reset_confirm_limiter.reset(limiter_key)
+    clear_auth_cookies(
+        response, secure=settings.cookies_secure, samesite=settings.session_cookie_samesite
+    )
+    return PasswordResetOut(message=password_reset_service.RESET_CONFIRM_MESSAGE)
 
 
 @router.post("/login", response_model=AuthOut)

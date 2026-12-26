@@ -15,6 +15,10 @@ def _clear_stale_setting(monkeypatch):
         "WT_EMAIL_FROM",
         "WT_EMAIL_API_URL",
         "WT_EMAIL_API_KEY",
+        "WT_PASSWORD_RESET_TTL_MIN",
+        "WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS",
+        "WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS",
+        "WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -139,6 +143,38 @@ def test_public_base_url_normalisation(value, expected):
 def test_public_base_url_rejects_non_origins(value):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, public_base_url=value)
+
+
+def test_password_reset_settings_defaults_and_bounds(monkeypatch):
+    settings = Settings(_env_file=None)
+    assert settings.password_reset_ttl_min == 30
+    assert settings.password_reset_request_max_requests == 5
+    assert settings.password_reset_confirm_max_attempts == 10
+    assert settings.password_reset_rate_limit_window_seconds == 900
+
+    monkeypatch.setenv("WT_PASSWORD_RESET_TTL_MIN", "60")
+    monkeypatch.setenv("WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS", "7")
+    monkeypatch.setenv("WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS", "12")
+    monkeypatch.setenv("WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS", "600")
+    env_settings = Settings(_env_file=None)
+    assert env_settings.password_reset_ttl_min == 60
+    assert env_settings.password_reset_request_max_requests == 7
+    assert env_settings.password_reset_confirm_max_attempts == 12
+    assert env_settings.password_reset_rate_limit_window_seconds == 600
+
+    for value in (0, -1, 1441, "abc", ""):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, password_reset_ttl_min=value)
+    for field in (
+        "password_reset_request_max_requests",
+        "password_reset_confirm_max_attempts",
+    ):
+        for value in (0, -1, 10001):
+            with pytest.raises(ValidationError):
+                Settings(_env_file=None, **{field: value})
+    for value in (0, -1, 86401):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, password_reset_rate_limit_window_seconds=value)
 
 
 def test_oauth_token_ttls_are_bounded():

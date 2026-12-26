@@ -52,10 +52,29 @@ See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
 | `WT_IMPORT_MAX_BYTES` | `10485760` | Maximum JSON/CSV import request body size in bytes (10 MiB default). Oversized POSTs to `/api/v1/import` and `/api/v1/import/{module}.csv` return HTTP 413 before parsing. |
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` | `5` | Failed sign-in attempts allowed per client IP + email within the window before HTTP 429. |
 | `WT_AUTH_LOGIN_WINDOW_SECONDS` | `300` | Sliding window (seconds) for failed-login throttling. In-process store, single worker only. |
+| `WT_PASSWORD_RESET_TTL_MIN` | `30` | Password-reset token lifetime in minutes (1–1440). Tokens are single-use, stored only as SHA-256 hashes, and invalidated after a successful reset. |
+| `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` | `5` | Reset-request attempts allowed per client IP + email within the reset window before HTTP 429 + `Retry-After` (uniform for known/unknown/inactive emails). |
+| `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` | `10` | Reset-confirm attempts allowed per client IP within the reset window before HTTP 429 + `Retry-After`. |
+| `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | `900` | Sliding window (seconds) for password-reset request/confirm throttling. In-process store, single worker only. |
 
 Password policy (fixed in code): new/changed passwords must be 12–128 characters, not
 padded with whitespace, have at least 5 distinct characters, not be common, and not contain
-the user's name or email local part. Existing shorter passwords can still sign in.
+the user's name or email local part. Existing shorter passwords can still sign in until they
+are changed or reset. The same policy applies to passwords set through the password-reset
+confirm endpoint.
+
+Password reset is public on the API (`POST /api/v1/auth/password-reset/request` and
+`/confirm`); cross-site `Origin` headers are still rejected, while the double-submit CSRF
+token is not required (like login/register). Emailed reset links use `WT_PUBLIC_BASE_URL`
+when configured (mandatory in production); without it, development falls back **only** to
+loopback request origins (`localhost`, `127.0.0.1`, `::1` with a valid port), and all other
+Hosts are rejected (skipped request, no token). Request responses are identical for known,
+unknown and inactive emails; for deliverable active accounts, token/pending-audit insertion
+is committed first and the email provider call + audit status update run in an async
+background task after the response (a crash may leave the event `pending`). Confirmations
+revoke every active session, other outstanding reset tokens, all OAuth/MCP tokens and
+pending OAuth authorization codes for the user; normal password change also revokes OAuth
+grants. Validation 422 errors strip `input`/`ctx` so secrets are never echoed.
 
 ### Metal rates
 
@@ -89,27 +108,33 @@ alone will still fetch Chennai. Delete or blank both legacy URL lines, restart t
 **Refresh live rates now**, and confirm the `Source:` label in Settings shows
 `goodreturns.in Mumbai` (or the intended city).
 
-### Email reminders (optional)
+### Email delivery (optional)
 
-The daily reminder job (`send_reminders`, 08:00 Asia/Kolkata) always records in-app
-notifications via `activity_events`; outbound email is optional and uses a Resend-compatible
-JSON API through `httpx` (10 s timeout). Leave `WT_EMAIL_API_KEY` blank to skip delivery
-gracefully — no network call is made and in-app notifications still work. Never commit `.env`
-or log the API key/message body.
+Outbound email (reminder digests and password-reset links) is optional and uses a
+Resend-compatible JSON API through `httpx` (10 s timeout). Leave `WT_EMAIL_API_KEY` blank to
+skip delivery gracefully — no network call is made, password-reset requests still return
+the same generic success response but create no reset token (audited as `email skipped` /
+`not_configured` with no secrets), and in-app reminder notifications still work. Never
+commit `.env` or log the API key/message body.
 
 | Variable | Default | Description |
 |---|---|---|
-| `WT_EMAIL_FROM` | `wealth@example.com` | Sender for reminder digest emails. Accepts a plain address or `Name <address>`; blank/whitespace resets to the default; invalid values fail startup validation. |
+| `WT_EMAIL_FROM` | `wealth@example.com` | Sender for reminder digest and password-reset emails. Accepts a plain address or `Name <address>`; blank/whitespace resets to the default; invalid values fail startup validation. |
 | `WT_EMAIL_API_URL` | `https://api.resend.com/emails` | Resend-compatible `POST` endpoint (`http`/`https`). Blank resets to the default; invalid URLs fail startup validation. |
 | `WT_EMAIL_API_KEY` | empty | Provider API key stored as a `SecretStr`, trimmed and sent as `Authorization: Bearer …` only to the provider. Blank disables outbound email (in-app notifications remain enabled). Masked in `Settings` repr/`model_dump()` and never logged. |
 
-Password reset emails are not implemented yet; these settings are currently used only for
-scheduled reminder digests. The job sends one plain-text digest per household for new or
-previously failed-but-unresolved reminders to the household's active user emails; provider
-failure records `email failed` and failed deliveries retry on later runs without duplicating
-in-app notifications. If email is unconfigured the in-app `reminders.run` audit entry records
+The daily reminder job sends one plain-text digest per household for new or previously
+failed-but-unresolved reminders to the household's active user emails; provider failure
+records `email failed` and failed deliveries retry on later runs without duplicating in-app
+notifications. If email is unconfigured the in-app `reminders.run` audit entry records
 `email skipped` and notifications stay available at `GET /api/v1/notifications` (reconciled
-against current state so resolved reminders are hidden).
+against current state so resolved reminders are hidden). Password-reset requests send one
+plain-text email asynchronously in a background task with a single-use link to
+`/reset-password?token=…` built from `WT_PUBLIC_BASE_URL` (or a loopback-only dev fallback);
+provider failure is recorded as a safe error code on the `auth.password_reset_requested`
+audit event without affecting the generic API response. If email or a trusted base URL is
+unavailable, no token is created and the audit event records `email_status: skipped` with
+`email_detail`.
 
 ### MCP
 
@@ -119,7 +144,7 @@ against current state so resolved reminders are hidden).
 | `WT_MCP_AUTH_TOKEN` | empty | Optional legacy shared Bearer token fallback. When set, `/mcp/` accepts this static bearer token (constant-time compare) alongside OAuth 2.1 access tokens. Leave empty for OAuth-only MCP (allowed in production). If set in production it must be ≥32 characters; development with an empty token allows local unauthenticated use. |
 | `WT_MCP_READ_SCOPE` | `wealth:read` | OAuth 2.1 read scope: required for read tools/resources, filters `tools/list`, and is advertised in Protected Resource Metadata. |
 | `WT_MCP_WRITE_SCOPE` | `wealth:write` | OAuth 2.1 write scope: required per write tool call, filters `tools/list`, and is advertised in metadata. |
-| `WT_PUBLIC_BASE_URL` | empty | Required in production: explicit canonical public **https** origin (for example `https://wealth.example.com`) for OAuth issuer, endpoints, Protected Resource Metadata and token audience. In development blank derives from the request Host; production refuses startup without it, and non-loopback http is rejected by validation. Must be an origin without path/query/fragment/credentials/whitespace, with a valid port (1–65535). |
+| `WT_PUBLIC_BASE_URL` | empty | Required in production: explicit canonical public **https** origin (for example `https://wealth.example.com`) for OAuth issuer, endpoints, Protected Resource Metadata, token audience and password-reset email links. In development blank derives from the request origin for OAuth, while password-reset links accept only loopback fallback origins (`localhost`, `127.0.0.1`, `::1` with a valid port); production refuses startup without it, and non-loopback http is rejected by validation. Must be an origin without path/query/fragment/credentials/whitespace, with a valid port (1–65535). |
 | `WT_ACCESS_TOKEN_TTL_MIN` | `30` | OAuth 2.1 access token lifetime in minutes (1–1440). |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | `30` | OAuth 2.1 refresh token lifetime in days (1–3650). |
 | `WT_OAUTH_MAX_BODY_BYTES` | `65536` | Maximum POST body size for `/oauth/register`, `/oauth/token`, `/oauth/revoke` and `/api/v1/oauth/consent` (256–1 MiB; oversized requests return 413). |

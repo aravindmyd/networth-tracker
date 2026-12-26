@@ -12,12 +12,15 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   `YYYY-MM-DD`; months are `YYYY-MM`.
 - **Auth:** browser session cookie `wt_session` (`HttpOnly`) set by register/login. Every
   unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a cookie-authenticated client must
-  also send `X-CSRF-Token` equal to the readable `wt_csrf` cookie. Login and register do not
-  require a CSRF token (but still reject cross-site `Origin` headers).
-- **Errors:** non-2xx responses have `{"detail": "..."}` (or a Pydantic validation list in
-  `detail` for 422). Common codes: 400 domain rule, 401 not signed in, 403 CSRF/Origin, 404
-  not found or other household, 409 conflict (e.g. registration closed), 422 validation,
-  429 too many login attempts.
+  also send `X-CSRF-Token` equal to the readable `wt_csrf` cookie. Login, register and the
+  public password-reset request/confirm endpoints do not require a CSRF token (but still
+  reject cross-site `Origin` headers).
+- **Errors:** non-2xx responses have `{"detail": "..."}` (or a validation list in `detail`
+  for 422 containing only `type`, `loc` and `msg`; `input`/`ctx` are stripped so submitted
+  passwords, tokens or other secrets are never echoed). Common codes: 400 domain
+  rule/invalid reset token, 401 not signed in, 403 CSRF/Origin, 404 not found or other
+  household, 409 conflict (e.g. registration closed), 422 validation, 429 too many
+  login/reset attempts (with `Retry-After`).
 - **Tenant isolation:** the household is derived from the signed-in user; IDs from another
   household return 404.
 - **REST API** stays on session cookies + CSRF; REST agent tokens / agent-access management
@@ -91,13 +94,65 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/auth/sessions"
 curl -sS -b /tmp/wt.cookies -X DELETE "$BASE/api/v1/auth/sessions/123" \
   -H "X-CSRF-Token: $CSRF"
 
-# Change password (revokes other sessions; keeps this device signed in)
+# Change password (revokes other sessions + OAuth/MCP tokens/pending codes; keeps this device signed in)
 curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/auth/password" \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
   -d '{"current_password": "WealthLedger#2026", "new_password": "NewWealthLedger#2026"}'
 ```
 
 The Settings page also has a Change password form. Both require the current password.
+
+### Password reset (forgot password)
+
+Self-service reset uses the configured Resend-compatible email delivery. Request a link by
+email; the response status/body are always the same generic success for known, unknown and
+inactive emails (no account-status enumeration). For a known active account with usable
+delivery, the hashed token + pending audit event are committed before responding, and the
+email provider call + audit status update run in a background task after the response, so
+the request does not block on or reveal provider latency (response timing is not claimed to
+be perfectly equalized because the active path has a small DB write). The link points to
+the SPA `/reset-password?token=…` with a single-use token that expires after
+`WT_PASSWORD_RESET_TTL_MIN` (default 30 minutes).
+
+```sh
+# Request a reset link (rate-limited per client IP + email)
+curl -sS -X POST "$BASE/api/v1/auth/password-reset/request" \
+  -H 'Content-Type: application/json' \
+  -d '{"email": "you@example.com"}'
+# -> 200 {"status":"ok","message":"If an account exists for that email, a password reset link has been sent."}
+
+# Confirm with the token from the email and a policy-compliant new password
+curl -sS -X POST "$BASE/api/v1/auth/password-reset/confirm" \
+  -H 'Content-Type: application/json' \
+  -d '{"token": "<token from email link>", "new_password": "NewWealthLedger#2026"}'
+# -> 200 {"status":"ok","message":"Your password has been reset. Sign in with your new password."}
+```
+
+- The new password follows the normal 12–128 character policy (common-password, name and
+  email-local-part checks); policy errors do not consume the token.
+- Unknown, expired, used or revoked tokens all return the same 400
+  `"This password reset link is invalid or has expired."`.
+- Confirmation consumes the token once, revokes every active session for the user (all
+  devices must sign in again), revokes all of the user's unrevoked OAuth/MCP access and
+  refresh tokens, deletes pending OAuth authorization codes, invalidates the user's other
+  unused reset tokens and clears auth cookies. Existing legacy short passwords still work
+  for sign-in until reset.
+- If `WT_EMAIL_API_KEY` is blank or there is no trusted reset base origin (configured
+  `WT_PUBLIC_BASE_URL`, or a loopback-only development fallback: `localhost`, `127.0.0.1`
+  or `::1` with a valid port), no email is sent, **no token is created**, and the request
+  still returns the generic success. The `auth.password_reset_requested` audit event records
+  only safe `email_status`/`email_detail`/error codes (never the token, email body or
+  recipient/actor email); delivery may remain `pending` if the process crashes before the
+  background task updates it.
+- The two reset endpoints are CSRF-token exempt like login/register but still enforce the
+  `Origin` allowlist; confirm attempts are rate-limited per client IP (429 + `Retry-After`).
+  Validation 422 responses never echo submitted secrets (`input`/`ctx` are stripped).
+- SPA pages: `/forgot-password` (request form + generic success state) and `/reset-password`
+  (new password + confirmation, policy guidance, success link to sign in, invalid/expired
+  state). The reset page captures the token into state and immediately removes it from the
+  URL/history (`history.replaceState`) before submit/error/success; `/reset-password`
+  responses use `Referrer-Policy: no-referrer`. `next` is preserved through Login → Forgot
+  password → back to sign in with the existing same-origin `safeNextPath` validation.
 
 ### Loan payment correction
 

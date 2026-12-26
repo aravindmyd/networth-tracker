@@ -377,7 +377,7 @@ See [`SECURITY.md`](SECURITY.md) for the full security model and production chec
 | MCP returns `404` | `WT_MCP_ENABLED=false`, or request path lacks trailing slash through a strict proxy (`/mcp/`). |
 | MCP returns `307` | Request used `/mcp`; follow redirect or use `/mcp/`. |
 | Metal rates not updating | Outbound network blocked, GoodReturns page structure changed, or provider error. The last good rate is retained; use the UI manual override. Check `docker compose logs app`. |
-| Forgot admin password | No password-reset flow yet. Restore a backup if needed; restoring access generally requires a new database (`docker compose down -v`) which deletes data. Keep backups and a safe password! |
+| Forgot admin password | Use **Forgot password?** on the sign-in page (`/forgot-password`) once `WT_EMAIL_API_KEY` and `WT_PUBLIC_BASE_URL` are configured and mail delivery works; the reset link expires after `WT_PASSWORD_RESET_TTL_MIN` (default 30 min) and signs out all sessions. If email delivery is not configured/working, restore a backup or recreate the database (`docker compose down -v`, which deletes data). Keep backups and a safe password! |
 | Need to start fresh | Back up anything you need, then `docker compose down -v` (deletes DB + cert volumes) and `docker compose up -d`. |
 
 ## Running without Docker

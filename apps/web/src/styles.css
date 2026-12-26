@@ -632,6 +632,11 @@ a {
   font-size: 14px;
 }
 
+.auth-forgot {
+  margin: -8px 0 0;
+  font-size: 14px;
+}
+
 .center-page {
   display: flex;
   align-items: center;

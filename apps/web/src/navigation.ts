@@ -10,9 +10,32 @@ export function safeNextPath(raw: string | null | undefined): string | null {
   }
   if (parsed.origin !== 'http://localhost') return null;
   const path = parsed.pathname;
-  if (path === '/login' || path === '/register') return null;
-  if (path.startsWith('/login/') || path.startsWith('/register/')) return null;
+  if (
+    path === '/login' ||
+    path === '/register' ||
+    path === '/forgot-password' ||
+    path === '/reset-password'
+  ) {
+    return null;
+  }
+  if (
+    path.startsWith('/login/') ||
+    path.startsWith('/register/') ||
+    path.startsWith('/forgot-password/') ||
+    path.startsWith('/reset-password/')
+  ) {
+    return null;
+  }
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+/** Remove one query parameter (e.g. a reset token) while preserving other params/hash. */
+export function stripQueryParam(href: string, name: string): string {
+  const url = new URL(href);
+  if (!url.searchParams.has(name)) return href;
+  url.searchParams.delete(name);
+  const search = url.searchParams.toString();
+  return `${url.pathname}${search ? `?${search}` : ''}${url.hash}`;
 }
 
 export function isBackendNavigationPath(path: string): boolean {

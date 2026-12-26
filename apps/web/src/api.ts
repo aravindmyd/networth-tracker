@@ -239,6 +239,11 @@ export interface RegisterInput {
   password: string;
 }
 
+export interface PasswordResetOut {
+  status: string;
+  message: string;
+}
+
 export type AssetCategory =
   | 'business'
   | 'real_estate'
@@ -736,6 +741,18 @@ export const api = {
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ status: string }>('/auth/password', { method: 'POST', body }),
+  requestPasswordReset: (body: { email: string }) =>
+    request<PasswordResetOut>('/auth/password-reset/request', {
+      method: 'POST',
+      body,
+      handle401: false,
+    }),
+  confirmPasswordReset: (body: { token: string; new_password: string }) =>
+    request<PasswordResetOut>('/auth/password-reset/confirm', {
+      method: 'POST',
+      body,
+      handle401: false,
+    }),
   listSessions: () => request<Session[]>('/auth/sessions'),
   revokeSession: (id: number) =>
     request<{ status: string }>(`/auth/sessions/${id}`, { method: 'DELETE' }),

@@ -137,7 +137,7 @@ Also see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CO
 - 🔐 **Security vulnerabilities** — report privately, see [`SECURITY.md`](SECURITY.md)
 - 🤝 **Contributing** — read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md); good first issues are labeled
 
-> **Project status:** early (0.1.x) but actively used. Multi-user invites, Agent Access management UI, password reset, 2FA and CSV/Excel importers are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+> **Project status:** early (0.1.x) but actively used. Multi-user invites, Agent Access management UI, 2FA and the original Excel importer are on the roadmap — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
 
 ## License
 

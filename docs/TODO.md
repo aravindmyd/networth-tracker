@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (after OAuth 2.1 for MCP with scopes, consent UI and household-bound tokens).
+**Last updated:** 2026-12-26 (after self-service password reset / forgot password with email delivery).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -27,7 +27,10 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   cookies, CSRF constant-time compare + Origin allowlist, HTTPS redirect/HSTS/CSP/security
   headers/no-store, production fail-closed guardrails, OAuth 2.1 for MCP (PKCE, scopes,
   consent UI, hashed/revocable/household-bound tokens) plus interim MCP static-token fallback,
-  Settings change-password UI.
+  Settings change-password UI, self-service password reset (hashed single-use expiring tokens,
+  enumeration-safe request answered before async background email delivery, loopback-only dev
+  reset-link fallback, throttling, all-session + OAuth/MCP token revocation, 422 secret
+  sanitization, SPA `/forgot-password` and `/reset-password` pages with token URL scrubbing).
 - Packaging/deployment: MIT license, `wealth-tracker serve|migrate` CLI, wheel/sdist bundles
   built SPA + migrations, multi-stage non-root Dockerfile + healthcheck + startup migrations,
   `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS, published GHCR image), `docker-compose.build.yml`, `docker-compose.development.yml`, interactive `install.sh`, `scripts/bootstrap.sh`,
@@ -35,9 +38,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates.
-- Verification baseline: **338 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck). Latest migration head: `3c9f2a7b1d4e` (11 revisions; OAuth clients/auth
-  codes/tokens).
+- Verification baseline: **370 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck). Latest migration head: `9f4c2a7b1e5d` (12 revisions; OAuth clients/auth
+  codes/tokens + password_reset_tokens).
 
 ---
 
@@ -61,7 +64,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
 
 1. **UI/UX pass** (was planned next after security; independent of backend changes)
 2. **Import/export/backup** (Excel/CSV import from the original sheet, JSON backup, export UI)
-3. **Auth/OAuth + security follow-ups** (Agent Access management UI, REST agent tokens, invites, password reset, 2FA)
+3. **Auth/OAuth + security follow-ups** (Agent Access management UI, REST agent tokens, invites, 2FA)
 4. **Asset-depth gaps** (units/NAV, RD/FD, bank/cash ledgers, real-estate rate, partial
    disposals, owner-split edits, attachments)
 5. **Automation & reminders** (month-end snapshots, upcoming reminders/email, recurring
@@ -211,9 +214,27 @@ business/investment transactions, snapshots and custom views remain.
     and UI; decide whether they authenticate REST/MCP before or alongside OAuth.
 - [ ] **User invites / multiple logins per household**: invite flow, accept/register separate
   users, roles (`owner`/`member`) and authorization enforcement beyond current single owner.
-- [ ] **Password reset / forgot password** using the email settings (email delivery still
-  needs to be implemented), secure single-use expiring tokens, rate limiting, no account
-  enumeration; also consider forced rotation for legacy weak passwords.
+- [x] **Password reset / forgot password** using the email settings: migration
+  `9f4c2a7b1e5d` adds hashed single-use `password_reset_tokens` with expiry/used/revoked
+  timestamps (stale rows purged opportunistically); `POST /api/v1/auth/password-reset/request`
+  is enumeration-safe (known/unknown/inactive identical status/body), rate-limited per
+  IP+email, commits token + pending audit before responding and sends the email/updates audit
+  status in `BackgroundTasks` (crash may leave `pending`; timing difference from the small DB
+  write is not claimed normalized). It creates no token when email is unconfigured or no
+  trusted origin exists (audited skipped); reset links use `WT_PUBLIC_BASE_URL` (production)
+  or a strict loopback-only dev fallback. `POST /api/v1/auth/password-reset/confirm` enforces
+  the 12–128 policy/strength checks, rejects invalid/expired/reused tokens with a generic
+  error, revokes all user sessions, other unused reset tokens, OAuth/MCP access+refresh tokens
+  and pending OAuth codes, clears cookies, is CSRF-token exempt but Origin-checked, and is
+  rate-limited per IP; normal change-password also revokes OAuth grants/pending codes.
+  Validation 422 responses strip `input`/`ctx` globally so passwords/tokens are never echoed.
+  SPA adds `/forgot-password` and `/reset-password` (policy guidance, generic success,
+  invalid/expired state, safe `next` preservation, link back to sign in), captures the token
+  in state and strips it from URL/history via `history.replaceState`, with `Referrer-Policy:
+  no-referrer` on `/reset-password`. Audit `auth.password_reset_requested`/
+  `auth.password_reset_completed` record no actor email, tokens or bodies. Tests use mocked
+  email transports/senders only. Forced rotation for legacy weak passwords remains a possible
+  follow-up.
 - [ ] **TOTP 2FA + recovery codes** (enrollment, verification at login, disable/regenerate,
   audit; UI in Settings).
 - [x] **Session-management UI** (Settings → Sessions): lists current/active/revoked/expired
@@ -496,7 +517,7 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   `scripts/bootstrap.sh`; do not deploy example defaults. App runs as non-root in Docker.
 - **Migrations:** Alembic only in production (`WT_AUTO_CREATE_TABLES=false`); new schema
   changes need a migration compatible with PostgreSQL and SQLite tests; don't edit applied
-  revisions. Existing head: `0475fd7ba6ba`.
+  revisions. Existing head: `9f4c2a7b1e5d`.
 - **Quality gates:** `just check` = ruff + mypy (strict checks on domain) + pytest + SPA
   build/typecheck. Add tests for behavior/security changes; update docs (`LLD.md`,
   `CONFIGURATION.md`, feature docs, `VALIDATION.md`, `CHANGELOG.md`) when relevant.
