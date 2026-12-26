@@ -1423,18 +1423,6 @@ select.input:disabled {
   margin-top: 16px;
 }
 
-#agent {
-  scroll-margin-top: 24px;
-}
-
-.session-section .form-actions {
-  margin-top: 20px;
-}
-
-.session-section .form-error {
-  margin-top: 12px;
-}
-
 /* --- Sheets --- */
 
 .sheet-backdrop {

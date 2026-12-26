@@ -30,12 +30,8 @@ export default function RegisterPage() {
       setError('Enter a valid email address.');
       return;
     }
-    if (password.length < 12) {
-      setError('Use at least 12 characters for your password.');
-      return;
-    }
-    if (password.length > 128) {
-      setError('Use at most 128 characters for your password.');
+    if (password.length < 12 || password.length > 128) {
+      setError('Use a password between 12 and 128 characters.');
       return;
     }
     setBusy(true);
@@ -111,7 +107,7 @@ export default function RegisterPage() {
           <Field
             label="Password"
             htmlFor="register-password"
-            hint="At least 12 characters. Avoid your name or email."
+            hint="12–128 characters. Avoid your name, email, or common passwords."
           >
             <input
               id="register-password"
