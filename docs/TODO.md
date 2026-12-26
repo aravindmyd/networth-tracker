@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (after Agent access UI/REST agent tokens and self-service password reset).
+**Last updated:** 2026-12-26 (docs sync after OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX and Agent access/REST agent tokens).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -19,15 +19,19 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   income, history/snapshots/activity, owners, global owner filter, custom views, business
   capital-account ledger (XIRR/simple returns/statements), investment ledger for
   NPS/EPF/stocks/mutual funds (contributions/redemptions/value updates, monthly investment
-  plan), GoodReturns metal rates (configurable city, Chennai default) with
-  scheduler/override/spot fallback.
+  plan and automatic recurring monthly investments), GoodReturns metal rates (configurable
+  city, Chennai default) with scheduler/override/spot fallback, month-end auto snapshots,
+  upcoming obligations, daily reminders/in-app notifications, stale-valuation indicators,
+  and JSON backup/restore + CSV exports and CSV import for eight modules.
 - Security baseline: Argon2id explicit params + password policy (12–128 chars for new/change;
   legacy short passwords can still log in), `SecretStr` auth payloads, rehash on login,
   dummy-hash unknown-user verify, login throttling, `HttpOnly`/`SameSite`/`Secure`(prod)
   cookies, CSRF constant-time compare + Origin allowlist, HTTPS redirect/HSTS/CSP/security
   headers/no-store, production fail-closed guardrails, OAuth 2.1 for MCP (PKCE, scopes,
   consent UI, hashed/revocable/household-bound tokens) plus interim MCP static-token fallback,
-  Settings change-password UI, self-service password reset (hashed single-use expiring tokens,
+  Settings change-password UI, Settings Sessions UI (list/revoke devices), Settings UX pass
+  (section cards, sticky section navigator with responsive chips, styled file picker and
+  two-step CSV import layout), self-service password reset (hashed single-use expiring tokens,
   enumeration-safe request answered before async background email delivery, loopback-only dev
   reset-link fallback, throttling, all-session + OAuth/MCP token revocation, 422 secret
   sanitization, SPA `/forgot-password` and `/reset-password` pages with token URL scrubbing),
@@ -66,18 +70,31 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
 
 ## Priority order (suggested; dependencies noted)
 
-1. **UI/UX pass** (was planned next after security; independent of backend changes)
-2. **Import/export/backup** (Excel/CSV import from the original sheet, JSON backup, export UI)
-3. **Auth/OAuth + security follow-ups** (invites, TOTP 2FA)
-4. **Asset-depth gaps** (units/NAV, RD/FD, bank/cash ledgers, real-estate rate, partial
-   disposals, owner-split edits, attachments)
-5. **Automation & reminders** (month-end snapshots, upcoming reminders/email, recurring
-   monthly investments, gold-loan interest auto-calculation)
+Built and no longer backlog: OAuth 2.1 MCP + Settings Agent access UI, REST agent tokens,
+self-service password reset, Settings Sessions UI + Settings UX pass, JSON backup/restore +
+CSV exports/CSV import for the eight supported modules + Settings Import & export UI, loan
+payment removal, month-end snapshots, upcoming obligations, reminders/in-app notifications,
+stale valuations, gold-loan interest accrual and recurring monthly investments.
+
+Remaining priority:
+1. **UI/UX polish & verification** (remaining responsive/accessibility pass, browser smoke
+   for new screens including reminders/notifications; independent of backend changes)
+2. **Import/export remaining** (original Excel workbook importer blocked on a real example;
+   CSV import for `business_transactions`, `investment_transactions`, `snapshots`,
+   `custom_views`)
+3. **Auth/security follow-ups** (user invites/multiple logins per household; TOTP 2FA
+   deferred; forced rotation for legacy weak passwords; shared rate-limit store; repository
+   settings for Dependabot alerts/security updates and optional Code Scanning)
+4. **Asset-depth & loan gaps** (units/NAV, RD/FD fields, bank/cash ledgers, real-estate
+   per-sq.ft. rate, partial disposals, owner-split edits, attachments, per-member investment
+   sub-ledgers; loan payment editing/prepayment reversal follow-ups)
+5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
+   `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
 7. **PWA/offline, automated browser E2E, monitoring and release housekeeping**
 
-OAuth 2.1 for MCP is built; review dynamic client registration exposure and finish the Agent
-Access management UI before broad public MCP exposure.
+OAuth 2.1 for MCP and the Agent access management UI are built; review dynamic client
+registration exposure and grant lifecycle before broad public MCP exposure.
 
 ---
 
@@ -95,8 +112,12 @@ Access management UI before broad public MCP exposure.
   management after dialogs/route changes, keyboard navigation, aria labels for charts/meters.
 - [x] Add a **Settings → Sessions** UI (the API `GET /auth/sessions`,
   `DELETE /auth/sessions/{id}` already exists) so users can review/revoke devices.
-- [x] Improve Settings information architecture if needed (Owners, Custom views, Income,
-  Metal rates, Change password, Sessions, Agent access, Import & export are built).
+- [x] Improve Settings information architecture if needed (Household, Family members,
+  Custom views, Monthly income, Metal rates, Import & export, Sessions, Change password,
+  Agent access are built).
+- [x] Settings UX pass: section cards, single-row sticky section navigator with responsive
+  mobile chips, deep-link offsets, scroll spy, styled accessible file pickers, two-step CSV
+  import layout and neutral disabled controls; smoke recorded in `docs/VALIDATION.md`.
 - [ ] Re-run headless Chromium UI smoke (desktop + 390px, 0 page errors) and record in
   `docs/VALIDATION.md`. Automated Playwright E2E is a separate later item.
 - [x] Check login/register UX copy for password policy and rate-limit feedback; ensure
@@ -136,6 +157,11 @@ view modules remain planned.
   `import.completed` audit on commit, and Settings UI workflow (no migration). Remaining CSV
   history modules: `business_transactions`, `investment_transactions`, `snapshots`,
   `custom_views`; the Excel sheet importer remains planned.
+- [ ] **CSV import for remaining modules** — extend templates/preview/commit and the
+  Settings module picker to `business_transactions`, `investment_transactions`, `snapshots`
+  and `custom_views`: reuse the existing ledger/snapshot/custom-view service validations,
+  household parent resolution, duplicate handling, limits and `import.completed` audit;
+  add API/service tests and update `IMPORT_EXPORT.md`/LLD.
 - [x] **REST endpoints** (from `docs/LLD.md` §7):
   - [x] `GET /api/v1/export` — full versioned JSON household export (household, owners,
     assets + valuations/disposals/ledgers, loans + schedules/payments, insurance/premiums,
@@ -189,8 +215,9 @@ business/investment transactions, snapshots and custom views remain.
     (`POST /oauth/token`) with code exchange and refresh rotation (reuse revokes family).
   - [x] Hashed opaque access/refresh tokens (SHA-256 at rest, no plaintext logging), TTLs
     `WT_ACCESS_TOKEN_TTL_MIN=30` and `WT_REFRESH_TOKEN_TTL_DAYS=30`, canonical resource
-    audience, scopes, user/household binding, revocation (`POST /oauth/revoke` and
-    `GET/DELETE /api/v1/oauth/tokens`).
+    audience, scopes, user/household binding, revocation (`POST /oauth/revoke`,
+    `GET /api/v1/oauth/tokens`, `DELETE /api/v1/oauth/tokens/{id}` and
+    `DELETE /api/v1/oauth/clients/{client_id}/tokens`).
   - [x] MCP resource server: accepts OAuth access tokens alongside optional static
     `WT_MCP_AUTH_TOKEN` fallback (`WT_MCP_ENABLED=false` disables all); 401
     `WWW-Authenticate` with `resource_metadata`/`scope`/`invalid_token`; 403
@@ -255,31 +282,36 @@ business/investment transactions, snapshots and custom views remain.
   `auth.password_reset_completed` record no actor email, tokens or bodies. Tests use mocked
   email transports/senders only. Forced rotation for legacy weak passwords remains a possible
   follow-up.
-- [ ] **TOTP 2FA + recovery codes** (enrollment, verification at login, disable/regenerate,
-  audit; UI in Settings).
+- [ ] **TOTP 2FA + recovery codes** *(deferred)*: enrollment, verification at login,
+  disable/regenerate, audit and UI in Settings.
 - [x] **Session-management UI** (Settings → Sessions): lists current/active/revoked/expired
   sessions with created/expiry timestamps, IP and user-agent; marks the current device and
   revokes other active sessions with busy/error/success states. Keeps API integration.
 - [ ] **Shared rate-limit store** for multi-worker deployments (Redis/Postgres) and optional
   per-account lockout/notification; current limiter is in-process single-worker only.
-- [x] **Dependency/security scanning in CI** (implemented and run in CI; first fully green
-  run pending opt-in Code Scanning gate): weekly Dependabot for `uv` (root), npm
-  (`/apps/web`), Docker (`/`) and GitHub Actions (`/`) with `chore(deps)` prefixes;
-  `.github/workflows/security.yml` runs `pip-audit` on locked runtime+dev requirements
-  (markers evaluated for runner OS), `npm audit --audit-level=high`, builds the image
-  without pushing, generates an SPDX SBOM, scans OS/libs with Trivy (`HIGH,CRITICAL`,
-  `ignore-unfixed`, `limit-severities-for-sarif: true`), and stores SARIF as a `trivy-sarif`
-  artifact when Trivy produces it plus the `sbom-spdx` artifact; Code Scanning ingestion is
-  opt-in via repository variable `ENABLE_CODE_SCANNING == 'true'` (currently disabled;
-  requires Code Scanning/GitHub Advanced Security enabled for this private repo).
-  Security workflow actions are pinned to verified commit SHAs; documented in
-  `docs/SECURITY.md` and `docs/DEVELOPMENT.md`. Local `pip-audit`/`npm audit` were clean.
-  The first CI run verified Python/npm audits, image build, SBOM and Trivy execution, and
-  observed only MEDIUM/LOW findings (`pip 25.0.1`, `rsa 0.9.10` in the `uv` binary) and no
-  HIGH/CRITICAL. The second CI run (51913216974) passed the gated Trivy step with zero
-  HIGH/CRITICAL (empty 552-byte SARIF) and uploaded the SARIF artifact; lower-severity
-  findings remain and are not in the gated SARIF. Code Scanning upload was the only failure
-  (not enabled for the repo) and is now skipped by default; first green run pending.
+- [x] **Dependency/security scanning in CI** (implemented; GitHub Actions runs on `main` at
+  `fe9cc1c` completed successfully — [CI run 51946338422](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338422),
+  [Security run 51946338459](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338459),
+  [Publish Docker image run 51946338370](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338370)):
+  weekly Dependabot config for `uv` (root), npm (`/apps/web`), Docker (`/`) and GitHub
+  Actions (`/`) with `chore(deps)` prefixes; `.github/workflows/security.yml` runs
+  `pip-audit` on locked runtime+dev requirements (markers evaluated for runner OS),
+  `npm audit --audit-level=high`, builds the image without pushing, generates an SPDX SBOM,
+  scans OS/libs with Trivy (`HIGH,CRITICAL`, `ignore-unfixed`,
+  `limit-severities-for-sarif: true`), and stores SARIF as a `trivy-sarif` artifact when
+  Trivy produces it plus the `sbom-spdx` artifact. The Security run's gated Trivy step
+  passed with zero HIGH/CRITICAL findings at the gated severity; known lower-severity
+  MEDIUM/LOW findings (`pip 25.0.1`, `rsa 0.9.10` in the bundled `uv` binary) remain below
+  the gate and are not included in the gated SARIF. Security workflow actions are pinned to
+  verified commit SHAs; documented in `docs/SECURITY.md` and `docs/DEVELOPMENT.md`.
+  - [ ] **Code Scanning ingestion (opt-in, currently disabled)**: SARIF upload runs only
+    when repository variable `ENABLE_CODE_SCANNING == 'true'` and Code Scanning/GitHub
+    Advanced Security is enabled for the private repo. It is currently unset, so no Code
+    Scanning alerts are uploaded yet.
+  - [ ] **Dependabot repository settings**: the four-ecosystem config is committed, but
+    Dependabot alerts and security updates must be enabled in GitHub repository settings
+    and verified/merged once available. Code Scanning and Dependabot remain honest gaps
+    until enabled on the repository.
 - [ ] Production monitoring notes (structured logs/request ids, error tracking, backup/job
   alerts); no secrets in logs/repo.
 - [ ] Review whether CSRF/Origin/SameSite behavior needs extra hardening after invites/OAuth
@@ -298,8 +330,8 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
 - [ ] **Stocks & mutual funds: units + NAV** (currently only rupee ledger; no quantity/NAV
   tracking). Add quantity/unit fields and transactions or valuation inputs; compute value as
   units × NAV where appropriate while keeping the existing rupee ledger working/backfilled.
-- [ ] **RD/FD fields** (principal, rate, start/maturity dates, interest compounding/payout,
-  maturity value) and category-specific forms/calculations.
+- [ ] **RD/FD fields** (categories exist; add principal, rate, start/maturity dates, interest
+  compounding/payout and maturity value fields) and category-specific forms/calculations.
 - [ ] **Bank account transaction tracking / cash ledger** (opening balance, transactions,
   reconciliation; current Bank/Cash assets are balances only).
 - [ ] **Real estate current rate per sq.ft.** (area exists and cost fields exist; add
@@ -320,14 +352,26 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
 - [ ] If you add metric/quantity columns, keep money integer paise, use `Numeric` for rates/
   units, add Alembic migration tested on PostgreSQL + SQLite, and update exports/imports.
 
+**Loan follow-ups:**
+
+- [x] **Remove latest loan payment** (`DELETE /loans/{id}/payments/{payment_id}` + Payments
+  table Remove action): latest payment only on active loans, recalculated balances/schedule,
+  gold-loan replay, regular-loan prepayment rejection, audit `loan.payment_removed`; terms
+  unlock after all payments are removed when no prepayment remains.
+- [ ] **Loan payment editing / prepayment reversal follow-ups**: safe editing/removal of
+  older recorded payments and reversing/recasting regular-loan prepayments (currently
+  rejected because the pre-recast schedule is not retained), with deterministic balance/schedule
+  recalculation, audit events, API/UI and tests.
+
 **Done when:** the listed categories have accurate tracking and valuation, partial disposals
-work with correct cost basis, and owner splits/attachments are safely editable.
+work with correct cost basis, owner splits/attachments are safely editable, and loan payment
+corrections/prepayment reversals are deterministic.
 
 ---
 
 ## 5. Automation, jobs & reminders
 
-Daily metal-rate refresh, month-end auto snapshots, daily reminders/notifications and recurring monthly investments are built. Planned jobs/settings:
+Daily metal-rate refresh, month-end auto snapshots, daily reminders/notifications, upcoming obligations, stale-valuation alerts and recurring monthly investments are built. Remaining jobs/settings:
 
 - [x] **Month-end auto snapshots** (last day ~23:55 IST): compute net worth + lines, upsert
   auto snapshot, skip locked months; tested via the scheduler and history service.
@@ -386,15 +430,21 @@ Daily metal-rate refresh, month-end auto snapshots, daily reminders/notification
 - [ ] Optional: configurable retail markup/duty calculator (`WT_METAL_MARKUP_PCT` not added)
   or other retail metal providers (`WT_METAL_PROVIDER` currently supports `goodreturns` and
   `spot`); document and add tests if added.
-- [x] Add new settings to `docs/CONFIGURATION.md`, `.env.example` and production guardrails
-  if sensitive; update `LLD.md` §11 job/reminder semantics and docs. (`WT_EMAIL_*` wired;
-  Compose env passthrough added; docs updated.)
+- [x] Document job/reminder/OAuth/email/reset/stale settings in `docs/CONFIGURATION.md`,
+  `.env.example`, Compose pass-through and `LLD.md` §4/§11 (`WT_EMAIL_*`,
+  `WT_PASSWORD_RESET_*`, `WT_OAUTH_*`, `WT_ACCESS_TOKEN_TTL_MIN`,
+  `WT_REFRESH_TOKEN_TTL_DAYS`, `WT_PUBLIC_BASE_URL`, `WT_STALE_VALUATION_DAYS`,
+  `WT_METAL_GOODRETURNS_CITY`, `WT_METAL_SCHEDULER_ENABLED` as the master switch for all
+  APScheduler jobs: metal refresh, snapshots, reminders and monthly investments);
+  `WT_METAL_RATE_BASE_URL`/`WT_METAL_RATE_API_KEY` remain reserved/unwired and production
+  guardrails cover secrets.
 - [x] Add `GET /upcoming` to the endpoint catalogue (`docs/LLD.md` §7.2 and
   `docs/API_AND_MCP.md`).
 - [ ] Add the planned `get_upcoming_obligations` MCP tool (not implemented; see §6.2).
 
 **Done when:** jobs are idempotent, tested without real network/email, and visible in the UI
-(upcoming list, triggers, notification/alerts as designed).
+(upcoming list, header bell/notifications page, monthly-plan state and triggers/alerts as
+designed).
 
 ---
 
@@ -408,7 +458,12 @@ Daily metal-rate refresh, month-end auto snapshots, daily reminders/notification
   `idempotency_keys`) and replay detection.
 - [ ] Cursor pagination (`?limit=&cursor=` → `{"items": [...], "next_cursor": ...}`) and
   date/actor/search filters where useful; update UI clients/tests.
-- [ ] Agent token endpoints (listed under Auth) and general API/agent rate limiting.
+- [x] Agent token endpoints (`GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`) and
+  scoped bearer authentication on domain REST endpoints (Settings → Agent access; built,
+  no migration).
+- [ ] General API/agent request rate limiting beyond login/password-reset/OAuth limits
+  (agent bearer auth has scope enforcement and atomic last-used stamping; add per-token/IP
+  limits and a shared store for multi-worker deployments).
 - [ ] OpenAPI-generated TypeScript client (`openapi-typescript`/`orval`) or equivalent CI
   sync check (currently `apps/web/src/api.ts` is hand-maintained).
 - [ ] Typed MCP output schemas + structured content/error contract for every tool, with
@@ -465,7 +520,7 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
 
 ### 6.3 Other endpoints/settings status
 
-| Planned item | Where documented | Status |
+| Endpoint / item | Where documented | Status |
 |---|---|---|
 | `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` | LLD §7.2 | built (hashed scoped bearer tokens; Settings → Agent access; no migration) |
 | `GET /api/v1/export`, `GET /api/v1/export/{module}.csv`, `POST /api/v1/import`, `GET /api/v1/import/{module}/template.csv`, `POST /api/v1/import/{module}.csv` | LLD §7.2 | built for assets/valuations/loans/loan_payments/insurance/premiums/income/owners (see Import/Export); Excel sheet importer and CSV import for business/investment transactions, snapshots and custom views planned |
@@ -494,9 +549,11 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
 - [ ] **Deployment validation**: CI currently builds the Docker image; add a Compose smoke
   test (e.g. spin up app+db+Caddy or app+db with healthcheck) where feasible; verify
   restore-from-backup procedure; document PostgreSQL major-upgrade path.
-- [ ] **GitHub/release setup** (maintainer action outside code where needed): push repo,
-  enable Actions CI, private vulnerability reporting/security advisories, branch protection,
-  topics/description, release tags + attach wheel/sdist, maybe README screenshots/demo.
+- [ ] **GitHub repository settings & release housekeeping** (maintainer action outside
+  code): enable Dependabot alerts and security updates, optionally enable Code Scanning/
+  GitHub Advanced Security and set repository variable `ENABLE_CODE_SCANNING=true`, verify
+  private vulnerability reporting/security advisories and branch protection, topics/
+  description, release tags + attach wheel/sdist, maybe README screenshots/demo.
 - [ ] **Public hosting/staging** smoke once a target environment is chosen; review public
   dynamic client registration exposure and review Agent access grants before broad MCP exposure.
 - [ ] Consider a lightweight UI/UX follow-up after E2E (component tests, visual regression)

@@ -50,14 +50,18 @@ Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
   manages hashed, scoped, household-bound REST agent tokens (`Authorization: Bearer` on
   domain `/api/v1` endpoints). Keep MCP behind TLS/network controls until reviewed, or set
   `WT_MCP_ENABLED=false`.
-- **Single owner login per household.** User invites, separate family member logins,
-  password reset and TOTP 2FA are not implemented yet.
+- **Single owner login per household.** User invites, separate family member logins and
+  TOTP 2FA are not implemented yet. Self-service password reset via email is built (requires
+  `WT_EMAIL_API_KEY` and `WT_PUBLIC_BASE_URL` in production); forced rotation for legacy weak
+  passwords remains planned.
 - **Run behind HTTPS.** Production mode forces `Secure` cookies and HTTPS redirect; do not
   expose plain HTTP or the raw app port to untrusted networks.
 - **Login throttling is in-process** and assumes a single app worker. Multiple workers need a
   shared limiter (planned).
-- **No application-level backup/export yet**; use `scripts/backup.sh` for PostgreSQL backups
-  and store them securely (they contain all financial data).
+- **Backups:** application-level JSON backup/restore and CSV exports/import for eight
+  modules are available in **Settings → Import & export**; PostgreSQL dumps via
+  `scripts/backup.sh` remain recommended for full-instance backups. Store both securely
+  because they contain all financial data.
 - **Default Compose setup uses Caddy** with either `localhost` (internal CA) or a configured
   domain. Verify the certificate and hostname before entering real data.
 
@@ -75,8 +79,14 @@ action for accidental, good-faith issues reported promptly and responsibly.
   non-root user (UID 10001), and ships no development dependencies.
 - Do not commit `.env`, backups, certificates, database files or build artifacts; they are
   listed in `.gitignore` and `.dockerignore`.
-- Dependabot checks weekly for dependency updates, and the CI security workflow runs
-  `pip-audit`, `npm audit`, Trivy container scanning and SBOM generation. Trivy SARIF is
-  uploaded as a workflow artifact; GitHub Code Scanning ingestion is opt-in via repository
-  variable `ENABLE_CODE_SCANNING=true` and currently disabled. See
-  [`docs/SECURITY.md`](docs/SECURITY.md#dependency-and-supply-chain-scanning).
+- Dependabot is configured for weekly updates across Python (`uv`), npm, Docker and GitHub
+  Actions, and the CI security workflow runs `pip-audit`, `npm audit`, Trivy container
+  scanning and SBOM generation. GitHub Actions runs on `main` at `fe9cc1c` completed
+  successfully: [CI run 51946338422](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338422),
+  [Security run 51946338459](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338459)
+  and [Publish Docker image run 51946338370](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338370).
+  The Security run's gated Trivy step passed with zero HIGH/CRITICAL findings at the gated
+  severity, and Trivy SARIF is uploaded as a workflow artifact. GitHub Code Scanning
+  ingestion is opt-in via repository variable `ENABLE_CODE_SCANNING=true` and remains
+  disabled; Dependabot alerts/security updates also require enabling in the repository
+  settings. See [`docs/SECURITY.md`](docs/SECURITY.md#dependency-and-supply-chain-scanning).

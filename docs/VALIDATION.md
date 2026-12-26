@@ -13,17 +13,24 @@ just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 ```
 
-Expected after the combined Batch 2 recurring-investments + password-reset + agent-access checkpoint: **378 passed**, `ruff` clean, `mypy` clean,
-SPA build clean. Reminder email tests use mocked `httpx` transports only; no real network or
-email delivery is attempted in tests. Integration tests run against SQLite; the per-household
-`SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe
-reruns, not by a multi-worker PostgreSQL race test. See the OAuth validation section below for
-exact OAuth checks run.
+Current combined baseline (verified 2026-12-26): **378 passed** (`pytest -q`), `ruff check
+src tests` clean, `mypy src` clean (73 source files), `npm run typecheck` clean, `npm run build`
+clean (only the existing chunk-size advisory), `git diff --check` clean, and `npm run
+test:navigation` passes (4 Node tests). Reminder email tests use mocked `httpx` transports
+only; no real network or email delivery is attempted in tests. Integration tests run against
+SQLite; the per-household `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled
+PostgreSQL SQL and dedupe reruns, not by a multi-worker PostgreSQL race test. Latest migration
+head is `9f4c2a7b1e5d` (12 revisions; 24 application tables). See the OAuth validation section
+below for exact OAuth checks run.
 
-### Password reset validation (2026-12-26, review hardening included)
+The feature sections below are **historical branch checkpoints** recorded on the branch that
+added each feature; they were based on different baselines, so their test counts are not
+cumulative or contradictory. The current combined baseline is **378 passed**.
 
-Actual results after adding self-service password reset and review fixes (migration
-`9f4c2a7b1e5d`; password-reset branch checkpoint 351 passed, combined with recurring automation now 370 passed):
+### Historical branch checkpoint — Password reset validation (2026-12-26, review hardening included)
+
+Actual results on the password-reset branch (migration `9f4c2a7b1e5d`; branch checkpoint
+**351 passed**; not the combined baseline):
 - `ruff check src tests` — all checks passed.
 - `mypy src` — success, no issues found in 71 source files.
 - `pytest -q` — **351 passed** (319 baseline + 32 new password-reset/migration/unit tests).
@@ -48,10 +55,11 @@ Actual results after adding self-service password reset and review fixes (migrat
   with mocked senders/transports, and the SPA pages were typechecked/built only (token URL
   scrubbing is covered via the navigation helper test, not a live browser).
 
-### Recurring monthly investments validation (2026-12-26)
+### Historical branch checkpoint — Recurring monthly investments validation (2026-12-26)
 
-Actual results after issue #25 (daily monthly-investment scheduler, `monthly_plan` API state,
-Investment account UI state/notes; no database migration and no new Alembic revision):
+Actual results on the recurring-investments branch (issue #25; daily monthly-investment
+scheduler, `monthly_plan` API state, Investment account UI state/notes; branch checkpoint
+**338 passed**; no database migration and no new Alembic revision):
 - `ruff check src tests` — all checks passed.
 - `mypy src` — success, no issues found in 70 source files.
 - `pytest -q` — **338 passed**, including `tests/integration/test_monthly_investments.py` for
@@ -78,10 +86,12 @@ Investment account UI state/notes; no database migration and no new Alembic revi
   UI smoke was performed for this change; the AssetDetail UI was typechecked and included in
   the production build.
 
-### CSV history/reference import validation (2026-12-26)
+### Historical branch checkpoint — CSV history/reference import validation (2026-12-26)
 
-Actual results after extending CSV import to `owners`, `valuations`, `loan_payments` and
-`premiums` (CSV branch checkpoint; combined Batch 1 suite is now 319 passed, no database migration):
+Actual results on the CSV history branch after extending CSV import to `owners`,
+`valuations`, `loan_payments` and `premiums` (branch checkpoint **279 passed**; the combined
+Batch 1 suite at that point was 319 passed; not the current combined baseline; no database
+migration):
 - `ruff check src tests` — all checks passed.
 - `mypy src` — success, no issues found in 63 source files.
 - `pytest -q` — **279 passed**, including new API/service tests for quoted templates/headers,
@@ -100,10 +110,11 @@ Actual results after extending CSV import to `owners`, `valuations`, `loan_payme
 - No manual browser/mobile UI smoke was performed for this change; the Settings module picker
   and hints were typechecked and included in the production build.
 
-### Agent access + REST agent tokens validation (2026-12-26)
+### Historical branch checkpoint — Agent access + REST agent tokens validation (2026-12-26)
 
-Actual results after adding Settings → Agent access, OAuth grant listing/revoke-all and REST
-agent-token lifecycle/bearer auth (no database migration; existing `agent_tokens` table):
+Actual results on the agent-access branch after adding Settings → Agent access, OAuth grant
+listing/revoke-all and REST agent-token lifecycle/bearer auth (branch checkpoint **327
+passed**; no database migration; existing `agent_tokens` table):
 - `ruff check src tests` — all checks passed.
 - `mypy src` — success, no issues found in 72 source files.
 - `pytest -q` — **327 passed**, including:
@@ -264,14 +275,22 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 ```
 
 - The built SPA is served by FastAPI at `/` with SPA fallback for deep links
-  (`/login`, `/assets`, `/loans`, `/loans/:id`, `/insurance`, `/history`, `/settings`).
+  (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/oauth/consent`, `/assets`,
+  `/loans`, `/loans/:id`, `/insurance`, `/businesses`, `/businesses/:id`, `/history`,
+  `/notifications`, `/settings`).
   Vite's `/assets/*.js|css` files are served directly; the client route `/assets` still resolves
   to `index.html`. Verified with an ASGI smoke test and a live Vite-preview + uvicorn run.
 - Through the Vite preview proxy: register → CSRF cookie → create asset → networth returned 200.
 - An `ErrorBoundary` wraps the app so a screen-level render error shows a reload message instead of a blank page.
-- Headless Chromium smoke (Playwright + system Chromium) was run on both Vite dev and FastAPI single-port builds:
-  register → dashboard, login → dashboard, every screen with empty and seeded data, detail pages, **0 page errors**.
-  This is a manual smoke check, not yet wired into CI.
+- Historical headless Chromium smoke (Playwright + system Chromium) was run on both Vite dev
+  and FastAPI single-port builds for the screen set existing at that checkpoint: register →
+  dashboard, login → dashboard, Dashboard, Assets, Asset detail, Loans, Loan detail,
+  Insurance, History and Settings (including Change password), with empty and seeded data
+  and **0 page errors**. This was a manual smoke check, not yet wired into CI and not
+  repeated for later screens: dedicated browser smoke for `/notifications` and Settings →
+  Agent access management remains unrecorded (covered by typecheck/build and API/service
+  tests only). PWA/offline support, automated browser E2E and the remaining full UI/UX pass
+  are not merged into this docs-sync branch and remain planned.
 - **Reminder notifications UI**: header bell popover and `/notifications` page (links, loading/empty/error states, responsive list styling) are covered by `npm run typecheck` and `npm run build`; a dedicated headless-browser smoke pass has not been recorded yet.
 - **Settings UX smoke** (headless Chromium, 1440 / 1280 / 1024 / 768 / 390 / 360 / 320px, plus
   1920×1080 bottom-nav check): section cards and single-row sticky nav render with zero horizontal
@@ -398,14 +417,17 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 - Regression fixed: empty monthly history crashed <Dashboard> and <History> while computing the chart
   aria-label (`undefined.month`); now guarded, and both screens were re-verified empty and seeded.
 
-## Packaging & home-lab validation
+## Packaging & home-lab validation (historical checkpoints)
 
-- **Wheel/sdist**: `uv build` (and `just package`) produced `wealth_tracker-0.1.0-py3-none-any.whl`
-  and `.tar.gz`; wheel inspected to contain `wealthtracker/static/index.html`, 10 migrations,
-  `cli.py`/`resources.py`, and the `wealth-tracker` console script. The sdist includes frontend
-  sources/scripts/docs/deploy files and excludes `node_modules`, `dist`, `.venv`, `.env` and backups.
-- **Clean-wheel smoke**: installed the wheel into a clean Python 3.12 virtualenv; `wealth-tracker
-  migrate` created all 20 application tables + `alembic_version` from the bundled migrations on SQLite; `wealth-tracker serve` returned
+- **Wheel/sdist (historical checkpoint, before OAuth/password-reset migrations)**: `uv build` (and
+  `just package`) produced `wealth_tracker-0.1.0-py3-none-any.whl` and `.tar.gz`; wheel inspected
+  to contain `wealthtracker/static/index.html`, 10 migrations, `cli.py`/`resources.py`, and the
+  `wealth-tracker` console script. The sdist includes frontend sources/scripts/docs/deploy files
+  and excludes `node_modules`, `dist`, `.venv`, `.env` and backups. Current schema has 12
+  migrations and 24 application tables.
+- **Clean-wheel smoke (historical checkpoint)**: installed the wheel into a clean Python 3.12
+  virtualenv; `wealth-tracker migrate` created all 20 application tables (+ `alembic_version` at
+  that revision) from the bundled migrations on SQLite; `wealth-tracker serve` returned
   `200` for `/`, `/assets` (SPA fallback), `/health` and served the packaged UI; `/mcp` returned `307`
   to `/mcp/`.
 - **Bootstrap script**: generated `.env` from `.env.example` with 64-char secret, 36-char DB password,
@@ -437,18 +459,18 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_export_import_api.py` | JSON backup round-trip, merge/replace semantics, validation/limits, CSV module exports + formula-injection guard, auth and body limit |
 | `tests/integration/test_csv_import_api.py` | CSV templates/preview/commit for `assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`: quoted templates/auth, strict UTF-8/BOM/CRLF/header/row/field/body limits, dry-run rollback/no audit, atomic rollback (including prepayment schedule/EMI), owner duplicates including inactive owners, unique active parent-name resolution (unknown/ambiguous/cross-household plus same names in two households), valuation order/dates/sold-archived guards, payment/prepayment/premium date/order/future/over-outstanding/status rules, historical vs normal premium advancement, audit counts, CSRF/Origin/tenant isolation |
 | `tests/integration/test_modules_api.py` | insurance + premium advance, remove policy; income per family member + household/owner EMI ratio; history/activity; metal-rate override + automatic gold/silver valuation and revalue; business capital-account ledger: investments, profit split (reinvested vs taken out), capital withdrawals, derived asset value, household/owner net worth, XIRR/simple return, by-owner and monthly summaries, edit/remove, validation (over-withdrawal, reinvested > profit, future date, valuation/disposal blocked); real-estate details roundtrip |
-| `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, scheduler registration/time for 10:00 IST metal refresh, 23:55 month-end snapshot and 08:00 IST `send_reminders` (Asia/Kolkata) |
+| `tests/integration/test_metals_service.py` | GoodReturns city gold/silver page parsing (intro, HTML entities, table fallback, per-kg fallback, derived 22K/18K, unparseable error), env-isolated settings tests, city slug validation/normalisation and URL derivation, blank/whitespace URL override handling, invalid city via env, explicit and legacy Chennai URL override precedence, spot payload parsing, source labels for goodreturns/configured city/custom URL/custom host/silver-only/spot, unknown provider rejection, per-purity rate helpers, live refresh stores non-override rate + revalues assets, scheduler registration/id set and Asia/Kolkata times for 10:00 IST `daily_metal_rate_refresh`, 23:55 `month_end_snapshot`, 08:00 IST `send_reminders` and 09:00 IST `monthly_investments` |
 | `tests/integration/test_account_api.py` | household/owners, PATCH + list endpoints, change password, session revoke; owner creation/duplicates + owner-filtered net worth |
 | `tests/integration/test_capital_and_owners_api.py` | investment ledger API: NPS opening, contributions, value update, redemption/proportional cost basis, asset sync, net worth, validation, blocked valuation/disposal/PATCH; EPF/stocks/mutual funds opening behaviour, retirement rejected, future date, archived lock; global owner filters for assets (shares + business ledger capital), loans and insurance policies (create/validate/filter/reassign/clear) |
 | `tests/integration/test_views_api.py` | custom view CRUD + validation (name/members/duplicate/unknown/remove), owner+view conflict 400 across endpoints, combined net worth (summed shares, business ledger capital, loans, per-owner latest income, asset lines/share %), combined assets with category filter, combined loans with type filter, combined insurance, view update re-derived owner equivalence, removed view 404 |
 | `tests/integration/test_convenience_api.py` | Quick mark EMI paid API: scheduled split, outstanding/remaining/payment updates, sequential EMIs, no pending EMI, gold/no schedule and closed loan rejection; monthly investment setting on assets (PATCH/create validation, non-ledger rejected, quick contribution via investment transaction) |
+| `tests/integration/test_monthly_investments.py` | Recurring monthly investment scheduler: Asia/Kolkata month boundaries, idempotent reruns, manual one-click respect, unrelated-note contributions, catch-up/missed-month skips, note-edit/removal auto vs manual semantics, SQLite rowid-reuse replacement, savepoint/household rollback counts, audit fingerprints, `monthly_plan` states, non-raising scheduler wrapper and PostgreSQL `FOR UPDATE` SQL |
 | `tests/unit/domain/test_reminders.py` | reminder windows (EMI catch-up 0–3 days/overdue stable 3-day window; premiums/maturities exact 30/7/1) and monthly `YYYY-MM` period markers |
 | `tests/unit/test_config.py` | stale valuation bounds plus email settings defaults/blank normalization, address/URL validation, environment reading, `SecretStr` masking in repr/`model_dump()`/JSON |
 | `tests/unit/test_email_service.py` | mocked-transport Resend payload/headers, unconfigured/no-recipient skip without HTTP, provider/network/timeout failures, secret/body-free logs |
 | `tests/integration/test_reminders_service.py` | reminder due-date windows/kinds, per-period dedupe/new windows/months, EMI missed-window catch-up and overdue, resolved-obligation filtering (paid EMI, advanced premium, closed loan/policy, revalued/stale asset), failed-email retry without duplicate notifications and resolved-failure skip, savepoint SQL failure isolation, Postgres `FOR UPDATE` lock statement, unconfigured skip, mocked success/failure delivery, household/entity isolation, scheduler wrapper safety |
 | `tests/integration/test_notifications_api.py` | `GET /api/v1/notifications` auth, limit validation, field mapping/order, exclusion of run summaries, tenant isolation, and `/activity` filtering of system reminder rows |
 | `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails (OAuth-only, explicit https public base, static fallback strength); MCP bearer-token gate wrapper (401 challenges, non-ASCII header, production OAuth-only 401) and actual `/mcp/` |
-
 | `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite |
 | `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management (incl. token listing fields and revoke-all-for-client with audit), 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
 | `tests/integration/test_agent_tokens.py` | Settings/REST agent-token lifecycle: create/list/revoke, one-time plaintext and SHA-256-at-rest checks, name/scope trim/dedupe/validation and least-privilege default, CSRF on cookie management, bearer read/write scope enforcement, CSRF-exempt bearer (cookie ignored when Authorization present), malformed/duplicate/non-ASCII/oversized/wrong-prefix/revoked 401s, `last_used_at` unchanged on 401/403 and atomic update on success, household isolation/cross-household 404, cookie-only endpoint-family bearer rejection, `source=agent` audit attribution |
@@ -466,9 +488,10 @@ also exercises the real Alembic environment via the packaged entry point.
 Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no live Postgres or
 browser E2E in this sandbox):
 
-- Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current combined suite after Batch 2 (recurring investments, password reset, agent access) is **378 passed**. `ruff check src tests` clean, `mypy src` clean,
-  `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run test:navigation`
-  (4 Node tests) passes, migration tests pass.
+- Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
+  combined baseline (verified 2026-12-26) is **378 passed**. `ruff check src tests` clean,
+  `mypy src` clean (73 source files), `npm run typecheck` and `npm run build` clean for
+  `apps/web`, `npm run test:navigation` (4 Node tests) passes, migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).
@@ -533,6 +556,8 @@ just migrate                       # alembic upgrade head
 just revision "message"            # autogenerate a new revision
 ```
 
+Current head: `9f4c2a7b1e5d` (12 revisions).
+
 Revisions: `5dfdc3d8af43` initial schema (16 tables) → `dad5483d85d0` auth users and sessions → `dae92ddf9728` loan opening_paid_instalments (server default 0) → `45168e22850f` asset details JSON + business_transactions table → `738e274069ca` income & business_transaction owners (nullable) → `83e80a78197a` business_transactions.reinvested_paise (server default 0) + reset of prior business ledger rows/business asset values (decision 7A) → `5483abce7074` investment_transactions table + insurance_policies.owner (nullable) + retirement→nps mapping + opening ledger backfill for existing nps/epf/stocks/mutual_funds assets → `97500caf4cc6` loans.start_on + loans.maturity_on (nullable) + bank_cash→bank category split (new cash category is API/UI only) → `eb8fdacf889b` custom_views table (household_id, name, members JSON, created_at) → `0475fd7ba6ba` assets.monthly_investment_paise (BigInteger, server default 0) → `3c9f2a7b1d4e` OAuth 2.1 oauth_clients, oauth_auth_codes, oauth_tokens (hashed codes/tokens, scopes, canonical audience, expiry/revocation, household/user binding, family/rotation indexes) → `9f4c2a7b1e5d` password_reset_tokens (unique SHA-256 token_hash, user/household FKs, expires_at, used_at, revoked_at, created_at).
 
 Migration `9f4c2a7b1e5d` adds `password_reset_tokens`; verified via `tests/integration/test_password_reset_migration.py` (fresh upgrade/downgrade/re-upgrade, existing-data preservation on SQLite, PostgreSQL/SQLite DDL compile); live PostgreSQL execution remains a deploy/CI check.
@@ -546,7 +571,7 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Net worth / assets / loans services + API
 - [x] MCP server (13 tools + resources) — OAuth 2.1 (metadata, PKCE + consent, scoped hashed/revocable household-bound tokens) plus interim static `WT_MCP_AUTH_TOKEN` fallback and production guardrails
 - [x] Auth foundation (register/login/logout/me, CSRF, tenant isolation)
-- [x] Account endpoints: household, owners, change password, session list/revoke
+- [x] Account endpoints: household, owners, change password, session list/revoke; Settings → Sessions UI (current/active/revoked/expired sessions, current-device marker, revoke other devices)
 - [x] PATCH + list endpoints for assets (valuations), loans (payments), insurance (premiums)
 - [x] Insurance, income, history/activity, metal-rate modules + API
 - [x] In-progress loans: opening paid instalments (explicit or auto-counted), original instalment numbering, prepayment recast
@@ -566,9 +591,9 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Dashboard type drill-down: balance-sheet category rows link to filtered Assets; liabilities show per-loan-type counts and remaining totals, each linking to filtered Loans
 - [x] **Custom views**: Settings → Custom views to create/edit/remove saved member groups (e.g. Me + Spouse); views appear in the global Viewing bar; selecting one filters Dashboard/Assets/Loans/Insurance with combined net worth, asset shares, business capital, loans, policies and income; selection persists and falls back to Household if removed; type/category filters combine (`docs/CUSTOM_VIEWS.md`)
 - [x] **Quick Mark EMI paid**: one-click action with confirmation on active scheduled loans in the Loans list and loan detail; records the next unpaid EMI with its scheduled principal/interest split (`POST /loans/{id}/emi-paid`); button disappears after the final EMI; gold/bullet and closed loans excluded
-- [x] **Monthly investment plan** for NPS/EPF/stocks/mutual funds: save a fixed monthly amount on the asset (`monthly_investment_paise`), one-click “Invest ₹X for <Month>” with confirmation, recorded state for the current month, change/clear amount; regular ledger entries remain available (`docs/INVESTMENT_LEDGER.md` §5.1)
+- [x] **Monthly investment plan + daily scheduled recurring monthly investments** for NPS/EPF/stocks/mutual funds: save a fixed monthly amount on the asset (`monthly_investment_paise`), one-click “Invest ₹X for <Month>” with confirmation, recorded state for the current month, change/clear amount; daily 09:00 IST `monthly_investments` job auto-creates one current-month entry with idempotency/audit/no migration and UI Pending/Recorded/Auto-recorded/Paused/Skipped states; regular ledger entries remain available (`docs/INVESTMENT_LEDGER.md` §5.1)
 - [x] Security baseline (`docs/SECURITY.md`): Argon2id explicit parameters, SecretStr password fields, 12–128 char password policy for new/changed passwords (legacy short passwords still sign in), rehash-on-login, timing-equalized unknown-user login, login throttling, secure cookie flags (forced in production), CSRF constant-time compare + Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails, interim MCP bearer-token gate
-- [x] Change-password UI in Settings (current password required, policy enforced, other sessions revoked)
+- [x] Change-password UI in Settings (current password required, policy enforced, other sessions revoked); Settings UX pass (section cards, sticky section navigator/responsive chips, styled file picker, two-step CSV import layout, neutral disabled controls)
 - [x] Business ledger entries: investment, profit (total profit split into reinvested and taken out), capital withdrawal; edit/remove with non-negative member balances enforced; valuation/disposal rejected for business
 - [x] Business per family member: every entry carries a family member (or Unassigned); per-member capital balance, invested, profit, reinvested/taken out, withdrawn, XIRR and simple return; owner-filtered net worth uses ledger capital
 - [x] Business statement UI: newest-first bank-style statement with running balance, member/type/month filters, member snapshot, monthly profit history (profit and monthly return), "View statement" per member, add/edit forms with live taken-out preview; shared page showing all members' entries
@@ -581,16 +606,22 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Insurance policies: edit and remove (removes premium history, audit `policy.removed`)
 - [x] Loan detail: payments table; paid instalments hidden from the remaining schedule
 - [x] Loan payment correction: remove the latest payment on active loans with confirmation and balance/schedule recalculation; prepayments rejected, gold-loan payments replayed, audit `loan.payment_removed`, terms unlock after all payments are removed (when no prepayment remains)
+- [ ] Loan payment editing / prepayment reversal follow-ups (older payment corrections and reversing regular-loan prepayments remain planned)
 - [x] React + Vite SPA (`apps/web`) integrated with the API
-- [x] OAuth 2.1 for MCP (metadata, PKCE auth-code flow, consent screen, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens, household binding, static fallback, token list/revoke API); Settings Agent access UI (OAuth grants list/revoke individual/all per client; REST agent tokens create-once/list/revoke) + REST bearer agent-token authentication (scoped read/write, household-bound, CSRF-exempt bearer, cookie-only management protected)
+- [x] OAuth 2.1 for MCP (metadata, PKCE auth-code flow, consent screen, scopes `wealth:read`/`wealth:write`, hashed/rotating/revocable tokens, household binding, static fallback, token list/revoke API)
+- [x] Settings → Agent access UI (OAuth grants list/revoke individual/all per client; REST agent tokens create-once/list/revoke) + REST bearer agent-token authentication (scoped read/write, household-bound, CSRF-exempt bearer, cookie-only management protected)
 - [x] Self-service password reset / forgot password (hashed single-use expiring tokens, email delivery via existing Resend-compatible settings, enumeration-safe request, throttling, all-session + OAuth token revocation, SPA `/forgot-password` and `/reset-password`)
-- [ ] User invites / multiple logins per household; TOTP 2FA; forced rotation for legacy weak passwords
+- [ ] User invites / multiple logins per household
+- [ ] TOTP 2FA + recovery codes *(deferred)*
+- [ ] Forced rotation for legacy weak passwords
 - [x] Month-end auto snapshots; `GET /api/v1/upcoming` + Dashboard "Coming up"
-- [x] Daily reminder job, in-app notifications and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)
+- [x] Daily reminder job, in-app notifications (header bell + `/notifications`) and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)
+- [x] Recurring monthly investment scheduler job (09:00 IST, `monthly_investments`, no migration; UI monthly-plan states and audit)
 - [ ] Optional Indian retail metal-rate provider/markup
 - [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
 - [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), RD/FD fields, bank account transaction tracking / cash ledger; real-estate current rate per sq.ft.; per-member investment sub-ledgers
 - [ ] Partial disposals (quantity-aware); multi-owner split editing; document attachments
-- [ ] Import of existing sheet data + export/backup + import UI
+- [x] JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, CSV import for eight modules (`assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`) and Settings → Import & export UI
+- [ ] Remaining import: original Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`
 - [ ] PWA/offline, automated browser E2E in CI
 - [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `docker-compose.yml` (app + Postgres + Caddy HTTPS), `docker-compose.build.yml`, interactive `install.sh`, Caddyfiles, bootstrap/backup/restore scripts, GHCR image workflow; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)

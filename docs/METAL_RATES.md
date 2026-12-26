@@ -85,7 +85,8 @@ Any other provider value raises `unknown metal rate provider`.
 
 - Daily APScheduler job `daily_metal_rate_refresh` at `WT_METAL_RATE_REFRESH_HOUR:00`
   (default 10:00 Asia/Kolkata), started in the FastAPI lifespan unless
-  `WT_METAL_SCHEDULER_ENABLED=false`.
+  `WT_METAL_SCHEDULER_ENABLED=false` (the master switch also pauses month-end snapshots,
+  daily 08:00 IST reminders and 09:00 IST recurring monthly investments).
 - `POST /api/v1/metal-rates/refresh` and the Settings button **Refresh live rates now** run the
   same flow immediately.
 - Each refresh stores a new `metal_rates` row (`override=false`, source as above) and recomputes

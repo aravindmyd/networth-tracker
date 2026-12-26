@@ -11,7 +11,7 @@ Chosen technologies and current implementation notes.
 | MCP | official `mcp` Python SDK v2 (`MCPServer`) | Streamable HTTP at `/mcp/`; OAuth 2.1 (PKCE, consent, scopes, hashed/revocable household-bound tokens) + static bearer fallback |
 | Auth (web) | email + password sessions | Argon2id, server-side hashed session tokens, HttpOnly cookie + CSRF double-submit, login/reset throttling, self-service password reset via email (hashed single-use tokens, all-session + OAuth revocation); MCP OAuth 2.1 + Settings Agent access UI (OAuth grants + hashed scoped REST agent tokens + bearer auth) built; invites, TOTP 2FA and shared rate-limit store planned |
 | Database | PostgreSQL + SQLAlchemy 2.0 (async, `asyncpg`) + Alembic | SQLite (`aiosqlite`) for tests and zero-Docker fallback; money as integer paise (`BigInteger`) |
-| Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST), month-end snapshots (last day 23:55 IST), daily reminders/in-app notifications (08:00 IST) |
+| Jobs | APScheduler (in-process) | daily metal-rate refresh (10:00 IST), month-end snapshots (last day 23:55 IST), daily reminders/in-app notifications (08:00 IST), recurring monthly investments (09:00 IST); `WT_METAL_SCHEDULER_ENABLED=false` pauses all four jobs |
 | Email | Resend-compatible API via `httpx` (optional) | reminder digests and password-reset links when `WT_EMAIL_API_KEY` is configured; skipped gracefully when blank |
 | Deps/env | `uv` | `pyproject.toml` + `uv.lock`; `.env` / `WT_*` env vars |
 | Task runner | `just` | `Justfile` (all recipes have plain-command equivalents) |
@@ -29,11 +29,12 @@ src/wealthtracker/
   models.py          # SQLAlchemy models
   schemas.py         # Pydantic request/response schemas
   domain/            # pure logic (no I/O): money, amortization, net worth, disposal, returns, ledgers
-  services/          # domain services (session-scoped, transactions + audit)
-  api/               # REST routers (/api/v1)
+  services/          # domain services (session-scoped, transactions + audit; export/CSV import, email, password reset, reminders, agent tokens)
+  api/               # REST routers (/api/v1) + OAuth 2.1 endpoints
   auth/              # passwords, cookies, CSRF, session tokens, login throttling
+  oauth.py           # OAuth metadata, PKCE, redirect validation, hashed tokens
   mcp/               # MCP server, tools, resources
-  jobs/              # APScheduler wiring
+  jobs/              # APScheduler wiring (rates, snapshots, reminders, monthly investments)
   security.py        # HTTPS redirect, headers/CSP/no-store, MCP bearer gate
   resources.py       # locate packaged SPA / migrations
   cli.py             # `wealth-tracker serve|migrate`

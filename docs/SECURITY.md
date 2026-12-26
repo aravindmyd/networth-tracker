@@ -324,7 +324,8 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   Actions updates are grouped; major updates and Docker base-image updates open separately.
   Actions stay pinned to release tags in the CI/publish workflows, while the security
   workflow pins them to verified commit SHAs with version comments so Dependabot can update
-  them.
+  them. The config is committed, but Dependabot alerts and security updates still need to be
+  enabled in the repository's GitHub settings.
 - **Security workflow** (`.github/workflows/security.yml`) runs on every pull request, on
   pushes to `main`, and weekly on a schedule (plus manual dispatch). It grants
   `contents: read` everywhere; the container job adds `actions: read` and
@@ -368,10 +369,14 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
     named `ENABLE_CODE_SCANNING` with value `true`. It is currently unset/disabled, so no
     Code Scanning alerts are uploaded yet; when enabled, upload failures are tolerated only
     on fork pull requests (read-only token), while failures on `main`, scheduled runs or
-    same-repository PRs surface. In the second CI run (run 51913216974) the gated Trivy step
-    passed with zero HIGH/CRITICAL findings and produced an empty 552-byte SARIF; the
-    lower-severity MEDIUM/LOW findings above still exist and are not included in that gated
-    SARIF. The first fully green security workflow run is pending this opt-in gate change.
+    same-repository PRs surface. GitHub Actions runs on `main` at `fe9cc1c` completed
+    successfully: [Security run 51946338459](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338459),
+    [CI run 51946338422](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338422)
+    and [Publish Docker image run 51946338370](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338370).
+    The Security run's gated Trivy step passed with zero HIGH/CRITICAL findings at the gated
+    severity; the lower-severity MEDIUM/LOW findings above still exist and remain as
+    documented below the gate. Code Scanning uploads remain opt-in/disabled while
+    `ENABLE_CODE_SCANNING` is unset.
 - **Limits:** `pip-audit` checks locked versions against public advisory data and
   `npm audit` uses the npm registry; neither proves a package is vulnerability-free. Trivy
   covers runtime image OS/library CVEs, not the Node build stage. `ignore-unfixed: true`
@@ -514,6 +519,9 @@ and backend-path detection; packaging/CLI tests cover the example env file and m
 - Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
 - Automated browser E2E in CI, monitoring/error tracking (including production monitoring
   notes), and automated off-host backup rotation/verification.
+- Enable Dependabot alerts/security updates and optional Code Scanning/GitHub Advanced
+  Security in repository settings (config/workflow are committed; Code Scanning ingestion
+  remains disabled until enabled and `ENABLE_CODE_SCANNING=true` is set).
 - Password hashes remain the only credential store; there is no MFA yet. Database backups
   (`scripts/backup.sh`) exist but are manual/scheduled by the operator and contain sensitive
   financial data — store them encrypted and off-host, and protect `.env` secrets separately.

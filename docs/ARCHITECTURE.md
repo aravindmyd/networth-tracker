@@ -19,7 +19,7 @@ flowchart LR
     Services --> Domain["domain/<br/>pure calculations"]
     Services --> DB[("PostgreSQL<br/>SQLAlchemy async")]
     API --> Static["Built SPA<br/>static files"]
-    Scheduler["APScheduler<br/>refresh, snapshots"] --> Services
+    Scheduler["APScheduler<br/>refresh, snapshots,<br/>reminders, investments"] --> Services
 ```
 
 - **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
@@ -54,19 +54,22 @@ src/wealthtracker/
 ├── config.py            Pydantic settings (WT_* env vars), production guardrails
 ├── security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer-token gate
 ├── db.py                Async engine/session setup
-├── models.py            SQLAlchemy ORM models (20 application tables)
+├── models.py            SQLAlchemy ORM models (24 application tables)
 ├── schemas.py           Pydantic request/response schemas (SecretStr password fields)
 ├── domain/              Pure, I/O-free logic: money, amortization, net worth, disposal,
 │                        returns/XIRR, business + investment ledgers, metals, dates
 ├── services/            Transactional orchestration: networth, assets, loans, insurance,
-│                        income, accounts, views, history, metal_rates, investments, audit
+│                        income, accounts, views, history, metal_rates, investments, audit,
+│                        export_import, csv_import, password_reset, reminders, agent_tokens
 ├── api/
-│   ├── deps.py          Session/user/household dependencies
-│   └── routes/          auth, account, views, core (assets/loans), insurance, income,
-│                        history, metal_rates
+│   ├── deps.py          Session/user/household/agent-token dependencies
+│   └── routes/          auth, oauth, account, agent_tokens, views, core (assets/loans),
+│                        insurance, income, history, metal_rates, upcoming, notifications,
+│                        export_import
 ├── auth/                Argon2id passwords, cookies, CSRF, session tokens, rate limiting
+├── oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
 ├── mcp/server.py        MCP tools + resources
-└── jobs/scheduler.py    Metal-rate refresh and month-end snapshots (Asia/Kolkata)
+└── jobs/scheduler.py    Metal-rate refresh, snapshots, reminders and monthly investments
 ```
 
 ### Key design rules
@@ -81,15 +84,15 @@ src/wealthtracker/
   actor, source (`web` / `agent` / `import`) and before/after context where useful.
 - **One transaction per service call**: validation errors do not leave partial writes.
 - **Single-household beta**: the current auth model has one household with one owner login;
-  OAuth MCP tokens are bound to that household (explicit mismatched `household_id` values are
-  rejected, cross-household assets/loans denied) while the static fallback keeps legacy
-  parameters. Invites and per-member logins are planned.
+  OAuth MCP tokens and REST agent tokens are bound to that household (explicit mismatched
+  `household_id` values are rejected, cross-household assets/loans denied) while the static
+  MCP fallback keeps legacy parameters. Invites and per-member logins are planned.
 
 ## Data model at a glance
 
 | Area | Tables |
 |---|---|
-| Household & access | `households`, `owners`, `custom_views`, `users`, `user_sessions`, `oauth_clients`, `oauth_auth_codes`, `oauth_tokens`, `agent_tokens` |
+| Household & access | `households`, `owners`, `custom_views`, `users`, `user_sessions`, `password_reset_tokens`, `oauth_clients`, `oauth_auth_codes`, `oauth_tokens`, `agent_tokens` |
 | Assets & ledgers | `assets`, `asset_valuations`, `disposals`, `business_transactions`, `investment_transactions` |
 | Loans | `loans`, `loan_schedule_items`, `loan_payments` |
 | Insurance & income | `insurance_policies`, `premium_payments`, `income_records` |
@@ -107,14 +110,16 @@ apps/web/src/
 ├── format.ts / labels.ts / metals.ts
 ├── styles.css           Ledger design system (tokens + components)
 ├── components/          Layout, Chart, ActivityFeed, ErrorBoundary, MetalFields, ui
-└── pages/               Login, Register, Dashboard, Assets, AssetDetail, Loans,
-                         LoanDetail, Insurance, History, Settings, OAuthConsent
+└── pages/               Login, Register, ForgotPassword, ResetPassword, Dashboard,
+                         Assets, AssetDetail, Loans, LoanDetail, Insurance, Businesses,
+                         BusinessDetail, History, Notifications, Settings, OAuthConsent
 ```
 
-Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/history`,
-`/settings`, `/login`, `/register`, `/oauth/consent`. The SPA is same-origin in production; there is no CORS
-middleware by design. The design tokens and component rules live in
-[`DESIGN_GUIDE.md`](DESIGN_GUIDE.md).
+Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/businesses`,
+`/businesses/:id`, `/history`, `/notifications`, `/settings`, `/login`, `/register`,
+`/forgot-password`, `/reset-password`, `/oauth/consent`. The SPA is same-origin in
+production; there is no CORS middleware by design. The design tokens and component rules
+live in [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md).
 
 ## MCP integration
 
@@ -141,8 +146,11 @@ assets while keeping the last good rate on failure; save month-end snapshots at 
 IST on the last day of each month; and record daily reminder notifications at 08:00 IST
 (EMIs 3 days before, premiums/maturities 30/7/1 days before, monthly valuation/stale checks)
 with per-period dedupe and optional Resend-compatible email digests (skipped gracefully when
-`WT_EMAIL_API_KEY` is blank). Stale asset valuations are computed on read; see
-[`LLD.md` §11](LLD.md#11-jobs-partially-built-apscheduler-ist).
+`WT_EMAIL_API_KEY` is blank); and create due recurring monthly investment contributions at
+09:00 IST. `WT_METAL_SCHEDULER_ENABLED=false` pauses all four APScheduler jobs (metal
+refresh, snapshots, reminders and monthly investments); manual actions and in-app views
+continue to work. Stale asset valuations are computed on read; see
+[`LLD.md` §11](LLD.md#11-jobs-built-apscheduler-ist).
 
 ## Deployment topology
 

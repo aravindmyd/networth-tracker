@@ -100,8 +100,10 @@ src/wealthtracker/     Python package (FastAPI app + CLI)
   api/routes/          REST endpoints under /api/v1
   auth/                passwords, cookies, CSRF, tokens, login rate limiting
   mcp/server.py        MCP tools and resources
-  jobs/                APScheduler (metal-rate refresh, month-end snapshots)
-  models.py            SQLAlchemy 2.0 ORM (20 application tables)
+  oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
+  jobs/                APScheduler (metal-rate refresh, month-end snapshots, reminders,
+                       monthly investments)
+  models.py            SQLAlchemy 2.0 ORM (24 application tables)
   schemas.py           Pydantic v2 request/response models
   config.py            Settings (WT_* env vars) + production guardrails
   security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer gate
@@ -112,12 +114,13 @@ apps/web/              React 19 + TypeScript + Vite SPA
   src/auth.tsx         AuthContext + RequireAuth
   src/ownerFilter.tsx  global household/member/custom-view selector
   src/components/      Layout, Chart/charts, SearchPalette, ActivityFeed, ErrorBoundary,
-                       MetalFields, icons, ui primitives
-  src/pages/           Login, Register, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
-                       Insurance, Businesses, BusinessDetail, History, Settings
+                       MetalFields, AgentAccess, icons, ui primitives
+  src/pages/           Login, Register, ForgotPassword, ResetPassword, Dashboard, Assets,
+                       AssetDetail, Loans, LoanDetail, Insurance, Businesses, BusinessDetail,
+                       History, Notifications, Settings, OAuthConsent
   src/styles.css       base primitives (legacy reference)
   src/theme.css        active clean blue Inter design system tokens/components
-migrations/            Alembic environment + 10 revisions (PostgreSQL/SQLite)
+migrations/            Alembic environment + 12 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
@@ -169,7 +172,7 @@ feature specifications are in the other docs under `docs/`.
 ### Database migrations
 
 Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
-head is `0475fd7ba6ba` (10 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+head is `9f4c2a7b1e5d` (12 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
 
 ```sh
 just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."
@@ -230,8 +233,14 @@ just format      # uv run ruff format . (optional; check what it touches first)
   `pytest-asyncio` (`asyncio_mode = "auto"`). No network calls: metal provider tests
   monkeypatch HTTP clients/responses.
 - Security tests live in `tests/integration/test_security.py`; OAuth 2.1/MCP scope and
-  household-binding tests in `tests/integration/test_oauth_mcp.py`; OAuth migration tests in
-  `tests/integration/test_oauth_migration.py`; packaging/CLI tests in
+  household-binding tests in `tests/integration/test_oauth_mcp.py`; REST agent-token tests in
+  `tests/integration/test_agent_tokens.py`; password-reset tests in
+  `tests/integration/test_password_reset.py`; reminder tests in
+  `tests/integration/test_reminders_service.py` and `tests/integration/test_notifications_api.py`;
+  recurring monthly investments in `tests/integration/test_monthly_investments.py`; CSV import
+  in `tests/integration/test_csv_import_api.py`; OAuth/password-reset migration tests in
+  `tests/integration/test_oauth_migration.py` and
+  `tests/integration/test_password_reset_migration.py`; packaging/CLI tests in
   `tests/integration/test_packaging.py`.
 - See [`VALIDATION.md`](VALIDATION.md) for the test map, manual API smoke script and UI
   smoke history.
@@ -345,7 +354,10 @@ after 10 minutes and the container scan after 30. Checkouts disable persisted cr
 GitHub Actions (`/`) updates with `chore(deps)` commit prefixes; minor/patch Python, npm and
 Actions updates are grouped, while major and Docker updates open separately. CI/publish
 workflows pin actions to release tags; the security workflow pins actions to verified commit
-SHAs with version comments (Dependabot updates both forms).
+SHAs with version comments (Dependabot updates both forms). The config is committed, but
+Dependabot alerts/security updates and optional Code Scanning/GitHub Advanced Security must
+be enabled in the repository's GitHub settings; set repository variable
+`ENABLE_CODE_SCANNING=true` after enabling Code Scanning.
 
 Reproduce the dependency audits locally (network is needed for advisory data; Docker is
 additionally required for the image scan):
