@@ -1,4 +1,4 @@
-"""Gold and silver valuation helpers (pure)."""
+"""Gold, silver and platinum valuation helpers (pure)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from wealthtracker.domain.money import round_paise
 
 TROY_OUNCE_GRAMS = Decimal("31.1034768")
 _GOLD_PURITIES = {"999": Decimal("999"), "916": Decimal("916"), "750": Decimal("750")}
-_SILVER_PURITIES = {"999": Decimal("999"), "925": Decimal("925")}
+_SILVER_PURITIES = {"999": Decimal("999"), "925": Decimal("925"), "800": Decimal("800")}
+_PLATINUM_PURITIES = {"999": Decimal("999"), "950": Decimal("950"), "900": Decimal("900")}
 
 GOLD_PURITY_OPTIONS: list[tuple[str, str]] = [
     ("999", "999 · 24K"),
@@ -18,7 +19,44 @@ GOLD_PURITY_OPTIONS: list[tuple[str, str]] = [
 SILVER_PURITY_OPTIONS: list[tuple[str, str]] = [
     ("999", "999 · fine silver"),
     ("925", "925 · sterling silver"),
+    ("800", "800 · 80 touch silver"),
 ]
+PLATINUM_PURITY_OPTIONS: list[tuple[str, str]] = [
+    ("999", "999 · fine platinum"),
+    ("950", "950 · platinum"),
+    ("900", "900 · platinum"),
+]
+
+# Jewellery stores the metal type + quality label shown in the UI. Gold qualities map to
+# the shared gold purities (24K=999, 22K=916, 18K=750); silver/platinum qualities are the
+# purity value itself.
+JEWELLERY_METAL_TYPES: tuple[str, ...] = ("gold", "silver", "platinum")
+JEWELLERY_QUALITIES: dict[str, tuple[str, ...]] = {
+    "gold": ("22K", "24K", "18K"),
+    "silver": ("999", "925", "800"),
+    "platinum": ("950", "999", "900"),
+}
+JEWELLERY_DEFAULT_METAL = "gold"
+JEWELLERY_DEFAULT_QUALITY: dict[str, str] = {
+    "gold": "22K",
+    "silver": "999",
+    "platinum": "950",
+}
+_JEWELLERY_GOLD_PURITY = {"24K": "999", "22K": "916", "18K": "750"}
+
+
+def jewellery_purity(metal_type: str, quality: str) -> str | None:
+    """Map a jewellery metal/quality pair to the purity key understood by rate_for_purity."""
+    metal = metal_type.strip().lower()
+    normalised_quality = quality.strip().upper()
+    if metal not in JEWELLERY_QUALITIES:
+        return None
+    allowed = JEWELLERY_QUALITIES[metal]
+    if normalised_quality not in allowed:
+        return None
+    if metal == "gold":
+        return _JEWELLERY_GOLD_PURITY.get(normalised_quality)
+    return normalised_quality
 
 
 def rate_for_purity(
@@ -29,8 +67,13 @@ def rate_for_purity(
     gold22k: Decimal | None,
     gold18k: Decimal | None,
     silver999: Decimal | None,
+    platinum999: Decimal | None = None,
 ) -> Decimal | None:
-    """Per-gram rate in rupees for a metal category and purity (e.g. gold 916)."""
+    """Per-gram rate in rupees for a metal category and purity (e.g. gold 916).
+
+    ``category`` accepts ``gold``, ``silver`` or ``platinum``. Silver 925/800 and platinum
+    950/900 are derived from the fine (999) rate when no direct rate exists.
+    """
     if category == "gold":
         if purity not in _GOLD_PURITIES:
             return None
@@ -48,7 +91,13 @@ def rate_for_purity(
             return None
         if purity == "999":
             return silver999
-        return silver999 * Decimal("925") / Decimal("999")
+        return silver999 * Decimal(purity) / Decimal("999")
+    if category == "platinum":
+        if purity not in _PLATINUM_PURITIES or platinum999 is None:
+            return None
+        if purity == "999":
+            return platinum999
+        return platinum999 * Decimal(purity) / Decimal("999")
     return None
 
 

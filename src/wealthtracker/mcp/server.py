@@ -191,11 +191,16 @@ async def create_asset(
     household_id: int | None = None,
     invested_paise: int = 0,
     current_value_paise: int = 0,
+    acquired_on: date | None = None,
     notes: str | None = None,
+    details: dict | None = None,
 ) -> dict:
     """Add an asset.
 
-    category: business, real_estate, nps, epf, gold, silver, stocks, mutual_funds, bank, cash, other.
+    category: business, real_estate, nps, epf, gold, silver, jewellery, stocks, mutual_funds, bank, cash, other.
+    Jewellery requires details with metal_type (gold/silver/platinum), quality, weight_gms;
+    invested_paise is the optional buy price and acquired_on the optional purchase date.
+    Its current value is computed from live metal rates.
     For OAuth tokens household_id is optional and bound to the token household.
     """
     auth = require_tool_scope(ctx, "create_asset")
@@ -206,7 +211,9 @@ async def create_asset(
         category=category,
         invested_paise=invested_paise,
         current_value_paise=current_value_paise,
+        acquired_on=acquired_on,
         notes=notes,
+        details=details or {},
     )
     async with _session() as session:
         asset = await assets_service.create_asset(
@@ -391,16 +398,24 @@ async def loan_resource(loan_id: int, ctx: Context) -> str:
 
 
 def _asset_dict(asset: Asset) -> dict:
+    presented = assets_service.present_asset(asset)
     return {
         "id": asset.id,
         "category": asset.category,
         "name": asset.name,
         "owner_allocations": asset.owner_allocations,
+        "acquired_on": asset.acquired_on.isoformat() if asset.acquired_on else None,
         "invested_paise": asset.invested_paise,
         "current_value_paise": asset.current_value_paise,
+        "current_value_available": presented.current_value_available,
+        "valuation_message": presented.valuation_message,
+        "monthly_investment_paise": asset.monthly_investment_paise,
         "status": asset.status,
         "valuation_on": asset.valuation_on.isoformat() if asset.valuation_on else None,
+        "valuation_age_days": presented.valuation_age_days,
+        "valuation_stale": presented.valuation_stale,
         "notes": asset.notes,
+        "details": asset.details or {},
     }
 
 

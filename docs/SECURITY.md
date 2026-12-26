@@ -326,6 +326,33 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   request-scoped audit context; cookie/web writes remain `source="web"`. Token names are shown
   as agent markers in the activity feed.
 
+### Asset image uploads
+- Only JPEG/PNG/WebP content is accepted, validated server-side by magic bytes and matching
+  declared `Content-Type` (SVG/HTML/other rejected with 415/400); filenames are never trusted
+  for type. Per-file size (`WT_UPLOAD_MAX_IMAGE_BYTES`, default 5 MiB; 413) and per-asset count
+  (`WT_UPLOAD_MAX_IMAGES_PER_ASSET`, default 5; 400) are enforced before any file is written,
+  and multi-file uploads validate all files before writing. A request-body cap middleware
+  (`max_images × max_image_bytes + 1 MiB`) rejects declared or streamed oversize upload bodies
+  with 413 before multipart parsing, and asset ownership/capacity is preflighted before the
+  body is read; multipart form parsing also caps files/fields.
+- Files are stored under `WT_UPLOADS_DIR` with random UUID names + server-derived extensions;
+  metadata lives in `asset_images`. Storage paths are built from the DB filename after a strict
+  UUID regex + resolved-parent check, so traversal/corrupt DB values return 404 rather than
+  reading outside the uploads directory. Files are outside the SPA static root; uploads are
+  not executable/public.
+- Serving uses the stored image MIME type with `X-Content-Type-Options: nosniff`,
+  `Content-Disposition: inline`, and private/no-store cache policy (API middleware also
+  enforces no-store). No SVG uploads, so image responses cannot carry active script content.
+- Endpoints (`GET/POST /assets/{id}/images`, `GET .../{image_id}/content`,
+  `DELETE .../{image_id}`) require authentication and verify asset + image household scope
+  (cross-household returns 404). Cookie writes require the normal CSRF/Origin checks; REST
+  bearer tokens work with `wealth:read` for GET/list/content and `wealth:write` for
+  POST/upload/delete, audited with `source=agent`. Uploads/deletes audit
+  `asset.image_uploaded`/`asset.image_removed`. JSON backups contain metadata only; the
+  uploads directory/volume must be backed up separately (`scripts/backup.sh`).
+- Orphan cleanup deletes only app-named UUID image files with no metadata row; replace import
+  removes old image metadata and stored files only after the DB transaction commits.
+
 ### Other
 - Tenant isolation: every REST query scopes by the authenticated user's `household_id` (except
   explicitly shared/metal-rate data); cross-household IDs return 404. View/asset/loan/insurance
@@ -452,6 +479,9 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 | `WT_OAUTH_REGISTER_MAX_REQUESTS` | 60 | Registration requests per IP/window |
 | `WT_OAUTH_TOKEN_MAX_REQUESTS` | 300 | Token/revocation requests per IP/window |
 | `WT_OAUTH_CONSENT_MAX_REQUESTS` | 60 | Consent decisions per IP/window |
+| `WT_UPLOADS_DIR` | data/uploads (`/data/uploads` in Compose) | image storage directory (not web-served; back up separately) |
+| `WT_UPLOAD_MAX_IMAGES_PER_ASSET` | 5 | max images per asset (1–50) |
+| `WT_UPLOAD_MAX_IMAGE_BYTES` | 5242880 | max bytes per uploaded image (JPEG/PNG/WebP only) |
 | `WT_AUTO_CREATE_TABLES` | true | production must be false |
 
 ## 4. Production checklist
@@ -473,7 +503,8 @@ The fastest secure path is the bundled Compose stack (`./install.sh`, or
    opening `/mcp/` to untrusted networks.
 4. Run migrations automatically via the container entrypoint (`WT_RUN_MIGRATIONS=true` in
    Compose) or `wealth-tracker migrate` / `just migrate`; schedule `scripts/backup.sh`
-   (gzipped `pg_dump` with retention) and copy backups off-host.
+   (gzipped `pg_dump` **plus the `/data/uploads` image archive** with retention) and copy both
+   backup sets off-host.
 5. Set email provider keys (`WT_EMAIL_API_KEY`) if reminder digests or self-service password
    reset emails are needed (blank key skips email while in-app notifications and password-reset
    requests still work without sending); keep `WT_EMAIL_API_KEY` out of logs/repos. Do not

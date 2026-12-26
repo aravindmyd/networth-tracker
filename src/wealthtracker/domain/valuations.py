@@ -8,6 +8,9 @@ from datetime import date
 # Business value comes from the capital-account ledger; valuation_on is always None and
 # manual valuations are rejected, so a stale-valuation warning would be misleading.
 LEDGER_ONLY_CATEGORIES = frozenset({"business"})
+# Categories valued automatically from live metal rates; a missing rate must not trigger a
+# manual "valuation due" reminder because there is nothing the user can manually value.
+LIVE_PRICED_CATEGORIES = frozenset({"gold", "silver", "jewellery"})
 DEFAULT_STALE_VALUATION_DAYS = 45
 
 

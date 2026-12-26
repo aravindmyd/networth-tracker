@@ -80,8 +80,76 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
     "owner_allocations": {"Aravindh": 100}
   }'
 
+# Jewellery asset (category jewellery): value is computed from live rates, never manual.
+# details: metal_type gold|silver|platinum, quality 22K/24K/18K or 999/925/800 or 950/999/900,
+# weight_gms (net precious-metal weight, >0). invested_paise = optional buy price.
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"category":"jewellery","name":"Wedding chain","invested_paise":5000000,
+       "acquired_on":"2024-02-15","details":{"metal_type":"gold","quality":"22K","weight_gms":10}}'
+# Response includes current_value_paise, current_value_available, valuation_message and
+# valuation_on (rate date). If the metal rate is missing: current_value_available=false,
+# valuation_message explains, current_value_paise=0 and the item is excluded from net worth.
+
 # Net worth summary
 curl -sS -b /tmp/wt.cookies "$BASE/api/v1/networth"
+```
+
+### Jewellery, metal rates and asset images
+
+- `jewellery` is a normal Assets category in `GET/POST/PATCH /api/v1/assets` with
+  `owner_allocations`, `status` archive/restore, audit events, net-worth/category lines,
+  allocation class (defaults to Gold & Silver; override via `details.asset_class`) and
+  snapshots. `details.weight_gms` accepts decimal strings/numbers and is stored/returned as a
+  canonical decimal string (e.g. `"1.111"`). Partial `details` PATCHes merge incoming keys over
+  existing details so omitted `metal_type`/`quality`/`asset_class` are preserved; send
+  `{"details":{"asset_class":null}}` to clear the chart override. Archive→restore always
+  recomputes the live value from the latest rate (or marks it unavailable if the rate is now
+  missing). Invalid metal/quality combinations, weight ≤ 0, negative buy price, future
+  purchase dates, notes > 1000 chars, non-empty `current_value_paise` on create/PATCH,
+  `valuation_on` on PATCH and `POST /assets/{id}/valuations` are rejected with HTTP 400.
+  Disposing jewellery with no buy price is rejected with HTTP 400 (`DomainError`), because
+  realised gain would be misleading; owner/custom-view filtered lists include the same
+  `current_value_available` / `valuation_message` fields as the full list while aggregates
+  exclude unavailable items.
+- `GET /api/v1/metal-rates/latest`, `PUT /api/v1/metal-rates/override` and
+  `POST /api/v1/metal-rates/refresh` include nullable `platinum999_per_gram`; override accepts
+  the same key. Every supplied override value must be a finite positive decimal (rupees/gram)
+  with at most 2 decimal places; blank/invalid/non-positive/over-precision values return 400
+  without saving a new rate. Silver 925/800 and platinum 950/900 are derived from the 999
+  rates. Refresh revalues active gold/silver/jewellery; a missing or ambiguous/invalid
+  platinum source clears platinum jewellery to the unavailable state instead of guessing a
+  value. `GET /api/v1/uploads/config` returns `upload_max_images_per_asset` and
+  `upload_max_image_bytes` for client validation.
+- Asset images are household-scoped and work with cookie + CSRF or REST bearer tokens
+  (`wealth:read` for GET, `wealth:write` for POST/DELETE). Limits default 5 images per asset
+  and 5 MiB each (`WT_UPLOAD_MAX_IMAGES_PER_ASSET`, `WT_UPLOAD_MAX_IMAGE_BYTES`); JPEG, PNG
+  and WebP are validated by magic bytes (SVG/HTML rejected). Errors: 400 invalid/count,
+  413 too large, 415 unsupported type, 404 unknown asset/image/cross-household; success
+  responses: list returns metadata (`url` points at the content endpoint), upload returns
+  metadata list, delete returns `{"status":"removed"}`. Content responses use stored type,
+  `X-Content-Type-Options: nosniff`, `Content-Disposition: inline` and private/no-store
+  caching. `Content-Disposition`/path traversal/XSS are prevented via UUID storage names and
+  extension/content validation.
+
+```sh
+# Upload one or more images (files is repeatable; file is also accepted once)
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets/12/images" \
+  -H "X-CSRF-Token: $CSRF" -F "files=@ring-front.jpg;type=image/jpeg" \
+  -F "files=@ring-back.png;type=image/png"
+# List metadata, fetch content, delete one
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/12/images"
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/12/images/34/content" -o ring.jpg
+curl -sS -b /tmp/wt.cookies -X DELETE -H "X-CSRF-Token: $CSRF" \
+  "$BASE/api/v1/assets/12/images/34"
+```
+
+```sh
+# Manual metal rate override including platinum 999 (per gram INR)
+curl -sS -b /tmp/wt.cookies -X PUT "$BASE/api/v1/metal-rates/override" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"gold24k_per_gram":"10000","gold22k_per_gram":"9160",
+       "gold18k_per_gram":"7500","silver999_per_gram":"999","platinum999_per_gram":"2700"}'
 ```
 
 More examples (business/investment ledgers, loans, insurance, income, metal rates) are in
@@ -555,10 +623,11 @@ asset plan, this month's ledger rows and the marker:
   Read tools/resources require `wealth:read`; write tools require `wealth:write`.
 - **Tools and resources:** see [`LLD.md` §8](LLD.md#8-mcp-server-mcp). Read tools:
   `get_net_worth`, `list_assets`, `get_asset`, `list_loans`, `get_loan`,
-  `list_transactions`. Write tools: `create_asset`, `record_valuation`, `dispose_asset`,
-  `create_loan`, `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
+  `list_transactions`. Write tools: `create_asset` (accepts optional `details`; category
+  includes `jewellery`), `record_valuation`, `dispose_asset`, `create_loan`,
+  `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
   `wealth://household/summary`; templates `wealth://assets/{asset_id}` and
-  `wealth://loans/{loan_id}`.
+  `wealth://loans/{loan_id}`. Asset serializers include `details`. Asset images are REST-only.
 - **Current limitations:** newer features (investment and business ledgers, insurance,
   income, views) are not all exposed through MCP. Settings → Agent access manages MCP OAuth
   grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at

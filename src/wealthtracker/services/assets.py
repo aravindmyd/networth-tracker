@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,7 +22,14 @@ from wealthtracker.domain.dates import business_date, business_today
 from wealthtracker.domain.disposal import realised_gain
 from wealthtracker.domain.formatting import format_inr, format_percent
 from wealthtracker.domain.investments import InvestmentEntry, summarize_investment
-from wealthtracker.domain.metals import metal_value_paise, rate_for_purity
+from wealthtracker.domain.metals import (
+    JEWELLERY_DEFAULT_METAL,
+    JEWELLERY_DEFAULT_QUALITY,
+    JEWELLERY_QUALITIES,
+    jewellery_purity,
+    metal_value_paise,
+    rate_for_purity,
+)
 from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.returns import xirr
 from wealthtracker.domain.valuations import DEFAULT_STALE_VALUATION_DAYS, valuation_status
@@ -50,6 +57,9 @@ from wealthtracker.services.errors import DomainError, NotFoundError
 from wealthtracker.services.investments import is_investment_category
 
 _METAL_CATEGORIES = ("gold", "silver")
+_JEWELLERY_CATEGORY = "jewellery"
+_LIVE_METAL_CATEGORIES = ("gold", "silver", "jewellery")
+_JEWELLERY_METAL_LABELS = {"gold": "Gold", "silver": "Silver", "platinum": "Platinum"}
 # Annualising a few days of return produces absurd XIRR numbers. Wait for at least a month
 # of dated history before showing an annualised return.
 MIN_XIRR_DAYS = 30
@@ -72,6 +82,26 @@ def asset_staleness(
     return status.age_days, status.stale
 
 
+def jewellery_availability(asset: Asset) -> tuple[bool, str | None]:
+    """Return ``(current_value_available, message)`` using the asset's stored value."""
+    if (
+        asset.category != _JEWELLERY_CATEGORY
+        or asset.status == "sold"
+        or int(asset.current_value_paise or 0) > 0
+    ):
+        return True, None
+    metal = str((asset.details or {}).get("metal_type") or "").strip().lower()
+    label = _JEWELLERY_METAL_LABELS.get(metal)
+    message = (
+        f"{label} rate is not available. Refresh live metal rates or save a "
+        "manual override in Settings."
+        if label
+        else "Metal rate is not available. Refresh live metal rates or save a "
+        "manual override in Settings."
+    )
+    return False, message
+
+
 def present_asset(
     asset: Asset,
     *,
@@ -81,13 +111,15 @@ def present_asset(
 ) -> AssetOut:
     """Serialize an asset with XIRR and computed stale-valuation metadata."""
     age_days, stale = asset_staleness(asset, today=today, stale_days=stale_days)
-    return AssetOut.model_validate(asset).model_copy(
-        update={
-            "xirr_pct": xirr_pct,
-            "valuation_age_days": age_days,
-            "valuation_stale": stale,
-        }
-    )
+    available, message = jewellery_availability(asset)
+    updates: dict[str, object] = {
+        "xirr_pct": xirr_pct,
+        "valuation_age_days": age_days,
+        "valuation_stale": stale,
+        "current_value_available": available,
+        "valuation_message": message,
+    }
+    return AssetOut.model_validate(asset).model_copy(update=updates)
 
 
 def _decimal_key(value: object) -> str | None:
@@ -139,6 +171,164 @@ def _metal_inputs(asset: Asset) -> tuple[Decimal, str] | None:
     if grams <= 0:
         return None
     return grams, str(raw_purity)
+
+
+def normalise_jewellery_details(details: dict | None) -> dict:
+    """Validate and normalise jewellery metal/quality/weight fields.
+
+    Defaults metal type to gold and quality to that metal's default when omitted. Keeps any
+    unrelated details (e.g. asset_class chart override) intact.
+    """
+    incoming = dict(details or {})
+    raw_metal = incoming.get("metal_type", JEWELLERY_DEFAULT_METAL)
+    if not isinstance(raw_metal, str) or not raw_metal.strip():
+        raise DomainError("metal type is required for jewellery")
+    metal = raw_metal.strip().lower()
+    if metal not in JEWELLERY_QUALITIES:
+        raise DomainError("metal type must be one of: gold, silver, platinum")
+    raw_quality = incoming.get("quality")
+    if raw_quality is None or (isinstance(raw_quality, str) and not raw_quality.strip()):
+        quality = JEWELLERY_DEFAULT_QUALITY[metal]
+    else:
+        if not isinstance(raw_quality, str):
+            raise DomainError("quality must be one of the allowed values for the metal")
+        quality = raw_quality.strip().upper()
+        if quality not in JEWELLERY_QUALITIES[metal]:
+            allowed = ", ".join(JEWELLERY_QUALITIES[metal])
+            raise DomainError(f"{metal} quality must be one of: {allowed}")
+    if metal == "gold" and quality in {"22K", "24K", "18K"}:
+        # Already canonical.
+        pass
+    raw_weight = incoming.get("weight_gms")
+    if raw_weight is None:
+        raise DomainError("weight in grams is required for jewellery")
+    if isinstance(raw_weight, bool):
+        raise DomainError("weight in grams must be a positive number")
+    try:
+        weight = Decimal(str(raw_weight).strip())
+    except (InvalidOperation, ValueError) as exc:
+        raise DomainError("weight in grams must be a positive number") from exc
+    if not weight.is_finite() or weight <= 0:
+        raise DomainError("weight in grams must be greater than zero")
+    if weight > Decimal("1000000"):
+        raise DomainError("weight in grams is too large")
+    incoming["metal_type"] = metal
+    incoming["quality"] = quality
+    # JSON has no decimal type: store a canonical decimal string to avoid float drift.
+    incoming["weight_gms"] = format(weight.normalize(), "f")
+    return incoming
+
+
+def validate_jewellery_fields(
+    *,
+    name: object,
+    notes: object,
+    invested_paise: object,
+    acquired_on: date | None,
+    current_value_paise: object = None,
+    valuation_on: date | None = None,
+) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise DomainError("name is required")
+    trimmed = name.strip()
+    if len(trimmed) > 160:
+        raise DomainError("name must be at most 160 characters")
+    if notes is not None:
+        if not isinstance(notes, str):
+            raise DomainError("notes must be text")
+        if len(notes) > 1000:
+            raise DomainError("notes must be at most 1000 characters")
+    if isinstance(invested_paise, bool) or not isinstance(invested_paise, int):
+        raise DomainError("buy price must be a whole number of paise")
+    if invested_paise < 0:
+        raise DomainError("buy price cannot be negative")
+    if acquired_on is not None and acquired_on > business_today():
+        raise DomainError("purchase date cannot be in the future")
+    if current_value_paise not in (None, 0):
+        raise DomainError(
+            "jewellery current value is calculated from weight and live metal rates and "
+            "cannot be set manually"
+        )
+    if valuation_on is not None:
+        raise DomainError(
+            "jewellery valuation date comes from the latest metal rate and cannot be set manually"
+        )
+    return trimmed
+
+
+def _jewellery_inputs(asset: Asset) -> tuple[str, str, Decimal] | None:
+    details = asset.details or {}
+    metal = str(details.get("metal_type") or "").strip().lower()
+    quality = str(details.get("quality") or "").strip().upper()
+    if metal not in JEWELLERY_QUALITIES or quality not in JEWELLERY_QUALITIES[metal]:
+        return None
+    raw_weight = details.get("weight_gms")
+    if raw_weight is None or isinstance(raw_weight, bool):
+        return None
+    try:
+        weight = Decimal(str(raw_weight))
+    except (InvalidOperation, ValueError):
+        return None
+    if not weight.is_finite() or weight <= 0:
+        return None
+    return metal, quality, weight
+
+
+def _computed_jewellery_value(
+    asset: Asset, rate: MetalRate | None
+) -> tuple[int | None, str | None]:
+    """Return ``(value_paise, error_message)`` for a jewellery asset."""
+    if asset.category != _JEWELLERY_CATEGORY:
+        return None, None
+    inputs = _jewellery_inputs(asset)
+    if inputs is None:
+        return None, "Jewellery details are incomplete; edit the item to set metal, quality and weight."
+    metal, quality, weight = inputs
+    label = _JEWELLERY_METAL_LABELS.get(metal, "Metal")
+    if rate is None:
+        return None, (
+            "No metal rates are available. Refresh live metal rates or save a manual "
+            "override in Settings."
+        )
+    purity = jewellery_purity(metal, quality)
+    if purity is None:
+        return None, f"{label} quality is invalid; edit the item and choose a valid quality."
+    per_gram = rate_for_purity(
+        metal,
+        purity,
+        gold24k=rate.gold24k_per_gram,
+        gold22k=rate.gold22k_per_gram,
+        gold18k=rate.gold18k_per_gram,
+        silver999=rate.silver999_per_gram,
+        platinum999=rate.platinum999_per_gram,
+    )
+    if per_gram is None or Decimal(str(per_gram)) <= 0:
+        return None, (
+            f"{label} rate is not available. Refresh live metal rates or save a manual "
+            "override in Settings."
+        )
+    return metal_value_paise(weight, Decimal(str(per_gram))), None
+
+
+def _apply_jewellery_value(asset: Asset, rate: MetalRate | None) -> None:
+    if asset.status == "sold":
+        # Sold pieces are historical disposals: never revalue or resurrect a disposal value.
+        asset.current_value_paise = 0
+        asset.valuation_on = None
+        return
+    value, _error = _computed_jewellery_value(asset, rate)
+    if value is not None and rate is not None:
+        asset.current_value_paise = value
+        asset.valuation_on = _rate_effective_date(rate)
+    else:
+        # Never fall back to buy price or a stale computed value: unavailable is explicit.
+        asset.current_value_paise = 0
+        asset.valuation_on = None
+
+
+def apply_jewellery_valuation(asset: Asset, rate: MetalRate | None) -> None:
+    """Public helper to recompute and apply a jewellery asset's live value."""
+    _apply_jewellery_value(asset, rate)
 
 
 async def _latest_metal_rate(session: AsyncSession) -> MetalRate | None:
@@ -257,16 +447,19 @@ def _computed_metal_value(asset: Asset, rate: MetalRate | None) -> int | None:
         gold18k=rate.gold18k_per_gram,
         silver999=rate.silver999_per_gram,
     )
-    if per_gram is None:
+    if per_gram is None or Decimal(str(per_gram)) <= 0:
         return None
-    return metal_value_paise(grams, Decimal(per_gram))
+    return metal_value_paise(grams, Decimal(str(per_gram)))
 
 
 async def apply_metal_valuation(session: AsyncSession, asset: Asset) -> None:
-    """Set a gold/silver asset's current value from grams/purity and the latest rate."""
-    if asset.category not in _METAL_CATEGORIES:
+    """Set a gold/silver/jewellery asset's current value from the latest rate."""
+    if asset.category not in _LIVE_METAL_CATEGORIES:
         return
     rate = await _latest_metal_rate(session)
+    if asset.category == _JEWELLERY_CATEGORY:
+        _apply_jewellery_value(asset, rate)
+        return
     computed = _computed_metal_value(asset, rate)
     if rate is not None and computed is not None:
         asset.current_value_paise = computed
@@ -274,9 +467,11 @@ async def apply_metal_valuation(session: AsyncSession, asset: Asset) -> None:
 
 
 async def revalue_metal_assets(session: AsyncSession, rate: MetalRate | None = None) -> int:
-    """Recompute current values for all active gold/silver assets with grams + purity.
+    """Recompute current values for all active gold/silver/platinum jewellery assets.
 
-    Does not commit; callers commit after recording the new rate.
+    Does not commit; callers commit after recording the new rate. Jewellery with a missing
+    metal rate is explicitly marked unavailable (value 0, no valuation date) instead of
+    keeping a stale or buy-price value.
     """
     active_rate = rate or await _latest_metal_rate(session)
     if active_rate is None:
@@ -285,7 +480,7 @@ async def revalue_metal_assets(session: AsyncSession, rate: MetalRate | None = N
         (
             await session.execute(
                 select(Asset).where(
-                    Asset.status == "active", Asset.category.in_(list(_METAL_CATEGORIES))
+                    Asset.status == "active", Asset.category.in_(list(_LIVE_METAL_CATEGORIES))
                 )
             )
         )
@@ -295,6 +490,10 @@ async def revalue_metal_assets(session: AsyncSession, rate: MetalRate | None = N
     effective_on = _rate_effective_date(active_rate)
     updated = 0
     for asset in assets:
+        if asset.category == _JEWELLERY_CATEGORY:
+            _apply_jewellery_value(asset, active_rate)
+            updated += 1
+            continue
         computed = _computed_metal_value(asset, active_rate)
         if computed is None:
             continue
@@ -423,10 +622,22 @@ async def create_asset(
     monthly_investment = _validate_monthly_investment(
         payload.category.value, int(payload.monthly_investment_paise or 0)
     )
+    details = dict(payload.details or {})
+    name = payload.name
+    if payload.category.value == _JEWELLERY_CATEGORY:
+        name = validate_jewellery_fields(
+            name=payload.name,
+            notes=payload.notes,
+            invested_paise=int(payload.invested_paise or 0),
+            acquired_on=payload.acquired_on,
+            current_value_paise=payload.current_value_paise,
+            valuation_on=payload.valuation_on,
+        )
+        details = normalise_jewellery_details(details)
     asset = Asset(
         household_id=payload.household_id,
         category=payload.category.value,
-        name=payload.name,
+        name=name,
         owner_allocations=payload.owner_allocations,
         acquired_on=payload.acquired_on,
         invested_paise=payload.invested_paise,
@@ -436,7 +647,7 @@ async def create_asset(
         # Ledger-backed assets overwrite this from their own entries below.
         valuation_on=payload.valuation_on or business_today(),
         notes=payload.notes,
-        details=payload.details or {},
+        details=details,
     )
     session.add(asset)
     await session.flush()
@@ -469,6 +680,8 @@ async def create_asset(
     elif asset.category == "cash" and asset.current_value_paise == 0:
         # Cash has a single balance; a blank current value means the same as the entered amount.
         asset.current_value_paise = asset.invested_paise
+    elif asset.category == _JEWELLERY_CATEGORY:
+        await apply_metal_valuation(session, asset)
     if asset.category in _METAL_CATEGORIES:
         metal_inputs = _metal_inputs(asset)
         if (
@@ -536,6 +749,11 @@ async def record_valuation(
         raise DomainError(
             "record a value update in the investment ledger instead of a valuation"
         )
+    if asset.category == _JEWELLERY_CATEGORY:
+        raise DomainError(
+            "jewellery is valued automatically from weight, quality and live metal rates; "
+            "edit the item or update metal rates instead"
+        )
     valuation = AssetValuation(
         asset_id=asset.id,
         on=payload.on or business_today(),
@@ -589,6 +807,11 @@ async def dispose_asset(
         raise DomainError(
             "record a redemption in the investment ledger instead of a disposal"
         )
+    if asset.category == _JEWELLERY_CATEGORY and int(asset.invested_paise or 0) <= 0:
+        raise DomainError(
+            "record a buy price for this jewellery item before recording a sale so gain/loss "
+            "can be calculated"
+        )
 
     total_cost = asset.invested_paise
     quantity = Decimal(payload.quantity_sold) if payload.quantity_sold else None
@@ -611,6 +834,8 @@ async def dispose_asset(
     )
     asset.status = "sold"
     asset.current_value_paise = 0
+    if asset.category == _JEWELLERY_CATEGORY:
+        asset.valuation_on = None
     session.add(disposal)
     await record_activity(
         session,
@@ -683,6 +908,43 @@ async def update_asset(
     previous_invested = int(asset.invested_paise or 0)
     previous_acquired_on = asset.acquired_on
     previous_details = dict(asset.details or {})
+    previous_status = asset.status
+    target_category = new_category or asset.category
+    if target_category == _JEWELLERY_CATEGORY:
+        incoming_details = dict(data["details"]) if data.get("details") is not None else {}
+        merged_details = {**dict(asset.details or {}), **incoming_details}
+        if "asset_class" in incoming_details and not incoming_details.get("asset_class"):
+            merged_details.pop("asset_class", None)
+        normalised_details = normalise_jewellery_details(merged_details)
+        candidate_name = data.get("name", asset.name)
+        candidate_notes = data.get("notes", asset.notes)
+        candidate_invested = (
+            data["invested_paise"]
+            if data.get("invested_paise") is not None
+            else int(asset.invested_paise or 0)
+        )
+        candidate_acquired = data.get("acquired_on", asset.acquired_on)
+        if data.get("current_value_paise") is not None:
+            raise DomainError(
+                "jewellery current value is calculated from weight and live metal rates and "
+                "cannot be set manually"
+            )
+        if data.get("valuation_on") is not None:
+            raise DomainError(
+                "jewellery valuation date comes from the latest metal rate and cannot be set manually"
+            )
+        trimmed_name = validate_jewellery_fields(
+            name=candidate_name,
+            notes=candidate_notes,
+            invested_paise=candidate_invested,
+            acquired_on=candidate_acquired,
+            current_value_paise=data.get("current_value_paise"),
+            valuation_on=data.get("valuation_on"),
+        )
+        data["name"] = trimmed_name
+        data["details"] = normalised_details
+        data.pop("current_value_paise", None)
+        data.pop("valuation_on", None)
     if new_category is not None and new_category != asset.category:
         if asset.category == "business" or new_category == "business":
             raise DomainError("business assets cannot be changed to or from another category")
@@ -715,7 +977,9 @@ async def update_asset(
             raise DomainError("sold assets cannot be restored; add a new asset instead")
         data["status"] = new_status
     for key, value in data.items():
-        if value is not None:
+        if value is not None or (
+            target_category == _JEWELLERY_CATEGORY and key in {"notes", "acquired_on"}
+        ):
             setattr(asset, key, value)
     metal_inputs_changed = asset.category in _METAL_CATEGORIES and (
         asset.category != previous_category
@@ -732,6 +996,14 @@ async def update_asset(
         # Directly correcting the current value is a fresh valuation as of today.
         asset.valuation_on = business_today()
     if metal_inputs_changed:
+        await apply_metal_valuation(session, asset)
+    if asset.category == _JEWELLERY_CATEGORY and (
+        previous_category != _JEWELLERY_CATEGORY
+        or "details" in data
+        or asset.status != previous_status
+    ):
+        # Always recompute on edits/status transitions (notably archive -> restore after
+        # rates changed or the required metal rate disappeared) so stale values never return.
         await apply_metal_valuation(session, asset)
     await record_activity(
         session,
@@ -1332,6 +1604,7 @@ async def list_assets_for_owner(
         value = int(round_paise(Decimal(int(asset.current_value_paise)) * share / Decimal(100)))
         invested = int(round_paise(Decimal(int(asset.invested_paise)) * share / Decimal(100)))
         age_days, stale = asset_staleness(asset, today=today, stale_days=stale_days)
+        available, message = jewellery_availability(asset)
         visible.append(
             AssetOut.model_validate(asset).model_copy(
                 update={
@@ -1340,6 +1613,8 @@ async def list_assets_for_owner(
                     "xirr_pct": await asset_xirr_pct(session, asset, invested, value),
                     "valuation_age_days": age_days,
                     "valuation_stale": stale,
+                    "current_value_available": available,
+                    "valuation_message": message,
                 }
             )
         )

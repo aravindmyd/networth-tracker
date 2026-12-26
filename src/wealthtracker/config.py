@@ -2,6 +2,7 @@
 
 import re
 from email.utils import parseaddr
+from pathlib import Path
 from typing import Any, Literal, Self
 from urllib.parse import urlparse, urlsplit
 
@@ -164,11 +165,12 @@ class Settings(BaseSettings):
     # (international spot converted with USD/INR; excludes Indian duty/GST/premiums).
     metal_provider: str = "goodreturns"
     # GoodReturns city slug (e.g. chennai, mumbai, new-delhi). Normalised to lowercase with
-    # repeated/leading/trailing hyphens collapsed/stripped; gold/silver URLs derive from this
-    # city unless explicitly overridden below.
+    # repeated/leading/trailing hyphens collapsed/stripped; gold/silver/platinum URLs derive
+    # from this city unless explicitly overridden below.
     metal_goodreturns_city: str = "chennai"
     metal_goodreturns_gold_url: str = ""
     metal_goodreturns_silver_url: str = ""
+    metal_goodreturns_platinum_url: str = ""
     # Spot provider endpoints (used only when WT_METAL_PROVIDER=spot).
     metal_rate_base_url: str = ""
     metal_rate_api_key: str = ""
@@ -177,6 +179,14 @@ class Settings(BaseSettings):
     metal_rate_fx_url: str = "https://open.er-api.com/v6/latest/USD"
     metal_rate_refresh_hour: int = 10  # Asia/Kolkata
     metal_scheduler_enabled: bool = True
+
+    # Asset image uploads. Files are stored under WT_UPLOADS_DIR with random UUID names and
+    # metadata is kept in the asset_images table. Defaults: up to 5 JPEG/PNG/WebP images per
+    # asset, max 5 MiB each. The uploads directory is not part of JSON backups; back it up as
+    # well (see scripts/backup.sh and docs/IMPORT_EXPORT.md).
+    uploads_dir: str = "data/uploads"
+    upload_max_images_per_asset: int = Field(default=5, ge=1, le=50)
+    upload_max_image_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
 
     # Resend-compatible email delivery (optional). Blank WT_EMAIL_API_KEY disables outbound
     # email; in-app reminder notifications are still recorded by the daily reminders job.
@@ -217,6 +227,25 @@ class Settings(BaseSettings):
                 "(letters, digits and single hyphens, e.g. chennai or new-delhi)"
             )
         return slug
+
+    @field_validator("uploads_dir", mode="before")
+    @classmethod
+    def _normalise_uploads_dir(cls, value: Any) -> str:
+        if value is None:
+            return "data/uploads"
+        if not isinstance(value, str):
+            raise ValueError("WT_UPLOADS_DIR must be a filesystem path")
+        raw = value.strip()
+        return raw or "data/uploads"
+
+    def validate_uploads_dir(self) -> Path:
+        """Fail startup if WT_UPLOADS_DIR points at a file instead of a directory."""
+        path = Path(self.uploads_dir).expanduser()
+        if path.exists() and not path.is_dir():
+            raise RuntimeError(
+                f"WT_UPLOADS_DIR must be a directory path, not a file: {path}"
+            )
+        return path
 
     @field_validator("email_from", mode="before")
     @classmethod
@@ -277,10 +306,14 @@ class Settings(BaseSettings):
         city = self.metal_goodreturns_city
         gold_url = self.metal_goodreturns_gold_url.strip()
         silver_url = self.metal_goodreturns_silver_url.strip()
+        platinum_url = self.metal_goodreturns_platinum_url.strip()
         self.metal_goodreturns_gold_url = (
             gold_url or f"https://www.goodreturns.in/gold-rates/{city}.html"
         )
         self.metal_goodreturns_silver_url = (
             silver_url or f"https://www.goodreturns.in/silver-rates/{city}.html"
+        )
+        self.metal_goodreturns_platinum_url = (
+            platinum_url or f"https://www.goodreturns.in/platinum-rates/{city}.html"
         )
         return self

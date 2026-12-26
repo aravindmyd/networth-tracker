@@ -25,6 +25,7 @@ from wealthtracker.resources import resolve_static_dir
 from wealthtracker.security import (
     ImportBodyLimitMiddleware,
     OAuthBodyLimitMiddleware,
+    UploadBodyLimitMiddleware,
     mcp_auth_app,
     security_middleware,
 )
@@ -42,6 +43,7 @@ _mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings.validate_production_security()
+    settings.validate_uploads_dir()
     init_db()
     if settings.auto_create_tables:
         async with get_engine().begin() as conn:
@@ -62,6 +64,7 @@ app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.middleware("http")(csrf_middleware)
 app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
 app.add_middleware(OAuthBodyLimitMiddleware, max_bytes=settings.oauth_max_body_bytes)
+app.add_middleware(UploadBodyLimitMiddleware)
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).
 app.middleware("http")(security_middleware(settings))
 

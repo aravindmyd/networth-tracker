@@ -36,6 +36,7 @@ import {
   IconWallet,
 } from '../components/icons';
 import { MetalFields } from '../components/MetalFields';
+import { JewelleryFields } from '../components/JewelleryFields';
 import { formatInr, formatRateValue, formatShortDate, rupeesToPaise } from '../format';
 import {
   ASSET_CATEGORIES,
@@ -49,6 +50,10 @@ import {
   defaultAssetClass,
   isAssetGroup,
   isInvestmentLedgerCategory,
+  jewelleryMetalLabel,
+  jewelleryPurity,
+  jewelleryQualityLabel,
+  jewelleryQualities,
   purityLabel,
   purityOptions,
   statusLabel,
@@ -81,7 +86,8 @@ function AssetTypeIcon({ category }: { category: string }) {
   if (category === 'business') return <IconBusiness size={16} />;
   if (isInvestmentLedgerCategory(category)) return <IconTrendingUp size={16} />;
   if (category === 'fd' || category === 'rd') return <IconWallet size={16} />;
-  if (category === 'gold' || category === 'silver') return <IconCoins size={16} />;
+  if (category === 'gold' || category === 'silver' || category === 'jewellery')
+    return <IconCoins size={16} />;
   if (category === 'bank' || category === 'cash') return <IconWallet size={16} />;
   return <IconFileText size={16} />;
 }
@@ -91,11 +97,16 @@ function assetDetailPath(asset: Asset): string {
 }
 
 function assetGroupOf(asset: Asset) {
+  if (asset.category === 'jewellery') return 'jewellery';
   return assetGroupForClass(assetClass(asset));
 }
 
 /** Absolute gain or loss in rupees (never a percentage, which is misleading for SIPs). */
 function gainLossValue(asset: Asset): { text: string; className: string } {
+  if (!asset.current_value_available) return { text: 'Unavailable', className: 'muted' };
+  if (asset.category === 'jewellery' && asset.invested_paise <= 0) {
+    return { text: '—', className: 'muted' };
+  }
   const gain = asset.current_value_paise - asset.invested_paise;
   if (gain > 0) return { text: `↑ +${formatInr(gain)}`, className: 'gain' };
   if (gain < 0) return { text: `↓ −${formatInr(Math.abs(gain))}`, className: 'loss' };
@@ -199,8 +210,14 @@ export default function AssetsPage() {
       .includes(q);
   });
 
-  const totalValue = filtered.reduce((sum, asset) => sum + asset.current_value_paise, 0);
-  const totalInvested = filtered.reduce((sum, asset) => sum + asset.invested_paise, 0);
+  const totalValue = filtered.reduce(
+    (sum, asset) => sum + (asset.current_value_available ? asset.current_value_paise : 0),
+    0,
+  );
+  const totalInvested = filtered.reduce(
+    (sum, asset) => sum + (asset.current_value_available ? asset.invested_paise : 0),
+    0,
+  );
 
   const groupOptions: TabOption<string>[] = ASSET_GROUPS.map((option) => {
     const count =
@@ -269,9 +286,11 @@ export default function AssetsPage() {
                 ? 'stocks'
                 : group === 'debt'
                   ? 'fd'
-                  : group === 'other'
-                    ? 'gold'
-                    : 'real_estate'
+                  : group === 'jewellery'
+                    ? 'jewellery'
+                    : group === 'other'
+                      ? 'gold'
+                      : 'real_estate'
           }
           onCreated={handleCreated}
           onCancel={closeForm}
@@ -446,7 +465,18 @@ export default function AssetsPage() {
                             )}
                           </td>
                           <td className="num fig">{formatInr(asset.invested_paise)}</td>
-                          <td className="num fig strong">{formatInr(asset.current_value_paise)}</td>
+                          <td className="num fig strong">
+                            {asset.current_value_available ? (
+                              formatInr(asset.current_value_paise)
+                            ) : (
+                              <span
+                                className="muted"
+                                title={asset.valuation_message ?? 'Metal rate unavailable'}
+                              >
+                                Unavailable
+                              </span>
+                            )}
+                          </td>
                           <td className={`num fig gainloss ${change.className}`}>{change.text}</td>
                           <td
                             className={`num fig gainloss ${xirr.className}`}
@@ -521,7 +551,13 @@ export default function AssetsPage() {
                         </div>
                         <div className="mobile-card-side">
                           <div className="mobile-card-value fig">
-                            {formatInr(asset.current_value_paise)}
+                            {asset.current_value_available ? (
+                              formatInr(asset.current_value_paise)
+                            ) : (
+                              <span title={asset.valuation_message ?? 'Metal rate unavailable'}>
+                                Unavailable
+                              </span>
+                            )}
                           </div>
                           <div className={`mobile-card-change fig ${change.className}`}>
                             {change.text}
@@ -579,6 +615,9 @@ function AddAssetForm({
   const [area, setArea] = useState('');
   const [grams, setGrams] = useState('');
   const [purity, setPurity] = useState('999');
+  const [metalType, setMetalType] = useState('gold');
+  const [quality, setQuality] = useState('22K');
+  const [weight, setWeight] = useState('');
   const [acquiredOn, setAcquiredOn] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -595,6 +634,7 @@ function AddAssetForm({
   const isRealEstate = category === 'real_estate';
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
+  const isJewellery = category === 'jewellery';
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
   const needsAcquiredDate = [
@@ -617,11 +657,23 @@ function AddAssetForm({
   }, [category, isMetal, purity]);
 
   const gramsValue = parsePositiveNumber(grams);
-  const selectedRate = isMetal ? metalRateForPurity(metalRates, category, purity) : null;
-  const metalPreviewPaise =
-    isMetal && gramsValue !== null && selectedRate !== null
+  const weightValue = parsePositiveNumber(weight);
+  const jewelleryPurityKey = isJewellery ? jewelleryPurity(metalType, quality) : null;
+  const selectedRate = isJewellery
+    ? jewelleryPurityKey
+      ? metalRateForPurity(metalRates, metalType, jewelleryPurityKey)
+      : null
+    : isMetal
+      ? metalRateForPurity(metalRates, category, purity)
+      : null;
+  const metalPreviewPaise = isJewellery
+    ? weightValue !== null && selectedRate !== null
+      ? metalValuePaise(weightValue, selectedRate)
+      : null
+    : isMetal && gramsValue !== null && selectedRate !== null
       ? metalValuePaise(gramsValue, selectedRate)
       : null;
+  const jewelleryBuyPaise = isJewellery ? (invested.trim() === '' ? 0 : rupeesToPaise(invested)) : null;
 
   // Live total cost for real estate: property price + registration charges + brokerage.
   const parsedBase = invested.trim() === '' ? null : rupeesToPaise(invested);
@@ -652,14 +704,20 @@ function AddAssetForm({
           ? 'Enter the property price in rupees, for example 4500000.'
           : isMetal
             ? 'Enter the purchase price in rupees, for example 84000.'
-            : isBusiness
-              ? 'Enter the opening investment in rupees, for example 1000000.'
-              : isInvestment
-                ? 'Enter the opening contribution in rupees, for example 50000.'
-                : isCash
-                  ? 'Enter the cash balance in rupees, for example 5000.'
-                  : 'Enter the invested amount in rupees, for example 500000.',
+            : isJewellery
+              ? 'Enter the buy price in rupees, or leave it blank.'
+              : isBusiness
+                ? 'Enter the opening investment in rupees, for example 1000000.'
+                : isInvestment
+                  ? 'Enter the opening contribution in rupees, for example 50000.'
+                  : isCash
+                    ? 'Enter the cash balance in rupees, for example 5000.'
+                    : 'Enter the invested amount in rupees, for example 500000.',
       );
+      return;
+    }
+    if (isJewellery && invested.trim() !== '' && investedPaise <= 0) {
+      setError('Enter the buy price as a positive amount in rupees, or leave it blank.');
       return;
     }
 
@@ -695,6 +753,18 @@ function AddAssetForm({
       details.registration_paise = parsedRegistration;
       details.brokerage_paise = parsedBrokerage;
       if (areaValue !== null) details.area_sqft = areaValue;
+    } else if (isJewellery) {
+      if (weightValue === null) {
+        setError('Enter the weight in grams as a positive number, for example 10.');
+        return;
+      }
+      if (!jewelleryQualities(metalType).some((option) => option.value === quality)) {
+        setError('Choose a quality for the selected metal.');
+        return;
+      }
+      details.metal_type = metalType;
+      details.quality = quality;
+      details.weight_gms = weightValue;
     } else if (isMetal) {
       if (gramsValue === null) {
         setError('Enter the weight in grams as a positive number, for example 10.');
@@ -724,9 +794,9 @@ function AddAssetForm({
       name: trimmedName,
       invested_paise: totalInvestedPaise,
     };
-    if (!isBusiness) body.current_value_paise = currentPaise;
+    if (!isBusiness && !isJewellery) body.current_value_paise = currentPaise;
     if (owner) body.owner_allocations = { [owner]: 100 };
-    if (isRealEstate || isMetal || assetClassOverride) body.details = details;
+    if (isRealEstate || isMetal || isJewellery || assetClassOverride) body.details = details;
     if (isMetal) body.current_value_paise = metalPreviewPaise ?? totalInvestedPaise;
     if (acquiredOn) body.acquired_on = acquiredOn;
     if (notes.trim()) body.notes = notes.trim();
@@ -747,11 +817,13 @@ function AddAssetForm({
       <h2 className="serif">Add asset</h2>
       <p className="panel-intro">
         Record something the household owns. For gold and silver, enter grams and purity and the
-        ledger values it from the latest metal rates. For real estate, add registration charges and
-        brokerage and the total cost is worked out for you. For a business, the opening investment
-        is the first ledger entry — add more capital, profit and withdrawals from its capital
-        account. For NPS, EPF, stocks and mutual funds, the opening amount starts an investment
-        account where you can log monthly investments, redemptions and value updates.
+        ledger values it from the latest metal rates. For jewellery, choose the metal, quality and
+        net weight and the item is valued from live rates (photos can be added after saving). For
+        real estate, add registration charges and brokerage and the total cost is worked out for
+        you. For a business, the opening investment is the first ledger entry — add more capital,
+        profit and withdrawals from its capital account. For NPS, EPF, stocks and mutual funds, the
+        opening amount starts an investment account where you can log monthly investments,
+        redemptions and value updates.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -822,6 +894,17 @@ function AddAssetForm({
                 ))}
             </select>
           </Field>
+          {isJewellery && (
+            <JewelleryFields
+              metalType={metalType}
+              onMetalTypeChange={setMetalType}
+              quality={quality}
+              onQualityChange={setQuality}
+              weight={weight}
+              onWeightChange={setWeight}
+              idPrefix="asset-jewellery"
+            />
+          )}
           {isMetal && (
             <MetalFields
               category={category}
@@ -836,29 +919,33 @@ function AddAssetForm({
             label={
               isRealEstate
                 ? 'Property price (₹)'
-                : isMetal
-                  ? 'Purchase price (₹)'
-                  : isBusiness
-                    ? 'Opening investment (₹)'
-                    : isInvestment
-                      ? 'Opening contribution (₹)'
-                      : isCash
-                        ? 'Cash balance (₹)'
-                        : 'Invested amount (₹)'
+                : isJewellery
+                  ? 'Buy price (₹)'
+                  : isMetal
+                    ? 'Purchase price (₹)'
+                    : isBusiness
+                      ? 'Opening investment (₹)'
+                      : isInvestment
+                        ? 'Opening contribution (₹)'
+                        : isCash
+                          ? 'Cash balance (₹)'
+                          : 'Invested amount (₹)'
             }
             htmlFor="asset-invested"
             hint={
               isRealEstate
                 ? 'Base purchase price, before registration and brokerage.'
-                : isMetal
-                  ? 'What you paid for this gold or silver.'
-                  : isBusiness
-                    ? 'First capital you put into this business. Add more later on the business page.'
-                    : isInvestment
-                      ? 'First amount put in. Add monthly investments, redemptions and value updates on its investment page.'
-                      : isCash
-                        ? 'Cash on hand right now. Update it by editing the asset.'
-                        : 'What it cost, including purchase costs.'
+                : isJewellery
+                  ? 'Optional total paid including making charges and GST.'
+                  : isMetal
+                    ? 'What you paid for this gold or silver.'
+                    : isBusiness
+                      ? 'First capital you put into this business. Add more later on the business page.'
+                      : isInvestment
+                        ? 'First amount put in. Add monthly investments, redemptions and value updates on its investment page.'
+                        : isCash
+                          ? 'Cash on hand right now. Update it by editing the asset.'
+                          : 'What it cost, including purchase costs.'
             }
           >
             <input
@@ -872,7 +959,7 @@ function AddAssetForm({
               autoComplete="off"
             />
           </Field>
-          {!isMetal && !isBusiness && !isCash && (
+          {!isMetal && !isJewellery && !isBusiness && !isCash && (
             <Field
               label="Current value (₹)"
               htmlFor="asset-current"
@@ -951,7 +1038,9 @@ function AddAssetForm({
                   ? 'Business start date'
                   : isInvestment
                     ? 'First contribution date'
-                    : 'Acquired on'
+                    : isJewellery
+                      ? 'Purchase date'
+                      : 'Acquired on'
               }
               htmlFor="asset-acquired"
               hint={
@@ -959,9 +1048,11 @@ function AddAssetForm({
                   ? 'Used for XIRR. Tracking from today? Pick today, enter the current balance as both opening contribution and current value, then add monthly contributions on the asset page. For older EPF/NPS, enter the first contribution date and total contributed instead.'
                   : isBusiness
                     ? 'Optional. Defaults to today.'
-                    : needsAcquiredDate
-                      ? 'Required for XIRR. Enter the original purchase date.'
-                      : 'Optional.'
+                    : isJewellery
+                      ? 'Optional. Used for XIRR when a buy price is also entered.'
+                      : needsAcquiredDate
+                        ? 'Required for XIRR. Enter the original purchase date.'
+                        : 'Optional.'
               }
             >
               <input
@@ -984,6 +1075,33 @@ function AddAssetForm({
             />
           </Field>
         </div>
+        {isJewellery && (
+          <p className="hint form-hint">
+            {metalPreviewPaise !== null && selectedRate !== null ? (
+              <>
+                <strong>Current value: {formatInr(metalPreviewPaise)}</strong> (
+                {weightValue} g × {formatRateValue(selectedRate)}/g,{' '}
+                {jewelleryMetalLabel(metalType)} {jewelleryQualityLabel(metalType, quality)}).
+                Updates automatically with live metal rates.
+                {jewelleryBuyPaise !== null && jewelleryBuyPaise > 0 ? (
+                  <>
+                    {' '}
+                    {metalPreviewPaise >= jewelleryBuyPaise
+                      ? `Gain ${formatInr(metalPreviewPaise - jewelleryBuyPaise)} vs buy price.`
+                      : `Loss ${formatInr(jewelleryBuyPaise - metalPreviewPaise)} vs buy price.`}
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <strong>Current value unavailable.</strong>{' '}
+                {jewelleryMetalLabel(metalType)} {quality} rate is not set. Refresh live metal rates
+                or save a manual override in Settings; this item will not count towards net worth
+                until a rate is available.
+              </>
+            )}
+          </p>
+        )}
         {isMetal && (
           <p className="hint form-hint">
             {metalPreviewPaise !== null && selectedRate !== null ? (

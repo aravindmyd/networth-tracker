@@ -47,6 +47,7 @@ const METAL_FIELDS: { key: MetalRateKey; label: string }[] = [
   { key: 'gold22k_per_gram', label: 'Gold 22k' },
   { key: 'gold18k_per_gram', label: 'Gold 18k' },
   { key: 'silver999_per_gram', label: 'Silver 999' },
+  { key: 'platinum999_per_gram', label: 'Platinum 999' },
 ];
 
 type MetalValues = Record<MetalRateKey, string>;
@@ -71,6 +72,7 @@ function metalToValues(rate: MetalRates | null): MetalValues {
     gold22k_per_gram: value(rate?.gold22k_per_gram),
     gold18k_per_gram: value(rate?.gold18k_per_gram),
     silver999_per_gram: value(rate?.silver999_per_gram),
+    platinum999_per_gram: value(rate?.platinum999_per_gram),
   };
 }
 
@@ -1178,7 +1180,7 @@ function MetalRatesSection() {
       setLatest(rate);
       setValues(metalToValues(rate));
       setRefreshNotice(
-        `Live rates refreshed from ${rate.source ?? 'the provider'}. Gold and silver holdings were revalued.`,
+        `Live rates refreshed from ${rate.source ?? 'the provider'}. Gold, silver and jewellery holdings were revalued.`,
       );
     } catch (err) {
       setRefreshError(errorMessage(err));
@@ -1224,12 +1226,14 @@ function MetalRatesSection() {
     <section className="section" id="metal-rates">
       <h2 className="serif">Metal rates</h2>
       <p className="section-intro muted">
-        Latest rates per gram in rupees, used to value gold and silver assets from their grams and
-        purity. Live rates default to GoodReturns retail rates for the configured city (indicative,
-        excluding GST, TCS and making charges) and refresh automatically every day at 10:00 IST; if
-        the spot provider is enabled, international spot × USD/INR is used instead. The source of
-        the latest rate is shown below. A manual override is saved as a new rate entry and revalues
-        holdings immediately.
+        Latest rates per gram in rupees, used to value gold, silver and platinum jewellery and
+        gold/silver assets from their weight and purity/quality. Live rates default to GoodReturns
+        retail rates for the configured city (indicative, excluding GST, TCS and making charges)
+        and refresh automatically every day at 10:00 IST; if the spot provider is enabled,
+        international spot × USD/INR is used instead (platinum is not provided by the spot source,
+        so set a manual platinum rate there). Silver 800 and platinum 950/900 are derived from the
+        999 fine rates. The source of the latest rate is shown below. A manual override is saved as
+        a new rate entry and revalues holdings immediately.
       </p>
 
       {initialLoading ? (

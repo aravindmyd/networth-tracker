@@ -15,6 +15,9 @@ _ISOLATED_ENV = (
     "WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS",
     "WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS",
     "WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS",
+    "WT_UPLOADS_DIR",
+    "WT_UPLOAD_MAX_IMAGES_PER_ASSET",
+    "WT_UPLOAD_MAX_IMAGE_BYTES",
 )
 
 # Root conftest is imported before test modules/subdirectory conftests (including module-level

@@ -23,6 +23,15 @@ export function metalRateForPurity(
     if (rates.silver999_per_gram === null) return null;
     if (purity === '999') return rates.silver999_per_gram;
     if (purity === '925') return (rates.silver999_per_gram * 925) / 999;
+    if (purity === '800') return (rates.silver999_per_gram * 800) / 999;
+    return null;
+  }
+  if (category === 'platinum') {
+    const fine = rates.platinum999_per_gram;
+    if (fine === null || fine === undefined) return null;
+    if (purity === '999') return fine;
+    if (purity === '950') return (fine * 950) / 999;
+    if (purity === '900') return (fine * 900) / 999;
     return null;
   }
   return null;
@@ -31,6 +40,13 @@ export function metalRateForPurity(
 /** Value in paise = grams × rupees-per-gram × 100. */
 export function metalValuePaise(grams: number, ratePerGram: number): number {
   return Math.round(grams * ratePerGram * 100);
+}
+
+export function parseNonNegativeNumber(input: string): number | null {
+  const trimmed = input.trim();
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 export function parsePositiveNumber(input: string): number | null {

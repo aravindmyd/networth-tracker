@@ -59,6 +59,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
 - Normal text and controls keep at least 4.5:1 contrast in default and hover states; placeholder, `kbd`, select-chevron and logo/favicon colours use the primary/muted tokens.
 - Dialogs/bottom sheets and the search palette share a modal stack: only the top dialog handles Escape/Tab, Tab is trapped inside, and focus restores to the trigger. The search palette uses combobox/listbox semantics with `aria-activedescendant` and scrolls the active option into view. Action/account menus support Arrow keys, Home/End and Escape; Tab/Shift+Tab close the menu and move to the next/previous tabbable control (not back to the trigger). Route changes move focus to main content and reset scroll; a skip link jumps to main content. Cmd/Ctrl+K is ignored while a modal or action menu is open and toggles the palette closed when it is open.
 - Form errors (`role="alert"`) and success notices (`role="status"`) are announced by their live roles; they move focus only when a disabled submit dropped focus to `<body>`, never stealing focus from fields or buttons, and effects key on the string message.
+- Image upload/gallery: visible labels for file inputs, `aria-label` on preview/delete buttons, `role="progressbar"` with `aria-valuenow` during upload, error/limit messages in `role="alert"`, image preview in the shared `Sheet` modal (Escape/focus restore), responsive thumbnail grid (1440/1280/1024/768/390), and `alt` text from the original filename. Limits/copy come from `GET /api/v1/uploads/config` (defaults 5 images / 5 MB if unavailable) so env overrides are reflected. Never colour-only: unavailable rates show text, not just a missing ₹0. Jewellery with no buy price shows a note that a buy price is needed before recording a sale.
 - Wide tables scroll inside labelled, keyboard-focusable regions. On mobile, inputs/selects/textarea, the search palette field and owner selector use 16px text; key touch targets (icon/topbar buttons, sheet close, pills, settings-nav links, small buttons, back/card links and `lnk-btn`) are at least 40px, and action-menu items are at least 44px. Inline text links follow their text size.
 
 ## Page coverage
@@ -75,12 +76,20 @@ blue/green/red fills; meaning and hue family stay unchanged.
    gridlines and interactive snapshot tooltips) and recent activity. Month-end snapshots save automatically on the last day of each
    month at 23:55 IST.
 2. **Assets** — summary cards (Total Assets, Total Invested, active count and **Portfolio
-   XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Other), search,
-   status filter, desktop table and mobile cards. Gain/Loss is shown in rupees and XIRR as an
+   XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Jewellery, Other),
+   search, status filter, desktop table and mobile cards. **Jewellery** items show metal type,
+   quality (dependent on metal: gold 22K/24K/18K, silver 999/925/800, platinum 950/999/900),
+   net weight (gms, excluding stones/other materials), optional buy price/purchase date, a
+   live computed value/gain preview, and an explicit "Unavailable" state when the metal rate
+   is missing (never a silent buy-price fallback). Detail shows a gallery with up to 5
+   JPEG/PNG/WebP images (5 MB each), upload progress, preview sheet, delete, and accessible
+   labels; edit/add copy explains the live valuation and optional image upload after saving. Gain/Loss is shown in rupees and XIRR as an
    annualised percentage; each asset also shows its high-level class. FD and RD categories
    are available, and any asset can override its chart class. Allocation classes without a
    dedicated pill (Gold & Silver, Cash) drill into the **Other** group (`?category=other`),
-   and the donut/legend action text says "View assets in Other" for them.
+   and the donut/legend action text says "View assets in Other" for them. Jewellery uses the
+   Gold & Silver chart class by default (honoring `details.asset_class` overrides) and has its
+   own Assets filter pill (`?category=jewellery`).
    - XIRR requires a purchase/opening date (or dated contribution history) and at least 30
      days of history; otherwise it shows “—” with a tooltip instead of an absurd one-day
      annualised figure.

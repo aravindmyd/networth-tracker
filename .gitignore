@@ -8,11 +8,13 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Database (local dev SQLite / backups)
+# Database (local dev SQLite / backups) and uploaded asset images
 *.db
 *.db-journal
 *.sqlite3
 backups/
+data/
+uploads/
 
 # Env / secrets / certificates
 .env

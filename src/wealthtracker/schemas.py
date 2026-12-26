@@ -25,6 +25,7 @@ class AssetCategory(StrEnum):
     rd = "rd"
     gold = "gold"
     silver = "silver"
+    jewellery = "jewellery"
     stocks = "stocks"
     mutual_funds = "mutual_funds"
     bank = "bank"
@@ -90,6 +91,27 @@ class AssetOut(BaseModel):
     # business; sold/archived assets keep their real age but are never stale.
     valuation_age_days: int | None = None
     valuation_stale: bool = False
+    # False when a live-priced asset (jewellery) cannot be valued because its metal rate is
+    # missing; current_value_paise is then 0 and excluded from net worth. valuation_message
+    # explains how to fix it (refresh rates or save a manual override in Settings).
+    current_value_available: bool = True
+    valuation_message: str | None = None
+
+
+class AssetImageOut(BaseModel):
+    id: int
+    asset_id: int
+    original_name: str
+    content_type: str
+    size_bytes: int
+    sort_order: int
+    created_at: datetime
+    url: str
+
+
+class UploadConfigOut(BaseModel):
+    upload_max_images_per_asset: int
+    upload_max_image_bytes: int
 
 
 class ValuationCreate(BaseModel):
@@ -455,6 +477,7 @@ class MetalRateOverride(BaseModel):
     gold22k_per_gram: str | None = None
     gold18k_per_gram: str | None = None
     silver999_per_gram: str | None = None
+    platinum999_per_gram: str | None = None
 
 
 class MetalRateOut(BaseModel):
@@ -465,6 +488,7 @@ class MetalRateOut(BaseModel):
     gold22k_per_gram: float | None
     gold18k_per_gram: float | None
     silver999_per_gram: float | None
+    platinum999_per_gram: float | None = None
     source: str | None
     override: bool
 
@@ -792,6 +816,14 @@ class ExportInvestmentTransaction(TransferModel):
     note: str | None = None
 
 
+class ExportAssetImage(TransferModel):
+    original_name: str = "image"
+    content_type: str
+    size_bytes: int = 0
+    sort_order: int = 0
+    created_at: datetime | None = None
+
+
 class ExportAsset(TransferModel):
     category: str
     name: str
@@ -804,6 +836,7 @@ class ExportAsset(TransferModel):
     status: str = "active"
     notes: str | None = None
     details: dict = Field(default_factory=dict)
+    images: list[ExportAssetImage] = Field(default_factory=list)
     valuations: list[ExportValuation] = Field(default_factory=list)
     disposals: list[ExportDisposal] = Field(default_factory=list)
     business_transactions: list[ExportBusinessTransaction] = Field(default_factory=list)
