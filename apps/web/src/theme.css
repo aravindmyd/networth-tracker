@@ -5873,3 +5873,113 @@ a.reminder-row:hover .reminder-title {
     margin-left: 0;
   }
 }
+
+/* --- Investment per-member sub-ledgers --- */
+
+.member-ledgers-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+
+.member-ledgers-head .hint {
+  max-width: 72ch;
+  margin-top: 4px;
+}
+
+.member-ledgers-note,
+.member-ledgers-empty {
+  margin: 12px 0 0;
+}
+
+.member-ledgers-tabs {
+  margin-top: 14px;
+  gap: 2px 20px;
+}
+
+.member-ledgers-tabs .tab {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.member-ledger-share {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.member-ledgers-tabs .tab.current .member-ledger-share {
+  color: var(--primary);
+}
+
+.member-ledger-inactive {
+  min-height: 20px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+
+.member-ledger-panel {
+  min-width: 0;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.member-ledger-panel:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.member-ledger-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.member-ledger-meta {
+  margin-top: 2px;
+}
+
+.member-ledger-stats {
+  margin-top: 16px;
+}
+
+.member-ledger-tally {
+  margin-top: 12px;
+}
+
+.member-ledger-statement-head {
+  margin-top: 20px;
+}
+
+.member-ledger-statement-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.member-ledger-table {
+  min-width: 640px;
+}
+
+.member-ledger-coverage {
+  margin-top: 10px;
+}
+
+@media (max-width: 640px) {
+  .member-ledgers-tabs {
+    gap: 0 14px;
+  }
+
+  .member-ledger-table {
+    min-width: 560px;
+  }
+}

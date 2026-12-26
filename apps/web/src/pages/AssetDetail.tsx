@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import {
   api,
@@ -10,6 +10,7 @@ import {
   type BusinessSummary,
   type BusinessTransaction,
   type BusinessTransactionKind,
+  type InvestmentMemberLedgers,
   type InvestmentSummary,
   type InvestmentTransaction,
   type InvestmentTransactionKind,
@@ -66,6 +67,13 @@ import {
   realEstateValuePaise,
   upsertRateHistory,
 } from '../realEstate';
+import {
+  nextMemberTabIndex,
+  ownershipNotice,
+  pruneSelectedMember,
+  resolveMemberLedger,
+  xirrCoverageCaption,
+} from '../investmentLedger';
 import { useApi } from '../useApi';
 
 function detailNumber(details: Record<string, unknown> | undefined, key: string): number | null {
@@ -2277,6 +2285,16 @@ function InvestmentPanel({
     error,
     reload,
   } = useApi<InvestmentSummary>(() => api.getInvestmentSummary(asset.id), [asset.id]);
+  const {
+    data: memberLedgers,
+    loading: memberLoading,
+    error: memberError,
+    reload: reloadMemberLedgers,
+  } = useApi<InvestmentMemberLedgers>(
+    () => api.getInvestmentMemberLedgers(asset.id),
+    [asset.id, asset.owner_allocations],
+  );
+  const [selectedMember, setSelectedMember] = useState<string | null>(null);
   const [kind, setKind] = useState<InvestmentTransactionKind>('investment');
   const [amount, setAmount] = useState('');
   const [onDate, setOnDate] = useState(todayISO());
@@ -2306,6 +2324,17 @@ function InvestmentPanel({
   const [confirmMonthly, setConfirmMonthly] = useState(false);
 
   const today = todayISO();
+  const memberList = memberLedgers?.members ?? [];
+  const activeMember = resolveMemberLedger(memberList, selectedMember);
+  const activeMemberIndex = activeMember
+    ? memberList.findIndex((member) => member.owner === activeMember.owner)
+    : -1;
+  const memberOwnershipNotice = memberLedgers
+    ? ownershipNotice(memberLedgers.ownership_state, memberLedgers.reconciliation)
+    : null;
+  const memberXirrCaption = activeMember
+    ? xirrCoverageCaption(activeMember.xirr_covered, activeMember.xirr_cash_flow_count)
+    : '';
   const monthlyPlan = summary?.monthly_plan;
   const monthKey = monthlyPlan?.month ?? today.slice(0, 7);
   const monthLabel = formatMonth(monthKey);
@@ -2341,6 +2370,34 @@ function InvestmentPanel({
       setConfirmMonthly(false);
     }
   }, [monthlyPlanStatus, active, monthlyAmount]);
+
+  useEffect(() => {
+    setSelectedMember(null);
+  }, [asset.id]);
+
+  useEffect(() => {
+    if (!memberLedgers) return;
+    const nextSelected = pruneSelectedMember(memberLedgers.members, selectedMember);
+    if (nextSelected !== selectedMember) setSelectedMember(nextSelected);
+  }, [memberLedgers, selectedMember]);
+
+  function selectMemberTab(index: number, focus = false) {
+    const member = memberList[index];
+    if (!member) return;
+    setSelectedMember(member.owner);
+    if (focus) {
+      window.requestAnimationFrame(() => {
+        document.getElementById(`investment-member-tab-${index}`)?.focus();
+      });
+    }
+  }
+
+  function handleMemberTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
+    const nextIndex = nextMemberTabIndex(event.key, index, memberList.length);
+    if (nextIndex === null) return;
+    event.preventDefault();
+    selectMemberTab(nextIndex, true);
+  }
 
   const monthOptions = Array.from(
     new Set((summary?.transactions ?? []).map((item) => item.on.slice(0, 7))),
@@ -2400,6 +2457,7 @@ function InvestmentPanel({
       setNotice('Ledger entry updated.');
       setEditingTxn(null);
       reload();
+      reloadMemberLedgers();
       onAssetChanged();
     } catch (err) {
       setEditError(errorMessage(err));
@@ -2419,6 +2477,7 @@ function InvestmentPanel({
       if (editingTxn?.id === item.id) setEditingTxn(null);
       setNotice('Ledger entry removed. Invested cost, value and returns were recalculated.');
       reload();
+      reloadMemberLedgers();
       onAssetChanged();
     } catch (err) {
       setEditError(errorMessage(err));
@@ -2456,6 +2515,7 @@ function InvestmentPanel({
       setNote('');
       setFormNotice(message);
       reload();
+      reloadMemberLedgers();
       onAssetChanged();
     } catch (err) {
       setFormError(errorMessage(err));
@@ -2506,6 +2566,7 @@ function InvestmentPanel({
       });
       setConfirmMonthly(false);
       reload();
+      reloadMemberLedgers();
       onAssetChanged();
     } catch (err) {
       setMonthlyError(errorMessage(err));
@@ -2563,6 +2624,254 @@ function InvestmentPanel({
             {formatInr(summary.invested_paise)}
           </p>
           {notice && <Notice>{notice}</Notice>}
+
+          <section
+            id="investment-member-ledgers"
+            className="panel member-ledgers"
+            aria-labelledby="investment-member-ledgers-title"
+          >
+            <div className="member-ledgers-head">
+              <div>
+                <h3 id="investment-member-ledgers-title" className="serif form-subhead">
+                  By family member
+                </h3>
+                <p className="hint">
+                  Member sub-ledgers apply the current ownership split to every historical
+                  entry; edit ownership from Edit asset.
+                </p>
+              </div>
+              {memberLedgers && (
+                <span className="tag">
+                  {memberLedgers.ownership_state === 'allocated'
+                    ? `${memberLedgers.member_count} member${memberLedgers.member_count === 1 ? '' : 's'}`
+                    : memberLedgers.ownership_state === 'unassigned'
+                      ? 'Unassigned'
+                      : memberLedgers.ownership_state === 'partial'
+                        ? 'Partial ownership'
+                        : 'Over-allocated'}
+                </span>
+              )}
+            </div>
+
+            {memberLoading && !memberLedgers && (
+              <Loading label="Loading member sub-ledgers…" />
+            )}
+            {memberError && (
+              <ErrorBlock message={memberError} onRetry={reloadMemberLedgers} />
+            )}
+
+            {memberLedgers && memberList.length === 0 && (
+              <div role="status">
+                <p className="state-note member-ledgers-empty">
+                  {memberLedgers.ownership_state === 'unassigned'
+                    ? 'Unassigned — this account has no family-member shares, so there are no member sub-ledgers. The household ledger above still includes it; use Edit asset to allocate ownership shares.'
+                    : memberLedgers.filtered_owner
+                      ? `No member sub-ledger matches “${memberLedgers.filtered_owner}”.`
+                      : 'No member sub-ledgers are available for this ownership split.'}
+                </p>
+              </div>
+            )}
+
+            {memberLedgers && memberList.length > 0 && (
+              <>
+                {memberOwnershipNotice && (
+                  <p className="state-note member-ledgers-note">{memberOwnershipNotice}</p>
+                )}
+                <div
+                  className="tabs member-ledgers-tabs"
+                  role="tablist"
+                  aria-label="Family member investment sub-ledgers"
+                >
+                  {memberList.map((member, index) => {
+                    const selected = member.owner === activeMember?.owner;
+                    return (
+                      <button
+                        key={member.owner}
+                        id={`investment-member-tab-${index}`}
+                        type="button"
+                        role="tab"
+                        className={`tab${selected ? ' current' : ''}`}
+                        aria-selected={selected}
+                        aria-controls="investment-member-panel"
+                        tabIndex={selected ? 0 : -1}
+                        onClick={() => selectMemberTab(index)}
+                        onKeyDown={(event) => handleMemberTabKeyDown(event, index)}
+                      >
+                        <span>{member.owner}</span>
+                        <span className="member-ledger-share">{member.share_pct}</span>
+                        {!member.owner_active && (
+                          <span className="tag member-ledger-inactive">Inactive</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeMember && activeMemberIndex >= 0 && (
+                  <div
+                    id="investment-member-panel"
+                    className="member-ledger-panel"
+                    role="tabpanel"
+                    aria-labelledby={`investment-member-tab-${activeMemberIndex}`}
+                    tabIndex={0}
+                  >
+                    <div className="member-ledger-heading">
+                      <div>
+                        <h4 className="member-ledger-name">{activeMember.owner}</h4>
+                        <p className="hint member-ledger-meta">
+                          {activeMember.share_pct} ownership share
+                          {!activeMember.owner_active ? ' · inactive owner' : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="stat-strip member-ledger-stats">
+                      <div className="stat">
+                        <div className="stat-fig serif fig">
+                          {formatInr(activeMember.current_value_paise)}
+                        </div>
+                        <p className="stat-caption muted">share value</p>
+                      </div>
+                      <div className="stat">
+                        <div className="stat-fig serif fig">
+                          {formatInr(activeMember.invested_paise)}
+                        </div>
+                        <p className="stat-caption muted">
+                          invested cost · {formatInr(activeMember.total_contributions_paise)}{' '}
+                          contributed
+                        </p>
+                      </div>
+                      <div className="stat">
+                        <div
+                          className={`stat-fig serif fig${
+                            activeMember.gain_paise > 0
+                              ? ' credit'
+                              : activeMember.gain_paise < 0
+                                ? ' debit'
+                                : ''
+                          }`}
+                        >
+                          {formatInr(activeMember.gain_paise)}
+                        </div>
+                        <p className="stat-caption muted">
+                          total gain · simple return {activeMember.simple_return_pct ?? '—'}
+                        </p>
+                      </div>
+                      <div className="stat">
+                        <div className="stat-fig serif fig">
+                          {activeMember.xirr_pct ?? '—'}
+                        </div>
+                        <p className="stat-caption muted">XIRR — {memberXirrCaption}</p>
+                      </div>
+                    </div>
+
+                    <p className="hint business-tally member-ledger-tally">
+                      Contributed {formatInr(activeMember.total_contributions_paise)} · redeemed{' '}
+                      {formatInr(activeMember.total_redemptions_paise)} · realised gain{' '}
+                      {formatInr(activeMember.total_realised_gain_paise)} · remaining cost{' '}
+                      {formatInr(activeMember.invested_paise)}
+                    </p>
+
+                    <div className="statement-head member-ledger-statement-head">
+                      <h5 className="serif form-subhead member-ledger-statement-title">
+                        Member statement
+                      </h5>
+                      <span className="muted statement-caption">
+                        Read-only · newest first · scaled from the household ledger at the
+                        member's current share
+                      </span>
+                    </div>
+
+                    {activeMember.transactions.length === 0 ? (
+                      <p className="state-note">No ledger entries recorded for this member yet.</p>
+                    ) : (
+                      <div
+                        className="table-scroll"
+                        role="region"
+                        aria-label={`${activeMember.owner} investment sub-ledger statement`}
+                        tabIndex={0}
+                      >
+                        <table
+                          className="ledger-table statement-table member-ledger-table"
+                          aria-label={`${activeMember.owner} investment sub-ledger statement`}
+                        >
+                          <thead>
+                            <tr>
+                              <th>Date</th>
+                              <th>Entry</th>
+                              <th className="num">Amount</th>
+                              <th className="num">Invested</th>
+                              <th className="num">Value after</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {activeMember.transactions
+                              .slice()
+                              .reverse()
+                              .map((item) => {
+                                const delta = item.amount_delta_paise;
+                                const amountClass =
+                                  item.kind === 'redemption' ||
+                                  (item.kind === 'value_update' && delta < 0)
+                                    ? 'debit'
+                                    : item.kind === 'value_update' && delta > 0
+                                      ? 'credit'
+                                      : '';
+                                const amountText =
+                                  delta > 0
+                                    ? `+${formatInr(delta)}`
+                                    : delta < 0
+                                      ? `−${formatInr(Math.abs(delta))}`
+                                      : formatInr(0);
+                                return (
+                                  <tr key={item.id}>
+                                    <td className="fig">{formatDate(item.on)}</td>
+                                    <td className="statement-entry">
+                                      <div>{investmentKindLabel(item.kind)}</div>
+                                      {item.kind === 'value_update' && (
+                                        <div className="muted statement-note">
+                                          new value {formatInr(item.amount_paise)}
+                                        </div>
+                                      )}
+                                      {item.kind === 'redemption' &&
+                                        item.realised_gain_paise !== 0 && (
+                                          <div className="muted statement-note">
+                                            realised{' '}
+                                            {item.realised_gain_paise > 0 ? 'gain' : 'loss'}{' '}
+                                            {formatInr(Math.abs(item.realised_gain_paise))}
+                                          </div>
+                                        )}
+                                      {item.note && (
+                                        <div className="muted statement-note">{item.note}</div>
+                                      )}
+                                    </td>
+                                    <td className={`fig num ${amountClass}`}>{amountText}</td>
+                                    <td className="fig num">
+                                      {formatInr(item.invested_after_paise)}
+                                    </td>
+                                    <td className="fig num" style={{ fontWeight: 600 }}>
+                                      {formatInr(item.value_after_paise)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <p className="hint member-ledger-coverage">
+                      {activeMember.transactions.length} household{' '}
+                      {activeMember.transactions.length === 1 ? 'entry' : 'entries'} allocated
+                      to {activeMember.owner} · {memberLedgers.xirr_member_count} of{' '}
+                      {memberLedgers.member_count} member
+                      {memberLedgers.member_count === 1 ? '' : 's'} with an XIRR solution.
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
 
           <section className="panel monthly-plan" aria-label="Monthly investment">
             <div className="monthly-plan-head">

@@ -137,6 +137,21 @@ blue/green/red fills; meaning and hue family stay unchanged.
      focused on the ownership editor. Existing single-owner assets keep a one-row Owner/Share
      editor with an Unassigned option; multi-owner assets use Owner/Share rows with Add owner,
      Remove, live total feedback and Make unassigned.
+   - **Investment member sub-ledgers** (NPS/EPF/stocks/mutual funds, issue #39): the Investment
+     account section adds a **By family member** bordered panel below the household stats/tally.
+     Member tabs use `role="tablist"`/`role="tab"` roving tabindex (Left/Right/Up/Down,
+     Home/End, Enter/Space/click), show owner + share % and an `Inactive` tag for inactive
+     owners; the selected `role="tabpanel"` shows share value, invested cost/contributed, total
+     gain/simple return, XIRR with a dated-flow/unavailable caption, a contributed/redeemed/
+     realised/remaining-cost tally, and a read-only newest-first member statement table
+     (Date, Entry, Amount, Invested, Value after). The copy states that current ownership
+     scales every historical entry. Explicit states: **Unassigned** message with no tabs (the
+     household ledger above stays unchanged), legacy partial/over-allocated reconciliation
+     note, no-entries state, loading and error/retry states; archived assets still show the
+     read-only panel. The section uses the existing card/theme tokens, no new UI library, wraps
+     tabs and stat strips at 1440/1280/1024/768/390 with no page horizontal overflow (wide
+     member tables scroll in a labelled keyboard-focusable region), and updates on reload after
+     ownership changes elsewhere.
 3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
    **Last Payment / Closed** date column (last payment for active loans, closing date for closed

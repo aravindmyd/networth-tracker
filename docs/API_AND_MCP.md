@@ -717,6 +717,72 @@ asset plan, this month's ledger rows and the marker:
   so users can record, adjust or remove monthly contributions manually. Manual entry dates,
   ledger replay/redemption validation and active-asset rules are unchanged.
 
+### Per-member investment sub-ledgers (issue #39, no migration)
+
+Investment-ledger accounts (`nps`, `epf`, `stocks`, `mutual_funds`) expose derived per-family-
+member sub-ledgers from the existing household ledger plus the asset's current
+`owner_allocations`. No schema change/migration and no export format change: JSON/CSV exports
+still contain only `owner_allocations` and `investment_transactions`, and member breakdowns are
+recomputed on read (so imports derive the same breakdown from stored data).
+
+```sh
+# All member sub-ledgers for the asset (household + members + reconciliation)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger"
+
+# Alias path (same response)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger/member-ledgers"
+
+# Optional case-insensitive owner filter: narrows members only; household/reconciliation stay full
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=jothika"
+```
+
+- **Routes:** `GET /api/v1/assets/{id}/investment-ledger` and alias
+  `GET /api/v1/assets/{id}/investment-ledger/member-ledgers`, optional `?owner=<name>`.
+  Read-only, household-scoped. Cookie sessions and bearer tokens with `wealth:read` are accepted
+  (write-only bearer -> 403 `insufficient_scope`); no CSRF required for GET, no audit emitted.
+  Missing/cross-household asset -> 404 `asset not found`; non-ledger category -> 400
+  `investment ledger is only available for NPS, EPF, stocks and mutual funds`. Archived/sold
+  ledger assets remain readable. Existing `GET /assets/{id}/investment` is unchanged.
+- **Response shape:** `asset_id`, `asset_name`, `category`, `status`, `as_of`,
+  `ownership_state` (`unassigned` | `allocated` | `partial` | `over_allocated`),
+  `filtered_owner`, `member_count`, `xirr_member_count`, `household`, `members`, and
+  `reconciliation`. `household` has the same ledger totals as `GET /assets/{id}/investment`
+  (`total_contributions_paise`, `total_redemptions_paise`, `total_realised_gain_paise`,
+  `invested_paise`, `current_value_paise`, `gain_paise`, `simple_return_pct`, `xirr_pct`) plus
+  `xirr_cash_flow_count` and `xirr_covered`. Each member has `owner`, `share_pct` (e.g.
+  `"60.0%"`), `owner_active`, the same totals/return fields, coverage fields, and
+  `transactions` rows (`id`, `kind`, `on`, `amount_paise`, `note`, `invested_after_paise`,
+  `value_after_paise`, `amount_delta_paise`, `realised_gain_paise`; value updates use the
+  member's new value as `amount_paise`). `reconciliation` has `share_total_pct`,
+  `unallocated_share_pct`, member value/invested totals, value/invested/contributions/
+  redemptions/gain differences, and `reconciles`.
+- **Ownership semantics:** historical member flows are scaled by the asset's **current**
+  ownership split on every read (same convention as `?owner=` net worth/asset-list scaling);
+  editing `owner_allocations` via `PATCH /assets/{id}`, `PATCH /assets/{id}/owners`, the UI or
+  import immediately rescales member flows while household totals and historical snapshots stay
+  unchanged. There is no per-entry owner attribution stored.
+- **Reconciliation/rounding:** for validated splits totaling 100%, each flow is assigned by
+  deterministic largest remainder (sorted owner names; ties to alphabetically earlier owner),
+  redemption cost basis is allocated by member cost, redemptions/value losses are capped at the
+  member's available balance before overflow redistribution, and all member totals sum penny-
+  exact to the household ledger (`reconciles: true`, all difference fields `0`). Unassigned `{}`
+  returns `members: []` with household unchanged and `unallocated_share_pct: "100.0%"`.
+  Legacy JSON-imported partial allocations attribute only their ownership fraction, scale
+  redemption cost removal by the same factor, and leave the remainder unallocated (`partial`,
+  `reconciles: false`); legacy totals above 100% are normalised proportionally
+  (`over_allocated`) so members never exceed the household ledger. Reconciliation and member
+  `share_pct` values preserve fractional precision instead of rounding away remainders (e.g.
+  `"99.99%"` with `"0.01%"` unallocated, or `"100.04%"` over-allocated). Inactive owners remain
+  in their member list with `owner_active: false`. Optional `?owner=` matches case-insensitively
+  and affects only `members`/`member_count`/`xirr_member_count`; reconciliation always describes
+  the full split.
+- **XIRR:** each member's XIRR uses the same `domain/returns.py` money-weighted methodology on
+  scaled dated flows (contributions out, redemptions in, terminal member value as business
+  today; value updates are not cash flows). No solution returns `xirr_pct: null` (UI `—`) with
+  `xirr_covered: false`; `xirr_cash_flow_count` reports dated flows considered (including the
+  terminal value when positive) and `xirr_member_count` counts returned members with a
+  solution. Full specification and edge-case details: `docs/INVESTMENT_LEDGER.md` §3.4/§4.
+
 ## MCP server
 
 - **Endpoint:** `https://<your-host>/mcp/` (Streamable HTTP transport; the app redirects

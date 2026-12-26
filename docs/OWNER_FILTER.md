@@ -23,7 +23,7 @@ the business page that is always shared across all members.
   (monthly snapshots and activity are household-level; History shows a note when a member filter
   is active). Activity on the Dashboard is household-level; the net-worth chart is hidden in a
   member view as before.
-- Detail pages (`/assets/:id`, `/loans/:id`) always load the full record, not a scaled list view.
+- Detail pages (`/assets/:id`, `/loans/:id`) always load the full record, not a scaled list view. Investment-account detail also shows derived per-member sub-ledgers scaled by the current split on read (`GET /assets/{id}/investment-ledger`); household totals stay full.
 
 ## 2. API owner parameters
 

@@ -768,6 +768,64 @@ class InvestmentSummaryOut(BaseModel):
     monthly_plan: MonthlyInvestmentPlanOut
 
 
+class InvestmentLedgerTotalsOut(BaseModel):
+    total_contributions_paise: int
+    total_redemptions_paise: int
+    total_realised_gain_paise: int
+    invested_paise: int
+    current_value_paise: int
+    gain_paise: int
+    simple_return_pct: str | None
+    xirr_pct: str | None
+    xirr_cash_flow_count: int
+    xirr_covered: bool
+
+
+class InvestmentMemberLedgerOut(BaseModel):
+    owner: str
+    share_pct: str
+    owner_active: bool
+    total_contributions_paise: int
+    total_redemptions_paise: int
+    total_realised_gain_paise: int
+    invested_paise: int
+    current_value_paise: int
+    gain_paise: int
+    simple_return_pct: str | None
+    xirr_pct: str | None
+    xirr_cash_flow_count: int
+    xirr_covered: bool
+    transactions: list[InvestmentTransactionOut]
+
+
+class InvestmentLedgerReconciliationOut(BaseModel):
+    share_total_pct: str
+    unallocated_share_pct: str
+    member_current_value_total_paise: int
+    member_invested_total_paise: int
+    value_difference_paise: int
+    invested_difference_paise: int
+    contributions_difference_paise: int
+    redemptions_difference_paise: int
+    gain_difference_paise: int
+    reconciles: bool
+
+
+class InvestmentMemberLedgersOut(BaseModel):
+    asset_id: int
+    asset_name: str
+    category: str
+    status: str
+    as_of: date
+    ownership_state: Literal["unassigned", "allocated", "partial", "over_allocated"]
+    filtered_owner: str | None
+    member_count: int
+    xirr_member_count: int
+    household: InvestmentLedgerTotalsOut
+    members: list[InvestmentMemberLedgerOut]
+    reconciliation: InvestmentLedgerReconciliationOut
+
+
 # --- Import / export ---
 
 EXPORT_FORMAT = "wealthtracker.export"
