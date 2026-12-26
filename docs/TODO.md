@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (after UI refresh, home-lab installer and import/export work).
+**Last updated:** 2026-12-26 (after UI refresh, home-lab installer, import/export and sessions UI work).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -80,13 +80,13 @@ MCP before it.
 - [ ] Audit forms and feedback: labels, validation messages, submit/loading/disabled states,
   success notices, confirmation dialogs, empty states, API error presentation, focus
   management after dialogs/route changes, keyboard navigation, aria labels for charts/meters.
-- [ ] Add a **Settings → Sessions** UI (the API `GET /auth/sessions`,
+- [x] Add a **Settings → Sessions** UI (the API `GET /auth/sessions`,
   `DELETE /auth/sessions/{id}` already exists) so users can review/revoke devices.
-- [ ] Improve Settings information architecture if needed (Owners, Custom views, Income,
+- [x] Improve Settings information architecture if needed (Owners, Custom views, Income,
   Metal rates, Change password, Sessions; later Agent access/Import-Export).
 - [ ] Re-run headless Chromium UI smoke (desktop + 390px, 0 page errors) and record in
   `docs/VALIDATION.md`. Automated Playwright E2E is a separate later item.
-- [ ] Check login/register UX copy for password policy and rate-limit feedback; ensure
+- [x] Check login/register UX copy for password policy and rate-limit feedback; ensure
   legacy short-password users can still sign in and are guided to change it.
 - [ ] Fix any bugs found without hiding them (add regression notes/tests where possible).
 
@@ -161,7 +161,9 @@ CSV/Excel importers remain.
   enumeration; also consider forced rotation for legacy weak passwords.
 - [ ] **TOTP 2FA + recovery codes** (enrollment, verification at login, disable/regenerate,
   audit; UI in Settings).
-- [ ] **Session-management UI** (tracked under UI/UX; keep API integration).
+- [x] **Session-management UI** (Settings → Sessions): lists current/active/revoked/expired
+  sessions with created/expiry timestamps, IP and user-agent; marks the current device and
+  revokes other active sessions with busy/error/success states. Keeps API integration.
 - [ ] **Shared rate-limit store** for multi-worker deployments (Redis/Postgres) and optional
   per-account lockout/notification; current limiter is in-process single-worker only.
 - [ ] Dependency/security scanning in CI (e.g. pip/npm audit or Dependabot), SBOM/image

@@ -8,7 +8,8 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 ### Added
 
-- **Configurable GoodReturns city**: `WT_METAL_GOODRETURNS_CITY` (default `chennai`) accepts a validated/normalised city slug (repeated/leading/trailing hyphens collapsed/stripped) and derives the GoodReturns gold and silver URLs; explicit `WT_METAL_GOODRETURNS_GOLD_URL`/`WT_METAL_GOODRETURNS_SILVER_URL` overrides still take precedence per metal. `MetalRate.source` reflects the configured city (or the custom hostname for non-GoodReturns gold URL overrides; silver-only overrides do not change it), Docker Compose passes the setting through, the Settings copy no longer hardcodes Chennai (the screen shows the latest stored source), and `.env.example`/configuration docs are updated. **Upgrade note:** older `.env` files may pin both URLs to Chennai; delete or blank those legacy `WT_METAL_GOODRETURNS_*_URL` lines before relying on `WT_METAL_GOODRETURNS_CITY`, then refresh and check the source label in Settings.
+- **Settings → Sessions**: list current, active, revoked and expired sessions with created/expiry timestamps (IST), IP and user-agent, mark the current device, and revoke other active sessions after inline confirmation with busy/success/error feedback.
+- **Settings section navigator**: compact in-page anchor chips for every Settings section with consistent ids (`#household`, `#owners`, `#views`, `#income`, `#metal-rates`, `#import-export`, `#sessions`, `#change-password`, `#agent`), preserving existing deep links on desktop and mobile.
 - **Import & export**: Settings section and REST endpoints for full versioned JSON household backup/restore (`GET /api/v1/export`, `POST /api/v1/import` with additive merge or confirmed atomic replace) and per-module CSV exports (`GET /api/v1/export/{module}.csv`). Excludes auth/session/agent secrets, guards CSV formula injection, validates before writing, records `import.completed`, and documents formats/merge vs replace in `docs/IMPORT_EXPORT.md`.
 - **Gold-loan interest accrual**: payments clear simple interest accrued on the outstanding
   principal for the days since the last payment (actual/365) before reducing principal;
@@ -57,6 +58,7 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 ### Changed
 
+- **Sign-in UX copy**: login, register and change-password guidance explains the 12–128 character policy; the login page notes that older shorter passwords still work and guides weak ones to Settings → Change password; HTTP 429 rate-limit errors include the `Retry-After` wait time.
 - **Dashboard** compares Net Worth, Total Assets, Total Liabilities and Total Invested with
   the previous month-end snapshot, and groups asset allocation by high-level asset class.
 - **Assets** now shows Gain/Loss in rupees and XIRR instead of a misleading gain percentage;

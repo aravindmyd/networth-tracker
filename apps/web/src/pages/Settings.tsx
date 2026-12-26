@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
 } from 'react';
@@ -15,6 +16,7 @@ import {
   type MetalRates,
   type MetalOverrideInput,
   type Owner,
+  type Session,
 } from '../api';
 import { useAuth } from '../auth';
 import { ImportExportSection } from '../components/ImportExport';
@@ -29,6 +31,7 @@ import {
 import {
   currentMonthKolkata,
   formatDate,
+  formatDateTime,
   formatInr,
   formatMonth,
   formatRateValue,
@@ -46,6 +49,18 @@ const METAL_FIELDS: { key: MetalRateKey; label: string }[] = [
 ];
 
 type MetalValues = Record<MetalRateKey, string>;
+
+const SETTINGS_SECTIONS = [
+  { id: 'household', label: 'Household' },
+  { id: 'owners', label: 'Family members' },
+  { id: 'views', label: 'Custom views' },
+  { id: 'income', label: 'Monthly income' },
+  { id: 'metal-rates', label: 'Metal rates' },
+  { id: 'import-export', label: 'Import & export' },
+  { id: 'sessions', label: 'Sessions' },
+  { id: 'change-password', label: 'Change password' },
+  { id: 'agent', label: 'Agent access' },
+] as const;
 
 function metalToValues(rate: MetalRates | null): MetalValues {
   const value = (input: number | null | undefined) =>
@@ -87,7 +102,15 @@ export default function SettingsPage() {
     <div className="page settings-page">
       <PageHead title="Settings" />
 
-      <section className="section section-flush">
+      <nav className="settings-nav" aria-label="Settings sections">
+        {SETTINGS_SECTIONS.map((section) => (
+          <a key={section.id} href={`#${section.id}`} className="settings-nav-link">
+            {section.label}
+          </a>
+        ))}
+      </nav>
+
+      <section className="section section-flush" id="household">
         <h2 className="serif">Household</h2>
         <dl className="kv settings-kv">
           <div className="kv-row">
@@ -114,6 +137,12 @@ export default function SettingsPage() {
       <IncomeSection />
       <MetalRatesSection />
       <ImportExportSection />
+      <SessionsSection
+        onSignOut={handleLogout}
+        loggingOut={loggingOut}
+        logoutError={logoutError}
+      />
+      <ChangePasswordSection />
 
       <section className="section" id="agent">
         <h2 className="serif">Agent access</h2>
@@ -142,21 +171,6 @@ export default function SettingsPage() {
           revoke agent access here. Entries written by an agent will show a marker like{' '}
           <span className="agent">Claude, agent</span> in the activity feed.
         </p>
-      </section>
-
-      <ChangePasswordSection />
-
-      <section className="section session-section">
-        <h2 className="serif">Session</h2>
-        <p className="section-intro muted">
-          Signed in as {user?.email}. Signing out ends this session on this device.
-        </p>
-        <div className="form-actions">
-          <button type="button" className="btn-quiet" onClick={handleLogout} disabled={loggingOut}>
-            {loggingOut ? 'Signing out…' : 'Sign out'}
-          </button>
-        </div>
-        {logoutError && <ErrorNote message={logoutError} />}
       </section>
     </div>
   );
@@ -201,6 +215,7 @@ function ChangePasswordSection() {
         current_password: currentPassword,
         new_password: newPassword,
       });
+      window.dispatchEvent(new Event('wt:sessions-changed'));
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -216,8 +231,8 @@ function ChangePasswordSection() {
     <section className="section" id="change-password">
       <h2 className="serif">Change password</h2>
       <p className="section-intro muted">
-        Use at least 12 characters and avoid your name or email. Changing your password signs out
-        all other sessions; this device stays signed in.
+        Use 12–128 characters and avoid your name, email, or common passwords. Changing your
+        password signs out all other sessions; this device stays signed in.
       </p>
       <form className="form settings-form" onSubmit={handleSubmit} noValidate>
         <Field label="Current password" htmlFor="current-password">
@@ -234,7 +249,7 @@ function ChangePasswordSection() {
         <Field
           label="New password"
           htmlFor="new-password"
-          hint="At least 12 characters."
+          hint="12–128 characters. Avoid your name, email, or common passwords."
         >
           <input
             id="new-password"
@@ -265,6 +280,255 @@ function ChangePasswordSection() {
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+function parseSessionTime(value: string): number {
+  const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(value);
+  const parsed = new Date(hasZone ? value : `${value.replace(' ', 'T')}Z`).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function sessionStatus(session: Session): 'current' | 'active' | 'revoked' | 'expired' {
+  if (session.current) return 'current';
+  if (session.revoked_at) return 'revoked';
+  if (parseSessionTime(session.expires_at) <= Date.now()) return 'expired';
+  return 'active';
+}
+
+function describeAgent(userAgent: string | null): string {
+  if (!userAgent) return 'Unknown device';
+  const browser = /EdgiOS\/|EdgA\/|Edg\//.test(userAgent)
+    ? 'Edge'
+    : /CriOS\//.test(userAgent)
+      ? 'Chrome'
+      : /FxiOS\//.test(userAgent)
+        ? 'Firefox'
+        : /Chrome\//.test(userAgent)
+          ? 'Chrome'
+          : /Firefox\//.test(userAgent)
+            ? 'Firefox'
+            : /Safari\//.test(userAgent)
+              ? 'Safari'
+              : null;
+  const os = /Android/i.test(userAgent)
+    ? 'Android'
+    : /iPhone|iPad|iPod/i.test(userAgent)
+      ? 'iOS'
+      : /Windows/i.test(userAgent)
+        ? 'Windows'
+        : /Mac OS X|Macintosh/i.test(userAgent)
+          ? 'macOS'
+          : /Linux/i.test(userAgent)
+            ? 'Linux'
+            : null;
+  if (browser && os) return `${browser} on ${os}`;
+  if (browser) return browser;
+  if (os) return os;
+  return 'Unknown device';
+}
+
+const SESSION_RANK = { current: 0, active: 1, revoked: 2, expired: 2 } as const;
+
+function SessionsSection({
+  onSignOut,
+  loggingOut,
+  logoutError,
+}: {
+  onSignOut: () => Promise<void>;
+  loggingOut: boolean;
+  logoutError: string | null;
+}) {
+  const { data, loading, error, reload } = useApi<Session[]>(() => api.listSessions(), []);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const onSessionsChanged = () => {
+      setNotice(null);
+      setActionError(null);
+      setConfirmId(null);
+      reload();
+    };
+    window.addEventListener('wt:sessions-changed', onSessionsChanged);
+    return () => window.removeEventListener('wt:sessions-changed', onSessionsChanged);
+  }, [reload]);
+
+  useEffect(() => {
+    if (confirmId !== null) cancelRef.current?.focus();
+  }, [confirmId]);
+
+  const sessions = (data ?? [])
+    .map((session) => ({ session, status: sessionStatus(session) }))
+    .sort(
+      (a, b) =>
+        SESSION_RANK[a.status] - SESSION_RANK[b.status] || b.session.id - a.session.id,
+    );
+  const confirmSession = sessions.find(({ session }) => session.id === confirmId)?.session ?? null;
+
+  function askRevoke(session: Session, trigger: HTMLButtonElement) {
+    if (revokingId !== null || loading) return;
+    triggerRef.current = trigger;
+    setActionError(null);
+    setNotice(null);
+    setConfirmId(session.id);
+  }
+
+  function cancelRevoke() {
+    if (revokingId !== null) return;
+    setConfirmId(null);
+    setActionError(null);
+    const trigger = triggerRef.current;
+    window.requestAnimationFrame(() => trigger?.focus());
+  }
+
+  async function handleRevoke(session: Session) {
+    if (revokingId !== null) return;
+    setRevokingId(session.id);
+    setActionError(null);
+    setNotice(null);
+    try {
+      await api.revokeSession(session.id);
+      setConfirmId(null);
+      setNotice(
+        `Session for ${describeAgent(session.user_agent)} revoked. That device will need to sign in again.`,
+      );
+      reload();
+      window.requestAnimationFrame(() => headingRef.current?.focus());
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setRevokingId(null);
+    }
+  }
+
+  return (
+    <section className="section" id="sessions">
+      <h2 className="serif" ref={headingRef} tabIndex={-1}>
+        Sessions
+      </h2>
+      <p className="section-intro muted">
+        Devices signed in to your account. Revoke any session you do not recognise; that device
+        will need to sign in again. Your current session stays signed in until you sign out below.
+      </p>
+
+      {notice && <Notice>{notice}</Notice>}
+
+      {error && !loading && <ErrorBlock message={error} onRetry={reload} />}
+
+      {loading && data === null ? (
+        <Loading label="Loading sessions…" />
+      ) : data === null ? null : sessions.length === 0 ? (
+        <p className="muted">No sessions recorded.</p>
+      ) : (
+        <>
+          <div className="ledger sessions-list">
+            {sessions.map(({ session, status }) => {
+              const inactive = status === 'revoked' || status === 'expired';
+              return (
+                <div
+                  key={session.id}
+                  className={`row session-row${inactive ? ' session-inactive' : ''}`}
+                >
+                  <div className="row-main">
+                    <div className="session-title-row">
+                      <span className="row-title">
+                        {describeAgent(session.user_agent)}
+                      </span>
+                      {status === 'current' && (
+                        <span className="tag session-tag-current">This device</span>
+                      )}
+                      {status === 'active' && <span className="tag">Active</span>}
+                      {status === 'revoked' && <span className="tag">Revoked</span>}
+                      {status === 'expired' && <span className="tag">Expired</span>}
+                    </div>
+                    <div className="row-meta">
+                      Signed in {formatDateTime(session.created_at)} · Expires{' '}
+                      {formatDateTime(session.expires_at)}
+                      {session.revoked_at ? ` · Revoked ${formatDateTime(session.revoked_at)}` : ''}
+                    </div>
+                    <div className="row-meta">
+                      <span>IP: {session.ip || 'Not recorded'}</span>
+                      {session.user_agent && (
+                        <>
+                          {' '}· <span>{session.user_agent}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="session-action">
+                    {status === 'active' && (
+                      <button
+                        type="button"
+                        className="lnk-btn"
+                        onClick={(event) => askRevoke(session, event.currentTarget)}
+                        disabled={revokingId !== null || loading}
+                        aria-label={`Revoke session for ${describeAgent(session.user_agent)}`}
+                      >
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {confirmSession && (
+            <section className="panel session-confirm" aria-labelledby="session-confirm-title">
+              <h3 className="serif form-subhead" id="session-confirm-title">
+                Revoke session for {describeAgent(confirmSession.user_agent)}?
+              </h3>
+              <p className="panel-intro">
+                That device will be signed out and will need to sign in again.
+              </p>
+              {actionError && <ErrorNote message={actionError} />}
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void handleRevoke(confirmSession)}
+                  disabled={revokingId !== null}
+                >
+                  {revokingId === confirmSession.id ? 'Revoking…' : 'Revoke session'}
+                </button>
+                <button
+                  ref={cancelRef}
+                  type="button"
+                  className="btn-quiet"
+                  onClick={cancelRevoke}
+                  disabled={revokingId !== null}
+                >
+                  Cancel
+                </button>
+              </div>
+            </section>
+          )}
+
+          <p className="hint session-hint">
+            This device&apos;s session is marked above and cannot be revoked from the list. Use
+            sign out below to end it.
+          </p>
+        </>
+      )}
+
+      <div className="form-actions session-signout">
+        <button
+          type="button"
+          className="btn-quiet"
+          onClick={() => void onSignOut()}
+          disabled={loggingOut}
+        >
+          {loggingOut ? 'Signing out…' : 'Sign out on this device'}
+        </button>
+      </div>
+      {logoutError && <ErrorNote message={logoutError} />}
     </section>
   );
 }
@@ -325,7 +589,7 @@ function OwnersSection() {
   }
 
   return (
-    <section className="section">
+    <section className="section" id="owners">
       <h2 className="serif">Family members</h2>
       <p className="section-intro muted">
         Owners are the people (or “Joint”) you can assign assets, loans, insurance policies and
@@ -677,7 +941,7 @@ function IncomeSection() {
   }, [reload]);
 
   return (
-    <section className="section">
+    <section className="section" id="income">
       <h2 className="serif">Monthly income</h2>
       <p className="section-intro muted">
         Take-home pay for each family member. Household figures sum everyone&apos;s latest month;
@@ -895,7 +1159,7 @@ function MetalRatesSection() {
   }
 
   return (
-    <section className="section">
+    <section className="section" id="metal-rates">
       <h2 className="serif">Metal rates</h2>
       <p className="section-intro muted">
         Latest rates per gram in rupees, used to value gold and silver assets from their grams and
