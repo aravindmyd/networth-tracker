@@ -335,3 +335,23 @@ export function IconFileText(props: IconProps) {
     </IconBase>
   );
 }
+
+export function IconDownload(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 4v11" />
+      <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+      <path d="M5 19.5h14" />
+    </IconBase>
+  );
+}
+
+export function IconUpload(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 15V4" />
+      <path d="m7.5 8.5 4.5-4.5 4.5 4.5" />
+      <path d="M5 19.5h14" />
+    </IconBase>
+  );
+}

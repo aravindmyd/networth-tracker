@@ -133,6 +133,15 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 - Headless Chromium smoke (Playwright + system Chromium) was run on both Vite dev and FastAPI single-port builds:
   register → dashboard, login → dashboard, every screen with empty and seeded data, detail pages, **0 page errors**.
   This is a manual smoke check, not yet wired into CI.
+- **Settings UX smoke** (headless Chromium, 1440 / 1280 / 1024 / 768 / 390 / 360 / 320px, plus
+  1920×1080 bottom-nav check): section cards and single-row sticky nav render with zero horizontal
+  overflow; nav height is 56px and clicking/deep-linking Import & export lands at 132px desktop
+  (76px mobile) below the sticky header/nav with the matching chip active; scroll spy honours
+  clicked Change password/Agent access at page bottom and scrolls the active mobile chip into view.
+  Styled file pickers accept long filenames and clear with focus restored to the input; CSV grid
+  stacks at ≤1024px and the picker wraps cleanly down to 320px; CSV preview renders row counts and
+  enables `Import 1 row` with h4 heading hierarchy; disabled primary buttons use the neutral
+  disabled style. No uncaught page errors (normal pre-login 401/404 resource responses only).
 - **Business capital-account UI smoke** (headless Chromium, 1280px and 390px, 0 page errors): business Add asset
   hides current value; detail shows "Capital balance", no valuation/sale forms; opening investment; add
   Jothika investment, Aravindh profit (₹2,00,000 with ₹1,20,000 reinvested → live "Taken out: ₹80,000") and

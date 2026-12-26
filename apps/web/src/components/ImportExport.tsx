@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { api, errorMessage, type CsvImportIssue, type CsvImportResult, type ImportMode } from '../api';
+import { IconDownload, IconUpload } from './icons';
 import { ErrorNote, Notice } from './ui';
 
 const CSV_MODULES: { value: string; label: string }[] = [
@@ -74,6 +75,79 @@ function countLabel(key: string): string {
   return key.replace(/_/g, ' ');
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+function focusInput(ref: RefObject<HTMLInputElement | null>) {
+  window.requestAnimationFrame(() => ref.current?.focus());
+}
+
+type FileFieldProps = {
+  id: string;
+  label: string;
+  accept: string;
+  file: File | null;
+  disabled: boolean;
+  onChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  onClear?: () => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
+};
+
+function FileField({ id, label, accept, file, disabled, onChange, onClear, inputRef }: FileFieldProps) {
+  const labelId = `${id}-label`;
+  return (
+    <div className="field">
+      <span className="field-label" id={labelId}>
+        {label}
+      </span>
+      <div
+        className={`file-picker${file ? ' has-file' : ''}${disabled ? ' is-disabled' : ''}`}
+      >
+        <input
+          id={id}
+          ref={inputRef}
+          className="sr-only"
+          type="file"
+          accept={accept}
+          aria-labelledby={labelId}
+          onChange={onChange}
+          disabled={disabled}
+        />
+        <label htmlFor={id} className="btn-quiet btn-sm file-picker-trigger">
+          <IconUpload size={15} />
+          {file ? 'Change file' : 'Choose file'}
+        </label>
+        <span className="file-picker-meta">
+          <span className={`file-picker-name${file ? '' : ' is-empty'}`} title={file?.name}>
+            {file ? file.name : 'No file chosen'}
+          </span>
+          {file && (
+            <>
+              <span className="file-picker-size">{formatFileSize(file.size)}</span>
+              {onClear && (
+                <button
+                  type="button"
+                  className="lnk-btn file-picker-clear"
+                  aria-label={`Remove ${label.toLowerCase()}`}
+                  onClick={onClear}
+                  disabled={disabled}
+                >
+                  Remove
+                </button>
+              )}
+            </>
+          )}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function ImportExportSection() {
   const [busy, setBusy] = useState<
     'json' | 'csv' | 'import' | 'template' | 'csv-preview' | 'csv-commit' | null
@@ -87,6 +161,7 @@ export function ImportExportSection() {
   const [importModule, setImportModule] = useState<CsvImportModule>('assets');
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvPreview, setCsvPreview] = useState<CsvImportResult | null>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement>(null);
   const csvFileInputRef = useRef<HTMLInputElement>(null);
   const csvPreviewHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -139,10 +214,21 @@ export function ImportExportSection() {
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    setFile(event.target.files?.[0] ?? null);
+    const next = event.target.files?.[0] ?? null;
+    event.currentTarget.value = '';
+    setFile(next);
     setConfirmText('');
     setError(null);
     setNotice(null);
+  }
+
+  function clearJsonFile() {
+    setFile(null);
+    setConfirmText('');
+    setError(null);
+    setNotice(null);
+    if (jsonFileInputRef.current) jsonFileInputRef.current.value = '';
+    focusInput(jsonFileInputRef);
   }
 
   function selectMode(next: ImportMode) {
@@ -197,6 +283,13 @@ export function ImportExportSection() {
     if (csvFileInputRef.current) csvFileInputRef.current.value = '';
   }
 
+  function clearCsvFile() {
+    resetCsvSelection();
+    setError(null);
+    setNotice(null);
+    focusInput(csvFileInputRef);
+  }
+
   function handleCsvModuleChange(event: ChangeEvent<HTMLSelectElement>) {
     setImportModule(event.target.value as CsvImportModule);
     resetCsvSelection();
@@ -206,6 +299,7 @@ export function ImportExportSection() {
 
   function handleCsvFileChange(event: ChangeEvent<HTMLInputElement>) {
     const next = event.target.files?.[0] ?? null;
+    event.currentTarget.value = '';
     setCsvFile(next);
     setCsvPreview(null);
     setError(null);
@@ -262,9 +356,11 @@ export function ImportExportSection() {
       const result = await api.importCsv(importModule, csvFile, false);
       setNotice(result.message);
       resetCsvSelection();
+      focusInput(csvFileInputRef);
     } catch (err) {
       setError(errorMessage(err));
       setCsvPreview(null);
+      focusInput(csvFileInputRef);
     } finally {
       setBusy(null);
     }
@@ -280,11 +376,10 @@ export function ImportExportSection() {
     <section className="section" id="import-export">
       <h2 className="serif">Import &amp; export</h2>
       <p className="section-intro muted">
-        Download a complete JSON backup of your household ledger or CSV exports for
-        spreadsheets. Import a JSON backup in merge (additive) or replace (full restore) mode,
-        or preview and import CSV files for main modules. Server-side database backup and
-        restore scripts are described in <code>docs/DEPLOYMENT.md</code>; backup and CSV
-        format details are in <code>docs/IMPORT_EXPORT.md</code>.
+        Download a complete JSON backup or CSV files of your household ledger. Restore a JSON
+        backup in merge or replace mode, or preview and import CSV rows for main modules. Backup
+        and format details are in <code>docs/IMPORT_EXPORT.md</code>; server-side database backup
+        scripts are described in <code>docs/DEPLOYMENT.md</code>.
       </p>
 
       {notice && <Notice>{notice}</Notice>}
@@ -294,16 +389,15 @@ export function ImportExportSection() {
         <div className="card transfer-card">
           <div className="card-head">
             <div>
-              <h2>Export</h2>
+              <h3 >Export</h3>
               <p className="card-sub">Backup or analyze your data</p>
             </div>
           </div>
           <p className="transfer-copy">
-            A full JSON backup includes household settings, family members, custom views,
-            assets with valuations/disposals/ledgers, loans with schedules/payments, insurance
-            policies with premiums, income, monthly snapshots and activity history. Login
-            credentials, sessions, agent tokens and instance-wide metal rates are never
-            included.
+            A full JSON backup includes household settings, family members, custom views, assets
+            with valuations, disposals and ledgers, loans with schedules and payments, insurance
+            policies and premiums, income, monthly snapshots and activity history. Login
+            credentials, sessions, agent tokens and instance-wide metal rates are never included.
           </p>
           <div className="form-actions">
             <button
@@ -312,22 +406,30 @@ export function ImportExportSection() {
               onClick={() => void handleExportJson()}
               disabled={busy !== null}
             >
-              {busy === 'json' ? 'Preparing backup…' : 'Download JSON backup'}
+              {busy === 'json' ? (
+                'Preparing backup…'
+              ) : (
+                <>
+                  <IconDownload size={16} /> Download JSON backup
+                </>
+              )}
             </button>
           </div>
 
           <div className="transfer-divider" />
 
-          <h3 className="form-subhead">CSV export</h3>
+          <h4 className="form-subhead">CSV export</h4>
           <p className="hint transfer-hint">
             Flat UTF-8 CSV with paise amounts, ISO dates and JSON-encoded nested fields.
           </p>
           <div className="transfer-csv-row">
-            <label className="transfer-csv-label">
-              <span className="sr-only">CSV module</span>
+            <div className="field transfer-csv-label">
+              <label className="field-label" htmlFor="csv-export-module">
+                Module
+              </label>
               <select
+                id="csv-export-module"
                 className="input"
-                aria-label="CSV export module"
                 value={csvModule}
                 onChange={(event) => setCsvModule(event.target.value)}
                 disabled={busy !== null}
@@ -338,14 +440,20 @@ export function ImportExportSection() {
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
             <button
               type="button"
               className="btn-quiet"
               onClick={() => void handleExportCsv()}
               disabled={busy !== null}
             >
-              {busy === 'csv' ? 'Preparing CSV…' : 'Download CSV'}
+              {busy === 'csv' ? (
+                'Preparing CSV…'
+              ) : (
+                <>
+                  <IconDownload size={15} /> Download CSV
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -353,29 +461,21 @@ export function ImportExportSection() {
         <div className="card transfer-card">
           <div className="card-head">
             <div>
-              <h2>Import</h2>
+              <h3 >Import</h3>
               <p className="card-sub">Restore from a JSON backup</p>
             </div>
           </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="import-file">
-              Backup file (.json)
-            </label>
-            <input
-              id="import-file"
-              className="input transfer-file"
-              type="file"
-              accept=".json,application/json"
-              onChange={handleFileChange}
-              disabled={busy !== null}
-            />
-            {file && (
-              <p className="hint">
-                {file.name} · {Math.max(1, Math.round(file.size / 1024))} KB
-              </p>
-            )}
-          </div>
+          <FileField
+            id="import-file"
+            inputRef={jsonFileInputRef}
+            label="Backup file (.json)"
+            accept=".json,application/json"
+            file={file}
+            disabled={busy !== null}
+            onChange={handleFileChange}
+            onClear={clearJsonFile}
+          />
 
           <fieldset className="transfer-modes">
             <legend className="field-label">Import mode</legend>
@@ -450,158 +550,161 @@ export function ImportExportSection() {
         <div className="card transfer-card transfer-card-wide">
           <div className="card-head">
             <div>
-              <h2>CSV import</h2>
-              <p className="card-sub">Download a template, preview validation, then import</p>
+              <h3 >CSV import</h3>
+              <p className="card-sub">Import assets, loans, insurance policies or monthly income</p>
             </div>
           </div>
           <p className="transfer-copy">
-            Supported modules: assets, loans, insurance policies and monthly income. Download
-            the template, add one row per record, and preview the file before importing.
-            Amounts are integer paise, dates are ISO <code>YYYY-MM-DD</code>, months are{' '}
-            <code>YYYY-MM</code>, and nested fields are JSON objects. Family members named in
-            owners or allocations must already exist in the household. Each import is
-            all-or-nothing, and a preview never changes saved data.
+            Choose the matching module, download its template and add one row per record. Amounts
+            are integer paise, dates use <code>YYYY-MM-DD</code>, months use <code>YYYY-MM</code>,
+            and nested fields are JSON objects. Family members referenced in owners or allocations
+            must already exist. Each import is all-or-nothing, and previews never change saved
+            data.
           </p>
 
-          <div className="transfer-csv-row">
-            <label className="transfer-csv-label" htmlFor="csv-import-module">
-              <span className="field-label">Module</span>
-              <select
-                id="csv-import-module"
-                className="input"
-                value={importModule}
-                onChange={handleCsvModuleChange}
-                disabled={busy !== null}
-              >
-                {CSV_IMPORT_MODULES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="btn-quiet transfer-template-button"
-              onClick={() => void handleCsvTemplate()}
-              disabled={busy !== null}
-            >
-              {busy === 'template' ? 'Preparing template…' : 'Download template'}
-            </button>
-          </div>
-          {moduleHint && <p className="hint transfer-hint">{moduleHint}</p>}
-
-          <div className="field">
-            <label className="field-label" htmlFor="csv-import-file">
-              CSV file (.csv)
-            </label>
-            <input
-              id="csv-import-file"
-              ref={csvFileInputRef}
-              className="input transfer-file"
-              type="file"
-              accept=".csv,text/csv"
-              onChange={handleCsvFileChange}
-              disabled={busy !== null}
-            />
-            {csvFile && (
-              <p className="hint">
-                {csvFile.name} · {Math.max(1, Math.round(csvFile.size / 1024))} KB
-              </p>
-            )}
-          </div>
-
-          <div className="form-actions transfer-import-actions">
-            <button
-              type="button"
-              className={csvPreview?.valid ? 'btn-quiet' : 'btn'}
-              onClick={() => void handleCsvPreview()}
-              disabled={!canPreviewCsv}
-            >
-              {busy === 'csv-preview' ? 'Validating…' : 'Preview CSV'}
-            </button>
-            {csvPreview &&
-              (csvPreview.valid ? (
+          <div className="csv-import-grid">
+            <div className="csv-import-step">
+              <h4 className="transfer-step-title">1. Choose a module and template</h4>
+              <div className="transfer-csv-row">
+                <div className="field transfer-csv-label">
+                  <label className="field-label" htmlFor="csv-import-module">
+                    Module
+                  </label>
+                  <select
+                    id="csv-import-module"
+                    className="input"
+                    value={importModule}
+                    onChange={handleCsvModuleChange}
+                    disabled={busy !== null}
+                  >
+                    {CSV_IMPORT_MODULES.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <button
                   type="button"
-                  className="btn"
-                  onClick={() => void handleCsvImport()}
+                  className="btn-quiet transfer-template-button"
+                  onClick={() => void handleCsvTemplate()}
                   disabled={busy !== null}
                 >
-                  {busy === 'csv-commit'
-                    ? 'Importing…'
-                    : `Import ${csvPreview.valid_rows} row${csvPreview.valid_rows === 1 ? '' : 's'}`}
+                  {busy === 'template' ? (
+                    'Preparing template…'
+                  ) : (
+                    <>
+                      <IconDownload size={15} /> Download template
+                    </>
+                  )}
                 </button>
-              ) : (
-                <button type="button" className="btn" disabled>
-                  Fix errors to import
+              </div>
+              {moduleHint && <p className="hint transfer-hint">{moduleHint}</p>}
+            </div>
+
+            <div className="csv-import-step">
+              <h4 className="transfer-step-title">2. Upload and preview</h4>
+              <FileField
+                id="csv-import-file"
+                inputRef={csvFileInputRef}
+                label="CSV file (.csv)"
+                accept=".csv,text/csv"
+                file={csvFile}
+                disabled={busy !== null}
+                onChange={handleCsvFileChange}
+                onClear={clearCsvFile}
+              />
+              <div className="form-actions transfer-import-actions">
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => void handleCsvPreview()}
+                  disabled={!canPreviewCsv}
+                >
+                  {busy === 'csv-preview' ? 'Validating…' : 'Preview CSV'}
                 </button>
-              ))}
+                {csvPreview &&
+                  (csvPreview.valid ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void handleCsvImport()}
+                      disabled={busy !== null}
+                    >
+                      {busy === 'csv-commit'
+                        ? 'Importing…'
+                        : `Import ${csvPreview.valid_rows} row${csvPreview.valid_rows === 1 ? '' : 's'}`}
+                    </button>
+                  ) : (
+                    <button type="button" className="btn" disabled>
+                      Fix errors to import
+                    </button>
+                  ))}
+              </div>
+            </div>
           </div>
 
           <div className="csv-preview-region" aria-live="polite" aria-atomic="false">
             {csvPreview && (
-              <div
-                className={`csv-preview ${csvPreview.valid ? 'is-valid' : 'is-invalid'}`}
-              >
+              <div className={`csv-preview ${csvPreview.valid ? 'is-valid' : 'is-invalid'}`}>
                 <div className="csv-preview-head">
-                  <h3
-                    ref={csvPreviewHeadingRef}
-                    tabIndex={-1}
-                    className="csv-preview-title"
-                  >
+                  <h4 ref={csvPreviewHeadingRef} tabIndex={-1} className="csv-preview-title">
                     {csvPreview.valid ? 'Ready to import' : 'Fix these issues first'}
-                  </h3>
+                  </h4>
                   <span>{csvPreview.message}</span>
                 </div>
-              <dl className="csv-preview-stats">
-                <div>
-                  <dt>Rows</dt>
-                  <dd className="fig">{csvPreview.total_rows}</dd>
-                </div>
-                <div>
-                  <dt>Valid</dt>
-                  <dd className="fig">{csvPreview.valid_rows}</dd>
-                </div>
-                <div>
-                  <dt>Errors</dt>
-                  <dd className="fig">{csvPreview.errors.length}</dd>
-                </div>
-                {Object.entries(csvPreview.counts).map(([key, value]) => (
-                  <div key={key}>
-                    <dt>{countLabel(key)}</dt>
-                    <dd className="fig">{value}</dd>
+                <dl className="csv-preview-stats">
+                  <div>
+                    <dt>Rows</dt>
+                    <dd className="fig">{csvPreview.total_rows}</dd>
                   </div>
-                ))}
-              </dl>
+                  <div>
+                    <dt>Valid</dt>
+                    <dd className="fig">{csvPreview.valid_rows}</dd>
+                  </div>
+                  <div>
+                    <dt>Errors</dt>
+                    <dd className="fig">{csvPreview.errors.length}</dd>
+                  </div>
+                  {Object.entries(csvPreview.counts).map(([key, value]) => (
+                    <div key={key}>
+                      <dt>{countLabel(key)}</dt>
+                      <dd className="fig">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
 
-              {csvPreview.warnings.length > 0 && (
-                <div className="csv-issues csv-issues-warning">
-                  <h4>Warnings ({csvPreview.warnings.length})</h4>
-                  <ul>
-                    {warningItems.map((issue, index) => (
-                      <li key={`${issue.row}-${issue.column}-${index}`}>{formatIssue(issue)}</li>
-                    ))}
-                    {csvPreview.warnings.length > warningItems.length && (
-                      <li>…and {csvPreview.warnings.length - warningItems.length} more</li>
-                    )}
-                  </ul>
-                </div>
-              )}
+                {csvPreview.warnings.length > 0 && (
+                  <div className="csv-issues csv-issues-warning">
+                    <h5>Warnings ({csvPreview.warnings.length})</h5>
+                    <ul>
+                      {warningItems.map((issue, index) => (
+                        <li key={`${issue.row}-${issue.column}-${index}`}>
+                          {formatIssue(issue)}
+                        </li>
+                      ))}
+                      {csvPreview.warnings.length > warningItems.length && (
+                        <li>…and {csvPreview.warnings.length - warningItems.length} more</li>
+                      )}
+                    </ul>
+                  </div>
+                )}
 
-              {csvPreview.errors.length > 0 && (
-                <div className="csv-issues csv-issues-error">
-                  <h4>Row errors ({csvPreview.errors.length})</h4>
-                  <ul>
-                    {errorItems.map((issue, index) => (
-                      <li key={`${issue.row}-${issue.column}-${index}`}>{formatIssue(issue)}</li>
-                    ))}
-                    {csvPreview.errors.length > errorItems.length && (
-                      <li>…and {csvPreview.errors.length - errorItems.length} more</li>
-                    )}
-                  </ul>
-                </div>
-              )}
+                {csvPreview.errors.length > 0 && (
+                  <div className="csv-issues csv-issues-error">
+                    <h5>Row errors ({csvPreview.errors.length})</h5>
+                    <ul>
+                      {errorItems.map((issue, index) => (
+                        <li key={`${issue.row}-${issue.column}-${index}`}>
+                          {formatIssue(issue)}
+                        </li>
+                      ))}
+                      {csvPreview.errors.length > errorItems.length && (
+                        <li>…and {csvPreview.errors.length - errorItems.length} more</li>
+                      )}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </div>
