@@ -17,8 +17,9 @@ Current combined baseline (verified 2026-12-26 after issues #64/#37/#35 + review
 src tests` clean, `mypy src` clean (77 source files), `npm run typecheck` clean, `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
-test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests) and
-`npm run test:realestate` passes (10 Node tests). Reminder
+test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
+`npm run test:realestate` passes (10 Node tests) and `npm run test:classes` passes
+(7 Node tests). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
@@ -28,7 +29,41 @@ application tables). See the validation sections below for exact feature checks 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
 cumulative or contradictory. The current combined baseline is **518 passed** (plus 4
-navigation, 14 SW, 12 chart, 23 donut and 10 real-estate Node tests).
+navigation, 14 SW, 12 chart, 23 donut, 10 real-estate and 7 asset-class Node tests).
+
+### Asset class split — Silver / Gold Coins + Jewellery validation (2026-12-26, issue #70, no migration)
+
+Actual results after renaming the `gold` asset class label from Gold & Silver to **Silver / Gold
+Coins**, adding a separate **Jewellery** class (default for `jewellery` assets), and adding a
+**Silver / Gold Coins** Assets filter pill alongside **Jewellery**:
+
+- **Automated checks:** `npm --prefix apps/web run typecheck` clean; `npm run build` passed
+  (existing chunk-size advisory only; SW stamped); new `apps/web/tests/assetClasses.test.mjs`
+  (`npm run test:classes`, wired into `just ui-test` and CI) — **7 passed** covering class
+  labels, defaults (`gold`/`silver` → `gold`; `jewellery` → `jewellery`), valid/invalid
+  `details.asset_class` overrides, class→group and category→group mappings, filter group
+  labels/`isAssetGroup`, and drill-down action labels. Existing Node suites still pass
+  (navigation 4, SW 14, chart 12, donut 23, real-estate 10); backend untouched (`pytest -q`
+  baseline **518 passed**, migrations 14 revisions/head `c4a7e2f1d9b3`, mypy 77 files);
+  `git diff --check` clean.
+- **Headless Chromium (built SPA served single-port by FastAPI with temp SQLite; seeded gold
+  coin, jewellery and cash assets after a metal-rate override; external Google Fonts aborted):**
+  Dashboard Asset Allocation legend showed separate **Silver / Gold Coins** (`6.1%`) and
+  **Jewellery** (`93.4%`) slices plus **Cash** (`0.5%`, `View assets in Other`), with no
+  "Gold & Silver" label; donut slice aria-labels and legend rows pointed to distinct
+  `/assets?category=coins` and `/assets?category=jewellery` drill-downs; `/assets?category=coins`
+  showed only the gold coin with `Silver / Gold Coins (1)` and `Jewellery (1)` filter pills;
+  `/assets?category=jewellery` showed only the gold chain; the Add asset **Asset class (for
+  charts)** dropdown listed **Silver / Gold Coins** and **Jewellery** (no "Gold & Silver");
+  opening Add asset from the **Silver / Gold Coins**, **Jewellery** and **Other** filters
+  prefilled category **Gold**, **Jewellery** and **Other** respectively (helper unit test covers
+  every group including All → Real estate);
+  390px Dashboard had no horizontal overflow and still rendered both labels; **0 page errors**
+  (expected external-font `ERR_FAILED` network messages excluded; no application console errors).
+- **Limitations:** headless Chromium only; no live screen reader/physical device; backend
+  allocation classes remain frontend-derived (`details.asset_class` is JSON metadata), so no
+  backend tests/migration were needed. Existing explicit `gold` overrides stay valid and now
+  display as Silver / Gold Coins.
 
 ### Real-estate current rate per sq.ft. valuation validation (2026-12-26, issue #35, no migration; review fixes included)
 
@@ -1135,6 +1170,7 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_password_reset.py` | Password reset API/security: enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
 | `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d` (updated to current head `c4a7e2f1d9b3`): fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
 | `tests/integration/test_jewellery_migration.py` | Alembic jewellery migration `c4a7e2f1d9b3`: platinum column + asset_images table, downgrade/re-upgrade with existing data preservation, FK/index/unique checks, PostgreSQL/SQLite model DDL compilation |
+| `apps/web/tests/assetClasses.test.mjs` | Frontend asset class labels/defaults/overrides, class→Assets-group and category→group mappings, filter group labels and drill-down action labels (7 Node tests) |
 | `tests/integration/test_jewellery_api.py` / `test_jewellery_rates.py` / `test_asset_images_api.py` | Jewellery validation/live valuation/net worth/allocation/snapshots/reminders/archive/export/CSV, platinum provider parsing/tolerance, image upload/serve/delete validation/limits/tenant/CSRF/bearer/traversal/orphan cleanup/export metadata |
 | `tests/unit/test_password_reset_service.py` | Reset base-URL selection/validation (configured public origin, loopback-only dev fallback, non-loopback/malformed rejection, production missing), reset link/email content, mocked Resend payload/headers/log hygiene, unconfigured skip, password payload masking |
 

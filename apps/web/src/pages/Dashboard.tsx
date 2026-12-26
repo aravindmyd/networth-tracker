@@ -63,6 +63,7 @@ const CLASS_COLORS: Record<AssetClass, string> = {
   real_estate: '#8AB9ED',
   debt: '#A8CEF4',
   gold: '#C9A75C',
+  jewellery: '#B56576',
   cash: '#D6E5F7',
   other: '#B7C3D3',
 };
@@ -341,8 +342,8 @@ function DashboardContent({
     baseline?.month,
   );
 
-  // High-level allocation: Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other.
-  // Each asset can override its class through details.asset_class.
+  // High-level allocation: Business, Equity, Real Estate, Debt, Silver / Gold Coins,
+  // Jewellery, Cash, Other. Each asset can override its class through details.asset_class.
   const classTotals = new Map<AssetClass, number>();
   for (const asset of assets) {
     const key = assetClass(asset);

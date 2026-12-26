@@ -48,6 +48,7 @@ import {
   assetGroupForClass,
   categoryLabel,
   defaultAssetClass,
+  defaultCategoryForGroup,
   isAssetGroup,
   isInvestmentLedgerCategory,
   jewelleryMetalLabel,
@@ -102,7 +103,6 @@ function assetDetailPath(asset: Asset): string {
 }
 
 function assetGroupOf(asset: Asset) {
-  if (asset.category === 'jewellery') return 'jewellery';
   return assetGroupForClass(assetClass(asset));
 }
 
@@ -284,19 +284,7 @@ export default function AssetsPage() {
       {showForm && (
         <AddAssetForm
           defaultOwner={defaultOwnerName}
-          defaultCategory={
-            group === 'business'
-              ? 'business'
-              : group === 'equity'
-                ? 'stocks'
-                : group === 'debt'
-                  ? 'fd'
-                  : group === 'jewellery'
-                    ? 'jewellery'
-                    : group === 'other'
-                      ? 'gold'
-                      : 'real_estate'
-          }
+          defaultCategory={defaultCategoryForGroup(group)}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
