@@ -99,7 +99,7 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/networth"
 
 - `jewellery` is a normal Assets category in `GET/POST/PATCH /api/v1/assets` with
   `owner_allocations`, `status` archive/restore, audit events, net-worth/category lines,
-  allocation class (defaults to Gold & Silver; override via `details.asset_class`) and
+  allocation class (defaults to Jewellery; override via `details.asset_class`; gold/silver assets default to Silver / Gold Coins) and
   snapshots. `details.weight_gms` accepts decimal strings/numbers and is stored/returned as a
   canonical decimal string (e.g. `"1.111"`). Partial `details` PATCHes merge incoming keys over
   existing details so omitted `metal_type`/`quality`/`asset_class` are preserved; send

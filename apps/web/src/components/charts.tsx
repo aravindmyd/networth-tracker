@@ -55,7 +55,7 @@ export interface DonutSegment {
   /** Formatted percentage shared by legend/tooltip so both show identical text. */
   shareLabel?: string;
   href?: string;
-  /** Per-slice action text (for grouped mappings such as Gold & Silver → Other). */
+  /** Per-slice action text (for grouped mappings such as Cash/Other → Other). */
   actionLabel?: string;
 }
 

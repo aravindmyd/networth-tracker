@@ -34,7 +34,7 @@
 
 ## Features
 
-- 🏠 **Household net worth** — assets, liabilities, invested capital, monthly EMI ratio, income and high-level asset-class allocation (Business, Equity, Real Estate, Debt, Gold & Silver, Cash, Other)
+- 🏠 **Household net worth** — assets, liabilities, invested capital, monthly EMI ratio, income and high-level asset-class allocation (Business, Equity, Real Estate, Debt, Silver / Gold Coins, Jewellery, Cash, Other)
 - 📊 **Dashboard comparisons & portfolio XIRR** — net worth, assets, liabilities and invested capital compared with last month-end; money-weighted portfolio XIRR from combined dated cash flows; automatic month-end snapshots at 23:55 IST
 - 💼 **Assets** — real estate, stocks, mutual funds, NPS, EPF, FD, RD, gold, silver, jewellery, bank, cash and more; gain/loss in rupees, XIRR, valuations, sale recording, archive/restore, owner shares and chart-class overrides
 - 💍 **Jewellery inventory** — metal type (gold/silver/platinum), quality-dependent purity, net weight, optional buy price/purchase date and notes; live value from daily metal rates (server-computed), gain/loss vs buy price, explicit unavailable state when a rate is missing, and up to 5 photos per item stored privately with the uploads volume backed up alongside Postgres

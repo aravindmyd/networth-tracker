@@ -27,6 +27,7 @@ export type AssetClass =
   | 'real_estate'
   | 'debt'
   | 'gold'
+  | 'jewellery'
   | 'cash'
   | 'other';
 
@@ -35,7 +36,8 @@ export const ASSET_CLASSES: { value: AssetClass; label: string }[] = [
   { value: 'equity', label: 'Equity' },
   { value: 'real_estate', label: 'Real Estate' },
   { value: 'debt', label: 'Debt' },
-  { value: 'gold', label: 'Gold & Silver' },
+  { value: 'gold', label: 'Silver / Gold Coins' },
+  { value: 'jewellery', label: 'Jewellery' },
   { value: 'cash', label: 'Cash' },
   { value: 'other', label: 'Other' },
 ];
@@ -53,7 +55,8 @@ export function defaultAssetClass(category: string): AssetClass {
   if (category === 'real_estate') return 'real_estate';
   if (category === 'stocks' || category === 'mutual_funds') return 'equity';
   if (['nps', 'epf', 'fd', 'rd'].includes(category)) return 'debt';
-  if (category === 'gold' || category === 'silver' || category === 'jewellery') return 'gold';
+  if (category === 'gold' || category === 'silver') return 'gold';
+  if (category === 'jewellery') return 'jewellery';
   if (category === 'bank' || category === 'cash') return 'cash';
   return 'other';
 }
@@ -80,6 +83,7 @@ export type AssetGroup =
   | 'business'
   | 'equity'
   | 'debt'
+  | 'coins'
   | 'jewellery'
   | 'other';
 
@@ -89,6 +93,7 @@ export const ASSET_GROUPS: { value: AssetGroup; label: string }[] = [
   { value: 'business', label: 'Business' },
   { value: 'equity', label: 'Equity' },
   { value: 'debt', label: 'Debt' },
+  { value: 'coins', label: 'Silver / Gold Coins' },
   { value: 'jewellery', label: 'Jewellery' },
   { value: 'other', label: 'Other' },
 ];
@@ -98,6 +103,7 @@ export function assetGroup(category: string): Exclude<AssetGroup, 'all'> {
   if (category === 'business') return 'business';
   if (category === 'stocks' || category === 'mutual_funds') return 'equity';
   if (['nps', 'epf', 'fd', 'rd'].includes(category)) return 'debt';
+  if (category === 'gold' || category === 'silver') return 'coins';
   if (category === 'jewellery') return 'jewellery';
   return 'other';
 }
@@ -111,7 +117,21 @@ export function assetGroupForClass(value: AssetClass): Exclude<AssetGroup, 'all'
   ) {
     return value;
   }
+  if (value === 'gold') return 'coins';
+  if (value === 'jewellery') return 'jewellery';
   return 'other';
+}
+
+
+/** Default asset category when adding a new asset from a filtered Assets group. */
+export function defaultCategoryForGroup(group: AssetGroup): AssetCategory {
+  if (group === 'business') return 'business';
+  if (group === 'equity') return 'stocks';
+  if (group === 'debt') return 'fd';
+  if (group === 'coins') return 'gold';
+  if (group === 'jewellery') return 'jewellery';
+  if (group === 'other') return 'other';
+  return 'real_estate';
 }
 
 export function isAssetGroup(value: string | null): value is AssetGroup {
