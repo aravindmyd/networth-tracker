@@ -83,12 +83,18 @@ All notable changes to Wealth Tracker are documented here. The format follows
   and `npm audit --audit-level=high` for the SPA, builds the Docker image without pushing,
   generates an SPDX SBOM, and scans runtime OS/library packages with Trivy (`HIGH,CRITICAL`,
   `ignore-unfixed`, `limit-severities-for-sarif` so SARIF/gating ignore lower severities).
-  SARIF uploads when Trivy produces it (with `actions: read` and `security-events: write` on
-  the container job) alongside `trivy-sarif`/`sbom-spdx` artifacts; actions are pinned to
-  verified commit SHAs with version comments. The first CI run verified Python/npm audits,
-  image build, SBOM and Trivy execution; it observed only MEDIUM/LOW findings (`pip 25.0.1`,
-  `rsa 0.9.10` in the `uv` binary) and no HIGH/CRITICAL; the first green run after the SARIF
-  severity/upload fixes is pending. Documented in [`docs/SECURITY.md`](docs/SECURITY.md) and
+  SARIF is stored as a `trivy-sarif` artifact whenever Trivy produces it, alongside the
+  `sbom-spdx` artifact; GitHub Code Scanning ingestion is opt-in via repository variable
+  `ENABLE_CODE_SCANNING=true` (currently disabled; requires Code Scanning/GitHub Advanced
+  Security enabled for the private repo; `actions: read` + `security-events: write` are
+  granted on the container job for when it is enabled). Actions are pinned to verified
+  commit SHAs with version comments. The first CI run verified Python/npm audits, image
+  build, SBOM and Trivy execution and observed only MEDIUM/LOW findings (`pip 25.0.1`,
+  `rsa 0.9.10` in the `uv` binary) and no HIGH/CRITICAL. The second CI run (51913216974)
+  passed the gated Trivy step with zero HIGH/CRITICAL (empty 552-byte SARIF); lower-severity
+  findings remain and are not in gated SARIF. Code Scanning upload failed only because it is
+  not enabled for the repo and is now skipped by default; first fully green run pending
+  this gate. Documented in [`docs/SECURITY.md`](docs/SECURITY.md) and
   [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## [0.1.0] - 2026-12-25

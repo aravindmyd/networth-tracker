@@ -315,12 +315,17 @@ after 10 minutes and the container scan after 30. Checkouts disable persisted cr
   `limit-severities-for-sarif: true`, failing on fixable findings). The last input is needed
   because `trivy-action` otherwise removes the severity filter for SARIF output and lower
   severities could affect the exit code; with it, SARIF and failure gating cover only
-  HIGH/CRITICAL. SARIF is uploaded to code scanning when Trivy produces it (including when
-  Trivy exits non-zero on findings) and saved as the `trivy-sarif` artifact; if Trivy fails
-  before writing SARIF, no SARIF artifact is uploaded. Code-scanning upload failures are
+  HIGH/CRITICAL. SARIF is saved as the `trivy-sarif` artifact when Trivy produces it
+  (including when Trivy exits non-zero on findings); if Trivy fails before writing SARIF,
+  no SARIF artifact is uploaded. GitHub Code Scanning ingestion is opt-in via repository
+  variable `ENABLE_CODE_SCANNING == 'true'` and is currently disabled (the private repository
+  does not have Code Scanning enabled). To enable it, enable Code Scanning/GitHub Advanced
+  Security for the repo, then add a repository variable at **Settings → Secrets and
+  variables → Actions → Variables → New repository variable** with name
+  `ENABLE_CODE_SCANNING` and value `true`. When enabled, Code Scanning upload failures are
   tolerated only on fork pull requests. This is the only job with extra permissions
   (`actions: read` for workflow-run metadata plus `security-events: write` for SARIF on
-  private repositories); no secrets are used.
+  private repositories), used when the upload is enabled; no secrets are used.
 
 `.github/dependabot.yml` checks weekly for `uv` (root), npm (`/apps/web`), Docker (`/`) and
 GitHub Actions (`/`) updates with `chore(deps)` commit prefixes; minor/patch Python, npm and

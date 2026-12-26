@@ -71,5 +71,7 @@ action for accidental, good-faith issues reported promptly and responsibly.
 - Do not commit `.env`, backups, certificates, database files or build artifacts; they are
   listed in `.gitignore` and `.dockerignore`.
 - Dependabot checks weekly for dependency updates, and the CI security workflow runs
-  `pip-audit`, `npm audit`, Trivy container scanning and SBOM generation; see
+  `pip-audit`, `npm audit`, Trivy container scanning and SBOM generation. Trivy SARIF is
+  uploaded as a workflow artifact; GitHub Code Scanning ingestion is opt-in via repository
+  variable `ENABLE_CODE_SCANNING=true` and currently disabled. See
   [`docs/SECURITY.md`](docs/SECURITY.md#dependency-and-supply-chain-scanning).
