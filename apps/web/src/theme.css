@@ -258,7 +258,10 @@ textarea {
 .btn-quiet:disabled,
 .btn-outline:disabled,
 .btn-danger:disabled {
-  opacity: 0.55;
+  border-color: var(--border);
+  background: var(--surface-soft);
+  color: #666666;
+  opacity: 1;
   cursor: not-allowed;
 }
 
@@ -1343,7 +1346,8 @@ kbd {
   margin-bottom: 14px;
 }
 
-.card-head h2 {
+.card-head h2,
+.card-head h3 {
   margin: 0;
   font-size: 15.5px;
   font-weight: 600;
@@ -3163,41 +3167,74 @@ a.upcoming-row:hover .upcoming-title {
   margin-top: 12px;
 }
 
-.settings-page #agent,
+.settings-page {
+  max-width: 1120px;
+  padding-bottom: 56px;
+}
+
 .settings-page .section[id] {
-  scroll-margin-top: 76px;
+  scroll-margin-top: 132px;
+}
+
+.settings-page > .section {
+  margin-top: 16px;
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.settings-page > #import-export {
+  padding: 0 24px;
+  border: 0;
+  background: transparent;
 }
 
 .settings-page .section > h2 {
   margin-bottom: 6px;
 }
 
+.settings-page .settings-form {
+  max-width: 620px;
+}
+
 .settings-nav {
+  position: sticky;
+  top: 56px;
+  z-index: 20;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
-  margin: 0 0 4px;
+  margin: 0;
   padding: 10px 12px;
+  overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.settings-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .settings-nav-link {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 34px;
+  padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
+  background: var(--surface-soft);
+  color: #555555;
+  font-size: 12.5px;
+  font-weight: 500;
   line-height: 1;
   text-decoration: none;
   white-space: nowrap;
+  flex: 0 0 auto;
   transition:
     background-color 120ms ease,
     border-color 120ms ease,
@@ -3206,9 +3243,22 @@ a.upcoming-row:hover .upcoming-title {
 
 .settings-nav-link:hover {
   border-color: #cfe1f6;
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--surface-blue);
+  color: var(--primary-dark);
   text-decoration: none;
+}
+
+.settings-nav-link.is-active {
+  border-color: var(--primary-dark);
+  background: var(--primary-dark);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.settings-nav-link.is-active:hover {
+  border-color: #245895;
+  background: #245895;
+  color: #ffffff;
 }
 
 .sessions-list {
@@ -4138,20 +4188,29 @@ a.upcoming-row:hover .upcoming-title {
     max-width: none;
   }
 
+  .settings-page {
+    padding-bottom: 32px;
+  }
+
+  .settings-page .section[id] {
+    scroll-margin-top: 76px;
+  }
+
+  .settings-page > .section {
+    margin-top: 12px;
+    padding: 18px 16px;
+  }
+
+  .settings-page > #import-export {
+    padding: 0 16px;
+  }
+
+  .settings-page .settings-form {
+    max-width: none;
+  }
+
   .settings-nav {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: 8px 10px;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .settings-nav::-webkit-scrollbar {
-    display: none;
-  }
-
-  .settings-nav-link {
-    flex: 0 0 auto;
+    position: static;
   }
 
   .auth-inner {
@@ -4208,15 +4267,11 @@ a.upcoming-row:hover .upcoming-title {
 
 /* --- Import & export (Settings) --- */
 
-#import-export {
-  scroll-margin-top: 76px;
-}
-
 .transfer-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .transfer-card {
@@ -4244,7 +4299,7 @@ a.upcoming-row:hover .upcoming-title {
 
 .transfer-csv-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 10px;
 }
 
@@ -4253,11 +4308,93 @@ a.upcoming-row:hover .upcoming-title {
   min-width: 0;
 }
 
-.transfer-file {
-  height: auto;
-  min-height: 40px;
-  padding: 7px 10px;
-  line-height: 1.4;
+.transfer-csv-row > .btn,
+.transfer-csv-row > .btn-quiet {
+  flex: 0 0 auto;
+}
+
+.file-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 3px 8px 3px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.file-picker:hover {
+  border-color: #d7dce2;
+}
+
+.file-picker:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(56, 126, 209, 0.14);
+}
+
+.file-picker.has-file {
+  border-color: #d6e3f2;
+  background: #fbfdff;
+}
+
+.file-picker.is-disabled,
+.file-picker.has-file.is-disabled {
+  border-color: var(--border);
+  background: var(--surface-soft);
+}
+
+.file-picker.is-disabled .file-picker-trigger {
+  color: #666666;
+  pointer-events: none;
+}
+
+.file-picker-trigger {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 11px;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.file-picker-meta {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.file-picker-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-picker-name.is-empty {
+  color: #666666;
+  font-weight: 400;
+}
+
+.file-picker-size {
+  flex: 0 0 auto;
+  color: #666666;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.file-picker-clear {
+  flex: 0 0 auto;
+  font-size: 11.5px;
 }
 
 .transfer-modes {
@@ -4275,14 +4412,36 @@ a.upcoming-row:hover .upcoming-title {
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  padding: 9px 10px;
+  padding: 10px 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
   cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
 }
 
 .transfer-radio + .transfer-radio {
   margin-top: 8px;
+}
+
+.transfer-radio:hover:not(:has(input:disabled)) {
+  border-color: #d5dce6;
+  background: var(--surface-soft);
+}
+
+.transfer-radio:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.transfer-radio:has(input:disabled) {
+  cursor: not-allowed;
+  background: var(--surface-soft);
+}
+
+.transfer-radio:has(input:disabled) small {
+  color: #666666;
 }
 
 .transfer-radio input {
@@ -4290,23 +4449,27 @@ a.upcoming-row:hover .upcoming-title {
   accent-color: var(--primary);
 }
 
+.transfer-radio input:focus-visible {
+  outline: none;
+}
+
 .transfer-radio span {
   display: block;
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .transfer-radio strong {
   display: block;
-  margin-bottom: 1px;
+  margin-bottom: 2px;
   font-size: 13px;
 }
 
 .transfer-radio small {
   display: block;
   color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .transfer-radio:has(input:checked) {
@@ -4328,6 +4491,30 @@ a.upcoming-row:hover .upcoming-title {
 
 .transfer-template-button {
   white-space: nowrap;
+}
+
+.csv-import-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 2px;
+}
+
+.csv-import-step {
+  min-width: 0;
+}
+
+.csv-import-step + .csv-import-step {
+  padding-left: 24px;
+  border-left: 1px solid var(--border);
+}
+
+.transfer-step-title {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
 }
 
 .csv-preview {
@@ -4411,7 +4598,7 @@ a.upcoming-row:hover .upcoming-title {
   line-height: 1.5;
 }
 
-.csv-issues h4 {
+.csv-issues h5 {
   margin: 0 0 4px;
   font-size: 12.5px;
   font-weight: 600;
@@ -4428,7 +4615,7 @@ a.upcoming-row:hover .upcoming-title {
   margin-top: 2px;
 }
 
-.csv-issues-warning h4 {
+.csv-issues-warning h5 {
   color: #8a6100;
 }
 
@@ -4436,12 +4623,26 @@ a.upcoming-row:hover .upcoming-title {
   color: #6b4d00;
 }
 
-.csv-issues-error h4 {
+.csv-issues-error h5 {
   color: var(--negative);
 }
 
 .csv-issues-error ul {
   color: var(--negative);
+}
+
+@media (max-width: 1024px) {
+  .csv-import-grid {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .csv-import-step + .csv-import-step {
+    padding-top: 18px;
+    padding-left: 0;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
 }
 
 @media (max-width: 768px) {
@@ -4460,6 +4661,18 @@ a.upcoming-row:hover .upcoming-title {
   .transfer-csv-row {
     align-items: stretch;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 520px) {
+  .file-picker.has-file {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .file-picker.has-file .file-picker-meta {
+    flex-basis: 100%;
+    padding: 0 4px 3px;
   }
 }
 

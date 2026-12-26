@@ -79,11 +79,89 @@ export default function SettingsPage() {
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id);
+  const navRef = useRef<HTMLElement>(null);
+  const activeNavRef = useRef<HTMLAnchorElement | null>(null);
+  const pinnedSectionRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!location.hash) return;
-    document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'start' });
+    const id = location.hash.slice(1);
+    if (!SETTINGS_SECTIONS.some((section) => section.id === id)) return;
+    pinnedSectionRef.current = id;
+    setActiveSection(id);
+    const scroll = () => document.getElementById(id)?.scrollIntoView({ block: 'start' });
+    scroll();
+    const timeout = window.setTimeout(scroll, 350);
+    return () => window.clearTimeout(timeout);
   }, [location.hash]);
+
+  useEffect(() => {
+    function clearPinnedSection() {
+      pinnedSectionRef.current = null;
+    }
+    window.addEventListener('wheel', clearPinnedSection, { passive: true });
+    window.addEventListener('touchmove', clearPinnedSection, { passive: true });
+    window.addEventListener('pointerdown', clearPinnedSection, { passive: true });
+    const clearOnKey = (event: KeyboardEvent) => {
+      if (
+        ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
+      ) {
+        clearPinnedSection();
+      }
+    };
+    window.addEventListener('keydown', clearOnKey);
+    return () => {
+      window.removeEventListener('wheel', clearPinnedSection);
+      window.removeEventListener('touchmove', clearPinnedSection);
+      window.removeEventListener('pointerdown', clearPinnedSection);
+      window.removeEventListener('keydown', clearOnKey);
+    };
+  }, []);
+
+  useEffect(() => {
+    function updateActiveSection() {
+      if (pinnedSectionRef.current) return;
+      const offset = window.innerWidth > 768 ? 140 : 90;
+      const atBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      let current: string = SETTINGS_SECTIONS[0].id;
+      if (atBottom) {
+        current = SETTINGS_SECTIONS[SETTINGS_SECTIONS.length - 1].id;
+      } else {
+        for (const section of SETTINGS_SECTIONS) {
+          const element = document.getElementById(section.id);
+          if (element && element.getBoundingClientRect().top <= offset) {
+            current = section.id;
+          }
+        }
+      }
+      setActiveSection(current);
+    }
+    updateActiveSection();
+    window.addEventListener('scroll', updateActiveSection, { passive: true });
+    window.addEventListener('resize', updateActiveSection);
+    return () => {
+      window.removeEventListener('scroll', updateActiveSection);
+      window.removeEventListener('resize', updateActiveSection);
+    };
+  }, []);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    const link = activeNavRef.current;
+    if (!nav || !link || nav.scrollWidth <= nav.clientWidth) return;
+    const target = link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth';
+    nav.scrollTo({ left: Math.max(0, target), behavior });
+  }, [activeSection]);
+
+  function handleNavClick(sectionId: string) {
+    pinnedSectionRef.current = sectionId;
+    setActiveSection(sectionId);
+  }
 
   async function handleLogout() {
     if (loggingOut) return;
@@ -102,12 +180,22 @@ export default function SettingsPage() {
     <div className="page settings-page">
       <PageHead title="Settings" />
 
-      <nav className="settings-nav" aria-label="Settings sections">
-        {SETTINGS_SECTIONS.map((section) => (
-          <a key={section.id} href={`#${section.id}`} className="settings-nav-link">
-            {section.label}
-          </a>
-        ))}
+      <nav ref={navRef} className="settings-nav" aria-label="Settings sections">
+        {SETTINGS_SECTIONS.map((section) => {
+          const active = activeSection === section.id;
+          return (
+            <a
+              key={section.id}
+              ref={active ? activeNavRef : undefined}
+              href={`#${section.id}`}
+              className={`settings-nav-link${active ? ' is-active' : ''}`}
+              aria-current={active ? 'location' : undefined}
+              onClick={() => handleNavClick(section.id)}
+            >
+              {section.label}
+            </a>
+          );
+        })}
       </nav>
 
       <section className="section section-flush" id="household">

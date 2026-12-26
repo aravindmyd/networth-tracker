@@ -94,7 +94,10 @@ The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base 
 5. **Businesses** — business list with capital, invested, profit and XIRR; business detail
    with Overview (capital contributions + monthly profit chart), Transactions, Profit History
    and Members tabs.
-6. **Mobile** — 56px top bar, 5-item bottom navigation (Home, Assets, Loans, Insurance, More),
+6. **Settings** — content constrained to 1120px with section cards (Import & export uses nested
+   transfer cards); single-row sticky active section navigator on desktop (scrollable chip row on
+   mobile), 40px inputs/buttons with 42px file-picker rows, and clear primary/secondary actions.
+7. **Mobile** — 56px top bar, 5-item bottom navigation (Home, Assets, Loans, Insurance, More),
    floating add button on list pages, stacked cards and bottom-sheet dialogs.
 
 ## Loan payment UX
