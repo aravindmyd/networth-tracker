@@ -27,14 +27,12 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   endpoints but are rejected (401) on cookie-only admin routes such as users/invites,
   agent-token management and export/import. See [Household members, roles and
   invites](#household-members-roles-and-invites).
-- **Errors:** non-2xx responses have `{"detail": "..."}` (or a validation list in `detail`
-  for 422 containing only `type`, `loc` and `msg`; `input`/`ctx` are stripped so submitted
-  passwords, tokens or other secrets are never echoed). Common codes: 400 domain
-  rule/invalid reset token, 401 not signed in, 403 CSRF/Origin, 404 not found or other
-  household, 409 conflict (e.g. registration closed, duplicate pending invite or existing
-  account email), 422 validation, 429 too many
-  login/reset/OAuth/API requests (with `Retry-After`), 503 rate-limiting store unavailable
-  (fail closed with `Retry-After`).
+- **Errors:** REST non-2xx responses use the structured envelope below (request ID in both
+  `X-Request-ID` and `error.request_id`; 400/401/403/404/409/413/415/422/429/500 and related
+  statuses are mapped consistently). A deprecated top-level `detail` field remains for 0.1.x
+  backwards compatibility. Validation 422 details contain only `type`, `loc`, `msg`
+  (`input`/`ctx` stripped so passwords/tokens are never echoed). See
+  [Error envelope, request IDs and mappings](#error-envelope-request-ids-and-mappings).
 - **Tenant isolation:** the household is derived from the signed-in user; IDs from another
   household return 404.
 - **REST API** accepts session cookies + CSRF (browser/UI) or scoped hashed REST agent tokens
@@ -43,6 +41,113 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   including full backup/restore, household users/invites) reject bearer headers; owner-only
   routes among them also require an owner session (members get 403). MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
   `WT_MCP_AUTH_TOKEN` fallback documented below); agent tokens are not valid at `/mcp/`.
+
+### Error envelope, request IDs and mappings
+
+Every HTTP response (REST, OAuth, MCP, health, static/SPA, downloads and redirects) carries an
+`X-Request-ID` header. The server accepts an incoming `X-Request-ID` only when it is a single
+header value of 1–128 characters from `[A-Za-z0-9._:-]` (surrounding whitespace trimmed);
+missing, duplicate or unsafe values are replaced with a fresh `req_<32 hex>` ID. Request IDs are
+correlation-only (never used for authentication/authorization) and are attached to server log
+records. Malicious/oversized IDs are never reflected.
+
+REST errors under `/api/v1` use this JSON envelope (including errors from middleware,
+exception handlers and body/rate-limit guards):
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Request validation failed",
+    "details": [
+      {"type": "string_too_short", "loc": ["body", "new_password"], "msg": "String should have at least 12 characters"}
+    ],
+    "request_id": "req_4f8b7c1d2e3f4a5b6c7d8e9f0a1b2c3d"
+  },
+  "detail": [
+    {"type": "string_too_short", "loc": ["body", "new_password"], "msg": "String should have at least 12 characters"}
+  ]
+}
+```
+
+- `error.code` is a stable machine-readable code; `error.message` is a client-safe message;
+  `error.details` is `null` unless structured details apply (sanitized validation issues for
+  422); `error.request_id` equals the `X-Request-ID` header.
+- `detail` is the deprecated 0.1.x compatibility field (same string or sanitized validation
+  list as before). New clients should read `error.message`/`error.details`; the bundled SPA
+  reads the envelope first and falls back to `detail`, OAuth string errors and HTML/network
+  fallbacks.
+- **5xx responses never expose internals:** every status `>= 500` (500 `internal_error`,
+  502 `bad_gateway`, 503 `service_unavailable`, etc.) returns the fixed message
+  `"Internal server error"` (and legacy `detail: "Internal server error"`),
+  `details: null` and the request ID; exception/domain detail, tracebacks, SQL, request
+  bodies and secrets are never sent to clients. Server-side error logging records
+  `request_id`, `status`, `code`, percent-encoded `path` (no query string, control chars /
+  spaces / U+2028 / U+2029 escaped, length capped at 256), `method` and, for 5xx, the
+  exception class and stack frame locations only — never request bodies, query strings,
+  tokens, passwords or exception text.
+- **422 sanitization:** every validation error detail is reduced to `type`, `loc`, `msg`
+  (never `input`, `ctx`, `url` or submitted secret values).
+
+| HTTP | `error.code` | Typical use |
+|---|---|---|
+| 400 | `domain_error` | Service/domain rule violation (`DomainError`, upload/backup validation, invalid reset/invite token) |
+| 400 | `bad_request` | Route-level `HTTPException` validation such as mutually exclusive `owner`/`view_id` |
+| 401 | `unauthorized` | Missing/expired session, invalid login or REST agent token (preserves `WWW-Authenticate` where applicable) |
+| 403 | `forbidden` | CSRF/Origin rejection, owner-only route, insufficient agent-token scope (preserves `WWW-Authenticate`) |
+| 404 | `not_found` | Missing resource, cross-household ID, unknown import/export module |
+| 405 | `method_not_allowed` | Unsupported HTTP method |
+| 409 | `conflict` | Registration closed, duplicate pending invite/existing account or other state conflict |
+| 413 | `payload_too_large` | Body, upload, import or full-backup limit exceeded |
+| 415 | `unsupported_media_type` | Wrong CSV `Content-Type`, unsupported uploaded/stored media type |
+| 422 | `validation_error` | Pydantic/FastAPI request validation or semantic full-restore/backup schema error |
+| 429 | `rate_limited` | Login/reset/API rate limit (with `Retry-After`) |
+| 500 | `internal_error` | Unhandled exception; generic message + request ID only |
+| 502 | `bad_gateway` | Upstream metal-rate provider failure (generic message only) |
+| 503 | `service_unavailable` | Shared rate-limit store unavailable (generic message, fail closed with `Retry-After: 1`) |
+
+Other 4xx statuses use a standard snake_case code (`not_acceptable`, `request_timeout`,
+`gone`, `uri_too_long`, etc.); unknown statuses fall back to `http_error` (4xx) or
+`server_error` (5xx). Domain/upload/full-backup exceptions carrying a `status_code` map by
+that status (for example upload too large → 413 `payload_too_large`, unsupported image type →
+415 `unsupported_media_type`, full-backup limit → 413 `payload_too_large`).
+
+**Path-aware protocol and non-REST responses are never wrapped in the REST envelope.** The
+error shape is selected from the normalized request path for middleware, body caps, CSRF,
+rate limits, validation and exception handlers alike:
+
+- **REST surface:** `/api/v1` and everything beneath it except `/api/v1/oauth/consent`
+  (and its subpaths/trailing slash). All REST operations in OpenAPI include a `default`
+  response referencing `ErrorEnvelopeOut`.
+- **OAuth surface:** `/oauth`, `/oauth/*`, `/.well-known/oauth-*`,
+  `/.well-known/openid-configuration`, and the entire `/api/v1/oauth/consent` flow
+  (including trailing slash/subpaths). Every OAuth error — route handlers, body cap, CSRF/
+  Origin, auth dependencies, validation, pre-auth and route rate limits, 404/405 and
+  unhandled 5xx — returns `{"error": "...", "error_description": "..."}` (or an error
+  redirect query for `/oauth/authorize`) with `Cache-Control: no-store` and preserved
+  headers such as `Allow`/`Retry-After`/`WWW-Authenticate`; it never returns the REST
+  envelope. Generic OAuth status mapping: 400/403/405/413/415/422 `invalid_request`, 401
+  `unauthorized`, 404 `not_found`, 429 and 503 `temporarily_unavailable` (503 takes
+  precedence over the generic 5xx `server_error` code mapping), other 5xx `server_error`
+  with fixed description `"Internal server error"`. Route-specific OAuth codes
+  (`invalid_client`, `invalid_grant`, `invalid_scope`, `invalid_target`,
+  `access_denied`, ...) are preserved. `/api/v1/oauth/tokens` management endpoints are REST
+  and use the REST envelope. Unknown non-SPA `/oauth/*` paths return a JSON OAuth 404 (the
+  SPA fallback serves only `/oauth/consent`).
+- **MCP surface:** `/mcp`, `/mcp/*` keep JSON-RPC/tool errors, auth-wrapper responses,
+  `WWW-Authenticate` challenges and legacy `{"detail": "..."}` middleware/auth/body/rate-
+  limit/404/405/500 shapes; no REST envelope is injected into MCP payloads. Pre-auth 429
+  returns `{"detail":"Too many requests. Try again later."}` with `Retry-After`, pre-auth
+  503 returns `{"detail":"Internal server error"}` with `Retry-After: 1`, and every response
+  still carries `X-Request-ID`/`Cache-Control: no-store` as applicable.
+- **Health** (`/health`) keeps its `{status, app, environment}` shape (including the
+  `status: "unavailable"` 503 body + `Retry-After: 1`), and still carries `X-Request-ID`;
+  other non-API middleware errors use legacy `{"detail": "..."}` rather than wrapping the
+  REST envelope.
+- **Static/SPA/HTML, CSV, ZIP and streaming/file downloads** keep their native response
+  bodies on success; errors generated before a stream/file response are normal REST
+  envelope/HTTP errors. Full backup/restore errors use the REST envelope (the iframe download
+  page reads `error.message` and its `detail` fallback).
 
 ### OpenAPI schema and generated TypeScript contracts
 
@@ -103,6 +208,11 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
   OAuth token and consent-details responses: `OAuthToken`, `OAuthConsentScopeDetail`,
   `OAuthConsentDetails`) and for UI-only unions/filters (`DocumentEntityKind`,
   `LoanStatusFilter`, `PolicyCategory`, `PremiumFrequency`, `PrepaymentMode`).
+- **Error contract:** all REST operations carry a `default` response referencing
+  `ErrorEnvelopeOut`; `ErrorInfoOut.details` is typed as
+  `list[ValidationIssueOut] | dict[str, Any] | null` (no bare `any`) and `ValidationIssueOut`
+  defines `type`, `loc` (`string | integer` components) and `msg`. OAuth operations are not
+  assigned the REST envelope response.
 - **Divergence caught at compile time:** a generated field/type rename or removal breaks
   `npm run typecheck`/`npm run build` where `api.ts` aliases the generated contract; the
   Python snapshot test catches backend schema edits that were never exported. The generated
@@ -1127,7 +1237,7 @@ headers never select a bucket or bypass the IP limit. Configure
 limiter completely (IP and verified-token buckets, with no general-limiter store calls;
 dedicated route limiters remain active). Exceeding any limit returns 429 +
 `Retry-After`; a configured shared store is pinged at startup and by `/health` and outages
-fail closed with HTTP 503 (generic detail, `Retry-After: 1`).
+fail closed with HTTP 503 (fixed `"Internal server error"` message, `Retry-After: 1`).
 
 ### Upcoming obligations
 

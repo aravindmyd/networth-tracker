@@ -19,20 +19,23 @@ from wealthtracker.api.routes import (
     upcoming,
     views,
 )
+from wealthtracker.errors import REST_ERROR_RESPONSES
 
 router = APIRouter()
-router.include_router(auth.router)
-router.include_router(agent_tokens.router)
+router.include_router(auth.router, responses=REST_ERROR_RESPONSES)
+router.include_router(agent_tokens.router, responses=REST_ERROR_RESPONSES)
+# OAuth router mixes protocol-specific OAuth flow endpoints with REST token-management
+# routes; its REST management routes attach the envelope responses individually.
 router.include_router(oauth.router)
-router.include_router(account.router)
-router.include_router(core.router)
-router.include_router(asset_images.router)
-router.include_router(documents.router)
-router.include_router(insurance.router)
-router.include_router(income.router)
-router.include_router(history.router)
-router.include_router(metal_rates.router)
-router.include_router(upcoming.router)
-router.include_router(notifications.router)
-router.include_router(views.router)
-router.include_router(export_import.router)
+router.include_router(account.router, responses=REST_ERROR_RESPONSES)
+router.include_router(core.router, responses=REST_ERROR_RESPONSES)
+router.include_router(asset_images.router, responses=REST_ERROR_RESPONSES)
+router.include_router(documents.router, responses=REST_ERROR_RESPONSES)
+router.include_router(insurance.router, responses=REST_ERROR_RESPONSES)
+router.include_router(income.router, responses=REST_ERROR_RESPONSES)
+router.include_router(history.router, responses=REST_ERROR_RESPONSES)
+router.include_router(metal_rates.router, responses=REST_ERROR_RESPONSES)
+router.include_router(upcoming.router, responses=REST_ERROR_RESPONSES)
+router.include_router(notifications.router, responses=REST_ERROR_RESPONSES)
+router.include_router(views.router, responses=REST_ERROR_RESPONSES)
+router.include_router(export_import.router, responses=REST_ERROR_RESPONSES)

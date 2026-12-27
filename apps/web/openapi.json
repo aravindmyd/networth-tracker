@@ -1684,6 +1684,86 @@
         "title": "EmiPaidRequest",
         "type": "object"
       },
+      "ErrorEnvelopeOut": {
+        "description": "REST error response: primary structured envelope plus deprecated detail fallback.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ValidationIssueOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "description": "Deprecated backwards-compatible detail field; prefer error.message/details.",
+            "title": "Detail"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ErrorInfoOut"
+          }
+        },
+        "required": [
+          "error",
+          "detail"
+        ],
+        "title": "ErrorEnvelopeOut",
+        "type": "object"
+      },
+      "ErrorInfoOut": {
+        "description": "Structured error details in the REST error envelope.",
+        "properties": {
+          "code": {
+            "description": "Stable machine-readable error code (for example domain_error).",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ValidationIssueOut"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sanitized structured details: validation issue list for 422; optional object extensions for other details; otherwise null.",
+            "title": "Details"
+          },
+          "message": {
+            "description": "Human-readable, client-safe error message.",
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Request correlation ID (also returned in X-Request-ID).",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "details",
+          "request_id"
+        ],
+        "title": "ErrorInfoOut",
+        "type": "object"
+      },
       "ExportActivity": {
         "additionalProperties": false,
         "properties": {
@@ -7049,6 +7129,43 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValidationIssueOut": {
+        "description": "Sanitized Pydantic/FastAPI validation issue (never includes input or ctx).",
+        "properties": {
+          "loc": {
+            "description": "Location path of the invalid field (body/query/path components).",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "description": "Human-readable validation message.",
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "description": "Machine-readable validation error type.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "loc",
+          "msg"
+        ],
+        "title": "ValidationIssueOut",
+        "type": "object"
+      },
       "ValuationCreate": {
         "properties": {
           "note": {
@@ -7296,15 +7413,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Activity",
@@ -7330,6 +7447,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Agent Tokens",
@@ -7360,15 +7487,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create Agent Token",
@@ -7406,15 +7533,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Revoke Agent Token",
@@ -7501,15 +7628,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Assets"
@@ -7537,15 +7664,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create Asset"
@@ -7634,15 +7761,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Asset Xirr"
@@ -7673,15 +7800,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Asset"
@@ -7720,15 +7847,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Asset"
@@ -7759,15 +7886,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Business Summary"
@@ -7808,15 +7935,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Add Business Transaction"
@@ -7860,15 +7987,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Business Transaction"
@@ -7916,15 +8043,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Business Transaction"
@@ -7967,15 +8094,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Dispose Asset"
@@ -8010,15 +8137,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Asset Documents",
@@ -8054,15 +8181,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Upload Asset Documents",
@@ -8109,15 +8236,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Asset Document",
@@ -8158,15 +8285,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Asset Document Content",
@@ -8204,15 +8331,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Asset Images",
@@ -8248,15 +8375,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Upload Asset Images",
@@ -8303,15 +8430,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Asset Image",
@@ -8352,15 +8479,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Asset Image Content",
@@ -8394,15 +8521,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Investment Summary"
@@ -8450,15 +8577,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Investment Member Ledgers"
@@ -8506,15 +8633,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Investment Member Ledgers"
@@ -8555,15 +8682,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Add Investment Transaction"
@@ -8607,15 +8734,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Investment Transaction"
@@ -8663,15 +8790,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Investment Transaction"
@@ -8712,15 +8839,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Add Metal Purchase"
@@ -8760,15 +8887,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Remove Metal Purchase"
@@ -8800,15 +8927,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Asset Owners"
@@ -8859,15 +8986,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Asset Owners"
@@ -8903,15 +9030,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Units Nav History"
@@ -8951,15 +9078,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Units Nav"
@@ -8994,15 +9121,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Valuations"
@@ -9043,15 +9170,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Record Valuation"
@@ -9081,15 +9208,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Accept Invite",
@@ -9122,15 +9249,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Login",
@@ -9156,6 +9283,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Logout",
@@ -9177,6 +9314,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Me",
@@ -9213,15 +9360,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Change Password",
@@ -9254,15 +9401,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Confirm Password Reset",
@@ -9295,15 +9442,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Request Password Reset",
@@ -9336,15 +9483,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Register",
@@ -9370,6 +9517,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Sessions",
@@ -9407,15 +9564,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Revoke Session",
@@ -9448,6 +9605,16 @@
           },
           "413": {
             "description": "Configured full backup limits exceeded"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Download Full Backup",
@@ -9470,6 +9637,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Full Backup Config",
@@ -9492,6 +9669,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Full Backup Status",
@@ -9513,6 +9700,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Document Config",
@@ -9535,6 +9732,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Export Household",
@@ -9567,15 +9774,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Export Module",
@@ -9601,6 +9808,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List History",
@@ -9633,15 +9850,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create Snapshot",
@@ -9663,6 +9880,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Household",
@@ -9693,15 +9920,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Household",
@@ -9727,6 +9954,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Household Invites",
@@ -9757,15 +9994,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create Household Invite",
@@ -9803,15 +10040,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Revoke Household Invite",
@@ -9837,6 +10074,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Household Users",
@@ -9880,15 +10127,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Household User",
@@ -9922,15 +10169,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Revoke Household User Sessions",
@@ -9996,15 +10243,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Import Household",
@@ -10061,15 +10308,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Import Module Csv",
@@ -10102,15 +10349,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Import Template",
@@ -10136,6 +10383,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Income",
@@ -10162,6 +10419,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Latest Income",
@@ -10205,15 +10472,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Upsert Income",
@@ -10284,15 +10551,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Policies",
@@ -10323,15 +10590,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create Policy",
@@ -10369,15 +10636,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Policy",
@@ -10409,15 +10676,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Policy",
@@ -10459,15 +10726,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Policy",
@@ -10505,15 +10772,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Policy Documents",
@@ -10549,15 +10816,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Upload Policy Documents",
@@ -10604,15 +10871,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Policy Document",
@@ -10653,15 +10920,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Policy Document Content",
@@ -10699,15 +10966,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Premiums",
@@ -10751,15 +11018,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Record Premium",
@@ -10846,15 +11113,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Loans"
@@ -10882,15 +11149,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create Loan"
@@ -10925,15 +11192,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Loan"
@@ -10962,15 +11229,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Loan"
@@ -11009,15 +11276,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Loan"
@@ -11058,15 +11325,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Close Loan"
@@ -11101,15 +11368,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Loan Documents",
@@ -11145,15 +11412,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Upload Loan Documents",
@@ -11200,15 +11467,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Loan Document",
@@ -11249,15 +11516,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Loan Document Content",
@@ -11311,15 +11578,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Mark Emi Paid"
@@ -11354,15 +11621,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Payments"
@@ -11403,15 +11670,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Record Payment"
@@ -11451,15 +11718,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Loan Payment"
@@ -11507,15 +11774,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Loan Payment"
@@ -11558,15 +11825,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Record Prepayment"
@@ -11606,15 +11873,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete Loan Prepayment"
@@ -11662,15 +11929,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Loan Prepayment"
@@ -11705,15 +11972,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Loan Schedule"
@@ -11732,6 +11999,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Latest Rate",
@@ -11764,15 +12041,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Set Override",
@@ -11795,6 +12072,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Refresh Rates",
@@ -11851,15 +12138,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Get Networth"
@@ -11897,15 +12184,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Notifications",
@@ -11942,15 +12229,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Revoke Oauth Client Tokens",
@@ -12037,6 +12324,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Oauth Tokens",
@@ -12074,15 +12371,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Revoke Oauth Token",
@@ -12108,6 +12405,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Owners",
@@ -12138,15 +12445,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create Owner",
@@ -12190,15 +12497,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update Owner",
@@ -12279,6 +12586,16 @@
           },
           "429": {
             "description": "Too many full restore attempts (Retry-After)"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Restore Full Backup",
@@ -12319,15 +12636,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Upcoming",
@@ -12349,6 +12666,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Upload Config",
@@ -12374,6 +12701,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "List Views",
@@ -12404,15 +12741,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Create View",
@@ -12450,15 +12787,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Delete View",
@@ -12500,15 +12837,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "default": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
           }
         },
         "summary": "Update View",

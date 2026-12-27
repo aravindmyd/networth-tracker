@@ -137,7 +137,21 @@ test('post-preflight download errors extract clear messages from iframe bodies',
     parseFullBackupDownloadError(
       JSON.stringify({ detail: [{ msg: 'Not authenticated' }, { msg: 'Retry later' }] }),
     ),
-    'Not authenticated Retry later',
+    'Not authenticated. Retry later',
+  );
+  assert.equal(
+    parseFullBackupDownloadError(
+      JSON.stringify({
+        error: {
+          code: 'payload_too_large',
+          message: 'Request body too large',
+          details: null,
+          request_id: 'req_123',
+        },
+        detail: 'Request body too large',
+      }),
+    ),
+    'Request body too large',
   );
   assert.equal(
     parseFullBackupDownloadError('plain failure text'),

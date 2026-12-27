@@ -849,7 +849,12 @@ async def test_full_backup_download_path_frame_exemption_and_csp_in_production()
 
         boom = await http_client.put("/api/v1/backup/full")
         assert boom.status_code == 500
-        assert boom.json() == {"detail": "Internal Server Error"}
+        body = boom.json()
+        assert body["error"]["code"] == "internal_error"
+        assert body["error"]["message"] == "Internal server error"
+        assert body["detail"] == "Internal server error"
+        assert body["error"]["request_id"] == boom.headers["x-request-id"]
+        assert "RuntimeError" not in boom.text and "simulated" not in boom.text
         assert boom.headers["x-frame-options"] == "SAMEORIGIN"
         assert "frame-ancestors 'self'" in boom.headers["content-security-policy"]
 
@@ -870,7 +875,11 @@ async def test_csrf_rejects_non_ascii_header_with_403(client):
         json={"name": "Test", "category": "bank"},
     )
     assert response.status_code == 403
-    assert response.json() == {"detail": "CSRF token missing or invalid"}
+    body = response.json()
+    assert body["detail"] == "CSRF token missing or invalid"
+    assert body["error"]["code"] == "forbidden"
+    assert body["error"]["message"] == "CSRF token missing or invalid"
+    assert body["error"]["request_id"] == response.headers["x-request-id"]
 
 
 async def test_csrf_does_not_treat_duplicate_authorization_headers_as_bearer(client):
@@ -884,4 +893,8 @@ async def test_csrf_does_not_treat_duplicate_authorization_headers_as_bearer(cli
         json={"name": "Test", "category": "bank"},
     )
     assert response.status_code == 403
-    assert response.json() == {"detail": "CSRF token missing or invalid"}
+    body = response.json()
+    assert body["detail"] == "CSRF token missing or invalid"
+    assert body["error"]["code"] == "forbidden"
+    assert body["error"]["message"] == "CSRF token missing or invalid"
+    assert body["error"]["request_id"] == response.headers["x-request-id"]

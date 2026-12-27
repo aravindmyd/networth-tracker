@@ -1652,7 +1652,10 @@ async def test_duplicate_oauth_parameters_and_consent_fields(client):
         "/api/v1/oauth/consent?" + duplicate_query
     )
     assert duplicate_consent.status_code == 400
-    assert "Duplicate" in duplicate_consent.json()["detail"]
+    duplicate_consent_body = duplicate_consent.json()
+    assert set(duplicate_consent_body) == {"error", "error_description"}
+    assert duplicate_consent_body["error"] == "invalid_request"
+    assert "Duplicate" in duplicate_consent_body["error_description"]
 
     valid_consent = await client.get("/api/v1/oauth/consent", params=params)
     assert valid_consent.status_code == 200
@@ -2128,6 +2131,7 @@ async def test_oauth_routes_return_404_when_mcp_disabled(client, monkeypatch):
 
     consent_payload = {**params, "decision": "approve"}
     monkeypatch.setattr(oauth_routes.settings, "mcp_enabled", False)
+    disabled_error = {"error": "not_found", "error_description": "MCP is disabled"}
 
     for path in (
         "/.well-known/oauth-protected-resource",
@@ -2138,7 +2142,7 @@ async def test_oauth_routes_return_404_when_mcp_disabled(client, monkeypatch):
     ):
         resp = await client.get(path)
         assert resp.status_code == 404, f"{path}: {resp.status_code} {resp.text}"
-        assert resp.json() == {"detail": "MCP is disabled"}
+        assert resp.json() == disabled_error
         assert "no-store" in resp.headers.get("cache-control", "")
 
     register_resp = await client.post(
@@ -2146,13 +2150,13 @@ async def test_oauth_routes_return_404_when_mcp_disabled(client, monkeypatch):
         json={"client_name": "Should Fail", "redirect_uris": [REDIRECT_URI]},
     )
     assert register_resp.status_code == 404
-    assert register_resp.json() == {"detail": "MCP is disabled"}
+    assert register_resp.json() == disabled_error
 
     authorize_resp = await client.get(
         "/oauth/authorize", params=params, follow_redirects=False
     )
     assert authorize_resp.status_code == 404
-    assert authorize_resp.json() == {"detail": "MCP is disabled"}
+    assert authorize_resp.json() == disabled_error
 
     token_resp = await client.post(
         "/oauth/token",
@@ -2165,15 +2169,15 @@ async def test_oauth_routes_return_404_when_mcp_disabled(client, monkeypatch):
         },
     )
     assert token_resp.status_code == 404
-    assert token_resp.json() == {"detail": "MCP is disabled"}
+    assert token_resp.json() == disabled_error
 
     revoke_resp = await client.post("/oauth/revoke", data={"token": "unused-token"})
     assert revoke_resp.status_code == 404
-    assert revoke_resp.json() == {"detail": "MCP is disabled"}
+    assert revoke_resp.json() == disabled_error
 
     consent_get_resp = await client.get("/api/v1/oauth/consent", params=params)
     assert consent_get_resp.status_code == 404
-    assert consent_get_resp.json() == {"detail": "MCP is disabled"}
+    assert consent_get_resp.json() == disabled_error
 
     consent_post_resp = await client.post(
         "/api/v1/oauth/consent",
@@ -2181,7 +2185,7 @@ async def test_oauth_routes_return_404_when_mcp_disabled(client, monkeypatch):
         headers=csrf_headers(client),
     )
     assert consent_post_resp.status_code == 404
-    assert consent_post_resp.json() == {"detail": "MCP is disabled"}
+    assert consent_post_resp.json() == disabled_error
 
     # Token management remains accessible so users can inspect/revoke prior grants.
     tokens_resp = await client.get("/api/v1/oauth/tokens")

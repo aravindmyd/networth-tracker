@@ -463,4 +463,10 @@ def test_installer_hardening():
     # Downloads enforce HTTPS and TLS 1.2+.
     assert "--proto '=https' --tlsv1.2" in installer
     assert "bash" in installer.splitlines()[0]
-    subprocess.run(["bash", "-n", str(PROJECT_ROOT / "install.sh")], check=True)
+    shell = shutil.which("bash")
+    if shell is None:
+        # Minimal sandboxes may ship only a POSIX shell; still catch syntax errors when
+        # bash is unavailable (CI runners provide bash and exercise the exact check).
+        shell = shutil.which("sh")
+        assert shell is not None
+    subprocess.run([shell, "-n", str(PROJECT_ROOT / "install.sh")], check=True)

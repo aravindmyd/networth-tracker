@@ -41,12 +41,14 @@ flowchart LR
 
 ## Request lifecycle
 
-1. **Middleware** (`security.py`, `auth/csrf.py`) runs first: HTTPS redirect (production),
-   security headers/CSP/no-store, general pre-auth client-IP rate limiting for all `/api/*`
-   and `/mcp/*` paths (shared Redis using server `TIME`, or bounded in-process fallback),
-   authentication cookie lookup, CSRF double-submit check and Origin validation for unsafe
-   `/api/v1/*` requests. Verified agent/OAuth/static credentials add per-token buckets after
-   authentication; startup and `/health` probe the configured shared store.
+1. **Middleware** (`request_context.py`, `security.py`, `auth/csrf.py`) runs first:
+   request-ID generation/sanitization (`X-Request-ID` header + contextvar/log-record
+   correlation), HTTPS redirect (production), security headers/CSP/no-store, general pre-auth
+   client-IP rate limiting for all `/api/*` and `/mcp/*` paths (shared Redis using server
+   `TIME`, or bounded in-process fallback), authentication cookie lookup, CSRF double-submit
+   check and Origin validation for unsafe `/api/v1/*` requests. Verified agent/OAuth/static
+   credentials add per-token buckets after authentication; startup and `/health` probe the
+   configured shared store.
 2. **Route handler** (`api/routes/*`) validates the request with Pydantic schemas from
    `schemas.py` and resolves the current user, household and session.
 3. **Service layer** (`services/*`) performs the business operation inside one database
@@ -54,10 +56,13 @@ flowchart LR
    `activity_events` audit row.
 4. **ORM models** (`models.py`) persist data with SQLAlchemy 2.0 async. All household data
    is scoped by `household_id`; cross-household IDs look like 404s.
-5. **Errors** are translated centrally: domain rule violations → 400 `{ "detail": ... }`,
-   missing records → 404, conflicts → 409, validation → 422, auth → 401/403 (member on
-   owner-only route → 403), throttling → 429, unavailable shared rate-limit store →
-   fail-closed 503.
+5. **Errors** are translated centrally (`errors.py`): REST errors use
+   `{"error": {"code", "message", "details", "request_id"}}` (plus deprecated `detail`
+   compatibility) with consistent 400/401/403/404/409/413/415/422/429/500 mappings,
+   sanitized 422 details, generic secret-free 500s and structured request-correlated logs.
+   OAuth flow payloads, MCP JSON-RPC/auth errors, health and successful static/download
+   responses keep their protocol-specific shapes (`X-Request-ID` is still added to every
+   response).
 
 ## Backend layout
 
