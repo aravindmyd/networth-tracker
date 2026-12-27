@@ -6,6 +6,14 @@ import { formatInr } from '../format';
 import { categoryLabel, loanTypeLabel, policyCategoryLabel } from '../labels';
 import { isTopModal, pushModal, removeModal } from '../modalStack';
 import {
+  prioritizeSearchResults,
+  readRecentSearches,
+  recordRecentSearch,
+  searchShortcutLabel,
+  type RecentSearchItem,
+  type RecentSearchKind,
+} from '../searchPalette';
+import {
   IconAssets,
   IconBell,
   IconBusiness,
@@ -29,8 +37,45 @@ interface ResultItem {
   title: string;
   meta: string;
   to: string;
+  kind: RecentSearchKind;
   icon: ReactNode;
 }
+
+function iconForKind(kind: RecentSearchKind, key?: string): ReactNode {
+  if (kind === 'business') return <IconBusiness size={17} />;
+  if (kind === 'asset') return <IconAssets size={17} />;
+  if (kind === 'loan') return <IconLoans size={17} />;
+  if (kind === 'policy') return <IconInsurance size={17} />;
+  switch (key) {
+    case 'page-dashboard':
+      return <IconDashboard size={17} />;
+    case 'page-assets':
+      return <IconAssets size={17} />;
+    case 'page-loans':
+      return <IconLoans size={17} />;
+    case 'page-insurance':
+      return <IconInsurance size={17} />;
+    case 'page-businesses':
+      return <IconBusiness size={17} />;
+    case 'page-history':
+      return <IconHistory size={17} />;
+    case 'page-notifications':
+      return <IconBell size={17} />;
+    case 'page-settings':
+      return <IconSettings size={17} />;
+    default:
+      return <IconDashboard size={17} />;
+  }
+}
+
+const QUICK_JUMP_KEYS = new Set([
+  'page-dashboard',
+  'page-assets',
+  'page-loans',
+  'page-insurance',
+  'page-businesses',
+  'page-settings',
+]);
 
 export function SearchPalette({
   open,
@@ -47,6 +92,8 @@ export function SearchPalette({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [recentItems, setRecentItems] = useState<RecentSearchItem[]>(() => readRecentSearches());
+  const shortcutHint = useMemo(() => searchShortcutLabel(), []);
   const { data, loading, error } = useApi<SearchData>(
     async () => {
       const [assets, loans, policies] = await Promise.all([
@@ -67,6 +114,7 @@ export function SearchPalette({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery('');
     setActive(0);
+    setRecentItems(readRecentSearches());
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const focusFrame = window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -90,20 +138,39 @@ export function SearchPalette({
 
   const results = useMemo<ResultItem[]>(() => {
     const q = query.trim().toLowerCase();
+
+    const allPages: ResultItem[] = [
+      { key: 'page-dashboard', group: 'Pages', title: 'Dashboard', meta: 'Net worth and activity', to: '/', kind: 'page', icon: <IconDashboard size={17} /> },
+      { key: 'page-assets', group: 'Pages', title: 'Assets', meta: 'Search and filter assets', to: '/assets', kind: 'page', icon: <IconAssets size={17} /> },
+      { key: 'page-loans', group: 'Pages', title: 'Loans', meta: 'EMIs and payments', to: '/loans', kind: 'page', icon: <IconLoans size={17} /> },
+      { key: 'page-insurance', group: 'Pages', title: 'Insurance', meta: 'Policies and renewals', to: '/insurance', kind: 'page', icon: <IconInsurance size={17} /> },
+      { key: 'page-businesses', group: 'Pages', title: 'Businesses', meta: 'Capital accounts and profit', to: '/businesses', kind: 'page', icon: <IconBusiness size={17} /> },
+      { key: 'page-history', group: 'Pages', title: 'History', meta: 'Monthly snapshots and activity', to: '/history', kind: 'page', icon: <IconHistory size={17} /> },
+      { key: 'page-notifications', group: 'Pages', title: 'Notifications', meta: 'Persisted daily reminder alerts', to: '/notifications', kind: 'page', icon: <IconBell size={17} /> },
+      { key: 'page-settings', group: 'Pages', title: 'Settings', meta: 'Family, income and preferences', to: '/settings', kind: 'page', icon: <IconSettings size={17} /> },
+    ];
+
+    if (!q) {
+      const recents: ResultItem[] = recentItems.map((entry) => ({
+        key: `recent-${entry.key}`,
+        group: 'Recent',
+        title: entry.label,
+        meta: entry.sub,
+        to: entry.href,
+        kind: entry.kind,
+        icon: iconForKind(entry.kind, entry.key),
+      }));
+      const quickJump: ResultItem[] = allPages
+        .filter((page) => QUICK_JUMP_KEYS.has(page.key))
+        .map((page) => ({ ...page, group: 'Quick jump' }));
+      return [...recents, ...quickJump];
+    }
+
     if (!data) return [];
     const match = (...values: Array<string | null | undefined>) =>
-      !q || values.some((value) => (value ?? '').toLowerCase().includes(q));
+      values.some((value) => (value ?? '').toLowerCase().includes(q));
 
-    const pages: ResultItem[] = [
-      { key: 'page-dashboard', group: 'Pages', title: 'Dashboard', meta: 'Net worth and activity', to: '/', icon: <IconDashboard size={17} /> },
-      { key: 'page-assets', group: 'Pages', title: 'Assets', meta: 'Search and filter assets', to: '/assets', icon: <IconAssets size={17} /> },
-      { key: 'page-loans', group: 'Pages', title: 'Loans', meta: 'EMIs and payments', to: '/loans', icon: <IconLoans size={17} /> },
-      { key: 'page-insurance', group: 'Pages', title: 'Insurance', meta: 'Policies and renewals', to: '/insurance', icon: <IconInsurance size={17} /> },
-      { key: 'page-businesses', group: 'Pages', title: 'Businesses', meta: 'Capital accounts and profit', to: '/businesses', icon: <IconBusiness size={17} /> },
-      { key: 'page-history', group: 'Pages', title: 'History', meta: 'Monthly snapshots and activity', to: '/history', icon: <IconHistory size={17} /> },
-      { key: 'page-notifications', group: 'Pages', title: 'Notifications', meta: 'Persisted daily reminder alerts', to: '/notifications', icon: <IconBell size={17} /> },
-      { key: 'page-settings', group: 'Pages', title: 'Settings', meta: 'Family, income and preferences', to: '/settings', icon: <IconSettings size={17} /> },
-    ].filter((item) => match(item.title, item.meta));
+    const pages = allPages.filter((item) => match(item.title, item.meta));
 
     const assets: ResultItem[] = data.assets
       .filter((asset) => asset.category !== 'business' && match(asset.name, categoryLabel(asset.category)))
@@ -113,6 +180,7 @@ export function SearchPalette({
         title: asset.name,
         meta: `${categoryLabel(asset.category)} · ${formatInr(asset.current_value_paise)}`,
         to: `/assets/${asset.id}`,
+        kind: 'asset',
         icon: <IconAssets size={17} />,
       }));
 
@@ -124,6 +192,7 @@ export function SearchPalette({
         title: asset.name,
         meta: `Business · ${formatInr(asset.current_value_paise)}`,
         to: `/businesses/${asset.id}`,
+        kind: 'business',
         icon: <IconBusiness size={17} />,
       }));
 
@@ -135,6 +204,7 @@ export function SearchPalette({
         title: loan.name,
         meta: `${loanTypeLabel(loan.type)}${loan.lender ? ` · ${loan.lender}` : ''} · ${formatInr(loan.remaining_total_paise)}`,
         to: `/loans/${loan.id}`,
+        kind: 'loan',
         icon: <IconLoans size={17} />,
       }));
 
@@ -146,11 +216,12 @@ export function SearchPalette({
         title: policy.name,
         meta: `${policy.insurer ?? 'Insurance'} · ${formatInr(policy.premium_paise)}`,
         to: '/insurance',
+        kind: 'policy',
         icon: <IconInsurance size={17} />,
       }));
 
-    return [...pages, ...assets, ...businesses, ...loans, ...policies].slice(0, 16);
-  }, [data, query]);
+    return prioritizeSearchResults({ pages, assets, businesses, loans, policies }, query);
+  }, [data, query, recentItems]);
 
   useEffect(() => {
     setActive(0);
@@ -167,6 +238,17 @@ export function SearchPalette({
 
   function go(item: ResultItem | undefined) {
     if (!item) return;
+    const storageKey =
+      item.group === 'Recent' && item.key.startsWith('recent-')
+        ? item.key.slice('recent-'.length)
+        : item.key;
+    recordRecentSearch({
+      key: storageKey,
+      label: item.title,
+      sub: item.meta,
+      href: item.to,
+      kind: item.kind,
+    });
     onClose();
     navigate(item.to);
   }
@@ -257,9 +339,11 @@ export function SearchPalette({
           role="listbox"
           aria-label="Search results"
         >
-          {loading && !data && <p className="command-state muted">Searching your ledger…</p>}
-          {error && <p className="command-state field-error">{error}</p>}
-          {data && results.length === 0 && (
+          {loading && !data && query.trim().length > 0 && (
+            <p className="command-state muted">Searching your ledger…</p>
+          )}
+          {error && query.trim().length > 0 && <p className="command-state field-error">{error}</p>}
+          {data && query.trim().length > 0 && results.length === 0 && (
             <p className="command-state muted">No matches for “{query.trim()}”.</p>
           )}
           {results.map((item, index) => {
@@ -293,6 +377,17 @@ export function SearchPalette({
               </div>
             );
           })}
+        </div>
+        <div className="command-footer" aria-hidden="true">
+          <span>
+            <kbd>↑↓</kbd> Navigate
+          </span>
+          <span>
+            <kbd>Enter</kbd> Open
+          </span>
+          <span>
+            <kbd>{shortcutHint}</kbd> Toggle
+          </span>
         </div>
       </div>
     </div>

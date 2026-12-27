@@ -6,6 +6,7 @@ import { focusAdjacentTabStop } from '../focus';
 import { roleLabel } from '../labels';
 import { hasOpenModal } from '../modalStack';
 import { useOwnerFilter } from '../ownerFilter';
+import { searchShortcutLabel } from '../searchPalette';
 import {
   describeScopeBanner,
   isScopeFilteredPath,
@@ -376,7 +377,7 @@ export function Layout() {
           >
             <IconSearch size={16} />
             <span>Search</span>
-            <kbd>⌘K</kbd>
+            <kbd>{searchShortcutLabel()}</kbd>
           </button>
 
           <div className="topbar-actions">
