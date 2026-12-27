@@ -154,12 +154,12 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert raw.count("vars.DOCKERHUB_USERNAME") == 3
     assert raw.count("secrets.DOCKERHUB_TOKEN") == 3
 
-    # Secrets are not allowed in `if:` expressions and action pins use release tags.
+    # Secrets are not allowed in `if:` expressions and action pins use full commit SHAs.
     for job in jobs.values():
         for step in _steps(job):
             assert "secrets." not in str(step.get("if", "")), step
             if "uses" in step:
-                assert re.fullmatch(r"[^\s]+@v\d+", str(step["uses"])), step["uses"]
+                assert re.fullmatch(r"[^\s]+@[0-9a-f]{40}", str(step["uses"])), step["uses"]
 
     checkout = _action(dockerhub_steps, "actions/checkout")
     assert checkout["if"] == GATE_GUARD
@@ -433,3 +433,34 @@ def test_workflow_and_compose_yaml_syntax_and_shell_scripts_parse():
         subprocess.run(["sh", "-n", str(script)], check=True)
         if shutil.which("bash"):
             subprocess.run(["bash", "-n", str(script)], check=True)
+
+
+def test_workflows_pin_all_actions_by_sha_with_version_comments():
+    workflow_files = sorted(WORKFLOWS.glob("*.yml"))
+    assert workflow_files
+    seen = 0
+    for path in workflow_files:
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if not re.match(r"^\s*(?:-\s*)?uses:\s*", line):
+                continue
+            seen += 1
+            assert re.match(
+                r"^\s*(?:-\s*)?uses:\s+[^\s]+@[0-9a-f]{40}\s+#\s*v\d+(?:\.\d+)*\s*$",
+                line,
+            ), f"{path.name}:{lineno}: unpinned or uncommented action: {line!r}"
+    assert seen > 0
+
+
+def test_installer_hardening():
+    installer = (PROJECT_ROOT / "install.sh").read_text(encoding="utf-8")
+    # No unsafe eval invocations (ignoring comments).
+    code_lines = [
+        line for line in installer.splitlines() if not line.lstrip().startswith("#")
+    ]
+    assert not any(re.search(r"\beval\b", line) for line in code_lines), "install.sh must not use eval"
+    # Sensitive generated files are created under umask 077.
+    assert installer.count("umask 077") >= 2
+    # Downloads enforce HTTPS and TLS 1.2+.
+    assert "--proto '=https' --tlsv1.2" in installer
+    assert "bash" in installer.splitlines()[0]
+    subprocess.run(["bash", "-n", str(PROJECT_ROOT / "install.sh")], check=True)

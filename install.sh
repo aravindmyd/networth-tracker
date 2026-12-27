@@ -45,10 +45,14 @@ divider() { printf "${DIM}──────────────────
 
 ask() {
     # ask <var_name> <prompt> <default>
-    local var="$1" prompt="$2" default="$3"
+    local var="$1" prompt="$2" default="$3" input=""
+    case "$var" in
+        [a-zA-Z_]*) ;;
+        *) error "Invalid variable name: ${var}"; exit 1 ;;
+    esac
     printf "  ${BOLD}%s${NC} ${DIM}[%s]${NC}: " "$prompt" "$default"
-    read -r input < /dev/tty
-    eval "$var=\"${input:-$default}\""
+    read -r input < /dev/tty || true
+    printf -v "$var" '%s' "${input:-$default}"
 }
 
 confirm() {
@@ -118,12 +122,15 @@ set_env_value() {
     # set_env_value <file> <key> <value> — update or append KEY=VALUE, keeping mode 600
     local file="$1" key="$2" value="$3" tmp
     tmp="${file}.tmp.$$"
-    awk -v key="$key" -v value="$value" '
-        BEGIN { done = 0 }
-        index($0, key "=") == 1 { print key "=" value; done = 1; next }
-        { print }
-        END { if (!done) print key "=" value }
-    ' "$file" > "$tmp"
+    (
+        umask 077
+        awk -v key="$key" -v value="$value" '
+            BEGIN { done = 0 }
+            index($0, key "=") == 1 { print key "=" value; done = 1; next }
+            { print }
+            END { if (!done) print key "=" value }
+        ' "$file" > "$tmp"
+    )
     chmod 600 "$tmp"
     mv "$tmp" "$file"
 }
@@ -252,14 +259,27 @@ do_install() {
 
     # Download the compose file and source (used for the image build fallback).
     info "Downloading docker-compose.yml"
-    curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/docker-compose.yml" \
-        -o docker-compose.yml
+    local compose_tmp
+    compose_tmp=$(mktemp "${INSTALL_DIR}/docker-compose.yml.tmp.XXXXXX")
+    if ! curl --proto '=https' --tlsv1.2 -fsSL \
+        "https://raw.githubusercontent.com/${REPO}/${BRANCH}/docker-compose.yml" \
+        -o "$compose_tmp" || [ ! -s "$compose_tmp" ]; then
+        rm -f "$compose_tmp"
+        error "Failed to download docker-compose.yml"
+        exit 1
+    fi
+    chmod 644 "$compose_tmp"
+    mv "$compose_tmp" docker-compose.yml
     success "docker-compose.yml downloaded"
 
     info "Downloading application source (for local build fallback)"
-    local tmp_extract
+    local tmp_extract tmp_archive
     tmp_extract=$(mktemp -d)
-    if curl -fsSL "$ARCHIVE_URL" | tar -xz -C "$tmp_extract"; then
+    tmp_archive="${tmp_extract}/source.tar.gz"
+    if curl --proto '=https' --tlsv1.2 -fsSL "$ARCHIVE_URL" -o "$tmp_archive" \
+        && [ -s "$tmp_archive" ] \
+        && tar -xzf "$tmp_archive" -C "$tmp_extract"; then
+        rm -f "$tmp_archive"
         local extracted
         extracted=$(find "$tmp_extract" -mindepth 1 -maxdepth 1 -type d | head -n 1)
         if [ -n "$extracted" ] && [ -f "$extracted/docker-compose.build.yml" ]; then
