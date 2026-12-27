@@ -34,6 +34,7 @@ from wealthtracker.security import (
     ImportBodyLimitMiddleware,
     OAuthBodyLimitMiddleware,
     UploadBodyLimitMiddleware,
+    install_access_log_redaction_filter,
     mcp_auth_app,
     rate_limit_middleware,
     security_middleware,
@@ -43,6 +44,10 @@ from wealthtracker.services.errors import DomainError, NotFoundError
 settings = Settings()
 _SPA_DIST: Path | None = resolve_static_dir(settings)
 
+# Ensure uvicorn access logs redact sensitive query params (e.g. password-reset tokens)
+# regardless of whether the server is started via `wealth-tracker serve` or `uvicorn`.
+install_access_log_redaction_filter()
+
 # MCP Streamable HTTP app. Path "/" inside the app because it is mounted at /mcp; host
 # "0.0.0.0" disables localhost-only DNS rebinding protection (OAuth/static auth and the
 # reverse proxy protect the endpoint).
@@ -51,6 +56,7 @@ _mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    install_access_log_redaction_filter()
     settings.validate_production_security()
     settings.validate_uploads_dir()
     scheduler = None
