@@ -48,7 +48,7 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
   `NUMERIC(20,6)`/`NUMERIC(20,4)`; positivity checks use `CAST(... AS NUMERIC) > 0` so TEXT
   columns enforce numeric checks on SQLite. Existing rows are untouched and stay NULL (no
   quantity/NAV basis exists to backfill; legacy rupee-only values and ledgers are preserved).
-  Downgrade drops the constraints/columns cleanly. See `docs/VALIDATION.md`.
+  Downgrade drops the constraints/columns cleanly.
 
 ## 3. Data model
 

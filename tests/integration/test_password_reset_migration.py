@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "3c9f2a7b1d4e"
-HEAD = "c8f2a6d4e1b9"  # latest head (adds agent token expires_at)
+HEAD = "c8f2a6d4e1b9"  # latest head (adds stocks/MF units + NAV columns/checks)
 
 
 def _config() -> Config:
