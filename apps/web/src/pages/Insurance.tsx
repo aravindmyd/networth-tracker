@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -94,6 +94,15 @@ export default function InsurancePage() {
   const [editingPolicy, setEditingPolicy] = useState<Policy | null>(null);
   const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
   const [documentsPolicy, setDocumentsPolicy] = useState<Policy | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (confirmPolicyId === null) return;
+    const frame = window.requestAnimationFrame(() => {
+      cancelDeleteRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [confirmPolicyId]);
   const { data: policies, loading, error, reload } = useApi(
     () => api.listPolicies('all', ownerParam, viewParam),
     [ownerParam, viewParam, viewKey],
@@ -175,7 +184,7 @@ export default function InsurancePage() {
       setConfirmPolicyId(null);
       if (editingPolicy?.id === policy.id) setEditingPolicy(null);
       if (documentsPolicy?.id === policy.id) setDocumentsPolicy(null);
-      setNotice(`${policy.name} removed.`);
+      setNotice(`${policy.name} deleted permanently.`);
       reload();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -226,7 +235,7 @@ export default function InsurancePage() {
         },
       },
       {
-        label: 'Remove policy',
+        label: 'Delete policy',
         icon: <IconTrash size={16} />,
         danger: true,
         onSelect: () => {
@@ -308,11 +317,15 @@ export default function InsurancePage() {
       {actionError && <ErrorNote message={actionError} />}
 
       {confirmPolicy && (
-        <section className="panel">
-          <h2>Remove {confirmPolicy.name}?</h2>
+        <section
+          className="panel confirm-panel confirm-panel-danger"
+          role="group"
+          aria-labelledby="delete-policy-heading"
+        >
+          <h2 id="delete-policy-heading">Delete {confirmPolicy.name} permanently?</h2>
           <p className="panel-intro">
-            This permanently deletes the policy and any premium payments recorded for it. It cannot
-            be undone.
+            This permanently deletes the policy and any premium payments recorded for it. This
+            cannot be undone.
           </p>
           <div className="form-actions">
             <button
@@ -321,9 +334,10 @@ export default function InsurancePage() {
               onClick={() => void removePolicy(confirmPolicy)}
               disabled={busyId !== null}
             >
-              {busyId === confirmPolicy.id ? 'Removing…' : 'Remove policy'}
+              {busyId === confirmPolicy.id ? 'Deleting…' : 'Delete policy permanently'}
             </button>
             <button
+              ref={cancelDeleteRef}
               type="button"
               className="btn-quiet"
               onClick={() => setConfirmPolicyId(null)}

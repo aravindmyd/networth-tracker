@@ -100,7 +100,16 @@ export default function LoanDetailPage() {
   const paymentHeadingRef = useRef<HTMLHeadingElement>(null);
   const paymentTriggerIdRef = useRef<string | null>(null);
   const editTriggerIdRef = useRef<string | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const detailPanelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!confirmRemove) return;
+    const frame = window.requestAnimationFrame(() => {
+      cancelDeleteRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [confirmRemove]);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -767,7 +776,7 @@ export default function LoanDetailPage() {
                   window.scrollTo(0, 0);
                 }}
               >
-                Remove loan
+                Delete loan
               </button>
             </>
           ) : undefined
@@ -815,23 +824,30 @@ export default function LoanDetailPage() {
       )}
 
       {confirmRemove && loan && (
-        <section className="panel">
-          <h2 className="serif">Remove {loan.name}?</h2>
+        <section
+          className="panel confirm-panel confirm-panel-danger"
+          role="group"
+          aria-labelledby="delete-loan-heading"
+        >
+          <h2 id="delete-loan-heading" className="serif">
+            Delete {loan.name} permanently?
+          </h2>
           <p className="panel-intro">
-            This permanently deletes the loan, its schedule and any payment history. It cannot be
-            undone. To keep a record, close the loan instead.
+            This permanently deletes the loan, its schedule and all payment history. This cannot be
+            undone. To keep a record after paying it off, use “Close loan” instead.
           </p>
           {removeError && <ErrorNote message={removeError} />}
           <div className="form-actions">
             <button
               type="button"
-              className="btn"
+              className="btn btn-danger"
               onClick={() => void handleRemove()}
               disabled={removing}
             >
-              {removing ? 'Removing…' : 'Remove permanently'}
+              {removing ? 'Deleting…' : 'Delete loan permanently'}
             </button>
             <button
+              ref={cancelDeleteRef}
               type="button"
               className="btn-quiet"
               onClick={() => {
