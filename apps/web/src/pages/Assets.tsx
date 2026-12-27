@@ -262,8 +262,8 @@ export default function AssetsPage() {
   const group = isAssetGroup(categoryParam) ? categoryParam : 'all';
 
   const { data: allAssets, loading, error, reload } = useApi(
-    () => api.listAssets(status, ownerParam, undefined, viewParam),
-    [status, ownerParam, viewParam, viewKey],
+    () => api.listAssets('all', ownerParam, undefined, viewParam),
+    [ownerParam, viewParam, viewKey],
   );
 
   // Wait for the owner/view bootstrap so a saved custom view does not request household XIRR.
@@ -358,7 +358,11 @@ export default function AssetsPage() {
   }
 
   const q = search.trim();
-  const filtered = filterAssets(allAssets ?? [], { group, search });
+  const statusAssets =
+    status === 'all'
+      ? allAssets ?? []
+      : (allAssets ?? []).filter((asset) => asset.status === status);
+  const filtered = filterAssets(statusAssets, { group, search });
   const summary = summarizeAssets(filtered);
   const gainCard = gainLossCard(filtered, status);
   const xirrView = xirrCardView({
@@ -397,20 +401,34 @@ export default function AssetsPage() {
     : [];
 
   const hasAnyAssets = (allAssets ?? []).length > 0;
+  const hasActiveAssets = (allAssets ?? []).some((asset) => asset.status === 'active');
   const isFilterEmpty = hasAnyAssets && filtered.length === 0;
   const empty = EMPTY_COPY[status];
   const emptyTitle =
-    q && filtered.length === 0 && (allAssets ?? []).length > 0
+    q && filtered.length === 0 && statusAssets.length > 0
       ? 'No assets match your search'
       : group === 'all'
         ? empty.title
         : `No ${status === 'all' ? '' : `${status} `}assets in ${ASSET_GROUPS.find((g) => g.value === group)?.label}`;
   const emptyBody =
-    q && filtered.length === 0 && (allAssets ?? []).length > 0
+    q && filtered.length === 0 && statusAssets.length > 0
       ? 'Try a different name or clear the search.'
       : group === 'all'
         ? empty.body
         : 'No assets in this group match the current status filter. Choose All to see everything.';
+  const showActiveRecovery =
+    isFilterEmpty && status !== 'active' && hasActiveAssets && group === 'all' && !q;
+  const emptySecondaryAction = isFilterEmpty
+    ? showActiveRecovery
+      ? {
+          label: 'Show active assets',
+          onClick: () => {
+            setStatus('active');
+            setNotice(null);
+          },
+        }
+      : { label: 'Clear filters', onClick: clearFilters }
+    : undefined;
 
   return (
     <div className="page assets-page">
@@ -530,9 +548,7 @@ export default function AssetsPage() {
               <EmptyState
                 title={emptyTitle}
                 action={hasAnyAssets ? undefined : { label: 'Add asset', onClick: openForm }}
-                secondaryAction={
-                  isFilterEmpty ? { label: 'Clear filters', onClick: clearFilters } : undefined
-                }
+                secondaryAction={emptySecondaryAction}
               >
                 {emptyBody}
               </EmptyState>

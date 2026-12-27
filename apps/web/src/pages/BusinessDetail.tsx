@@ -520,7 +520,7 @@ export default function BusinessDetailPage() {
                           <th scope="col" className="num">Taken out</th>
                           <th scope="col" className="num">Withdrawn</th>
                           <th scope="col" className="num">Balance after</th>
-                          <th scope="col">
+                          <th scope="col" className="cell-action">
                             <span className="sr-only">Actions</span>
                           </th>
                         </tr>
@@ -699,7 +699,7 @@ export default function BusinessDetailPage() {
                         <th scope="col" className="num">Ownership</th>
                         <th scope="col" className="num">XIRR</th>
                         <th scope="col" className="num">Simple return</th>
-                        <th scope="col">
+                        <th scope="col" className="cell-action">
                           <span className="sr-only">Actions</span>
                         </th>
                       </tr>

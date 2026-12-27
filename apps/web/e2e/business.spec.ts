@@ -71,6 +71,14 @@ test('create a business and record profit, withdrawal and member statement', asy
   await expect(statement).toContainText('E2E profit');
   await expect(statement).toContainText('E2E withdrawal');
   await expect(statement).toContainText('₹1,15,000');
+  await assertTableHeaderLayout(
+    page,
+    '[aria-label="Business transactions table"] table',
+    'Business transactions table',
+    {
+      numericHeaders: ['Investment', 'Reinvested', 'Taken out', 'Withdrawn', 'Balance after'],
+    },
+  );
 
   await page.getByRole('link', { name: businessName }).click();
   await expect(page.locator('.business-summary')).toContainText('₹1,15,000');

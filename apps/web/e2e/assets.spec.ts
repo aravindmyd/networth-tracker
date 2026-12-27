@@ -2,9 +2,11 @@ import {
   apiGetJson,
   apiPost,
   assertTableHeaderLayout,
+  BASE_URL,
   E2E_NAME,
   expect,
   expectRowMenuActions,
+  getCsrfToken,
   test,
   uniqueSuffix,
 } from './support';
@@ -267,4 +269,66 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
     'Assets mobile card menu',
   );
   await page.setViewportSize({ width: 1440, height: 1000 });
+});
+
+test('Sold and Archived empty views with existing active assets offer recovery', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const activeName = `E2E Active ${suffix}`;
+  const created = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: activeName,
+    invested_paise: 250_000,
+    current_value_paise: 250_000,
+    owner_allocations: { [E2E_NAME]: 100 },
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+
+  const archived = await apiGetJson<Array<{ id: number }>>(
+    page,
+    '/api/v1/assets?status=archived',
+  );
+  const csrf = await getCsrfToken(page);
+  async function patchStatus(id: number, status: 'active' | 'archived') {
+    const response = await page.request.patch(`${BASE_URL}/api/v1/assets/${id}`, {
+      headers: { 'X-CSRF-Token': csrf },
+      data: { status },
+    });
+    expect(response.ok(), await response.text()).toBeTruthy();
+  }
+  for (const asset of archived) await patchStatus(asset.id, 'active');
+
+  try {
+    await page.goto('/assets');
+    await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+    const statusSelect = page.getByLabel('Filter assets by status');
+    const allPill = page.getByRole('button', { name: /^All \(/ });
+    const allPillText = (await allPill.textContent())?.trim() ?? '';
+    expect(allPillText).toMatch(/^All \([1-9]\d*\)$/);
+
+    await statusSelect.selectOption('sold');
+    await expect(page.getByText('No sold assets', { exact: true })).toBeVisible();
+    await expect(allPill).toHaveText(allPillText);
+    const soldEmpty = page.locator('.empty-card');
+    await expect(soldEmpty.getByRole('button', { name: 'Add asset' })).toHaveCount(0);
+    await expect(
+      soldEmpty.getByRole('button', { name: 'Show active assets' }),
+    ).toBeVisible();
+    await soldEmpty.getByRole('button', { name: 'Show active assets' }).click();
+    await expect(statusSelect).toHaveValue('active');
+    await expect(page.getByRole('link', { name: activeName, exact: true })).toBeVisible();
+
+    await statusSelect.selectOption('archived');
+    await expect(page.getByText('No archived assets', { exact: true })).toBeVisible();
+    await expect(allPill).toHaveText(allPillText);
+    const archivedEmpty = page.locator('.empty-card');
+    await expect(archivedEmpty.getByRole('button', { name: 'Add asset' })).toHaveCount(0);
+    await expect(
+      archivedEmpty.getByRole('button', { name: 'Show active assets' }),
+    ).toBeVisible();
+    await expect(page.getByRole('link', { name: activeName, exact: true })).toHaveCount(0);
+  } finally {
+    for (const asset of archived) await patchStatus(asset.id, 'archived');
+  }
 });
