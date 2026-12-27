@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.db import session_factory
+from wealthtracker.domain.units_nav import format_decimal_plain
 from wealthtracker.mcp.auth import (
     FILTER_TOOLS_MIDDLEWARE,
     MCPAuthContext,
@@ -35,9 +36,11 @@ from wealthtracker.schemas import (
     LoanCreate,
     PaymentCreate,
     PrepaymentCreate,
+    UnitsNavUpdate,
     ValuationCreate,
 )
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services import investments as investments_service
 from wealthtracker.services import loans as loans_service
 from wealthtracker.services import networth as networth_service
 
@@ -194,6 +197,8 @@ async def create_asset(
     household_id: int | None = None,
     invested_paise: int = 0,
     current_value_paise: int = 0,
+    units: str | None = None,
+    nav_paise: str | None = None,
     acquired_on: date | None = None,
     notes: str | None = None,
     details: dict | None = None,
@@ -207,6 +212,8 @@ async def create_asset(
     FD/RD accepts deposit terms in details (principal_paise or monthly_installment_paise,
     annual_rate_pct, start_on, tenure_months/maturity_on, optional compounding_frequency and
     payout_frequency); current value, invested_paise and maturity value are server-computed.
+    Stocks and mutual funds may pass units and nav_paise (paise per unit, both or neither);
+    current value is calculated as round_half_up(units × nav_paise).
     For OAuth tokens household_id is optional and bound to the token household.
     """
     auth = require_tool_scope(ctx, "create_asset")
@@ -217,6 +224,8 @@ async def create_asset(
         category=category,
         invested_paise=invested_paise,
         current_value_paise=current_value_paise,
+        units=units,
+        nav_paise=nav_paise,
         acquired_on=acquired_on,
         notes=notes,
         details=details or {},
@@ -248,6 +257,39 @@ async def record_valuation(
             source="agent",
         )
         return {"id": valuation.id, "value_paise": valuation.value_paise}
+
+
+@server.tool()
+async def record_units_nav(
+    ctx: Context,
+    asset_id: int,
+    units: str,
+    nav_paise: str,
+    on: date | None = None,
+    note: str | None = None,
+) -> dict:
+    """Record a stocks/mutual-fund valuation from units × NAV (nav_paise is paise per unit)."""
+    auth = require_tool_scope(ctx, "record_units_nav")
+    payload = UnitsNavUpdate(units=units, nav_paise=nav_paise, on=on, note=note)
+    async with _session() as session:
+        asset = await _visible_asset(session, auth, asset_id)
+        if asset is None:
+            raise ToolError("asset not found")
+        updated = await investments_service.record_units_nav_update(
+            session,
+            asset_id,
+            asset.household_id,
+            payload,
+            actor=auth.actor,
+            source="agent",
+        )
+        return {
+            "id": updated.id,
+            "units": format_decimal_plain(updated.units),
+            "nav_paise": format_decimal_plain(updated.nav_paise),
+            "current_value_paise": int(updated.current_value_paise),
+            "valuation_on": updated.valuation_on.isoformat() if updated.valuation_on else None,
+        }
 
 
 @server.tool()
@@ -453,6 +495,8 @@ def _asset_dict(asset: Asset) -> dict:
         "current_value_available": presented.current_value_available,
         "valuation_message": presented.valuation_message,
         "monthly_investment_paise": asset.monthly_investment_paise,
+        "units": format_decimal_plain(asset.units),
+        "nav_paise": format_decimal_plain(asset.nav_paise),
         "status": asset.status,
         "valuation_on": asset.valuation_on.isoformat() if asset.valuation_on else None,
         "valuation_age_days": presented.valuation_age_days,

@@ -84,6 +84,8 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "invested_paise",
         "current_value_paise",
         "monthly_investment_paise",
+        "units",
+        "nav_paise",
         "valuation_on",
         "notes",
         "details",
@@ -462,6 +464,8 @@ def _prepare_asset(
         minimum=0,
         maximum=INT64_MAX,
     )
+    units = _optional_text(raw, "units")
+    nav_paise = _optional_text(raw, "nav_paise")
     valuation_on = _parse_date(raw, "valuation_on", problems)
     notes = _optional_text(raw, "notes")
     _check_length(notes, "notes", 1000, problems)
@@ -478,6 +482,8 @@ def _prepare_asset(
             invested_paise=invested or 0,
             current_value_paise=current or 0,
             monthly_investment_paise=monthly or 0,
+            units=units,
+            nav_paise=nav_paise,
             valuation_on=valuation_on,
             notes=notes,
             details=details,

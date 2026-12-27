@@ -567,7 +567,7 @@ async def test_member_ledgers_export_import_contract_and_roundtrip(client):
     assert "member_ledgers" not in backup
 
     csv_text = (await client.get("/api/v1/export/investment_transactions.csv")).text
-    assert csv_text.splitlines()[0] == "id,asset_id,asset_name,kind,on,amount_paise,note"
+    assert csv_text.splitlines()[0] == "id,asset_id,asset_name,kind,on,amount_paise,units,nav_paise,note"
 
     restored = await client.post(
         "/api/v1/import?mode=replace&confirm=replace", json=backup, headers=headers

@@ -35,6 +35,7 @@ test('committed OpenAPI snapshot covers core API paths and schemas', () => {
     '/api/v1/assets/{asset_id}',
     '/api/v1/assets/xirr',
     '/api/v1/assets/{asset_id}/documents',
+    '/api/v1/assets/{asset_id}/units-nav',
     '/api/v1/loans',
     '/api/v1/loans/{loan_id}/payments',
     '/api/v1/insurance-policies',
@@ -50,6 +51,8 @@ test('committed OpenAPI snapshot covers core API paths and schemas', () => {
   }
   for (const name of [
     'AssetOut',
+    'UnitsNavUpdate',
+    'UnitsNavSnapshotOut',
     'DepositSummaryOut',
     'LoanOut',
     'PolicyOut',
@@ -185,6 +188,8 @@ test('api.ts consumes generated contracts instead of duplicating core types', ()
     'fullBackupStatus:',
     'fullBackupDownloadUrl:',
     'restoreFullBackup:',
+    'getUnitsNavHistory:',
+    'updateUnitsNav:',
   ]) {
     assert.ok(apiSource.includes(method), `api.ts should expose ${method}`);
   }

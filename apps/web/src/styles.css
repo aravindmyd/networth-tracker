@@ -2098,3 +2098,47 @@ select.input:disabled {
     scroll-behavior: auto !important;
   }
 }
+
+/* --- Units & NAV tracking (stocks / mutual funds) --- */
+
+.units-nav-panel {
+  margin-top: 28px;
+}
+
+.units-nav-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+
+.units-nav-head .form-subhead {
+  margin: 0;
+}
+
+.units-nav-panel .kv {
+  margin-top: 12px;
+}
+
+.units-nav-panel .kv-row dd.num {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.units-nav-panel .form {
+  margin-top: 14px;
+  max-width: 760px;
+}
+
+.units-nav-panel .form-actions {
+  margin-top: 14px;
+}
+
+.units-nav-history {
+  margin-top: 22px;
+}
+
+.units-nav-history .statement-head {
+  margin-top: 0;
+}

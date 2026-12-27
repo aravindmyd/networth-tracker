@@ -23,7 +23,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import business_today
-from wealthtracker.domain.formatting import format_inr
+from wealthtracker.domain.formatting import format_date, format_inr
 from wealthtracker.domain.investments import (
     KIND_INVESTMENT,
     KIND_REDEMPTION,
@@ -36,8 +36,15 @@ from wealthtracker.domain.investments import (
     xirr_with_coverage,
 )
 from wealthtracker.domain.money import paise
+from wealthtracker.domain.units_nav import (
+    UnitsNavError,
+    compute_units_nav_value_paise,
+    format_decimal_plain,
+    is_units_nav_category,
+    parse_units_nav_pair,
+)
 from wealthtracker.models import ActivityEvent, Asset, Household, InvestmentTransaction, Owner
-from wealthtracker.schemas import InvestmentTransactionCreate
+from wealthtracker.schemas import InvestmentTransactionCreate, UnitsNavUpdate
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -68,6 +75,8 @@ def _to_entry(transaction: InvestmentTransaction) -> InvestmentEntry:
         amount_paise=int(transaction.amount_paise),
         note=transaction.note,
         id=transaction.id,
+        units=transaction.units,
+        nav_paise=transaction.nav_paise,
     )
 
 
@@ -255,23 +264,49 @@ async def _transactions(session: AsyncSession, asset_id: int) -> list[Investment
 async def sync_investment_asset(
     session: AsyncSession, asset: Asset, *, today: date | None = None
 ) -> None:
-    """Derive asset invested (cost basis), current value and last value-update date."""
+    """Derive asset invested (cost basis), value, valuation date and units/NAV snapshot.
+
+    ``asset.units``/``asset.nav_paise`` mirror the chronologically latest ``value_update``
+    row (by ``on`` then ``id``) when it carries a units/NAV snapshot; otherwise they are
+    cleared (legacy rupee-only ledger).
+    """
     transactions = await _transactions(session, asset.id)
     summary = _summarize([_to_entry(txn) for txn in transactions], today=today)
     asset.invested_paise = summary["invested_paise"]
     asset.current_value_paise = summary["current_value_paise"]
-    value_dates = [txn.on for txn in transactions if txn.kind == KIND_VALUE_UPDATE]
-    asset.valuation_on = max(value_dates) if value_dates else None
+    value_updates = [txn for txn in transactions if txn.kind == KIND_VALUE_UPDATE]
+    asset.valuation_on = max((txn.on for txn in value_updates), default=None)
+    if value_updates:
+        latest = max(value_updates, key=lambda txn: (txn.on, txn.id or 0))
+        if latest.units is not None and latest.nav_paise is not None:
+            asset.units = Decimal(latest.units)
+            asset.nav_paise = Decimal(latest.nav_paise)
+        else:
+            asset.units = None
+            asset.nav_paise = None
+    else:
+        asset.units = None
+        asset.nav_paise = None
 
 
 async def record_opening_entries(
-    session: AsyncSession, asset: Asset, opening_invested: int, opening_value: int
+    session: AsyncSession,
+    asset: Asset,
+    opening_invested: int,
+    opening_value: int,
+    *,
+    units: Decimal | None = None,
+    nav_paise: Decimal | None = None,
+    units_value_paise: int | None = None,
 ) -> None:
     """Create opening ledger entries for a newly added investment asset.
 
     The opening investment is dated ``acquired_on`` or today. A separate opening value update
     is added when the entered current value differs from the opening investment (blank/zero
-    current value means "same as opening investment").
+    current value means "same as opening investment"). When opening ``units``/``nav_paise``
+    are supplied, the value update is always recorded with that snapshot so the units/NAV
+    valuation history starts at acquisition, even when the computed value equals the opening
+    contribution.
     """
     on_date = asset.acquired_on or business_today()
     if on_date > business_today():
@@ -286,14 +321,25 @@ async def record_opening_entries(
                 note="Opening investment",
             )
         )
-    desired_value = opening_value if opening_value > 0 else opening_invested
-    if desired_value != opening_invested:
+    units_snapshot = units is not None and nav_paise is not None
+    if units_snapshot:
+        assert units is not None and nav_paise is not None
+        desired_value = (
+            int(units_value_paise)
+            if units_value_paise is not None
+            else compute_units_nav_value_paise(units, nav_paise)
+        )
+    else:
+        desired_value = opening_value if opening_value > 0 else opening_invested
+    if units_snapshot or desired_value != opening_invested:
         session.add(
             InvestmentTransaction(
                 asset_id=asset.id,
                 kind=KIND_VALUE_UPDATE,
                 on=on_date,
                 amount_paise=desired_value,
+                units=units if units_snapshot else None,
+                nav_paise=nav_paise if units_snapshot else None,
                 note="Opening value",
             )
         )
@@ -316,6 +362,11 @@ async def add_investment_transaction(
     asset = await _get_asset(session, asset_id, household_id)
     if asset.status != "active":
         raise DomainError("entries can only be added to an active investment")
+    if payload.kind == KIND_VALUE_UPDATE and asset.units is not None:
+        raise DomainError(
+            "this asset is tracked by units and NAV; update units and NAV instead of "
+            "adding a manual value update"
+        )
     on_date = payload.on or business_today()
     _validate(payload.kind, payload.amount_paise, on_date)
 
@@ -537,6 +588,8 @@ async def get_investment_summary(
     marker = _find_monthly_marker(events, asset.id, _month_key(as_of))
     return {
         **summary,
+        "units": format_decimal_plain(asset.units),
+        "nav_paise": format_decimal_plain(asset.nav_paise),
         "monthly_plan": _monthly_plan_state(asset, transactions, marker, as_of),
         "transactions": [
             {
@@ -544,6 +597,8 @@ async def get_investment_summary(
                 "kind": txn.kind,
                 "on": txn.on,
                 "amount_paise": int(txn.amount_paise),
+                "units": format_decimal_plain(txn.units),
+                "nav_paise": format_decimal_plain(txn.nav_paise),
                 "note": txn.note,
                 "invested_after_paise": row.invested_after_paise,
                 "value_after_paise": row.value_after_paise,
@@ -694,6 +749,160 @@ async def get_investment_member_ledgers(
     }
 
 
+async def _get_asset_for_update_units(
+    session: AsyncSession, asset_id: int, household_id: int
+) -> Asset:
+    asset = await session.scalar(
+        select(Asset)
+        .where(Asset.id == asset_id, Asset.household_id == household_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if asset is None:
+        raise NotFoundError("asset not found")
+    return asset
+
+
+def _activity_before_after_units(asset: Asset) -> dict:
+    return {
+        "units": format_decimal_plain(asset.units),
+        "nav_paise": format_decimal_plain(asset.nav_paise),
+        "current_value_paise": int(asset.current_value_paise or 0),
+        "valuation_on": asset.valuation_on.isoformat() if asset.valuation_on else None,
+    }
+
+
+async def record_units_nav_update(
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    payload: UnitsNavUpdate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+    actor: str | None = None,
+    source: str = "web",
+) -> Asset:
+    """Record a stocks/mutual-fund valuation from units and NAV per unit.
+
+    Appends a ``value_update`` ledger entry whose ``amount_paise`` is
+    ``round_half_up(units × nav_paise)`` and stores the units/NAV snapshot on that row, then
+    re-syncs the asset. Contributions, redemptions, cost basis and XIRR semantics are
+    unchanged (a valuation entry is not a cash flow).
+    """
+    asset = await _get_asset_for_update_units(session, asset_id, household_id)
+    if not is_units_nav_category(asset.category):
+        raise DomainError(
+            "units and NAV tracking is only available for stocks and mutual funds"
+        )
+    if asset.status != "active":
+        raise DomainError("units and NAV can only be updated on an active investment")
+    if payload.note is not None and len(payload.note) > 500:
+        raise DomainError("note must be at most 500 characters")
+    today = business_today()
+    on_date = payload.on or today
+    if on_date > today:
+        raise DomainError("valuation date cannot be in the future")
+    try:
+        parsed = parse_units_nav_pair(payload.units, payload.nav_paise)
+    except UnitsNavError as exc:
+        raise DomainError(str(exc)) from exc
+    if parsed is None:
+        raise DomainError("units and nav_paise are required")
+    units, nav_paise = parsed
+    computed_value = compute_units_nav_value_paise(units, nav_paise)
+    transactions = await _transactions(session, asset.id)
+    latest_value_date = max(
+        (txn.on for txn in transactions if txn.kind == KIND_VALUE_UPDATE), default=None
+    )
+    if latest_value_date is not None and on_date < latest_value_date:
+        raise DomainError(
+            "valuation date cannot be before the latest value update "
+            f"({format_date(latest_value_date)})"
+        )
+    entries = [_to_entry(txn) for txn in transactions]
+    candidate = InvestmentEntry(
+        kind=KIND_VALUE_UPDATE,
+        on=on_date,
+        amount_paise=computed_value,
+        note=payload.note,
+        units=units,
+        nav_paise=nav_paise,
+    )
+    _summarize(_sorted([*entries, candidate]))
+    before = _activity_before_after_units(asset)
+    transaction = InvestmentTransaction(
+        asset_id=asset.id,
+        kind=KIND_VALUE_UPDATE,
+        on=on_date,
+        amount_paise=computed_value,
+        units=units,
+        nav_paise=nav_paise,
+        note=payload.note,
+    )
+    session.add(transaction)
+    await session.flush()
+    await sync_investment_asset(session, asset)
+    if audit:
+        units_text = format_decimal_plain(units)
+        nav_text = format_decimal_plain(nav_paise)
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="asset.units_nav_updated",
+            summary=(
+                f"{asset.name} valued at {format_inr(paise(computed_value))} "
+                f"({units_text} units × {nav_text} paise/unit)"
+            ),
+            entity_type="asset",
+            entity_id=asset.id,
+            actor=actor,
+            source=source,
+            before=before,
+            after={
+                **_activity_before_after_units(asset),
+                "transaction_id": transaction.id,
+                "units_value_paise": computed_value,
+            },
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
+    return asset
+
+
+async def get_units_nav_history(
+    session: AsyncSession, asset_id: int, household_id: int
+) -> list[dict]:
+    """Return units/NAV valuation snapshots newest-first for a stocks/mutual-fund asset."""
+    asset = await _get_asset(session, asset_id, household_id)
+    if not is_units_nav_category(asset.category):
+        raise DomainError(
+            "units and NAV tracking is only available for stocks and mutual funds"
+        )
+    transactions = await _transactions(session, asset.id)
+    snapshots = [
+        txn
+        for txn in transactions
+        if txn.kind == KIND_VALUE_UPDATE
+        and txn.units is not None
+        and txn.nav_paise is not None
+    ]
+    snapshots.sort(key=lambda txn: (txn.on, txn.id or 0), reverse=True)
+    return [
+        {
+            "id": txn.id,
+            "on": txn.on,
+            "units": format_decimal_plain(txn.units),
+            "nav_paise": format_decimal_plain(txn.nav_paise),
+            "value_paise": int(txn.amount_paise),
+            "note": txn.note,
+        }
+        for txn in snapshots
+    ]
+
+
 async def _get_transaction(
     session: AsyncSession, asset_id: int, transaction_id: int, household_id: int
 ) -> tuple[Asset, InvestmentTransaction]:
@@ -714,6 +923,16 @@ async def update_investment_transaction(
     asset, transaction = await _get_transaction(session, asset_id, transaction_id, household_id)
     if asset.status != "active":
         raise DomainError("entries can only be edited on an active investment")
+    if transaction.units is not None or transaction.nav_paise is not None:
+        raise DomainError(
+            "units and NAV valuation entries cannot be edited; record a new units and NAV "
+            "update instead"
+        )
+    if payload.kind == KIND_VALUE_UPDATE and asset.units is not None:
+        raise DomainError(
+            "this asset is tracked by units and NAV; update units and NAV instead of "
+            "editing a value update"
+        )
     on_date = payload.on or transaction.on
     _validate(payload.kind, payload.amount_paise, on_date)
 

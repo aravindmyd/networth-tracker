@@ -28,6 +28,7 @@ from typing import Any
 from wealthtracker.domain.formatting import format_date, format_inr, format_percent
 from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.returns import xirr
+from wealthtracker.domain.units_nav import format_decimal_plain
 
 KIND_INVESTMENT = "investment"
 KIND_REDEMPTION = "redemption"
@@ -42,6 +43,8 @@ class InvestmentEntry:
     amount_paise: int
     note: str | None = None
     id: int | None = None
+    units: Decimal | None = None
+    nav_paise: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -423,6 +426,8 @@ def _member_transaction(
         "kind": entry.kind,
         "on": entry.on,
         "amount_paise": amount_paise,
+        "units": format_decimal_plain(entry.units),
+        "nav_paise": format_decimal_plain(entry.nav_paise),
         "note": entry.note,
         "invested_after_paise": invested_after_paise,
         "value_after_paise": value_after_paise,

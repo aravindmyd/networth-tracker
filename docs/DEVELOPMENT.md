@@ -131,7 +131,7 @@ apps/web/              React 19 + TypeScript + Vite SPA
   scripts/run-e2e.mjs  builds SPA, starts single-port FastAPI on temp SQLite, runs E2E, cleans up
   scripts/generate-api.mjs  regenerates/checks snapshot-derived TypeScript contracts
 scripts/export_openapi.py  exports/checks apps/web/openapi.json from FastAPI app.openapi()
-migrations/            Alembic environment + 16 revisions (PostgreSQL/SQLite)
+migrations/            Alembic environment + 18 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
@@ -193,7 +193,7 @@ feature specifications are in the other docs under `docs/`.
 ### Database migrations
 
 Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
-head is `f4b1c9d2e7a3` (16 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+head is `c8f2a6d4e1b9` (18 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
 
 ```sh
 just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."

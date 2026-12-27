@@ -166,9 +166,9 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
     ).find((message) => message.id === 2);
     const tools = (listMessage?.result?.tools ?? []) as { name: string }[];
     const toolNames = tools.map((tool) => tool.name);
-    expect(toolNames).toHaveLength(13);
+    expect(toolNames).toHaveLength(14);
     expect(toolNames).toEqual(
-      expect.arrayContaining(['get_net_worth', 'list_assets', 'create_asset']),
+      expect.arrayContaining(['get_net_worth', 'list_assets', 'create_asset', 'record_units_nav']),
     );
 
     const called = await mcp.post('/mcp/', {

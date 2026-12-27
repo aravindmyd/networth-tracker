@@ -62,6 +62,19 @@ class CustomView(Base):
 
 class Asset(Base):
     __tablename__ = "assets"
+    __table_args__ = (
+        CheckConstraint(
+            "(units IS NULL AND nav_paise IS NULL) OR "
+            "(units IS NOT NULL AND nav_paise IS NOT NULL)",
+            name="ck_assets_units_nav_pair",
+        ),
+        CheckConstraint(
+            "units IS NULL OR units > 0", name="ck_assets_units_positive"
+        ),
+        CheckConstraint(
+            "nav_paise IS NULL OR nav_paise > 0", name="ck_assets_nav_paise_positive"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
@@ -74,6 +87,9 @@ class Asset(Base):
     valuation_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # Optional fixed monthly contribution for investment-ledger accounts (NPS/EPF/stocks/MF).
     monthly_investment_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Optional units + NAV tracking for stocks/mutual funds (value = round(units × nav_paise)).
+    units: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
+    nav_paise: Mapped[Decimal | None] = mapped_column(Numeric(20, 4), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / sold / archived
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)  # category-specific fields (e.g. real-estate costs)
@@ -176,12 +192,30 @@ class InvestmentTransaction(Base):
     """
 
     __tablename__ = "investment_transactions"
+    __table_args__ = (
+        CheckConstraint(
+            "(units IS NULL AND nav_paise IS NULL) OR "
+            "(units IS NOT NULL AND nav_paise IS NOT NULL)",
+            name="ck_investment_transactions_units_nav_pair",
+        ),
+        CheckConstraint(
+            "units IS NULL OR units > 0",
+            name="ck_investment_transactions_units_positive",
+        ),
+        CheckConstraint(
+            "nav_paise IS NULL OR nav_paise > 0",
+            name="ck_investment_transactions_nav_paise_positive",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
     kind: Mapped[str] = mapped_column(String(20))  # investment / redemption / value_update
     on: Mapped[date] = mapped_column(Date, default=date.today)
     amount_paise: Mapped[int] = mapped_column(BigInteger)
+    # Units + NAV snapshot for value_update entries recorded from units/NAV tracking.
+    units: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
+    nav_paise: Mapped[Decimal | None] = mapped_column(Numeric(20, 4), nullable=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
 

@@ -496,9 +496,84 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
   `list_assets` include effective values and `deposit_summary`; `list_assets` sorts by
   effective current value.
 
+### Stocks & mutual funds: units + NAV (issue #32, migration `c8f2a6d4e1b9`)
+
+Stocks and mutual funds can optionally be tracked by **units** and **NAV per unit** instead of
+only rupee ledger amounts. `assets.units` (`Numeric(20,6)`) and `assets.nav_paise`
+(`Numeric(20,4)`, Decimal paise per unit) are exposed on `AssetOut` as canonical decimal strings
+(`units`, `nav_paise`; `null` for legacy/other assets). Both fields must be supplied together
+and are accepted only for `category` `stocks` or `mutual_funds`; existing assets keep NULL
+(legacy rupee-only ledger) and are never rewritten by the migration.
+
+- **Value:** `current_value_paise = round_half_up(units × nav_paise)` using Decimal half-up
+  rounding to integer paise. Validation: positive finite plain decimals, `units` ≤ 1e12 with
+  ≤6 decimals, `nav_paise` ≤ 1e14 paise with ≤4 decimals, computed value ≥1 paisa and within
+  int64/BigInteger paise. On `POST /assets`, if `current_value_paise` is also supplied it must
+  be blank/0 or exactly match the computed value (otherwise 400 with the expected paise).
+- **Create:** pass `"units":"10.5","nav_paise":"10000"` with `category:"stocks"`. The response
+  includes the computed value and strings; the opening ledger contains the opening
+  `investment` (when `invested_paise > 0`) plus an opening `value_update` snapshot carrying
+  `units`/`nav_paise` (even when the computed value equals the opening contribution).
+- **Read:** `GET /api/v1/assets/{id}` returns `units`/`nav_paise` (latest snapshot) and
+  `GET /api/v1/assets/{id}/investment` includes aggregate `units`/`nav_paise`, plus `units`/
+  `nav_paise` on each statement row (non-null for units-based `value_update` rows). Member
+  sub-ledger transaction rows carry the same snapshot fields.
+- **Update (history + audit):** `POST /api/v1/assets/{id}/units-nav` with
+  `{"units":"12","nav_paise":"12550.5","on":"2026-02-01","note":"Monthly NAV"}` on an active
+  stocks/MF asset appends a `value_update` ledger entry (`amount_paise = computed value`,
+  snapshot columns set), replays/validates the whole ledger (later redemptions cannot exceed
+  the new value), re-syncs `invested_paise`/`current_value_paise`/`valuation_on`, and returns
+  the presented `AssetOut`. `on` defaults to today, cannot be future, and cannot precede the
+  latest existing `value_update`. Audit action: `asset.units_nav_updated` with
+  `before_json`/`after_json` (`units`, `nav_paise`, `current_value_paise`, `valuation_on`,
+  `transaction_id`, `units_value_paise`), actor/source attribution for bearer agents
+  (`source="agent"`, token name actor). Returns 400 for non-stocks/MF (`units and NAV tracking
+  is only available for stocks and mutual funds`), archived/sold assets, invalid values/dates,
+  or replay failures; cross-household assets 404.
+- **History:** `GET /api/v1/assets/{id}/units-nav` returns newest-first snapshots
+  `{id, on, units, nav_paise, value_paise, note}` from the ledger (`value_update` rows with
+  snapshots); non-stocks/MF 400, cross-household 404, cookie `wealth:read` or bearer
+  `wealth:read`.
+- **Ledger compatibility:** contributions/redemptions/XIRR/monthly investments continue
+  unchanged; a units/NAV entry is a valuation (not a cash flow). Between snapshots a
+  contribution or redemption adjusts ledger value/cost normally, so the latest snapshot value
+  can differ from current ledger value until the next units/NAV update (UI labels it "Latest
+  snapshot value" and explains the difference). While units tracking is active, manual
+  `value_update` entries (POST/PATCH) are rejected with guidance to update units/NAV; units
+  snapshot rows cannot be edited, but deleting the latest snapshot rolls asset `units`/
+  `nav_paise` back to the previous snapshot or legacy ledger. Generic `PATCH /assets/{id}`
+  rejects `units`/`nav_paise` (use `/units-nav`), and `POST /assets/{id}/valuations` /
+  `/disposals` remain rejected for investment-ledger categories.
+- **Export/import/CSV:** JSON exports include asset `units`/`nav_paise` and per-transaction
+  snapshot fields; import validates pair/category/precision, computed value, transaction
+  snapshot consistency and that the latest `value_update` matches the asset snapshot. Older
+  backups and CSV files lacking the new fields import as legacy rupee-only assets. CSV exports
+  add `units`,`nav_paise` to `assets` and `investment_transactions`; the `assets` import
+  template adds optional `units`,`nav_paise` columns (template `assets` row/columns below).
+  MCP `get_asset`/`list_assets`/`create_asset` include units fields and the new write tool
+  `record_units_nav` records the same snapshot/audit path (cross-household not found).
+
+```bash
+# Create a stock tracked by units + NAV
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
+  -H "X-CSRF-Token: $(awk '$6 == "wt_csrf" { print $7 }' /tmp/wt.cookies)" \
+  -H "Content-Type: application/json" \
+  -d '{"category":"stocks","name":"Index ETF","invested_paise":100000,"acquired_on":"2026-01-10","units":"10.5","nav_paise":"10000"}'
+
+# Record a new valuation from 12 units at 12550.5 paise/unit
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets/1/units-nav" \
+  -H "X-CSRF-Token: $(awk '$6 == "wt_csrf" { print $7 }' /tmp/wt.cookies)" \
+  -H "Content-Type: application/json" \
+  -d '{"units":"12","nav_paise":"12550.5","on":"2026-02-01","note":"Monthly NAV"}'
+
+# Valuation snapshot history (newest first)
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/units-nav"
+```
+
 More endpoint contracts and examples (business/investment ledgers, loans, insurance, income,
 metal rates) are documented in [`LLD.md`](LLD.md) and the feature guides linked from
 [`docs/README.md`](README.md).
+ (feat: units and NAV tracking for stocks and mutual funds (#32))
 
 ### Editing an asset's owner split
 
@@ -728,7 +803,7 @@ cookie + CSRF + owner-role protected (`GET/POST /api/v1/agent-tokens`, `DELETE
 /api/v1/agent-tokens/{id}`; members get 403 and bearer headers 401) and lives in **Settings →
 Agent access**. Members can still review/revoke their own MCP OAuth grants. Tokens are bound to the signed-in user's household,
 stored only as SHA-256 hashes with a nullable `created_by_user_id` creator FK (migration
-`f4b1c9d2e7a3`; legacy rows backfilled to an active owner where possible, NULL-creator legacy
+`f4b1c9d2e7a3`; `expires_at` expiry added by migration `e5b8c2a1f4d7`; legacy rows backfilled to an active owner where possible, NULL-creator legacy
 tokens remain valid), and the plaintext `token` is returned **once** from the create call
 (never from list or later responses). Deactivation/demotion revokes tokens created by that
 owner and bearer auth rejects tokens whose recorded creator is inactive or no longer an
@@ -1322,13 +1397,17 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=priya
   Read tools/resources require `wealth:read`; write tools require `wealth:write`.
 - **Tools and resources:** see [`LLD.md` §8](LLD.md#8-mcp-server-mcp). Read tools:
   `get_net_worth`, `list_assets`, `get_asset`, `list_loans`, `get_loan`,
-  `list_transactions`. Write tools: `create_asset` (accepts optional `details`; category
-  includes `jewellery`, `fd`, `rd`), `record_valuation`, `dispose_asset`, `create_loan`,
-  `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
+  `list_transactions`. Write tools: `create_asset` (accepts optional `details`, and optional
+  stocks/MF `units` + `nav_paise`; category includes `jewellery`, `fd`, `rd`),
+  `record_valuation`, `record_units_nav` (stocks/MF units × NAV snapshot), `dispose_asset`,
+  `create_loan`, `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
   `wealth://household/summary`; templates `wealth://assets/{asset_id}` and
-  `wealth://loans/{loan_id}`. Asset serializers include `details`, effective FD/RD values and `deposit_summary`. Asset images and entity documents are REST-only.
-- **Current limitations:** newer features (investment and business ledgers, insurance,
-  income, views) are not all exposed through MCP. Settings → Agent access manages MCP OAuth
+  `wealth://loans/{loan_id}`. Asset serializers include `details`, effective FD/RD values,
+  `deposit_summary` and canonical `units`/`nav_paise` strings. Asset images and entity
+  documents are REST-only.
+- **Current limitations:** newer features (full investment/business transaction editing,
+  insurance, income, views) are not all exposed through MCP; stocks/MF units + NAV has
+  create read/new-valuation coverage. Settings → Agent access manages MCP OAuth
   grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at
   `/mcp/`). Keep MCP behind TLS and consider network restrictions if enabling dynamic client
   registration on a public host.

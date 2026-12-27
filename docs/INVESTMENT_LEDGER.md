@@ -17,6 +17,7 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
 | N6 | Returns shown | **A** — current value, invested, gain, XIRR and simple return, plus a statement filtered by entry type and month. |
 | N7 | Recurring monthly automation (issue #25) | Automate the existing optional `monthly_investment_paise` plan. A daily 09:00 IST scheduler job creates one current-month contribution per active ledger asset per business month (Asia/Kolkata), using the existing `investment_transactions` row and an `activity_events` dedupe marker (no migration). Manual one-click/edits remain; an existing `"Monthly investment"` entry or a previously auto-processed month is never duplicated. Missed closed months are skipped, not backfilled. |
 | N8 | Per-member sub-ledgers (issue #39) | Derived **on read** from the existing ledger plus the asset's current validated `owner_allocations`; no new table/column/migration. Historical flows are scaled by the current split (the same semantics as owner-filtered net worth/asset-list scaling); Unassigned `{}` has no member ledgers while the household ledger is unchanged; member XIRR uses scaled dated flows and reports flow-count/coverage honestly. |
+| N9 | Stocks/MF units + NAV (issue #32) | Optional asset-level `assets.units` Decimal(20,6) and `assets.nav_paise` Decimal(20,4) for `stocks`/`mutual_funds`; value = `round_half_up(units × nav_paise)` in paise. Units/NAV updates append a normal `value_update` ledger row carrying the snapshot, so existing contributions/redemptions/cost basis/XIRR/monthly plans/ownership/export-import keep working; legacy rupee-only assets keep NULL columns and unchanged values. |
 
 ## 2. Categories and migration
 
@@ -36,6 +37,15 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
   After backfill the ledger replays to the same `invested_paise` and `current_value_paise` the
   asset had before the migration. Downgrade maps `nps` back to `retirement`, drops the new column
   and table (new NPS/EPF ledger entries are lost on downgrade).
+- Migration `c8f2a6d4e1b9` (after `e5b8c2a1f4d7`; 18th revision, still 27 application tables)
+  adds nullable `assets.units`/`assets.nav_paise` and
+  `investment_transactions.units`/`investment_transactions.nav_paise` with paired/positive
+  CHECK constraints (`ck_assets_units_nav_pair`, `ck_assets_units_positive`,
+  `ck_assets_nav_paise_positive`, `ck_investment_transactions_units_nav_pair`,
+  `ck_investment_transactions_units_positive`,
+  `ck_investment_transactions_nav_paise_positive`). Existing rows are untouched and stay NULL
+  (no quantity/NAV basis exists to backfill; legacy rupee-only values and ledgers are
+  preserved). Downgrade drops the constraints/columns cleanly. See `docs/VALIDATION.md`.
 
 ## 3. Data model
 
@@ -48,14 +58,19 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
 | `kind` | varchar(20) | `investment`, `redemption`, `value_update` |
 | `on` | date | entry date; cannot be in the future |
 | `amount_paise` | bigint | contribution/redemption amount, or **new total current value** for `value_update` |
+| `units` | Numeric(20,6), nullable | units snapshot for stocks/MF `value_update` rows (migration `c8f2a6d4e1b9`) |
+| `nav_paise` | Numeric(20,4), nullable | NAV per unit in Decimal paise snapshot; paired with `units` |
 | `note` | varchar(500), nullable | optional |
 | `created_at` | timestamptz | |
 
 The ledger is the source of truth for the asset: `assets.invested_paise` = current cost basis,
 `assets.current_value_paise` = latest replayed value, `assets.valuation_on` = date of the latest
-`value_update` (or `NULL` if none). `valuation_on` is shown as "Last value update" on the asset
-page. `assets.invested_paise`/`current_value_paise` are rejected on PATCH; category changes to
-or from a ledger category are rejected.
+`value_update` (or `NULL` if none). For stocks/mutual funds, optional `assets.units` and
+`assets.nav_paise` mirror the chronologically latest `value_update` row's snapshot (NULL when
+legacy/manual). `valuation_on` is shown as "Last value update" on the asset page.
+`assets.invested_paise`/`current_value_paise` are rejected on PATCH; category changes to or from
+a ledger category are rejected. `AssetOut` exposes `units`/`nav_paise` as canonical decimal
+strings (`null` for NPS/EPF and legacy assets); statement rows expose the same snapshot fields.
 
 ### 3.1 Entry effects and replay (`domain/investments.py`)
 
@@ -217,6 +232,46 @@ keeps its existing columns (no `member_ledgers`/per-member columns); member brea
 always recomputed from stored allocations and entries on read, so backups remain compatible and
 importing a backup derives the same member split.
 
+### 3.5 Stocks/MF units + NAV tracking (issue #32, migration `c8f2a6d4e1b9`)
+
+`stocks` and `mutual_funds` assets may optionally be valued from a quantity and NAV per unit:
+
+- `assets.units` (Decimal, 6 dp, positive, ≤1e12) and `assets.nav_paise` (Decimal paise per unit,
+  4 dp, positive, ≤1e14) must be provided together or both omitted; they are rejected for
+  NPS/EPF/other categories. `current_value_paise = round_half_up(units × nav_paise)` using
+  Decimal half-up to integer paise (must be ≥1 paisa and fit BigInteger paise). These bounds are
+  mirrored exactly in the SPA with BigInt arithmetic (`apps/web/src/investmentUnits.ts`).
+- **Create:** `POST /assets` accepts optional `units`/`nav_paise` (strings) for stocks/MF. A
+  supplied `current_value_paise` must be blank/0 or equal the computed value; otherwise 400.
+  Opening ledger rows are the normal opening `investment` (when `invested_paise > 0`) plus an
+  opening `value_update` carrying the units/NAV snapshot (always recorded so units history starts
+  at acquisition, even if the computed value equals the opening contribution).
+- **Update:** `POST /assets/{id}/units-nav` (`{units, nav_paise, on?, note?}`) on an active
+  stocks/MF asset validates the pair/computed value/date (not future, not before the latest
+  `value_update`), replays the full ledger with the new `value_update` candidate (later
+  redemptions cannot exceed the new value), adds a `value_update` row with `units`/`nav_paise`
+  snapshot, re-syncs asset totals and `valuation_on`, and records `asset.units_nav_updated`
+  (`before_json`/`after_json` with strings + `current_value_paise`/`valuation_on` and
+  `transaction_id`/`units_value_paise`). `GET /assets/{id}/units-nav` returns newest-first
+  snapshots `{id, on, units, nav_paise, value_paise, note}`. Both are household-scoped, cookie
+  or bearer scoped, and rejected 400 for non-stocks/MF.
+- **Interactions:** contributions/redemptions/XIRR/monthly investments continue unchanged; a
+  units/NAV update is a valuation (not a cash flow). Because contributions/redemptions adjust
+  ledger value/cost between snapshots, the latest snapshot value may differ from current ledger
+  value until the next units/NAV update; asset-level `units`/`nav_paise` always mirror the latest
+  snapshot. While units tracking is active: manual `value_update` additions/edits are rejected;
+  units snapshot rows cannot be edited; deleting the latest snapshot rolls asset `units`/`nav_paise`
+  back to the previous snapshot or legacy rupee mode; archived/sold assets reject updates but
+  history remains readable; generic `PATCH /assets/{id}` rejects `units`/`nav_paise` (use
+  `/units-nav`).
+- **Backward compatibility / imports:** existing rows stay NULL and behave exactly as before.
+  JSON exports include canonical asset `units`/`nav_paise` and transaction snapshots; import
+  validates pairs, category, precision, computed values, transaction snapshot amounts and that
+  the latest `value_update` matches the asset snapshot. Older backups and CSV files without the
+  fields import as legacy assets; CSV exports/template carry optional `units`/`nav_paise` (CSV
+  import assets validates through the asset service). MCP adds `units`/`nav_paise` to asset
+  serializers/create_asset and a `record_units_nav` write tool (agent source/actor audit).
+
 ## 4. API
 
 All routes under `/api/v1`; unsafe methods need session cookie + `X-CSRF-Token`.
@@ -227,7 +282,9 @@ All routes under `/api/v1`; unsafe methods need session cookie + `X-CSRF-Token`.
 | `GET` | `/assets/{id}/investment-ledger` (alias `/assets/{id}/investment-ledger/member-ledgers`) | Derived per-member sub-ledgers, household totals, coverage and reconciliation; optional `?owner=<name>` (case-insensitive) narrows returned members. Cookie session or bearer `wealth:read`; cross-household/missing asset 404; non-ledger category 400. No mutation/audit. |
 | `POST` | `/assets/{id}/investment-transactions` | `{kind, amount_paise, on?, note?}` → created row with running fields |
 | `PATCH` | `/assets/{id}/investment-transactions/{txn_id}` | Full edit `{kind, amount_paise, on?, note?}`; `on` defaults to existing date; returns updated row with running fields |
-| `DELETE` | `/assets/{id}/investment-transactions/{txn_id}` | Remove entry; revalidate replay; re-sync asset totals |
+| `DELETE` | `/assets/{id}/investment-transactions/{txn_id}` | Remove entry; revalidate replay; re-sync asset totals (removing latest units snapshot reverts to prior snapshot/legacy) |
+| `GET` | `/assets/{id}/units-nav` | Units/NAV valuation snapshots newest-first (`id, on, units, nav_paise, value_paise, note`); stocks/MF only |
+| `POST` | `/assets/{id}/units-nav` | Record `{units, nav_paise, on?, note?}`; appends `value_update` snapshot + audit `asset.units_nav_updated`; returns `AssetOut` |
 
 Blocked for ledger categories: `POST /assets/{id}/valuations` (400 "record a value update in the
 investment ledger instead of a valuation"), `POST /assets/{id}/disposals` (400 "record a
@@ -337,6 +394,17 @@ Example response (`GET /assets/{id}/investment`):
     ownership notice, no-entries message for a zero-history member, loading and error/retry
     blocks. The section stays read-only (entries are edited in the shared household ledger) and
     is visible for archived assets; changing ownership elsewhere updates it on reload/refetch.
+  - **Units & NAV** (stocks/mutual funds only): bordered panel above member sub-ledgers shows
+    tracked state (Units, NAV per unit, Latest snapshot value = units × NAV; a notice explains
+    when contributions/redemptions changed ledger value after the snapshot) or a "Rupee ledger"
+    state with Set units & NAV. Active assets expose an inline form (`#units-nav-units`,
+    `#units-nav-price`, `#units-nav-date`, `#units-nav-note`) with exact BigInt live preview
+    rounded half-up and pair/precision/positive validation; archived/sold assets show history
+    read-only. A **Valuation history** table lists newest-first snapshots (`Date`, `Units`,
+    `NAV per unit`, `Value`, `Note`) from the statement; statement `value_update` rows show the
+    units × NAV note and hide Edit for snapshot rows. The Add asset form (stocks/MF) adds
+    optional Units and NAV per unit (₹) fields with live exact preview/read-only calculated
+    current value; saved values persist through export/import/CSV.
   - **Add a ledger entry** (active only): Entry type select (Investment (contribution) /
     Redemption (withdrawal) / Value update (interest / market growth)); amount label and hint
     change with type ("Investment amount", "Redemption amount", "New current value"); Date
@@ -494,6 +562,17 @@ opening value update (+₹6,000, value after ₹36,000).
   realised 0), redemption with embedded loss/negative realised gain, negative member XIRR,
   seven-owner/larger rounding sequences and fractional share formatting (`99.99%`/`0.01%`,
   `100.04%`).
+- `tests/unit/domain/test_units_nav.py` (4 unit tests) and
+  `tests/integration/test_units_nav_api.py` (5 integration tests) — pair/precision/bounds/half-up
+  rounding, create/update/history/audit/ledger+XIRR interaction, replay rejection for backdated
+  low valuations, removal/fallback to legacy, contribution/redemption behavior, tenant/CSRF/
+  bearer scope/agent audit + MCP serializer/tool contract, JSON/CSV round-trip and legacy
+  backups/CSV compatibility/validation failures.
+- `tests/integration/test_asset_units_nav_migration.py` (4 tests) and
+  `apps/web/tests/investmentUnits.test.mjs` (4 Node tests, `npm run test:units`) — migration
+  fresh upgrade/downgrade/re-upgrade, existing-data preservation/NULL backfill, CHECK/invalid
+  pair enforcement, DDL compile + PostgreSQL offline SQL, and exact frontend BigInt preview/
+  input formatting.
 - `tests/integration/test_investment_member_ledgers_api.py` — API auth/household isolation/
   validation for the member-ledger endpoints, 60/40 reconciliation/history/owner filter/
   ownership-change rescaling/Unassigned household preservation, three-owner rounding +
@@ -506,8 +585,10 @@ opening value update (+₹6,000, value after ₹36,000).
 
 ## 8. Known limits / possible extensions
 
-- No unit/NAV tracking (quantity, purchase NAV, units sold); amounts are rupee values. Stocks/MF
-  are tracked as a rupee account ledger for now.
+- Units/NAV tracking is asset-level for stocks/mutual funds only (no per-lot purchase NAV,
+  FIFO cost basis or quantity-aware partial disposals yet). Each units/NAV update is a whole-
+  account valuation snapshot, and contributions/redemptions still adjust ledger value/cost
+  between snapshots; record a new units/NAV update to revalue from units × NAV.
 - No per-month summary table for investment accounts (the statement has type/month filters; each
   row shows running invested and value).
 - Recurring monthly contributions are optional per-asset fixed amounts; there is no separate
@@ -523,5 +604,6 @@ opening value update (+₹6,000, value after ₹36,000).
   household ledger and historical monthly snapshots stay unchanged. Imported legacy partial/
   over-100 allocations are handled as documented in §3.4 but are best corrected through the
   strict ownership editor/API.
-- MCP tools do not yet expose the investment ledger or per-member sub-ledger endpoints (the
-  asset-category description in the MCP tool was updated to the new categories).
+- MCP exposes asset serialization with `units`/`nav_paise`, `create_asset` units/NAV inputs
+  and the `record_units_nav` write tool; general investment ledger entry tools and per-member
+  sub-ledger endpoints remain REST-only.

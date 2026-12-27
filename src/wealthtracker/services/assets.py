@@ -52,6 +52,13 @@ from wealthtracker.domain.real_estate import (
     upsert_rate_history,
 )
 from wealthtracker.domain.returns import xirr
+from wealthtracker.domain.units_nav import (
+    UnitsNavError,
+    compute_units_nav_value_paise,
+    has_units_nav_text,
+    is_units_nav_category,
+    parse_units_nav_pair,
+)
 from wealthtracker.domain.valuations import DEFAULT_STALE_VALUATION_DAYS, valuation_status
 from wealthtracker.models import (
     Asset,
@@ -751,6 +758,29 @@ async def create_asset(
     details = dict(payload.details or {})
     current_value_paise = int(payload.current_value_paise)
     invested_paise = int(payload.invested_paise or 0)
+    parsed_units: Decimal | None = None
+    parsed_nav_paise: Decimal | None = None
+    units_value_paise: int | None = None
+    if is_units_nav_category(payload.category.value):
+        try:
+            parsed_units_nav = parse_units_nav_pair(payload.units, payload.nav_paise)
+        except UnitsNavError as exc:
+            raise DomainError(str(exc)) from exc
+    elif has_units_nav_text(payload.units) or has_units_nav_text(payload.nav_paise):
+        raise DomainError(
+            "units and NAV tracking is only available for stocks and mutual funds"
+        )
+    else:
+        parsed_units_nav = None
+    if parsed_units_nav is not None:
+        parsed_units, parsed_nav_paise = parsed_units_nav
+        units_value_paise = compute_units_nav_value_paise(parsed_units, parsed_nav_paise)
+        if current_value_paise not in (0, units_value_paise):
+            raise DomainError(
+                "current_value_paise is calculated as units × nav_paise "
+                f"({units_value_paise} paise); leave it blank or match the calculated value"
+            )
+        current_value_paise = units_value_paise
     acquired_on = payload.acquired_on
     valuation_on: date | None = payload.valuation_on or today
     name = payload.name
@@ -818,6 +848,8 @@ async def create_asset(
         invested_paise=invested_paise,
         current_value_paise=current_value_paise,
         monthly_investment_paise=monthly_investment,
+        units=parsed_units,
+        nav_paise=parsed_nav_paise,
         # A newly entered current value is as of today unless the caller supplies a date.
         # Ledger-backed assets overwrite this from their own entries below.
         valuation_on=valuation_on,
@@ -851,6 +883,9 @@ async def create_asset(
             asset,
             int(payload.invested_paise),
             int(payload.current_value_paise),
+            units=parsed_units,
+            nav_paise=parsed_nav_paise,
+            units_value_paise=units_value_paise,
         )
     elif asset.category == "cash" and asset.current_value_paise == 0:
         # Cash has a single balance; a blank current value means the same as the entered amount.
@@ -1141,6 +1176,11 @@ async def update_asset(
 ) -> Asset:
     asset = await _get_asset_for_update(session, asset_id, household_id)
     data = payload.model_dump(exclude_unset=True)
+    if "units" in data or "nav_paise" in data:
+        raise DomainError(
+            "update units and NAV with POST /api/v1/assets/{id}/units-nav to keep "
+            "valuation history"
+        )
     if data.get("category") is not None:
         data["category"] = data["category"].value
     previous_allocations = dict(asset.owner_allocations or {})

@@ -951,7 +951,7 @@ async def test_mcp_oauth_scope_filtering_and_household_binding(client, session):
         )
         full_names = {tool["name"] for tool in full_tools["tools"]}
         assert {"get_net_worth", "create_asset", "close_loan"} <= full_names
-        assert len(full_names) == 13
+        assert len(full_names) == 14
 
         mismatch_create = mcp_result(
             await mcp_call(
@@ -1253,7 +1253,7 @@ async def test_mcp_static_token_fallback_disable_and_oauth_401(client, monkeypat
         static_tools = mcp_result(
             await mcp_call(mcp_client, static_token, static_session, "tools/list")
         )
-        assert len(static_tools["tools"]) == 13
+        assert len(static_tools["tools"]) == 14
         static_networth = mcp_result(
             await mcp_call(
                 mcp_client,

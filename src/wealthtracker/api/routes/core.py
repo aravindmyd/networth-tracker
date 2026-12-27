@@ -38,6 +38,8 @@ from wealthtracker.schemas import (
     PaymentUpdate,
     PrepaymentCreate,
     ScheduleItemOut,
+    UnitsNavSnapshotOut,
+    UnitsNavUpdate,
     ValuationCreate,
     ValuationOut,
 )
@@ -389,6 +391,34 @@ async def delete_investment_transaction(
         session, asset_id, transaction_id, household_id
     )
     return {"status": "removed"}
+
+
+@router.get("/assets/{asset_id}/units-nav", response_model=list[UnitsNavSnapshotOut])
+async def list_units_nav_history(
+    asset_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> list[dict]:
+    """Units/NAV valuation snapshots (newest first) for a stocks/mutual-fund asset."""
+    return await investments_service.get_units_nav_history(session, asset_id, household_id)
+
+
+@router.post("/assets/{asset_id}/units-nav", response_model=AssetOut)
+async def update_units_nav(
+    asset_id: int,
+    payload: UnitsNavUpdate,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> AssetOut:
+    """Record a stocks/mutual-fund valuation from units × NAV per unit."""
+    asset = await investments_service.record_units_nav_update(
+        session, asset_id, household_id, payload
+    )
+    return assets_service.present_asset(
+        asset,
+        xirr_pct=await assets_service.asset_xirr_pct(session, asset),
+        stale_days=settings.stale_valuation_days,
+    )
 
 
 @router.post("/assets/{asset_id}/valuations")

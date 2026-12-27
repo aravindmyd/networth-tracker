@@ -51,6 +51,7 @@ WRITE_TOOL_NAMES = frozenset(
     {
         "create_asset",
         "record_valuation",
+        "record_units_nav",
         "dispose_asset",
         "create_loan",
         "record_loan_payment",
