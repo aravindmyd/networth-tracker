@@ -65,6 +65,11 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
 
   await bottomNav.getByRole('link', { name: 'Loans' }).click();
   await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
+  await expect(page.locator('.loans-page .summary-cards')).toBeVisible();
+  await expect(page.locator('.loans-page .summary-cards .stat-card')).toHaveCount(4);
+  await expect(
+    page.locator('.loans-page .summary-cards', { hasText: 'Weighted rate' }),
+  ).toBeVisible();
   await expect(
     page.locator('.loans-mobile-list .mobile-card', { hasText: loanName }),
   ).toBeVisible();
