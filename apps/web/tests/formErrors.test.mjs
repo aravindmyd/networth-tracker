@@ -4,6 +4,8 @@ import {
   fieldErrorCount,
   fieldErrorId,
   firstInvalidField,
+  focusInvalidField,
+  hasFieldErrors,
   invalidFieldProps,
 } from '../src/formErrors.ts';
 
@@ -21,6 +23,57 @@ test('fieldErrorCount ignores empty messages', () => {
   assert.equal(fieldErrorCount({ name: 'Required', amount: '', date: undefined }), 1);
   assert.equal(fieldErrorCount({ name: 'Required', amount: 'Too small' }), 2);
   assert.equal(fieldErrorCount({}), 0);
+});
+
+test('hasFieldErrors reports whether any non-empty field error exists', () => {
+  assert.equal(hasFieldErrors({ name: 'Required' }), true);
+  assert.equal(hasFieldErrors({ name: 'Required', amount: '' }), true);
+  assert.equal(hasFieldErrors({ name: '', amount: undefined }), false);
+  assert.equal(hasFieldErrors({}), false);
+});
+
+test('focusInvalidField focuses and scrolls the first invalid control', () => {
+  const calls = [];
+  const elements = {
+    'field-name': {
+      focus: () => calls.push('focus:name'),
+      scrollIntoView: (options) => calls.push(['scroll:name', options]),
+    },
+    'field-amount': {
+      focus: () => calls.push('focus:amount'),
+      scrollIntoView: (options) => calls.push(['scroll:amount', options]),
+    },
+    'field-date': {
+      focus: () => calls.push('focus:date'),
+      scrollIntoView: (options) => calls.push(['scroll:date', options]),
+    },
+  };
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: { getElementById: (id) => elements[id] ?? null },
+  });
+  try {
+    const focused = focusInvalidField(
+      { date: 'Pick a date.', amount: 'Enter an amount.', name: undefined },
+      order,
+      { name: 'field-name', amount: 'field-amount', date: 'field-date' },
+    );
+    assert.equal(focused, 'amount');
+    assert.deepEqual(calls, [
+      'focus:amount',
+      ['scroll:amount', { block: 'nearest', inline: 'nearest' }],
+    ]);
+    assert.equal(
+      focusInvalidField({}, order, { name: 'field-name', amount: 'field-amount', date: 'field-date' }),
+      null,
+    );
+    assert.equal(calls.length, 2);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'document', descriptor);
+    else delete globalThis.document;
+  }
 });
 
 test('invalidFieldProps wires aria-invalid and the Field error id only when there is an error', () => {

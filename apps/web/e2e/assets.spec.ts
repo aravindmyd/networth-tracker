@@ -45,7 +45,7 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await addDialog.locator('#asset-area-sqft').fill('1000');
   await addDialog.locator('#asset-rate').fill('200');
   await addDialog.locator('#asset-acquired').fill('2020-01-15');
-  await expect(addDialog.locator('#asset-notes')).toHaveCount(0);
+  await expect(addDialog.locator('#asset-notes')).toBeHidden();
   await addDialog.getByRole('button', { name: 'Add notes' }).click();
   await addDialog.locator('#asset-notes').fill('E2E asset for browser smoke');
   await expect(addDialog).toContainText('Current value: ₹2,00,000');

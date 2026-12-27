@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -228,6 +228,7 @@ export default function LoansPage() {
         <AddLoanForm
           defaultOwner={defaultOwnerName}
           defaultType={typeFilter === 'all' ? 'personal' : typeFilter}
+          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
@@ -835,11 +836,13 @@ const LOAN_ERROR_ORDER: readonly (keyof LoanErrors)[] = [
 function AddLoanForm({
   defaultOwner,
   defaultType,
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
   defaultType: LoanType;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (loan: Loan) => void;
   onCancel: () => void;
 }) {
@@ -1003,6 +1006,7 @@ function AddLoanForm({
       submitLabel="Add loan"
       busyLabel="Adding loan…"
       errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
+      returnFocusRef={returnFocusRef}
     >
       <section className="edit-form-section">
         <div className="form-grid">

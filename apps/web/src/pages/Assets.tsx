@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -249,6 +249,7 @@ export default function AssetsPage() {
   const [debouncedSearch, setDebouncedSearch] = useState(search.trim());
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const categoryParam = params.get('category');
   const group = isAssetGroup(categoryParam) ? categoryParam : 'all';
 
@@ -377,7 +378,7 @@ export default function AssetsPage() {
         title="Assets"
         sub={subtitleParts.join(' · ')}
         actions={
-          <button type="button" className="btn" onClick={openForm}>
+          <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
             <IconPlus size={16} /> Add asset
           </button>
         }
@@ -389,6 +390,7 @@ export default function AssetsPage() {
         <AddAssetForm
           defaultOwner={defaultOwnerName}
           defaultCategory={defaultCategoryForGroup(group)}
+          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
@@ -732,11 +734,13 @@ const ASSET_FIELD_IDS: Record<keyof AssetErrors, string> = {
 function AddAssetForm({
   defaultOwner,
   defaultCategory,
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
   defaultCategory: AssetCategory;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (asset: Asset) => void;
   onCancel: () => void;
 }) {
@@ -1136,6 +1140,7 @@ function AddAssetForm({
       submitLabel="Add asset"
       busyLabel="Adding asset…"
       errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
+      returnFocusRef={returnFocusRef}
     >
       <section className="edit-form-section" aria-labelledby="add-asset-basics-title">
         <div className="edit-form-section-head">
@@ -1584,52 +1589,54 @@ function AddAssetForm({
               {detailsOpen ? 'Hide details' : 'Add details'}
               <span className="form-optional-hint">Registration and brokerage charges</span>
             </button>
-            {detailsOpen && (
-              <div id="asset-optional-details" className="form-grid form-optional-body">
-                <Field
-                  label="Registration charges (₹)"
-                  htmlFor="asset-registration"
-                  hint="Optional. Added to the total cost."
-                  error={errors.registration}
-                >
-                  <input
-                    id="asset-registration"
-                    className="input fig"
-                    type="text"
-                    inputMode="decimal"
-                    value={registration}
-                    onChange={(event) => {
-                      setRegistration(event.target.value);
-                      clearFieldError('registration');
-                    }}
-                    placeholder="e.g. 150000"
-                    autoComplete="off"
-                    {...invalidFieldProps('asset-registration', errors.registration)}
-                  />
-                </Field>
-                <Field
-                  label="Brokerage (₹)"
-                  htmlFor="asset-brokerage"
-                  hint="Optional. Added to the total cost."
-                  error={errors.brokerage}
-                >
-                  <input
-                    id="asset-brokerage"
-                    className="input fig"
-                    type="text"
-                    inputMode="decimal"
-                    value={brokerage}
-                    onChange={(event) => {
-                      setBrokerage(event.target.value);
-                      clearFieldError('brokerage');
-                    }}
-                    placeholder="e.g. 50000"
-                    autoComplete="off"
-                    {...invalidFieldProps('asset-brokerage', errors.brokerage)}
-                  />
-                </Field>
-              </div>
-            )}
+            <div
+              id="asset-optional-details"
+              className="form-grid form-optional-body"
+              hidden={!detailsOpen}
+            >
+              <Field
+                label="Registration charges (₹)"
+                htmlFor="asset-registration"
+                hint="Optional. Added to the total cost."
+                error={errors.registration}
+              >
+                <input
+                  id="asset-registration"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={registration}
+                  onChange={(event) => {
+                    setRegistration(event.target.value);
+                    clearFieldError('registration');
+                  }}
+                  placeholder="e.g. 150000"
+                  autoComplete="off"
+                  {...invalidFieldProps('asset-registration', errors.registration)}
+                />
+              </Field>
+              <Field
+                label="Brokerage (₹)"
+                htmlFor="asset-brokerage"
+                hint="Optional. Added to the total cost."
+                error={errors.brokerage}
+              >
+                <input
+                  id="asset-brokerage"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={brokerage}
+                  onChange={(event) => {
+                    setBrokerage(event.target.value);
+                    clearFieldError('brokerage');
+                  }}
+                  placeholder="e.g. 50000"
+                  autoComplete="off"
+                  {...invalidFieldProps('asset-brokerage', errors.brokerage)}
+                />
+              </Field>
+            </div>
           </div>
         )}
 
@@ -1745,20 +1752,18 @@ function AddAssetForm({
         >
           {notesOpen ? 'Hide notes' : 'Add notes'}
         </button>
-        {notesOpen && (
-          <div id="add-asset-notes-fields" className="form-optional-body">
-            <Field label="Notes" htmlFor="asset-notes">
-              <textarea
-                id="asset-notes"
-                className="input textarea"
-                rows={2}
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                placeholder="Optional"
-              />
-            </Field>
-          </div>
-        )}
+        <div id="add-asset-notes-fields" className="form-optional-body" hidden={!notesOpen}>
+          <Field label="Notes" htmlFor="asset-notes">
+            <textarea
+              id="asset-notes"
+              className="input textarea"
+              rows={2}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Optional"
+            />
+          </Field>
+        </div>
       </section>
     </FormSheet>
   );

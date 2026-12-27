@@ -3352,6 +3352,10 @@ textarea.input[aria-invalid='true'] {
   margin-top: 12px;
 }
 
+.form-optional-body[hidden] {
+  display: none;
+}
+
 @media (max-width: 768px) {
   .sheet-backdrop.sheet-backdrop-side {
     align-items: stretch;

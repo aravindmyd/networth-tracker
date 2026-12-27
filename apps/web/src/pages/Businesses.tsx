@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, type Asset, type AssetCreateInput, type BusinessSummary } from '../api';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
@@ -141,6 +141,7 @@ export default function BusinessesPage() {
       {showForm && (
         <AddBusinessForm
           defaultOwner={defaultOwnerName}
+          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
@@ -341,10 +342,12 @@ const BUSINESS_FIELD_IDS: Record<keyof BusinessErrors, string> = {
 
 function AddBusinessForm({
   defaultOwner,
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (asset: Asset) => void;
   onCancel: () => void;
 }) {
@@ -416,6 +419,7 @@ function AddBusinessForm({
       submitLabel="Add business"
       busyLabel="Adding…"
       errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
+      returnFocusRef={returnFocusRef}
     >
       <section className="edit-form-section" aria-labelledby="add-business-basics-title">
         <div className="edit-form-section-head">
@@ -517,20 +521,18 @@ function AddBusinessForm({
         >
           {notesOpen ? 'Hide notes' : 'Add notes'}
         </button>
-        {notesOpen && (
-          <div id="business-notes-fields" className="form-optional-body">
-            <Field label="Notes" htmlFor="business-notes" hint="Optional.">
-              <textarea
-                id="business-notes"
-                className="input textarea"
-                rows={2}
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                placeholder="Optional context about this business"
-              />
-            </Field>
-          </div>
-        )}
+        <div id="business-notes-fields" className="form-optional-body" hidden={!notesOpen}>
+          <Field label="Notes" htmlFor="business-notes" hint="Optional.">
+            <textarea
+              id="business-notes"
+              className="input textarea"
+              rows={2}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Optional context about this business"
+            />
+          </Field>
+        </div>
       </section>
     </FormSheet>
   );

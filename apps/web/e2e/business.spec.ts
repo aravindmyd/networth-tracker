@@ -17,7 +17,7 @@ test('create a business and record profit, withdrawal and member statement', asy
   await addDialog.locator('#business-owner').selectOption(E2E_NAME);
   await addDialog.locator('#business-invested').fill('100000');
   await addDialog.locator('#business-acquired').fill('2020-01-01');
-  await expect(addDialog.locator('#business-notes')).toHaveCount(0);
+  await expect(addDialog.locator('#business-notes')).toBeHidden();
   await addDialog.getByRole('button', { name: 'Add notes' }).click();
   await addDialog.locator('#business-notes').fill('E2E business');
   await addDialog.getByRole('button', { name: 'Add business' }).click();

@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
@@ -496,6 +497,7 @@ export function Sheet({
   intro,
   footer,
   busy = false,
+  returnFocusRef,
 }: {
   open: boolean;
   title: string;
@@ -507,6 +509,8 @@ export function Sheet({
   intro?: ReactNode;
   footer?: ReactNode;
   busy?: boolean;
+  /** Fallback trigger when the active element on open is body, main content or disconnected. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -516,6 +520,8 @@ export function Sheet({
   onCloseRef.current = onClose;
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const returnFocusRefLatest = useRef(returnFocusRef);
+  returnFocusRefLatest.current = returnFocusRef;
 
   useEffect(() => {
     if (!open) return;
@@ -574,12 +580,22 @@ export function Sheet({
       removeModal(modalToken);
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
+      const isUsableTarget = (element: HTMLElement | null | undefined) =>
+        Boolean(
+          element &&
+            element.isConnected &&
+            element !== document.body &&
+            element !== document.documentElement &&
+            element.id !== 'main-content',
+        );
       const previous = previousFocusRef.current;
-      if (previous && previous.isConnected) {
-        previous.focus({ preventScroll: true });
-      } else {
-        document.getElementById('main-content')?.focus({ preventScroll: true });
-      }
+      const fallback = returnFocusRefLatest.current?.current ?? null;
+      const target = isUsableTarget(previous)
+        ? previous
+        : isUsableTarget(fallback)
+          ? fallback
+          : document.getElementById('main-content');
+      target?.focus({ preventScroll: true });
       previousFocusRef.current = null;
     };
   }, [open]);

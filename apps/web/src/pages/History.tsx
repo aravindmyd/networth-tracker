@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ACTIVITY_GROUP_OPTIONS,
@@ -102,7 +102,11 @@ export default function HistoryPage() {
       {notice && <Notice>{notice}</Notice>}
 
       {showForm && (
-        <AddSnapshotForm onCreated={handleCreated} onCancel={closeForm} />
+        <AddSnapshotForm
+          returnFocusRef={addButtonRef}
+          onCreated={handleCreated}
+          onCancel={closeForm}
+        />
       )}
 
       {loading && !data ? (
@@ -536,9 +540,11 @@ const SNAPSHOT_FIELD_IDS: Record<keyof SnapshotErrors, string> = {
 };
 
 function AddSnapshotForm({
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (month: string) => void;
   onCancel: () => void;
 }) {
@@ -586,6 +592,7 @@ function AddSnapshotForm({
       busyLabel="Recording snapshot…"
       errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
       className="snapshot-form"
+      returnFocusRef={returnFocusRef}
     >
       <section className="edit-form-section">
         <div className="form-grid">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -386,6 +386,7 @@ export default function InsurancePage() {
       {editingPolicy && (
         <EditPolicyForm
           policy={editingPolicy}
+          returnFocusRef={addButtonRef}
           onSaved={handleSaved}
           onCancel={() => setEditingPolicy(null)}
         />
@@ -393,6 +394,7 @@ export default function InsurancePage() {
       {showForm && !editingPolicy && (
         <AddPolicyForm
           defaultOwner={defaultOwnerName}
+          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
@@ -894,10 +896,12 @@ const POLICY_ERROR_ORDER: readonly (keyof PolicyErrors)[] = ['name', 'premium'];
 
 function AddPolicyForm({
   defaultOwner,
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (policy: Policy) => void;
   onCancel: () => void;
 }) {
@@ -976,6 +980,7 @@ function AddPolicyForm({
       submitLabel="Add policy"
       busyLabel="Adding policy…"
       errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
+      returnFocusRef={returnFocusRef}
     >
       <section className="edit-form-section">
         <div className="form-grid">
@@ -1114,10 +1119,12 @@ function AddPolicyForm({
 
 function EditPolicyForm({
   policy,
+  returnFocusRef,
   onSaved,
   onCancel,
 }: {
   policy: Policy;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onSaved: (policy: Policy) => void;
   onCancel: () => void;
 }) {
@@ -1196,6 +1203,7 @@ function EditPolicyForm({
       submitLabel="Save changes"
       busyLabel="Saving…"
       errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
+      returnFocusRef={returnFocusRef}
     >
       <section className="edit-form-section">
         <div className="form-grid">

@@ -1,4 +1,4 @@
-import { useId, type FormEvent, type ReactNode } from 'react';
+import { useId, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { fieldErrorCount, type FieldErrors } from '../formErrors';
 import { ErrorNote, Sheet } from './ui';
 
@@ -15,6 +15,8 @@ export interface FormSheetProps {
   cancelLabel?: string;
   errorSummary?: ReactNode;
   className?: string;
+  /** Fallback trigger when the active element on open is not a usable trigger. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }
 
@@ -35,6 +37,7 @@ export function FormSheet({
   cancelLabel = 'Cancel',
   errorSummary,
   className,
+  returnFocusRef,
   children,
 }: FormSheetProps) {
   const formId = `form-sheet-${useId()}`;
@@ -47,6 +50,7 @@ export function FormSheet({
       onClose={onClose}
       busy={busy}
       variant="side"
+      returnFocusRef={returnFocusRef}
       footer={
         <>
           <button type="submit" form={formId} className="btn" disabled={busy}>

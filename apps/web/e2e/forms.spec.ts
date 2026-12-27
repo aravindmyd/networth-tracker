@@ -48,12 +48,12 @@ test('Add asset form sheet keeps Save visible, validates inline and restores foc
       'aria-expanded',
       'false',
     );
-    await expect(dialog.locator('#asset-notes')).toHaveCount(0);
+    await expect(dialog.locator('#asset-notes')).toBeHidden();
     await expect(dialog.getByRole('button', { name: /Add details/ })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
-    await expect(dialog.locator('#asset-registration')).toHaveCount(0);
+    await expect(dialog.locator('#asset-registration')).toBeHidden();
 
     await save.click();
     await expect(dialog.locator('#asset-name')).toBeFocused();
@@ -115,11 +115,11 @@ test('inline validation and Escape focus return work for loan, policy, business 
   await page.keyboard.press('Enter');
   dialog = page.getByRole('dialog', { name: 'Add business' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator('#business-notes')).toHaveCount(0);
+  await expect(dialog.locator('#business-notes')).toBeHidden();
   await dialog.getByRole('button', { name: 'Add notes' }).click();
   await expect(dialog.locator('#business-notes')).toBeVisible();
   await dialog.getByRole('button', { name: 'Hide notes' }).click();
-  await expect(dialog.locator('#business-notes')).toHaveCount(0);
+  await expect(dialog.locator('#business-notes')).toBeHidden();
   await dialog.getByRole('button', { name: 'Add business' }).click();
   await expect(dialog.locator('#business-name')).toBeFocused();
   await expect(dialog.locator('#business-name')).toHaveAttribute('aria-invalid', 'true');
@@ -145,4 +145,21 @@ test('inline validation and Escape focus return work for loan, policy, business 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(snapshotTrigger).toBeFocused();
+});
+
+test('direct ?new=1 form sheet Escape restores focus to the page Add button', async ({ page }) => {
+  for (const target of [
+    { path: '/assets?new=1', dialog: 'Add asset', button: 'Add asset' },
+    { path: '/loans?new=1', dialog: 'Add loan', button: 'Add loan' },
+    { path: '/insurance?new=1', dialog: 'Add policy', button: 'Add policy' },
+    { path: '/businesses?new=1', dialog: 'Add business', button: 'Add business' },
+  ]) {
+    await page.goto(target.path);
+    const dialog = page.getByRole('dialog', { name: target.dialog });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: target.button }).first()).toBeFocused();
+    await expect(page).not.toHaveURL(/new=1/);
+  }
 });
