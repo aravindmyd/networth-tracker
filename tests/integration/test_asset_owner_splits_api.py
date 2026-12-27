@@ -25,7 +25,7 @@ async def register(client, email="owners@example.com"):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },
@@ -78,13 +78,13 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     signup = await register(client)
     household_id = signup["user"]["household_id"]
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     await add_owner(client, headers, "Joint")
 
     created = await create_asset(
         client,
         headers,
-        owner_allocations={"Aravindh": 60, "Jothika": 40},
+        owner_allocations={"Asha": 60, "Priya": 40},
     )
     assert created.status_code == 200, created.text
     asset_id = created.json()["id"]
@@ -92,10 +92,10 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     # Baseline owner-filtered net worth and lists use the stored percentages.
     assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 10_000_000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 6_000_000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Jothika"})
+        await client.get("/api/v1/networth", params={"owner": "Priya"})
     ).json()["assets_paise"] == 4_000_000
     assert (
         await client.get("/api/v1/networth", params={"owner": "Joint"})
@@ -113,34 +113,34 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     # Edit via the existing asset PATCH route; owner names canonicalize case-insensitively.
     edited = await client.patch(
         f"/api/v1/assets/{asset_id}",
-        json={"owner_allocations": {"aravindh": 30, " jothika ": 70}},
+        json={"owner_allocations": {"asha": 30, " priya ": 70}},
         headers=headers,
     )
     assert edited.status_code == 200, edited.text
     body = edited.json()
-    assert body["owner_allocations"] == {"Aravindh": 30, "Jothika": 70}
+    assert body["owner_allocations"] == {"Asha": 30, "Priya": 70}
     assert body["current_value_paise"] == 10_000_000
 
     # Household total is unchanged; member views and lists reflect the new split immediately.
     assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 10_000_000
-    own_a = (await client.get("/api/v1/networth", params={"owner": "Aravindh"})).json()
-    own_j = (await client.get("/api/v1/networth", params={"owner": "Jothika"})).json()
+    own_a = (await client.get("/api/v1/networth", params={"owner": "Asha"})).json()
+    own_j = (await client.get("/api/v1/networth", params={"owner": "Priya"})).json()
     own_joint = (await client.get("/api/v1/networth", params={"owner": "Joint"})).json()
     assert own_a["assets_paise"] == 3_000_000
     assert own_j["assets_paise"] == 7_000_000
     assert own_joint["assets_paise"] == 0
 
-    assets_a = (await client.get("/api/v1/assets", params={"owner": "Aravindh"})).json()
-    assets_j = (await client.get("/api/v1/assets", params={"owner": "Jothika"})).json()
+    assets_a = (await client.get("/api/v1/assets", params={"owner": "Asha"})).json()
+    assets_j = (await client.get("/api/v1/assets", params={"owner": "Priya"})).json()
     assets_joint = (await client.get("/api/v1/assets", params={"owner": "Joint"})).json()
     assert [(row["id"], row["current_value_paise"]) for row in assets_a] == [(asset_id, 3_000_000)]
     assert [(row["id"], row["current_value_paise"]) for row in assets_j] == [(asset_id, 7_000_000)]
     assert assets_joint == []
     detail = (await client.get(f"/api/v1/assets/{asset_id}")).json()
-    assert detail["owner_allocations"] == {"Aravindh": 30, "Jothika": 70}
+    assert detail["owner_allocations"] == {"Asha": 30, "Priya": 70}
     owners_read = await client.get(f"/api/v1/assets/{asset_id}/owners")
     assert owners_read.status_code == 200
-    assert owners_read.json()["owner_allocations"] == {"Aravindh": 30, "Jothika": 70}
+    assert owners_read.json()["owner_allocations"] == {"Asha": 30, "Priya": 70}
 
     # Historical snapshot data stays as recorded (no per-owner snapshot rewrite).
     history = (await client.get("/api/v1/history")).json()
@@ -154,11 +154,11 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     assert event.entity_type == "asset" and event.entity_id == asset_id
     assert event.source == "web"
     assert event.summary == (
-        "Shared flat ownership updated to Aravindh 30%, Jothika 70% "
-        "(was Aravindh 60%, Jothika 40%)"
+        "Shared flat ownership updated to Asha 30%, Priya 70% "
+        "(was Asha 60%, Priya 40%)"
     )
-    assert event.before_json == {"owner_allocations": {"Aravindh": 60, "Jothika": 40}}
-    assert event.after_json == {"owner_allocations": {"Aravindh": 30, "Jothika": 70}}
+    assert event.before_json == {"owner_allocations": {"Asha": 60, "Priya": 40}}
+    assert event.after_json == {"owner_allocations": {"Asha": 30, "Priya": 70}}
     # Ownership-only PATCH writes the dedicated audit event rather than a generic asset.updated.
     async with session_factory()() as fresh:
         updated_events = (
@@ -182,10 +182,10 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     assert changed.status_code == 200, changed.text
     assert changed.json()["owner_allocations"] == {"Joint": 100}
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 0
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Jothika"})
+        await client.get("/api/v1/networth", params={"owner": "Priya"})
     ).json()["assets_paise"] == 0
     assert (
         await client.get("/api/v1/networth", params={"owner": "Joint"})
@@ -194,20 +194,20 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     # Dedicated endpoint also accepts a direct owner-name mapping (multi-owner back).
     changed_direct = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"Aravindh": 55, "Joint": 45},
+        json={"Asha": 55, "Joint": 45},
         headers=headers,
     )
     assert changed_direct.status_code == 200, changed_direct.text
-    assert changed_direct.json()["owner_allocations"] == {"Aravindh": 55, "Joint": 45}
+    assert changed_direct.json()["owner_allocations"] == {"Asha": 55, "Joint": 45}
 
     # Convert back to a single owner, then intentionally clear to Unassigned.
     single = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Aravindh": 100}},
+        json={"owner_allocations": {"Asha": 100}},
         headers=headers,
     )
     assert single.status_code == 200, single.text
-    assert single.json()["owner_allocations"] == {"Aravindh": 100}
+    assert single.json()["owner_allocations"] == {"Asha": 100}
 
     cleared = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
@@ -218,9 +218,9 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     assert cleared.json()["owner_allocations"] == {}
     assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 10_000_000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 0
-    assert (await client.get("/api/v1/assets", params={"owner": "Aravindh"})).json() == []
+    assert (await client.get("/api/v1/assets", params={"owner": "Asha"})).json() == []
     assert len((await client.get("/api/v1/assets")).json()) == 1
 
     # No-op update does not write another audit event.
@@ -236,29 +236,29 @@ async def test_edit_owner_splits_updates_networth_filters_and_audits(client):
     # JSON export/import round-trips the edited split.
     reassigned = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Aravindh": 25, "Jothika": 75}},
+        json={"owner_allocations": {"Asha": 25, "Priya": 75}},
         headers=headers,
     )
     assert reassigned.status_code == 200
     backup = (await client.get("/api/v1/export")).json()
     backup_asset = next(asset for asset in backup["assets"] if asset["name"] == "Shared flat")
-    assert backup_asset["owner_allocations"] == {"Aravindh": 25, "Jothika": 75}
+    assert backup_asset["owner_allocations"] == {"Asha": 25, "Priya": 75}
     imported = await client.post(
         "/api/v1/import?mode=replace&confirm=replace", json=backup, headers=headers
     )
     assert imported.status_code == 200, imported.text
     listed_after_import = (await client.get("/api/v1/assets?status=all")).json()
     roundtrip = next(asset for asset in listed_after_import if asset["name"] == "Shared flat")
-    assert roundtrip["owner_allocations"] == {"Aravindh": 25, "Jothika": 75}
+    assert roundtrip["owner_allocations"] == {"Asha": 25, "Priya": 75}
 
 
 async def test_owner_split_validation_and_household_isolation(client, session):
     signup = await register(client)
     household_id = signup["user"]["household_id"]
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
 
-    created = await create_asset(client, headers, owner_allocations={"Aravindh": 100})
+    created = await create_asset(client, headers, owner_allocations={"Asha": 100})
     assert created.status_code == 200, created.text
     asset_id = created.json()["id"]
     original_events = len(await owner_events(household_id))
@@ -282,15 +282,15 @@ async def test_owner_split_validation_and_household_isolation(client, session):
     other_asset_id = other_asset.id
 
     invalid_bodies = [
-        ({"owner_allocations": {"Aravindh": 60, "Jothika": 30}}, "total 100%"),
-        ({"owner_allocations": {"Aravindh": 60, "Jothika": 50}}, "total 100%"),
-        ({"owner_allocations": {"Aravindh": 0}}, "greater than 0"),
-        ({"owner_allocations": {"Aravindh": -10, "Jothika": 110}}, "negative"),
-        ({"owner_allocations": {"Aravindh": 100, "Jothika": 0}}, "greater than 0"),
-        ({"owner_allocations": {"Aravindh": -1, "Jothika": 101}}, "negative"),
-        ({"owner_allocations": {"Aravindh": 101, "Jothika": 0}}, "at most 100"),
-        ({"owner_allocations": {"Aravindh": 50, "aravindh": 50}}, "duplicate owner"),
-        ({"owner_allocations": {"Aravindh": 50, " Aravindh ": 50}}, "duplicate owner"),
+        ({"owner_allocations": {"Asha": 60, "Priya": 30}}, "total 100%"),
+        ({"owner_allocations": {"Asha": 60, "Priya": 50}}, "total 100%"),
+        ({"owner_allocations": {"Asha": 0}}, "greater than 0"),
+        ({"owner_allocations": {"Asha": -10, "Priya": 110}}, "negative"),
+        ({"owner_allocations": {"Asha": 100, "Priya": 0}}, "greater than 0"),
+        ({"owner_allocations": {"Asha": -1, "Priya": 101}}, "negative"),
+        ({"owner_allocations": {"Asha": 101, "Priya": 0}}, "at most 100"),
+        ({"owner_allocations": {"Asha": 50, "asha": 50}}, "duplicate owner"),
+        ({"owner_allocations": {"Asha": 50, " Asha ": 50}}, "duplicate owner"),
         ({"owner_allocations": {"Ghost": 100}}, "owner not found"),
         ({"owner_allocations": {"Stranger": 100}}, "owner not found"),
         ({"owner_allocations": {"   ": 100}}, "non-empty"),
@@ -312,8 +312,8 @@ async def test_owner_split_validation_and_household_isolation(client, session):
     # Fractions, strings and booleans are rejected by strict integer percentage validation.
     for bad_share in (50.5, "50", True, False, None):
         for body in (
-            {"owner_allocations": {"Aravindh": bad_share, "Jothika": 50}},
-            {"Aravindh": bad_share, "Jothika": 50},
+            {"owner_allocations": {"Asha": bad_share, "Priya": 50}},
+            {"Asha": bad_share, "Priya": 50},
         ):
             for path in (
                 f"/api/v1/assets/{asset_id}/owners",
@@ -327,19 +327,19 @@ async def test_owner_split_validation_and_household_isolation(client, session):
 
     # Failed edits never mutate the stored split, net worth, or audit trail.
     unchanged = (await client.get(f"/api/v1/assets/{asset_id}")).json()
-    assert unchanged["owner_allocations"] == {"Aravindh": 100}
+    assert unchanged["owner_allocations"] == {"Asha": 100}
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 10_000_000
     assert len(await owner_events(household_id)) == original_events
 
     # Create path shares the same validation rules.
     for payload, status, expected in [
-        ({"owner_allocations": {"Aravindh": 50}}, 400, "total 100%"),
+        ({"owner_allocations": {"Asha": 50}}, 400, "total 100%"),
         ({"owner_allocations": {"Ghost": 100}}, 400, "owner not found"),
-        ({"owner_allocations": {"Aravindh": 50.5, "Jothika": 49.5}}, 422, None),
-        ({"owner_allocations": {"Aravindh": "100"}}, 422, None),
-        ({"owner_allocations": {"Aravindh": 60, "Jothika": 40}}, 200, None),
+        ({"owner_allocations": {"Asha": 50.5, "Priya": 49.5}}, 422, None),
+        ({"owner_allocations": {"Asha": "100"}}, 422, None),
+        ({"owner_allocations": {"Asha": 60, "Priya": 40}}, 200, None),
     ]:
         response = await create_asset(client, headers, name="Create check", **payload)
         assert response.status_code == status, (payload, response.text)
@@ -349,20 +349,20 @@ async def test_owner_split_validation_and_household_isolation(client, session):
     # CSRF and tenant isolation apply to owner split edits/reads.
     no_csrf = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Jothika": 100}},
+        json={"owner_allocations": {"Priya": 100}},
     )
     assert no_csrf.status_code == 403
     cross_read = await client.get(f"/api/v1/assets/{other_asset_id}/owners")
     assert cross_read.status_code == 404
     cross_write = await client.patch(
         f"/api/v1/assets/{other_asset_id}/owners",
-        json={"owner_allocations": {"Aravindh": 100}},
+        json={"owner_allocations": {"Asha": 100}},
         headers=headers,
     )
     assert cross_write.status_code == 404
     missing = await client.patch(
         "/api/v1/assets/999999/owners",
-        json={"owner_allocations": {"Aravindh": 100}},
+        json={"owner_allocations": {"Asha": 100}},
         headers=headers,
     )
     assert missing.status_code == 404
@@ -372,7 +372,7 @@ async def test_owner_split_validation_and_household_isolation(client, session):
     owner_id = next(
         row["id"]
         for row in (await client.get("/api/v1/owners")).json()
-        if row["name"] == "Jothika"
+        if row["name"] == "Priya"
     )
     deactivated = await client.patch(
         f"/api/v1/owners/{owner_id}", json={"active": False}, headers=headers
@@ -380,32 +380,32 @@ async def test_owner_split_validation_and_household_isolation(client, session):
     assert deactivated.status_code == 200
     retained = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Aravindh": 40, "Jothika": 60}},
+        json={"owner_allocations": {"Asha": 40, "Priya": 60}},
         headers=headers,
     )
     assert retained.status_code == 200, retained.text
-    assert retained.json()["owner_allocations"] == {"Aravindh": 40, "Jothika": 60}
+    assert retained.json()["owner_allocations"] == {"Asha": 40, "Priya": 60}
     # Existing inactive household owners are valid on create as well as update, matching
     # resolve_owner_name/ledger/CSV resolution (the UI only offers active members for new rows).
     inactive_created = await create_asset(
         client,
         headers,
         name="Inactive owner asset",
-        owner_allocations={"Jothika": 100},
+        owner_allocations={"Priya": 100},
     )
     assert inactive_created.status_code == 200, inactive_created.text
-    assert inactive_created.json()["owner_allocations"] == {"Jothika": 100}
+    assert inactive_created.json()["owner_allocations"] == {"Priya": 100}
     assert other_id != household_id
 
 
 async def test_archived_asset_owner_split_edit_and_restore(client):
     signup = await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     await add_owner(client, headers, "Joint")
 
     created = await create_asset(
-        client, headers, owner_allocations={"Aravindh": 100}
+        client, headers, owner_allocations={"Asha": 100}
     )
     asset_id = created.json()["id"]
     archived = await client.patch(
@@ -417,12 +417,12 @@ async def test_archived_asset_owner_split_edit_and_restore(client):
     # Archived assets remain editable like other asset metadata; they stay out of active net worth.
     edited = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Joint": 60, "Jothika": 40}},
+        json={"owner_allocations": {"Joint": 60, "Priya": 40}},
         headers=headers,
     )
     assert edited.status_code == 200, edited.text
     assert edited.json()["status"] == "archived"
-    assert edited.json()["owner_allocations"] == {"Joint": 60, "Jothika": 40}
+    assert edited.json()["owner_allocations"] == {"Joint": 60, "Priya": 40}
     assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 0
     assert (await client.get("/api/v1/assets", params={"status": "active"})).json() == []
     assert (
@@ -445,10 +445,10 @@ async def test_archived_asset_owner_split_edit_and_restore(client):
         await client.get("/api/v1/networth", params={"owner": "Joint"})
     ).json()["assets_paise"] == 6_000_000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Jothika"})
+        await client.get("/api/v1/networth", params={"owner": "Priya"})
     ).json()["assets_paise"] == 4_000_000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 0
     assert signup["user"]["household_id"] > 0
 
@@ -457,8 +457,8 @@ async def test_owner_split_bearer_scope_and_agent_audit(client):
     signup = await register(client)
     household_id = signup["user"]["household_id"]
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
-    created = await create_asset(client, headers, owner_allocations={"Aravindh": 100})
+    await add_owner(client, headers, "Priya")
+    created = await create_asset(client, headers, owner_allocations={"Asha": 100})
     asset_id = created.json()["id"]
 
     async def token(payload):
@@ -477,11 +477,11 @@ async def test_owner_split_bearer_scope_and_agent_audit(client):
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as bearer:
         read_ok = await bearer.get(f"/api/v1/assets/{asset_id}/owners", headers=read_headers)
         assert read_ok.status_code == 200
-        assert read_ok.json()["owner_allocations"] == {"Aravindh": 100}
+        assert read_ok.json()["owner_allocations"] == {"Asha": 100}
 
         forbidden = await bearer.patch(
             f"/api/v1/assets/{asset_id}/owners",
-            json={"owner_allocations": {"Jothika": 100}},
+            json={"owner_allocations": {"Priya": 100}},
             headers=read_headers,
         )
         assert forbidden.status_code == 403
@@ -490,16 +490,16 @@ async def test_owner_split_bearer_scope_and_agent_audit(client):
         # Write-scoped bearer PATCH works without a session cookie or CSRF header.
         written = await bearer.patch(
             f"/api/v1/assets/{asset_id}/owners",
-            json={"owner_allocations": {"Aravindh": 20, "Jothika": 80}},
+            json={"owner_allocations": {"Asha": 20, "Priya": 80}},
             headers=write_headers,
         )
         assert written.status_code == 200, written.text
-        assert written.json()["owner_allocations"] == {"Aravindh": 20, "Jothika": 80}
+        assert written.json()["owner_allocations"] == {"Asha": 20, "Priya": 80}
 
         # Existing asset PATCH via bearer also validates and attributes ownership edits.
         patched = await bearer.patch(
             f"/api/v1/assets/{asset_id}",
-            json={"owner_allocations": {"Jothika": 100}, "notes": "Agent corrected"},
+            json={"owner_allocations": {"Priya": 100}, "notes": "Agent corrected"},
             headers=write_headers,
         )
         assert patched.status_code == 200, patched.text
@@ -508,9 +508,9 @@ async def test_owner_split_bearer_scope_and_agent_audit(client):
     assert len(events) == 2
     assert all(event.actor == "Split Agent" and event.source == "agent" for event in events)
     assert events[0].after_json == {
-        "owner_allocations": {"Aravindh": 20, "Jothika": 80}
+        "owner_allocations": {"Asha": 20, "Priya": 80}
     }
-    assert events[1].after_json == {"owner_allocations": {"Jothika": 100}}
+    assert events[1].after_json == {"owner_allocations": {"Priya": 100}}
 
 
 async def test_owner_split_service_normalizes_and_validates(session):
@@ -582,17 +582,17 @@ async def test_owner_split_service_normalizes_and_validates(session):
 async def test_owner_split_rounding_and_custom_view_update(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     view = await client.post(
         "/api/v1/views",
-        json={"name": "Both", "members": ["Aravindh", "Jothika"]},
+        json={"name": "Both", "members": ["Asha", "Priya"]},
         headers=headers,
     )
     assert view.status_code == 200, view.text
     view_id = view.json()["id"]
     only_a = await client.post(
         "/api/v1/views",
-        json={"name": "Only Aravindh", "members": ["Aravindh"]},
+        json={"name": "Only Asha", "members": ["Asha"]},
         headers=headers,
     )
     assert only_a.status_code == 200, only_a.text
@@ -604,25 +604,25 @@ async def test_owner_split_rounding_and_custom_view_update(client):
         name="Odd paise asset",
         invested_paise=101,
         current_value_paise=101,
-        owner_allocations={"Aravindh": 50, "Jothika": 50},
+        owner_allocations={"Asha": 50, "Priya": 50},
     )
     assert created.status_code == 200, created.text
     asset_id = created.json()["id"]
 
     # Existing owner views round each member's share half-up to whole paise; combined view
     # sums the selected shares before rounding.
-    aravindh = (
+    asha = (
         await client.get("/api/v1/networth", params={"view_id": only_a_id})
     ).json()
     both = (await client.get("/api/v1/networth", params={"view_id": view_id})).json()
-    assert aravindh["assets_paise"] == 51  # 101 * 50% = 50.5 -> 51
+    assert asha["assets_paise"] == 51  # 101 * 50% = 50.5 -> 51
     assert both["assets_paise"] == 101
-    jothika = (await client.get("/api/v1/networth", params={"owner": "Jothika"})).json()
-    assert jothika["assets_paise"] == 51
+    priya = (await client.get("/api/v1/networth", params={"owner": "Priya"})).json()
+    assert priya["assets_paise"] == 51
 
     edited = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Aravindh": 70, "Jothika": 30}},
+        json={"owner_allocations": {"Asha": 70, "Priya": 30}},
         headers=headers,
     )
     assert edited.status_code == 200, edited.text
@@ -635,7 +635,7 @@ async def test_owner_split_rounding_and_custom_view_update(client):
     assert view_a["assets_paise"] == 71  # 101 * 70% = 70.7 -> 71
     assert view_both["assets_paise"] == 101
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Jothika"})
+        await client.get("/api/v1/networth", params={"owner": "Priya"})
     ).json()["assets_paise"] == 30  # 101 * 30% = 30.3 -> 30
     listed_view = await client.get("/api/v1/assets", params={"view_id": view_id})
     assert listed_view.status_code == 200, listed_view.text
@@ -643,21 +643,21 @@ async def test_owner_split_rounding_and_custom_view_update(client):
         (row["id"], row["current_value_paise"])
         for row in listed_view.json()
     ] == [(asset_id, 101)]
-    listed_owner = await client.get("/api/v1/assets", params={"owner": "Aravindh"})
+    listed_owner = await client.get("/api/v1/assets", params={"owner": "Asha"})
     assert listed_owner.status_code == 200, listed_owner.text
     assert [
         (row["id"], row["current_value_paise"])
         for row in listed_owner.json()
     ] == [(asset_id, 71)]
     conflict = await client.get(
-        "/api/v1/assets", params={"owner": "Aravindh", "view_id": view_id}
+        "/api/v1/assets", params={"owner": "Asha", "view_id": view_id}
     )
     assert conflict.status_code == 400
 
 async def test_owner_split_csv_import_rules(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     template = await client.get("/api/v1/import/assets/template.csv", headers=headers)
     assert template.status_code == 200
     assert '"owner_allocations"' in template.text
@@ -674,10 +674,10 @@ async def test_owner_split_csv_import_rules(client):
         "/api/v1/import/assets.csv?dry_run=true",
         content=csv_bytes(
             [
-                ["other", "Zero share", '{"Aravindh": 0, "Jothika": 100}'],
-                ["other", "Partial share", '{"Aravindh": 60}'],
-                ["other", "Bad total", '{"Aravindh": 60, "Jothika": 30}'],
-                ["other", "Duplicate canonical", '{"Aravindh": 60, "aravindh": 40}'],
+                ["other", "Zero share", '{"Asha": 0, "Priya": 100}'],
+                ["other", "Partial share", '{"Asha": 60}'],
+                ["other", "Bad total", '{"Asha": 60, "Priya": 30}'],
+                ["other", "Duplicate canonical", '{"Asha": 60, "asha": 40}'],
             ]
         ),
         headers={**headers, "Content-Type": "text/csv; charset=utf-8"},
@@ -694,7 +694,7 @@ async def test_owner_split_csv_import_rules(client):
     valid = await client.post(
         "/api/v1/import/assets.csv?dry_run=false",
         content=csv_bytes(
-            [["other", "Split CSV asset", '{"aravindh": 60, "Jothika": 40}']]
+            [["other", "Split CSV asset", '{"asha": 60, "Priya": 40}']]
         ),
         headers={**headers, "Content-Type": "text/csv; charset=utf-8"},
     )
@@ -702,7 +702,7 @@ async def test_owner_split_csv_import_rules(client):
     assert valid.json()["valid"] is True
     assets = (await client.get("/api/v1/assets?status=all")).json()
     assert [(row["name"], row["owner_allocations"]) for row in assets] == [
-        ("Split CSV asset", {"Aravindh": 60, "Jothika": 40})
+        ("Split CSV asset", {"Asha": 60, "Priya": 40})
     ]
 
 async def asset_edit_actions(household_id: int) -> list[str]:
@@ -724,11 +724,11 @@ async def test_ownership_patch_audit_noop_and_combined(client):
     signup = await register(client)
     household_id = signup["user"]["household_id"]
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     created = await create_asset(
         client,
         headers,
-        owner_allocations={"Aravindh": 60, "Jothika": 40},
+        owner_allocations={"Asha": 60, "Priya": 40},
     )
     assert created.status_code == 200, created.text
     asset_id = created.json()["id"]
@@ -736,12 +736,12 @@ async def test_ownership_patch_audit_noop_and_combined(client):
 
     # Ownership-only no-ops (equivalent canonical split) and empty PATCHes write no audit event.
     for path, body in (
-        (f"/api/v1/assets/{asset_id}", {"owner_allocations": {"aravindh": 60, " jothika ": 40}}),
-        (f"/api/v1/assets/{asset_id}", {"owner_allocations": {"Aravindh": 60, "Jothika": 40}}),
+        (f"/api/v1/assets/{asset_id}", {"owner_allocations": {"asha": 60, " priya ": 40}}),
+        (f"/api/v1/assets/{asset_id}", {"owner_allocations": {"Asha": 60, "Priya": 40}}),
         (f"/api/v1/assets/{asset_id}", {}),
         (
             f"/api/v1/assets/{asset_id}/owners",
-            {"owner_allocations": {"Aravindh": 60, "Jothika": 40}},
+            {"owner_allocations": {"Asha": 60, "Priya": 40}},
         ),
     ):
         response = await client.patch(path, json=body, headers=headers)
@@ -763,7 +763,7 @@ async def test_ownership_patch_audit_noop_and_combined(client):
         f"/api/v1/assets/{asset_id}",
         json={
             "name": "Combined rename",
-            "owner_allocations": {"Aravindh": 70, "Jothika": 30},
+            "owner_allocations": {"Asha": 70, "Priya": 30},
         },
         headers=headers,
     )
@@ -775,8 +775,8 @@ async def test_ownership_patch_audit_noop_and_combined(client):
     events = await owner_events(household_id)
     assert len(events) == 1
     assert events[0].entity_id == asset_id
-    assert events[0].before_json == {"owner_allocations": {"Aravindh": 60, "Jothika": 40}}
-    assert events[0].after_json == {"owner_allocations": {"Aravindh": 70, "Jothika": 30}}
+    assert events[0].before_json == {"owner_allocations": {"Asha": 60, "Priya": 40}}
+    assert events[0].after_json == {"owner_allocations": {"Asha": 70, "Priya": 30}}
 
     # Metadata + unchanged ownership writes only asset.updated (never a duplicate ownership audit).
     before = len(await asset_edit_actions(household_id))
@@ -784,7 +784,7 @@ async def test_ownership_patch_audit_noop_and_combined(client):
         f"/api/v1/assets/{asset_id}",
         json={
             "notes": "still same split",
-            "owner_allocations": {"Aravindh": 70, "Jothika": 30},
+            "owner_allocations": {"Asha": 70, "Priya": 30},
         },
         headers=headers,
     )
@@ -796,7 +796,7 @@ async def test_ownership_patch_audit_noop_and_combined(client):
     before = len(await asset_edit_actions(household_id))
     owners_changed = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Aravindh": 55, "Jothika": 45}},
+        json={"owner_allocations": {"Asha": 55, "Priya": 45}},
         headers=headers,
     )
     assert owners_changed.status_code == 200, owners_changed.text
@@ -815,7 +815,7 @@ def test_asset_update_lock_statement_compiles_for_postgres():
 async def test_sold_asset_and_business_owner_metadata_edits(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
 
     # Sold assets remain editable metadata, including ownership, but stay out of active totals.
     sold = await create_asset(
@@ -824,7 +824,7 @@ async def test_sold_asset_and_business_owner_metadata_edits(client):
         name="Sold plot",
         invested_paise=1_000_000,
         current_value_paise=1_000_000,
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     assert sold.status_code == 200, sold.text
     sold_id = sold.json()["id"]
@@ -836,12 +836,12 @@ async def test_sold_asset_and_business_owner_metadata_edits(client):
     assert disposed.status_code == 200, disposed.text
     sold_edit = await client.patch(
         f"/api/v1/assets/{sold_id}/owners",
-        json={"owner_allocations": {"Jothika": 100}},
+        json={"owner_allocations": {"Priya": 100}},
         headers=headers,
     )
     assert sold_edit.status_code == 200, sold_edit.text
     assert sold_edit.json()["status"] == "sold"
-    assert sold_edit.json()["owner_allocations"] == {"Jothika": 100}
+    assert sold_edit.json()["owner_allocations"] == {"Priya": 100}
     assert sold_edit.json()["current_value_paise"] == 0
     assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 0
     restore = await client.patch(
@@ -859,7 +859,7 @@ async def test_sold_asset_and_business_owner_metadata_edits(client):
         acquired_on="2026-01-10",
         invested_paise=100_000_000,
         current_value_paise=10_000_000,
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     assert business.status_code == 200, business.text
     business_id = business.json()["id"]
@@ -868,44 +868,44 @@ async def test_sold_asset_and_business_owner_metadata_edits(client):
     before_summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
     assert before_summary["capital_balance_paise"] == 100_000_000
     before_members = {row["owner"]: row for row in before_summary["by_owner"]}
-    assert before_members["Aravindh"]["capital_balance_paise"] == 100_000_000
-    assert "Jothika" not in before_members
+    assert before_members["Asha"]["capital_balance_paise"] == 100_000_000
+    assert "Priya" not in before_members
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 100_000_000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Jothika"})
+        await client.get("/api/v1/networth", params={"owner": "Priya"})
     ).json()["assets_paise"] == 0
 
     business_edit = await client.patch(
         f"/api/v1/assets/{business_id}/owners",
-        json={"owner_allocations": {"Jothika": 100}},
+        json={"owner_allocations": {"Priya": 100}},
         headers=headers,
     )
     assert business_edit.status_code == 200, business_edit.text
-    assert business_edit.json()["owner_allocations"] == {"Jothika": 100}
+    assert business_edit.json()["owner_allocations"] == {"Priya": 100}
     assert business_edit.json()["current_value_paise"] == 100_000_000
     assert business_edit.json()["invested_paise"] == 100_000_000
     after_summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
     assert after_summary["capital_balance_paise"] == 100_000_000
     after_members = {row["owner"]: row for row in after_summary["by_owner"]}
-    assert after_members["Aravindh"]["capital_balance_paise"] == 100_000_000
-    assert "Jothika" not in after_members
+    assert after_members["Asha"]["capital_balance_paise"] == 100_000_000
+    assert "Priya" not in after_members
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 100_000_000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Jothika"})
+        await client.get("/api/v1/networth", params={"owner": "Priya"})
     ).json()["assets_paise"] == 0
     assert (
-        await client.get("/api/v1/assets", params={"owner": "Jothika"})
+        await client.get("/api/v1/assets", params={"owner": "Priya"})
     ).json() == []
 
 
 async def test_json_import_legacy_allocations_and_explicit_unassigned_create(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
 
     explicit_unassigned = await client.post(
         "/api/v1/assets",
@@ -922,25 +922,25 @@ async def test_json_import_legacy_allocations_and_explicit_unassigned_create(cli
     assert explicit_unassigned.json()["owner_allocations"] == {}
     assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 1000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Aravindh"})
+        await client.get("/api/v1/networth", params={"owner": "Asha"})
     ).json()["assets_paise"] == 0
-    assert (await client.get("/api/v1/assets", params={"owner": "Aravindh"})).json() == []
+    assert (await client.get("/api/v1/assets", params={"owner": "Asha"})).json() == []
 
     # JSON backup import intentionally accepts any finite numeric shares 0–100 and preserves
     # them as-is, including zero/partial/fractional allocations from new or legacy backups.
     backup = (await client.get("/api/v1/export")).json()
     target = next(asset for asset in backup["assets"] if asset["name"] == "Explicit unassigned")
-    target["owner_allocations"] = {"Aravindh": 0, "Jothika": 50.5}
+    target["owner_allocations"] = {"Asha": 0, "Priya": 50.5}
     imported = await client.post(
         "/api/v1/import?mode=replace&confirm=replace", json=backup, headers=headers
     )
     assert imported.status_code == 200, imported.text
     rows = (await client.get("/api/v1/assets?status=all")).json()
     imported_row = next(asset for asset in rows if asset["name"] == "Explicit unassigned")
-    assert imported_row["owner_allocations"] == {"Aravindh": 0, "Jothika": 50.5}
+    assert imported_row["owner_allocations"] == {"Asha": 0, "Priya": 50.5}
     assert (await client.get("/api/v1/networth")).json()["assets_paise"] == 1000
     assert (
-        await client.get("/api/v1/networth", params={"owner": "Jothika"})
+        await client.get("/api/v1/networth", params={"owner": "Priya"})
     ).json()["assets_paise"] == 505
 
     # Editing that legacy split through the validated API rejects it until corrected.
@@ -952,7 +952,7 @@ async def test_json_import_legacy_allocations_and_explicit_unassigned_create(cli
     assert invalid_edit.status_code == 422  # fractional legacy share fails strict integer schema
     invalid_zero = await client.patch(
         f"/api/v1/assets/{imported_row['id']}/owners",
-        json={"owner_allocations": {"Aravindh": 0}},
+        json={"owner_allocations": {"Asha": 0}},
         headers=headers,
     )
     assert invalid_zero.status_code == 400
@@ -1018,7 +1018,7 @@ async def test_single_lot_metal_ownership_audit_semantics(client):
     signup = await register(client)
     household_id = signup["user"]["household_id"]
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     gold = await create_asset(
         client,
         headers,
@@ -1028,7 +1028,7 @@ async def test_single_lot_metal_ownership_audit_semantics(client):
         current_value_paise=550_000,
         acquired_on="2024-01-10",
         details={"grams": 10, "purity": "916"},
-        owner_allocations={"Aravindh": 60, "Jothika": 40},
+        owner_allocations={"Asha": 60, "Priya": 40},
     )
     assert gold.status_code == 200, gold.text
     gold_id = gold.json()["id"]
@@ -1038,10 +1038,10 @@ async def test_single_lot_metal_ownership_audit_semantics(client):
     # Ownership-only no-op on a single-lot metal must not look like a metadata edit because of
     # internal metal-lot details synchronization.
     for path, body in (
-        (f"/api/v1/assets/{gold_id}", {"owner_allocations": {"aravindh": 60, " jothika ": 40}}),
+        (f"/api/v1/assets/{gold_id}", {"owner_allocations": {"asha": 60, " priya ": 40}}),
         (
             f"/api/v1/assets/{gold_id}/owners",
-            {"owner_allocations": {"Aravindh": 60, "Jothika": 40}},
+            {"owner_allocations": {"Asha": 60, "Priya": 40}},
         ),
     ):
         noop = await client.patch(path, json=body, headers=headers)
@@ -1051,7 +1051,7 @@ async def test_single_lot_metal_ownership_audit_semantics(client):
     # Ownership-only changed PATCH writes only asset.owners_updated (not asset.updated).
     changed = await client.patch(
         f"/api/v1/assets/{gold_id}",
-        json={"owner_allocations": {"Aravindh": 70, "Jothika": 30}},
+        json={"owner_allocations": {"Asha": 70, "Priya": 30}},
         headers=headers,
     )
     assert changed.status_code == 200, changed.text
@@ -1061,7 +1061,7 @@ async def test_single_lot_metal_ownership_audit_semantics(client):
     before = len(await asset_edit_actions(household_id))
     combined = await client.patch(
         f"/api/v1/assets/{gold_id}",
-        json={"notes": "Metal combined", "owner_allocations": {"Aravindh": 75, "Jothika": 25}},
+        json={"notes": "Metal combined", "owner_allocations": {"Asha": 75, "Priya": 25}},
         headers=headers,
     )
     assert combined.status_code == 200, combined.text
@@ -1086,7 +1086,7 @@ async def test_single_lot_metal_ownership_audit_semantics(client):
     edited = metal_edit.json()
     assert edited["name"] == "Gold renamed"
     assert edited["invested_paise"] == 600_000
-    assert edited["owner_allocations"] == {"Aravindh": 75, "Jothika": 25}
+    assert edited["owner_allocations"] == {"Asha": 75, "Priya": 25}
     assert edited["details"]["grams"] == 12
     assert edited["details"]["purity"] == "999"
     assert len(edited["details"]["metal_purchases"]) == 1

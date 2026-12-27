@@ -103,7 +103,7 @@ def test_password_reset_migration_upgrades_existing_data_without_loss(tmp_path, 
             "INSERT INTO users "
             "(id, household_id, email, name, password_hash, role, active, created_at) "
             "VALUES (1, 1, ?, ?, ?, ?, 1, ?)",
-            ("existing@example.com", "Aravindh", "hash", "owner", "2026-01-01 00:00:00"),
+            ("existing@example.com", "Asha", "hash", "owner", "2026-01-01 00:00:00"),
         )
         connection.commit()
     command.upgrade(config, "head")

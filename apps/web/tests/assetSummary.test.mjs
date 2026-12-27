@@ -14,7 +14,7 @@ function asset(overrides = {}) {
     id: 1,
     category: 'stocks',
     name: 'Index fund',
-    owner_allocations: { Aravindh: 100 },
+    owner_allocations: { Asha: 100 },
     acquired_on: '2021-01-01',
     invested_paise: 1_000_000,
     current_value_paise: 1_500_000,
@@ -36,7 +36,7 @@ test('matchesAssetSearch mirrors the Assets page fields and case-insensitive tri
   const item = asset({
     name: 'Wedding Chain',
     category: 'jewellery',
-    owner_allocations: { Aravindh: 50, Meera: 50 },
+    owner_allocations: { Asha: 50, Meera: 50 },
     details: { asset_class: 'gold' },
     status: 'active',
   });
@@ -45,7 +45,7 @@ test('matchesAssetSearch mirrors the Assets page fields and case-insensitive tri
     '  WEDDING CHAIN ',
     'jewellery',
     'silver / gold coins',
-    'aravindh',
+    'asha',
     'meera',
     'active',
   ]) {

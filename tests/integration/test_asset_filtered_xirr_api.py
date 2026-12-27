@@ -24,7 +24,7 @@ async def register(client, email="filtered-xirr@example.com"):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },
@@ -79,7 +79,7 @@ def expected_xirr(flows) -> str:
 
 async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(client):
     signup = await register(client, "groups@example.com")
-    assert signup["user"]["name"] == "Aravindh"
+    assert signup["user"]["name"] == "Asha"
     headers = csrf(client)
     await add_owner(client, headers, "Meera")
     await override_rates(client, headers)
@@ -97,7 +97,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "invested_paise": 100_000_000,
             "current_value_paise": 200_000_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     stocks = await create_asset(
@@ -109,7 +109,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "invested_paise": 10_000_000,
             "current_value_paise": 12_000_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     await create_asset(
@@ -121,7 +121,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "invested_paise": 5_000_000,
             "current_value_paise": 5_500_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 50, "Meera": 50},
+            "owner_allocations": {"Asha": 50, "Meera": 50},
         },
     )
     await create_asset(
@@ -133,7 +133,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "invested_paise": 2_000_000,
             "current_value_paise": 2_200_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     await create_asset(
@@ -144,7 +144,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "name": "Gold coin",
             "invested_paise": 4_000_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
             "details": {"grams": 10, "purity": "916"},
         },
     )
@@ -156,7 +156,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "name": "Silver bar",
             "invested_paise": 500_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
             "details": {"grams": 100, "purity": "999"},
         },
     )
@@ -181,7 +181,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "name": "Override coin",
             "invested_paise": 2_000_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
             "details": {
                 "metal_type": "gold",
                 "quality": "22K",
@@ -198,7 +198,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "name": "Override jewellery",
             "invested_paise": 2_000_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
             "details": {"grams": 5, "purity": "916", "asset_class": "jewellery"},
         },
     )
@@ -212,7 +212,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "invested_paise": 1_000_000,
             "current_value_paise": 1_200_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
             "details": {"asset_class": "bogus"},
         },
     )
@@ -225,7 +225,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "invested_paise": 500_000,
             "current_value_paise": 800_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     await create_asset(
@@ -247,7 +247,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "name": "Shop",
             "invested_paise": 10_000_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     profit = await client.post(
@@ -258,7 +258,7 @@ async def test_filtered_xirr_groups_overrides_search_and_reuses_cash_flow_logic(
             "amount_paise": 2_000_000,
             "reinvested_paise": 1_000_000,
             "on": one_year_ago.isoformat(),
-            "owner": "Aravindh",
+            "owner": "Asha",
         },
     )
     assert profit.status_code == 200, profit.text
@@ -373,7 +373,7 @@ async def test_filtered_xirr_status_policy_and_no_flow_sets(client):
             "invested_paise": 10_000_000,
             "current_value_paise": 12_000_000,
             "acquired_on": long_ago.isoformat(),
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     await create_asset(
@@ -385,7 +385,7 @@ async def test_filtered_xirr_status_policy_and_no_flow_sets(client):
             "invested_paise": 1_000_000,
             "current_value_paise": 1_100_000,
             "acquired_on": long_ago.isoformat(),
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     sold = await create_asset(
@@ -397,7 +397,7 @@ async def test_filtered_xirr_status_policy_and_no_flow_sets(client):
             "invested_paise": 2_000_000,
             "current_value_paise": 2_500_000,
             "acquired_on": long_ago.isoformat(),
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
     disposed = await client.post(
@@ -459,14 +459,14 @@ async def test_filtered_xirr_status_policy_and_no_flow_sets(client):
     assert (await get_xirr(client, status="all", search="Archived Cash"))["asset_count"] == 1
 
     # Owner scope applies together with non-active statuses too.
-    assert (await get_xirr(client, status="sold", owner="Aravindh"))["asset_count"] == 1
+    assert (await get_xirr(client, status="sold", owner="Asha"))["asset_count"] == 1
     assert (await get_xirr(client, status="sold", owner="Meera"))["asset_count"] == 0
     assert (await get_xirr(client, status="archived", owner="Meera"))["asset_count"] == 1
-    assert (await get_xirr(client, status="archived", owner="Aravindh"))["asset_count"] == 0
-    assert (await get_xirr(client, status="all", owner="Aravindh"))["asset_count"] == 3
+    assert (await get_xirr(client, status="archived", owner="Asha"))["asset_count"] == 0
+    assert (await get_xirr(client, status="all", owner="Asha"))["asset_count"] == 3
     assert (await get_xirr(client, status="all", owner="Meera"))["asset_count"] == 1
     assert (
-        await get_xirr(client, status="all", owner="Aravindh", group="other")
+        await get_xirr(client, status="all", owner="Asha", group="other")
     )["asset_count"] == 2
 
     empty = await get_xirr(client, status="active", group="jewellery")
@@ -514,7 +514,7 @@ async def test_filtered_xirr_no_eligible_flows_returns_null_not_zero(client):
 
 async def test_filtered_xirr_owner_and_view_scoping_match_asset_visibility(client):
     register_response = await register(client, "ownerview@example.com")
-    assert register_response["user"]["name"] == "Aravindh"
+    assert register_response["user"]["name"] == "Asha"
     headers = csrf(client)
     await add_owner(client, headers, "Meera")
     system_owner = await client.post(
@@ -535,7 +535,7 @@ async def test_filtered_xirr_owner_and_view_scoping_match_asset_visibility(clien
             "invested_paise": 10_000_000,
             "current_value_paise": 15_000_000,
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 60, "Meera": 40},
+            "owner_allocations": {"Asha": 60, "Meera": 40},
         },
     )
     await create_asset(
@@ -557,18 +557,18 @@ async def test_filtered_xirr_owner_and_view_scoping_match_asset_visibility(clien
             "category": "business",
             "name": "Family Business",
             "acquired_on": long_iso,
-            "owner_allocations": {"Aravindh": 60, "Meera": 40},
+            "owner_allocations": {"Asha": 60, "Meera": 40},
         },
     )
     for payload in (
-        {"kind": "investment", "amount_paise": 5_000_000, "on": long_iso, "owner": "Aravindh"},
+        {"kind": "investment", "amount_paise": 5_000_000, "on": long_iso, "owner": "Asha"},
         {"kind": "investment", "amount_paise": 2_000_000, "on": long_iso, "owner": "Meera"},
         {
             "kind": "profit",
             "amount_paise": 1_000_000,
             "reinvested_paise": 500_000,
             "on": one_year_ago.isoformat(),
-            "owner": "Aravindh",
+            "owner": "Asha",
         },
     ):
         response = await client.post(
@@ -607,15 +607,15 @@ async def test_filtered_xirr_owner_and_view_scoping_match_asset_visibility(clien
     assert household["xirr_asset_count"] == 5
 
     # Member lists and XIRR counts agree; unassigned assets are excluded for members.
-    aravindh_list = (await client.get("/api/v1/assets", params={"owner": "Aravindh"})).json()
-    aravindh = await get_xirr(client, owner="Aravindh")
-    assert aravindh["asset_count"] == len(aravindh_list) == 2
-    assert aravindh["xirr_asset_count"] == 2
-    assert aravindh["xirr_pct"] == expected_xirr(
+    asha_list = (await client.get("/api/v1/assets", params={"owner": "Asha"})).json()
+    asha = await get_xirr(client, owner="Asha")
+    assert asha["asset_count"] == len(asha_list) == 2
+    assert asha["xirr_asset_count"] == 2
+    assert asha["xirr_pct"] == expected_xirr(
         [
             (long_ago, -6_000_000),  # 60% of Shared Flat
-            (long_ago, -5_000_000),  # Aravindh's business capital
-            (one_year_ago, 500_000),  # profit taken out by Aravindh
+            (long_ago, -5_000_000),  # Asha's business capital
+            (one_year_ago, 500_000),  # profit taken out by Asha
             (today, 9_000_000 + 5_500_000),
         ]
     )
@@ -642,7 +642,7 @@ async def test_filtered_xirr_owner_and_view_scoping_match_asset_visibility(clien
     owner_re = await get_xirr(client, owner="Meera", group="real_estate")
     assert owner_re["asset_count"] == 1
     assert owner_re["xirr_pct"] == expected_xirr([(long_ago, -10_000_000), (today, 15_000_000)])
-    assert (await get_xirr(client, owner="Aravindh", group="equity"))["asset_count"] == 0
+    assert (await get_xirr(client, owner="Asha", group="equity"))["asset_count"] == 0
     assert (await get_xirr(client, owner="Meera", group="equity"))["asset_count"] == 1
     # Scoped business visibility and its XIRR reuse the same ledger load (one query).
     statements: list[str] = []
@@ -665,7 +665,7 @@ async def test_filtered_xirr_owner_and_view_scoping_match_asset_visibility(clien
     assert (await get_xirr(client, owner="Meera", search="flat"))["asset_count"] == 1
     assert (await get_xirr(client, owner="Meera", search="meera"))["asset_count"] == 4
     # Search matches the full owner-allocation names on visible rows, like the Assets page.
-    assert (await get_xirr(client, owner="Aravindh", search="meera"))["asset_count"] == 2
+    assert (await get_xirr(client, owner="Asha", search="meera"))["asset_count"] == 2
     assert (await get_xirr(client, owner="Meera", search="active"))["asset_count"] == 4
     assert (await get_xirr(client, owner="Meera", search="nope"))["asset_count"] == 0
 
@@ -683,7 +683,7 @@ async def test_filtered_xirr_owner_and_view_scoping_match_asset_visibility(clien
 
     joint_view = await client.post(
         "/api/v1/views",
-        json={"name": "Everyone", "members": ["Aravindh", "Meera"]},
+        json={"name": "Everyone", "members": ["Asha", "Meera"]},
         headers=headers,
     )
     assert joint_view.status_code == 200, joint_view.text
@@ -781,7 +781,7 @@ async def test_filtered_xirr_whitespace_owner_and_unicode_owner_search(client):
             "invested_paise": 200_000,
             "current_value_paise": 250_000,
             "acquired_on": long_ago.isoformat(),
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
 
@@ -824,7 +824,7 @@ async def test_filtered_xirr_bearer_token_read_scope_and_write_only_forbidden(cl
             "invested_paise": 1_000_000,
             "current_value_paise": 1_200_000,
             "acquired_on": long_ago.isoformat(),
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
     )
 

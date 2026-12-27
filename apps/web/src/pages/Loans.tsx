@@ -767,7 +767,7 @@ function PaymentDialog({
             inputMode="decimal"
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
-            placeholder={isPartial ? 'e.g. 25000' : 'e.g. 48117'}
+            placeholder={isPartial ? 'e.g. 25000' : 'e.g. 25000'}
             autoComplete="off"
             data-autofocus
           />
@@ -1096,7 +1096,7 @@ function AddLoanForm({
                   inputMode="numeric"
                   value={openingPaid}
                   onChange={(event) => setOpeningPaid(event.target.value)}
-                  placeholder="e.g. 57"
+                  placeholder="e.g. 12"
                   autoComplete="off"
                 />
               </Field>
@@ -1154,7 +1154,7 @@ function AddLoanForm({
                   type="text"
                   value={loanAccountId}
                   onChange={(event) => setLoanAccountId(event.target.value)}
-                  placeholder="e.g. 8323980030"
+                  placeholder="e.g. 1234567890"
                   autoComplete="off"
                 />
               </Field>
@@ -1170,7 +1170,7 @@ function AddLoanForm({
                   inputMode="decimal"
                   value={grossWeight}
                   onChange={(event) => setGrossWeight(event.target.value)}
-                  placeholder="e.g. 82.9"
+                  placeholder="e.g. 50"
                   autoComplete="off"
                 />
               </Field>

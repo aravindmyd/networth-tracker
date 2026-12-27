@@ -10,7 +10,7 @@ async def register(client, email="a@example.com"):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },
@@ -25,7 +25,7 @@ def csrf(client) -> dict[str, str]:
     return {"X-CSRF-Token": token}
 
 
-async def add_owner(client, headers, name="Jothika"):
+async def add_owner(client, headers, name="Priya"):
     response = await client.post("/api/v1/owners", json={"name": name}, headers=headers)
     assert response.status_code == 200, response.text
     return response.json()
@@ -55,7 +55,7 @@ async def test_investment_ledger_nps_contributions_redemption_and_value_update(c
         invested_paise=10_000_000,
         current_value_paise=10_000_000,
         acquired_on="2026-01-10",
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     asset_id = nps["id"]
     assert nps["invested_paise"] == 10_000_000
@@ -141,7 +141,7 @@ async def test_investment_ledger_nps_contributions_redemption_and_value_update(c
     networth = (await client.get("/api/v1/networth")).json()
     assert networth["assets_paise"] == 12_000_000
     assert networth["invested_paise"] == 10_000_000
-    owner_nw = (await client.get("/api/v1/networth", params={"owner": "Aravindh"})).json()
+    owner_nw = (await client.get("/api/v1/networth", params={"owner": "Asha"})).json()
     assert owner_nw["assets_paise"] == 12_000_000
 
     # Validation: over-redemption, future date, zero/negative amounts, wrong category.
@@ -265,7 +265,7 @@ async def test_investment_ledger_categories_and_opening_behaviour(client):
         name="EPF",
         invested_paise=6_000_000,
         acquired_on="2026-01-05",
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     assert epf["current_value_paise"] == 6_000_000
     epf_summary = (await client.get(f"/api/v1/assets/{epf['id']}/investment")).json()
@@ -346,7 +346,7 @@ async def test_investment_ledger_categories_and_opening_behaviour(client):
 async def test_global_owner_filters_assets_loans_and_insurance(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
 
     shared = await create_asset(
         client,
@@ -355,25 +355,25 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
         name="Shared plot",
         invested_paise=10_000_000,
         current_value_paise=20_000_000,
-        owner_allocations={"Aravindh": 60, "Jothika": 40},
+        owner_allocations={"Asha": 60, "Priya": 40},
     )
-    aravindh_asset = await create_asset(
+    asha_asset = await create_asset(
         client,
         headers,
         category="other",
-        name="Aravindh bike",
+        name="Asha bike",
         invested_paise=3_000_000,
         current_value_paise=3_000_000,
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
-    jothika_asset = await create_asset(
+    priya_asset = await create_asset(
         client,
         headers,
         category="other",
-        name="Jothika gold",
+        name="Priya gold",
         invested_paise=4_000_000,
         current_value_paise=4_000_000,
-        owner_allocations={"Jothika": 100},
+        owner_allocations={"Priya": 100},
     )
     unassigned = await create_asset(
         client,
@@ -387,20 +387,20 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
         client,
         headers,
         category="business",
-        name="OTK Shop",
+        name="Demo Shop",
         invested_paise=10_000_000,
         acquired_on="2026-01-10",
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     business_id = business["id"]
-    # Jothika invests 5M; Aravindh earns 2M profit of which 1M is reinvested.
+    # Priya invests 5M; Asha earns 2M profit of which 1M is reinvested.
     assert (
         await client.post(
             f"/api/v1/assets/{business_id}/business-transactions",
             json={
                 "kind": "investment",
                 "amount_paise": 5_000_000,
-                "owner": "Jothika",
+                "owner": "Priya",
                 "on": "2026-02-10",
             },
             headers=headers,
@@ -413,7 +413,7 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
                 "kind": "profit",
                 "amount_paise": 2_000_000,
                 "reinvested_paise": 1_000_000,
-                "owner": "Aravindh",
+                "owner": "Asha",
                 "on": "2026-06-30",
             },
             headers=headers,
@@ -425,22 +425,22 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
     by_name = {row["name"]: row for row in all_assets}
     assert by_name["Shared plot"]["current_value_paise"] == 20_000_000
     assert by_name["Shared plot"]["invested_paise"] == 10_000_000
-    assert by_name["OTK Shop"]["current_value_paise"] == 16_000_000
-    assert by_name["OTK Shop"]["invested_paise"] == 15_000_000
+    assert by_name["Demo Shop"]["current_value_paise"] == 16_000_000
+    assert by_name["Demo Shop"]["invested_paise"] == 15_000_000
 
-    aravindh_assets = (await client.get("/api/v1/assets", params={"owner": "Aravindh"})).json()
-    # Aravindh: shared 60% = 12M (invested 6M); OTK capital 10M + 1M reinvested = 11M
-    # (contributed 10M); bike 3M. Jothika-only and unassigned assets are excluded.
-    assert [(row["name"], row["current_value_paise"], row["invested_paise"]) for row in aravindh_assets] == [
+    asha_assets = (await client.get("/api/v1/assets", params={"owner": "Asha"})).json()
+    # Asha: shared 60% = 12M (invested 6M); OTK capital 10M + 1M reinvested = 11M
+    # (contributed 10M); bike 3M. Priya-only and unassigned assets are excluded.
+    assert [(row["name"], row["current_value_paise"], row["invested_paise"]) for row in asha_assets] == [
         ("Shared plot", 12_000_000, 6_000_000),
-        ("OTK Shop", 11_000_000, 10_000_000),
-        ("Aravindh bike", 3_000_000, 3_000_000),
+        ("Demo Shop", 11_000_000, 10_000_000),
+        ("Asha bike", 3_000_000, 3_000_000),
     ]
-    jothika_assets = (await client.get("/api/v1/assets", params={"owner": "jothika"})).json()
-    assert [(row["name"], row["current_value_paise"], row["invested_paise"]) for row in jothika_assets] == [
+    priya_assets = (await client.get("/api/v1/assets", params={"owner": "priya"})).json()
+    assert [(row["name"], row["current_value_paise"], row["invested_paise"]) for row in priya_assets] == [
         ("Shared plot", 8_000_000, 4_000_000),
-        ("OTK Shop", 5_000_000, 5_000_000),
-        ("Jothika gold", 4_000_000, 4_000_000),
+        ("Demo Shop", 5_000_000, 5_000_000),
+        ("Priya gold", 4_000_000, 4_000_000),
     ]
     assert (await client.get("/api/v1/assets", params={"owner": "Nobody"})).json() == []
 
@@ -452,7 +452,7 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
     assert business_detail["current_value_paise"] == 16_000_000
     assert business_detail["invested_paise"] == 15_000_000
     business_summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
-    assert {row["owner"] for row in business_summary["transactions"]} == {"Aravindh", "Jothika"}
+    assert {row["owner"] for row in business_summary["transactions"]} == {"Asha", "Priya"}
 
     # Loans filter by owner (case-insensitive).
     async def create_loan(name, owner=None):
@@ -469,18 +469,18 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
         assert response.status_code == 200, response.text
         return response.json()
 
-    await create_loan("Aravindh car loan", "Aravindh")
-    await create_loan("Jothika education loan", "Jothika")
+    await create_loan("Asha car loan", "Asha")
+    await create_loan("Priya education loan", "Priya")
     await create_loan("Unassigned loan")
     assert len((await client.get("/api/v1/loans", params={"status": "all"})).json()) == 3
-    aravindh_loans = (
-        await client.get("/api/v1/loans", params={"status": "all", "owner": "Aravindh"})
+    asha_loans = (
+        await client.get("/api/v1/loans", params={"status": "all", "owner": "Asha"})
     ).json()
-    assert [loan["name"] for loan in aravindh_loans] == ["Aravindh car loan"]
-    jothika_loans = (
-        await client.get("/api/v1/loans", params={"status": "all", "owner": "jothika"})
+    assert [loan["name"] for loan in asha_loans] == ["Asha car loan"]
+    priya_loans = (
+        await client.get("/api/v1/loans", params={"status": "all", "owner": "priya"})
     ).json()
-    assert [loan["name"] for loan in jothika_loans] == ["Jothika education loan"]
+    assert [loan["name"] for loan in priya_loans] == ["Priya education loan"]
     assert (
         await client.get("/api/v1/loans", params={"status": "active", "owner": "Nobody"})
     ).json() == []
@@ -497,11 +497,11 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
             payload["owner"] = owner
         return await client.post("/api/v1/insurance-policies", json=payload, headers=headers)
 
-    p1 = await create_policy("Aravindh term", "Aravindh")
-    p2 = await create_policy("Jothika health", "jothika")
+    p1 = await create_policy("Asha term", "Asha")
+    p2 = await create_policy("Priya health", "priya")
     p3 = await create_policy("Household vehicle")
-    assert p1.status_code == 200 and p1.json()["owner"] == "Aravindh"
-    assert p2.status_code == 200 and p2.json()["owner"] == "Jothika"
+    assert p1.status_code == 200 and p1.json()["owner"] == "Asha"
+    assert p2.status_code == 200 and p2.json()["owner"] == "Priya"
     assert p3.status_code == 200 and p3.json()["owner"] is None
     bad_owner = await create_policy("Bad policy", "Nobody")
     assert bad_owner.status_code == 400
@@ -510,46 +510,46 @@ async def test_global_owner_filters_assets_loans_and_insurance(client):
     assert len(
         (await client.get("/api/v1/insurance-policies", params={"status": "all"})).json()
     ) == 3
-    aravindh_policies = (
+    asha_policies = (
         await client.get(
-            "/api/v1/insurance-policies", params={"status": "all", "owner": "Aravindh"}
+            "/api/v1/insurance-policies", params={"status": "all", "owner": "Asha"}
         )
     ).json()
-    assert [policy["name"] for policy in aravindh_policies] == ["Aravindh term"]
-    jothika_policies = (
+    assert [policy["name"] for policy in asha_policies] == ["Asha term"]
+    priya_policies = (
         await client.get(
-            "/api/v1/insurance-policies", params={"status": "all", "owner": "jothika"}
+            "/api/v1/insurance-policies", params={"status": "all", "owner": "priya"}
         )
     ).json()
-    assert [policy["name"] for policy in jothika_policies] == ["Jothika health"]
+    assert [policy["name"] for policy in priya_policies] == ["Priya health"]
 
     reassigned = await client.patch(
-        f"/api/v1/insurance-policies/{p2_id}", json={"owner": "Aravindh"}, headers=headers
+        f"/api/v1/insurance-policies/{p2_id}", json={"owner": "Asha"}, headers=headers
     )
     assert reassigned.status_code == 200, reassigned.text
-    assert reassigned.json()["owner"] == "Aravindh"
-    aravindh_policies = (
+    assert reassigned.json()["owner"] == "Asha"
+    asha_policies = (
         await client.get(
-            "/api/v1/insurance-policies", params={"status": "all", "owner": "Aravindh"}
+            "/api/v1/insurance-policies", params={"status": "all", "owner": "Asha"}
         )
     ).json()
-    assert sorted(policy["name"] for policy in aravindh_policies) == ["Aravindh term", "Jothika health"]
+    assert sorted(policy["name"] for policy in asha_policies) == ["Asha term", "Priya health"]
 
     cleared = await client.patch(
         f"/api/v1/insurance-policies/{p2_id}", json={"owner": None}, headers=headers
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["owner"] is None
-    aravindh_policies = (
+    asha_policies = (
         await client.get(
-            "/api/v1/insurance-policies", params={"status": "all", "owner": "Aravindh"}
+            "/api/v1/insurance-policies", params={"status": "all", "owner": "Asha"}
         )
     ).json()
-    assert [policy["name"] for policy in aravindh_policies] == ["Aravindh term"]
+    assert [policy["name"] for policy in asha_policies] == ["Asha term"]
     bad_patch = await client.patch(
         f"/api/v1/insurance-policies/{p2_id}", json={"owner": "Nobody"}, headers=headers
     )
     assert bad_patch.status_code == 400
 
     # Keep these variables used for clarity of the fixture setup.
-    assert {shared["id"], aravindh_asset["id"], jothika_asset["id"], unassigned["id"]}
+    assert {shared["id"], asha_asset["id"], priya_asset["id"], unassigned["id"]}

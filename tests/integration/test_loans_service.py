@@ -534,7 +534,7 @@ async def test_update_loan_terms_rebuilds_schedule(session):
     session.add_all(
         [
             Household(id=1, name="Test household"),
-            Owner(household_id=1, name="Aravindh", active=True),
+            Owner(household_id=1, name="Asha", active=True),
         ]
     )
     await session.flush()
@@ -557,7 +557,7 @@ async def test_update_loan_terms_rebuilds_schedule(session):
         LoanUpdate(
             name="Corrected loan",
             lender="HDFC",
-            owner="Aravindh",
+            owner="Asha",
             principal_paise=24_000_000,
             annual_rate_pct="0",
             tenure_months=24,
@@ -569,7 +569,7 @@ async def test_update_loan_terms_rebuilds_schedule(session):
 
     assert updated.name == "Corrected loan"
     assert updated.lender == "HDFC"
-    assert updated.owner == "Aravindh"
+    assert updated.owner == "Asha"
     assert updated.principal_paise == 24_000_000
     assert updated.tenure_months == 24
     assert updated.opening_paid_instalments == 4

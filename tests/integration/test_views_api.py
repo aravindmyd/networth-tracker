@@ -15,7 +15,7 @@ async def register(client, email="a@example.com"):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },
@@ -33,7 +33,7 @@ def csrf(client) -> dict[str, str]:
 async def test_custom_views_crud_validation_and_combined_views(client):
     await register(client)
     headers = csrf(client)
-    for name in ("Jothika", "Joint"):
+    for name in ("Priya", "Joint"):
         added = await client.post("/api/v1/owners", json={"name": name}, headers=headers)
         assert added.status_code == 200, added.text
 
@@ -48,7 +48,7 @@ async def test_custom_views_crud_validation_and_combined_views(client):
             "name": "Shared plot",
             "invested_paise": 900_000,
             "current_value_paise": 1_000_000,
-            "owner_allocations": {"Aravindh": 30, "Jothika": 30, "Joint": 40},
+            "owner_allocations": {"Asha": 30, "Priya": 30, "Joint": 40},
         }
     )
     await create_asset(
@@ -57,7 +57,7 @@ async def test_custom_views_crud_validation_and_combined_views(client):
             "name": "A stocks",
             "invested_paise": 150_000,
             "current_value_paise": 200_000,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         }
     )
     await create_asset(
@@ -66,7 +66,7 @@ async def test_custom_views_crud_validation_and_combined_views(client):
             "name": "J MF",
             "invested_paise": 80_000,
             "current_value_paise": 100_000,
-            "owner_allocations": {"Jothika": 100},
+            "owner_allocations": {"Priya": 100},
         }
     )
     await create_asset(
@@ -89,21 +89,21 @@ async def test_custom_views_crud_validation_and_combined_views(client):
     business = await create_asset(
         {
             "category": "business",
-            "name": "OTK Shop",
+            "name": "Demo Shop",
             "invested_paise": 1_000_000,
             "acquired_on": "2026-01-10",
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         }
     )
     business_id = business["id"]
     for payload in (
-        {"kind": "investment", "amount_paise": 500_000, "owner": "Jothika", "on": "2026-02-10"},
+        {"kind": "investment", "amount_paise": 500_000, "owner": "Priya", "on": "2026-02-10"},
         {"kind": "investment", "amount_paise": 300_000, "owner": "Joint", "on": "2026-03-10"},
         {
             "kind": "profit",
             "amount_paise": 200_000,
             "reinvested_paise": 100_000,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "on": "2026-06-30",
         },
     ):
@@ -121,7 +121,7 @@ async def test_custom_views_crud_validation_and_combined_views(client):
         {
             "name": "A personal",
             "type": "personal",
-            "owner": "Aravindh",
+            "owner": "Asha",
             "principal_paise": 100_000,
             "annual_rate_pct": "10",
             "tenure_months": 0,
@@ -131,7 +131,7 @@ async def test_custom_views_crud_validation_and_combined_views(client):
         {
             "name": "J shop",
             "type": "shop",
-            "owner": "Jothika",
+            "owner": "Priya",
             "principal_paise": 200_000,
             "annual_rate_pct": "12",
             "tenure_months": 0,
@@ -159,10 +159,10 @@ async def test_custom_views_crud_validation_and_combined_views(client):
     )
 
     for month, owner, amount in (
-        ("2026-12", "Aravindh", 5_000_000),
-        ("2026-12", "Jothika", 3_000_000),
+        ("2026-12", "Asha", 5_000_000),
+        ("2026-12", "Priya", 3_000_000),
         ("2026-12", "Joint", 2_000_000),
-        ("2026-11", "Jothika", 1_000_000),
+        ("2026-11", "Priya", 1_000_000),
     ):
         response = await client.put(
             f"/api/v1/income/{month}",
@@ -173,8 +173,8 @@ async def test_custom_views_crud_validation_and_combined_views(client):
 
     policies = {}
     for name, owner in (
-        ("A policy", "Aravindh"),
-        ("J policy", "Jothika"),
+        ("A policy", "Asha"),
+        ("J policy", "Priya"),
         ("Joint policy", "Joint"),
         ("Household policy", None),
     ):
@@ -194,24 +194,24 @@ async def test_custom_views_crud_validation_and_combined_views(client):
     assert (await client.get("/api/v1/views")).json() == []
     created = await client.post(
         "/api/v1/views",
-        json={"name": "  Me + Spouse  ", "members": ["aravindh", "Jothika", "Aravindh"]},
+        json={"name": "  Me + Spouse  ", "members": ["asha", "Priya", "Asha"]},
         headers=headers,
     )
     assert created.status_code == 200, created.text
     view = created.json()
     view_id = view["id"]
     assert view["name"] == "Me + Spouse"
-    assert view["members"] == ["Aravindh", "Jothika"]
+    assert view["members"] == ["Asha", "Priya"]
     assert [row["id"] for row in (await client.get("/api/v1/views")).json()] == [view_id]
 
     duplicate = await client.post(
         "/api/v1/views",
-        json={"name": "me + spouse", "members": ["Aravindh"]},
+        json={"name": "me + spouse", "members": ["Asha"]},
         headers=headers,
     )
     assert duplicate.status_code == 400
     for bad_payload in (
-        {"name": "   ", "members": ["Aravindh"]},
+        {"name": "   ", "members": ["Asha"]},
         {"name": "Empty", "members": []},
         {"name": "Unknown", "members": ["Nobody"]},
     ):
@@ -221,17 +221,17 @@ async def test_custom_views_crud_validation_and_combined_views(client):
     # Unknown view id and conflicting owner/view params.
     assert (await client.get("/api/v1/networth", params={"view_id": 99999})).status_code == 404
     for path in ("/api/v1/networth", "/api/v1/assets", "/api/v1/loans", "/api/v1/insurance-policies"):
-        conflict = await client.get(path, params={"owner": "Aravindh", "view_id": view_id})
+        conflict = await client.get(path, params={"owner": "Asha", "view_id": view_id})
         assert conflict.status_code == 400, path
 
-    # --- Combined net worth for Aravindh + Jothika ---
+    # --- Combined net worth for Asha + Priya ---
     nw = (await client.get("/api/v1/networth", params={"view_id": view_id})).json()
     assert nw["assets_paise"] == 2_500_000
     assert nw["liabilities_paise"] == 300_000
     assert nw["net_worth_paise"] == 2_200_000
     assert nw["invested_paise"] == 2_270_000
     assert nw["monthly_emi_paise"] == 0
-    assert nw["monthly_income_paise"] == 8_000_000  # Aravindh 50k + Jothika 30k (latest each)
+    assert nw["monthly_income_paise"] == 8_000_000  # Asha 50k + Priya 30k (latest each)
     assert nw["emi_ratio_pct"] == "0.0%"
     lines = {line["category"]: line for line in nw["asset_lines"]}
     assert set(lines) == {"business", "real_estate", "stocks", "mutual_funds"}
@@ -262,7 +262,7 @@ async def test_custom_views_crud_validation_and_combined_views(client):
     assert [
         (row["name"], row["current_value_paise"], row["invested_paise"]) for row in assets
     ] == [
-        ("OTK Shop", 1_600_000, 1_500_000),
+        ("Demo Shop", 1_600_000, 1_500_000),
         ("Shared plot", 600_000, 540_000),
         ("A stocks", 200_000, 150_000),
         ("J MF", 100_000, 80_000),
@@ -277,7 +277,7 @@ async def test_custom_views_crud_validation_and_combined_views(client):
         ("Shared plot", 600_000)
     ]
     assert [row["name"] for row in (await client.get("/api/v1/assets")).json()] == [
-        "OTK Shop",
+        "Demo Shop",
         "Shared plot",
         "A stocks",
         "J MF",
@@ -314,21 +314,21 @@ async def test_custom_views_crud_validation_and_combined_views(client):
         (await client.get("/api/v1/insurance-policies", params={"status": "all"})).json()
     ) == 4
 
-    # --- Update view members: Jothika only behaves like her owner view ---
+    # --- Update view members: Priya only behaves like her owner view ---
     patched = await client.patch(
         f"/api/v1/views/{view_id}",
-        json={"name": "Spouse", "members": ["Jothika"]},
+        json={"name": "Spouse", "members": ["Priya"]},
         headers=headers,
     )
     assert patched.status_code == 200, patched.text
     assert patched.json()["name"] == "Spouse"
-    assert patched.json()["members"] == ["Jothika"]
+    assert patched.json()["members"] == ["Priya"]
     j_nw = (await client.get("/api/v1/networth", params={"view_id": view_id})).json()
     assert j_nw["assets_paise"] == 900_000  # 30% shared (300k) + J MF 100k + business 500k
     assert j_nw["liabilities_paise"] == 200_000
     assert j_nw["net_worth_paise"] == 700_000
     assert j_nw["monthly_income_paise"] == 3_000_000
-    owner_nw = (await client.get("/api/v1/networth", params={"owner": "Jothika"})).json()
+    owner_nw = (await client.get("/api/v1/networth", params={"owner": "Priya"})).json()
     assert j_nw == owner_nw
 
     bad_patch = await client.patch(

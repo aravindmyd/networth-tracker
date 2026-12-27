@@ -216,10 +216,10 @@ Matches the worked example in §7 (paise integers; strings shown as returned):
 ```json
 {
   "transactions": [
-    {"id": 1, "kind": "investment", "owner": "Aravindh", "on": "2026-01-10", "amount_paise": 100000000, "reinvested_paise": 0, "note": "Opening investment"},
-    {"id": 2, "kind": "investment", "owner": "Jothika", "on": "2026-02-10", "amount_paise": 250000000, "reinvested_paise": 0, "note": "Second capital"},
-    {"id": 3, "kind": "profit", "owner": "Aravindh", "on": "2026-06-30", "amount_paise": 20000000, "reinvested_paise": 12000000, "note": "Q1 profit"},
-    {"id": 4, "kind": "capital_withdrawal", "owner": "Aravindh", "on": "2026-10-15", "amount_paise": 30000000, "reinvested_paise": 0, "note": "Pulled out capital"}
+    {"id": 1, "kind": "investment", "owner": "Asha", "on": "2026-01-10", "amount_paise": 100000000, "reinvested_paise": 0, "note": "Opening investment"},
+    {"id": 2, "kind": "investment", "owner": "Priya", "on": "2026-02-10", "amount_paise": 250000000, "reinvested_paise": 0, "note": "Second capital"},
+    {"id": 3, "kind": "profit", "owner": "Asha", "on": "2026-06-30", "amount_paise": 20000000, "reinvested_paise": 12000000, "note": "Q1 profit"},
+    {"id": 4, "kind": "capital_withdrawal", "owner": "Asha", "on": "2026-10-15", "amount_paise": 30000000, "reinvested_paise": 0, "note": "Pulled out capital"}
   ],
   "total_invested_paise": 350000000,
   "total_profit_paise": 20000000,
@@ -231,7 +231,7 @@ Matches the worked example in §7 (paise integers; strings shown as returned):
   "simple_return_pct": "5.7%",
   "by_owner": [
     {
-      "owner": "Aravindh",
+      "owner": "Asha",
       "invested_paise": 100000000,
       "profit_paise": 20000000,
       "reinvested_paise": 12000000,
@@ -242,7 +242,7 @@ Matches the worked example in §7 (paise integers; strings shown as returned):
       "simple_return_pct": "20.0%"
     },
     {
-      "owner": "Jothika",
+      "owner": "Priya",
       "invested_paise": 250000000,
       "profit_paise": 0,
       "reinvested_paise": 0,
@@ -320,14 +320,14 @@ For a business asset, the detail page shows:
 
 ## 7. Worked example (verified in headless Chromium)
 
-As of 2026-12-25, household with Aravindh + Jothika:
+As of 2026-12-25, household with Asha + Priya:
 
 | Date | Entry | Member | Amount | Reinvested | Taken out | Capital after |
 |---|---|---|---|---|---|---|
-| 2026-01-10 | Investment (opening) | Aravindh | ₹10,00,000 | — | — | ₹10,00,000 |
-| 2026-02-10 | Investment | Jothika | ₹25,00,000 | — | — | ₹35,00,000 |
-| 2026-06-30 | Profit earned | Aravindh | ₹2,00,000 total | ₹1,20,000 | ₹80,000 | ₹36,20,000 |
-| 2026-10-15 | Capital withdrawal | Aravindh | ₹3,00,000 | — | — | ₹33,20,000 |
+| 2026-01-10 | Investment (opening) | Asha | ₹10,00,000 | — | — | ₹10,00,000 |
+| 2026-02-10 | Investment | Priya | ₹25,00,000 | — | — | ₹35,00,000 |
+| 2026-06-30 | Profit earned | Asha | ₹2,00,000 total | ₹1,20,000 | ₹80,000 | ₹36,20,000 |
+| 2026-10-15 | Capital withdrawal | Asha | ₹3,00,000 | — | — | ₹33,20,000 |
 
 Business totals: invested ₹35,00,000; profit earned ₹2,00,000; reinvested ₹1,20,000; taken out
 ₹80,000; withdrawn ₹3,00,000; capital balance ₹33,20,000 (household net worth asset value);
@@ -335,11 +335,11 @@ XIRR 6.6%; simple return 5.7%.
 
 | Member | Capital balance | Invested | Profit | Reinvested | Taken out | Withdrawn | XIRR | Simple return |
 |---|---|---|---|---|---|---|---|---|
-| Aravindh | ₹8,20,000 | ₹10,00,000 | ₹2,00,000 | ₹1,20,000 | ₹80,000 | ₹3,00,000 | 23.2% | 20.0% |
-| Jothika | ₹25,00,000 | ₹25,00,000 | ₹0 | — | — | — | 0.0% | 0.0% |
+| Asha | ₹8,20,000 | ₹10,00,000 | ₹2,00,000 | ₹1,20,000 | ₹80,000 | ₹3,00,000 | 23.2% | 20.0% |
+| Priya | ₹25,00,000 | ₹25,00,000 | ₹0 | — | — | — | 0.0% | 0.0% |
 
-Owner-filtered net worth: Aravindh ₹8,20,000 (business line, share 100.0%, invested ₹10,00,000);
-Jothika ₹25,00,000. Editing the profit entry's reinvested amount to ₹1,00,000 changes capital to
+Owner-filtered net worth: Asha ₹8,20,000 (business line, share 100.0%, invested ₹10,00,000);
+Priya ₹25,00,000. Editing the profit entry's reinvested amount to ₹1,00,000 changes capital to
 ₹33,00,000, reinvested to ₹1,00,000 and taken out to ₹1,00,000, and recalculates the statement's
 running balances (Jun 30 row balance after = ₹36,00,000; Oct 15 = ₹33,00,000); monthly history
 and member tables update from the same summary.

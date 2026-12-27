@@ -136,32 +136,32 @@ def test_member_ledgers_fifty_fifty_reconcile_and_xirr():
         InvestmentEntry(KIND_REDEMPTION, date(2026, 10, 15), 6_000_000),
     ]
     household = summarize_investment(entries, date(2026, 12, 25))
-    shares = parse_member_shares({"Jothika": 50, "Aravindh": 50})
-    assert [name for name, _ in shares] == ["Aravindh", "Jothika"]
+    shares = parse_member_shares({"Priya": 50, "Asha": 50})
+    assert [name for name, _ in shares] == ["Asha", "Priya"]
     members = _by_owner(summarize_member_investments(entries, shares, date(2026, 12, 25)))
 
-    aravindh = members["Aravindh"]
-    jothika = members["Jothika"]
-    assert aravindh["share_pct"] == "50.0%"
-    assert jothika["share_pct"] == "50.0%"
-    assert aravindh["total_contributions_paise"] == 7_500_000
-    assert jothika["total_contributions_paise"] == 7_500_000
-    assert aravindh["total_redemptions_paise"] == 3_000_000
-    assert jothika["total_redemptions_paise"] == 3_000_000
-    assert aravindh["total_realised_gain_paise"] == 500_000
-    assert jothika["total_realised_gain_paise"] == 500_000
-    assert aravindh["invested_paise"] == 5_000_000
-    assert jothika["invested_paise"] == 5_000_000
-    assert aravindh["current_value_paise"] == 6_000_000
-    assert jothika["current_value_paise"] == 6_000_000
-    assert aravindh["gain_paise"] == 1_500_000
-    assert jothika["gain_paise"] == 1_500_000
-    assert aravindh["simple_return_pct"] == "20.0%"
-    assert jothika["simple_return_pct"] == "20.0%"
-    assert aravindh["xirr_pct"] == household["xirr_pct"]
-    assert jothika["xirr_pct"] == household["xirr_pct"]
-    assert aravindh["xirr_covered"] is True
-    assert aravindh["xirr_cash_flow_count"] == 4
+    asha = members["Asha"]
+    priya = members["Priya"]
+    assert asha["share_pct"] == "50.0%"
+    assert priya["share_pct"] == "50.0%"
+    assert asha["total_contributions_paise"] == 7_500_000
+    assert priya["total_contributions_paise"] == 7_500_000
+    assert asha["total_redemptions_paise"] == 3_000_000
+    assert priya["total_redemptions_paise"] == 3_000_000
+    assert asha["total_realised_gain_paise"] == 500_000
+    assert priya["total_realised_gain_paise"] == 500_000
+    assert asha["invested_paise"] == 5_000_000
+    assert priya["invested_paise"] == 5_000_000
+    assert asha["current_value_paise"] == 6_000_000
+    assert priya["current_value_paise"] == 6_000_000
+    assert asha["gain_paise"] == 1_500_000
+    assert priya["gain_paise"] == 1_500_000
+    assert asha["simple_return_pct"] == "20.0%"
+    assert priya["simple_return_pct"] == "20.0%"
+    assert asha["xirr_pct"] == household["xirr_pct"]
+    assert priya["xirr_pct"] == household["xirr_pct"]
+    assert asha["xirr_covered"] is True
+    assert asha["xirr_cash_flow_count"] == 4
 
     # Every member total reconciles exactly to the household ledger.
     for key in (
@@ -173,10 +173,10 @@ def test_member_ledgers_fifty_fifty_reconcile_and_xirr():
         "gain_paise",
     ):
         assert (
-            aravindh[key] + jothika[key] == household[key]
+            asha[key] + priya[key] == household[key]
         ), key
 
-    rows = aravindh["transactions"]
+    rows = asha["transactions"]
     assert [row["kind"] for row in rows] == [
         KIND_INVESTMENT,
         KIND_INVESTMENT,
@@ -255,7 +255,7 @@ def test_member_value_update_loss_is_allocated_without_negative_balances():
         InvestmentEntry(KIND_VALUE_UPDATE, date(2026, 9, 1), 0),
     ]
     household = summarize_investment(entries, date(2026, 12, 25))
-    shares = parse_member_shares({"Aravindh": 60, "Jothika": 40})
+    shares = parse_member_shares({"Asha": 60, "Priya": 40})
     members = summarize_member_investments(entries, shares, date(2026, 12, 25))
     _by_owner(members)
     assert household["current_value_paise"] == 0
@@ -272,7 +272,7 @@ def test_member_value_update_loss_is_allocated_without_negative_balances():
 
 def test_member_ledgers_handle_zero_value_update_only_and_unassigned():
     only_value = [InvestmentEntry(KIND_VALUE_UPDATE, date(2026, 1, 1), 5_000_000)]
-    shares = parse_member_shares({"Aravindh": 50, "Jothika": 50})
+    shares = parse_member_shares({"Asha": 50, "Priya": 50})
     members = _by_owner(
         summarize_member_investments(only_value, shares, date(2026, 12, 25))
     )
@@ -419,7 +419,7 @@ def test_member_redemption_with_embedded_loss_and_negative_realised_gain():
     assert household["total_realised_gain_paise"] == -2_000
     assert household["invested_paise"] == 6_000
     assert household["current_value_paise"] == 3_000
-    shares = parse_member_shares({"Aravindh": 50, "Jothika": 50})
+    shares = parse_member_shares({"Asha": 50, "Priya": 50})
     members = _by_owner(summarize_member_investments(entries, shares, date(2026, 12, 25)))
     for member in members.values():
         assert member["total_contributions_paise"] == 5_000
@@ -450,7 +450,7 @@ def test_member_negative_xirr_is_reported_not_hidden():
         InvestmentEntry(KIND_INVESTMENT, date(2026, 1, 1), 10_000_000),
         InvestmentEntry(KIND_VALUE_UPDATE, date(2026, 7, 1), 5_000_000),
     ]
-    shares = parse_member_shares({"Aravindh": 50, "Jothika": 50})
+    shares = parse_member_shares({"Asha": 50, "Priya": 50})
     members = summarize_member_investments(entries, shares, date(2027, 1, 1))
     for member in members:
         assert member["xirr_pct"] == "-50.0%"

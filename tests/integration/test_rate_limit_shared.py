@@ -85,7 +85,7 @@ async def register_user(client, email: str = "shared-rate-limit@example.com"):
         "/api/v1/auth/register",
         json={
             "household_name": "Shared household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },

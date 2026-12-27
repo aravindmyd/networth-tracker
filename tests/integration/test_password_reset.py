@@ -47,7 +47,7 @@ async def register(client, email="reset@example.com", password=STRONG_PASSWORD):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": password,
         },
@@ -366,7 +366,7 @@ async def test_confirm_rejects_expired_invalid_and_weak_passwords(client, monkey
     assert too_long.status_code == 422
     contains_name = await client.post(
         "/api/v1/auth/password-reset/confirm",
-        json={"token": token, "new_password": "AravindhStrong#2026"},
+        json={"token": token, "new_password": "AshaStrong#2026"},
     )
     assert contains_name.status_code == 400
     assert "name" in contains_name.json()["detail"]
@@ -653,7 +653,7 @@ async def test_validation_422_responses_never_echo_password_or_token(client):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": "new@example.com",
             "password": secret_password,
         },

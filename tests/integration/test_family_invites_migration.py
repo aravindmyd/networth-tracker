@@ -44,7 +44,7 @@ def _seed_existing_user(connection: sqlite3.Connection) -> None:
         "INSERT INTO users "
         "(id, household_id, email, name, password_hash, role, active, created_at) "
         "VALUES (1, 1, ?, ?, ?, 'owner', 1, ?)",
-        ("existing@example.com", "Aravindh", "hash", "2026-01-01 00:00:00"),
+        ("existing@example.com", "Asha", "hash", "2026-01-01 00:00:00"),
     )
     connection.commit()
 

@@ -1,7 +1,7 @@
 # Custom views (saved groups of family members)
 
 A **custom view** is a saved, named group of family members — for example "Me + Spouse" =
-Aravindh + Jothika. Picking it in the global Viewing bar shows their **combined** net worth,
+Asha + Priya. Picking it in the global Viewing bar shows their **combined** net worth,
 assets, loans, insurance and income-based EMI ratio everywhere the global filter applies.
 
 ## 1. Behaviour
@@ -10,7 +10,7 @@ assets, loans, insurance and income-based EMI ratio everywhere the global filter
   family members), edit (name/members), remove (with confirmation). A "Manage views" link in the
   global Viewing bar jumps to this section.
 - Custom views appear as tabs in the global Viewing bar after active members (e.g.
-  `Viewing  Household  Aravindh  Jothika  Joint  Me + Spouse`). Selecting one is remembered in
+  `Viewing  Household  Asha  Priya  Joint  Me + Spouse`). Selecting one is remembered in
   `localStorage` like a member filter (`wt.ownerFilter.<household_id>` stores `view:<id>`; plain
   stored owner names from earlier versions still work).
 - If the selected view is removed (or missing), the selector falls back to **Household**. If a
@@ -68,7 +68,7 @@ viewId?)`, `listPolicies(status, owner?, viewId?)`.
 - **Non-business assets**: sum the selected members' `owner_allocations` percentages
   (case-insensitive, only positive values) for each active asset; if the total share > 0, value =
   `round_half_up(current_value × share / 100)`, invested = same on `invested_paise`. Example:
-  asset owned 30% Aravindh + 30% Jothika + 40% Joint → the Aravindh+Jothika view counts 60%;
+  asset owned 30% Asha + 30% Priya + 40% Joint → the Asha+Priya view counts 60%;
   an asset owned 100% Joint is excluded.
 - **Business assets**: sum `business_transactions` capital balances and out-of-pocket investments
   for the selected members (same ledger rules as owner view: investments + reinvested profit −
@@ -76,7 +76,7 @@ viewId?)`, `listPolicies(status, owner?, viewId?)`.
 - **Loans**: active loans whose `owner` is in the selected members (case-insensitive); unassigned
   and other members' loans excluded. Remaining total / principal / EMI aggregate normally.
 - **Income**: sum of **each selected owner's latest recorded month** take-home (`_owner_latest_income`
-  per member). Example: Aravindh's latest is Dec ₹50,000 and Jothika's latest is Dec ₹30,000 →
+  per member). Example: Asha's latest is Dec ₹50,000 and Priya's latest is Dec ₹30,000 →
   view income ₹80,000 even if another household member also has Dec income.
 - **Asset lines**: categories are aggregated across the selected members; `share_pct` is relative
   to the selected view's total assets.
@@ -121,13 +121,13 @@ viewId?)`, `listPolicies(status, owner?, viewId?)`.
 
 ## 5. Worked example (verified in headless Chromium)
 
-Household: Aravindh, Jothika, Joint. Shared real estate ₹10,000 (30/30/40), A stocks ₹2,000,
-J MF ₹1,000, Joint gold ₹500, unassigned cash ₹100, business OTK Shop ₹19,000 (A capital ₹11,000,
+Household: Asha, Priya, Joint. Shared real estate ₹10,000 (30/30/40), A stocks ₹2,000,
+J MF ₹1,000, Joint gold ₹500, unassigned cash ₹100, business Demo Shop ₹19,000 (A capital ₹11,000,
 J capital ₹5,000, Joint capital ₹3,000). Loans: A personal ₹1,000, J shop ₹2,000, Joint gold
 ₹500, unassigned personal ₹250. Income Dec: A ₹50,000, J ₹30,000, Joint ₹20,000 (J also Nov
 ₹10,000).
 
-View **Me + Spouse (Aravindh + Jothika)**:
+View **Me + Spouse (Asha + Priya)**:
 
 - Assets = 60% × ₹10,000 = ₹6,000 + ₹2,000 + ₹1,000 + business (₹11,000+₹5,000) = **₹25,000**.
 - Invested = ₹5,400 + ₹1,500 + ₹800 + ₹15,000 = **₹22,700**.
@@ -136,13 +136,13 @@ View **Me + Spouse (Aravindh + Jothika)**:
   Mutual funds ₹1,000 (4%). Joint gold and unassigned cash excluded.
 - Loan breakdown: Personal loans (1) ₹1,000, Shop loans (1) ₹2,000; no gold loans.
 - Income = ₹50,000 + ₹30,000 = **₹80,000**.
-- Assets list: OTK Shop ₹16,000, Shared plot ₹6,000, A stocks ₹2,000, J MF ₹1,000; with category
+- Assets list: Demo Shop ₹16,000, Shared plot ₹6,000, A stocks ₹2,000, J MF ₹1,000; with category
   Real estate → Shared plot ₹6,000 / invested ₹5,400.
 - Loans list: J shop ₹2,000 + A personal ₹1,000; with type Personal → A personal only.
 - Insurance: only A policy and J policy.
-- Clicking OTK Shop still opens the shared business page showing full ₹19,000 and all members'
-  entries (Aravindh, Jothika, Joint).
-- Editing the view to "Spouse" (Jothika only) makes Dashboard show Jothika's combined view:
+- Clicking Demo Shop still opens the shared business page showing full ₹19,000 and all members'
+  entries (Asha, Priya, Joint).
+- Editing the view to "Spouse" (Priya only) makes Dashboard show Priya's combined view:
   assets ₹9,000, liabilities ₹2,000, net worth ₹7,000, income ₹30,000; selection persists after
   reload. Removing the view falls back to Household (assets ₹32,600, liabilities ₹3,750, net worth
   ₹28,850).

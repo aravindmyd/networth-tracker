@@ -29,7 +29,7 @@ async def register(client, email="security@example.com", password=STRONG_PASSWOR
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": password,
         },
@@ -43,7 +43,7 @@ def csrf(client) -> dict[str, str]:
 
 
 def test_password_policy_validator():
-    validate_password_strength(STRONG_PASSWORD, email="a@example.com", name="Aravindh")
+    validate_password_strength(STRONG_PASSWORD, email="a@example.com", name="Asha")
     with pytest.raises(ValueError, match="at least 8"):
         validate_password_strength("Short#1")
     with pytest.raises(ValueError, match="at most 20"):
@@ -83,7 +83,7 @@ async def test_register_password_policy_and_existing_short_password_login(client
     common = await register(client, email="common@example.com", password="password1234")
     assert common.status_code == 400
     assert "stronger" in common.json()["detail"]
-    contains_name = await register(client, email="new@example.com", password="Aravindh#2026!")
+    contains_name = await register(client, email="new@example.com", password="Asha#2026!")
     assert contains_name.status_code == 400
     assert "name" in contains_name.json()["detail"]
     contains_email = await register(client, email="alice@example.com", password="AliceStrong#2026")
