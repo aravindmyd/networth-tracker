@@ -106,14 +106,25 @@ export function SearchPalette({
     ].filter((item) => match(item.title, item.meta));
 
     const assets: ResultItem[] = data.assets
-      .filter((asset) => match(asset.name, categoryLabel(asset.category)))
+      .filter((asset) => asset.category !== 'business' && match(asset.name, categoryLabel(asset.category)))
       .map((asset) => ({
         key: `asset-${asset.id}`,
         group: 'Assets',
         title: asset.name,
         meta: `${categoryLabel(asset.category)} · ${formatInr(asset.current_value_paise)}`,
-        to: asset.category === 'business' ? `/businesses/${asset.id}` : `/assets/${asset.id}`,
-        icon: asset.category === 'business' ? <IconBusiness size={17} /> : <IconAssets size={17} />,
+        to: `/assets/${asset.id}`,
+        icon: <IconAssets size={17} />,
+      }));
+
+    const businesses: ResultItem[] = data.assets
+      .filter((asset) => asset.category === 'business' && match(asset.name, categoryLabel(asset.category), asset.notes))
+      .map((asset) => ({
+        key: `business-${asset.id}`,
+        group: 'Businesses',
+        title: asset.name,
+        meta: `Business · ${formatInr(asset.current_value_paise)}`,
+        to: `/businesses/${asset.id}`,
+        icon: <IconBusiness size={17} />,
       }));
 
     const loans: ResultItem[] = data.loans
@@ -138,7 +149,7 @@ export function SearchPalette({
         icon: <IconInsurance size={17} />,
       }));
 
-    return [...pages, ...assets, ...loans, ...policies].slice(0, 16);
+    return [...pages, ...assets, ...businesses, ...loans, ...policies].slice(0, 16);
   }, [data, query]);
 
   useEffect(() => {
@@ -233,7 +244,7 @@ export function SearchPalette({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search assets, loans, policies or pages…"
+            placeholder="Search assets, businesses, loans, policies or pages…"
             aria-label="Search"
             autoComplete="off"
           />

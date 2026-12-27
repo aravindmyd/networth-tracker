@@ -6,18 +6,17 @@ test('create a business and record profit, withdrawal and member statement', asy
 
   await page.goto('/businesses');
   await expect(page.getByRole('heading', { name: 'Businesses' })).toBeVisible();
-  await page.getByRole('link', { name: 'Add business' }).first().click();
-  await expect(page).toHaveURL(/\/assets\?category=business&new=1$/);
-  await expect(page.locator('#asset-name')).toBeVisible();
-  await expect(page.locator('#asset-category')).toHaveValue('business');
-  await expect(page.locator('#asset-owner option', { hasText: E2E_NAME })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Add business' }).first().click();
+  await expect(page).toHaveURL(/\/businesses\?new=1$/);
+  await expect(page.locator('#business-name')).toBeVisible();
+  await expect(page.locator('#business-owner option', { hasText: E2E_NAME })).toHaveCount(1);
 
-  await page.locator('#asset-name').fill(businessName);
-  await page.locator('#asset-owner').selectOption(E2E_NAME);
-  await page.locator('#asset-invested').fill('100000');
-  await page.locator('#asset-acquired').fill('2020-01-01');
-  await page.locator('#asset-notes').fill('E2E business');
-  await page.locator('section.panel form').getByRole('button', { name: 'Add asset' }).click();
+  await page.locator('#business-name').fill(businessName);
+  await page.locator('#business-owner').selectOption(E2E_NAME);
+  await page.locator('#business-invested').fill('100000');
+  await page.locator('#business-acquired').fill('2020-01-01');
+  await page.locator('#business-notes').fill('E2E business');
+  await page.locator('section.panel form').getByRole('button', { name: 'Add business' }).click();
 
   await expect(page.locator('.notice')).toContainText(`${businessName} added.`);
   await page.getByRole('link', { name: businessName, exact: true }).click();
@@ -25,7 +24,8 @@ test('create a business and record profit, withdrawal and member statement', asy
   await expect(page.getByRole('heading', { name: businessName, exact: true })).toBeVisible();
   await expect(page.locator('.business-summary')).toContainText('₹1,00,000');
 
-  await page.getByRole('button', { name: /^Transactions \(1\)$/ }).click();
+  await page.locator('a[href$="#transactions"]').click();
+  await expect(page).toHaveURL(/\/businesses\/\d+#transactions$/);
   await page.getByRole('button', { name: 'Add transaction' }).click();
   let dialog = page.getByRole('dialog', { name: 'Add transaction' });
   await expect(dialog).toBeVisible();
@@ -55,13 +55,16 @@ test('create a business and record profit, withdrawal and member statement', asy
   );
   await expect(dialog).toBeHidden();
 
-  await expect(page.locator('.business-summary')).toContainText('₹1,15,000');
   const statement = page.locator('.business-transactions-section');
   await expect(statement).toContainText('E2E profit');
   await expect(statement).toContainText('E2E withdrawal');
-  await expect(page.getByRole('button', { name: /^Transactions \(3\)$/ })).toBeVisible();
+  await expect(statement).toContainText('₹1,15,000');
 
-  await page.getByRole('button', { name: /^Members \(1\)$/ }).click();
+  await page.getByRole('link', { name: businessName }).click();
+  await expect(page.locator('.business-summary')).toContainText('₹1,15,000');
+
+  await page.locator('a[href$="#members"]').click();
+  await expect(page).toHaveURL(/\/businesses\/\d+#members$/);
   const members = page.getByRole('region', { name: 'Family member capital accounts' });
   await expect(members).toBeVisible();
   await expect(members).toContainText(E2E_NAME);

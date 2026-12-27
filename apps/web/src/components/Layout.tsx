@@ -538,7 +538,7 @@ export function Layout() {
             </span>
           </Link>
           <Link
-            to="/assets?category=business&new=1"
+            to="/businesses?new=1"
             className="sheet-item"
             onClick={() => setMoreOpen(false)}
           >
