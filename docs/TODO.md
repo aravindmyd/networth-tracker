@@ -61,7 +61,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **693 tests pass**, `ruff check .`/`ruff check src tests` and `mypy src` clean (82 source files), SPA
+- Verification baseline: **699 tests pass**, `ruff check .`/`ruff check src tests` and `mypy src` clean (82 source files), SPA
   build/typecheck clean, OpenAPI snapshot/generated-TS checks + compile-time API contract
   guards clean, and navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract/invite Node tests pass (111 Node tests); the Playwright suite defines **16 browser E2E specs** (14-test baseline last run under issue #46, 2 new invite-flow/mobile specs typechecked but not run in this environment because no Chromium executable is available; CI `e2e` runs the full suite against temp SQLite with failure traces/screenshots). Latest migration head: `f4b1c9d2e7a3` (16 revisions, 27 application tables; OAuth clients/auth codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents + household_invites; same revision also adds `agent_tokens.created_by_user_id` FK/index/backfill). REST agent tokens use existing `agent_tokens` table plus nullable `created_by_user_id` FK/backfill; per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
 
@@ -735,14 +735,16 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
 - [ ] **Deployment validation**: CI currently builds the Docker image; add a Compose smoke
   test (e.g. spin up app+db+Caddy or app+db with healthcheck) where feasible; verify
   restore-from-backup procedure; document PostgreSQL major-upgrade path.
-- [ ] **Docker Hub publishing setup** (maintainer action outside code; issue #58, follow-up
-  to GHCR workflow #48): create the public Docker Hub repository `aravindmdy/wealth-tracker`,
-  create a push-scoped personal access token (**Read & Write**, or `Read, Write, Delete`
-  where split) and add `DOCKERHUB_USERNAME` (repository secret or variable) plus
-  `DOCKERHUB_TOKEN` (repository secret); then verify
-  the first `publish.yml` Docker Hub run/tags and that the README pull-count/version badges
-  populate. The workflow skips Docker Hub cleanly while secrets are absent; live publish,
-  secrets and badge data were not verified in the development sandbox.
+- [x] **Docker Hub publishing setup** (issue #58/#80/#83): public Docker Hub repository
+  `aravindmdy/wealth-tracker` created automatically on first publish; `DOCKERHUB_USERNAME`
+  (repository variable or secret) and `DOCKERHUB_TOKEN` (repository secret) configured;
+  workflow publishes `main` + `sha-*` from default branch and stable `X.Y.Z`/`X.Y`/`latest`
+  (+ `sha-*`) on release tags (prereleases add only exact version + `sha-*`, never
+  `latest`/`X.Y`), and syncs the repository description from `docs/DOCKERHUB.md` /
+  `docs/DOCKERHUB_SHORT_DESCRIPTION.txt`. Remaining maintainer action: create annotated
+  `v0.1.0` release tag and verify version tags/pull-count badges (pushes to `main` no longer
+  move `latest`; it stays on the last default-branch image until the first stable release tag);
+  live metadata sync/badge data are not verified in the development sandbox.
 - [ ] **GitHub repository settings & release housekeeping** (maintainer action outside
   code): enable Dependabot alerts and security updates, optionally enable Code Scanning/
   GitHub Advanced Security and set repository variable `ENABLE_CODE_SCANNING=true`, verify
