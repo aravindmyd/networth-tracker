@@ -95,8 +95,10 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
   request aliases likewise restore required `PolicyCategory` and optional
   `PolicyCategory`/`PremiumFrequency` updates without null, and narrow `details`/`collateral`
   dictionaries to `Record<string, unknown>`). `apps/web/tests/types/apiContract.ts` is
-  included by `tsconfig.json` and rejects bad/missing policy enums and `any` dictionary
-  values at compile time. Explicit
+  included by `tsconfig.json` and rejects bad/missing policy enums, `any` dictionary values
+  and missing required full-backup config/status fields (`FullBackupConfig` /
+  `FullBackupStatus` aliases of generated `FullBackupConfigOut` / `FullBackupStatusOut`) at
+  compile time. Explicit
   types remain only where the backend does not publish a Pydantic schema (the dict/list-returning
   OAuth token and consent-details responses: `OAuthToken`, `OAuthConsentScopeDetail`,
   `OAuthConsentDetails`) and for UI-only unions/filters (`DocumentEntityKind`,
@@ -897,6 +899,10 @@ duplicate names return row/column errors. Payment/prepayment/premium dates canno
 future, and rows for the same parent within the CSV file must be non-decreasing. Full column tables, formats,
 limits and examples are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
 
+Normal JSON import (`POST /api/v1/import`, merge/replace) remains cookie + CSRF only; if its
+database commit raises/acknowledgement is ambiguous it returns generic 400 `Import completion
+could not be confirmed; verify data before retrying` without full-backup/file wording.
+
 ### Full household backup and restore (images + documents)
 
 Portable, per-household full backups combine the ledger JSON with every uploaded asset image
@@ -908,7 +914,7 @@ instance, all households, credentials and global metal rates).
 |---|---|---|---|
 | `GET` | `/api/v1/backup/full/config` | cookie session + `owner` | Configured `full_backup_max_bytes`, `full_backup_max_uncompressed_bytes`, `full_backup_max_files`, `full_backup_max_compression_ratio` and global `orphan_upload_files` count for the Settings UI |
 | `GET` | `/api/v1/backup/full/status` | cookie session + `owner` | Preflight `{ready, issues[], orphan_upload_files}` used before the UI's direct download link |
-| `GET` | `/api/v1/backup/full` | cookie session + `owner` | Stream `application/zip` attachment `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip`; response header `X-WealthTracker-Omitted-Orphan-Files`; audit `household.full_backup_downloaded` |
+| `GET` | `/api/v1/backup/full` | cookie session + `owner` | Stream `application/zip` attachment `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip`; response header `X-WealthTracker-Omitted-Orphan-Files`; only path allowed same-origin framing (`X-Frame-Options: SAMEORIGIN` + production CSP `frame-ancestors 'self'` on success and errors); audit `household.full_backup_downloaded` |
 | `POST` | `/api/v1/restore/full` | cookie session + CSRF + `owner` | Multipart `file` (.zip), `confirmation` (exact `REPLACE`), `password` (current account password; documented via `openapi_extra` multipart schema + error responses); atomic replace restore with no open DB transaction during worker work; audit `household.full_restore_completed` / best-effort `household.full_restore_failed` (outcome-unconfirmed summary when commit probe cannot confirm) |
 
 - Any `Authorization` header (including REST agent Bearer tokens) is rejected with 401 on
@@ -917,6 +923,14 @@ instance, all households, credentials and global metal rates).
   Failed restore attempts share a limiter keyed by client IP + account email using
   `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` (429 + `Retry-After`); success
   resets the key best-effort.
+- **Same-origin framing exception:** every method/status response on `/api/v1/backup/full`
+  (success and 400/401/403/413/500 errors alike) carries `X-Frame-Options: SAMEORIGIN` and,
+  in production, the strict CSP with `frame-ancestors 'self'` while all other directives are
+  preserved. This allows the Settings hidden same-origin download iframe to load and read
+  JSON/text error bodies. Sibling `/config` and `/status`, `/restore/full`, and every other
+  path remain `X-Frame-Options: DENY` / `frame-ancestors 'none'`; the outermost security
+  middleware applies these headers to exception-handler/middleware errors including generic
+  500s.
 - **Auth before body read:** `POST /restore/full` takes no FastAPI `File`/`Form` parameters.
   Auth, owner and the pre-parse rate-limit decision run before any body read (blocked/401/403
   requests never consume the body); only then is `request.form(max_files=1, max_fields=3)`
@@ -946,7 +960,11 @@ instance, all households, credentials and global metal rates).
   EOCD/Zip64 declared entry-count and central-directory pre-scan before `ZipFile`/`infolist`;
   a literal EOCD `0xFFFF` = 65,535 entries without Zip64 locator is accepted and checked
   against configured limits, and central directory is capped at `64 KiB + 2048 bytes ×
-  entries`); corrupt/unsafe zip entries (traversal/absolute/drive/backslash/reserved/
+  entries`). Before constructing `ZipFile`, central-directory bytes are stream-scanned
+  header-by-header (signature/lengths/bounds validated, actual record count compared against
+  declared count and `WT_FULL_BACKUP_MAX_FILES`); actual records beyond a lower declared count
+  (even under a high configured max), malformed/truncated/trailing bytes are rejected without
+  materializing `ZipInfo`; valid Zip/Zip64 archives pass. Corrupt/unsafe zip entries (traversal/absolute/drive/backslash/reserved/
   duplicate/directory/symlink/device/encrypted/unsupported compression) and missing/extra/
   wrong media mappings, path-named errors, checksum/size/business-validation failures → 400;
   unsupported media content → 415; manifest/backup JSON schema failures → 422; deeply nested
@@ -966,18 +984,21 @@ instance, all households, credentials and global metal rates).
   and never installs media inside its transaction). Any validation/install/definite commit
   failure rolls back the transaction, removes only newly installed files and leaves old
   household rows/files and other households intact; old files are deleted only after a
-  confirmed commit. Rollback failure still cleans installed files; ambiguous commit
-  acknowledgement is probed in fresh DB sessions several times with a short bounded wait
-  (committed, including late-visible commit → keep files and succeed; not committed only when
-  every probe succeeds, the failed commit left the session transaction active, and fresh DB
-  confirms no restore rows/audit → rollback/cleanup; probe error, a failed commit that already
-  ended the session transaction, or otherwise unconfirmed → preserve new files for
-  reconciliation, clear 400 and failed audit summary "outcome unconfirmed; manual verification
-  is needed"). Cancellation cleans spooled uploads/
-  staging/uncommitted or newly installed files, preserving an already-committed result.
-  Concurrent backups/restores contend for the worker thread pool and disk/CPU; SQLite/Postgres
-  write serialization still applies. Returns `ImportResult` (`mode: "replace"`, counts include
-  `asset_images`/`entity_documents`, message `Full backup restored: ...`).
+  confirmed commit. **Any commit() exception is ambiguous** (including real DBAPI commit
+  failures after the server committed, where SQLAlchemy may still report an active
+  transaction, lost acknowledgements, rollback failures and probe errors); session transaction
+  state is never treated as proof of rollback. A fresh-session probe retries several times
+  with a short bounded wait: positive committed observation (including late-visible commit) →
+  keep files and succeed; if never positively confirmed (even if probes report no rows) →
+  preserve new files for reconciliation, clear 400 and failed audit summary "outcome
+  unconfirmed; manual verification is needed" (never "no changes were saved"). Normal non-full
+  JSON imports whose commit raises return generic 400 `Import completion could not be
+  confirmed; verify data before retrying` without full-backup/file wording. Cancellation
+  cleans spooled uploads/staging/uncommitted or newly installed files, preserving an
+  already-committed result. Concurrent backups/restores contend for the worker thread pool and
+  disk/CPU; SQLite/Postgres write serialization still applies. Returns `ImportResult`
+  (`mode: "replace"`, counts include `asset_images`/`entity_documents`, message
+  `Full backup restored: ...`).
 
 ```sh
 # Download

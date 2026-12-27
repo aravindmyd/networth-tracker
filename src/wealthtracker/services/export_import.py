@@ -359,11 +359,11 @@ async def _confirm_restore_commit(
     """Retry a fresh-session commit probe with a short bounded wait.
 
     A single immediate absence is not proof of rollback because a commit can still land
-    just after the acknowledgement error. Retry several times with a short sleep and only
-    return ``not_committed`` when every probe succeeded and a fresh DB session confirmed no
-    restored rows/audit exist. Any probe error / unconfirmed outcome returns ``unknown`` so
-    callers preserve newly installed files for reconciliation instead of risking deletion of
-    files referenced by a committed transaction.
+    just after the acknowledgement error. Retry several times with a short sleep and return
+    ``"committed"`` only when a probe positively observes the restored rows/audit. Any
+    absence, probe error or other outcome is not treated as proof of non-commit: commit
+    exceptions are conservatively handled as unconfirmed (newly installed files preserved),
+    regardless of whether the DBAPI/dialect reports the SQLAlchemy transaction as ended.
     """
     probe_failed = False
     for attempt in range(_COMMIT_PROBE_ATTEMPTS):
@@ -2519,27 +2519,28 @@ async def import_payload(
             await session.commit()
             committed = True
         except BaseException as commit_exc:
-            # If the failed commit ended the session transaction (for example an
-            # acknowledgement was lost after the server processed COMMIT), even a batch of
-            # no-row probes is not definitive proof of non-commit: treat the outcome as
-            # unconfirmed and preserve installed files rather than risk dangling DB rows.
-            commit_session_ended = not session.in_transaction()
+            # Any commit() exception — including real DBAPI commit failures after the server
+            # processed COMMIT (where SQLAlchemy may still report an active transaction) — is
+            # ambiguous unless a fresh-session probe positively confirms the restored rows.
+            # Never use session.in_transaction() as proof of rollback and never delete
+            # installed files merely because probes saw no rows.
             await _rollback_session_best_effort(session)
+            is_full_restore = media_plan is not None or full_restore_audit
+            if not is_full_restore:
+                raise DomainError(
+                    "Import completion could not be confirmed; verify data before retrying"
+                ) from commit_exc
             outcome = await _confirm_restore_commit(
                 household_id,
                 completion_event_id,
                 media_plan,
             )
-            if outcome == "not_committed" and commit_session_ended:
-                outcome = "unknown"
             if outcome == "committed":
                 committed = True
                 if not isinstance(commit_exc, Exception):
                     pending_commit_exception = commit_exc
                     if media_plan is not None:
                         media_plan.preserve_installed()
-            elif outcome == "not_committed":
-                raise commit_exc
             else:
                 if media_plan is not None:
                     media_plan.preserve_installed()

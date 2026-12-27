@@ -40,6 +40,10 @@ test('committed OpenAPI snapshot covers core API paths and schemas', () => {
     '/api/v1/insurance-policies',
     '/api/v1/networth',
     '/api/v1/documents/config',
+    '/api/v1/backup/full',
+    '/api/v1/backup/full/config',
+    '/api/v1/backup/full/status',
+    '/api/v1/restore/full',
     '/api/v1/oauth/consent',
   ]) {
     assert.ok(schema.paths[path], `OpenAPI snapshot should include ${path}`);
@@ -56,6 +60,8 @@ test('committed OpenAPI snapshot covers core API paths and schemas', () => {
     'InvestmentSummaryOut',
     'InvestmentMemberLedgersOut',
     'DocumentOut',
+    'FullBackupConfigOut',
+    'FullBackupStatusOut',
     'CsvImportResult',
   ]) {
     assert.ok(schema.components.schemas[name], `OpenAPI snapshot should include schema ${name}`);
@@ -120,6 +126,23 @@ test('generated TypeScript contracts cover core API shapes', () => {
     'ownership_state',
   ]);
   assertHasFields('DocumentOut', ['original_name', 'content_type', 'size_bytes', 'url']);
+  assertHasFields('FullBackupConfigOut', [
+    'full_backup_max_bytes',
+    'full_backup_max_uncompressed_bytes',
+    'full_backup_max_files',
+    'full_backup_max_compression_ratio',
+    'orphan_upload_files',
+  ]);
+  assertHasFields('FullBackupStatusOut', ['ready', 'issues', 'orphan_upload_files']);
+  const restoreOperation = schema.paths['/api/v1/restore/full'].post;
+  assert.ok(restoreOperation.requestBody, 'restore/full should document its request body');
+  const multipart = restoreOperation.requestBody.content['multipart/form-data'];
+  assert.ok(multipart?.schema, 'restore/full should document multipart/form-data');
+  assert.deepEqual(multipart.schema.required, ['file', 'confirmation', 'password']);
+  assert.equal(multipart.schema.properties.file.format, 'binary');
+  for (const code of ['400', '401', '403', '413', '415', '422', '429']) {
+    assert.ok(restoreOperation.responses[code], `restore/full should document ${code}`);
+  }
 });
 
 test('api.ts consumes generated contracts instead of duplicating core types', () => {
@@ -145,6 +168,8 @@ test('api.ts consumes generated contracts instead of duplicating core types', ()
     'ReminderNotification',
     'MetalRates',
     'CsvImportResult',
+    'FullBackupConfig',
+    'FullBackupStatus',
   ]) {
     assert.match(apiSource, new RegExp(`export type ${name} =`), `${name} should be a generated alias`);
     assert.doesNotMatch(
@@ -155,6 +180,14 @@ test('api.ts consumes generated contracts instead of duplicating core types', ()
   }
   assert.match(apiSource, /export interface OAuthToken \{/);
   assert.match(apiSource, /export interface OAuthConsentDetails \{/);
+  for (const method of [
+    'fullBackupConfig:',
+    'fullBackupStatus:',
+    'fullBackupDownloadUrl:',
+    'restoreFullBackup:',
+  ]) {
+    assert.ok(apiSource.includes(method), `api.ts should expose ${method}`);
+  }
 });
 
 

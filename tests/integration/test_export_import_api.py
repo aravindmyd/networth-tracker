@@ -9,6 +9,7 @@ import httpx
 import pytest
 from httpx import ASGITransport
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import hash_password
 from wealthtracker.main import app
@@ -826,3 +827,39 @@ async def test_chunked_oversized_import_body_returns_413():
         )
     assert response.status_code == 413
     assert response.json()["detail"] == "Request body too large"
+
+
+async def test_json_import_commit_failure_returns_generic_unconfirmed_error(
+    client, monkeypatch
+):
+    await seed_household(client)
+    headers = csrf(client)
+    backup = await export_backup(client)
+    before = await export_backup(client)
+
+    original_commit = AsyncSession.commit
+    state = {"failed": False}
+
+    async def failing_commit(self):
+        if not state["failed"]:
+            state["failed"] = True
+            raise RuntimeError("simulated JSON import commit failure")
+        return await original_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
+    try:
+        response = await client.post(
+            "/api/v1/import?mode=replace&confirm=replace", json=backup, headers=headers
+        )
+    finally:
+        monkeypatch.setattr(AsyncSession, "commit", original_commit)
+    assert state["failed"]
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert detail == "Import completion could not be confirmed; verify data before retrying"
+    for forbidden in ("full backup", "newly copied", "reconciliation", "files"):
+        assert forbidden not in detail.lower()
+
+    # The failed transaction was rolled back; existing household data is unchanged.
+    after = await export_backup(client)
+    assert normalized_backup(after) == normalized_backup(before)

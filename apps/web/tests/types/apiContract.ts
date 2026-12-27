@@ -4,6 +4,8 @@ import type {
   Asset,
   AssetCreateInput,
   AssetUpdateInput,
+  FullBackupConfig,
+  FullBackupStatus,
   HouseholdInviteInput,
   HouseholdRole,
   HouseholdUserUpdate,
@@ -104,6 +106,31 @@ export const nullAssetUpdateDetails: AssetUpdateInput = { details: null };
 // @ts-expect-error collateral is not nullable on update (prior contract)
 export const nullLoanUpdateCollateral: LoanUpdateInput = { collateral: null };
 
+// Full-backup response contracts are generated aliases; required fields must not be optional.
+export const validFullBackupConfig: FullBackupConfig = {
+  full_backup_max_bytes: 536870912,
+  full_backup_max_uncompressed_bytes: 1073741824,
+  full_backup_max_files: 10000,
+  full_backup_max_compression_ratio: 100,
+  orphan_upload_files: 0,
+};
+export const validFullBackupStatus: FullBackupStatus = {
+  ready: true,
+  issues: [],
+  orphan_upload_files: 0,
+};
+// @ts-expect-error orphan_upload_files is required on FullBackupConfig
+export const missingOrphanFullBackupConfig: FullBackupConfig = {
+  full_backup_max_bytes: 536870912,
+  full_backup_max_uncompressed_bytes: 1073741824,
+  full_backup_max_files: 10000,
+  full_backup_max_compression_ratio: 100,
+};
+// @ts-expect-error ready is required on FullBackupStatus
+export const missingReadyFullBackupStatus: FullBackupStatus = {
+  issues: [],
+  orphan_upload_files: 0,
+};
 
 // Household invites/member administration contracts (issue #30) must stay strict:
 // role unions reject arbitrary roles/null and invite acceptance requires all fields.

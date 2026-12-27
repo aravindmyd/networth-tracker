@@ -106,6 +106,15 @@ test('download and restore a full backup with images and documents', async ({
   await download.saveAs(zipPath);
   await expect(section.locator('.notice')).toContainText('Full backup download started');
 
+  // Real server framing policy: only the download endpoint allows same-origin framing so
+  // the hidden iframe can load its error documents; sibling paths stay unframeable.
+  const framedResponse = await page.request.get(`${BASE_URL}/api/v1/backup/full`);
+  expect(framedResponse.status()).toBe(200);
+  expect(framedResponse.headers()['x-frame-options']).toBe('SAMEORIGIN');
+  const siblingResponse = await page.request.get(`${BASE_URL}/api/v1/backup/full/config`);
+  expect(siblingResponse.status()).toBe(200);
+  expect(siblingResponse.headers()['x-frame-options']).toBe('DENY');
+
   // A post-preflight download failure is reported in the page (via the hidden iframe)
   // without navigating the main page to a raw JSON error document.
   let failedDownloadRequested = false;

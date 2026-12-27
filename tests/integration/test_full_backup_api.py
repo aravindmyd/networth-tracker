@@ -18,6 +18,8 @@ import httpx
 import pytest
 from httpx import ASGITransport
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite.aiosqlite import SQLiteDialect_aiosqlite
+from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import hash_password
@@ -1044,7 +1046,7 @@ async def test_full_restore_rolls_back_db_and_files_on_file_install_failure(
     assert staging_paths and all(not path.exists() for path in staging_paths)
 
 
-async def test_full_restore_rolls_back_db_and_files_on_commit_failure(
+async def test_full_restore_commit_failure_preserves_files_for_reconciliation(
     client, session, tmp_path, monkeypatch
 ):
     uploads = tmp_path / "uploads"
@@ -1082,12 +1084,16 @@ async def test_full_restore_rolls_back_db_and_files_on_commit_failure(
     monkeypatch.setattr(AsyncSession, "commit", flaky_commit)
     try:
         response = await restore_via_api(client, archive_bytes)
-        assert response.status_code == 400, response.text
-        assert "import failed; no changes were saved" in response.json()["detail"]
     finally:
         monkeypatch.setattr(AsyncSession, "commit", original_commit)
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "outcome unconfirmed" in detail
+    assert "manual verification" in detail
+    assert "no changes were saved" not in detail
 
-    assert files_snapshot(uploads) == old_files
+    # Commit did not persist, but newly installed files are preserved conservatively for
+    # reconciliation; old DB rows/files remain intact and staging is cleaned.
     assert (await client.get("/api/v1/assets?status=all")).json() == old_assets
     assert (
         await client.get(f"/api/v1/assets/{asset['id']}/images")
@@ -1099,7 +1105,17 @@ async def test_full_restore_rolls_back_db_and_files_on_commit_failure(
     assert [row.id for row in image_rows] == [image["id"]]
     doc_rows = (await session.execute(select(EntityDocument))).scalars().all()
     assert [row.id for row in doc_rows] == [doc["id"]]
-    assert "household.full_restore_failed" in await activity_actions(client)
+    current_files = files_snapshot(uploads)
+    assert len(current_files) == len(old_files) + 2
+    for name, data in old_files.items():
+        assert current_files[name] == data
+    failed_rows = (await client.get("/api/v1/activity?limit=100")).json()
+    failed = [row for row in failed_rows if row["action"] == "household.full_restore_failed"]
+    assert failed
+    assert failed[-1]["summary"] == (
+        "Full household backup restore outcome unconfirmed; manual verification is needed "
+        "before retrying"
+    )
     assert staging_paths and all(not path.exists() for path in staging_paths)
 
 
@@ -1583,7 +1599,7 @@ async def test_full_restore_ambiguous_commit_preserves_committed_files(
     assert len(new_files) == 2 and new_files.isdisjoint(old_files)
 
 
-async def test_full_restore_cleanup_runs_when_rollback_raises(
+async def test_full_restore_rollback_failure_preserves_files_for_reconciliation(
     client, tmp_path, monkeypatch
 ):
     uploads = tmp_path / "uploads"
@@ -1625,18 +1641,30 @@ async def test_full_restore_cleanup_runs_when_rollback_raises(
     monkeypatch.setattr(AsyncSession, "rollback", failing_rollback)
     try:
         response = await restore_via_api(client, archive_bytes)
-        assert response.status_code == 400, response.text
-        assert "import failed; no changes were saved" in response.json()["detail"]
     finally:
         monkeypatch.setattr(AsyncSession, "commit", original_commit)
         monkeypatch.setattr(AsyncSession, "rollback", original_rollback)
 
-    assert files_snapshot(uploads) == old_files
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "outcome unconfirmed" in detail
+    assert "manual verification" in detail
+    assert "no changes were saved" not in detail
     assert (await client.get("/api/v1/assets?status=all")).json() == old_assets
     assert (
         await client.get(f"/api/v1/assets/{asset['id']}/images")
     ).json()[0]["id"] == image["id"]
-    assert "household.full_restore_failed" in await activity_actions(client)
+    current_files = files_snapshot(uploads)
+    assert len(current_files) == len(old_files) + 2
+    for name, data in old_files.items():
+        assert current_files[name] == data
+    failed_rows = (await client.get("/api/v1/activity?limit=100")).json()
+    failed = [row for row in failed_rows if row["action"] == "household.full_restore_failed"]
+    assert failed
+    assert failed[-1]["summary"] == (
+        "Full household backup restore outcome unconfirmed; manual verification is needed "
+        "before retrying"
+    )
     assert staging_paths and all(not path.exists() for path in staging_paths)
 
 
@@ -2154,3 +2182,255 @@ async def test_restore_full_openapi_documents_multipart_schema_and_error_respons
     assert multipart["properties"]["password"]["format"] == "password"
     for status_code in ("400", "401", "403", "413", "415", "422", "429"):
         assert status_code in operation["responses"]
+
+
+async def test_full_backup_download_path_has_same_origin_frame_headers_for_success_and_errors(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+
+    anonymous = await client.get("/api/v1/backup/full")
+    assert anonymous.status_code == 401
+    assert anonymous.headers["x-frame-options"] == "SAMEORIGIN"
+    assert anonymous.headers["cache-control"] == "no-store"
+
+    # Only the download endpoint itself is frame-allowed; sibling/other paths stay DENY.
+    sibling = await client.get("/api/v1/backup/full/config")
+    assert sibling.status_code == 401
+    assert sibling.headers["x-frame-options"] == "DENY"
+    other = await client.get("/api/v1/networth")
+    assert other.status_code == 401
+    assert other.headers["x-frame-options"] == "DENY"
+
+    await register(client)
+    asset = await create_asset(client, "Framed Download Asset")
+    await upload_image(client, asset["id"], "framed.png")
+    success = await client.get("/api/v1/backup/full")
+    assert success.status_code == 200
+    assert success.headers["x-frame-options"] == "SAMEORIGIN"
+
+    # Route-generated 413 still gets the same framing exception.
+    monkeypatch.setenv("WT_FULL_BACKUP_MAX_FILES", "2")
+    limited = await client.get("/api/v1/backup/full")
+    assert limited.status_code == 413, limited.text
+    assert limited.headers["x-frame-options"] == "SAMEORIGIN"
+    monkeypatch.delenv("WT_FULL_BACKUP_MAX_FILES")
+
+    # Unhandled 500 is converted by the security middleware with headers intact.
+    async def boom(*args, **kwargs):
+        raise RuntimeError("simulated full backup route failure")
+
+    monkeypatch.setattr(full_backup_service, "build_full_backup", boom)
+    failed = await client.get("/api/v1/backup/full")
+    assert failed.status_code == 500
+    assert failed.json() == {"detail": "Internal Server Error"}
+    assert failed.headers["x-frame-options"] == "SAMEORIGIN"
+    assert failed.headers["cache-control"] == "no-store"
+
+    # Restore path (and CSRF 403) remains unframeable.
+    restore_denied = await client.post("/api/v1/restore/full")
+    assert restore_denied.status_code == 403
+    assert restore_denied.headers["x-frame-options"] == "DENY"
+
+
+def _synthetic_zip_with_central_dir(cd: bytes, declared_entries: int) -> bytes:
+    eocd = struct.pack(
+        "<4sHHHHIIH",
+        b"PK\x05\x06",
+        0,
+        0,
+        declared_entries,
+        declared_entries,
+        len(cd),
+        0,
+        0,
+    )
+    return cd + eocd
+
+
+async def test_full_backup_prescan_scans_actual_central_directory_records(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    snapshot = files_snapshot(uploads)
+
+    record_header = bytearray(46)
+    record_header[0:4] = b"PK\x01\x02"
+    struct.pack_into("<H", record_header, 28, 1)  # one-byte non-empty filename
+    record = bytes(record_header) + b"a"
+    crafted = _synthetic_zip_with_central_dir(record * 50_000, declared_entries=10_000)
+
+    original_zipfile = full_backup_service.zipfile.ZipFile
+    zipfile_calls: list[object] = []
+
+    def tracking_zipfile(*args, **kwargs):
+        zipfile_calls.append((args, kwargs))
+        return original_zipfile(*args, **kwargs)
+
+    monkeypatch.setattr(full_backup_service.zipfile, "ZipFile", tracking_zipfile)
+
+    clear_restore_limiter()
+    response = await restore_via_api(client, crafted)
+    assert response.status_code == 400, response.text
+    assert "central directory" in response.json()["detail"]
+    assert "more entries than declared" in response.json()["detail"]
+    assert zipfile_calls == []
+    assert files_snapshot(uploads) == snapshot
+
+    # A high configured file limit still rejects actual CD records beyond declared count.
+    monkeypatch.setenv("WT_FULL_BACKUP_MAX_FILES", "100000")
+    clear_restore_limiter()
+    high_limit = await restore_via_api(client, crafted)
+    assert high_limit.status_code == 400, high_limit.text
+    assert "central directory" in high_limit.json()["detail"]
+    assert zipfile_calls == []
+    assert files_snapshot(uploads) == snapshot
+
+    # Malformed signature, truncated/extra record length and trailing bytes are rejected
+    # pre-ZipFile as malformed central directory data.
+    bad_signature = _synthetic_zip_with_central_dir(b"BAD!" + b"\x00" * 42, 1)
+    too_long_record = bytearray(b"PK\x01\x02" + b"\x00" * 42)
+    struct.pack_into("<H", too_long_record, 28, 200)
+    truncated = _synthetic_zip_with_central_dir(bytes(too_long_record), 1)
+    trailing = _synthetic_zip_with_central_dir(record + b"\x00", 1)
+    for bad in (bad_signature, truncated, trailing):
+        clear_restore_limiter()
+        rejected = await restore_via_api(client, bad)
+        assert rejected.status_code == 400, rejected.text
+        assert "central directory" in rejected.json()["detail"]
+        assert files_snapshot(uploads) == snapshot
+    assert zipfile_calls == []
+
+
+async def test_full_backup_prescan_accepts_valid_zip64_archive(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    archive_bytes = await _valid_archive(client, tmp_path, monkeypatch)
+    eocd = _eocd_offset(archive_bytes)
+    (disk_no, cd_disk, entries_disk, entries_total, cd_size, cd_offset, _) = (
+        struct.unpack_from("<HHHHIIH", archive_bytes, eocd + 4)
+    )
+    assert disk_no == 0 and cd_disk == 0 and entries_disk == entries_total
+
+    zip64_record = bytearray(56)
+    struct.pack_into("<4sQ", zip64_record, 0, b"PK\x06\x06", 44)
+    struct.pack_into(
+        "<HHIIQQQQ",
+        zip64_record,
+        12,
+        45,
+        45,
+        0,
+        0,
+        entries_total,
+        entries_total,
+        cd_size,
+        cd_offset,
+    )
+    locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, eocd, 1)
+    sentinel_eocd = bytearray(22)
+    struct.pack_into(
+        "<4sHHHHIIH",
+        sentinel_eocd,
+        0,
+        b"PK\x05\x06",
+        0,
+        0,
+        0xFFFF,
+        0xFFFF,
+        0xFFFFFFFF,
+        0xFFFFFFFF,
+        0,
+    )
+    wrapped = archive_bytes[:eocd] + bytes(zip64_record) + locator + bytes(sentinel_eocd)
+    path = tmp_path / "valid-zip64.zip"
+    path.write_bytes(wrapped)
+    assert (
+        full_backup_service._prescan_zip_central_directory(path, Settings(_env_file=None))
+        == entries_total
+    )
+    clear_restore_limiter()
+    restored = await restore_via_api(client, wrapped)
+    assert restored.status_code == 200, restored.text
+
+
+async def test_full_restore_dbapi_commit_failure_after_real_commit_preserves_files(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "DBAPI Commit Original")
+    await upload_image(client, asset["id"], "dbapi.png")
+    await upload_document(
+        client, "asset", asset["id"], "dbapi.pdf", "application/pdf", PDF_BYTES
+    )
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "DBAPI Commit Marker")
+    old_files = files_snapshot(uploads)
+
+    original_do_commit = DefaultDialect.do_commit
+    state = {"raised": False}
+
+    def do_commit_then_raise(self, dbapi_connection):
+        # Perform the real DBAPI commit and then fail, leaving SQLAlchemy believing the
+        # transaction may still be active (the exact ambiguity the handler must not trust).
+        original_do_commit(self, dbapi_connection)
+        if not state["raised"]:
+            state["raised"] = True
+            raise RuntimeError("simulated DBAPI commit failure after real commit")
+
+    async def probe_initially_and_later_false(*args, **kwargs):
+        return False
+
+    original_probe = export_import_service._probe_restore_commit_once
+    monkeypatch.setattr(SQLiteDialect_aiosqlite, "do_commit", do_commit_then_raise)
+    monkeypatch.setattr(
+        export_import_service, "_probe_restore_commit_once", probe_initially_and_later_false
+    )
+    monkeypatch.setattr(export_import_service, "_COMMIT_PROBE_DELAY_SECONDS", 0.001)
+    try:
+        response = await restore_via_api(client, archive_bytes)
+    finally:
+        monkeypatch.setattr(
+            export_import_service, "_probe_restore_commit_once", original_probe
+        )
+        monkeypatch.setattr(SQLiteDialect_aiosqlite, "do_commit", original_do_commit)
+    assert state["raised"]
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "outcome unconfirmed" in detail
+    assert "manual verification" in detail
+
+    # The DBAPI commit persisted restored rows; files were preserved so no row dangles.
+    assets = (await client.get("/api/v1/assets?status=all")).json()
+    names = {row["name"] for row in assets}
+    assert "DBAPI Commit Original" in names and "DBAPI Commit Marker" not in names
+    restored_asset = next(row for row in assets if row["name"] == "DBAPI Commit Original")
+    restored_images = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/images")
+    ).json()
+    restored_docs = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/documents")
+    ).json()
+    assert len(restored_images) == 1 and len(restored_docs) == 1
+    assert (await client.get(restored_images[0]["url"])).content == PNG_BYTES
+    assert (await client.get(restored_docs[0]["url"])).content == PDF_BYTES
+    current_files = files_snapshot(uploads)
+    assert len(current_files) == len(old_files) + 2
+    for name, data in old_files.items():
+        assert current_files[name] == data
+
+    failed_rows = (await client.get("/api/v1/activity?limit=100")).json()
+    failed = [row for row in failed_rows if row["action"] == "household.full_restore_failed"]
+    assert failed
+    assert failed[-1]["summary"] == (
+        "Full household backup restore outcome unconfirmed; manual verification is needed "
+        "before retrying"
+    )
+    assert "no changes were saved" not in failed[-1]["summary"]

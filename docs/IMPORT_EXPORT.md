@@ -29,7 +29,7 @@ rates are never exported or changed.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/backup/full` | Owner-only cookie-session streamed ZIP download (`Content-Disposition: attachment; filename="wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip"`; `application/zip`; response header `X-WealthTracker-Omitted-Orphan-Files` reports omitted unreferenced upload count) |
+| `GET` | `/api/v1/backup/full` | Owner-only cookie-session streamed ZIP download (`Content-Disposition: attachment; filename="wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip"`; `application/zip`; response header `X-WealthTracker-Omitted-Orphan-Files` reports omitted unreferenced upload count; only path allowed same-origin framing: `X-Frame-Options: SAMEORIGIN` + production CSP `frame-ancestors 'self'` on success and errors) |
 | `GET` | `/api/v1/backup/full/config` | Owner-only cookie-session configured archive/depth limits plus `orphan_upload_files` count for the Settings UI |
 | `GET` | `/api/v1/backup/full/status` | Owner-only cookie-session preflight (`ready`, `issues`, `orphan_upload_files`) used before direct browser download |
 | `POST` | `/api/v1/restore/full` | Owner-only cookie-session + CSRF multipart restore (`file` = `.zip`, `confirmation` = exact `REPLACE`, `password` = current account password) |
@@ -55,6 +55,17 @@ password; semantic field validation after parsing (missing required field, dupli
 field, a field with the wrong file/text type, overlong confirmation/password) returns
 sanitized 422; wrong confirmation/password mismatches return clear 400. Anonymous, non-owner
 and rate-limited requests are rejected before any body read.
+
+**Same-origin framing exception:** the download path `/api/v1/backup/full` (every method,
+success and error responses including 400/401/403/413/500) consistently receives
+`X-Frame-Options: SAMEORIGIN` and, in production, the normal strict CSP with only
+`frame-ancestors 'self'` (all other directives preserved). This allows the Settings hidden
+same-origin download iframe to load and read same-origin JSON/text error bodies without main-
+page navigation. Every other path — including `/api/v1/backup/full/config`,
+`/api/v1/backup/full/status`, `/api/v1/restore/full`, SPA and API routes — keeps
+`X-Frame-Options: DENY` / `frame-ancestors 'none'`. The outermost security middleware applies
+these headers to exception-handler and middleware error responses as well (including a generic
+500 for unhandled exceptions).
 
 Destructive restore is **replace-only** and requires:
 
@@ -189,8 +200,13 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
   out-of-bounds central-directory size/offset, a central directory larger than the configured
   entry-bound metadata allowance (`64 KiB + 2048 bytes × entries`), multi-disk archives, or
   sentinel/truncated Zip64 metadata are rejected (413/400) **without materializing millions of
-  `ZipInfo` objects**. After opening, the actual infolist count must equal the pre-scanned
-  count.
+  `ZipInfo` objects**. **Before constructing `ZipFile`**, the central-directory bytes
+  (`cd_offset..cd_offset+cd_size`) are stream-scanned: every central-directory header
+  signature/length and record bound is validated, actual record count is counted, archives
+  whose actual records exceed the EOCD-declared count or `WT_FULL_BACKUP_MAX_FILES` are
+  rejected (even when a high configured max allows the declared count), and malformed/
+  truncated/trailing bytes are rejected — all without constructing `ZipInfo` objects. Valid
+  Zip/Zip64 archives pass the scan; after opening, the actual infolist count must match.
 - ZIP structure: rejects corrupt archives, encrypted entries, unsupported compression,
   non-regular entries (directories, symlinks, devices), duplicate names, empty archives,
   path traversal (`..`), leading `/`, backslashes, drive/colon paths, control characters,
@@ -234,28 +250,25 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
   worker thread pool (anyio default ~40) and disk/CPU; SQLite serializes writes and PostgreSQL
   row locks serialize imports per household, but large media copies/hashes can occupy a worker
   and disk I/O for the duration.
-- **Atomicity and ambiguous commit/cancellation:** new media files are installed with
-  `O_EXCL`/private `0600` permissions before the DB transaction commits. If validation, file
-  installation or a definite commit failure occurs, the transaction is rolled back, newly
-  installed files are unlinked and old household rows/files remain intact (old files are
-  deleted only after a confirmed commit). Rollback failure does not skip file cleanup; the
-  session is closed and cleanup still runs. If a commit acknowledgement fails ambiguously
-  (e.g. PostgreSQL committed but the connection dropped), a fresh DB session probes for the
-  new `household.full_restore_completed` row/restored media rows **several times with a short
-  bounded wait** so a still-executing/late commit is caught instead of trusting one immediate
-  absence: if committed (even on a later probe), newly installed files are preserved and the
-  restore succeeds; only when every probe succeeds, the failed commit left the session
-  transaction active, and the fresh DB confirms no restore rows/audit exist is it treated as
-  definitely not committed and cleanup proceeds; if probes fail, the failed commit already
-  ended the session transaction (e.g. a lost acknowledgement after server COMMIT), or the
-  outcome otherwise remains unconfirmed, newly installed files are **preserved for
-  reconciliation** (orphan cleanup can remove them later), the response is a clear 400, and
-  the failed audit summary says the outcome is unconfirmed/manual verification is needed
-  (never "no changes were saved"), avoiding rows pointing to missing files. Cancellation/
-  `BaseException` during commit/install rolls back where possible and cleans installed files;
-  if cancellation follows an already-committed commit, committed files are preserved.
-  Cancellation during upload spooling or archive preparation removes temp upload/staging
-  files. Restore is replace-only; there is no merge mode.
+- **Atomicity and conservative ambiguous commit/cancellation:** new media files are installed
+  with `O_EXCL`/private `0600` permissions before the DB transaction commits. Pre-commit
+  validation or file-install failures roll back the transaction, unlink newly installed files
+  and leave old household rows/files intact (old files are deleted only after a confirmed
+  commit). **Any `commit()` exception is treated as ambiguous**: this includes real DBAPI/
+  dialect commit failures after the server processed COMMIT (where SQLAlchemy may still report
+  an active transaction), lost acknowledgements, connection errors, rollback failures and
+  probe errors; session transaction state is never used as proof of rollback. A fresh DB
+  session probes for the new `household.full_restore_completed` row/restored media rows up to
+  4 times with a short bounded wait: if committed is positively observed (even on a later
+  probe), newly installed files are preserved and the restore succeeds; if the probe never
+  positively confirms committed (including when probes report no rows), newly installed files
+  are **preserved for reconciliation** (orphan cleanup can remove them later), the response is
+  a clear 400, and the failed audit summary says the outcome is unconfirmed/manual verification
+  is needed (never "no changes were saved"), avoiding rows pointing to missing files. Cleanup
+  of pre-commit failures still runs even if rollback raises. Cancellation/`BaseException`
+  during commit/install preserves an already-committed result and cleans temporary/staging
+  files; cancellation during upload spooling or archive preparation removes temp upload/
+  staging files. Restore is replace-only; there is no merge mode.
 - **Orphan live uploads:** files matching this app's UUID image/document naming conventions
   that are not referenced by any household metadata are counted globally (other households'
   referenced files are not orphans); the configured uploads base is resolved like upload
@@ -648,7 +661,12 @@ explicit; gold ignores the marker). Prepayments without snapshots restore as leg
 
 Referenced owner names that are missing from the `owners` list are created automatically
 (active) so imports from older data still work. Importing into `replace` while validation
-fails leaves the existing ledger untouched.
+fails leaves the existing ledger untouched. Imports commit in one transaction; if the DB
+commit itself raises or its acknowledgement is ambiguous, normal JSON import returns a generic
+400 `Import completion could not be confirmed; verify data before retrying` (never full-
+backup/file/reconciliation wording) and callers should verify data before retrying. Full
+backup restore keeps its own unconfirmed-outcome response/audit and preserved-file
+reconciliation described above.
 
 Response example:
 
@@ -721,10 +739,13 @@ Response example:
   backup** first calls `GET /api/v1/backup/full/status` (preflight checks stored files/content/
   limits); if ready it triggers a direct same-origin download targeted at a hidden iframe so
   the browser streams the ZIP to disk without a JS Blob/full-memory buffer and a post-preflight
-  error response loads in the iframe instead of navigating the main page. The iframe load
-  handler parses same-origin JSON `detail`/plain-text error bodies into a clear `role="alert"`
-  error notice; on success the UI shows a "download started" notice (including omitted orphan
-  count when >0). Preflight failures show clear errors without starting a download. Restore
+  error response loads in the iframe instead of navigating the main page. The server's
+  download-path framing exception (`X-Frame-Options: SAMEORIGIN`; production CSP
+  `frame-ancestors 'self'` on `/api/v1/backup/full` success and error responses only) lets the
+  same-origin iframe load and read JSON `detail`/plain-text error bodies into a clear
+  `role="alert"` error notice; on success the UI shows a "download started" notice (including
+  omitted orphan count when >0). Preflight failures show clear errors without starting a
+  download. Restore
   selects a `.zip`, shows a destructive-replace warning, requires typing exact `REPLACE` and
   the current account password, uploads with progress, shows validation/server errors and
   reloads household data with a summary notice on success. Only the owner can use these

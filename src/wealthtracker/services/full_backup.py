@@ -91,6 +91,7 @@ _MAX_ARCHIVE_PATH_LENGTH = 500
 _MAX_JSON_NESTING = 64
 _MAX_ZIP_COMMENT = 65535
 _ZIP_EOCD_SIG = b"PK\x05\x06"
+_ZIP_CENTRAL_HEADER_SIG = b"PK\x01\x02"
 _ZIP64_LOCATOR_SIG = b"PK\x06\x07"
 _ZIP64_EOCD_SIG = b"PK\x06\x06"
 _IMAGE_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(?:jpg|png|webp)$")
@@ -983,6 +984,81 @@ def _read_at(handle: Any, offset: int, length: int) -> bytes:
     return data
 
 
+def _scan_zip_central_directory(
+    archive_file: Path,
+    *,
+    cd_offset: int,
+    cd_size: int,
+    declared_entries: int,
+    max_files: int,
+) -> int:
+    """Stream-parse central-directory headers without constructing ZipInfo objects.
+
+    Validates every header signature/length/record bound, counts actual records, and rejects
+    archives that declare a smaller EOCD entry count than the central directory actually
+    contains (which would otherwise make ``ZipFile.infolist()`` materialize extra entries).
+    """
+    position_end = cd_offset + cd_size
+    actual = 0
+    try:
+        with archive_file.open("rb") as handle:
+            handle.seek(cd_offset)
+            remaining = cd_size
+            while remaining > 0:
+                if actual >= declared_entries:
+                    raise FullBackupError(
+                        "full backup central directory contains more entries than "
+                        f"declared in EOCD ({declared_entries})"
+                    )
+                if remaining < 46:
+                    raise FullBackupError(
+                        "full backup central directory is truncated or malformed"
+                    )
+                fixed = handle.read(46)
+                if len(fixed) != 46 or fixed[:4] != _ZIP_CENTRAL_HEADER_SIG:
+                    raise FullBackupError("full backup central directory entry is malformed")
+                name_len, extra_len, comment_len = struct.unpack_from("<HHH", fixed, 28)
+                disk_start = struct.unpack_from("<H", fixed, 34)[0]
+                if name_len == 0:
+                    raise FullBackupError(
+                        "full backup central directory entry has an empty filename"
+                    )
+                if disk_start not in {0, 0xFFFF}:
+                    raise FullBackupError("full backup central directory is multi-disk")
+                record_len = 46 + name_len + extra_len + comment_len
+                if record_len > remaining:
+                    raise FullBackupError(
+                        "full backup central directory entry exceeds declared directory size"
+                    )
+                skip = record_len - 46
+                while skip > 0:
+                    chunk = handle.read(min(skip, _READ_CHUNK))
+                    if not chunk:
+                        raise FullBackupError(
+                            "full backup central directory is truncated or malformed"
+                        )
+                    skip -= len(chunk)
+                remaining -= record_len
+                actual += 1
+                if actual > max_files:
+                    raise FullBackupLimitError(
+                        f"full backup central directory contains more than the configured "
+                        f"{max_files} file limit"
+                    )
+            if handle.tell() != position_end:  # pragma: no cover - defensive bounds guard
+                raise FullBackupError("full backup central directory length is inconsistent")
+    except FullBackupError:
+        raise
+    except (OSError, struct.error) as exc:
+        raise FullBackupError("full backup ZIP metadata is invalid or unreadable") from exc
+    if actual != declared_entries:
+        raise FullBackupError(
+            f"full backup central directory contains {actual} entries but EOCD declares "
+            f"{declared_entries}"
+        )
+    return actual
+
+
 def _prescan_zip_central_directory(archive_file: Path, settings: Settings) -> int:
     """Parse EOCD/Zip64 metadata before Starlette/zipfile materializes infolist.
 
@@ -1092,6 +1168,13 @@ def _prescan_zip_central_directory(archive_file: Path, settings: Settings) -> in
         raise FullBackupLimitError(
             "full backup central directory size exceeds the configured entry-bound limit"
         )
+    _scan_zip_central_directory(
+        archive_file,
+        cd_offset=cd_offset,
+        cd_size=cd_size,
+        declared_entries=entries_total,
+        max_files=settings.full_backup_max_files,
+    )
     return entries_total
 
 
