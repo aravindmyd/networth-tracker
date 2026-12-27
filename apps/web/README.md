@@ -72,7 +72,7 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 - `scripts/run-e2e.mjs` — builds the SPA, starts FastAPI on a free loopback port with temp SQLite/uploads and runs Playwright, then cleans up
 - `scripts/generate-api.mjs` — regenerates/checks `openapi.json`-derived contracts with `swagger-typescript-api`
 - `playwright.config.ts` + `e2e/` — Playwright config/fixtures and specs (`setup`, desktop `chromium`, `mobile-chromium`); auth state/reports/traces are gitignored
-- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary, deposit and API-contract tests (`npm test` runs all)
+- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary, deposit and API-contract tests (`npm test` runs all); `tests/types/apiContract.ts` is a compile-time policy-enum/dictionary guard included by `tsconfig.json`
 
 ## Browser E2E
 

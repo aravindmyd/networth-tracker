@@ -8,7 +8,7 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + OpenAPI/type sync + SPA tests/build
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 669 passed
+just test        # pytest -q  → currently 671 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 just ui-check-api  # Node-only: generated API types match committed openapi.json
@@ -16,14 +16,14 @@ just ui-generate-api  # regenerate OpenAPI snapshot + generated TypeScript from 
 just e2e         # Playwright browser E2E against built single-port app (temp SQLite)
 ```
 
-Current combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44 + review hardening): **669 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44 + review fixes): **671 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (81 source files), `npm run typecheck` clean (app + E2E TS), `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
 `npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (9 Node tests),
 `npm run test:ledger` passes (6 Node tests), `npm run test:summary` passes (11 Node tests),
-`npm run test:deposits` passes (10 Node tests), `npm run test:api` passes (3 Node tests), `npm run check:api` passes and the Playwright
+`npm run test:deposits` passes (10 Node tests), `npm run test:api` passes (5 Node tests), `npm run check:api` passes and the Playwright
 browser E2E suite (last run under issue #46; not rerun for issue #44) passes (**14 tests**,
 including setup, desktop Chromium and 390px mobile-chromium; see the issue #46 section
 below). Reminder
@@ -37,9 +37,9 @@ feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **669 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **671 passed** (plus 4
 navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger,
-11 asset-summary, 10 deposit and 3 API-contract Node tests = 102 Node tests, and 14
+11 asset-summary, 10 deposit and 5 API-contract Node tests = 104 Node tests, and 14
 Playwright browser E2E tests).
 
 ### Generated OpenAPI TypeScript contracts validation (2026-12-27, issue #44, no migration)
@@ -52,41 +52,52 @@ lockfile updated):
 - **Approach/tooling:** added `swagger-typescript-api` 13.15.0 as an `apps/web` devDependency
   (`^13.15.0`; lockfile updated; `npm ci` installs cleanly with 0 vulnerabilities). It runs
   programmatically with `generateClient: false`, `generateRouteTypes: false`,
-  `enumStyle: 'union'`, `sortTypes: true`, emits data contracts only, and uses its bundled
-  TypeScript 6 (project TypeScript stays `~7.1.2`, Node engine stays `>=22.12`).
+  `enumStyle: 'union'`, `sortTypes: true`, emits data contracts only, and has no
+  `peerDependencies`; it pins `typescript` `^6.0.3` as a regular nested dependency used for
+  generation, while the app keeps TypeScript `~7.1.2` and Node engine `>=22.12`.
   `openapi-typescript` 7.13.0 was installed/tested first but fails at CLI startup under
   TypeScript 7.1.2 (`ts.factory` is undefined); it was removed before committing.
 - **Artifacts/scripts:** root `scripts/export_openapi.py` (imports `wealthtracker.main:app`
   in an isolated temp cwd with `WT_*` removed and bytecode disabled; canonical
-  `indent=2`/`sort_keys=True` JSON; `--check` mode) writes/checks `apps/web/openapi.json`
-  (286,470 bytes); `apps/web/scripts/generate-api.mjs` selects `WT_PYTHON`/`.venv/bin/python`/
-  `python3`, runs the exporter for `--write`/`--check`, then generates/checks
-  `apps/web/src/generated/api.ts` (45,927 bytes; auto-generated header, no `@ts-nocheck`).
-  New npm scripts: `generate:api`, `check:api`, `check:api:types`, `test:api`; `Justfile`
-  recipes `ui-generate-api`/`ui-check-api`; `pyproject.toml` sdist includes
-  `/apps/web/openapi.json`. `apps/web/src/api.ts` keeps runtime helpers unchanged in behavior
-  and aliases generated interfaces (with `RequiredFields`/`ReplaceField` helpers and nested
-  aliases); only the three dict-returning OAuth response shapes and UI-only unions/filters
-  remain explicit.
+  `indent=2`/`sort_keys=True` JSON; reads `newline=""` and writes `newline="\n"` so CRLF
+  drift fails; `--check` mode) writes/checks `apps/web/openapi.json` (286,470 bytes);
+  `apps/web/scripts/generate-api.mjs` selects `WT_PYTHON`/`.venv/bin/python`/`python3`,
+  runs the exporter for `--write`/`--check`, supports optional `--schema`/`--output` for
+  temp-copy checks, then generates/checks `apps/web/src/generated/api.ts` (45,906 bytes;
+  auto-generated header only, no `@ts-nocheck`/`eslint-disable`). New npm scripts:
+  `generate:api`, `check:api`, `check:api:types`, `test:api`; `Justfile` recipes
+  `ui-generate-api`/`ui-check-api`; `pyproject.toml` sdist includes `/apps/web/openapi.json`.
+  `apps/web/src/api.ts` keeps runtime helpers unchanged in behavior and aliases generated
+  interfaces (`RequiredFields`/`ReplaceField`/`OptionalField` plus nested aliases); review
+  fixes restored required policy category / optional enum policy update aliases without
+  null (per prior contract) and narrowed `details`/`collateral` dictionaries to
+  `Record<string, unknown>`. `apps/web/tests/types/apiContract.ts` (included by `tsconfig.json`)
+  is a compile-time guard that rejects missing/arbitrary/null policy enums and asserts
+  dictionary values are not `any`; only the three dict-returning OAuth response shapes and
+  UI-only unions/filters remain explicit.
 - **Determinism and drift checks:** two consecutive `generate:api` runs produced
   byte-identical `openapi.json` and `src/generated/api.ts` (same SHA-256 before/after:
   `26b5225735ba886aac15bc8243a3d65381a3a5a107d52253e6b565596dcd2c4e` and
-  `f1e3352c6349d4e931366552e0d167c10935d20b569881470252f17856df4847`). `npm run check:api`
-  and `npm run check:api:types` both exited 0 on clean files. Temporary drift checks:
-  appending `// drift` to `src/generated/api.ts` made `check:api:types` exit 1; appending a
-  newline to `openapi.json` made `check:api` exit 1; restoring/regenerating returned to the
-  exact hashes and exit 0.
+  `49307e36fc03e1fb27343f86b654f2ea445b41bc14c74ca41c9554b12e70acda`). `npm run check:api`
+  and `npm run check:api:types` both exited 0 on clean files. Automated failure-mode tests
+  (all passing) cover temp generated-TS drift (`apps/web/tests/apiClient.test.mjs`: clean
+  temp copy exit 0, appended drift exit nonzero), mutated temp snapshot schema (generator
+  exits nonzero with stale TS), isolated snapshot check under custom ambient
+  `WT_APP_NAME`/cwd `.env` (exit 0), stale/CRLF snapshot copies (exit nonzero), and a
+  copied temp backend with an extra route (exit nonzero). `check:api`/`check:api:types`
+  also fail on direct stale-file edits and restore to the exact hashes via regeneration.
 - **Backend checks:** `.venv/bin/ruff check src tests` and `ruff check .` clean;
-  `.venv/bin/mypy src` clean (81 source files); `.venv/bin/pytest -q` — **669 passed**
-  (668 baseline + `tests/unit/test_openapi_schema.py` snapshot equality test);
+  `.venv/bin/mypy src` clean (81 source files); `.venv/bin/pytest -q` — **671 passed**
+  (668 baseline + 3 snapshot/isolation/failure-mode tests in
+  `tests/unit/test_openapi_schema.py`);
   `uv lock --check` clean; `alembic heads` = `d2e8f4a1c6b9 (head)`, 15 revisions unchanged;
   `git diff --check` clean.
 - **Frontend checks (sandbox: Node v26.15.1, npm 12.2.3):** `npm ci` (129 packages,
-  0 vulnerabilities); `npm run check:api` clean; `npm run typecheck` clean (app + E2E TS);
-  `npm run build` clean (only existing >500 kB chunk-size advisory, SW stamped
-  `3d784935f92d665b`); all Node suites passed: navigation 4, SW 14, chart 12, donut 23,
-  real-estate 10, asset-class 9, ledger 6, summary 11, deposits 10, API contract 3
-  (`npm run test:api`) = **102 Node tests**.
+  0 vulnerabilities); `npm run check:api` clean; `npm run typecheck` clean (app + E2E TS +
+  `tests/types/apiContract.ts` compile guards); `npm run build` clean (only existing >500 kB
+  chunk-size advisory, SW stamped `3d784935f92d665b`); all Node suites passed: navigation 4,
+  SW 14, chart 12, donut 23, real-estate 10, asset-class 9, ledger 6, summary 11, deposits 10,
+  API contract 5 (`npm run test:api`) = **104 Node tests**.
 - **Not rerun/limitations:** Playwright browser E2E and browser UI smoke were not rerun in
   this branch (generated types are type-only/erased; `api.ts` runtime request behavior is
   unchanged apart from type annotations/`satisfies` expressions). Wrapper path/method strings
@@ -1833,8 +1844,8 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_entity_documents_migration.py` | Alembic entity-documents migration `d2e8f4a1c6b9` (chained from `c4a7e2f1d9b3`): fresh upgrade/downgrade/re-upgrade, existing household/asset/loan/policy preservation, CHECK (one-entity/content-type/positive-size)/unique/FK/index checks, PostgreSQL/SQLite model DDL compile and PostgreSQL offline SQL compile |
 | `tests/integration/test_entity_documents_api.py` | Entity document attachments: asset/loan/policy upload/list/download/delete, streaming/staging + type/magic/size/count/batch/body-cap/multipart validation, plain-text control/BOM/streaming rules, filename hardening and RFC 5987 attachment headers, tenant/cross-entity/CSRF/bearer scopes, sold/closed attachability, defensive corrupt-metadata 404, audit, entity-delete/replace-import cleanup, failed delete/import preservation, collision O_EXCL safety, policy lock compile, JSON export/import metadata skip, orphan/CLI cleanup, rollback file cleanup and settings bounds |
 | `tests/integration/test_uploads_archive.py` | Uploads archive/restore CLI/script checks including `documents/` nested files alongside images, unsafe member rejection, staging swap/rollback and backup inclusion |
-| `tests/unit/test_openapi_schema.py` | Committed `apps/web/openapi.json` equals canonical `app.openapi()` rendering (1 unit test) |
-| `apps/web/tests/apiClient.test.mjs` (`npm run test:api`) | OpenAPI snapshot core paths/schemas, generated TypeScript core fields/header/no `@ts-nocheck`, and `api.ts` generated-alias usage (3 Node tests) |
+| `tests/unit/test_openapi_schema.py` | Exporter subprocess check under ambient `WT_*`/`.env`, plus temp stale/CRLF snapshot and temp backend-mutation failure modes (3 unit tests) |
+| `apps/web/tests/apiClient.test.mjs` (`npm run test:api`) | OpenAPI snapshot core paths/schemas, generated TypeScript core fields/header/no `@ts-nocheck`/no `eslint-disable`, `api.ts` generated-alias usage, and temp generated-TS/snapshot drift failure modes (5 Node tests); compile-time request-enum/dictionary guards live in `apps/web/tests/types/apiContract.ts` via `tsconfig.json` |
 | `apps/web/tests/assetClasses.test.mjs` | Frontend asset class labels/defaults/overrides, prototype-key rejection/own-key labels, class→Assets-group and category→group mappings, filter group labels/drill-down action labels and shared `tests/fixtures/asset_taxonomy.json` parity with Python (9 Node tests) |
 | `apps/web/tests/assetSummary.test.mjs` | Assets client filter/search (incl. whitespace/prototype-key overrides), summary totals excluding unavailable assets, no-buy-price jewellery gain exclusion and hints, signed gain/loss card states, dynamic XIRR labels/hints/notes, loading/error/no-flow stale clearing (11 Node tests) |
 | `tests/unit/domain/test_asset_classes.py` | Backend asset class/group/label taxonomy parity with shared fixture, category defaults, class overrides (incl. prototype-key rejection) and search text (6 unit tests) |
@@ -1853,12 +1864,12 @@ browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
   combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44 +
-  review hardening) is **669 passed**. `ruff check src tests` clean, `mypy src` clean (81 source
+  review fixes) is **671 passed**. `ruff check src tests` clean, `mypy src` clean (81 source
   files), `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run
   test:navigation` (4 Node tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node
   tests), `test:donut` (23 Node tests), `test:realestate` (10 Node tests), `test:classes`
   (9 Node tests), `test:ledger` (6 Node tests), `test:summary` (11 Node tests),
-  `test:deposits` (10 Node tests) and `test:api` (3 Node tests) pass, migration tests pass.
+  `test:deposits` (10 Node tests) and `test:api` (5 Node tests) pass, migration tests pass.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).

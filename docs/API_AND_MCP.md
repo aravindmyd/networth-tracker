@@ -42,10 +42,13 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
 - **Generation:** `scripts/export_openapi.py` imports `wealthtracker.main:app` directly in an
   isolated temp working directory with `WT_*` environment variables removed and bytecode
   writes disabled, then writes `app.openapi()` as canonical JSON (`indent=2`, sorted keys,
-  trailing newline). No uvicorn server, database, Redis, or other runtime service is needed.
+  trailing LF newline; reads use `newline=""` and writes `newline="\n"` so CRLF drift is
+  detected). No uvicorn server, database, Redis, or other runtime service is needed.
   `apps/web/scripts/generate-api.mjs` then runs `swagger-typescript-api` 13.15.0
   programmatically with data contracts only (no HTTP client or route namespaces), union
-  enums, and sorted types. Fixed inputs/options make generation deterministic.
+  enums, and sorted types. Fixed inputs/options make generation deterministic; the generator
+  has no `peerDependencies` and pins `typescript` `^6.0.3` as a nested runtime dependency
+  while the app uses TypeScript 7.1.2.
 - **Commands (repo root or `apps/web`):**
 
   ```sh
@@ -76,7 +79,12 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
   aliases to generated contracts (responses wrapped with `RequiredFields` because FastAPI marks
   defaulted fields optional in OpenAPI even though responses include them; a few nested
   contracts such as `DepositSummary`, transactions, summaries and CSV issues are overridden
-  with the corresponding stricter aliases while still keyed to generated fields). Explicit
+  with the corresponding stricter aliases while still keyed to generated fields; strict
+  request aliases likewise restore required `PolicyCategory` and optional
+  `PolicyCategory`/`PremiumFrequency` updates without null, and narrow `details`/`collateral`
+  dictionaries to `Record<string, unknown>`). `apps/web/tests/types/apiContract.ts` is
+  included by `tsconfig.json` and rejects bad/missing policy enums and `any` dictionary
+  values at compile time. Explicit
   types remain only where the backend does not publish a Pydantic schema (the dict/list-returning
   OAuth token and consent-details responses: `OAuthToken`, `OAuthConsentScopeDetail`,
   `OAuthConsentDetails`) and for UI-only unions/filters (`DocumentEntityKind`,

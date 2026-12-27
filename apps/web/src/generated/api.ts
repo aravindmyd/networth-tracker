@@ -1,4 +1,3 @@
-/* eslint-disable */
 /**
  * AUTO-GENERATED FILE - DO NOT EDIT.
  * Source: apps/web/openapi.json, exported from FastAPI app.openapi().

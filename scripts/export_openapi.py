@@ -30,6 +30,35 @@ def render_openapi(schema: dict[str, Any]) -> str:
     return json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
+def read_snapshot(path: Path) -> str:
+    """Read a snapshot without newline normalization so CRLF drift is detected."""
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def write_snapshot(path: Path, content: str) -> None:
+    """Write an LF-only snapshot deterministically on every platform."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(content)
+
+
+def check_snapshot(output: Path) -> int:
+    """Compare the committed snapshot with the live FastAPI schema."""
+    expected = render_openapi(load_openapi())
+    if not output.is_file():
+        print(f"OpenAPI snapshot missing: {output}", file=sys.stderr)
+        print("Run: npm --prefix apps/web run generate:api", file=sys.stderr)
+        return 1
+    actual = read_snapshot(output)
+    if actual != expected:
+        print(f"OpenAPI snapshot is stale: {output}", file=sys.stderr)
+        print("Run: npm --prefix apps/web run generate:api", file=sys.stderr)
+        return 1
+    print(f"OpenAPI snapshot is up to date: {output}")
+    return 0
+
+
 def load_openapi() -> dict[str, Any]:
     """Import the FastAPI app in isolation and return ``app.openapi()``."""
     src_dir = str(REPO_ROOT / "src")
@@ -73,23 +102,10 @@ def main() -> int:
     args = parser.parse_args()
 
     output = args.output if args.output.is_absolute() else REPO_ROOT / args.output
-    expected = render_openapi(load_openapi())
-
     if args.check:
-        if not output.is_file():
-            print(f"OpenAPI snapshot missing: {output}", file=sys.stderr)
-            print("Run: npm --prefix apps/web run generate:api", file=sys.stderr)
-            return 1
-        actual = output.read_text(encoding="utf-8")
-        if actual != expected:
-            print(f"OpenAPI snapshot is stale: {output}", file=sys.stderr)
-            print("Run: npm --prefix apps/web run generate:api", file=sys.stderr)
-            return 1
-        print(f"OpenAPI snapshot is up to date: {output}")
-        return 0
+        return check_snapshot(output)
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(expected, encoding="utf-8")
+    write_snapshot(output, render_openapi(load_openapi()))
     print(f"Wrote OpenAPI snapshot: {output}")
     return 0
 

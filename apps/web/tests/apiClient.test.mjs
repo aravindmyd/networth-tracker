@@ -1,13 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const schema = JSON.parse(readFileSync(resolve(webRoot, 'openapi.json'), 'utf8'));
 const generatedTypes = readFileSync(resolve(webRoot, 'src', 'generated', 'api.ts'), 'utf8');
 const apiSource = readFileSync(resolve(webRoot, 'src', 'api.ts'), 'utf8');
+const schemaPath = resolve(webRoot, 'openapi.json');
+const generatedPath = resolve(webRoot, 'src', 'generated', 'api.ts');
+const generatorScript = resolve(webRoot, 'scripts', 'generate-api.mjs');
 
 function interfaceBody(name) {
   const match = generatedTypes.match(new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`));
@@ -60,6 +65,7 @@ test('committed OpenAPI snapshot covers core API paths and schemas', () => {
 test('generated TypeScript contracts cover core API shapes', () => {
   assert.match(generatedTypes, /AUTO-GENERATED FILE - DO NOT EDIT/);
   assert.doesNotMatch(generatedTypes, /@ts-nocheck/);
+  assert.doesNotMatch(generatedTypes, /eslint-disable/);
   assertHasFields('AssetOut', [
     'id',
     'category',
@@ -124,9 +130,13 @@ test('api.ts consumes generated contracts instead of duplicating core types', ()
     'Owner',
     'Asset',
     'AssetCreateInput',
+    'AssetUpdateInput',
     'Loan',
     'LoanCreateInput',
+    'LoanUpdateInput',
     'Policy',
+    'PolicyCreateInput',
+    'PolicyUpdateInput',
     'NetWorth',
     'Snapshot',
     'Activity',
@@ -145,4 +155,55 @@ test('api.ts consumes generated contracts instead of duplicating core types', ()
   }
   assert.match(apiSource, /export interface OAuthToken \{/);
   assert.match(apiSource, /export interface OAuthConsentDetails \{/);
+});
+
+
+function runCheckTypes(schema, output) {
+  return spawnSync(
+    process.execPath,
+    [generatorScript, '--check-types', '--schema', schema, '--output', output],
+    { encoding: 'utf8' },
+  );
+}
+
+test('check:api:types fails when generated TypeScript drifts from the snapshot', () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'wt-api-check-types-'));
+  try {
+    const tempSchema = join(tempDir, 'openapi.json');
+    const tempGenerated = join(tempDir, 'api.ts');
+    copyFileSync(schemaPath, tempSchema);
+    copyFileSync(generatedPath, tempGenerated);
+
+    const clean = runCheckTypes(tempSchema, tempGenerated);
+    assert.equal(clean.status, 0, clean.stderr);
+
+    writeFileSync(tempGenerated, `${readFileSync(tempGenerated, 'utf8')}\n// drift\n`, 'utf8');
+    const drifted = runCheckTypes(tempSchema, tempGenerated);
+    assert.notEqual(drifted.status, 0, 'stale generated TypeScript must fail the check');
+    assert.match(drifted.stderr, /Generated API types are stale/);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('check:api:types fails when the snapshot schema changes without regenerating', () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'wt-api-schema-drift-'));
+  try {
+    const tempSchema = join(tempDir, 'openapi.json');
+    const tempGenerated = join(tempDir, 'api.ts');
+    copyFileSync(schemaPath, tempSchema);
+    copyFileSync(generatedPath, tempGenerated);
+
+    const mutated = JSON.parse(readFileSync(tempSchema, 'utf8'));
+    mutated.components.schemas.AssetOut.properties.drift_probe = {
+      title: 'Drift Probe',
+      type: 'string',
+    };
+    writeFileSync(tempSchema, `${JSON.stringify(mutated, null, 2)}\n`, 'utf8');
+    const result = runCheckTypes(tempSchema, tempGenerated);
+    assert.notEqual(result.status, 0, 'changed schema must fail the generated-TypeScript check');
+    assert.match(result.stderr, /Generated API types are stale/);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 });

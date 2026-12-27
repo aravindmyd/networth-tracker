@@ -300,6 +300,9 @@ type RequiredFields<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
 type ReplaceField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = Omit<T, K> & {
   [P in K]: V;
 };
+type OptionalField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = Omit<T, K> & {
+  [P in K]?: V;
+};
 
 export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;
@@ -352,8 +355,16 @@ export type UploadConfig = RequiredFields<OpenApi.UploadConfigOut>;
 export type DocumentEntityKind = 'asset' | 'loan' | 'insurance_policy';
 export type EntityDocument = RequiredFields<OpenApi.DocumentOut>;
 export type DocumentConfig = RequiredFields<OpenApi.DocumentConfigOut>;
-export type AssetUpdateInput = OpenApi.AssetUpdate;
-export type AssetCreateInput = OpenApi.AssetCreate;
+export type AssetUpdateInput = OptionalField<
+  OpenApi.AssetUpdate,
+  'details',
+  Record<string, unknown>
+>;
+export type AssetCreateInput = OptionalField<
+  OpenApi.AssetCreate,
+  'details',
+  Record<string, unknown>
+>;
 export type BusinessTransactionKind = OpenApi.BusinessTransactionCreate['kind'];
 export type BusinessTransaction = ReplaceField<
   RequiredFields<OpenApi.BusinessTransactionOut>,
@@ -414,8 +425,16 @@ export type MetalPurchaseInput = OpenApi.MetalPurchaseCreate;
 export type LoanType = OpenApi.LoanType;
 /** Loan list filter accepts `all` in addition to stored statuses (OpenAPI query enum). */
 export type LoanStatusFilter = 'active' | 'closed' | 'all';
-export type Loan = RequiredFields<OpenApi.LoanOut>;
-export type LoanCreateInput = OpenApi.LoanCreate;
+export type Loan = ReplaceField<
+  RequiredFields<OpenApi.LoanOut>,
+  'collateral',
+  Record<string, unknown>
+>;
+export type LoanCreateInput = OptionalField<
+  OpenApi.LoanCreate,
+  'collateral',
+  Record<string, unknown>
+>;
 export type ScheduleItem = RequiredFields<OpenApi.ScheduleItemOut>;
 export type PaymentInput = OpenApi.PaymentCreate;
 /** UI-enforced prepayment modes; backend schema currently accepts a bounded string. */
@@ -427,7 +446,11 @@ export type PrepaymentInput = ReplaceField<
 >;
 export type LoanPaymentUpdateInput = OpenApi.PaymentUpdate;
 export type CloseLoanInput = OpenApi.CloseLoanRequest;
-export type LoanUpdateInput = OpenApi.LoanUpdate;
+export type LoanUpdateInput = OptionalField<
+  OpenApi.LoanUpdate,
+  'collateral',
+  Record<string, unknown>
+>;
 export type LoanPayment = RequiredFields<OpenApi.PaymentOut>;
 export type NetWorthAssetLine = RequiredFields<OpenApi.NetWorthAssetLine>;
 export type NetWorth = RequiredFields<OpenApi.NetWorthOut>;
@@ -435,8 +458,17 @@ export type NetWorth = RequiredFields<OpenApi.NetWorthOut>;
 export type PolicyCategory = 'life' | 'health' | 'vehicle' | 'other';
 export type PremiumFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
 export type Policy = RequiredFields<OpenApi.PolicyOut>;
-export type PolicyCreateInput = OpenApi.PolicyCreate;
-export type PolicyUpdateInput = OpenApi.PolicyUpdate;
+type PolicyCreateContract = ReplaceField<OpenApi.PolicyCreate, 'category', PolicyCategory>;
+export type PolicyCreateInput = OptionalField<
+  PolicyCreateContract,
+  'frequency',
+  PremiumFrequency
+>;
+export type PolicyUpdateInput = OptionalField<
+  OptionalField<OpenApi.PolicyUpdate, 'category', PolicyCategory>,
+  'frequency',
+  PremiumFrequency
+>;
 export type PremiumInput = OpenApi.PremiumCreate;
 export type Income = RequiredFields<OpenApi.IncomeOut>;
 export type Snapshot = RequiredFields<OpenApi.SnapshotOut>;

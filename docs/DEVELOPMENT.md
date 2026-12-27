@@ -251,11 +251,15 @@ npm run preview      # serve dist on :4173 with proxy
   runs `swagger-typescript-api` (data contracts only, union enums, sorted types) from that
   snapshot to produce `apps/web/src/generated/api.ts`. `src/api.ts` keeps the runtime
   fetch/CSRF/401/download/XHR helpers and aliases the generated contracts; response aliases
-  use a `RequiredFields` helper because FastAPI marks defaulted fields optional in OpenAPI
-  even though responses always include them. Explicit types remain only for dict-returning
-  OAuth endpoints (`OAuthToken`, `OAuthConsentDetails`) and UI-only unions/filters
-  (`DocumentEntityKind`, `LoanStatusFilter`, `PolicyCategory`, `PremiumFrequency`,
-  `PrepaymentMode`).
+  use `RequiredFields` because FastAPI marks defaulted fields optional in OpenAPI even
+  though responses always include them, and `ReplaceField`/`OptionalField` preserve strict
+  request contracts (required `PolicyCategory` on create, optional enum policy updates
+  without null, and `Record<string, unknown>` for `details`/`collateral`). Explicit types
+  remain only for dict-returning OAuth endpoints (`OAuthToken`, `OAuthConsentDetails`) and
+  UI-only unions/filters (`DocumentEntityKind`, `LoanStatusFilter`, `PolicyCategory`,
+  `PremiumFrequency`, `PrepaymentMode`). `apps/web/tests/types/apiContract.ts` is included
+  by `tsconfig.json` as a compile-time guard for request enum/nullability and dictionary
+  strictness.
 - Keep pages keyboard-accessible and mobile-first; the shell switches at 1024px and cards/
   page padding switch at 768px, with a 390px mobile layout smoke-tested.
 - Auth state is `src/auth.tsx`; global owner/custom-view state is `src/ownerFilter.tsx`.
@@ -301,24 +305,30 @@ npm --prefix apps/web run test:api                # snapshot/core-shape/alias gu
   changes to an empty temp cwd, and disables bytecode writes before importing
   `wealthtracker.main:app` and calling `app.openapi()`. It never starts uvicorn, opens a
   database connection, or requires PostgreSQL/Redis; JSON is emitted with `indent=2`,
-  `sort_keys=True`, and a trailing newline. The Python test
-  `tests/unit/test_openapi_schema.py` checks the committed snapshot equals the canonical
-  rendering.
+  `sort_keys=True`, and a trailing LF newline. Snapshot reads use `newline=""` and writes
+  use `newline="\n"` so CRLF drift is detected rather than normalized. The Python test
+  `tests/unit/test_openapi_schema.py` runs the exporter in an isolated subprocess (including
+  ambient `WT_*`/`.env` overrides) and verifies temp stale/CRLF/backend-mutation copies fail.
 - `scripts/generate-api.mjs` invokes that exporter for write/check modes (Python interpreter
   selection: `WT_PYTHON`, then `.venv/bin/python`, then `python3`), then calls
   `swagger-typescript-api` 13.15.0 programmatically with fixed options
   (`generateClient: false`, `generateRouteTypes: false`, `enumStyle: 'union'`,
-  `sortTypes: true`) and compares/writes `apps/web/src/generated/api.ts`. It prepends an
-  auto-generated header and omits `@ts-nocheck`; two runs are byte-identical (verified with
-  repeated hashes and stale-file failure checks). `openapi-typescript` 7.13.0 was evaluated
-  first but its TypeScript compiler API dependency fails under this project's TypeScript
-  7.1.2; the generator uses its own bundled TypeScript 6 runtime and declares a compatible
-  peer range.
+  `sortTypes: true`) and compares/writes `apps/web/src/generated/api.ts`. It prepends only
+  the auto-generated header (no `@ts-nocheck`/`eslint-disable`); two runs are byte-identical
+  (verified with repeated hashes and stale-file failure checks). Optional `--schema <path>`
+  and `--output <path>` flags support temp-copy checks. `openapi-typescript` 7.13.0 was
+  evaluated first but its TypeScript compiler API dependency fails under this project's
+  TypeScript 7.1.2. `swagger-typescript-api` 13.15.0 has no `peerDependencies`; it pins
+  `typescript` `^6.0.3` as a regular nested dependency used for generation while the app
+  keeps TypeScript 7.1.2.
 - `apps/web/src/generated/api.ts` is type-only and erased by the build, so runtime request
   behavior (cookies, CSRF, 401 hook, error extraction, downloads, XHR uploads) stays in
-  `apps/web/src/api.ts`. `npm run test:api` (`apps/web/tests/apiClient.test.mjs`) asserts core
-  paths/schemas/fields and that `api.ts` consumes generated aliases rather than duplicating
-  those interfaces. Limitations: wrapper path/method strings are not compile-time checked
+  `apps/web/src/api.ts`. `npm run test:api` (`apps/web/tests/apiClient.test.mjs`, 5 tests)
+  asserts core paths/schemas/fields, that `api.ts` consumes generated aliases rather than
+  duplicating those interfaces, and that temp-copy generated-TS/snapshot drift makes the
+  check exit nonzero. `apps/web/tests/types/apiContract.ts` (included in `npm run typecheck`
+  and `npm run build`) guards policy request enums/requiredness and dictionary fields at
+  compile time. Limitations: wrapper path/method strings are not compile-time checked
   against OpenAPI operations, and endpoints whose handlers return plain dicts/lists rather
   than Pydantic models are not in `components.schemas` (the OAuth token/consent-details
   interfaces stay explicit).
@@ -407,11 +417,14 @@ just format      # uv run ruff format . (optional; check what it touches first)
   `tests/unit/test_rate_limit.py` and `tests/integration/test_rate_limit_shared.py`.
   `WT_RATE_LIMIT_REDIS_URL` is scrubbed from the test environment by `tests/conftest.py` so
   the default remains the in-memory fallback.
-- OpenAPI/client contract tests: `tests/unit/test_openapi_schema.py` verifies the committed
-  `apps/web/openapi.json` equals canonical `app.openapi()`; `apps/web/tests/apiClient.test.mjs`
-  (`npm run test:api`) verifies core OpenAPI paths/schemas, generated TypeScript fields and
-  `api.ts` aliases. `npm run check:api` verifies both files locally; CI runs the Python check
-  in the backend job and `npm run check:api:types` in the Node-only frontend job.
+- OpenAPI/client contract tests: `tests/unit/test_openapi_schema.py` (3 tests) runs the
+  exporter in an isolated subprocess under custom `WT_*`/`.env`, and verifies temp stale,
+  CRLF and backend-mutation snapshots fail; `apps/web/tests/apiClient.test.mjs`
+  (`npm run test:api`, 5 tests) verifies core OpenAPI paths/schemas, generated TypeScript
+  fields, `api.ts` aliases and temp generated-TS/snapshot drift failure modes. The
+  compile-time guard `apps/web/tests/types/apiContract.ts` is part of `npm run typecheck`.
+  `npm run check:api` verifies both files locally; CI runs the Python check in the backend
+  job and `npm run check:api:types` in the Node-only frontend job.
 - Security tests live in `tests/integration/test_security.py`; OAuth 2.1/MCP scope and
   household-binding tests in `tests/integration/test_oauth_mcp.py`; REST agent-token tests in
   `tests/integration/test_agent_tokens.py`; password-reset tests in

@@ -12,27 +12,44 @@ import { generateApi } from 'swagger-typescript-api';
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(scriptDir, '..');
 const repoRoot = resolve(webDir, '..', '..');
-const schemaPath = resolve(webDir, 'openapi.json');
-const outputPath = resolve(webDir, 'src', 'generated', 'api.ts');
+const defaultSchemaPath = resolve(webDir, 'openapi.json');
+const defaultOutputPath = resolve(webDir, 'src', 'generated', 'api.ts');
 const exportScript = resolve(repoRoot, 'scripts', 'export_openapi.py');
 
-const flags = new Set(process.argv.slice(2));
-const allowed = new Set(['--write', '--check', '--check-types']);
-for (const flag of flags) {
-  if (!allowed.has(flag)) {
-    console.error(`Unknown option: ${flag}`);
-    console.error('Usage: node scripts/generate-api.mjs [--write|--check|--check-types]');
+let mode = 'write';
+let modeCount = 0;
+let schemaPath = defaultSchemaPath;
+let outputPath = defaultOutputPath;
+
+const args = process.argv.slice(2);
+for (let index = 0; index < args.length; index += 1) {
+  const arg = args[index];
+  if (arg === '--write' || arg === '--check' || arg === '--check-types') {
+    mode = arg === '--check' ? 'check' : arg === '--check-types' ? 'check-types' : 'write';
+    modeCount += 1;
+  } else if (arg === '--schema' || arg === '--output') {
+    const value = args[index + 1];
+    if (!value) {
+      console.error(`Missing value for ${arg}`);
+      process.exit(2);
+    }
+    index += 1;
+    if (arg === '--schema') schemaPath = resolve(value);
+    else outputPath = resolve(value);
+  } else {
+    console.error(`Unknown option: ${arg}`);
+    console.error(
+      'Usage: node scripts/generate-api.mjs [--write|--check|--check-types] [--schema <path>] [--output <path>]',
+    );
     process.exit(2);
   }
 }
-if (flags.size > 1) {
+if (modeCount > 1) {
   console.error('Choose only one of --write, --check or --check-types');
   process.exit(2);
 }
-const mode = flags.has('--check') ? 'check' : flags.has('--check-types') ? 'check-types' : 'write';
 
-const HEADER = `/* eslint-disable */
-/**
+const HEADER = `/**
  * AUTO-GENERATED FILE - DO NOT EDIT.
  * Source: apps/web/openapi.json, exported from FastAPI app.openapi().
  * Generator: swagger-typescript-api (data contracts only).
@@ -53,9 +70,10 @@ function pythonCommand() {
 }
 
 function runSchemaExport(check) {
-  const args = [exportScript];
-  if (check) args.push('--check');
-  const result = spawnSync(pythonCommand(), args, { cwd: repoRoot, stdio: 'inherit' });
+  const commandArgs = [exportScript];
+  if (check) commandArgs.push('--check');
+  if (schemaPath !== defaultSchemaPath) commandArgs.push('--output', schemaPath);
+  const result = spawnSync(pythonCommand(), commandArgs, { cwd: repoRoot, stdio: 'inherit' });
   if (result.error) {
     console.error(`Failed to run Python schema exporter: ${result.error.message}`);
     console.error('Set WT_PYTHON to a Python with project dependencies installed.');
@@ -64,12 +82,12 @@ function runSchemaExport(check) {
   return result.status === 0;
 }
 
-async function renderTypes() {
-  if (!existsSync(schemaPath)) {
-    throw new Error(`Missing ${relative(repoRoot, schemaPath)}; run npm run generate:api first`);
+async function renderTypes(currentSchemaPath = schemaPath) {
+  if (!existsSync(currentSchemaPath)) {
+    throw new Error(`Missing ${relative(repoRoot, currentSchemaPath)}; run npm run generate:api first`);
   }
   const result = await generateApi({
-    input: schemaPath,
+    input: currentSchemaPath,
     output: false,
     fileName: 'api.ts',
     generateClient: false,
