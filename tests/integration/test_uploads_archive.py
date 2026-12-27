@@ -168,6 +168,8 @@ def test_backup_and_restore_scripts_syntax_and_safe_helpers():
     assert "uploads-restore --uploads-dir /data/uploads -" in restore
     assert "tar -xzf" not in restore
     backup = (PROJECT_ROOT / "scripts" / "backup.sh").read_text()
+    assert "umask 077" in backup
+    assert "chmod 700 backups" in backup
     assert "docker compose stop app" in backup
     assert "docker compose start app" in backup
     assert "wealthtracker-uploads-" in backup
@@ -222,9 +224,12 @@ def test_backup_script_quiesces_app_and_archives_db_and_uploads(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     backups = root / "backups"
+    assert stat.S_IMODE(backups.stat().st_mode) == 0o700
     sql_files = list(backups.glob("wealthtracker-*.sql.gz"))
     upload_files = list(backups.glob("wealthtracker-uploads-*.tar.gz"))
     assert len(sql_files) == 1 and len(upload_files) == 1
+    assert stat.S_IMODE(sql_files[0].stat().st_mode) == 0o600
+    assert stat.S_IMODE(upload_files[0].stat().st_mode) == 0o600
     assert "backup_marker" in subprocess.run(
         ["gzip", "-dc", str(sql_files[0])], capture_output=True, text=True
     ).stdout
@@ -349,3 +354,52 @@ def test_uploads_restore_includes_document_subdirectory_with_images(tmp_path):
     assert not (uploads / "old.txt").exists()
     assert stat.S_IMODE((uploads / "documents").stat().st_mode) == 0o700
     assert stat.S_IMODE((uploads / "documents" / doc_name).stat().st_mode) == 0o600
+
+
+def test_uploads_restore_rejects_hardlinks_and_special_files(tmp_path):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "keep.png").write_bytes(b"keep")
+
+    hardlink = tarfile.TarInfo("hard.png")
+    hardlink.type = tarfile.LNKTYPE
+    hardlink.linkname = "file.png"
+    hardlink_archive = tmp_path / "hardlink.tar.gz"
+    _make_archive(hardlink_archive, {"file.png": b"ok"}, extra_members=[hardlink])
+    with pytest.raises(UploadArchiveError, match="regular file or directory"):
+        restore_uploads_archive(hardlink_archive, uploads)
+    assert sorted(p.name for p in uploads.iterdir()) == ["keep.png"]
+
+    fifo = tarfile.TarInfo("pipe")
+    fifo.type = tarfile.FIFOTYPE
+    fifo_archive = tmp_path / "fifo.tar.gz"
+    _make_archive(fifo_archive, {"file.png": b"ok"}, extra_members=[fifo])
+    with pytest.raises(UploadArchiveError, match="regular file or directory"):
+        restore_uploads_archive(fifo_archive, uploads)
+    assert sorted(p.name for p in uploads.iterdir()) == ["keep.png"]
+
+
+def test_uploads_restore_enforces_member_and_size_bounds(tmp_path):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "keep.png").write_bytes(b"keep")
+
+    archive = tmp_path / "bounded.tar.gz"
+    _make_archive(archive, {"a.png": b"12345", "b.png": b"67890"})
+
+    # Exact bounds are allowed.
+    assert verify_uploads_archive(archive, max_members=2, max_total_bytes=10) == 2
+
+    # Exceeding member count fails without touching live uploads.
+    with pytest.raises(UploadArchiveError, match="maximum member count"):
+        verify_uploads_archive(archive, max_members=1)
+    with pytest.raises(UploadArchiveError, match="maximum member count"):
+        restore_uploads_archive(archive, uploads, max_members=1)
+    assert sorted(p.name for p in uploads.iterdir()) == ["keep.png"]
+
+    # Exceeding total uncompressed size fails without touching live uploads.
+    with pytest.raises(UploadArchiveError, match="maximum uncompressed size"):
+        verify_uploads_archive(archive, max_total_bytes=9)
+    with pytest.raises(UploadArchiveError, match="maximum uncompressed size"):
+        restore_uploads_archive(archive, uploads, max_total_bytes=9)
+    assert sorted(p.name for p in uploads.iterdir()) == ["keep.png"]

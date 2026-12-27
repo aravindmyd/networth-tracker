@@ -3,6 +3,7 @@
 # Existing .env files are never overwritten. For an interactive install that also starts
 # the stack, use ./install.sh.
 set -eu
+umask 077
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 ENV_FILE=${ENV_FILE:-"$ROOT/.env"}
