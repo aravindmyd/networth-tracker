@@ -109,8 +109,8 @@ function HouseholdSection() {
         Household
       </h2>
       <p className="section-intro muted">
-        This sign-in account shares one household ledger. Your name and email identify your
-        account; your role decides who can manage members, backups and agent access.
+        This login account shares one household ledger. Your name and email identify your
+        account; your access role decides who can manage login accounts, backups and agent access.
       </p>
       <dl className="kv settings-kv">
         <div className="kv-row">
@@ -122,7 +122,7 @@ function HouseholdSection() {
           <dd>{user?.email ?? '—'}</dd>
         </div>
         <div className="kv-row">
-          <dt className="muted">Role</dt>
+          <dt className="muted">Access role</dt>
           <dd>{roleLabel(user?.role)}</dd>
         </div>
         <div className="kv-row">
@@ -141,8 +141,8 @@ function ImportExportNotice() {
         Import &amp; export
       </h2>
       <p className="section-intro muted">
-        Only household owners can export backups or import data. CSV import templates remain
-        available from the API for authenticated members.
+        Only household admins can export backups or import data. CSV import templates remain
+        available from the API for authenticated users.
       </p>
     </section>
   );
@@ -241,7 +241,7 @@ export default function SettingsPage() {
             </div>
             <dl className="settings-profile-meta">
               <div>
-                <dt>Role</dt>
+                <dt>Access role</dt>
                 <dd>{roleLabel(user?.role)}</dd>
               </div>
               <div>
@@ -709,10 +709,11 @@ function OwnersSection({ isOwner }: { isOwner: boolean }) {
     <section className="section" id="owners">
       <h2 className="serif" tabIndex={-1}>Family members</h2>
       <p className="section-intro muted">
-        Owners are the people (or “Joint”) you can assign assets, loans, insurance policies and
-        income to. Active owners appear in the global Household / member selector shown above
-        every page; group a few members in Custom views below for a combined view. Separate
-        sign-in accounts are managed in Members &amp; access above.
+        Family members are the people (or “Joint”) you can allocate assets, loans, insurance
+        policies and income to. They do not need a login account. Active family members appear
+        in the global Household / family member selector above every page; group a few in Custom
+        views below for a combined view. Sign-in accounts and access roles are managed separately
+        in Members &amp; access.
       </p>
       {loading ? (
         <Loading label="Loading family members…" />
@@ -736,7 +737,7 @@ function OwnersSection({ isOwner }: { isOwner: boolean }) {
                     onClick={() => void toggle(owner)}
                     disabled={rowBusy === owner.id || (owner.active && activeCount <= 1)}
                     title={
-                      owner.active && activeCount <= 1 ? 'At least one active owner is needed' : undefined
+                      owner.active && activeCount <= 1 ? 'At least one active family member is needed' : undefined
                     }
                   >
                     {rowBusy === owner.id ? 'Saving…' : owner.active ? 'Deactivate' : 'Reactivate'}
@@ -771,7 +772,7 @@ function OwnersSection({ isOwner }: { isOwner: boolean }) {
               </div>
             </form>
           ) : (
-            <p className="hint">Only household owners can add or change family member labels.</p>
+            <p className="hint">Only household admins can add or change family member labels.</p>
           )}
         </>
       )}
@@ -1035,7 +1036,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
             </div>
           </form>
           ) : (
-            <p className="hint">Only household owners can create or edit custom views.</p>
+            <p className="hint">Only household admins can create or edit custom views.</p>
           )}
         </>
       )}
@@ -1074,7 +1075,7 @@ function IncomeSection() {
       <h2 className="serif" tabIndex={-1}>Monthly income</h2>
       <p className="section-intro muted">
         Take-home pay for each family member. Household figures sum everyone&apos;s latest month;
-        choosing a member in the global selector shows that member&apos;s income and EMI ratio.
+        choosing a family member in the global selector shows that person&apos;s income and EMI ratio.
       </p>
       {loading ? (
         <Loading label="Loading income…" />
@@ -1330,7 +1331,7 @@ function MetalRatesSection({ isOwner }: { isOwner: boolean }) {
             ) : (
               <p className="muted metal-empty">
                 No metal rates recorded yet.{' '}
-                {isOwner ? 'Refresh live rates or save a manual override below.' : 'An owner can refresh rates.'}
+                {isOwner ? 'Refresh live rates or save a manual override below.' : 'A household admin can refresh rates.'}
               </p>
             )}
           </div>
@@ -1388,7 +1389,7 @@ function MetalRatesSection({ isOwner }: { isOwner: boolean }) {
               </form>
             </>
           ) : (
-            <p className="hint">Only household owners can refresh or override metal rates.</p>
+            <p className="hint">Only household admins can refresh or override metal rates.</p>
           )}
         </>
       )}

@@ -697,7 +697,7 @@ function AddPolicyForm({
           <Field
             label="Family member"
             htmlFor="policy-owner"
-            hint="Whose policy this is. Filters with the global member selector."
+            hint="Whose policy this is. Filters with the global family member selector."
           >
             <select
               id="policy-owner"

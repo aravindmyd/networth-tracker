@@ -35,7 +35,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroupMeta[] = [
   {
     id: 'account-security',
     label: 'Account & security',
-    description: 'Household access, sign-in sessions, password and agent tokens.',
+    description: 'Login accounts, access roles, sign-in sessions, password and agent tokens.',
   },
 ];
 
@@ -44,21 +44,21 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'owners',
     group: 'household-data',
     label: 'Family members',
-    summary: 'People and “Joint” you can assign assets, loans, insurance and income to.',
+    summary: 'People and “Joint” for assigning assets, loans, insurance and income (no login needed).',
     action: 'Manage family members',
   },
   {
     id: 'views',
     group: 'household-data',
     label: 'Custom views',
-    summary: 'Group members into shared views for combined net worth, assets and loans.',
+    summary: 'Group family members into shared views for combined net worth, assets and loans.',
     action: 'Manage custom views',
   },
   {
     id: 'income',
     group: 'household-data',
     label: 'Monthly income',
-    summary: 'Take-home pay per member for savings rate and EMI ratio.',
+    summary: 'Take-home pay per family member for savings rate and EMI ratio.',
     action: 'Update income',
   },
   {
@@ -79,14 +79,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'household',
     group: 'account-security',
     label: 'Household details',
-    summary: 'Household name, your role and household ID.',
+    summary: 'Household name, your access role and household ID.',
     action: 'View household details',
   },
   {
     id: 'members',
     group: 'account-security',
     label: 'Members & access',
-    summary: 'Invite household members, change roles and control sign-in access.',
+    summary: 'Invite login accounts, change access roles and control sign-in access.',
     action: 'Manage members & access',
   },
   {

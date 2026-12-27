@@ -404,8 +404,8 @@ export default function LoanDetailPage() {
     }
     overviewSummaries.edit =
       payments.length > 0
-        ? 'Update name, lender or owner (terms are locked).'
-        : 'Update name, lender, owner or terms.';
+        ? 'Update name, lender or family member (terms are locked).'
+        : 'Update name, lender, family member or terms.';
   }
 
   const LOAN_CARD_ICONS: Record<LoanPanelId, typeof IconInfo> = {
@@ -689,7 +689,7 @@ export default function LoanDetailPage() {
               </div>
               {loan.owner && (
                 <div className="kv-row">
-                  <dt className="muted">Owner</dt>
+                  <dt className="muted">Family member</dt>
                   <dd>{loan.owner}</dd>
                 </div>
               )}
@@ -911,7 +911,7 @@ export default function LoanDetailPage() {
               </div>
               {loan.owner && (
                 <div className="kv-row">
-                  <dt className="muted">Owner</dt>
+                  <dt className="muted">Family member</dt>
                   <dd>{loan.owner}</dd>
                 </div>
               )}
@@ -1352,7 +1352,7 @@ function EditLoanForm({
             <h3 id="edit-loan-identity-title" className="serif form-subhead">
               Loan identity
             </h3>
-            <p className="hint">Name the loan, choose its type, lender and owner.</p>
+            <p className="hint">Name the loan, choose its type, lender and family member.</p>
           </div>
           <div className="form-grid">
             <Field label="Loan name" htmlFor="edit-loan-name">
@@ -1390,7 +1390,7 @@ function EditLoanForm({
                 autoComplete="off"
               />
             </Field>
-            <Field label="Owner" htmlFor="edit-loan-owner">
+            <Field label="Family member" htmlFor="edit-loan-owner">
               <select
                 id="edit-loan-owner"
                 className="input"

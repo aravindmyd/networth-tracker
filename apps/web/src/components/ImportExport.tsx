@@ -706,7 +706,7 @@ export function ImportExportSection() {
                 )}
                 {!isOwner && (
                   <p className="hint transfer-hint">
-                    Only the household owner can download or restore full backups.
+                    Only a household admin can download or restore full backups.
                   </p>
                 )}
                 <div className="backup-choice-actions">

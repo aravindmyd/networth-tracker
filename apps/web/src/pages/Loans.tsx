@@ -1004,7 +1004,7 @@ function AddLoanForm({
               autoComplete="off"
             />
           </Field>
-          <Field label="Owner" htmlFor="loan-owner" hint="Whose loan this is. Add family members in Settings.">
+          <Field label="Family member" htmlFor="loan-owner" hint="Whose loan this is. Add family members in Settings.">
             <select
               id="loan-owner"
               className="input"

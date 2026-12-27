@@ -70,7 +70,7 @@ export default function AcceptInvitePage() {
       ) {
         setInvalid(true);
       } else if (err instanceof ApiError && err.status === 409) {
-        setError(`${err.detail} Sign in with your existing account or ask an owner for a new invite.`);
+        setError(`${err.detail} Sign in with your existing account or ask a household admin for a new invite.`);
       } else {
         setError(errorMessage(err));
       }
@@ -93,7 +93,7 @@ export default function AcceptInvitePage() {
           <div className="auth-form">
             <ErrorNote message={INVALID_LINK_MESSAGE} />
             <p className="auth-lede muted">
-              Invite links are single-use and expire after a few days. Ask a household owner to
+              Invite links are single-use and expire after a few days. Ask a household admin to
               send a new invite if you still need access.
             </p>
             <p className="auth-alt">
