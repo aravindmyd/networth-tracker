@@ -30,6 +30,7 @@ from wealthtracker.jobs.scheduler import create_scheduler
 from wealthtracker.mcp.server import server as mcp_server
 from wealthtracker.resources import resolve_static_dir
 from wealthtracker.security import (
+    DocumentUploadBodyLimitMiddleware,
     ImportBodyLimitMiddleware,
     OAuthBodyLimitMiddleware,
     UploadBodyLimitMiddleware,
@@ -77,6 +78,7 @@ app.middleware("http")(csrf_middleware)
 app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
 app.add_middleware(OAuthBodyLimitMiddleware, max_bytes=settings.oauth_max_body_bytes)
 app.add_middleware(UploadBodyLimitMiddleware)
+app.add_middleware(DocumentUploadBodyLimitMiddleware)
 # General API/agent rate limit (inside security headers so 429/503 still get security headers).
 app.middleware("http")(rate_limit_middleware(settings))
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).

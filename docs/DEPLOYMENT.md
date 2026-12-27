@@ -267,7 +267,7 @@ services). Never commit `.env`. Key options for the home-lab stack:
 | `WT_RATE_LIMIT_REDIS_PREFIX` / `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | `wealthtracker:ratelimit` / `2` | Redis key namespace and connect/read/script/ping timeout. Compose Redis caps memory at 64 MiB with `allkeys-lru`; the single-key Lua operation is Cluster-safe (namespace `clear()` is admin/test-only and not Cluster-safe). |
 | `WT_API_RATE_LIMIT_MAX_REQUESTS` / `WT_API_RATE_LIMIT_WINDOW_SECONDS` | `600` / `60` | General `/api/v1` + `/mcp/` limit always enforced pre-auth per normalized client IP (including dedicated/trailing-slash paths) plus per verified bearer credential after auth (`0` disables both buckets and skips general limiter store calls; max 10,000). |
 | `WT_METAL_SCHEDULER_ENABLED` | `true` | Master switch for all APScheduler jobs: daily metal-rate refresh at `WT_METAL_RATE_REFRESH_HOUR` IST, month-end snapshots at 23:55 IST, daily reminders at 08:00 IST and recurring monthly investments at 09:00 IST |
-| `WT_UPLOADS_DIR` | `/data/uploads` in Compose (`data/uploads` locally) | Image storage directory mounted from the `wealthtracker_uploads` named volume; must be included in backups (see below). Limits: `WT_UPLOAD_MAX_IMAGES_PER_ASSET` (default 5) and `WT_UPLOAD_MAX_IMAGE_BYTES` (default 5 MiB). |
+| `WT_UPLOADS_DIR` | `/data/uploads` in Compose (`data/uploads` locally) | Image and document storage directory mounted from the `wealthtracker_uploads` named volume (images at root, documents under `documents/`); must be included in backups (see below). Limits: `WT_UPLOAD_MAX_IMAGES_PER_ASSET` (default 5), `WT_UPLOAD_MAX_IMAGE_BYTES` (default 5 MiB), `WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY` (default 10), `WT_UPLOAD_MAX_DOCUMENT_BYTES` (default 10 MiB) and `WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES` (default 100 MiB, max 256 MiB). |
 | `WT_APP_NAME` | `Wealth Tracker` | Shown in API metadata/health |
 
 `docker-compose.yml` always runs the app with `WT_ENVIRONMENT=production`,
@@ -283,8 +283,8 @@ Named Docker volumes (prefixed with the Compose project name, `wealth-tracker_`)
 
 | Volume | Contents |
 |---|---|
-| `wealthtracker_pgdata` | PostgreSQL data (ledger, snapshots, metal rates, image metadata) |
-| `wealthtracker_uploads` | Uploaded asset/jewellery image files (`/data/uploads`, controlled by `WT_UPLOADS_DIR`) |
+| `wealthtracker_pgdata` | PostgreSQL data (ledger, snapshots, metal rates, image and document metadata) |
+| `wealthtracker_uploads` | Uploaded asset/jewellery images and entity documents (`/data/uploads`, controlled by `WT_UPLOADS_DIR`; documents in `documents/`) |
 | `caddy_data` | TLS certificates and ACME account keys |
 | `caddy_config` | Caddy runtime config |
 
@@ -294,8 +294,8 @@ included in backups. The bundled `redis` service always starts and must be healt
 Compose even when `WT_RATE_LIMIT_REDIS_URL` is explicitly blanked (in-memory fallback) or
 points at an external Redis; in those cases the bundled container is simply unused — remove
 it and the app `redis` dependency if you manage Redis yourself. Back up **both** PostgreSQL and `wealthtracker_uploads`
-(JSON exports contain image metadata only, not the files). `docker compose down` stops services
-and keeps volumes; `docker compose down -v` **deletes the database, uploaded images and
+(JSON exports contain image and document metadata only, not the files). `docker compose down` stops services
+and keeps volumes; `docker compose down -v` **deletes the database, uploaded images/documents and
 certificates** (destructive).
 
 ### Back up
@@ -345,9 +345,9 @@ unchanged; if the uploads restore fails the previous uploads are preserved but t
 stopped so you can fix the archive and retry, then start the app. Restoring replaces the
 current database (and uploads when an archive is restored) — take a fresh backup first.
 Without an uploads archive the database is restored and the existing uploads volume is left
-unchanged (image metadata may refer to missing files if it came from a different backup).
+unchanged (image/document metadata may refer to missing files if it came from a different backup).
 Administrators can also run `wealth-tracker uploads-restore <archive>` manually and
-`wealth-tracker cleanup-uploads` to delete UUID-named files not referenced by the database.
+`wealth-tracker cleanup-uploads` to delete UUID-named image files and `documents/` files not referenced by the database (unrelated files are untouched).
 
 ## Upgrades
 

@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-27 (issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
+**Last updated:** 2026-12-27 (issue #38 document attachments for assets, loans and insurance, issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -56,10 +56,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **650 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit Node tests) and `npm run test:e2e` passes **14 Playwright browser E2E tests** (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
-  codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
-  existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback without migration.
+- Verification baseline: **668 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit Node tests) and `npm run test:e2e` passes **14 Playwright browser E2E tests** (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `d2e8f4a1c6b9` (15 revisions; OAuth clients/auth
+  codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents). REST agent tokens use existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
 
 ---
 
@@ -99,10 +98,10 @@ Remaining priority:
 3. **Auth/security follow-ups** (user invites/multiple logins per household; TOTP 2FA
    deferred; forced rotation for legacy weak passwords; per-account lockout notifications;
    repository settings for Dependabot alerts/security updates and optional Code Scanning)
-4. **Asset-depth & loan gaps** (units/NAV, bank/cash ledgers, partial disposals, attachments;
-   owner-split editing, real-estate rate valuation, FD/RD term fields/maturity calculations and
-   derived per-member investment sub-ledgers are built; per-entry historical owner attribution
-   remains unbuilt)
+4. **Asset-depth & loan gaps** (units/NAV, bank/cash ledgers, partial disposals;
+   owner-split editing, real-estate rate valuation, FD/RD term fields/maturity calculations,
+   document attachments and derived per-member investment sub-ledgers are built; per-entry
+   historical owner attribution remains unbuilt)
 5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
    `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
@@ -402,9 +401,7 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
   ambiguity detection, sold/business metadata-only coverage, explicit JSON bypass docs and CSV
   duplicate rule coverage; single-lot metal ownership-only audit normalization covered; tests
   and docs updated (13 new integration tests, 466 total after #64).
-- [ ] **Document attachments** for assets/loans/insurance (storage location/retention,
-  access control, size/type limits, backups) — choose local/volume storage vs object store
-  and document deployment impact.
+- [x] **Document attachments** for assets/loans/insurance (issue #38, migration `d2e8f4a1c6b9`): private PDF/JPEG/PNG/WebP/UTF-8 text files under `WT_UPLOADS_DIR/documents/` (UUID names, `0700`/`0600`) with metadata in `entity_documents` (household + exactly-one-entity/content-type/size CHECKs, FKs/indexes, unique filename), authenticated household-scoped list/upload/download/delete routes for `/assets/{id}`, `/loans/{id}` and `/insurance-policies/{id}` plus three-field `/documents/config`, content/magic/declared-MIME validation (plain-text controls/BOM/streaming rules), streamed private staging with per-file/aggregate batch caps (`WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY`, `WT_UPLOAD_MAX_DOCUMENT_BYTES`, `WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES`), sanitized attachment names and `Content-Disposition: attachment`/nosniff/no-store headers, preflight + multipart/request-body cap middleware, CSRF/cookie + bearer read/write scopes, audit events, parent-row locks (including policy delete and replace import), entity delete/replace-import file cleanup, JSON metadata export/import skip policy, uploads archive backup/restore + orphan cleanup coverage, reusable `DocumentsPanel` on Asset/Loan detail and Insurance policy sheet (cancellation, retry, focus restoration), migration/tests/docs.
 - [x] **Per-member investment sub-ledgers** (issue #39, no migration): derived on read from
   `investment_transactions` + current validated `owner_allocations` via
   `GET /api/v1/assets/{id}/investment-ledger` (alias `/member-ledgers`, optional case-insensitive
@@ -756,7 +753,7 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   `scripts/bootstrap.sh`; do not deploy example defaults. App runs as non-root in Docker.
 - **Migrations:** Alembic only in production (`WT_AUTO_CREATE_TABLES=false`); new schema
   changes need a migration compatible with PostgreSQL and SQLite tests; don't edit applied
-  revisions. Existing head: `c4a7e2f1d9b3`.
+  revisions. Existing head: `d2e8f4a1c6b9`.
 - **Quality gates:** `just check` = ruff + mypy (strict checks on domain) + pytest + SPA
   build/typecheck. Add tests for behavior/security changes; update docs (`LLD.md`,
   `CONFIGURATION.md`, feature docs, `VALIDATION.md`, `CHANGELOG.md`) when relevant.

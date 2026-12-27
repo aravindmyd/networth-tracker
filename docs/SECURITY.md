@@ -399,6 +399,73 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 - Orphan cleanup deletes only app-named UUID image files with no metadata row; replace import
   removes old image metadata and stored files only after the DB transaction commits.
 
+### Entity document attachments
+- Documents can be attached to assets (active, archived or sold; view/attach/download/delete
+  while the asset row exists), loans and insurance policies (including closed loans; deleted
+  loans/policies and replaced-import rows return 404). Every query verifies the entity and
+  document belong to the authenticated household and that the document belongs to the exact
+  entity route; cross-household and cross-entity IDs return 404.
+- Only PDF, JPEG, PNG, WebP and UTF-8 plain-text content is accepted. Binary types are checked
+  by magic bytes and must match the declared MIME type (aliases `image/jpg`/`image/pjpeg`
+  normalised); plain text must be non-empty valid UTF-8 without NUL/C0 (except tab/newline/CR/
+  form-feed)/DEL/C1 (U+0080–U+009F) control characters and must not start (after leading
+  whitespace) with HTML/SVG/script/XML markup. Whitespace-only and BOM-only files are rejected.
+  SVG, HTML, JavaScript, archives, executables and unknown types return 415; declared/content
+  mismatches return 400; empty files return 400.
+- Per-file size (`WT_UPLOAD_MAX_DOCUMENT_BYTES`, default 10 MiB; 413), per-entity count
+  (`WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY`, default 10; 400) and aggregate batch size
+  (`WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES`, default 100 MiB, max 256 MiB; effective cap
+  `min(max_documents × max_document_bytes, batch_bytes)`) are enforced atomically. The upload
+  route streams each multipart file in chunks to a private `0700` staging directory under
+  `WT_UPLOADS_DIR` (files `0600`) without buffering the batch in memory, enforcing per-file and
+  aggregate byte caps while streaming; the request-body cap middleware uses the same effective
+  batch cap + 1 MiB overhead and rejects declared or streamed oversize POSTs with 413 before
+  multipart parsing. Ownership/capacity is preflighted before the body is read, multipart
+  files/fields are bounded, and all staged files are validated incrementally from disk
+  (magic bytes for binaries; streaming strict UTF-8/control/markup validation for text) before
+  any file is copied with `O_EXCL` into `documents/`. Staging is removed on success/failure;
+  if validation, flushing/auditing/committing or file creation fails, all newly written final
+  files are removed and the transaction rolls back; a pre-existing file at a colliding UUID
+  path is never unlinked.
+- Documents are stored under `WT_UPLOADS_DIR/documents/` with random UUID names and
+  server-derived extensions; the directory is `0700` and files `0600`. Metadata lives in
+  `entity_documents` (household + exactly one of `asset_id`/`loan_id`/`insurance_policy_id`
+  and `content_type IN (application/pdf, image/jpeg, image/png, image/webp, text/plain)` /
+  `size_bytes > 0`, all enforced by named CHECK constraints, plus unique UUID `filename`).
+  Storage paths are rebuilt from the DB filename after a strict UUID regex + resolved-parent
+  check, so traversal/corrupt DB values return 404 and never read or unlink outside the uploads
+  directory. Uploads and entity deletions lock the parent entity row
+  (`SELECT … FOR UPDATE` on PostgreSQL; `remove_policy` now locks like `remove_loan`);
+  replace-import also locks household asset/loan/policy rows before deleting/collecting files
+  so concurrent uploads cannot race deletion.
+- Downloads/serving require authentication and return stored `Content-Type`,
+  `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` with a sanitized
+  original filename (non-ASCII names use RFC 5987 `filename*=utf-8''…`), and private/no-store
+  caching (API middleware also enforces no-store). Stored metadata whose `content_type` is not
+  on the allowlist (or `size_bytes <= 0`) is treated defensively as missing and returns 404.
+  Nothing is exposed under a public URL or served inline, so active content cannot execute in
+  the app origin. Original names are decoded once, reduced to a safe basename, stripped of
+  path/control/quote/backslash characters and length-capped before storage.
+- Endpoints: `GET/POST /api/v1/assets/{id}/documents`,
+  `/loans/{id}/documents` and `/insurance-policies/{id}/documents`, plus
+  `/document_id/content` download and `DELETE .../documents/{document_id}`; list returns
+  metadata only (`id`, `original_name`, `content_type`, `size_bytes`, `uploaded_by`,
+  `created_at`, `url`). Cookie writes use the normal CSRF/Origin checks; REST bearer tokens
+  work with `wealth:read` for GET/list/download and `wealth:write` for POST/DELETE (bearer
+  audit actor/token name recorded as `uploaded_by` when present). Uploads/deletes audit
+  `document.uploaded`/`document.removed` with the entity type/id. Limits are exposed via
+  authenticated `GET /api/v1/documents/config`.
+- Delete removes the metadata row and stored file after commit (missing files or corrupt DB
+  filenames still allow metadata cleanup safely). Permanently removing a loan or policy also
+  removes its document rows/files; replace import deletes the household's old document
+  metadata/files after the transaction commits. JSON backups include document metadata only
+  (no binaries) and import skips it with `skipped.entity_documents`; CSV exports omit
+  documents. Retention is explicit: files remain until deleted with the entity, a single
+  document delete, or replace import. Orphan cleanup only removes unreferenced app-named UUID
+  documents in `documents/`; images and unknown files are untouched. `scripts/backup.sh`
+  archives the whole uploads tree (images + documents) and `scripts/restore.sh` validates,
+  stages and swaps it safely; both the DB and uploads volume must be backed up together.
+
 ### Other
 - Tenant isolation: every REST query scopes by the authenticated user's `household_id` (except
   explicitly shared/metal-rate data); cross-household IDs return 404. View/asset/loan/insurance
@@ -530,9 +597,12 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 | `WT_OAUTH_REGISTER_MAX_REQUESTS` | 60 | Registration requests per IP/window |
 | `WT_OAUTH_TOKEN_MAX_REQUESTS` | 300 | Token/revocation requests per IP/window |
 | `WT_OAUTH_CONSENT_MAX_REQUESTS` | 60 | Consent decisions per IP/window |
-| `WT_UPLOADS_DIR` | data/uploads (`/data/uploads` in Compose) | image storage directory (not web-served; back up separately) |
+| `WT_UPLOADS_DIR` | data/uploads (`/data/uploads` in Compose) | image and document storage directory (images at root, documents under `documents/`; not web-served; back up separately) |
 | `WT_UPLOAD_MAX_IMAGES_PER_ASSET` | 5 | max images per asset (1–50) |
 | `WT_UPLOAD_MAX_IMAGE_BYTES` | 5242880 | max bytes per uploaded image (JPEG/PNG/WebP only) |
+| `WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY` | 10 | max documents per asset/loan/insurance policy (1–100) |
+| `WT_UPLOAD_MAX_DOCUMENT_BYTES` | 10485760 | max bytes per document (1 KiB–100 MiB; PDF/JPEG/PNG/WebP/UTF-8 text only) |
+| `WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES` | 104857600 | max aggregate document batch bytes (1 KiB–256 MiB; effective body cap adds 1 MiB) |
 | `WT_AUTO_CREATE_TABLES` | true | production must be false |
 
 ## 4. Production checklist
@@ -556,7 +626,7 @@ The fastest secure path is the bundled Compose stack (`./install.sh`, or
    opening `/mcp/` to untrusted networks.
 4. Run migrations automatically via the container entrypoint (`WT_RUN_MIGRATIONS=true` in
    Compose) or `wealth-tracker migrate` / `just migrate`; schedule `scripts/backup.sh`
-   (gzipped `pg_dump` **plus the `/data/uploads` image archive** with retention) and copy both
+   (gzipped `pg_dump` **plus the `/data/uploads` uploads archive (images + documents)** with retention) and copy both
    backup sets off-host.
 5. Set email provider keys (`WT_EMAIL_API_KEY`) if reminder digests or self-service password
    reset emails are needed (blank key skips email while in-app notifications and password-reset

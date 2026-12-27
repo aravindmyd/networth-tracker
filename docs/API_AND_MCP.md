@@ -153,6 +153,50 @@ curl -sS -b /tmp/wt.cookies -X PUT "$BASE/api/v1/metal-rates/override" \
        "gold18k_per_gram":"7500","silver999_per_gram":"999","platinum999_per_gram":"2700"}'
 ```
 
+### Document attachments (assets, loans, insurance)
+
+- Every asset, loan and insurance policy can have private document attachments (PDF, JPEG,
+  PNG, WebP or non-empty UTF-8 plain text without active markup/control characters) stored
+  under `WT_UPLOADS_DIR/documents/` with metadata in `entity_documents` (DB CHECK constraints
+  allowlist content types and require positive size). Limits default to 10 documents per
+  entity, 10 MiB per file and a 100 MiB aggregate batch (1 KiB–256 MiB max)
+  (`WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY`, `WT_UPLOAD_MAX_DOCUMENT_BYTES`,
+  `WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES`); `GET /api/v1/documents/config` returns all three for
+  the UI. Files stream to private staging and validate incrementally before final copy;
+  request bodies are capped at `min(max_documents × max_document_bytes, batch_bytes) + 1 MiB`
+  (413 before parsing); oversized files/batches return 413, unsupported/active types
+  (SVG/HTML/JS/archives/executables) return 415, invalid content/declared MIME mismatches,
+  empty files or over-limit batches return 400.
+- `GET/POST /api/v1/assets/{id}/documents`, `GET/POST /api/v1/loans/{id}/documents` and
+  `GET/POST /api/v1/insurance-policies/{id}/documents` list metadata (`id`, `original_name`,
+  `content_type`, `size_bytes`, `uploaded_by`, `created_at`, `url`) and upload one or more
+  multipart `files` (or `file`). `GET .../documents/{document_id}/content` serves the file
+  with stored `Content-Type`, `X-Content-Type-Options: nosniff`,
+  `Content-Disposition: attachment` and private/no-store caching.
+  `DELETE .../documents/{document_id}` deletes metadata + the stored file and returns
+  `{"status":"removed"}`.
+- Assets can be attached/read whether active, archived or sold; closed loans still accept
+  documents. Permanently deleting a loan or policy (or a replace import) removes its
+  documents and stored files; deleted/missing entities return 404. Cross-household and
+  cross-entity IDs return 404. Cookie writes require CSRF; REST bearer tokens work with
+  `wealth:read` for GET/list/download and `wealth:write` for POST/DELETE. Uploads are audited
+  as `document.uploaded` and deletes as `document.removed`. JSON backups include document
+  metadata only under each entity's `documents` array (import skips it with
+  `skipped.entity_documents`; CSV exports omit it); back up the uploads volume for binaries.
+
+```sh
+# Upload documents (files is repeatable; file is also accepted once)
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets/12/documents" \
+  -H "X-CSRF-Token: $CSRF" -F "files=@sale-deed.pdf;type=application/pdf" \
+  -F "files=@notes.txt;type=text/plain"
+# List metadata, download (attachment), delete
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/12/documents"
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/12/documents/34/content" -o sale-deed.pdf
+curl -sS -b /tmp/wt.cookies -X DELETE -H "X-CSRF-Token: $CSRF" \
+  "$BASE/api/v1/assets/12/documents/34"
+# Same routes under /loans/{id}/documents and /insurance-policies/{id}/documents
+```
+
 ### Filtered asset XIRR
 
 `GET /api/v1/assets/xirr` returns the money-weighted XIRR summary for the Assets page's
@@ -995,7 +1039,7 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=jothi
   includes `jewellery`, `fd`, `rd`), `record_valuation`, `dispose_asset`, `create_loan`,
   `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
   `wealth://household/summary`; templates `wealth://assets/{asset_id}` and
-  `wealth://loans/{loan_id}`. Asset serializers include `details`, effective FD/RD values and `deposit_summary`. Asset images are REST-only.
+  `wealth://loans/{loan_id}`. Asset serializers include `details`, effective FD/RD values and `deposit_summary`. Asset images and entity documents are REST-only.
 - **Current limitations:** newer features (investment and business ledgers, insurance,
   income, views) are not all exposed through MCP. Settings → Agent access manages MCP OAuth
   grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at

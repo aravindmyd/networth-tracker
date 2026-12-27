@@ -30,6 +30,7 @@ import { MetalFields } from '../components/MetalFields';
 import { JewelleryFields } from '../components/JewelleryFields';
 import { DepositFields } from '../components/DepositFields';
 import { AssetImages } from '../components/AssetImages';
+import { DocumentsPanel } from '../components/DocumentsPanel';
 import {
   addDepositMonths,
   compoundingLabel,
@@ -697,6 +698,7 @@ export default function AssetDetailPage() {
           )}
 
           <AssetImages assetId={asset.id} canEdit={asset.status !== 'sold'} />
+          <DocumentsPanel kind="asset" entityId={asset.id} />
 
           {asset.valuation_stale && (
             <div className="state-note stale-note">

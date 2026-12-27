@@ -66,18 +66,19 @@ src/wealthtracker/
 ├── config.py            Pydantic settings (WT_* env vars), production guardrails
 ├── security.py          HTTPS redirect, headers/CSP/no-store, API/agent rate limit, MCP bearer-token gate
 ├── db.py                Async engine/session setup
-├── models.py            SQLAlchemy ORM models (24 application tables)
+├── models.py            SQLAlchemy ORM models (26 application tables)
 ├── schemas.py           Pydantic request/response schemas (SecretStr password fields)
 ├── domain/              Pure, I/O-free logic: money, amortization, net worth, disposal,
 │                        returns/XIRR, business + investment ledgers, metals, dates
 ├── services/            Transactional orchestration: networth, assets, loans, insurance,
 │                        income, accounts, views, history, metal_rates, investments, audit,
-│                        export_import, csv_import, password_reset, reminders, agent_tokens
+│                        export_import, csv_import, password_reset, reminders, agent_tokens,
+│                        asset_images, entity_documents
 ├── api/
 │   ├── deps.py          Session/user/household/agent-token dependencies
 │   └── routes/          auth, oauth, account, agent_tokens, views, core (assets/loans),
-│                        insurance, income, history, metal_rates, upcoming, notifications,
-│                        export_import
+│                        asset_images, documents, insurance, income, history, metal_rates,
+│                        upcoming, notifications, export_import
 ├── auth/                Argon2id passwords, cookies, CSRF, session tokens, shared/in-memory rate limiting
 ├── oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
 ├── mcp/server.py        MCP tools + resources

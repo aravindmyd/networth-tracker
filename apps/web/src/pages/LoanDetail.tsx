@@ -22,6 +22,7 @@ import {
   Notice,
   PageHead,
 } from '../components/ui';
+import { DocumentsPanel } from '../components/DocumentsPanel';
 import {
   addMonthsIso,
   formatDate,
@@ -754,6 +755,8 @@ export default function LoanDetailPage() {
               </div>
             </section>
           )}
+
+          <DocumentsPanel kind="loan" entityId={loan.id} />
         </>
       )}
     </div>

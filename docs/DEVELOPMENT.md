@@ -106,7 +106,7 @@ src/wealthtracker/     Python package (FastAPI app + CLI)
   oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
   jobs/                APScheduler (metal-rate refresh, month-end snapshots, reminders,
                        monthly investments)
-  models.py            SQLAlchemy 2.0 ORM (24 application tables)
+  models.py            SQLAlchemy 2.0 ORM (26 application tables)
   schemas.py           Pydantic v2 request/response models
   config.py            Settings (WT_* env vars) + production guardrails
   security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer gate
@@ -127,7 +127,7 @@ apps/web/              React 19 + TypeScript + Vite SPA
   playwright.config.ts Playwright projects: setup, desktop chromium, 390px mobile-chromium
   tsconfig.e2e.json    TypeScript config for Playwright config/specs (`npm run typecheck:e2e`)
   scripts/run-e2e.mjs  builds SPA, starts single-port FastAPI on temp SQLite, runs E2E, cleans up
-migrations/            Alembic environment + 14 revisions (PostgreSQL/SQLite)
+migrations/            Alembic environment + 15 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
@@ -161,6 +161,10 @@ feature specifications are in the other docs under `docs/`.
 - Service functions raise `DomainError` (400) or `NotFoundError` (404); Pydantic handles 422.
   Error responses use `{"detail": "..."}`.
 - Add an `activity_events` row for financial mutations (`services/audit.py`).
+- Uploaded binaries live under `WT_UPLOADS_DIR` (images at root, document attachments in
+  `documents/`; both private UUID filenames and `0700`/`0600` permissions). Metadata is in
+  `asset_images`/`entity_documents`; never embed binaries in JSON exports. Back/restore and
+  orphan-cleanup helpers must cover both trees (`tests/integration/test_uploads_archive.py`).
 - Pydantic schemas in `schemas.py`; password fields use `SecretStr` and should never be
   logged.
 - No raw string SQL with user input; use SQLAlchemy expressions/parameters.
@@ -179,7 +183,7 @@ feature specifications are in the other docs under `docs/`.
 ### Database migrations
 
 Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
-head is `c4a7e2f1d9b3` (14 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+head is `d2e8f4a1c6b9` (15 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
 
 ```sh
 just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."

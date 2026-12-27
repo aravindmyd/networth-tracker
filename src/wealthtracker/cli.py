@@ -3,8 +3,8 @@
 Installed as ``wealth-tracker``. Subcommands:
 - ``serve``: run the FastAPI app (REST + MCP + built SPA) with uvicorn.
 - ``migrate``: apply Alembic migrations using the bundled migrations directory.
-- ``uploads-restore``: safely verify/restore an uploaded-images tar.gz archive.
-- ``cleanup-uploads``: remove orphan image files not referenced by the database.
+- ``uploads-restore``: safely verify/restore an uploaded-files (images and documents) tar.gz archive.
+- ``cleanup-uploads``: remove orphan image/document files not referenced by the database.
 """
 
 from __future__ import annotations
@@ -81,19 +81,28 @@ def _uploads_restore(archive: str, uploads_dir: str | None, verify_only: bool) -
 def _cleanup_uploads() -> int:
     from wealthtracker.db import init_db, session_factory
     from wealthtracker.services.asset_images import cleanup_orphan_files
+    from wealthtracker.services.entity_documents import cleanup_orphan_document_files
 
     settings = Settings()
     settings.validate_uploads_dir()
     init_db()
 
-    async def run() -> int:
+    async def run() -> tuple[int, int]:
         async with session_factory()() as session:
-            removed = await cleanup_orphan_files(session, uploads_dir=settings.uploads_dir)
+            images_removed = await cleanup_orphan_files(
+                session, uploads_dir=settings.uploads_dir
+            )
+            documents_removed = await cleanup_orphan_document_files(
+                session, uploads_dir=settings.uploads_dir
+            )
             await session.commit()
-            return removed
+            return images_removed, documents_removed
 
-    removed = asyncio.run(run())
-    print(f"Removed {removed} orphan uploaded image file(s).")
+    images_removed, documents_removed = asyncio.run(run())
+    print(
+        f"Removed {images_removed} orphan uploaded image file(s) and "
+        f"{documents_removed} orphan document file(s)."
+    )
     return 0
 
 
@@ -124,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     restore = subparsers.add_parser(
         "uploads-restore",
-        help="safely verify and restore an uploaded-images tar.gz archive (use - for stdin)",
+        help="safely verify and restore an uploaded-files tar.gz archive (use - for stdin)",
     )
     restore.add_argument("archive", help="path to the tar.gz archive, or - to read stdin")
     restore.add_argument(
@@ -140,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser(
         "cleanup-uploads",
-        help="remove orphan uploaded-image files not referenced by the database",
+        help="remove orphan uploaded image/document files not referenced by the database",
     )
     return parser
 

@@ -23,6 +23,12 @@ def reset_activity_context(token: Token[tuple[str, str | None] | None]) -> None:
     _activity_context.reset(token)
 
 
+def current_activity_actor() -> str | None:
+    """Return the request-scoped audit actor (for example a REST agent token name), if any."""
+    context = _activity_context.get()
+    return context[1] if context is not None else None
+
+
 async def record_activity(
     session: AsyncSession,
     *,

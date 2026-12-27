@@ -1,4 +1,4 @@
-"""Safe backup/restore helpers for the uploaded-images directory.
+"""Safe backup/restore helpers for the uploaded-files directory (images and documents).
 
 Restore validates the whole tar.gz before touching the live uploads directory, rejects
 absolute/traversal/link/device entries, extracts into a staging directory owned by the

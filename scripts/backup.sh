@@ -1,7 +1,8 @@
 #!/bin/sh
-# Back up the Docker Compose Postgres database and uploaded asset images.
+# Back up the Docker Compose Postgres database and uploaded files (images and documents).
 # Produces backups/wealthtracker-<UTC timestamp>.sql.gz and
-# backups/wealthtracker-uploads-<UTC timestamp>.tar.gz (uploads volume /data/uploads).
+# backups/wealthtracker-uploads-<UTC timestamp>.tar.gz (uploads volume /data/uploads,
+# including images/ and documents/).
 # The app container is briefly stopped (if running) for a consistent DB + uploads snapshot
 # and restarted automatically afterwards.
 set -eu
@@ -52,7 +53,7 @@ if ! docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_
 fi
 gzip -c "$tmp_sql" > "$tmp_gz"
 
-echo "Backing up uploaded images..."
+echo "Backing up uploaded images and documents..."
 if ! docker compose run --rm --no-deps -T --entrypoint sh app -c 'mkdir -p /data/uploads && tar -C /data/uploads -czf - .' > "$tmp_uploads"; then
     echo "Backup failed: could not archive /data/uploads." >&2
     exit 1
@@ -80,4 +81,4 @@ if [ "$app_stopped" = "1" ] && [ "$app_was_running" = "1" ]; then
 fi
 
 echo "Backup written to $out"
-echo "Uploaded images archived to $uploads_out"
+echo "Uploaded images and documents archived to $uploads_out"

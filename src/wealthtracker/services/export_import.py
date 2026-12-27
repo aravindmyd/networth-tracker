@@ -59,6 +59,7 @@ from wealthtracker.models import (
     BusinessTransaction,
     CustomView,
     Disposal,
+    EntityDocument,
     Household,
     IncomeRecord,
     InsurancePolicy,
@@ -80,6 +81,7 @@ from wealthtracker.schemas import (
     ExportBusinessTransaction,
     ExportCustomView,
     ExportDisposal,
+    ExportDocument,
     ExportHousehold,
     ExportIncome,
     ExportInvestmentTransaction,
@@ -96,6 +98,7 @@ from wealthtracker.schemas import (
 )
 from wealthtracker.services import asset_images as asset_images_service
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services import entity_documents as entity_documents_service
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -141,13 +144,14 @@ _LIST_LIMITS = {
 _PER_ASSET_LIMITS = {
     "owner_allocations": 100,
     "images": 50,
+    "documents": 100,
     "valuations": 10000,
     "disposals": 2000,
     "business_transactions": 50000,
     "investment_transactions": 50000,
 }
-_PER_LOAN_LIMITS = {"schedule": 5000, "payments": 50000}
-_PER_POLICY_LIMITS = {"premiums": 50000}
+_PER_LOAN_LIMITS = {"schedule": 5000, "payments": 50000, "documents": 100}
+_PER_POLICY_LIMITS = {"premiums": 50000, "documents": 100}
 
 
 def _has_real_estate_rate_details(details: object) -> bool:
@@ -372,6 +376,36 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         asset_ids,
         [AssetImage.sort_order, AssetImage.id],
     )
+    document_rows = (
+        (
+            await session.execute(
+                select(EntityDocument)
+                .where(EntityDocument.household_id == household_id)
+                .order_by(EntityDocument.created_at, EntityDocument.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    documents_by_asset: dict[int, list[ExportDocument]] = {}
+    documents_by_loan: dict[int, list[ExportDocument]] = {}
+    documents_by_policy: dict[int, list[ExportDocument]] = {}
+    for row in document_rows:
+        exported_document = ExportDocument(
+            original_name=row.original_name,
+            content_type=row.content_type,
+            size_bytes=int(row.size_bytes or 0),
+            uploaded_by=row.uploaded_by,
+            created_at=row.created_at,
+        )
+        if row.asset_id is not None:
+            documents_by_asset.setdefault(row.asset_id, []).append(exported_document)
+        elif row.loan_id is not None:
+            documents_by_loan.setdefault(row.loan_id, []).append(exported_document)
+        elif row.insurance_policy_id is not None:
+            documents_by_policy.setdefault(row.insurance_policy_id, []).append(
+                exported_document
+            )
 
     export_assets: list[ExportAsset] = []
     for asset in assets:
@@ -399,6 +433,7 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                     )
                     for row in asset_images.get(asset.id, [])
                 ],
+                documents=documents_by_asset.get(asset.id, []),
                 valuations=[
                     ExportValuation(
                         on=row.on,
@@ -514,6 +549,7 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 )
                 for payment in payments.get(loan.id, [])
             ],
+            documents=documents_by_loan.get(loan.id, []),
         )
         for loan in loans
     ]
@@ -562,6 +598,7 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 )
                 for row in premiums.get(policy.id, [])
             ],
+            documents=documents_by_policy.get(policy.id, []),
         )
         for policy in policies
     ]
@@ -1098,6 +1135,22 @@ def _validate_import_limits(payload: ExportPayload) -> None:
         raise DomainError(f"import has too many rows (max {MAX_IMPORT_ROWS})")
 
 
+def _validate_export_documents(
+    documents: list[ExportDocument], path: str
+) -> None:
+    for index, document in enumerate(documents):
+        d_path = f"{path}.documents[{index}]"
+        _text(document.original_name, f"{d_path}.original_name", 255)
+        _text(document.content_type, f"{d_path}.content_type", 100)
+        if document.content_type not in entity_documents_service.ALLOWED_DOCUMENT_CONTENT_TYPES:
+            raise DomainError(
+                f"{d_path}.content_type: unsupported document content type"
+            )
+        _non_negative(document.size_bytes, f"{d_path}.size_bytes")
+        if document.uploaded_by is not None:
+            _text(document.uploaded_by, f"{d_path}.uploaded_by", 120, required=False)
+
+
 def _validate_import_payload(payload: ExportPayload) -> None:
     """Validate import business rules before any database writes."""
     _validate_import_limits(payload)
@@ -1154,6 +1207,7 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                 )
             _non_negative(image.size_bytes, f"{i_path}.size_bytes")
             _non_negative(image.sort_order, f"{i_path}.sort_order")
+        _validate_export_documents(asset.documents, path)
         for field in ("invested_paise", "current_value_paise", "monthly_investment_paise"):
             _non_negative(getattr(asset, field), f"{path}.{field}")
         if category == "real_estate" and _has_real_estate_rate_details(asset.details):
@@ -1372,6 +1426,7 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                 _validate_recast_snapshot(
                     payment.recast_snapshot, f"{p_path}.recast_snapshot"
                 )
+        _validate_export_documents(loan.documents, path)
 
     for p_index, policy in enumerate(payload.insurance_policies):
         path = f"insurance_policies[{p_index}]"
@@ -1399,6 +1454,7 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             _text(premium.period_covered, f"{pr_path}.period_covered", 120, required=False)
             if premium.note is not None:
                 _text(premium.note, f"{pr_path}.note", 500, required=False)
+        _validate_export_documents(policy.documents, path)
 
     for i_index, income in enumerate(payload.income):
         path = f"income[{i_index}]"
@@ -1505,12 +1561,27 @@ def _resolved_payment_split_flags(loan: ExportLoan) -> list[bool]:
     return flags
 
 
+async def _lock_household_entities(session: AsyncSession, household_id: int) -> None:
+    """Lock entity rows before replace-import deletes them, serializing concurrent uploads."""
+    for statement in (
+        select(Asset.id).where(Asset.household_id == household_id).with_for_update(),
+        select(Loan.id).where(Loan.household_id == household_id).with_for_update(),
+        select(InsurancePolicy.id)
+        .where(InsurancePolicy.household_id == household_id)
+        .with_for_update(),
+    ):
+        (await session.execute(statement)).scalars().all()
+
+
 async def _delete_household_ledger(session: AsyncSession, household_id: int) -> None:
     """Delete all household ledger rows in FK-safe order (auth data is untouched)."""
     asset_ids = select(Asset.id).where(Asset.household_id == household_id)
     loan_ids = select(Loan.id).where(Loan.household_id == household_id)
     policy_ids = select(InsurancePolicy.id).where(
         InsurancePolicy.household_id == household_id
+    )
+    await session.execute(
+        delete(EntityDocument).where(EntityDocument.household_id == household_id)
     )
     await session.execute(delete(Disposal).where(Disposal.asset_id.in_(asset_ids)))
     await session.execute(
@@ -1738,9 +1809,11 @@ async def import_payload(
     skipped: dict[str, int] = {}
     household_updated = False
     removed_image_files: list[Path] = []
+    removed_document_files: list[Path] = []
     resolved_uploads_dir = uploads_dir or Settings().uploads_dir
     try:
         if mode == "replace":
+            await _lock_household_entities(session, household_id)
             old_asset_ids = list(
                 (
                     await session.execute(
@@ -1752,6 +1825,11 @@ async def import_payload(
             )
             removed_image_files = await asset_images_service.collect_asset_image_files(
                 session, old_asset_ids, uploads_dir=resolved_uploads_dir
+            )
+            removed_document_files = (
+                await entity_documents_service.collect_household_document_files(
+                    session, household_id, uploads_dir=resolved_uploads_dir
+                )
             )
             await _delete_household_ledger(session, household_id)
             household.name = payload.household.name.strip()
@@ -1846,6 +1924,10 @@ async def import_payload(
             _row_count(imported, "assets")
             if asset.images:
                 skipped["asset_images"] = skipped.get("asset_images", 0) + len(asset.images)
+            if asset.documents:
+                skipped["entity_documents"] = (
+                    skipped.get("entity_documents", 0) + len(asset.documents)
+                )
             for val in asset.valuations:
                 session.add(
                     AssetValuation(
@@ -1932,6 +2014,10 @@ async def import_payload(
             session.add(orm_loan)
             await session.flush()
             _row_count(imported, "loans")
+            if loan.documents:
+                skipped["entity_documents"] = (
+                    skipped.get("entity_documents", 0) + len(loan.documents)
+                )
             for item in loan.schedule:
                 session.add(
                     LoanScheduleItem(
@@ -1983,6 +2069,10 @@ async def import_payload(
             session.add(orm_policy)
             await session.flush()
             _row_count(imported, "insurance_policies")
+            if policy.documents:
+                skipped["entity_documents"] = (
+                    skipped.get("entity_documents", 0) + len(policy.documents)
+                )
             for premium in policy.premiums:
                 session.add(
                     PremiumPayment(
@@ -2076,6 +2166,8 @@ async def import_payload(
         raise DomainError("import failed; no changes were saved") from exc
     if removed_image_files:
         asset_images_service.remove_files(removed_image_files)
+    if removed_document_files:
+        entity_documents_service.remove_files(removed_document_files)
 
     mode_text = "Merge" if mode == "merge" else "Replace"
     message = (
