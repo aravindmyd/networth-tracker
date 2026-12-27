@@ -501,10 +501,8 @@ opening value update (+₹6,000, value after ₹36,000).
   import contract and round-trip, legacy partial/over-allocated JSON import behaviour, and
   fractional partial (`99.99%`/`0.01%`) / fractional over (`100.05%`) formatting.
 - `apps/web/tests/investmentLedger.test.mjs` (`npm run test:ledger`) covers the frontend
-  `resolveMemberLedger`, `ownershipNotice` and `xirrCoverageCaption` helpers; headless Chromium
-  verifies the member tabs/values/states/responsive layout/axe (see `docs/VALIDATION.md`).
-- Migration `5483abce7074` was also run against a seeded SQLite database (see
-  `docs/VALIDATION.md`).
+  `resolveMemberLedger`, `ownershipNotice` and `xirrCoverageCaption` helpers.
+- Migration `5483abce7074` adds the member-ledger support schema.
 
 ## 8. Known limits / possible extensions
 

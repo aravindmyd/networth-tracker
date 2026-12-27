@@ -496,9 +496,9 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
   `list_assets` include effective values and `deposit_summary`; `list_assets` sorts by
   effective current value.
 
-More examples (business/investment ledgers, loans, insurance, income, metal rates) are in
-[`VALIDATION.md`](VALIDATION.md#manual-api-smoke-test). Note that the example password there
-is `WealthLedger#2026`; the old short demo password is no longer accepted for new accounts.
+More endpoint contracts and examples (business/investment ledgers, loans, insurance, income,
+metal rates) are documented in [`LLD.md`](LLD.md) and the feature guides linked from
+[`docs/README.md`](README.md).
 
 ### Editing an asset's owner split
 

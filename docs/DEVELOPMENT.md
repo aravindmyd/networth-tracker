@@ -440,8 +440,6 @@ just format      # uv run ruff format . (optional; check what it touches first)
 - Browser E2E specs live in `apps/web/e2e/` and run via `npm run test:e2e` / `just e2e`
   (see Browser E2E above); they are separate from the fast Node/Python suites and run in the
   dedicated CI `e2e` job.
-- See [`VALIDATION.md`](VALIDATION.md) for the test map, manual API smoke script and UI
-  smoke history.
 - `ruff` is the linter; no formatter is enforced by CI beyond `ruff check`. TypeScript is
   strict and `npm run build` fails on type errors.
 - Please run `just check` before opening a PR.
