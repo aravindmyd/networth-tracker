@@ -339,7 +339,7 @@ export function AgentAccessSection({
 
   return (
     <section className="section" id="agent">
-      <h2 className="serif">Agent access</h2>
+      <h2 className="serif" tabIndex={-1}>Agent access</h2>
       <p className="section-intro muted">
         {isOwner
           ? 'Connect AI agents to this household through the Model Context Protocol (MCP) or the REST API. Review and revoke MCP OAuth grants, and create scoped REST agent tokens that are shown in full only once.'

@@ -1,0 +1,124 @@
+export type SettingsSectionId =
+  | 'household'
+  | 'owners'
+  | 'views'
+  | 'income'
+  | 'metal-rates'
+  | 'import-export'
+  | 'members'
+  | 'sessions'
+  | 'change-password'
+  | 'agent';
+
+export type SettingsGroupId = 'household-data' | 'account-security';
+
+export interface SettingsGroupMeta {
+  id: SettingsGroupId;
+  label: string;
+  description: string;
+}
+
+export interface SettingsSectionMeta {
+  id: SettingsSectionId;
+  group: SettingsGroupId;
+  label: string;
+  summary: string;
+  action: string;
+}
+
+export const SETTINGS_GROUPS: readonly SettingsGroupMeta[] = [
+  {
+    id: 'household-data',
+    label: 'Household data',
+    description: 'Family members, shared views, income, metal rates and backups.',
+  },
+  {
+    id: 'account-security',
+    label: 'Account & security',
+    description: 'Household access, sign-in sessions, password and agent tokens.',
+  },
+];
+
+export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
+  {
+    id: 'owners',
+    group: 'household-data',
+    label: 'Family members',
+    summary: 'People and “Joint” you can assign assets, loans, insurance and income to.',
+    action: 'Manage family members',
+  },
+  {
+    id: 'views',
+    group: 'household-data',
+    label: 'Custom views',
+    summary: 'Group members into shared views for combined net worth, assets and loans.',
+    action: 'Manage custom views',
+  },
+  {
+    id: 'income',
+    group: 'household-data',
+    label: 'Monthly income',
+    summary: 'Take-home pay per member for savings rate and EMI ratio.',
+    action: 'Update income',
+  },
+  {
+    id: 'metal-rates',
+    group: 'household-data',
+    label: 'Metal rates',
+    summary: 'Gold, silver and platinum rates used to value jewellery and bullion.',
+    action: 'Review metal rates',
+  },
+  {
+    id: 'import-export',
+    group: 'household-data',
+    label: 'Import & export',
+    summary: 'Back up ledger JSON, download a full ZIP with media, or import CSV data.',
+    action: 'Open backups',
+  },
+  {
+    id: 'household',
+    group: 'account-security',
+    label: 'Household details',
+    summary: 'Household name, your role and household ID.',
+    action: 'View household details',
+  },
+  {
+    id: 'members',
+    group: 'account-security',
+    label: 'Members & access',
+    summary: 'Invite household members, change roles and control sign-in access.',
+    action: 'Manage members & access',
+  },
+  {
+    id: 'sessions',
+    group: 'account-security',
+    label: 'Sessions',
+    summary: 'Review devices signed in to your account and revoke any you do not recognise.',
+    action: 'Review sessions',
+  },
+  {
+    id: 'change-password',
+    group: 'account-security',
+    label: 'Change password',
+    summary: 'Update your password and sign out other active sessions.',
+    action: 'Change password',
+  },
+  {
+    id: 'agent',
+    group: 'account-security',
+    label: 'Agent access',
+    summary: 'Review MCP OAuth grants, create REST agent tokens and copy API endpoints.',
+    action: 'Manage agent access',
+  },
+];
+
+export function settingsSectionById(
+  id: string | null | undefined,
+): SettingsSectionMeta | undefined {
+  if (!id) return undefined;
+  return SETTINGS_SECTIONS.find((section) => section.id === id);
+}
+
+export function settingsSectionsByGroup(groupId: SettingsGroupId): SettingsSectionMeta[] {
+  return SETTINGS_SECTIONS.filter((section) => section.group === groupId);
+}

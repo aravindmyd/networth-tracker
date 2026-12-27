@@ -3,9 +3,10 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentType,
   type FormEvent,
 } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -22,6 +23,19 @@ import { useAuth } from '../auth';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
 import { MembersAccessSection } from '../components/MembersAccess';
+import {
+  IconChevronRight,
+  IconCoins,
+  IconDownload,
+  IconHistory,
+  IconHome,
+  IconKey,
+  IconList,
+  IconLock,
+  IconSettings,
+  IconUsers,
+  IconWallet,
+} from '../components/icons';
 import {
   ErrorBlock,
   ErrorNote,
@@ -42,6 +56,12 @@ import {
 } from '../format';
 import { isOwnerRole } from '../invite';
 import { roleLabel } from '../labels';
+import {
+  SETTINGS_GROUPS,
+  settingsSectionById,
+  settingsSectionsByGroup,
+  type SettingsSectionId,
+} from '../settingsSections';
 import { useApi } from '../useApi';
 
 const METAL_FIELDS: { key: MetalRateKey; label: string }[] = [
@@ -54,18 +74,20 @@ const METAL_FIELDS: { key: MetalRateKey; label: string }[] = [
 
 type MetalValues = Record<MetalRateKey, string>;
 
-const SETTINGS_SECTIONS = [
-  { id: 'household', label: 'Household' },
-  { id: 'members', label: 'Members & access' },
-  { id: 'owners', label: 'Family members' },
-  { id: 'views', label: 'Custom views' },
-  { id: 'income', label: 'Monthly income' },
-  { id: 'metal-rates', label: 'Metal rates' },
-  { id: 'import-export', label: 'Import & export' },
-  { id: 'sessions', label: 'Sessions' },
-  { id: 'change-password', label: 'Change password' },
-  { id: 'agent', label: 'Agent access' },
-] as const;
+type SettingsIcon = ComponentType<{ size?: number; className?: string }>;
+
+const SECTION_ICONS: Record<SettingsSectionId, SettingsIcon> = {
+  household: IconHome,
+  owners: IconUsers,
+  views: IconList,
+  income: IconWallet,
+  'metal-rates': IconCoins,
+  'import-export': IconDownload,
+  members: IconSettings,
+  sessions: IconHistory,
+  'change-password': IconLock,
+  agent: IconKey,
+};
 
 function metalToValues(rate: MetalRates | null): MetalValues {
   const value = (input: number | null | undefined) =>
@@ -79,6 +101,53 @@ function metalToValues(rate: MetalRates | null): MetalValues {
   };
 }
 
+function HouseholdSection() {
+  const { user } = useAuth();
+  return (
+    <section className="section" id="household">
+      <h2 className="serif" tabIndex={-1}>
+        Household
+      </h2>
+      <p className="section-intro muted">
+        This sign-in account shares one household ledger. Your name and email identify your
+        account; your role decides who can manage members, backups and agent access.
+      </p>
+      <dl className="kv settings-kv">
+        <div className="kv-row">
+          <dt className="muted">Name</dt>
+          <dd>{user?.name ?? '—'}</dd>
+        </div>
+        <div className="kv-row">
+          <dt className="muted">Email</dt>
+          <dd>{user?.email ?? '—'}</dd>
+        </div>
+        <div className="kv-row">
+          <dt className="muted">Role</dt>
+          <dd>{roleLabel(user?.role)}</dd>
+        </div>
+        <div className="kv-row">
+          <dt className="muted">Household ID</dt>
+          <dd className="fig num">{user?.household_id ?? '—'}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function ImportExportNotice() {
+  return (
+    <section className="section" id="import-export">
+      <h2 className="serif" tabIndex={-1}>
+        Import &amp; export
+      </h2>
+      <p className="section-intro muted">
+        Only household owners can export backups or import data. CSV import templates remain
+        available from the API for authenticated members.
+      </p>
+    </section>
+  );
+}
+
 export default function SettingsPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -86,89 +155,27 @@ export default function SettingsPage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const isOwner = isOwnerRole(user?.role);
-  const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id);
-  const navRef = useRef<HTMLElement>(null);
-  const activeNavRef = useRef<HTMLAnchorElement | null>(null);
-  const pinnedSectionRef = useRef<string | null>(null);
+  const hashId = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  const activeSection = settingsSectionById(hashId);
+  const activeId = activeSection?.id ?? null;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previousActiveRef = useRef<SettingsSectionId | null>(activeId);
 
   useEffect(() => {
-    if (!location.hash) return;
-    const id = location.hash.slice(1);
-    if (!SETTINGS_SECTIONS.some((section) => section.id === id)) return;
-    pinnedSectionRef.current = id;
-    setActiveSection(id);
-    const scroll = () => document.getElementById(id)?.scrollIntoView({ block: 'start' });
-    scroll();
-    const timeout = window.setTimeout(scroll, 350);
-    return () => window.clearTimeout(timeout);
-  }, [location.hash]);
-
-  useEffect(() => {
-    function clearPinnedSection() {
-      pinnedSectionRef.current = null;
+    if (previousActiveRef.current === activeId) return;
+    const hadActiveSection = previousActiveRef.current !== null;
+    previousActiveRef.current = activeId;
+    window.scrollTo(0, 0);
+    if (activeId) {
+      window.requestAnimationFrame(() => {
+        panelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+      });
+    } else if (hadActiveSection) {
+      window.requestAnimationFrame(() => {
+        document.getElementById('main-content')?.focus({ preventScroll: true });
+      });
     }
-    window.addEventListener('wheel', clearPinnedSection, { passive: true });
-    window.addEventListener('touchmove', clearPinnedSection, { passive: true });
-    window.addEventListener('pointerdown', clearPinnedSection, { passive: true });
-    const clearOnKey = (event: KeyboardEvent) => {
-      if (
-        ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
-      ) {
-        clearPinnedSection();
-      }
-    };
-    window.addEventListener('keydown', clearOnKey);
-    return () => {
-      window.removeEventListener('wheel', clearPinnedSection);
-      window.removeEventListener('touchmove', clearPinnedSection);
-      window.removeEventListener('pointerdown', clearPinnedSection);
-      window.removeEventListener('keydown', clearOnKey);
-    };
-  }, []);
-
-  useEffect(() => {
-    function updateActiveSection() {
-      if (pinnedSectionRef.current) return;
-      const offset = window.innerWidth > 768 ? 140 : 90;
-      const atBottom =
-        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-      let current: string = SETTINGS_SECTIONS[0].id;
-      if (atBottom) {
-        current = SETTINGS_SECTIONS[SETTINGS_SECTIONS.length - 1].id;
-      } else {
-        for (const section of SETTINGS_SECTIONS) {
-          const element = document.getElementById(section.id);
-          if (element && element.getBoundingClientRect().top <= offset) {
-            current = section.id;
-          }
-        }
-      }
-      setActiveSection(current);
-    }
-    updateActiveSection();
-    window.addEventListener('scroll', updateActiveSection, { passive: true });
-    window.addEventListener('resize', updateActiveSection);
-    return () => {
-      window.removeEventListener('scroll', updateActiveSection);
-      window.removeEventListener('resize', updateActiveSection);
-    };
-  }, []);
-
-  useEffect(() => {
-    const nav = navRef.current;
-    const link = activeNavRef.current;
-    if (!nav || !link || nav.scrollWidth <= nav.clientWidth) return;
-    const target = link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
-    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? 'auto'
-      : 'smooth';
-    nav.scrollTo({ left: Math.max(0, target), behavior });
-  }, [activeSection]);
-
-  function handleNavClick(sectionId: string) {
-    pinnedSectionRef.current = sectionId;
-    setActiveSection(sectionId);
-  }
+  }, [activeId]);
 
   async function handleLogout() {
     if (loggingOut) return;
@@ -183,78 +190,105 @@ export default function SettingsPage() {
     }
   }
 
-  return (
-    <div className="page settings-page">
-      <PageHead title="Settings" />
-      <p className="settings-intro muted">
-        Manage your household, data, and account security. Choose a section below to jump to its
-        controls.
-      </p>
-
-      <nav ref={navRef} className="settings-nav" aria-label="Settings sections">
-        {SETTINGS_SECTIONS.map((section) => {
-          const active = activeSection === section.id;
-          return (
-            <a
-              key={section.id}
-              ref={active ? activeNavRef : undefined}
-              href={`#${section.id}`}
-              className={`settings-nav-link${active ? ' is-active' : ''}`}
-              aria-current={active ? 'location' : undefined}
-              onClick={() => handleNavClick(section.id)}
-            >
-              {section.label}
-            </a>
-          );
-        })}
-      </nav>
-
-      <section className="section section-flush" id="household">
-        <h2 className="serif">Household</h2>
-        <dl className="kv settings-kv">
-          <div className="kv-row">
-            <dt className="muted">Name</dt>
-            <dd>{user?.name ?? '—'}</dd>
-          </div>
-          <div className="kv-row">
-            <dt className="muted">Email</dt>
-            <dd>{user?.email ?? '—'}</dd>
-          </div>
-          <div className="kv-row">
-            <dt className="muted">Role</dt>
-            <dd>{roleLabel(user?.role)}</dd>
-          </div>
-          <div className="kv-row">
-            <dt className="muted">Household ID</dt>
-            <dd className="fig num">{user?.household_id ?? '—'}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <MembersAccessSection isOwner={isOwner} />
-      <OwnersSection isOwner={isOwner} />
-      <CustomViewsSection isOwner={isOwner} />
-      <IncomeSection />
-      <MetalRatesSection isOwner={isOwner} />
-      {isOwner ? (
-        <ImportExportSection />
-      ) : (
-        <section className="section" id="import-export">
-          <h2 className="serif">Import &amp; export</h2>
-          <p className="section-intro muted">
-            Only household owners can export backups or import data. CSV import templates remain
-            available from the API for authenticated members.
-          </p>
-        </section>
-      )}
+  let activePanel = null;
+  if (activeId === 'household') activePanel = <HouseholdSection />;
+  else if (activeId === 'members') activePanel = <MembersAccessSection isOwner={isOwner} />;
+  else if (activeId === 'owners') activePanel = <OwnersSection isOwner={isOwner} />;
+  else if (activeId === 'views') activePanel = <CustomViewsSection isOwner={isOwner} />;
+  else if (activeId === 'income') activePanel = <IncomeSection />;
+  else if (activeId === 'metal-rates') activePanel = <MetalRatesSection isOwner={isOwner} />;
+  else if (activeId === 'import-export') {
+    activePanel = isOwner ? <ImportExportSection /> : <ImportExportNotice />;
+  } else if (activeId === 'sessions') {
+    activePanel = (
       <SessionsSection
         onSignOut={handleLogout}
         loggingOut={loggingOut}
         logoutError={logoutError}
       />
-      <ChangePasswordSection />
+    );
+  } else if (activeId === 'change-password') activePanel = <ChangePasswordSection />;
+  else if (activeId === 'agent') activePanel = <AgentAccessSection isOwner={isOwner} />;
 
-      <AgentAccessSection isOwner={isOwner} />
+  const initial = (user?.name?.trim().charAt(0) || user?.email?.charAt(0) || 'A').toUpperCase();
+
+  return (
+    <div className="page settings-page">
+      <PageHead
+        title="Settings"
+        back={activeSection ? { to: '/settings', label: 'All settings' } : undefined}
+        sub={
+          activeSection
+            ? undefined
+            : 'Household data, backups and account security, organized into focused sections.'
+        }
+      />
+
+      {activeSection ? (
+        <div className="settings-panel" ref={panelRef}>
+          {activePanel}
+        </div>
+      ) : (
+        <div className="settings-overview">
+          <section className="settings-profile" aria-label="Signed in account">
+            <span className="settings-profile-avatar" aria-hidden="true">
+              {initial}
+            </span>
+            <div className="settings-profile-body">
+              <p className="settings-profile-kicker">Signed in as</p>
+              <h2 className="settings-profile-name">{user?.name || user?.email || 'Account'}</h2>
+              <p className="settings-profile-email">{user?.email}</p>
+            </div>
+            <dl className="settings-profile-meta">
+              <div>
+                <dt>Role</dt>
+                <dd>{roleLabel(user?.role)}</dd>
+              </div>
+              <div>
+                <dt>Household ID</dt>
+                <dd className="fig num">{user?.household_id ?? '—'}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {SETTINGS_GROUPS.map((group) => (
+            <section
+              key={group.id}
+              className="settings-group"
+              aria-labelledby={`settings-group-${group.id}`}
+            >
+              <div className="settings-group-head">
+                <h2 id={`settings-group-${group.id}`} className="settings-group-title">
+                  {group.label}
+                </h2>
+                <p className="settings-group-desc">{group.description}</p>
+              </div>
+              <div className="settings-card-grid">
+                {settingsSectionsByGroup(group.id).map((section) => {
+                  const Icon = SECTION_ICONS[section.id];
+                  return (
+                    <Link
+                      key={section.id}
+                      to={`/settings#${section.id}`}
+                      className="settings-card"
+                    >
+                      <span className="settings-card-top">
+                        <span className="settings-card-icon" aria-hidden="true">
+                          <Icon size={19} />
+                        </span>
+                        <span className="settings-card-title">{section.label}</span>
+                        <IconChevronRight size={18} className="settings-card-arrow" />
+                      </span>
+                      <span className="settings-card-summary">{section.summary}</span>
+                      <span className="settings-card-action">{section.action}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -312,7 +346,7 @@ function ChangePasswordSection() {
 
   return (
     <section className="section" id="change-password">
-      <h2 className="serif">Change password</h2>
+      <h2 className="serif" tabIndex={-1}>Change password</h2>
       <p className="section-intro muted">
         Use 8–20 characters and avoid your name, email, or common passwords. Changing your
         password signs out all other sessions; this device stays signed in.
@@ -673,7 +707,7 @@ function OwnersSection({ isOwner }: { isOwner: boolean }) {
 
   return (
     <section className="section" id="owners">
-      <h2 className="serif">Family members</h2>
+      <h2 className="serif" tabIndex={-1}>Family members</h2>
       <p className="section-intro muted">
         Owners are the people (or “Joint”) you can assign assets, loans, insurance policies and
         income to. Active owners appear in the global Household / member selector shown above
@@ -862,7 +896,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
 
   return (
     <section className="section" id="views">
-      <h2 className="serif">Custom views</h2>
+      <h2 className="serif" tabIndex={-1}>Custom views</h2>
       <p className="section-intro muted">
         Save a group of family members — for example you and your spouse — and pick it in the
         Viewing bar above every page to see their combined net worth, assets, loans and insurance.
@@ -1037,7 +1071,7 @@ function IncomeSection() {
 
   return (
     <section className="section" id="income">
-      <h2 className="serif">Monthly income</h2>
+      <h2 className="serif" tabIndex={-1}>Monthly income</h2>
       <p className="section-intro muted">
         Take-home pay for each family member. Household figures sum everyone&apos;s latest month;
         choosing a member in the global selector shows that member&apos;s income and EMI ratio.
@@ -1255,7 +1289,7 @@ function MetalRatesSection({ isOwner }: { isOwner: boolean }) {
 
   return (
     <section className="section" id="metal-rates">
-      <h2 className="serif">Metal rates</h2>
+      <h2 className="serif" tabIndex={-1}>Metal rates</h2>
       <p className="section-intro muted">
         Latest rates per gram in rupees, used to value gold, silver and platinum jewellery and
         gold/silver assets from their weight and purity/quality. Live rates default to GoodReturns

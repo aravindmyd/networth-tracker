@@ -752,32 +752,37 @@ Response example:
 
 ## In the UI
 
-**Settings → Import & export** provides separate cards:
+**Settings → Import & export** is organized into three focused tabs so common actions are not
+buried in one long page:
 
-- **Full backup (with images & documents)** — shows the configured hard-limit explanation and
-  an orphan-upload warning (count only) from `GET /api/v1/backup/full/config`. **Download full
-  backup** first calls `GET /api/v1/backup/full/status` (preflight checks stored files/content/
-  limits); if ready it triggers a direct same-origin download targeted at a hidden iframe so
-  the browser streams the ZIP to disk without a JS Blob/full-memory buffer and a post-preflight
-  error response loads in the iframe instead of navigating the main page. The server's
-  download-path framing exception (`X-Frame-Options: SAMEORIGIN`; production CSP
-  `frame-ancestors 'self'` on `/api/v1/backup/full` success and error responses only) lets the
-  same-origin iframe load and read JSON `detail`/plain-text error bodies into a clear
-  `role="alert"` error notice; on success the UI shows a "download started" notice (including
-  omitted orphan count when >0). Preflight failures show clear errors without starting a
-  download. Restore
-  selects a `.zip`, shows a destructive-replace warning, requires typing exact `REPLACE` and
-  the current account password, uploads with progress, shows validation/server errors and
-  reloads household data with a summary notice on success. Only the owner can use these
-  controls; non-owners see an explanatory note with disabled actions. The card is responsive
-  at 1440/1280/1024/768/390px with accessible labels, hints, focus movement to invalid fields
-  and no horizontal overflow.
-- **JSON backup (no media)** — download the JSON-only ledger export (attachment metadata only).
-- **JSON import (no media)** — choose a `.json` backup, pick **Merge** or **Replace** (replace
-  requires typing `replace`), and import. On success the page reloads and shows a summary
-  notice. Binary images/documents are not restored by JSON import.
-- **CSV export & import** — choose a module and download its CSV; choose any of the eight
-  supported modules (including valuations, loan payments, premiums and family members),
-  download its template, select a `.csv` file, click **Preview CSV** to run the dry-run,
-  review row counts, warnings and row-level errors, then click **Import N rows** to commit.
-  The form resets after a successful import and shows busy, error and success feedback.
+- **Backup** — two side-by-side export choices explain exactly what is included. **Full backup
+  (with images & documents)** shows the configured hard-limit explanation and an orphan-upload
+  warning (count only) from `GET /api/v1/backup/full/config`. **Download full backup** first
+  calls `GET /api/v1/backup/full/status` (preflight checks stored files/content/limits); if
+  ready it triggers a direct same-origin download targeted at a hidden iframe so the browser
+  streams the ZIP to disk without a JS Blob/full-memory buffer and a post-preflight error
+  response loads in the iframe instead of navigating the main page. The server's download-path
+  framing exception (`X-Frame-Options: SAMEORIGIN`; production CSP `frame-ancestors 'self'` on
+  `/api/v1/backup/full` success and error responses only) lets the same-origin iframe load and
+  read JSON `detail`/plain-text error bodies into a clear `role="alert"` error notice; on
+  success the UI shows a "download started" notice (including omitted orphan count when >0).
+  Preflight failures show clear errors without starting a download. **JSON backup (no media)**
+  downloads the compact ledger JSON (attachment metadata only). The owner-only controls are
+  disabled for non-owners with an explanatory note.
+- **Restore** — two separate restore cards. **Restore full backup (ZIP)** selects a `.zip`,
+  shows a destructive-replace warning, requires typing exact `REPLACE` and the current account
+  password, uploads with progress, shows validation/server errors and reloads household data
+  with a summary notice on success. **Import JSON backup (no media)** chooses a `.json` backup
+  and picks **Merge** or **Replace**; replace shows a warning and requires typing `replace`.
+  JSON import restores ledger data only — binary images/documents are not restored. On success
+  the page reloads and shows a summary notice.
+- **CSV tools** — **Export CSV** lets you choose a module and download its CSV.
+  **Import CSV** supports any of the eight supported modules (including valuations, loan
+  payments, premiums and family members): choose a module, download its template, select a
+  `.csv` file, click **Preview CSV** to run the dry-run, review row counts, warnings and
+  row-level errors, then click **Import N rows** to commit. The form resets after a successful
+  import and shows busy, error and success feedback.
+
+The tab list uses standard keyboard Left/Right/Home/End navigation and the active panel is
+associated with its tab. Works at 1440/1280/1024/768/390px with accessible labels, hints, focus
+movement to invalid fields and no horizontal overflow.

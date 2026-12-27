@@ -95,6 +95,12 @@ test('download and restore a full backup with images and documents', async ({
     section.getByRole('heading', { name: 'Full backup (with images & documents)' }),
   ).toBeVisible();
   await expect(section).toContainText('archive up to 512 MB');
+  await expect(section.getByRole('heading', { name: 'JSON backup (no media)' })).toBeVisible();
+  await expect(section.getByRole('button', { name: 'Download JSON backup' })).toBeVisible();
+  await expect(section.getByRole('tab', { name: /Backup/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await assertNoHorizontalOverflow(page, 'desktop full backup card');
 
   const downloadPromise = page.waitForEvent('download');
@@ -141,6 +147,15 @@ test('download and restore a full backup with images and documents', async ({
   await expect(section.locator('.notice')).toHaveCount(0);
   await expect(page).toHaveURL(/\/settings(?:#.*)?$/);
   expect(failedDownloadRequested).toBeTruthy();
+
+  // Restore lives in its own focused tab alongside JSON restore.
+  await section.getByRole('tab', { name: /Restore/ }).click();
+  await expect(
+    section.getByRole('heading', { name: 'Restore full backup (ZIP)' }),
+  ).toBeVisible();
+  await expect(section.getByRole('heading', { name: 'Import JSON backup (no media)' })).toBeVisible();
+  await expect(page.locator('#import-file')).toBeAttached();
+  await assertNoHorizontalOverflow(page, 'desktop restore panel');
 
   // Choose the downloaded archive, then exercise destructive confirmation validation.
   await page.locator('#full-restore-file').setInputFiles(zipPath);
@@ -197,6 +212,11 @@ test('download and restore a full backup with images and documents', async ({
     { timeout: 30_000 },
   );
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  // The tab state resets to Backup after the post-restore reload, with the notice still visible.
+  await expect(section.getByRole('tab', { name: /Backup/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 
   const assetsAfter = await apiGetJson<AssetRow[]>(page, '/api/v1/assets?status=all');
   expect(assetsAfter.some((row) => row.name === markerName)).toBeFalsy();

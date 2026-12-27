@@ -84,7 +84,7 @@ export function MembersAccessSection({ isOwner }: { isOwner: boolean }) {
   if (!isOwner) {
     return (
       <section className="section" id="members">
-        <h2 className="serif">Members &amp; access</h2>
+        <h2 className="serif" tabIndex={-1}>Members &amp; access</h2>
         <p className="section-intro muted">
           Each person in this household has their own sign-in account and shares the same ledger.
           Only household owners can invite members or change roles and access.
