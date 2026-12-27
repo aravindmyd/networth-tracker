@@ -100,6 +100,7 @@ include = [
     "/apps/web/README.md",
     "/apps/web/e2e",
     "/apps/web/index.html",
+    "/apps/web/openapi.json",
     "/apps/web/package-lock.json",
     "/apps/web/package.json",
     "/apps/web/playwright.config.ts",
