@@ -176,6 +176,11 @@ test('mobile asset and loan detail overviews and focused panels fit 390px', asyn
   await assertNoHorizontalOverflow(page, 'mobile asset details panel');
   await page.getByRole('link', { name: 'Asset overview' }).click();
   await expect(page).toHaveURL(new RegExp(`/assets/${asset.id}$`));
+  await page.getByRole('button', { name: 'Edit asset' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit asset' })).toBeVisible();
+  await expect(page.locator('.edit-form-section')).toHaveCount(4);
+  await assertNoHorizontalOverflow(page, 'mobile asset edit panel');
+  await page.getByRole('button', { name: 'Cancel' }).click();
 
   await page.goto(`/loans/${loan.id}`);
   await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();

@@ -6960,3 +6960,93 @@ a.reminder-row:hover .reminder-title {
     margin-top: 16px;
   }
 }
+
+/* --- Edit asset / edit loan forms --- */
+
+.edit-panel {
+  min-width: 0;
+}
+
+.edit-panel-intro {
+  max-width: 76ch;
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.edit-form {
+  max-width: 880px;
+}
+
+.edit-form-section {
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+
+.edit-form-section:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.edit-form-section-head {
+  margin-bottom: 12px;
+}
+
+.edit-form-section-head .hint {
+  max-width: 72ch;
+  margin: 4px 0 0;
+}
+
+.edit-form .form-grid {
+  align-items: start;
+}
+
+.edit-note {
+  max-width: 76ch;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid #cfe1f6;
+  border-radius: var(--radius);
+  background: var(--surface-blue);
+  color: #315877;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.edit-preview {
+  max-width: 76ch;
+  margin: 14px 0 0;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  color: #3d3d3d;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.edit-preview strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.edit-form-actions {
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  .edit-form {
+    max-width: none;
+  }
+
+  .edit-panel-intro {
+    margin-bottom: 16px;
+  }
+
+  .edit-form-section {
+    padding: 16px 0;
+  }
+}

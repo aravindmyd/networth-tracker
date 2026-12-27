@@ -61,6 +61,7 @@ jobs:
       - run: npm run test:fullbackup
       - run: npm run test:settings
       - run: npm run test:details
+      - run: npm run test:editforms
       - run: npm run build
 
   package:
