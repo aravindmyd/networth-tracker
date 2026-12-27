@@ -4718,44 +4718,43 @@ a.upcoming-row:hover .upcoming-title {
     gap: 10px;
   }
 
-  .insurance-summary > :last-child:nth-child(odd) {
+  .summary-cards > :first-child:nth-last-child(odd),
+  .dash-stats > :first-child:nth-last-child(odd) {
     grid-column: 1 / -1;
   }
 
-  .loans-page .summary-cards {
-    display: none;
-  }
-
-  .assets-page .summary-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .assets-page .summary-cards .stat-card {
+  .stat-card {
+    min-width: 0;
+    min-height: 72px;
     gap: 8px;
     padding: 11px 10px;
   }
 
-  .assets-page .summary-cards .stat-card-icon {
+  .stat-card-icon {
     flex-basis: 30px;
     width: 30px;
     height: 30px;
   }
 
-  .assets-page .summary-cards .stat-card-value {
+  .stat-card-label {
+    font-size: 11px;
+  }
+
+  .stat-card-value,
+  .dash-stats .stat-card-value {
     font-size: 14px;
     letter-spacing: -0.03em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
 
-  .assets-page .summary-cards .stat-card-hint {
+  .stat-card-hint {
     font-size: 10.5px;
-  }
-
-  .dash-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-wrap: anywhere;
   }
 
   .dash-stats .stat-card-networth {
-    grid-column: 1 / -1;
     min-height: 92px;
     background: var(--surface-blue);
     border-color: #dceafb;
@@ -4767,50 +4766,11 @@ a.upcoming-row:hover .upcoming-title {
 
   .dash-stats .stat-card-networth .stat-card-value {
     font-size: 23px;
+    letter-spacing: -0.02em;
   }
 
   .dash-stats .stat-card-emi {
     display: flex;
-  }
-
-  .dash-stats .stat-card:not(.stat-card-networth) {
-    gap: 8px;
-    padding: 11px 10px;
-  }
-
-  .dash-stats .stat-card:not(.stat-card-networth) .stat-card-icon {
-    flex-basis: 30px;
-    width: 30px;
-    height: 30px;
-  }
-
-  .dash-stats .stat-card:not(.stat-card-networth) .stat-card-value {
-    font-size: 14px;
-    letter-spacing: -0.03em;
-  }
-
-  .stat-card {
-    min-height: 74px;
-    gap: 9px;
-    padding: 11px 12px;
-  }
-
-  .stat-card-icon {
-    flex-basis: 32px;
-    width: 32px;
-    height: 32px;
-  }
-
-  .stat-card-label {
-    font-size: 11px;
-  }
-
-  .stat-card-value {
-    font-size: 16.5px;
-  }
-
-  .stat-card-hint {
-    font-size: 10.5px;
   }
 
   .dash-compare-note {
@@ -5210,10 +5170,6 @@ a.upcoming-row:hover .upcoming-title {
 }
 
 @media (max-width: 420px) {
-  .assets-page .summary-cards {
-    grid-template-columns: 1fr;
-  }
-
   .topbar-brand {
     padding-left: 0;
     gap: 5px;
@@ -5221,11 +5177,6 @@ a.upcoming-row:hover .upcoming-title {
 
   .owner-select {
     max-width: 112px;
-  }
-
-  .summary-cards-3,
-  .insurance-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .donut-wrap {
