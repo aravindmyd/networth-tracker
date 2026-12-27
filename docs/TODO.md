@@ -58,7 +58,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   maintainer setup notes.
 - Verification baseline: **671 tests pass**, `ruff check .` and `mypy src` clean, SPA
   build/typecheck clean, OpenAPI snapshot/generated-TS checks + compile-time API contract
-guards clean and navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract Node tests pass (104 Node tests); `npm run test:e2e` passes **14 Playwright browser E2E tests** (last verified under issue #46, not rerun for #44) (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `d2e8f4a1c6b9` (15 revisions; OAuth clients/auth
+  guards clean and navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract Node tests pass (104 Node tests); `npm run test:e2e` passes **14 Playwright browser E2E tests** (last verified under issue #46, not rerun for #44) (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `d2e8f4a1c6b9` (15 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents). REST agent tokens use existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
 
 ---
