@@ -59,6 +59,7 @@ jobs:
       - run: npm run test:api
       - run: npm run test:invite
       - run: npm run test:fullbackup
+      - run: npm run test:settings
       - run: npm run build
 
   package:

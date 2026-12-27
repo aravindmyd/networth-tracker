@@ -32,7 +32,12 @@ test('manage family members, custom views, income and metal override', async ({ 
 
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Household data' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Account & security' })).toBeVisible();
+  await expect(page.locator('.settings-card')).toHaveCount(10);
 
+  await page.locator('.settings-card', { hasText: 'Family members' }).click();
+  await expect(page).toHaveURL(/\/settings#owners$/);
   const ownersSection = page.locator('#owners');
   await expect(ownersSection).toBeVisible();
   await page.locator('#owner-name').fill(ownerName);
@@ -56,6 +61,10 @@ test('manage family members, custom views, income and metal override', async ({ 
   });
   expect(unassignedAssetResponse.ok(), await unassignedAssetResponse.text()).toBeTruthy();
 
+  await page.getByRole('link', { name: 'All settings' }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.locator('.settings-card', { hasText: 'Custom views' }).click();
+  await expect(page).toHaveURL(/\/settings#views$/);
   const viewsSection = page.locator('#views');
   await expect(viewsSection).toBeVisible();
   await page.locator('#view-name').fill(viewName);
@@ -143,6 +152,9 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(page.getByLabel(`${E2E_NAME} — take-home (₹)`)).toHaveValue('85000');
   await expect(page.getByLabel(`${ownerName} — take-home (₹)`)).toHaveValue('12000');
 
+  await page.getByRole('link', { name: 'All settings' }).click();
+  await page.locator('.settings-card', { hasText: 'Metal rates' }).click();
+  await expect(page).toHaveURL(/\/settings#metal-rates$/);
   const metalSection = page.locator('#metal-rates');
   await expect(metalSection).toBeVisible();
   await page.locator('#metal-gold24k_per_gram').fill('7100.50');

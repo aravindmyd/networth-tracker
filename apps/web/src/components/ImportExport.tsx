@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react';
 import {
   api,
   errorMessage,
@@ -17,7 +24,8 @@ import {
   validateFullRestoreForm,
   type FullRestoreField,
 } from '../fullBackup';
-import { IconDownload, IconUpload } from './icons';
+import { TRANSFER_TABS, backupChoiceById, type TransferTabId } from '../backupOptions';
+import { IconCheck, IconDownload, IconUpload } from './icons';
 import { ErrorNote, Notice } from './ui';
 
 const CSV_MODULES: { value: string; label: string }[] = [
@@ -82,6 +90,8 @@ type CsvImportModule = (typeof CSV_IMPORT_MODULES)[number]['value'];
 
 const IMPORT_NOTICE_KEY = 'wt.importNotice';
 const FULL_DOWNLOAD_FRAME_NAME = 'wt-full-backup-download';
+const FULL_BACKUP_CHOICE = backupChoiceById('full');
+const JSON_BACKUP_CHOICE = backupChoiceById('json');
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -218,6 +228,12 @@ export function ImportExportSection() {
   const [fullPassword, setFullPassword] = useState('');
   const [fullFieldError, setFullFieldError] = useState<FullRestoreField | null>(null);
   const [restoreProgress, setRestoreProgress] = useState(0);
+  const [transferTab, setTransferTab] = useState<TransferTabId>('backup');
+  const transferTabRefs = useRef<Record<TransferTabId, HTMLButtonElement | null>>({
+    backup: null,
+    restore: null,
+    csv: null,
+  });
   const jsonFileInputRef = useRef<HTMLInputElement>(null);
   const csvFileInputRef = useRef<HTMLInputElement>(null);
   const csvPreviewHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -241,6 +257,23 @@ export function ImportExportSection() {
   useEffect(() => {
     if (csvPreview) csvPreviewHeadingRef.current?.focus();
   }, [csvPreview]);
+
+  function handleTransferTabKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % TRANSFER_TABS.length;
+    else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + TRANSFER_TABS.length) % TRANSFER_TABS.length;
+    } else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = TRANSFER_TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = TRANSFER_TABS[nextIndex];
+    setTransferTab(next.id);
+    transferTabRefs.current[next.id]?.focus();
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -587,511 +620,642 @@ export function ImportExportSection() {
   const errorItems = csvPreview?.errors.slice(0, 50) ?? [];
 
   return (
-    <section className="section" id="import-export">
-      <h2 className="serif">Import &amp; export</h2>
+    <section className="section settings-transfer-section" id="import-export">
+      <h2 className="serif" tabIndex={-1}>
+        Import &amp; export
+      </h2>
       <p className="section-intro muted">
-        Choose a backup format, or import data from a previous backup. JSON is compact and
-        excludes uploaded files; the full ZIP includes images and documents.
+        Back up this household, restore a backup, or move individual modules as CSV. Backups
+        include household data only; login accounts, sessions and API tokens are never included.
       </p>
 
       {notice && <Notice>{notice}</Notice>}
       {error && <ErrorNote message={error} />}
 
-      <div className="transfer-grid">
-        <div
-          className="card transfer-card transfer-card-wide full-backup-card"
-          aria-labelledby="full-backup-title"
-        >
-          <div className="card-head">
-            <div>
-              <h3 id="full-backup-title">Full backup (with images &amp; documents)</h3>
-              <p className="card-sub">
-                Portable ZIP for this household — ledger JSON plus every uploaded image and
-                document
+      <div className="transfer-tabs" role="tablist" aria-label="Import and export sections">
+        {TRANSFER_TABS.map((tab, index) => {
+          const active = transferTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              ref={(node) => {
+                transferTabRefs.current[tab.id] = node;
+              }}
+              type="button"
+              role="tab"
+              id={`transfer-tab-${tab.id}`}
+              aria-selected={active}
+              aria-controls={`transfer-panel-${tab.id}`}
+              tabIndex={active ? 0 : -1}
+              className={`transfer-tab${active ? ' is-active' : ''}`}
+              onClick={() => setTransferTab(tab.id)}
+              onKeyDown={(event) => handleTransferTabKeyDown(event, index)}
+            >
+              <span className="transfer-tab-label">{tab.label}</span>
+              <span className="transfer-tab-hint">{tab.hint}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        className="transfer-panel"
+        id={`transfer-panel-${transferTab}`}
+        role="tabpanel"
+        aria-labelledby={`transfer-tab-${transferTab}`}
+      >
+        {transferTab === 'backup' && (
+          <>
+            <div className="transfer-panel-intro">
+              <h3 className="serif form-subhead">Choose a backup format</h3>
+              <p className="hint">
+                Both downloads are ready now. Choose the full backup when you need images and
+                documents too.
               </p>
             </div>
-          </div>
-          <p className="transfer-copy">
-            Includes this household&apos;s ledger, uploaded images, and attached documents.
-            Login credentials and sessions are never included.{' '}
-            <span className="full-backup-limits">{fullBackupLimitsSummary(fullConfig)}</span>
-          </p>
-          {orphanWarning && (
-            <p className="transfer-warning transfer-orphan-warning" role="status">
-              {orphanWarning}
-            </p>
-          )}
-          {!isOwner && (
-            <p className="hint transfer-hint">
-              Only the household owner can download or restore full backups.
-            </p>
-          )}
-          <div className="full-backup-grid">
-            <div className="full-backup-panel">
-              <h4 className="form-subhead">Download full backup</h4>
-              <p className="hint transfer-hint">Best for moving to a new instance or keeping a complete backup.</p>
-              <div className="form-actions">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void handleFullBackupDownload()}
-                  disabled={busy !== null || !isOwner}
-                >
-                  {busy === 'full-download' ? (
-                    'Checking full backup…'
-                  ) : (
-                    <>
-                      <IconDownload size={16} /> Download full backup
-                    </>
-                  )}
-                </button>
-              </div>
-              {busy === 'full-download' && (
-                <div className="full-backup-progress" role="status" aria-live="polite">
-                  <div
-                    className="upload-progress is-indeterminate"
-                    role="progressbar"
-                    aria-label="Checking full backup"
-                    aria-valuetext="Checking full backup"
-                  >
-                    <span />
-                  </div>
-                  <span className="hint">Preflighting stored files and limits…</span>
-                </div>
-              )}
-            </div>
-
-            <div className="full-backup-panel">
-              <h4 className="form-subhead">Restore full backup</h4>
-              <div className="transfer-warning" role="note">
-                <strong>Destructive replace:</strong> replaces this household&apos;s entire
-                ledger, asset images and attached documents with the archive. Other households,
-                login accounts, sessions, agent/OAuth tokens and global metal rates are untouched.
-                Everything is validated before changes; any failure leaves current data and
-                uploads unchanged. Type <code>REPLACE</code> and re-enter your current password to
-                proceed.
-              </div>
-              <FileField
-                id="full-restore-file"
-                inputRef={fullFileInputRef}
-                label="Full backup file (.zip)"
-                accept=".zip,application/zip"
-                file={fullFile}
-                disabled={busy !== null || !isOwner}
-                onChange={handleFullFileChange}
-                onClear={clearFullFile}
-              />
-              <div className="full-restore-fields">
-                <div className="field">
-                  <label className="field-label" htmlFor="full-restore-confirm">
-                    Type REPLACE to confirm
-                  </label>
-                  <input
-                    id="full-restore-confirm"
-                    ref={fullConfirmRef}
-                    className="input"
-                    type="text"
-                    value={fullConfirm}
-                    onChange={(event) => {
-                      setFullConfirm(event.target.value);
-                      setFullFieldError(null);
-                      setError(null);
-                    }}
-                    placeholder={FULL_RESTORE_CONFIRMATION}
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={32}
-                    disabled={busy !== null || !isOwner}
-                    aria-invalid={fullFieldError === 'confirmation' || undefined}
-                    aria-describedby="full-restore-confirm-hint"
-                  />
-                  <p className="hint" id="full-restore-confirm-hint">
-                    Exact uppercase {FULL_RESTORE_CONFIRMATION} is required.
-                  </p>
-                </div>
-                <div className="field">
-                  <label className="field-label" htmlFor="full-restore-password">
-                    Current account password
-                  </label>
-                  <input
-                    id="full-restore-password"
-                    ref={fullPasswordRef}
-                    className="input"
-                    type="password"
-                    value={fullPassword}
-                    onChange={(event) => {
-                      setFullPassword(event.target.value);
-                      setFullFieldError(null);
-                      setError(null);
-                    }}
-                    autoComplete="current-password"
-                    maxLength={128}
-                    disabled={busy !== null || !isOwner}
-                    aria-invalid={fullFieldError === 'password' || undefined}
-                    aria-describedby="full-restore-password-hint"
-                  />
-                  <p className="hint" id="full-restore-password-hint">
-                    Re-verified on the server for this restore; never stored or logged.
-                  </p>
-                </div>
-              </div>
-              <div className="form-actions transfer-import-actions">
-                <button
-                  type="button"
-                  className="btn-danger"
-                  onClick={() => void handleFullRestore()}
-                  disabled={busy !== null || !isOwner || !fullFile}
-                >
-                  {busy === 'full-restore' ? 'Restoring full backup…' : 'Restore full backup'}
-                </button>
-              </div>
-              {busy === 'full-restore' && (
-                <div className="full-backup-progress" role="status" aria-live="polite">
-                  <div
-                    className="upload-progress"
-                    role="progressbar"
-                    aria-label="Restoring full backup"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={restoreProgress}
-                  >
-                    <span style={{ width: `${restoreProgress}%` }} />
-                  </div>
-                  <span className="hint">
-                    {restoreProgress < 100
-                      ? `Uploading… ${restoreProgress}%`
-                      : 'Validating archive and restoring…'}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="card transfer-card">
-          <div className="card-head">
-            <div>
-              <h3>JSON backup (no media)</h3>
-              <p className="card-sub">Ledger JSON only — images and documents stay metadata-only</p>
-            </div>
-          </div>
-          <p className="transfer-copy">A compact household ledger backup. Uploaded images and documents are not included.</p>
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleExportJson()}
-              disabled={busy !== null}
-            >
-              {busy === 'json' ? (
-                'Preparing backup…'
-              ) : (
-                <>
-                  <IconDownload size={16} /> Download JSON backup
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="transfer-divider" />
-
-          <h4 className="form-subhead">CSV export</h4>
-          <p className="hint transfer-hint">
-            Flat UTF-8 CSV with paise amounts, ISO dates and JSON-encoded nested fields.
-          </p>
-          <div className="transfer-csv-row">
-            <div className="field transfer-csv-label">
-              <label className="field-label" htmlFor="csv-export-module">
-                Module
-              </label>
-              <select
-                id="csv-export-module"
-                className="input"
-                value={csvModule}
-                onChange={(event) => setCsvModule(event.target.value)}
-                disabled={busy !== null}
+            <div className="backup-choice-grid">
+              <article
+                className="card backup-choice full-backup-card"
+                aria-labelledby="full-backup-title"
               >
-                {CSV_MODULES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => void handleExportCsv()}
-              disabled={busy !== null}
-            >
-              {busy === 'csv' ? (
-                'Preparing CSV…'
-              ) : (
-                <>
-                  <IconDownload size={15} /> Download CSV
-                </>
-              )}
-            </button>
-          </div>
-        </div>
+                <div className="backup-choice-head">
+                  <span className="backup-choice-icon" aria-hidden="true">
+                    <IconDownload size={20} />
+                  </span>
+                  <div>
+                    <span className="tag backup-choice-tag">{FULL_BACKUP_CHOICE.badge}</span>
+                    <h3 id="full-backup-title">{FULL_BACKUP_CHOICE.title}</h3>
+                  </div>
+                </div>
+                <p className="transfer-copy">{FULL_BACKUP_CHOICE.summary}</p>
+                <ul className="backup-includes">
+                  {FULL_BACKUP_CHOICE.includes.map((item) => (
+                    <li key={item}>
+                      <IconCheck size={14} /> <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="backup-excludes">
+                  <strong>Not included:</strong> {FULL_BACKUP_CHOICE.excludes.join('; ')}.
+                </p>
+                <p className="full-backup-limits">{fullBackupLimitsSummary(fullConfig)}</p>
+                {orphanWarning && (
+                  <p className="transfer-warning transfer-orphan-warning" role="status">
+                    {orphanWarning}
+                  </p>
+                )}
+                {!isOwner && (
+                  <p className="hint transfer-hint">
+                    Only the household owner can download or restore full backups.
+                  </p>
+                )}
+                <div className="backup-choice-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void handleFullBackupDownload()}
+                    disabled={busy !== null || !isOwner}
+                  >
+                    {busy === 'full-download' ? (
+                      'Checking full backup…'
+                    ) : (
+                      <>
+                        <IconDownload size={16} /> {FULL_BACKUP_CHOICE.action}
+                      </>
+                    )}
+                  </button>
+                </div>
+                {busy === 'full-download' && (
+                  <div className="full-backup-progress" role="status" aria-live="polite">
+                    <div
+                      className="upload-progress is-indeterminate"
+                      role="progressbar"
+                      aria-label="Checking full backup"
+                      aria-valuetext="Checking full backup"
+                    >
+                      <span />
+                    </div>
+                    <span className="hint">Preflighting stored files and limits…</span>
+                  </div>
+                )}
+              </article>
 
-        <div className="card transfer-card">
-          <div className="card-head">
-            <div>
-              <h3>JSON import (no media)</h3>
-              <p className="card-sub">Restore ledger JSON only — does not restore binaries</p>
-            </div>
-          </div>
-
-          <FileField
-            id="import-file"
-            inputRef={jsonFileInputRef}
-            label="Backup file (.json)"
-            accept=".json,application/json"
-            file={file}
-            disabled={busy !== null}
-            onChange={handleFileChange}
-            onClear={clearJsonFile}
-          />
-
-          <fieldset className="transfer-modes">
-            <legend className="field-label">Import mode</legend>
-            <label className="transfer-radio">
-              <input
-                type="radio"
-                name="import-mode"
-                value="merge"
-                checked={mode === 'merge'}
-                onChange={() => selectMode('merge')}
-                disabled={busy !== null}
-              />
-              <span>
-                <strong>Merge</strong>
-                <small>
-                  Preserves existing data. Reuses/creates family members, skips duplicate custom
-                  views, updates income and unlocked snapshots, and adds assets, loans and
-                  policies as new records.
-                </small>
-              </span>
-            </label>
-            <label className="transfer-radio">
-              <input
-                type="radio"
-                name="import-mode"
-                value="replace"
-                checked={mode === 'replace'}
-                onChange={() => selectMode('replace')}
-                disabled={busy !== null}
-              />
-              <span>
-                <strong>Replace</strong>
-                <small>
-                  Deletes the current household ledger (assets, loans, insurance, income,
-                  snapshots, views, family members and activity) and old attachment files, then
-                  restores the JSON ledger. Image/document metadata is skipped, so use full backup
-                  restore to bring binaries back. Login accounts and sessions stay.
-                </small>
-              </span>
-            </label>
-          </fieldset>
-
-          {mode === 'replace' && (
-            <div className="field transfer-confirm">
-              <label className="field-label" htmlFor="import-confirm">
-                Type <code>replace</code> to confirm
-              </label>
-              <input
-                id="import-confirm"
-                className="input"
-                type="text"
-                value={confirmText}
-                onChange={(event) => setConfirmText(event.target.value)}
-                placeholder="replace"
-                autoComplete="off"
-                disabled={busy !== null}
-              />
-            </div>
-          )}
-
-          <div className="form-actions transfer-import-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleImport()}
-              disabled={!canImport}
-            >
-              {busy === 'import' ? 'Importing…' : 'Import backup'}
-            </button>
-          </div>
-        </div>
-
-        <div className="card transfer-card transfer-card-wide">
-          <div className="card-head">
-            <div>
-              <h3>CSV export &amp; import</h3>
-              <p className="card-sub">
-                Import assets, history, insurance policies, income or family members
-              </p>
-            </div>
-          </div>
-          <p className="transfer-copy">
-            Choose the matching module, download its template and add one row per record. Amounts
-            are integer paise, dates use <code>YYYY-MM-DD</code>, months use <code>YYYY-MM</code>,
-            and nested fields are JSON objects. History rows match a unique active parent asset,
-            loan or policy name in this household, with non-decreasing dates per parent and no
-            future-dated payments or premiums. Owner fields on assets, loans, policies and income
-            must reference an existing family member. Each import is all-or-nothing, and previews
-            never change saved data.
-          </p>
-
-          <div className="csv-import-grid">
-            <div className="csv-import-step">
-              <h4 className="transfer-step-title">1. Choose a module and template</h4>
-              <div className="transfer-csv-row">
-                <div className="field transfer-csv-label">
-                  <label className="field-label" htmlFor="csv-import-module">
-                    Module
-                  </label>
-                  <select
-                    id="csv-import-module"
-                    className="input"
-                    value={importModule}
-                    onChange={handleCsvModuleChange}
+              <article className="card backup-choice" aria-labelledby="json-backup-title">
+                <div className="backup-choice-head">
+                  <span className="backup-choice-icon" aria-hidden="true">
+                    <IconDownload size={20} />
+                  </span>
+                  <div>
+                    <span className="tag backup-choice-tag">{JSON_BACKUP_CHOICE.badge}</span>
+                    <h3 id="json-backup-title">{JSON_BACKUP_CHOICE.title}</h3>
+                  </div>
+                </div>
+                <p className="transfer-copy">{JSON_BACKUP_CHOICE.summary}</p>
+                <ul className="backup-includes">
+                  {JSON_BACKUP_CHOICE.includes.map((item) => (
+                    <li key={item}>
+                      <IconCheck size={14} /> <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="backup-excludes">
+                  <strong>Not included:</strong> {JSON_BACKUP_CHOICE.excludes.join('; ')}.
+                </p>
+                <div className="backup-choice-actions">
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => void handleExportJson()}
                     disabled={busy !== null}
                   >
-                    {CSV_IMPORT_MODULES.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                    {busy === 'json' ? (
+                      'Preparing backup…'
+                    ) : (
+                      <>
+                        <IconDownload size={16} /> {JSON_BACKUP_CHOICE.action}
+                      </>
+                    )}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn-quiet transfer-template-button"
-                  onClick={() => void handleCsvTemplate()}
-                  disabled={busy !== null}
-                >
-                  {busy === 'template' ? (
-                    'Preparing template…'
-                  ) : (
-                    <>
-                      <IconDownload size={15} /> Download template
-                    </>
-                  )}
-                </button>
-              </div>
-              {moduleHint && <p className="hint transfer-hint">{moduleHint}</p>}
+              </article>
             </div>
+          </>
+        )}
 
-            <div className="csv-import-step">
-              <h4 className="transfer-step-title">2. Upload and preview</h4>
-              <FileField
-                id="csv-import-file"
-                inputRef={csvFileInputRef}
-                label="CSV file (.csv)"
-                accept=".csv,text/csv"
-                file={csvFile}
-                disabled={busy !== null}
-                onChange={handleCsvFileChange}
-                onClear={clearCsvFile}
-              />
-              <div className="form-actions transfer-import-actions">
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  onClick={() => void handleCsvPreview()}
-                  disabled={!canPreviewCsv}
-                >
-                  {busy === 'csv-preview' ? 'Validating…' : 'Preview CSV'}
-                </button>
-                {csvPreview &&
-                  (csvPreview.valid ? (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void handleCsvImport()}
+        {transferTab === 'restore' && (
+          <>
+            <div className="transfer-panel-intro">
+              <h3 className="serif form-subhead">Restore or import a backup</h3>
+              <p className="hint">
+                Full backup restores ledger data and uploaded files together. JSON import
+                restores ledger data only and lets you merge or replace.
+              </p>
+            </div>
+            <div className="restore-choice-grid">
+              <article
+                className="card restore-card full-restore-card"
+                aria-labelledby="full-restore-title"
+              >
+                <div className="backup-choice-head">
+                  <span className="backup-choice-icon" aria-hidden="true">
+                    <IconUpload size={20} />
+                  </span>
+                  <div>
+                    <span className="tag backup-choice-tag">Complete restore</span>
+                    <h3 id="full-restore-title">Restore full backup (ZIP)</h3>
+                  </div>
+                </div>
+                <p className="transfer-copy">
+                  Use a full backup ZIP downloaded from Wealth Tracker to restore the ledger and
+                  replace uploaded files.
+                </p>
+                <div className="transfer-warning" role="note">
+                  <strong>Destructive replace:</strong> replaces this household&apos;s entire
+                  ledger, asset images and attached documents with the archive. Other households,
+                  login accounts, sessions, agent/OAuth tokens and global metal rates are
+                  untouched. Everything is validated before changes; any failure leaves current
+                  data and uploads unchanged. Type <code>REPLACE</code> and re-enter your current
+                  password to proceed.
+                </div>
+                <FileField
+                  id="full-restore-file"
+                  inputRef={fullFileInputRef}
+                  label="Full backup file (.zip)"
+                  accept=".zip,application/zip"
+                  file={fullFile}
+                  disabled={busy !== null || !isOwner}
+                  onChange={handleFullFileChange}
+                  onClear={clearFullFile}
+                />
+                <div className="full-restore-fields">
+                  <div className="field">
+                    <label className="field-label" htmlFor="full-restore-confirm">
+                      Type REPLACE to confirm
+                    </label>
+                    <input
+                      id="full-restore-confirm"
+                      ref={fullConfirmRef}
+                      className="input"
+                      type="text"
+                      value={fullConfirm}
+                      onChange={(event) => {
+                        setFullConfirm(event.target.value);
+                        setFullFieldError(null);
+                        setError(null);
+                      }}
+                      placeholder={FULL_RESTORE_CONFIRMATION}
+                      autoComplete="off"
+                      spellCheck={false}
+                      maxLength={32}
+                      disabled={busy !== null || !isOwner}
+                      aria-invalid={fullFieldError === 'confirmation' || undefined}
+                      aria-describedby="full-restore-confirm-hint"
+                    />
+                    <p className="hint" id="full-restore-confirm-hint">
+                      Exact uppercase {FULL_RESTORE_CONFIRMATION} is required.
+                    </p>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="full-restore-password">
+                      Current account password
+                    </label>
+                    <input
+                      id="full-restore-password"
+                      ref={fullPasswordRef}
+                      className="input"
+                      type="password"
+                      value={fullPassword}
+                      onChange={(event) => {
+                        setFullPassword(event.target.value);
+                        setFullFieldError(null);
+                        setError(null);
+                      }}
+                      autoComplete="current-password"
+                      maxLength={128}
+                      disabled={busy !== null || !isOwner}
+                      aria-invalid={fullFieldError === 'password' || undefined}
+                      aria-describedby="full-restore-password-hint"
+                    />
+                    <p className="hint" id="full-restore-password-hint">
+                      Re-verified on the server for this restore; never stored or logged.
+                    </p>
+                  </div>
+                </div>
+                <div className="form-actions transfer-import-actions">
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    onClick={() => void handleFullRestore()}
+                    disabled={busy !== null || !isOwner || !fullFile}
+                  >
+                    {busy === 'full-restore' ? 'Restoring full backup…' : 'Restore full backup'}
+                  </button>
+                </div>
+                {busy === 'full-restore' && (
+                  <div className="full-backup-progress" role="status" aria-live="polite">
+                    <div
+                      className="upload-progress"
+                      role="progressbar"
+                      aria-label="Restoring full backup"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={restoreProgress}
+                    >
+                      <span style={{ width: `${restoreProgress}%` }} />
+                    </div>
+                    <span className="hint">
+                      {restoreProgress < 100
+                        ? `Uploading… ${restoreProgress}%`
+                        : 'Validating archive and restoring…'}
+                    </span>
+                  </div>
+                )}
+              </article>
+
+              <article
+                className="card restore-card json-restore-card"
+                aria-labelledby="json-restore-title"
+              >
+                <div className="backup-choice-head">
+                  <span className="backup-choice-icon" aria-hidden="true">
+                    <IconUpload size={20} />
+                  </span>
+                  <div>
+                    <span className="tag backup-choice-tag">No media</span>
+                    <h3 id="json-restore-title">Import JSON backup (no media)</h3>
+                  </div>
+                </div>
+                <p className="transfer-copy">
+                  Restore ledger data from a JSON backup without changing uploaded images or
+                  documents. Choose merge to keep existing records, or replace to start clean.
+                </p>
+
+                <FileField
+                  id="import-file"
+                  inputRef={jsonFileInputRef}
+                  label="Backup file (.json)"
+                  accept=".json,application/json"
+                  file={file}
+                  disabled={busy !== null}
+                  onChange={handleFileChange}
+                  onClear={clearJsonFile}
+                />
+
+                <fieldset className="transfer-modes">
+                  <legend className="field-label">Import mode</legend>
+                  <label className="transfer-radio">
+                    <input
+                      type="radio"
+                      name="import-mode"
+                      value="merge"
+                      checked={mode === 'merge'}
+                      onChange={() => selectMode('merge')}
+                      disabled={busy !== null}
+                    />
+                    <span>
+                      <strong>Merge</strong>
+                      <small>
+                        Preserves existing data. Reuses or creates family members, skips duplicate
+                        custom views, updates income and unlocked snapshots, and adds assets,
+                        loans and policies as new records.
+                      </small>
+                    </span>
+                  </label>
+                  <label className="transfer-radio">
+                    <input
+                      type="radio"
+                      name="import-mode"
+                      value="replace"
+                      checked={mode === 'replace'}
+                      onChange={() => selectMode('replace')}
+                      disabled={busy !== null}
+                    />
+                    <span>
+                      <strong>Replace</strong>
+                      <small>
+                        Deletes the current household ledger (assets, loans, insurance, income,
+                        snapshots, views, family members and activity) before restoring the JSON.
+                        Login accounts and sessions stay.
+                      </small>
+                    </span>
+                  </label>
+                </fieldset>
+
+                {mode === 'replace' && (
+                  <>
+                    <div className="transfer-warning" role="note">
+                      <strong>Replace removes current records:</strong> uploaded image and
+                      document files are not restored by JSON import. Use a full backup restore
+                      to bring media back.
+                    </div>
+                    <div className="field transfer-confirm">
+                      <label className="field-label" htmlFor="import-confirm">
+                        Type <code>replace</code> to confirm
+                      </label>
+                      <input
+                        id="import-confirm"
+                        className="input"
+                        type="text"
+                        value={confirmText}
+                        onChange={(event) => setConfirmText(event.target.value)}
+                        placeholder="replace"
+                        autoComplete="off"
+                        disabled={busy !== null}
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="form-actions transfer-import-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void handleImport()}
+                    disabled={!canImport}
+                  >
+                    {busy === 'import' ? 'Importing…' : 'Import backup'}
+                  </button>
+                </div>
+              </article>
+            </div>
+          </>
+        )}
+
+        {transferTab === 'csv' && (
+          <>
+            <div className="transfer-panel-intro">
+              <h3 className="serif form-subhead">CSV tools</h3>
+              <p className="hint">
+                Export individual modules as flat CSV, or add records in bulk with a template and
+                preview before importing.
+              </p>
+            </div>
+            <div className="csv-tools-grid">
+              <section className="card csv-tool-card" aria-labelledby="csv-export-title">
+                <div className="card-head">
+                  <div>
+                    <h3 id="csv-export-title">Export CSV</h3>
+                    <p className="card-sub">
+                      Flat UTF-8 CSV with paise amounts, ISO dates and JSON-encoded nested
+                      fields.
+                    </p>
+                  </div>
+                </div>
+                <div className="transfer-csv-row">
+                  <div className="field transfer-csv-label">
+                    <label className="field-label" htmlFor="csv-export-module">
+                      Module
+                    </label>
+                    <select
+                      id="csv-export-module"
+                      className="input"
+                      value={csvModule}
+                      onChange={(event) => setCsvModule(event.target.value)}
                       disabled={busy !== null}
                     >
-                      {busy === 'csv-commit'
-                        ? 'Importing…'
-                        : `Import ${csvPreview.valid_rows} row${csvPreview.valid_rows === 1 ? '' : 's'}`}
-                    </button>
-                  ) : (
-                    <button type="button" className="btn" disabled>
-                      Fix errors to import
-                    </button>
-                  ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="csv-preview-region" aria-live="polite" aria-atomic="false">
-            {csvPreview && (
-              <div className={`csv-preview ${csvPreview.valid ? 'is-valid' : 'is-invalid'}`}>
-                <div className="csv-preview-head">
-                  <h4 ref={csvPreviewHeadingRef} tabIndex={-1} className="csv-preview-title">
-                    {csvPreview.valid ? 'Ready to import' : 'Fix these issues first'}
-                  </h4>
-                  <span>{csvPreview.message}</span>
+                      {CSV_MODULES.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => void handleExportCsv()}
+                    disabled={busy !== null}
+                  >
+                    {busy === 'csv' ? (
+                      'Preparing CSV…'
+                    ) : (
+                      <>
+                        <IconDownload size={15} /> Download CSV
+                      </>
+                    )}
+                  </button>
                 </div>
-                <dl className="csv-preview-stats">
+              </section>
+
+              <section
+                className="card csv-tool-card csv-import-card"
+                aria-labelledby="csv-import-title"
+              >
+                <div className="card-head">
                   <div>
-                    <dt>Rows</dt>
-                    <dd className="fig">{csvPreview.total_rows}</dd>
+                    <h3 id="csv-import-title">Import CSV</h3>
+                    <p className="card-sub">
+                      Choose the matching module, download its template and add one row per
+                      record.
+                    </p>
                   </div>
-                  <div>
-                    <dt>Valid</dt>
-                    <dd className="fig">{csvPreview.valid_rows}</dd>
-                  </div>
-                  <div>
-                    <dt>Errors</dt>
-                    <dd className="fig">{csvPreview.errors.length}</dd>
-                  </div>
-                  {Object.entries(csvPreview.counts).map(([key, value]) => (
-                    <div key={key}>
-                      <dt>{countLabel(key)}</dt>
-                      <dd className="fig">{value}</dd>
+                </div>
+                <p className="transfer-copy">
+                  Amounts are integer paise, dates use <code>YYYY-MM-DD</code>, months use{' '}
+                  <code>YYYY-MM</code>, and nested fields are JSON objects. History rows match a
+                  unique active parent asset, loan or policy name in this household, with
+                  non-decreasing dates per parent and no future-dated payments or premiums.
+                  Owner fields on assets, loans, policies and income must reference an existing
+                  family member. Each import is all-or-nothing, and previews never change saved
+                  data.
+                </p>
+
+                <div className="csv-import-grid">
+                  <div className="csv-import-step">
+                    <h4 className="transfer-step-title">1. Choose a module and template</h4>
+                    <div className="transfer-csv-row">
+                      <div className="field transfer-csv-label">
+                        <label className="field-label" htmlFor="csv-import-module">
+                          Module
+                        </label>
+                        <select
+                          id="csv-import-module"
+                          className="input"
+                          value={importModule}
+                          onChange={handleCsvModuleChange}
+                          disabled={busy !== null}
+                        >
+                          {CSV_IMPORT_MODULES.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-quiet transfer-template-button"
+                        onClick={() => void handleCsvTemplate()}
+                        disabled={busy !== null}
+                      >
+                        {busy === 'template' ? (
+                          'Preparing template…'
+                        ) : (
+                          <>
+                            <IconDownload size={15} /> Download template
+                          </>
+                        )}
+                      </button>
                     </div>
-                  ))}
-                </dl>
-
-                {csvPreview.warnings.length > 0 && (
-                  <div className="csv-issues csv-issues-warning">
-                    <h5>Warnings ({csvPreview.warnings.length})</h5>
-                    <ul>
-                      {warningItems.map((issue, index) => (
-                        <li key={`${issue.row}-${issue.column}-${index}`}>
-                          {formatIssue(issue)}
-                        </li>
-                      ))}
-                      {csvPreview.warnings.length > warningItems.length && (
-                        <li>…and {csvPreview.warnings.length - warningItems.length} more</li>
-                      )}
-                    </ul>
+                    {moduleHint && <p className="hint transfer-hint">{moduleHint}</p>}
                   </div>
-                )}
 
-                {csvPreview.errors.length > 0 && (
-                  <div className="csv-issues csv-issues-error">
-                    <h5>Row errors ({csvPreview.errors.length})</h5>
-                    <ul>
-                      {errorItems.map((issue, index) => (
-                        <li key={`${issue.row}-${issue.column}-${index}`}>
-                          {formatIssue(issue)}
-                        </li>
-                      ))}
-                      {csvPreview.errors.length > errorItems.length && (
-                        <li>…and {csvPreview.errors.length - errorItems.length} more</li>
-                      )}
-                    </ul>
+                  <div className="csv-import-step">
+                    <h4 className="transfer-step-title">2. Upload and preview</h4>
+                    <FileField
+                      id="csv-import-file"
+                      inputRef={csvFileInputRef}
+                      label="CSV file (.csv)"
+                      accept=".csv,text/csv"
+                      file={csvFile}
+                      disabled={busy !== null}
+                      onChange={handleCsvFileChange}
+                      onClear={clearCsvFile}
+                    />
+                    <div className="form-actions transfer-import-actions">
+                      <button
+                        type="button"
+                        className="btn-quiet"
+                        onClick={() => void handleCsvPreview()}
+                        disabled={!canPreviewCsv}
+                      >
+                        {busy === 'csv-preview' ? 'Validating…' : 'Preview CSV'}
+                      </button>
+                      {csvPreview &&
+                        (csvPreview.valid ? (
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => void handleCsvImport()}
+                            disabled={busy !== null}
+                          >
+                            {busy === 'csv-commit'
+                              ? 'Importing…'
+                              : `Import ${csvPreview.valid_rows} row${csvPreview.valid_rows === 1 ? '' : 's'}`}
+                          </button>
+                        ) : (
+                          <button type="button" className="btn" disabled>
+                            Fix errors to import
+                          </button>
+                        ))}
+                    </div>
                   </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+                </div>
+
+                <div className="csv-preview-region" aria-live="polite" aria-atomic="false">
+                  {csvPreview && (
+                    <div className={`csv-preview ${csvPreview.valid ? 'is-valid' : 'is-invalid'}`}>
+                      <div className="csv-preview-head">
+                        <h4
+                          ref={csvPreviewHeadingRef}
+                          tabIndex={-1}
+                          className="csv-preview-title"
+                        >
+                          {csvPreview.valid ? 'Ready to import' : 'Fix these issues first'}
+                        </h4>
+                        <span>{csvPreview.message}</span>
+                      </div>
+                      <dl className="csv-preview-stats">
+                        <div>
+                          <dt>Rows</dt>
+                          <dd className="fig">{csvPreview.total_rows}</dd>
+                        </div>
+                        <div>
+                          <dt>Valid</dt>
+                          <dd className="fig">{csvPreview.valid_rows}</dd>
+                        </div>
+                        <div>
+                          <dt>Errors</dt>
+                          <dd className="fig">{csvPreview.errors.length}</dd>
+                        </div>
+                        {Object.entries(csvPreview.counts).map(([key, value]) => (
+                          <div key={key}>
+                            <dt>{countLabel(key)}</dt>
+                            <dd className="fig">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+
+                      {csvPreview.warnings.length > 0 && (
+                        <div className="csv-issues csv-issues-warning">
+                          <h5>Warnings ({csvPreview.warnings.length})</h5>
+                          <ul>
+                            {warningItems.map((issue, index) => (
+                              <li key={`${issue.row}-${issue.column}-${index}`}>
+                                {formatIssue(issue)}
+                              </li>
+                            ))}
+                            {csvPreview.warnings.length > warningItems.length && (
+                              <li>…and {csvPreview.warnings.length - warningItems.length} more</li>
+                            )}
+                          </ul>
+                        </div>
+                      )}
+
+                      {csvPreview.errors.length > 0 && (
+                        <div className="csv-issues csv-issues-error">
+                          <h5>Row errors ({csvPreview.errors.length})</h5>
+                          <ul>
+                            {errorItems.map((issue, index) => (
+                              <li key={`${issue.row}-${issue.column}-${index}`}>
+                                {formatIssue(issue)}
+                              </li>
+                            ))}
+                            {csvPreview.errors.length > errorItems.length && (
+                              <li>…and {csvPreview.errors.length - errorItems.length} more</li>
+                            )}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          </>
+        )}
       </div>
+
       <iframe
         ref={fullDownloadFrameRef}
         name={FULL_DOWNLOAD_FRAME_NAME}

@@ -102,7 +102,19 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(page.getByRole('heading', { name: cashName })).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile asset detail');
 });
-test('mobile full backup card has no horizontal overflow', async ({ page }) => {
+test('mobile settings overview and backup workspace have no horizontal overflow', async ({
+  page,
+}) => {
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('.settings-card')).toHaveCount(10);
+  await assertNoHorizontalOverflow(page, 'mobile settings overview');
+  await page.locator('.settings-card', { hasText: 'Family members' }).click();
+  await expect(page).toHaveURL(/\/settings#owners$/);
+  await expect(page.locator('#owners')).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile settings panel');
+  await page.getByRole('link', { name: 'All settings' }).click();
+
   await page.goto('/settings#import-export');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   const card = page.locator('.full-backup-card');
@@ -110,10 +122,22 @@ test('mobile full backup card has no horizontal overflow', async ({ page }) => {
     card.getByRole('heading', { name: 'Full backup (with images & documents)' }),
   ).toBeVisible();
   await expect(card.getByRole('button', { name: 'Download full backup' })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Restore full backup' })).toBeVisible();
+  await expect(
+    page.locator('.backup-choice').getByRole('button', { name: 'Download JSON backup' }),
+  ).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await assertNoHorizontalOverflow(page, 'mobile full backup card');
+
+  const section = page.locator('#import-export');
+  await section.getByRole('tab', { name: /Restore/ }).click();
   await expect(page.locator('#full-restore-file')).toBeAttached();
   await expect(page.locator('#full-restore-confirm')).toBeVisible();
   await expect(page.locator('#full-restore-password')).toBeVisible();
-  await card.scrollIntoViewIfNeeded();
-  await assertNoHorizontalOverflow(page, 'mobile full backup card');
+  await expect(page.locator('#import-file')).toBeAttached();
+  await assertNoHorizontalOverflow(page, 'mobile restore tab');
+
+  await section.getByRole('tab', { name: /CSV tools/ }).click();
+  await expect(page.locator('#csv-import-module')).toBeVisible();
+  await expect(page.locator('#csv-export-module')).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile CSV tools tab');
 });
