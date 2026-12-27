@@ -8,7 +8,7 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + OpenAPI/type sync + SPA tests/build
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 699 passed
+just test        # pytest -q  → currently 776 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 just ui-check-api  # Node-only: generated API types match committed openapi.json
@@ -16,34 +16,35 @@ just ui-generate-api  # regenerate OpenAPI snapshot + generated TypeScript from 
 just e2e         # Playwright browser E2E against built single-port app (temp SQLite)
 ```
 
-Current combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44/#83/#30 + review fixes): **699 passed** (`pytest -q`), `ruff check
-src tests` clean, `mypy src` clean (82 source files), `npm run typecheck` clean (app + E2E TS), `npm run build`
-clean (only the existing chunk-size advisory), `git diff --check` clean, `uv lock --check` clean, `npm run
+Current combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44/#83/#30/#76 plus #80/#88/#89/#91/#92/#103/#104/#105/#107 and review fixes): **776 passed** (`pytest -q`), `ruff check
+src tests` clean, `mypy src` clean (83 source files), `uv lock --check` clean, OpenAPI snapshot/generated TypeScript checks clean, `npm run typecheck` clean (app + E2E TS), `npm run build`
+clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
 `npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (9 Node tests),
 `npm run test:ledger` passes (6 Node tests), `npm run test:summary` passes (11 Node tests),
 `npm run test:deposits` passes (10 Node tests), `npm run test:api` passes (5 Node tests),
-`npm run test:invite` passes (7 Node tests) — **111 Node tests total** — and `npm run check:api` passes.
-The Playwright suite defines and **passed 16 browser E2E specs locally** with system Chromium
-159.0.8154.58 on Alpine Linux (`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium`,
-`WT_E2E_SKIP_BUILD=1 npm --prefix apps/web run test:e2e`, 35.9s; includes the 14-test
-baseline plus the 2 new invite-flow/mobile specs), and remains configured for CI's `e2e` job. Reminder
+`npm run test:invite` passes (7 Node tests), `npm run test:fullbackup` passes (5 Node tests) —
+**116 Node tests total** — and `npm run check:api` passes. The Playwright suite defines
+**18 browser E2E specs** and passed **18/18 locally** with system Chromium 159.0.8154.58 on
+Alpine Linux (`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium`,
+`WT_E2E_SKIP_BUILD=1 npm --prefix apps/web run test:e2e`; 16 main specs including #30
+invite-flow/mobile + 2 #76 full-backup specs), and remains configured for CI's `e2e` job. Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Shared rate-limit tests use in-memory `fakeredis[lua]` with a faked Redis server
 `TIME` clock only: no live Redis server is started or contacted. Integration tests run against SQLite; the
 per-household `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL
 SQL and dedupe reruns, not by a multi-worker PostgreSQL race test. Latest migration head is
-`f4b1c9d2e7a3` (16 revisions; 27 application tables; issue #30 adds household_invites and `agent_tokens.created_by_user_id`; issue #44 adds no migration). See the validation sections below for exact
+`f4b1c9d2e7a3` (16 revisions; 27 application tables; issue #30 adds household_invites and `agent_tokens.created_by_user_id`; issues #44, #76, #80, #83, #88, #89, #91, #92, #103, #104, #105 and #107 add no migration). See the validation sections below for exact
 feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **699 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **776 passed** (plus 4
 navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger,
-11 asset-summary, 10 deposit, 5 API-contract and 7 invite Node tests = 111 Node tests, and
-16 Playwright browser E2E specs defined — the 14-test baseline last ran under issue #46; the
-2 new invite specs are typechecked but were not run locally due unavailable Chromium).
+11 asset-summary, 10 deposit, 5 API-contract, 7 invite and 5 full-backup Node tests = 116
+Node tests; 18 Playwright browser E2E specs, all 18 passed locally with system Chromium
+159.0.8154.58).
 
 ### Generated OpenAPI TypeScript contracts validation (2026-12-27, issue #44, no migration)
 
@@ -199,11 +200,12 @@ owner/member authorization, member administration and review hardening:
   no horizontal overflow); `apps/web/e2e/auth.spec.ts` also validates legacy query-token accept
   page fallback with client-side mismatch validation. `npm run typecheck` (including
   `tsconfig.e2e.json`) passes; the
-  Playwright browser run was **not executed** because `/usr/bin/chromium` and Playwright
-  browser binaries are absent in this environment (suite total 16 specs; previous 14-test
-  baseline reported above). CI `e2e` runs the full suite when Chromium is installed.
-- **Concurrency/limitations:** no live PostgreSQL server, SMTP/Resend provider or Chromium
-  browser was used locally. PostgreSQL row-lock guarantees (`household` lock for owner-set
+  #30 branch checkpoint reported 16 specs and the browser run was not executed due to
+  absent Chromium; on the final combined branch (after #76 rebase) the full 18-spec suite
+  including both invite specs passed **18/18 locally** with system Chromium 159.0.8154.58,
+  and CI `e2e` also runs the full suite when Chromium is installed.
+- **Concurrency/limitations:** no live PostgreSQL server or SMTP/Resend provider was used
+  locally (the final combined branch’s Playwright 18/18 run used system Chromium 159.0.8154.58). PostgreSQL row-lock guarantees (`household` lock for owner-set
   mutations/invite creation, `user` lock for login/OAuth issuance/revocation, conditional
   invite revoke/used-code/refresh updates) are verified by compiled PostgreSQL SQL and
   behavior tests; SQLite ignores `FOR UPDATE` and serializes writes at the database level, so
@@ -214,6 +216,146 @@ owner/member authorization, member administration and review hardening:
   not automatically add a financial `owners` row (family-member labels remain separately
   managed); `household_invites` rows are retained for audit/status rather than purged; legacy
   REST agent tokens with NULL creator continue to work (documented compatibility).
+
+### Full household backup/restore UI validation (2026-12-27, issue #76 + review hardening round 3, rebased onto main, no branch migration)
+
+Actual local results after adding portable full household backup/restore ZIP with images and
+documents, the third review hardening round, and rebasing onto main (#30 household invites/roles
++migration, #44 OpenAPI TS contracts, #80 Docker Hub namespace, #83 Docker Hub metadata/tag
+scheme, #88/#103 forwarded-allow-ips, #89/#107 access-log redaction, #91/#104 global streaming
+body-size limit, #92/#105 upload body-cap path bypass) (this branch adds no schema/migration
+change; combined Alembic head `f4b1c9d2e7a3`, 16 revisions, 27 application tables):
+
+- **Backend checks:** `.venv/bin/ruff check src tests` clean; `.venv/bin/mypy src` clean
+  (**83 source files**, up from main’s 82 because `services/full_backup.py` was added);
+  `.venv/bin/pytest -q` -> **776 passed** combined suite (739 main baseline + 37 full-backup
+  tests: **35 tests** in `tests/integration/test_full_backup_api.py`, the production framing/CSP
+  test in `tests/integration/test_security.py`, and the normal JSON import commit-failure test
+  in `tests/integration/test_export_import_api.py`); `uv lock --check` clean; `git diff --check`
+  clean; `.venv/bin/alembic heads` -> `f4b1c9d2e7a3 (head)` (16 revisions, from main #30).
+- **Pre-body auth/rate-limit regression:** direct ASGI receive-counter tests verify anonymous
+  (401), non-owner member (403), rate-limited (429) and invalid non-multipart (400) restore
+  requests never call `receive()`/read the body; only authenticated owner-limited requests
+  reach manual `request.form(max_files=1, max_fields=3)` parsing with upload cleanup in
+  `finally`. Existing wrong-password/rate-limit/reset tests still pass; parser-level form
+  errors return sanitized 400 while missing/duplicate/unknown semantic field errors return
+  sanitized 422 (documented consistently).
+- **Transaction boundary regression:** new test overrides the request `get_session` dependency
+  with a tracked session and captures `session.in_transaction()` inside monkeypatched
+  preflight, ZIP-build, archive-validation and media-install worker functions, asserting it is
+  **False** during all worker execution. Routes capture household/actor/email/password-hash
+  primitives then end auth read transactions; build/preflight/orphan reads end their read
+  transactions before worker offload; restore validation/staging/install runs with no open
+  transaction and `import_payload` starts a fresh transaction only for replace/audit DB work
+  (media plan must already be installed).
+- **Conservative ambiguous commit/probe hardening:** fresh-session commit probe retries with
+  bounded wait (4 attempts / 50ms sleep between attempts); delayed-visibility test makes the
+  first probe miss then detects committed rows on retry, returns 200 and keeps new files.
+  Commit exceptions are now treated as ambiguous without using `session.in_transaction()` as a
+  discriminator: if probes never positively confirm committed, newly installed files are
+  preserved for reconciliation, the response is 400, and failed audit summary is `Full
+  household backup restore outcome unconfirmed; manual verification is needed before
+  retrying` (not `no changes were saved`). New DBAPI-layer test monkeypatches
+  `SQLiteDialect_aiosqlite.do_commit` (via `DefaultDialect.do_commit`) to perform a real
+  commit then raise while the fresh-session probe always reports no rows; committed restored
+  rows remain with their preserved files (no dangling rows), response is 400 and audit is
+  unconfirmed. Existing commit-failure and rollback-failure tests were adjusted to expect
+  preserved new files (plus old files/old DB state) instead of deletion; file-install failure
+  before commit still cleans newly installed files; cancellation tests still pass.
+- **Non-full JSON import commit ambiguity:** new `/api/v1/import` commit-exception test
+  asserts generic 400 `Import completion could not be confirmed; verify data before retrying`
+  with no full-backup/file/reconciliation wording and unchanged household data after rollback.
+- **Archive/resource hardening coverage:** EOCD entry-count override (10,001 > 10,000), Zip64
+  metadata declaring 20,000,000 entries, and an oversized central-directory archive are
+  rejected 413 before `ZipFile`/`infolist()`; **new 65,535-entry boundary test** writes a
+  Python `zipfile` archive whose EOCD count is literal `0xFFFF` with no Zip64 locator, proves
+  the pre-scan accepts exactly 65,535 entries with `WT_FULL_BACKUP_MAX_FILES=70000` and
+  rejects with 65,534, and routes it through the restore API to prove it passes metadata
+  pre-scan (rejected only later as unexpected archive entries, never invalid Zip64 metadata).
+  **New central-directory stream-scan tests** craft declared 10,000 entries with 50,000
+  actual central-directory records and assert 400 with no `ZipFile` construction at both
+  default and `WT_FULL_BACKUP_MAX_FILES=100000`; malformed signature, overlong/truncated
+  record length and trailing-byte archives are also rejected pre-ZipFile; a valid transformed
+  Zip64 archive is accepted and restores 200. `backup.json` is capped by
+  `WT_IMPORT_MAX_BYTES` on both build and restore (413 at small test cap); manifest cap
+  boundary + schema 422 + deeply nested manifest/backup JSON (iterative depth pre-scan → 400,
+  no C-stack crash/500); **deep stored-ledger build test** stores nested `details` depth 500,
+  asserts preflight `ready=false` with the max-64 issue and download 400 before archive
+  creation (without Pydantic serialization error/500), then resets data and confirms normal
+  download/restore round trip; low compression-ratio `1` round trip with all `ZIP_STORED`
+  entries; stored source
+  validation rejects same-size invalid image/document content (415) and wraps unreadable
+  sources as clear 400 (never 500); globally unreferenced live upload files are reported as a
+  count (config/status/manifest warning/download header) without paths or bytes and omitted
+  from archives, including when `WT_UPLOADS_DIR` itself is a symlink; extra restore entries
+  name the offending path. **New OpenAPI test** asserts `/api/v1/restore/full` documents
+  required multipart fields (`file` binary, `confirmation` enum `REPLACE`, `password`) and
+  400/401/403/413/415/422/429 responses without reintroducing FastAPI `File`/`Form`
+  parameters. **OpenAPI contract integration:** `scripts/export_openapi.py` +
+  `npm --prefix apps/web run generate:api` regenerated `apps/web/openapi.json` and
+  `apps/web/src/generated/api.ts` from the current FastAPI app, including
+  `/api/v1/backup/full`, `/api/v1/backup/full/config`, `/api/v1/backup/full/status` and
+  `/api/v1/restore/full` (multipart request schema + error responses); `api.ts` aliases
+  generated `FullBackupConfig`/`FullBackupStatus` contracts, `apiContract.ts` compile-time
+  guards cover their required fields, `apiClient.test.mjs` asserts the new snapshot paths/
+  schemas/aliases, and `npm --prefix apps/web run check:api` passes.
+- **Framing/CSP headers:** real-app test asserts `/api/v1/backup/full` responses carry
+  `X-Frame-Options: SAMEORIGIN` for anonymous 401, authenticated 200 success, route 413 and
+  middleware-caught 500 while `/api/v1/backup/full/config`, `/api/v1/networth` and
+  `/api/v1/restore/full` errors remain `DENY`. Production middleware test asserts default CSP
+  changes only `frame-ancestors 'none'` → `'self'` on the download path (all other directives
+  preserved), custom existing CSP's other directives preserved, 400/413/500 responses on the
+  path get `SAMEORIGIN`/`frame-ancestors 'self'`, and other paths' success/403/500 remain
+  `DENY`/`frame-ancestors 'none'`.
+- **Atomicity/cancellation/thread coverage:** ambiguous commit (commit persisted then raised)
+  preserves new files and succeeds; false-negative probe preserves new files for committed
+  rows; DBAPI do_commit post-commit failure preserves files with unconfirmed outcome/audit;
+  commit-failure and rollback-failure preserve newly installed files with unconfirmed 400;
+  unverifiable probe preserves new files while old DB/files stay intact; cancellation during
+  upload spooling removes temp files; cancellation during install cleans new files;
+  cancellation after a committed commit preserves committed files; worker-thread offload
+  checks confirm ZIP build/validation/install run off the event loop thread; file-install
+  failure before commit still deletes installed files and leaves old state; document
+  `uploaded_by`/`created_at` metadata preservation asserted.
+- **Node checks:** `npm --prefix apps/web run test:fullbackup` -> **5 passed** (size format,
+  configured limit summary, orphan warning copy, restore validation, post-preflight iframe
+  download-error parsing); `npm --prefix apps/web run test:api` -> **5 passed** (OpenAPI
+  snapshot paths/schemas/multipart contract, generated fields/aliases, drift checks);
+  `npm --prefix apps/web run test:invite` -> **7 passed**; `npm --prefix apps/web test` -> all
+  suites pass (**116 Node tests** total: 4 navigation, 14 SW, 12 chart, 23 donut, 10
+  real-estate, 9 asset-class, 6 member-ledger, 11 asset-summary, 10 deposit, 5 API-contract,
+  7 invite, 5 full-backup).
+- **Frontend check:** `npm --prefix apps/web run typecheck` (app + E2E TS) clean;
+  `npm --prefix apps/web run check:api` clean (snapshot & generated TS current);
+  `npm --prefix apps/web run build` clean (existing >500 kB chunk-size advisory only, SW
+  stamped). UI download preflights `/api/v1/backup/full/status`, then triggers a direct
+  same-origin `<a href="/api/v1/backup/full">` download targeting a hidden same-origin iframe
+  (browser streams ZIP to disk; no JS Blob full-memory buffering and no main-page navigation
+  to raw JSON on post-preflight failure); the iframe load handler parses JSON detail/plain
+  text error bodies into an in-page `role="alert"` error notice. UI shows orphan warnings/
+  notices; JSON/CSV blob downloads are unchanged. No browser-driven visual/axe run was
+  possible locally.
+- **Playwright E2E status:** combined suite defines **18 tests** (16 main specs including
+  #30 invite-flow/mobile + this branch’s `apps/web/e2e/full-backup.spec.ts` desktop
+  preflight/direct download event, real-server `SAMEORIGIN` download path vs `DENY` sibling
+  header assertions, simulated post-preflight iframe failure alert with URL staying on
+  Settings, destructive empty/lowercase confirmation validation and focus, wrong password
+  400, mutate/restore/reload notice, restored image/document API+UI rendering, and the 390px
+  mobile no-overflow full-backup-card test in `apps/web/e2e/mobile.spec.ts`). The combined
+  suite **passed 18/18 locally** with system Chromium 159.0.8154.58 on Alpine Linux
+  (`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium`, `WT_E2E_SKIP_BUILD=1
+  npm --prefix apps/web run test:e2e`), and is configured for CI’s `e2e` job.
+- **Caveats/limitations:** integration tests run on SQLite; live PostgreSQL ambiguous-
+  connection/row-lock behavior was simulated in tests (delayed/retrying fresh-session probe
+  logic) but not exercised against a real PostgreSQL server. Thread-pool concurrency, disk I/O
+  and large archive hashing/copying remain resource-intensive (bounded by configured limits
+  and the anyio worker pool); server temp files are cleaned and request/DB transactions are
+  closed before worker work. Direct browser downloads use a hidden same-origin iframe; the
+  server permits framing only on `/api/v1/backup/full` (`SAMEORIGIN` + CSP
+  `frame-ancestors 'self'`), and network-level failures after a successful attachment response
+  still rely on the browser download UI. Full backup is per-household only and intentionally
+  excludes credentials/sessions/tokens/global metal rates; host `scripts/backup.sh`/
+  `restore.sh` remain required for whole-instance disaster recovery.
 
 ### Browser E2E in CI validation (2026-12-27, issue #46 + review hardening, no migration)
 
@@ -2004,16 +2146,11 @@ also exercises the real Alembic environment via the packaged entry point.
 Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no live Postgres or
 browser E2E in this sandbox):
 
-- Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44/#83/#30 +
-  review fixes) is **699 passed**. `ruff check src tests` clean, `mypy src` clean (82 source
-  files), `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run
-  test:navigation` (4 Node tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node
-  tests), `test:donut` (23 Node tests), `test:realestate` (10 Node tests), `test:classes`
-  (9 Node tests), `test:ledger` (6 Node tests), `test:summary` (11 Node tests),
-  `test:deposits` (10 Node tests), `test:api` (5 Node tests) and `test:invite` (7 Node tests)
-  pass; `npm run check:api` passes; migration tests pass; 2 new Playwright invite specs are
-  typechecked but not run locally due unavailable Chromium.
+- Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); the issue #30
+  branch checkpoint was **699 passed** (mypy 82 source files, 111 Node tests, migration
+  `f4b1c9d2e7a3`). The final combined branch baseline (issue #76 rebased onto main) is
+  **776 passed**, mypy 83 source files, 116 Node tests, and all 18 Playwright E2E specs passed
+  locally with system Chromium 159.0.8154.58.
 - `tests/integration/test_oauth_mcp.py` exercises:
   - Protected Resource Metadata and authorization-server metadata (fields, scopes, endpoints,
     canonical `http://test/mcp/` resource, no-store headers).

@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-27 (issue #44 generated OpenAPI TypeScript contracts + CI sync check, issue #30 household invites and multiple logins per household, issue #38 document attachments for assets, loans and insurance, issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
+**Last updated:** 2026-12-27 (issue #76 portable full household backup/restore ZIP with images & documents in Settings; issue #44 generated OpenAPI TypeScript contracts + CI sync check, issue #30 household invites and multiple logins per household, issue #38 document attachments for assets, loans and insurance, issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -61,9 +61,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **699 tests pass**, `ruff check .`/`ruff check src tests` and `mypy src` clean (82 source files), SPA
+- Verification baseline: **776 tests pass**, `ruff check .`/`ruff check src tests` and `mypy src` clean (83 source files), SPA
   build/typecheck clean, OpenAPI snapshot/generated-TS checks + compile-time API contract
-  guards clean, and navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract/invite Node tests pass (111 Node tests); the Playwright suite defines **16 browser E2E specs** and passed **16/16 locally** with system Chromium 159.0.8154.58 on Alpine Linux (14-test baseline + 2 new invite-flow/mobile specs; CI `e2e` also runs the full suite against temp SQLite with failure traces/screenshots). Latest migration head: `f4b1c9d2e7a3` (16 revisions, 27 application tables; OAuth clients/auth codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents + household_invites; same revision also adds `agent_tokens.created_by_user_id` FK/index/backfill). REST agent tokens use existing `agent_tokens` table plus nullable `created_by_user_id` FK/backfill; per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
+  guards clean, navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract/invite/full-backup Node tests pass (116 Node tests); the Playwright suite defines **18 browser E2E specs** and passed **18/18 locally** with system Chromium 159.0.8154.58 on Alpine Linux (16 main specs including invite-flow/mobile + 2 issue #76 full-backup specs; CI `e2e` also runs the full suite against temp SQLite with failure traces/screenshots). Latest migration head: `f4b1c9d2e7a3` (16 revisions, 27 application tables; OAuth clients/auth codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents + household_invites; same revision also adds `agent_tokens.created_by_user_id` FK/index/backfill). REST agent tokens use existing `agent_tokens` table plus nullable `created_by_user_id` FK/backfill; per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
 
 ---
 
@@ -156,9 +156,10 @@ has 0 page errors, and `docs/VALIDATION.md` records the pass.
 ## 2. Import, export & backup
 
 The database backup scripts (`scripts/backup.sh` / `restore.sh`), application-level JSON
-backup/restore, CSV exports and CSV import for the core, history and family-member modules are
-built. The original Excel sheet importer and CSV import for ledger-entry, snapshot and custom-
-view modules remain planned.
+backup/restore, portable per-household full ZIP backup/restore (ledger + images/documents),
+CSV exports and CSV import for the core, history and family-member modules are built. The
+original Excel sheet importer and CSV import for ledger-entry, snapshot and custom-view
+modules remain planned.
 
 - [ ] **Original Excel sheet importer** *(blocked on a real workbook example / sheet layout)*:
   inspect the user's workbook structure and add a sheet-specific importer (household/owners/
@@ -186,6 +187,7 @@ view modules remain planned.
   and `custom_views`: reuse the existing ledger/snapshot/custom-view service validations,
   household parent resolution, duplicate handling, limits and `import.completed` audit;
   add API/service tests and update `IMPORT_EXPORT.md`/LLD.
+- [x] **Portable full household backup & restore (issue #76, no migration):** `GET /api/v1/backup/full` (owner cookie-session download ZIP: `manifest.json` with format/version/timestamp/entries sizes+SHA-256/media index mappings + `backup.json` + referenced `uploads/` images and `uploads/documents/` files, excluding secrets/other households/global rates), `GET /api/v1/backup/full/config`, `GET /api/v1/backup/full/status`, and `POST /api/v1/restore/full` (owner cookie+CSRF multipart, exact `REPLACE` + current password re-verification, shared rate limit, uses shared #30 owner role gate, replace-only atomic validate/stage/restore with zip-slip/zip-bomb/checksum/content/size limits and DB+file rollback); JSON/CSV export-import and host backup scripts remain distinct; Settings UI card separated from JSON-only/CSV cards with configured limits, progress, destructive warning, typed confirmation/password validation and reload; `docs/IMPORT_EXPORT.md`, `SECURITY.md`, `LLD.md`, `API_AND_MCP.md`, `CONFIGURATION.md`, `DEPLOYMENT.md`, `.env.example`, Node + integration/rollback tests. Review hardening (pre-body auth/rate-limit gate with manual capped form parse + parser-400/semantic-422 docs, EOCD/Zip64 + central-directory stream scan validating record headers/counts and rejecting actual>declared/high-max/malformed/truncated/trailing bytes before ZipFile plus literal 65,535-entry EOCD acceptance and valid Zip64 acceptance, `WT_IMPORT_MAX_BYTES` metadata/manifest caps, auth/metadata read transactions ended before body/worker work with no pooled connection idle-in-transaction (worker `in_transaction()==False` assertions), worker-thread offload without DB session sharing, all-commit-exceptions-ambiguous bounded-retry probe/preserve-with-unconfirmed-audit (including DBAPI do_commit post-commit failure; never using session transaction state as rollback proof; generic non-full JSON import unconfirmed error), global orphan count warnings/status endpoint + symlinked uploads base + UI hidden-iframe direct same-origin download with two-stage same-origin framing headers (`SAMEORIGIN` + CSP `frame-ancestors 'self'` only on `/api/v1/backup/full` success/errors; DENY/none elsewhere, including middleware 500s) and in-page error parsing, OpenAPI multipart schema/error responses, build-time content/read validation, low-ratio stored-entry round trip, iterative JSON max-64 depth guard enforced at build/preflight/restore, extra-path error messages, doc uploaded_by/created_at assertions) added with 35 full-backup backend tests / 5 full-backup Node tests; after rebasing onto main (#30/#44/#80/#83/#88/#89/#91/#92/#103/#104/#105/#107) the combined suite is **776 backend + 116 Node tests** (main 739 + branch 37 backend; 116 Node = main 111 + 5 full-backup) with OpenAPI snapshot/generated TS regenerated and `check:api` clean; suite defines 18 Playwright E2E tests with real-server header checks. Local Chromium E2E passed 18/18 with system Chromium 159.0.8154.58 (including main #30 invite specs, the issue #76 desktop full-backup and 390px mobile full-backup specs).
 - [x] **REST endpoints** (from `docs/LLD.md` §7):
   - [x] `GET /api/v1/export` — full versioned JSON household export (household, owners,
     assets + valuations/disposals/ledgers, loans + schedules/payments, insurance/premiums,
@@ -203,7 +205,10 @@ view modules remain planned.
 - [x] **Import/Export UI** in Settings: download JSON backup, CSV module export, upload JSON
   import with merge/replace selection and typed `replace` confirmation, plus CSV import for
   eight modules (module select/hints, template download, preview counts/errors/warnings,
-  confirm import, busy/error/success states); links to backup docs.
+  confirm import, busy/error/success states); issue #76 adds a distinct full backup card
+  (download ZIP with images/documents, restore `.zip` with destructive warning, exact
+  `REPLACE` + current password, progress/error/success and reload, owner-only); links to
+  backup docs.
 - [x] Tests: JSON round-trip, merge/replace, invalid files/atomic replace, locked snapshots,
   formula-injection guard, tenant isolation, audit events; CSV templates/preview vs commit,
   row errors, atomic rollback (including prepayment schedule/EMI rollback), owner/parent
@@ -215,9 +220,10 @@ view modules remain planned.
   `docs/IMPORT_EXPORT.md` and linked in `docs/README.md`; endpoint catalogue updated.
 
 **Done when:** a user can migrate their existing sheet via a tested path and can download a
-portable JSON/CSV backup and restore it safely. JSON backup/restore, CSV exports and CSV
-import for assets/valuations/loans/loan_payments/insurance/premiums/income/owners are built;
-the original Excel sheet importer (awaiting a workbook example) and CSV import for
+portable JSON/full/CSV backup and restore it safely. JSON backup/restore, portable full
+backup/restore with images/documents, CSV exports and CSV import for
+assets/valuations/loans/loan_payments/insurance/premiums/income/owners are built; the
+original Excel sheet importer (awaiting a workbook example) and CSV import for
 business/investment transactions, snapshots and custom views remain.
 
 ---

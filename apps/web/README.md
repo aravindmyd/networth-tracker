@@ -44,6 +44,7 @@ npm run test:classes  # asset class labels/defaults/group/override tests (Node)
 npm run test:ledger  # member investment sub-ledger helper tests (Node)
 npm run test:summary  # Assets summary filter/search, signed gain/loss and XIRR card helpers (Node)
 npm run test:deposits  # FD/RD deposit summary/preview BigInt tests (Node)
+npm run test:fullbackup  # full backup UI validation/limit helper tests (Node)
 npm run test:e2e    # Playwright browser E2E against built single-port app (temp SQLite)
 npm run preview     # serve dist/ on :4173 with API/MCP proxy
 ```
@@ -75,7 +76,7 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 - `scripts/run-e2e.mjs` — builds the SPA, starts FastAPI on a free loopback port with temp SQLite/uploads and runs Playwright, then cleans up
 - `scripts/generate-api.mjs` — regenerates/checks `openapi.json`-derived contracts with `swagger-typescript-api`
 - `playwright.config.ts` + `e2e/` — Playwright config/fixtures and specs (`setup`, desktop `chromium`, `mobile-chromium`); auth state/reports/traces are gitignored
-- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary, deposit, API-contract and invite tests (`npm test` runs all); `tests/types/apiContract.ts` is a compile-time enum/nullability/dictionary guard included by `tsconfig.json`
+- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary, deposit, full-backup helper, API-contract and invite tests (`npm test` runs all); `tests/types/apiContract.ts` is a compile-time enum/nullability/dictionary/full-backup guard included by `tsconfig.json`
 
 ## Browser E2E
 
@@ -107,7 +108,9 @@ contexts. Failures write gitignored `test-results/` (trace/screenshot) and
 `playwright-report/`; `e2e/.auth/` and report paths are explicitly excluded from the sdist.
 Coverage spans auth (register, login/wrong password, logout, client-side forgot/reset
 validation, change password), assets, loans, insurance, business/investment ledgers, custom
-views/income/metal override, REST/MCP smoke, keyboard basics and 390px mobile flows. See
+views/income/metal override, portable full backup download/restore with images/documents and
+destructive confirmation/password validation, REST/MCP smoke, keyboard basics and 390px mobile
+flows (including full backup preflight/direct download and card layout). See
 [`docs/DEVELOPMENT.md`](../../docs/DEVELOPMENT.md#browser-e2e).
 
 ## PWA / offline

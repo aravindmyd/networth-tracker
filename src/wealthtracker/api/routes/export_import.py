@@ -16,17 +16,12 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
-from wealthtracker.api.deps import (
-    get_current_owner,
-    get_current_session,
-    get_current_user,
-    get_session,
-)
+from wealthtracker.api.deps import get_current_owner, get_current_user, get_session
 from wealthtracker.auth.passwords import verify_password
 from wealthtracker.auth.rate_limit import full_restore_rate_limiter, normalize_client_ip
 from wealthtracker.config import Settings
 from wealthtracker.db import session_factory
-from wealthtracker.models import User, UserSession
+from wealthtracker.models import User
 from wealthtracker.schemas import (
     FULL_RESTORE_CONFIRMATION,
     CsvImportResult,
@@ -233,14 +228,6 @@ async def import_household(
     )
 
 
-def _require_owner(user: User) -> None:
-    if user.role != "owner":
-        raise HTTPException(
-            status_code=403,
-            detail="Only the household owner can download or restore full backups",
-        )
-
-
 _FULL_RESTORE_FAILED_SUMMARY = "Full household backup restore failed; no changes were saved"
 _FULL_RESTORE_UNCONFIRMED_SUMMARY = (
     "Full household backup restore outcome unconfirmed; manual verification is needed "
@@ -350,12 +337,11 @@ def _stream_and_remove(path: Path) -> Iterator[bytes]:
 
 @router.get("/backup/full/config", response_model=FullBackupConfigOut)
 async def full_backup_config(
-    pair: tuple[User, UserSession] = Depends(get_current_session),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> FullBackupConfigOut:
     """Return configured full backup limits and orphan count (owner cookie session)."""
-    user, _ = pair
-    _require_owner(user)
+    del user
     settings = Settings()
     await _end_read_transaction(session)
     orphan_count = await full_backup_service.orphan_upload_file_count(
@@ -372,12 +358,10 @@ async def full_backup_config(
 
 @router.get("/backup/full/status", response_model=FullBackupStatusOut)
 async def full_backup_status(
-    pair: tuple[User, UserSession] = Depends(get_current_session),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> FullBackupStatusOut:
     """Owner-only preflight status for the direct full-backup download link."""
-    user, _ = pair
-    _require_owner(user)
     household_id = user.household_id
     settings = Settings()
     await _end_read_transaction(session)
@@ -406,12 +390,10 @@ async def full_backup_status(
     },
 )
 async def download_full_backup(
-    pair: tuple[User, UserSession] = Depends(get_current_session),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> StreamingResponse:
     """Download a full household backup ZIP including uploaded images and documents."""
-    user, _ = pair
-    _require_owner(user)
     household_id = user.household_id
     actor = user.name or user.email
     settings = Settings()
@@ -462,7 +444,7 @@ async def download_full_backup(
 )
 async def restore_full_backup(
     request: Request,
-    pair: tuple[User, UserSession] = Depends(get_current_session),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> ImportResult:
     """Atomically restore a full household backup ZIP (destructive replace).
@@ -472,8 +454,6 @@ async def restore_full_backup(
     uploads are closed in ``finally``. Requires the exact typed confirmation REPLACE and the
     current account password. Entire archive validation/staging precedes any mutation.
     """
-    user, _ = pair
-    _require_owner(user)
     household_id = user.household_id
     settings = Settings()
     actor = user.name or user.email
