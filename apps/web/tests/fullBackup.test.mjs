@@ -5,6 +5,7 @@ import {
   FULL_RESTORE_CONFIRMATION,
   formatFullBackupLimit,
   fullBackupLimitsSummary,
+  orphanUploadWarning,
   validateFullRestoreForm,
 } from '../src/fullBackup.ts';
 
@@ -36,6 +37,20 @@ test('full backup limits summary includes every configured hard limit', () => {
   assert.match(
     fullBackupLimitsSummary(DEFAULT_FULL_BACKUP_LIMITS),
     /archive up to 512 MB, 1 GB total uncompressed, 10,000 files and a 100:1/,
+  );
+});
+
+test('orphan upload warnings surface omitted unreferenced files without names', () => {
+  assert.equal(orphanUploadWarning(0), null);
+  assert.equal(orphanUploadWarning(-1), null);
+  assert.equal(orphanUploadWarning(Number.NaN), null);
+  assert.equal(
+    orphanUploadWarning(1),
+    '1 unreferenced upload file found in storage is omitted from full backups. Run cleanup-uploads to remove it.',
+  );
+  assert.equal(
+    orphanUploadWarning(3),
+    '3 unreferenced upload files found in storage are omitted from full backups. Run cleanup-uploads to remove them.',
   );
 });
 

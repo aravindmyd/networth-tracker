@@ -36,7 +36,9 @@ to production; production startup refuses insecure values.
 | `WT_FULL_BACKUP_MAX_BYTES` | `536870912` | Maximum portable full household backup ZIP size in bytes for both download output and restore upload (1 KiB–4 GiB; default 512 MiB). Restore request-body middleware cap is this value + 1 MiB multipart overhead; the uploaded ZIP itself is also checked against the exact archive limit (HTTP 413). Exposed via `GET /api/v1/backup/full/config`. |
 | `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` | `1073741824` | Maximum total uncompressed bytes in a full backup ZIP (manifest + backup JSON + media; 1 KiB–8 GiB; default 1 GiB). Declared header totals and actual streamed/decompressed bytes are counted; over-limit returns 413 before any live mutation. |
 | `WT_FULL_BACKUP_MAX_FILES` | `10000` | Maximum ZIP entries in a full backup including `manifest.json` and `backup.json` (2–100000; default 10,000). Download creation and restore reject over-limit archives with 413. |
-| `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` | `100` | Maximum allowed uncompressed:compressed ratio per ZIP entry and archive-wide for full backup restore zip-bomb protection (1–1000; default 100:1). Exceeding it returns 413 before manifest/backup parsing. |
+| `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` | `100` | Maximum allowed uncompressed:compressed ratio per ZIP entry and archive-wide for full backup restore zip-bomb protection (1–1000; default 100:1). Exceeding it returns 413 before manifest/backup parsing. Server-created full backups store every entry uncompressed (`ZIP_STORED`, ratio 1.0) so they always restore under any configured ratio (including `1`). |
+
+Full backup EOCD/Zip64 metadata is pre-scanned before `ZipFile` to reject oversized declared entry counts/central directories; `manifest.json` is capped by `min(WT_FULL_BACKUP_MAX_BYTES, WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES, 64 KiB + 1024 bytes × WT_FULL_BACKUP_MAX_FILES)`; and `backup.json` is capped by `WT_IMPORT_MAX_BYTES`. `GET /api/v1/backup/full/config` and `/backup/full/status` expose limits, preflight issues/readiness and a global count of unreferenced (orphan) upload files for the Settings UI.
 
 `tzdata` is a runtime dependency so `ZoneInfo("Asia/Kolkata")` works in slim images without OS tzdata packages.
 
@@ -59,7 +61,7 @@ See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
 | `WT_SESSION_TTL_DAYS` | `14` | Web session lifetime (days). |
 | `WT_FORCE_HTTPS` | blank | Redirect plain HTTP to HTTPS and emit HSTS. Blank means `true` in production and `false` in development. Override with `true`/`false`. |
 | `WT_ALLOWED_ORIGINS` | empty | Comma-separated extra browser origins allowed for unsafe `/api/v1/*` requests. Same-origin requests always pass; development also allows the local Vite origins (`localhost`/`127.0.0.1` ports 5173 and 4173). |
-| `WT_IMPORT_MAX_BYTES` | `10485760` | Maximum JSON/CSV import request body size in bytes (10 MiB default). Oversized POSTs to `/api/v1/import` and `/api/v1/import/{module}.csv` return HTTP 413 before parsing. |
+| `WT_IMPORT_MAX_BYTES` | `10485760` | Maximum JSON/CSV import request body size in bytes (10 MiB default). Oversized POSTs to `/api/v1/import` and `/api/v1/import/{module}.csv` return HTTP 413 before parsing. Also caps full-backup `backup.json` metadata bytes before reading/parsing it on build and restore (over-limit HTTP 413), avoiding multi-gigabyte JSON memory use. |
 | `WT_AUTH_MAX_LOGIN_ATTEMPTS` | `5` | Failed sign-in attempts allowed per client IP + email within the window before HTTP 429 (1–10,000). |
 | `WT_AUTH_LOGIN_WINDOW_SECONDS` | `300` | Sliding window (seconds) for failed-login throttling (1–86,400). Uses the shared Redis store when `WT_RATE_LIMIT_REDIS_URL` is set; otherwise bounded in-process single-worker fallback. |
 | `WT_PASSWORD_RESET_TTL_MIN` | `30` | Password-reset token lifetime in minutes (1–1440). Tokens are single-use, stored only as SHA-256 hashes, and invalidated after a successful reset. |

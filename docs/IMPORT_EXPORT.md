@@ -29,17 +29,26 @@ rates are never exported or changed.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/backup/full` | Stream a versioned ZIP download (`Content-Disposition: attachment; filename="wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip"`; `application/zip`) |
-| `GET` | `/api/v1/backup/full/config` | Configured archive/depth limits for the Settings UI (owner cookie session) |
-| `POST` | `/api/v1/restore/full` | Multipart restore (`file` = `.zip`, `confirmation` = exact `REPLACE`, `password` = current account password) |
+| `GET` | `/api/v1/backup/full` | Owner-only cookie-session streamed ZIP download (`Content-Disposition: attachment; filename="wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip"`; `application/zip`; response header `X-WealthTracker-Omitted-Orphan-Files` reports omitted unreferenced upload count) |
+| `GET` | `/api/v1/backup/full/config` | Owner-only cookie-session configured archive/depth limits plus `orphan_upload_files` count for the Settings UI |
+| `GET` | `/api/v1/backup/full/status` | Owner-only cookie-session preflight (`ready`, `issues`, `orphan_upload_files`) used before direct browser download |
+| `POST` | `/api/v1/restore/full` | Owner-only cookie-session + CSRF multipart restore (`file` = `.zip`, `confirmation` = exact `REPLACE`, `password` = current account password) |
 
-All three endpoints require a **cookie session** (`wt_session`) and reject any
+All four endpoints require a **cookie session** (`wt_session`) and reject any
 `Authorization` header (Bearer agent tokens are not accepted; HTTP 401 `"Session
-authentication required"`). Download, config and restore require the `owner` role (HTTP 403 for other roles). Restore also requires the normal double-submit `X-CSRF-Token` header + same-origin
-`Origin` check (403 otherwise), its request body is capped by middleware at
-`WT_FULL_BACKUP_MAX_BYTES + 1 MiB` multipart overhead (413 before parsing), and the uploaded
-ZIP itself must not exceed `WT_FULL_BACKUP_MAX_BYTES` (413). Missing/invalid form fields
-return a sanitized 422 that never echoes the password.
+authentication required"`). They require the `owner` role (HTTP 403 for other roles).
+Restore requires the normal double-submit `X-CSRF-Token` header + same-origin `Origin`
+check (403 otherwise). **Auth, owner and rate-limit checks run before the request body is
+read**: the route declares no `File`/`Form` parameters; it manually parses
+`request.form(max_files=1, max_fields=3)` only after the pre-parse rate-limit decision
+(consuming one attempt so password guessing is blocked before body read), rejects
+non-multipart content types without reading, and closes every uploaded `UploadFile` in
+`finally`. The request-body middleware still caps declared/streamed bodies at
+`WT_FULL_BACKUP_MAX_BYTES + 1 MiB` multipart overhead (413 before the app reads them), and the
+uploaded ZIP itself must not exceed `WT_FULL_BACKUP_MAX_BYTES` (413). Validation/confirmation/
+password mismatches after parsing return clear errors (400); malformed/missing/duplicate/
+unknown form fields return sanitized 422 responses that never echo the password. Anonymous,
+non-owner and rate-limited requests are rejected before any body read.
 
 Destructive restore is **replace-only** and requires:
 
@@ -74,12 +83,15 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/restore/full" \
 ### Archive format (version 1)
 
 Filename: `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip` (UTC timestamp). The ZIP contains
-only regular files, no directory/symlink/device entries:
+only regular files, no directory/symlink/device entries. All entries are written
+`ZIP_STORED` (ratio 1.0) by this server so a downloaded archive always passes restore under
+the same `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` (including `1`), while uploaded third-party
+archives still face compression-ratio limits:
 
 | Entry | Contents |
 |---|---|
-| `manifest.json` | Format `wealthtracker.full_backup`, `version: 1`, `created_at` UTC timestamp, `backup` ref (`path: "backup.json"`, format `wealthtracker.export`, version `1`, size, SHA-256), `entries` (every non-manifest file with path, kind `backup`/`asset_image`/`entity_document`, byte size, lowercase SHA-256) and `media` mappings |
-| `backup.json` | Existing versioned household JSON export (same `format: "wealthtracker.export"`, `version: 1` shape as `GET /api/v1/export`; attachment metadata only, never binaries) |
+| `manifest.json` | Format `wealthtracker.full_backup`, `version: 1`, `created_at` UTC timestamp, `backup` ref (`path: "backup.json"`, format `wealthtracker.export`, version `1`, size, SHA-256), `entries` (every non-manifest file with path, kind `backup`/`asset_image`/`entity_document`, byte size, lowercase SHA-256), `media` mappings and optional `warnings` (e.g. count-only unreferenced upload omission; no filenames/paths) |
+| `backup.json` | Existing versioned household JSON export (same `format: "wealthtracker.export"`, `version: 1` shape as `GET /api/v1/export`; attachment metadata only, never binaries). Capped at `WT_IMPORT_MAX_BYTES` (default 10 MiB) on build/restore |
 | `uploads/<32-hex>.<jpg\|png\|webp>` | Asset image binary referenced by this household (original stored UUID filename) |
 | `uploads/documents/<32-hex>.<pdf\|jpg\|png\|webp\|txt>` | Entity document binary referenced by an asset, loan or insurance policy of this household |
 
@@ -107,9 +119,16 @@ using array positions in export order (assets/loans/policies ordered by id, imag
   "media": [
     {"kind": "asset_image", "path": "uploads/<uuid>.png", "asset_index": 0, "image_index": 0},
     {"kind": "entity_document", "path": "uploads/documents/<uuid>.pdf", "entity_type": "asset", "entity_index": 0, "document_index": 0}
-  ]
+  ],
+  "warnings": []
 }
 ```
+
+`manifest.json` is bounded by `min(WT_FULL_BACKUP_MAX_BYTES,
+WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES, 64 KiB + 1024 bytes × WT_FULL_BACKUP_MAX_FILES)`
+(default ~10.3 MiB at 10,000 files; ~66 KiB at the minimum 2 files), checked before reading
+it at restore and during build so manifest memory cannot grow independently of the configured
+file limit.
 
 `entity_type` is `asset`, `loan` or `insurance_policy`. Every image/document metadata entry in
 `backup.json` must have exactly one media mapping and every mapping must point at an existing
@@ -117,9 +136,9 @@ export entity + metadata index; missing, extra or duplicate mappings are rejecte
 exports keep their existing metadata-only/skip semantics (JSON import still skips image and
 document metadata with `skipped.asset_images`/`skipped.entity_documents`; CSV omits media).
 Full backup creation includes only files referenced by the authenticated household's metadata
-(other households' files and unreferenced/orphan upload files are excluded); if a referenced
-stored file is missing or its size disagrees with metadata, download fails clearly with 400 and
-does not mutate the ledger or uploads.
+(other households' files and unreferenced/orphan upload files are excluded and counted as
+above); if a referenced stored file is missing, size-mismatched, unreadable or fails content
+validation, download fails clearly with 400/415 and does not mutate the ledger or uploads.
 
 ### Hard limits and configuration
 
@@ -132,30 +151,50 @@ Limits apply to both download creation and upload restore (all configurable, see
 | `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` | `1073741824` (1 GiB) | 1 KiB–8 GiB | Sum of declared and actual uncompressed entry bytes (manifest + backup JSON + media); over-limit → 413 |
 | `WT_FULL_BACKUP_MAX_FILES` | `10000` | 2–100000 | Total ZIP entries including `manifest.json`/`backup.json`; over-limit → 413 |
 | `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` | `100` | 1–1000 | Maximum uncompressed:compressed ratio per entry and archive-wide (zip-bomb guard); over-limit → 413 |
+| `WT_IMPORT_MAX_BYTES` (existing) | `10485760` (10 MiB) | positive integer | Separately caps full backup `backup.json` metadata on build/restore (before loading into memory); over-limit → 413 |
+| Manifest cap (derived) | 64 KiB + 1 KiB × max files (clamped by archive/uncompressed caps) | — | Caps `manifest.json` bytes before parsing; over-limit → 413 |
 
-Per-media content/size validation uses the existing upload rules: images must be JPEG/PNG/WebP
-magic-validated and within `WT_UPLOAD_MAX_IMAGE_BYTES` (default 5 MiB, 413 when too large);
-documents must be PDF/JPEG/PNG/WebP/safe UTF-8 text validated incrementally from the staged
-file and within `WT_UPLOAD_MAX_DOCUMENT_BYTES` (default 10 MiB; 413 when too large). Media
-`content_type` and `size_bytes` in `backup.json` must match the actual validated file; a
-mismatch is rejected with 400/415. Manifest/backup schema failures return 422; corrupt or
-unsafe archives and business-rule mismatches return 400.
+Per-media content/size validation uses the existing upload rules **both when building and
+restoring**: images must be JPEG/PNG/WebP magic-validated via `asset_images.validate_image_file`
+(disk first-bytes, no full-image buffering) and within `WT_UPLOAD_MAX_IMAGE_BYTES` (default
+5 MiB, 413 when too large); documents must be PDF/JPEG/PNG/WebP/safe UTF-8 text validated
+incrementally from disk and within `WT_UPLOAD_MAX_DOCUMENT_BYTES` (default 10 MiB; 413 when
+too large). Media `content_type` and `size_bytes` in `backup.json` must match the actual
+validated file; mismatches are rejected with 400/415. During backup build, missing,
+size-mismatched, unreadable or same-size invalid-content stored files fail clearly (400/415)
+and never produce a partial download. **Error statuses:** malformed JSON, corrupt/unsafe ZIP
+entries, format/version mismatches, checksum/media mismatches and business-rule validation
+return 400; manifest/backup JSON *schema* validation failures return 422; over-limit sizes/
+counts/ratios/manifest/backup metadata return 413; unsupported media content types/signatures
+return 415.
 
 ### Safety, validation and atomic rollback
 
 Restore validates the **entire** archive and stages every media file in a private temporary
 directory before touching the live database or `WT_UPLOADS_DIR`:
 
+- **ZIP metadata pre-scan before opening `ZipFile`/`infolist()`:** the EOCD (and Zip64 EOCD +
+  locator when used) is parsed from a bounded tail read first. Declared entry count above
+  `WT_FULL_BACKUP_MAX_FILES`, inconsistent/out-of-bounds central-directory size/offset, a
+  central directory larger than the configured entry-bound metadata allowance, multi-disk
+  archives, or sentinel/truncated Zip64 metadata are rejected (413/400) **without
+  materializing millions of `ZipInfo` objects**. After opening, the actual infolist count must
+  equal the pre-scanned count.
 - ZIP structure: rejects corrupt archives, encrypted entries, unsupported compression,
   non-regular entries (directories, symlinks, devices), duplicate names, empty archives,
   path traversal (`..`), leading `/`, backslashes, drive/colon paths, control characters,
   dot/reserved entries and unexpected files; **zip-slip/zip-bomb safe** (limits above; never
-  extracts by untrusted path — staged files get sequential internal names).
-- Manifest/entries/checksums: manifest must be valid JSON with format/version 1, backup/file
-  entries must match the exact ZIP member set (no extra/missing/duplicate entries), declared
-  sizes and SHA-256 checksums are verified while streaming/decompressing each entry with
-  actual-byte caps, and `backup.json` must be a valid `ExportPayload` with format/version 1
-  passing the same validation as JSON import.
+  extracts by untrusted path — staged files get sequential internal names). Restore errors
+  name offending manifest/missing/unexpected paths, duplicate/reserved entry paths and
+  extra/orphan media paths.
+- Manifest/entries/checksums: manifest must be valid JSON within the derived manifest cap with
+  format/version 1; JSON parsing pre-scans nesting depth iteratively (max 64) and catches
+  `RecursionError` so deeply nested JSON returns a clear 400 instead of a 500/stack crash.
+  Backup/file entries must match the exact ZIP member set (no extra/missing/duplicate
+  entries), declared sizes and SHA-256 checksums are verified while streaming/decompressing
+  each entry with actual-byte caps, and `backup.json` (header-checked and read only up to
+  `WT_IMPORT_MAX_BYTES`) must be a valid `ExportPayload` with format/version 1 passing the
+  same validation as JSON import.
 - Media: every metadata entry in `backup.json` must have exactly one matching media file with
   consistent size/content type; image/document bytes are validated with the existing upload
   validators (magic bytes, declared/MIME match, size, safe plain text, allowlists); missing or
@@ -166,12 +205,36 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
   households' ledgers/files are untouched. Image/document metadata rows are recreated with new
   ids (preserving original name, content type, size, sort order, uploader and created time) and
   stored under new random UUID filenames; the UI shows them after reload.
-- Atomicity: new media files are installed with `O_EXCL`/private `0600` permissions before the
-  single DB transaction commits. If validation, file installation or the DB commit/import
-  fails, the transaction rolls back, newly installed files are unlinked and old household rows
-  and files remain intact (old files are deleted only after the commit succeeds). Staging
-  directories and uploaded temp files are cleaned in all success/failure paths. Restore is
-  replace-only; there is no merge mode.
+- **Threading/DB transaction boundary:** ZIP pre-scan/extraction, media validation and hashing,
+  backup ZIP writing, and media installation/cleanup run in worker threads via
+  `anyio.to_thread.run_sync(..., abandon_on_cancel=False)` without ever touching the async DB
+  session; async DB reads/writes stay on the event loop. Restore validates/stages and installs
+  validated new files before the DB transaction starts, so media copies do not hold an open
+  transaction. Concurrent backups/restores share the worker thread pool (anyio default ~40)
+  and disk/CPU; SQLite serializes writes and PostgreSQL row locks serialize imports per
+  household, but large media copies/hashes can occupy a worker and disk I/O for the duration.
+- **Atomicity and ambiguous commit/cancellation:** new media files are installed with
+  `O_EXCL`/private `0600` permissions before the DB transaction commits. If validation, file
+  installation or a definite commit failure occurs, the transaction is rolled back, newly
+  installed files are unlinked and old household rows/files remain intact (old files are
+  deleted only after a confirmed commit). Rollback failure does not skip file cleanup; the
+  session is closed and cleanup still runs. If a commit acknowledgement fails ambiguously
+  (e.g. PostgreSQL committed but the connection dropped), a fresh DB session verifies whether
+  the new `household.full_restore_completed` row/restored media committed: if committed, newly
+  installed files are preserved (not deleted) and the restore is treated as successful; if
+  definitely not committed, rollback/cleanup proceeds; if the probe itself fails, newly
+  installed files are **preserved for reconciliation** (orphan cleanup can remove them later)
+  and a clear 400 says completion could not be confirmed, avoiding rows pointing to missing
+  files. Cancellation/`BaseException` during commit/install rolls back where possible and
+  cleans installed files; if cancellation follows an already-committed commit, committed
+  files are preserved. Cancellation during upload spooling or archive preparation removes temp
+  upload/staging files. Restore is replace-only; there is no merge mode.
+- **Orphan live uploads:** files matching this app's UUID image/document naming conventions
+  that are not referenced by any household metadata are counted globally (other households'
+  referenced files are not orphans). They are omitted from archives; build records a
+  count-only manifest warning (no paths/filenames), sets
+  `X-WealthTracker-Omitted-Orphan-Files` on download, and surfaces `orphan_upload_files` via
+  config/status for the UI warning. `cleanup-uploads` can remove them.
 - Response: `ImportResult` with `mode: "replace"`, `household_updated: true`, counts in
   `imported` (including `asset_images`/`entity_documents`), and a
   `"Full backup restored: ..."` message.
@@ -624,14 +687,18 @@ Response example:
 
 **Settings → Import & export** provides separate cards:
 
-- **Full backup (with images & documents)** — download a portable ZIP of this household
-  (ledger JSON + all uploaded images/documents) with busy/progress/error/success feedback and
-  the configured hard-limit explanation (from `GET /api/v1/backup/full/config`). Restore
-  selects a `.zip`, shows a destructive-replace warning, requires typing exact `REPLACE` and
-  the current account password, uploads with progress, shows validation/server errors and
-  reloads household data with a summary notice on success. Only the owner can use these
-  controls; non-owners see an explanatory note with disabled actions. The card is responsive
-  at 1440/1280/1024/768/390px with accessible labels, hints, focus movement to invalid fields
+- **Full backup (with images & documents)** — shows the configured hard-limit explanation and
+  an orphan-upload warning (count only) from `GET /api/v1/backup/full/config`. **Download full
+  backup** first calls `GET /api/v1/backup/full/status` (preflight checks stored files/content/
+  limits); if ready it triggers a direct same-origin download via an `<a href="/api/v1/backup/full">`
+  click so the browser streams the ZIP to disk without a JS Blob/full-memory buffer, and shows
+  a "download started" notice (including omitted orphan count when >0). Preflight failures
+  show clear errors without starting a download. Restore selects a `.zip`, shows a
+  destructive-replace warning, requires typing exact `REPLACE` and the current account
+  password, uploads with progress, shows validation/server errors and reloads household data
+  with a summary notice on success. Only the owner can use these controls; non-owners see an
+  explanatory note with disabled actions. The card is responsive at
+  1440/1280/1024/768/390px with accessible labels, hints, focus movement to invalid fields
   and no horizontal overflow.
 - **JSON backup (no media)** — download the JSON-only ledger export (attachment metadata only).
 - **JSON import (no media)** — choose a `.json` backup, pick **Merge** or **Replace** (replace

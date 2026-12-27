@@ -89,6 +89,43 @@ def validate_image_upload(
     return detected_mime, _MIME_EXT[detected_mime], sanitize_original_name(original_name, ext)
 
 
+def validate_image_file(
+    path: Path,
+    *,
+    declared_content_type: str | None,
+    original_name: str | None,
+    max_bytes: int,
+) -> tuple[str, str, str]:
+    """Validate an image file from disk without loading its full contents into memory."""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise ImageUploadError("could not read image upload") from exc
+    if size <= 0:
+        raise ImageUploadError("image file is empty")
+    if size > max_bytes:
+        limit_mb = max_bytes / (1024 * 1024)
+        limit_label = f"{limit_mb:g} MB"
+        raise ImageTooLargeError(f"each image must be at most {limit_label}")
+    try:
+        with path.open("rb") as handle:
+            first = handle.read(12)
+    except OSError as exc:
+        raise ImageUploadError("could not read image upload") from exc
+    detected = detect_image_type(first)
+    if detected is None:
+        raise UnsupportedImageTypeError("only JPEG, PNG and WebP images are supported")
+    detected_mime, ext = detected
+    declared = (declared_content_type or "").split(";", 1)[0].strip().lower()
+    declared = _MIME_ALIASES.get(declared, declared)
+    if declared:
+        if declared not in _ALLOWED_MIME:
+            raise UnsupportedImageTypeError("only JPEG, PNG and WebP images are supported")
+        if declared != detected_mime:
+            raise ImageUploadError("image content does not match its declared content type")
+    return detected_mime, _MIME_EXT[detected_mime], sanitize_original_name(original_name, ext)
+
+
 def _uploads_base(uploads_dir: str | Path) -> Path:
     base = Path(uploads_dir).expanduser().resolve()
     if base.exists() and not base.is_dir():

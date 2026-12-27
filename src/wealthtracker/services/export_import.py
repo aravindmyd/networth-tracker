@@ -32,10 +32,12 @@ from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import delete, select
+import anyio
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.config import Settings
+from wealthtracker.db import session_factory
 from wealthtracker.domain.amortization import (
     MAX_LOAN_TENURE_MONTHS,
     ScheduleLine,
@@ -190,18 +192,31 @@ class MediaRestorePlan:
         self.uploads_dir = Path(uploads_dir)
         self.files = list(files)
         self._installed: list[Path] = []
+        self._install_complete = False
+        self._preserve_installed = False
         self._by_entity: dict[tuple[str, int], list[StagedMediaFile]] = {}
         for item in self.files:
             self._by_entity.setdefault((item.entity_type, item.entity_index), []).append(item)
+
+    @property
+    def is_installed(self) -> bool:
+        return self._install_complete
 
     def files_for(
         self, entity_type: Literal["asset", "loan", "insurance_policy"], entity_index: int
     ) -> list[StagedMediaFile]:
         return self._by_entity.get((entity_type, entity_index), [])
 
+    def preserve_installed(self) -> None:
+        """Keep newly installed files on disk for reconciliation (ambiguous commit)."""
+        self._preserve_installed = True
+
     def install(self) -> None:
         """Copy validated staged files into the live uploads tree with private permissions."""
+        if self._install_complete:
+            return
         if not self.files:
+            self._install_complete = True
             return
         base = self.uploads_dir.expanduser().resolve()
         if base.exists() and not base.is_dir():
@@ -239,13 +254,99 @@ class MediaRestorePlan:
                 raise
             with contextlib.suppress(OSError):
                 os.chmod(target, 0o600)
+        self._install_complete = True
 
     def cleanup_installed(self) -> None:
         """Remove only files newly installed by this plan (never pre-existing files)."""
+        if self._preserve_installed:
+            self._installed.clear()
+            self._install_complete = False
+            return
         for path in reversed(self._installed):
             with contextlib.suppress(OSError):
                 path.unlink(missing_ok=True)
         self._installed.clear()
+        self._install_complete = False
+
+
+async def _rollback_session_best_effort(session: AsyncSession) -> bool:
+    """Roll back (or close) a request session; never masks the original error."""
+    with anyio.CancelScope(shield=True):
+        try:
+            await session.rollback()
+            return True
+        except Exception:
+            try:
+                await session.close()
+                return True
+            except Exception:
+                return False
+    return False
+
+
+async def _cleanup_installed_media(media_plan: MediaRestorePlan | None) -> None:
+    if media_plan is None:
+        return
+    with anyio.CancelScope(shield=True):
+        try:
+            await anyio.to_thread.run_sync(
+                media_plan.cleanup_installed, abandon_on_cancel=False
+            )
+        except Exception:
+            with contextlib.suppress(Exception):
+                media_plan.cleanup_installed()
+
+
+async def _rollback_and_cleanup_media(
+    session: AsyncSession, media_plan: MediaRestorePlan | None
+) -> None:
+    with anyio.CancelScope(shield=True):
+        await _rollback_session_best_effort(session)
+        await _cleanup_installed_media(media_plan)
+
+
+async def _verify_restore_commit(
+    household_id: int,
+    completion_event_id: int | None,
+    media_plan: MediaRestorePlan | None,
+) -> Literal["committed", "not_committed", "unknown"]:
+    """Check whether a commit whose acknowledgement failed actually persisted.
+
+    Uses a fresh DB session so an ambiguous connection drop is not treated as rollback. If
+    the probe itself fails, returns ``unknown`` so callers preserve newly installed files
+    instead of deleting files that committed rows may reference.
+    """
+    try:
+        with anyio.CancelScope(shield=True):
+            probe_factory = session_factory()
+            async with probe_factory() as probe:
+                if completion_event_id is not None:
+                    found = await probe.scalar(
+                        select(ActivityEvent.id).where(
+                            ActivityEvent.id == completion_event_id,
+                            ActivityEvent.household_id == household_id,
+                            ActivityEvent.action == "household.full_restore_completed",
+                        )
+                    )
+                    return "committed" if found is not None else "not_committed"
+                if media_plan is not None and media_plan.files:
+                    filenames = [item.filename for item in media_plan.files]
+                    image_count = await probe.scalar(
+                        select(func.count())
+                        .select_from(AssetImage)
+                        .where(AssetImage.filename.in_(filenames))
+                    )
+                    doc_count = await probe.scalar(
+                        select(func.count())
+                        .select_from(EntityDocument)
+                        .where(EntityDocument.filename.in_(filenames))
+                    )
+                    if (image_count or 0) + (doc_count or 0) > 0:
+                        return "committed"
+                return "not_committed"
+    except BaseException:
+        return "unknown"
+    return "unknown"
 
 
 def _has_real_estate_rate_details(details: object) -> bool:
@@ -2344,8 +2445,9 @@ async def import_payload(
             source="web",
             after={"mode": mode, "imported": imported, "skipped": skipped},
         )
+        completion_event: ActivityEvent | None = None
         if full_restore_audit:
-            await record_activity(
+            completion_event = await record_activity(
                 session,
                 household_id=household_id,
                 action="household.full_restore_completed",
@@ -2359,34 +2461,80 @@ async def import_payload(
                 after={
                     "imported": {
                         key: imported[key]
-                        for key in ("assets", "loans", "insurance_policies", "asset_images", "entity_documents")
+                        for key in (
+                            "assets",
+                            "loans",
+                            "insurance_policies",
+                            "asset_images",
+                            "entity_documents",
+                        )
                         if key in imported
                     }
                 },
             )
         await session.flush()
-        if media_plan is not None:
+        if media_plan is not None and not media_plan.is_installed:
             try:
-                media_plan.install()
+                await anyio.to_thread.run_sync(media_plan.install, abandon_on_cancel=False)
             except OSError as exc:
                 raise DomainError(
                     "could not store restored upload files; no changes were saved"
                 ) from exc
-        await session.commit()
+        committed = False
+        pending_commit_exception: BaseException | None = None
+        try:
+            await session.commit()
+            committed = True
+        except BaseException as commit_exc:
+            rolled_back = await _rollback_session_best_effort(session)
+            if rolled_back:
+                outcome = await _verify_restore_commit(
+                    household_id,
+                    completion_event.id if completion_event is not None else None,
+                    media_plan,
+                )
+            else:
+                outcome = "unknown"
+            if outcome == "committed":
+                committed = True
+                if not isinstance(commit_exc, Exception):
+                    pending_commit_exception = commit_exc
+                    if media_plan is not None:
+                        media_plan.preserve_installed()
+            elif outcome == "not_committed":
+                raise commit_exc
+            else:
+                if media_plan is not None:
+                    media_plan.preserve_installed()
+                raise DomainError(
+                    "restore completion could not be confirmed; newly copied files were preserved "
+                    "for reconciliation (run cleanup-uploads if needed)"
+                ) from commit_exc
+        if not committed:  # pragma: no cover - defensive; commit path raises otherwise
+            raise DomainError("import failed; no changes were saved")
     except DomainError:
-        await session.rollback()
-        if media_plan is not None:
-            media_plan.cleanup_installed()
+        await _rollback_and_cleanup_media(session, media_plan)
         raise
     except Exception as exc:  # noqa: BLE001
-        await session.rollback()
-        if media_plan is not None:
-            media_plan.cleanup_installed()
+        await _rollback_and_cleanup_media(session, media_plan)
         raise DomainError("import failed; no changes were saved") from exc
+    except BaseException:
+        await _rollback_and_cleanup_media(session, media_plan)
+        raise
     if removed_image_files:
-        asset_images_service.remove_files(removed_image_files)
+        await anyio.to_thread.run_sync(
+            asset_images_service.remove_files,
+            removed_image_files,
+            abandon_on_cancel=False,
+        )
     if removed_document_files:
-        entity_documents_service.remove_files(removed_document_files)
+        await anyio.to_thread.run_sync(
+            entity_documents_service.remove_files,
+            removed_document_files,
+            abandon_on_cancel=False,
+        )
+    if pending_commit_exception is not None:
+        raise pending_commit_exception
 
     mode_text = "Merge" if mode == "merge" else "Replace"
     message = (

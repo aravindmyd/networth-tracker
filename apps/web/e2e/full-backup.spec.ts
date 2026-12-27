@@ -104,7 +104,7 @@ test('download and restore a full backup with images and documents', async ({
   );
   const zipPath = testInfo.outputPath('full-backup.zip');
   await download.saveAs(zipPath);
-  await expect(section.locator('.notice')).toContainText('Full backup downloaded');
+  await expect(section.locator('.notice')).toContainText('Full backup download started');
 
   // Choose the downloaded archive, then exercise destructive confirmation validation.
   await page.locator('#full-restore-file').setInputFiles(zipPath);

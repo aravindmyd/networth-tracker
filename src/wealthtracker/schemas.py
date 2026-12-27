@@ -1219,6 +1219,7 @@ class FullBackupManifest(TransferModel):
     backup: FullBackupBackupRef
     entries: list[FullBackupEntry]
     media: list[FullBackupImageMedia | FullBackupDocumentMedia]
+    warnings: list[str] = Field(default_factory=list)
 
 
 class FullBackupConfigOut(BaseModel):
@@ -1226,6 +1227,13 @@ class FullBackupConfigOut(BaseModel):
     full_backup_max_uncompressed_bytes: int
     full_backup_max_files: int
     full_backup_max_compression_ratio: float
+    orphan_upload_files: int = 0
+
+
+class FullBackupStatusOut(BaseModel):
+    ready: bool
+    issues: list[str] = Field(default_factory=list)
+    orphan_upload_files: int = 0
 
 
 class CsvImportIssue(BaseModel):

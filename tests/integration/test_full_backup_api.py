@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import re
 import stat
+import struct
+import threading
 import warnings
 import zipfile
 from pathlib import Path
@@ -27,6 +30,7 @@ from wealthtracker.models import (
     Owner,
     User,
 )
+from wealthtracker.services import export_import as export_import_service
 from wealthtracker.services import full_backup as full_backup_service
 from wealthtracker.services.export_import import MediaRestorePlan
 
@@ -239,7 +243,7 @@ async def test_full_backup_round_trip_images_documents_isolation_and_security(
     # Agent token secret + session cookie must never enter the archive.
     created_token = await client.post(
         "/api/v1/agent-tokens",
-        json={"name": "Backup Reader", "scopes": ["wealth:read"]},
+        json={"name": "Backup Writer", "scopes": ["wealth:read", "wealth:write"]},
         headers=csrf(client),
     )
     assert created_token.status_code == 200, created_token.text
@@ -249,9 +253,17 @@ async def test_full_backup_round_trip_images_documents_isolation_and_security(
 
     asset = await create_asset(client, "Backup Ring")
     image = (await upload_image(client, asset["id"], "ring.png"))[0]
-    asset_doc = (
-        await upload_document(client, "asset", asset["id"], "deed.pdf", "application/pdf", PDF_BYTES)
-    )[0]
+    async with httpx.AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as agent_upload:
+        agent_document_response = await agent_upload.post(
+            f"/api/v1/assets/{asset['id']}/documents",
+            files=[("files", ("deed.pdf", PDF_BYTES, "application/pdf"))],
+            headers={"Authorization": f"Bearer {agent_secret}"},
+        )
+    assert agent_document_response.status_code == 200, agent_document_response.text
+    asset_doc = agent_document_response.json()[0]
+    assert asset_doc["uploaded_by"] == "Backup Writer"
     loan = await create_loan(client, "Backup Loan")
     loan_doc = (
         await upload_document(
@@ -430,6 +442,7 @@ async def test_full_backup_round_trip_images_documents_isolation_and_security(
         assert restored_images[0]["content_type"] == "image/png"
         assert restored_images[0]["size_bytes"] == len(PNG_BYTES)
         assert restored_images[0]["sort_order"] == 1
+        assert restored_images[0]["created_at"].rstrip("Z") == image["created_at"].rstrip("Z")
         assert (await client.get(restored_images[0]["url"])).content == PNG_BYTES
 
         restored_docs = (
@@ -439,6 +452,9 @@ async def test_full_backup_round_trip_images_documents_isolation_and_security(
         assert restored_docs[0]["id"] != asset_doc["id"]
         assert restored_docs[0]["original_name"] == "deed.pdf"
         assert restored_docs[0]["content_type"] == "application/pdf"
+        assert restored_docs[0]["uploaded_by"] == asset_doc["uploaded_by"] == "Backup Writer"
+        assert restored_docs[0]["created_at"].rstrip("Z") == asset_doc["created_at"].rstrip("Z")
+        assert restored_docs[0]["size_bytes"] == asset_doc["size_bytes"]
         assert (await client.get(restored_docs[0]["url"])).content == PDF_BYTES
         loans = (await client.get("/api/v1/loans?status=all")).json()
         restored_loan = next(row for row in loans if row["name"] == "Backup Loan")
@@ -532,6 +548,7 @@ async def test_full_backup_auth_csrf_owner_confirmations_and_config(client, sess
     ) as anonymous:
         assert (await anonymous.get("/api/v1/backup/full")).status_code == 401
         assert (await anonymous.get("/api/v1/backup/full/config")).status_code == 401
+        assert (await anonymous.get("/api/v1/backup/full/status")).status_code == 401
         restore = await anonymous.post(
             "/api/v1/restore/full",
             files={"file": ("backup.zip", b"not-a-zip", "application/zip")},
@@ -547,6 +564,14 @@ async def test_full_backup_auth_csrf_owner_confirmations_and_config(client, sess
         "full_backup_max_uncompressed_bytes": 1024 * 1024 * 1024,
         "full_backup_max_files": 10_000,
         "full_backup_max_compression_ratio": 100.0,
+        "orphan_upload_files": 0,
+    }
+    status_response = await client.get("/api/v1/backup/full/status")
+    assert status_response.status_code == 200
+    assert status_response.json() == {
+        "ready": True,
+        "issues": [],
+        "orphan_upload_files": 0,
     }
     asset = await create_asset(client, "Keep Asset")
     image = (await upload_image(client, asset["id"]))[0]
@@ -567,6 +592,7 @@ async def test_full_backup_auth_csrf_owner_confirmations_and_config(client, sess
         rejected_get = await agent.get("/api/v1/backup/full", headers=bearer)
         assert rejected_get.status_code == 401
         assert rejected_get.json()["detail"] == "Session authentication required"
+        assert (await agent.get("/api/v1/backup/full/status", headers=bearer)).status_code == 401
         rejected_post = await agent.post(
             "/api/v1/restore/full",
             files={"file": ("backup.zip", archive_bytes, "application/zip")},
@@ -597,6 +623,7 @@ async def test_full_backup_auth_csrf_owner_confirmations_and_config(client, sess
     await session.commit()
     assert (await client.get("/api/v1/backup/full")).status_code == 403
     assert (await client.get("/api/v1/backup/full/config")).status_code == 403
+    assert (await client.get("/api/v1/backup/full/status")).status_code == 403
     denied_restore = await restore_via_api(client, archive_bytes)
     assert denied_restore.status_code == 403
     user.role = "owner"
@@ -694,13 +721,14 @@ async def test_full_restore_rejects_manifest_checksum_and_media_mismatches(clien
     snapshot = files_snapshot(uploads)
     original_assets = (await client.get("/api/v1/assets?status=all")).json()
 
-    async def expect_rejected(bad: bytes, status: int, fragment: str) -> None:
+    async def expect_rejected(bad: bytes, status: int, fragment: str) -> httpx.Response:
         clear_restore_limiter()
         response = await restore_via_api(client, bad)
         assert response.status_code == status, response.text
         assert fragment.lower() in response.json()["detail"].lower(), response.text
         assert files_snapshot(uploads) == snapshot
         assert (await client.get("/api/v1/assets?status=all")).json() == original_assets
+        return response
 
     # Missing manifest, bad JSON, wrong format/version.
     missing_manifest = {k: v for k, v in base_entries.items() if k != "manifest.json"}
@@ -725,7 +753,10 @@ async def test_full_restore_rejects_manifest_checksum_and_media_mismatches(clien
     extra_path = "uploads/" + "a" * 32 + ".png"
     extra_media = dict(base_entries)
     extra_media[extra_path] = PNG_BYTES
-    await expect_rejected(make_zip(extra_media), 400, "do not match the manifest entry")
+    extra_response = await expect_rejected(
+        make_zip(extra_media), 400, "unexpected archive entries"
+    )
+    assert extra_path in extra_response.json()["detail"]
     checksum_bad = dict(base_entries)
     checksum_bad[image_path] = PNG_BYTES + b"tampered"
     await expect_rejected(make_zip(checksum_bad), 400, "size mismatch")
@@ -1083,3 +1114,707 @@ def test_full_backup_settings_bounds_and_conftest_isolation():
     ]:
         with pytest.raises(ValueError):
             Settings(_env_file=None, **{field_name: value})
+
+
+def _multipart_body() -> tuple[str, bytes]:
+    boundary = "reviewbodyboundary"
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="confirmation"\r\n\r\n'
+        "REPLACE\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="password"\r\n\r\n'
+        f"{PASSWORD}\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="backup.zip"\r\n'
+        "Content-Type: application/zip\r\n\r\n"
+        "not-actually-read\r\n"
+        f"--{boundary}--\r\n"
+    ).encode()
+    return boundary, body
+
+
+async def _direct_asgi_post(
+    path: str, headers: dict[str, str], body: bytes
+) -> tuple[int, int]:
+    """Invoke app ASGI directly and count receive() calls to prove body non-consumption."""
+    receive_calls = 0
+    body_sent = False
+    sent_messages: list[dict] = []
+
+    async def receive():
+        nonlocal receive_calls, body_sent
+        receive_calls += 1
+        if not body_sent:
+            body_sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent_messages.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode("ascii"),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (key.lower().encode("latin-1"), value.encode("latin-1"))
+            for key, value in headers.items()
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("test", 80),
+    }
+    await app(scope, receive, send)
+    status = next(
+        (int(msg["status"]) for msg in sent_messages if msg["type"] == "http.response.start"),
+        0,
+    )
+    return status, receive_calls
+
+
+async def test_restore_auth_owner_rate_limit_reject_before_body_read(
+    client, session, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(tmp_path / "uploads"))
+    boundary, body = _multipart_body()
+    base_headers = {
+        "host": "test",
+        "content-type": f"multipart/form-data; boundary={boundary}",
+        "content-length": str(len(body)),
+    }
+    status, receive_calls = await _direct_asgi_post(
+        "/api/v1/restore/full", base_headers, body
+    )
+    assert status == 401
+    assert receive_calls == 0
+
+    signup = await register(client)
+    user = await session.get(User, signup["user"]["id"])
+    assert user is not None
+    user.role = "member"
+    await session.commit()
+    cookie_header = "; ".join(f"{key}={value}" for key, value in client.cookies.items())
+    csrf_token = client.cookies.get("wt_csrf")
+    assert csrf_token
+    owner_headers = {
+        **base_headers,
+        "cookie": cookie_header,
+        "x-csrf-token": csrf_token,
+    }
+    status, receive_calls = await _direct_asgi_post(
+        "/api/v1/restore/full", owner_headers, body
+    )
+    assert status == 403
+    assert receive_calls == 0
+
+    user.role = "owner"
+    await session.commit()
+    from wealthtracker.auth.rate_limit import full_restore_rate_limiter
+
+    limiter_key = "127.0.0.1|fullbackup@example.com"
+    for _ in range(5):
+        decision = await full_restore_rate_limiter.hit(
+            limiter_key, max_requests=5, window_seconds=300
+        )
+        assert decision.allowed
+    blocked = await full_restore_rate_limiter.hit(
+        limiter_key, max_requests=5, window_seconds=300
+    )
+    assert not blocked.allowed
+    status, receive_calls = await _direct_asgi_post(
+        "/api/v1/restore/full", owner_headers, body
+    )
+    assert status == 429
+    assert receive_calls == 0
+
+    # Invalid content type is rejected after auth/rate-limit but before reading the body.
+    full_restore_rate_limiter.clear_all()
+    json_body = b'{"confirmation":"REPLACE"}'
+    json_headers = {
+        "host": "test",
+        "content-type": "application/json",
+        "content-length": str(len(json_body)),
+        "cookie": cookie_header,
+        "x-csrf-token": csrf_token,
+    }
+    status, receive_calls = await _direct_asgi_post(
+        "/api/v1/restore/full", json_headers, json_body
+    )
+    assert status == 400
+    assert receive_calls == 0
+
+
+def _eocd_offset(content: bytes) -> int:
+    pos = content.rfind(b"PK\x05\x06")
+    assert pos >= 0
+    return pos
+
+
+async def test_full_restore_prescan_rejects_entry_count_and_central_directory_tricks(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    archive_bytes = await _valid_archive(client, tmp_path, monkeypatch)
+    snapshot = files_snapshot(uploads)
+    original_assets = (await client.get("/api/v1/assets?status=all")).json()
+
+    # EOCD declares more entries than allowed (max_files default 10,000).
+    patched = bytearray(archive_bytes)
+    eocd = _eocd_offset(archive_bytes)
+    struct.pack_into("<HH", patched, eocd + 8, 10001, 10001)
+    clear_restore_limiter()
+    response = await restore_via_api(client, bytes(patched))
+    assert response.status_code == 413, response.text
+    assert "declares" in response.json()["detail"]
+    assert files_snapshot(uploads) == snapshot
+    assert (await client.get("/api/v1/assets?status=all")).json() == original_assets
+
+    # Zip64 EOCD trick with 20 million declared entries is rejected from metadata only.
+    (disk_no, cd_disk, entries_disk, entries_total, cd_size, cd_offset, _) = (
+        struct.unpack_from("<HHHHIIH", archive_bytes, eocd + 4)
+    )
+    assert entries_disk == entries_total
+    zip64_offset = eocd
+    zip64_record = bytearray(56)
+    struct.pack_into("<4sQ", zip64_record, 0, b"PK\x06\x06", 44)
+    struct.pack_into(
+        "<HHIIQQQQ",
+        zip64_record,
+        12,
+        45,
+        45,
+        0,
+        0,
+        20_000_000,
+        20_000_000,
+        cd_size,
+        cd_offset,
+    )
+    locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, zip64_offset, 1)
+    zip64_eocd = bytearray(22)
+    struct.pack_into("<4sHHHHIIH", zip64_eocd, 0, b"PK\x05\x06", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    wrapped = archive_bytes[:eocd] + bytes(zip64_record) + locator + bytes(zip64_eocd)
+    clear_restore_limiter()
+    response = await restore_via_api(client, wrapped)
+    assert response.status_code == 413, response.text
+    assert "20000000" in response.json()["detail"]
+    assert files_snapshot(uploads) == snapshot
+
+    # Oversized central directory metadata (within file bounds) is rejected pre-infolist.
+    fake_eocd_offset = 71681
+    fake_archive = bytearray(fake_eocd_offset + 22)
+    struct.pack_into(
+        "<4sHHHHIIH",
+        fake_archive,
+        fake_eocd_offset,
+        b"PK\x05\x06",
+        0,
+        0,
+        1,
+        1,
+        71681,
+        0,
+        0,
+    )
+    clear_restore_limiter()
+    response = await restore_via_api(client, bytes(fake_archive))
+    assert response.status_code == 413, response.text
+    assert "central directory" in response.json()["detail"]
+    assert files_snapshot(uploads) == snapshot
+    assert (await client.get("/api/v1/assets?status=all")).json() == original_assets
+
+
+async def test_full_backup_caps_metadata_backup_json_at_import_limit(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    archive_bytes = await _valid_archive(client, tmp_path, monkeypatch)
+    snapshot = files_snapshot(uploads)
+    original_assets = (await client.get("/api/v1/assets?status=all")).json()
+    backup_json = zip_entries(archive_bytes)["backup.json"]
+    assert len(backup_json) > 512
+    monkeypatch.setenv("WT_IMPORT_MAX_BYTES", "512")
+
+    download = await client.get("/api/v1/backup/full")
+    assert download.status_code == 413
+    assert "JSON import limit" in download.json()["detail"]
+    clear_restore_limiter()
+    restore = await restore_via_api(client, archive_bytes)
+    assert restore.status_code == 413
+    detail = restore.json()["detail"]
+    assert "backup.json exceeds" in detail and "JSON import limit" in detail
+    assert files_snapshot(uploads) == snapshot
+    assert (await client.get("/api/v1/assets?status=all")).json() == original_assets
+
+
+async def test_full_backup_build_validates_media_content_and_wraps_read_errors(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Validated Asset")
+    await upload_image(client, asset["id"], "valid.png")
+    await upload_document(client, "asset", asset["id"], "valid.pdf", "application/pdf", PDF_BYTES)
+    snapshot = files_snapshot(uploads)
+    image_file = next(path for path in uploads.iterdir() if path.is_file())
+    original_image = image_file.read_bytes()
+    image_file.write_bytes(b"X" * len(original_image))
+    invalid_image = await client.get("/api/v1/backup/full")
+    assert invalid_image.status_code == 415
+    assert "invalid stored asset image" in invalid_image.json()["detail"]
+    image_file.write_bytes(original_image)
+
+    doc_file = next((uploads / "documents").iterdir())
+    original_doc = doc_file.read_bytes()
+    doc_file.write_bytes(b"Z" * len(original_doc))
+    invalid_doc = await client.get("/api/v1/backup/full")
+    assert invalid_doc.status_code == 415
+    assert "invalid stored document" in invalid_doc.json()["detail"]
+    doc_file.write_bytes(original_doc)
+
+    def fail_open(_path):
+        raise OSError("simulated read failure")
+
+    monkeypatch.setattr(full_backup_service, "_open_media_source", fail_open)
+    read_failure = await client.get("/api/v1/backup/full")
+    assert read_failure.status_code == 400
+    assert "could not read a stored media file" in read_failure.json()["detail"]
+    assert files_snapshot(uploads) == snapshot
+
+
+async def test_full_backup_low_compression_ratio_roundtrip(client, tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    monkeypatch.setenv("WT_FULL_BACKUP_MAX_COMPRESSION_RATIO", "1")
+    await register(client)
+    asset = await create_asset(client, "Ratio Asset")
+    (await upload_image(client, asset["id"], "ratio.png"))[0]
+    await upload_document(client, "asset", asset["id"], "ratio.pdf", "application/pdf", PDF_BYTES)
+    archive_bytes, _ = await download_full_backup(client)
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        assert {info.compress_type for info in archive.infolist()} == {zipfile.ZIP_STORED}
+    old_files = set(files_snapshot(uploads))
+    clear_restore_limiter()
+    restored = await restore_via_api(client, archive_bytes)
+    assert restored.status_code == 200, restored.text
+    assets = (await client.get("/api/v1/assets?status=all")).json()
+    restored_asset = next(row for row in assets if row["name"] == "Ratio Asset")
+    images = (await client.get(f"/api/v1/assets/{restored_asset['id']}/images")).json()
+    assert len(images) == 1
+    assert (await client.get(images[0]["url"])).content == PNG_BYTES
+    new_files = set(files_snapshot(uploads))
+    assert len(new_files) == 2 and new_files.isdisjoint(old_files)
+
+
+async def test_full_backup_manifest_cap_schema_and_deep_json(client, tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    await create_asset(client, "No Media Asset")
+    archive_bytes, _ = await download_full_backup(client)
+    entries = zip_entries(archive_bytes)
+    assert set(entries) == {"manifest.json", "backup.json"}
+    snapshot = files_snapshot(uploads)
+    original_assets = (await client.get("/api/v1/assets?status=all")).json()
+    monkeypatch.setenv("WT_FULL_BACKUP_MAX_FILES", "2")
+    manifest_cap = 65536 + 2 * 1024
+
+    padded = dict(entries)
+    padding = manifest_cap + 100 - len(padded["manifest.json"])
+    assert padding > 0
+    padded["manifest.json"] = padded["manifest.json"] + b" " * padding
+    clear_restore_limiter()
+    too_big_manifest = await restore_via_api(
+        client, make_zip(padded, compression=zipfile.ZIP_STORED)
+    )
+    assert too_big_manifest.status_code == 413, too_big_manifest.text
+    assert "manifest.json exceeds" in too_big_manifest.json()["detail"]
+    assert files_snapshot(uploads) == snapshot
+    assert (await client.get("/api/v1/assets?status=all")).json() == original_assets
+
+    schema_bad = dict(entries)
+    schema_bad["manifest.json"] = json.dumps({"format": "wealthtracker.full_backup"}).encode()
+    clear_restore_limiter()
+    bad_schema = await restore_via_api(client, make_zip(schema_bad))
+    assert bad_schema.status_code == 422, bad_schema.text
+    assert "invalid full backup manifest" in bad_schema.json()["detail"]
+
+    deep = b"[" * 1500 + b"]" * 1500
+    deep_manifest = dict(entries)
+    deep_manifest["manifest.json"] = deep
+    clear_restore_limiter()
+    nested_manifest = await restore_via_api(
+        client, make_zip(deep_manifest, compression=zipfile.ZIP_STORED)
+    )
+    assert nested_manifest.status_code == 400, nested_manifest.text
+    assert "too deeply nested" in nested_manifest.json()["detail"]
+
+    deep_backup = dict(entries)
+    deep_backup["backup.json"] = deep
+    resign_manifest(deep_backup)
+    clear_restore_limiter()
+    nested_backup = await restore_via_api(
+        client, make_zip(deep_backup, compression=zipfile.ZIP_STORED)
+    )
+    assert nested_backup.status_code == 400, nested_backup.text
+    assert "backup.json" in nested_backup.json()["detail"]
+    assert "too deeply nested" in nested_backup.json()["detail"]
+
+    # The boundary configuration still restores a valid 2-entry/no-media archive.
+    clear_restore_limiter()
+    valid_restore = await restore_via_api(client, archive_bytes)
+    assert valid_restore.status_code == 200, valid_restore.text
+
+
+async def test_full_backup_reports_orphan_uploads_without_leaking_paths(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Orphan Asset")
+    await upload_image(client, asset["id"], "kept.png")
+    await upload_document(client, "asset", asset["id"], "kept.pdf", "application/pdf", PDF_BYTES)
+    orphan_image = uploads / ("e" * 32 + ".png")
+    orphan_image.write_bytes(b"orphan-image-bytes")
+    orphan_document = uploads / "documents" / ("f" * 32 + ".pdf")
+    orphan_document.write_bytes(b"orphan-document-bytes")
+
+    config = await client.get("/api/v1/backup/full/config")
+    assert config.status_code == 200
+    assert config.json()["orphan_upload_files"] == 2
+    status = await client.get("/api/v1/backup/full/status")
+    assert status.status_code == 200
+    assert status.json() == {
+        "ready": True,
+        "issues": [],
+        "orphan_upload_files": 2,
+    }
+    response = await client.get("/api/v1/backup/full")
+    assert response.status_code == 200
+    assert response.headers["x-wealthtracker-omitted-orphan-files"] == "2"
+    entries = zip_entries(response.content)
+    manifest = json.loads(entries["manifest.json"])
+    assert len(manifest["warnings"]) == 1
+    assert "2 unreferenced upload file(s)" in manifest["warnings"][0]
+    joined = b"".join(entries.values())
+    assert orphan_image.name.encode() not in joined
+    assert orphan_document.name.encode() not in joined
+    assert b"orphan-image-bytes" not in joined
+    assert b"orphan-document-bytes" not in joined
+    assert len([name for name in entries if name.startswith("uploads/")]) == 2
+
+
+async def test_full_restore_ambiguous_commit_preserves_committed_files(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Ambiguous Original")
+    (await upload_image(client, asset["id"], "ambig.png"))[0]
+    await upload_document(client, "asset", asset["id"], "ambig.pdf", "application/pdf", PDF_BYTES)
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "Ambiguous Marker")
+    old_files = set(files_snapshot(uploads))
+
+    original_commit = AsyncSession.commit
+    state = {"raised": False}
+
+    async def commit_then_drop(self):
+        if not state["raised"]:
+            state["raised"] = True
+            await original_commit(self)
+            raise RuntimeError("simulated connection drop after commit")
+        return await original_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_then_drop)
+    try:
+        response = await restore_via_api(client, archive_bytes)
+    finally:
+        monkeypatch.setattr(AsyncSession, "commit", original_commit)
+    assert state["raised"]
+    assert response.status_code == 200, response.text
+    assets = (await client.get("/api/v1/assets?status=all")).json()
+    names = {row["name"] for row in assets}
+    assert "Ambiguous Original" in names and "Ambiguous Marker" not in names
+    restored_asset = next(row for row in assets if row["name"] == "Ambiguous Original")
+    restored_images = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/images")
+    ).json()
+    assert len(restored_images) == 1
+    assert (await client.get(restored_images[0]["url"])).content == PNG_BYTES
+    restored_docs = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/documents")
+    ).json()
+    assert len(restored_docs) == 1
+    assert (await client.get(restored_docs[0]["url"])).content == PDF_BYTES
+    new_files = set(files_snapshot(uploads))
+    assert len(new_files) == 2 and new_files.isdisjoint(old_files)
+
+
+async def test_full_restore_cleanup_runs_when_rollback_raises(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Rollback Original")
+    image = (await upload_image(client, asset["id"], "rb.png"))[0]
+    await upload_document(client, "asset", asset["id"], "rb.pdf", "application/pdf", PDF_BYTES)
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "Rollback Marker")
+    old_files = files_snapshot(uploads)
+    old_assets = (await client.get("/api/v1/assets?status=all")).json()
+
+    staging_paths: list[Path] = []
+    original_mkdtemp = full_backup_service.tempfile.mkdtemp
+
+    def tracking_mkdtemp(*args, **kwargs):
+        path = original_mkdtemp(*args, **kwargs)
+        staging_paths.append(Path(path))
+        return path
+
+    monkeypatch.setattr(full_backup_service.tempfile, "mkdtemp", tracking_mkdtemp)
+    original_commit = AsyncSession.commit
+    original_rollback = AsyncSession.rollback
+    state = {"commit_failed": False}
+
+    async def failing_commit(self):
+        if not state["commit_failed"]:
+            state["commit_failed"] = True
+            raise RuntimeError("simulated commit failure")
+        return await original_commit(self)
+
+    async def failing_rollback(self):
+        raise RuntimeError("simulated rollback failure")
+
+    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
+    monkeypatch.setattr(AsyncSession, "rollback", failing_rollback)
+    try:
+        response = await restore_via_api(client, archive_bytes)
+        assert response.status_code == 400, response.text
+        assert "import failed; no changes were saved" in response.json()["detail"]
+    finally:
+        monkeypatch.setattr(AsyncSession, "commit", original_commit)
+        monkeypatch.setattr(AsyncSession, "rollback", original_rollback)
+
+    assert files_snapshot(uploads) == old_files
+    assert (await client.get("/api/v1/assets?status=all")).json() == old_assets
+    assert (
+        await client.get(f"/api/v1/assets/{asset['id']}/images")
+    ).json()[0]["id"] == image["id"]
+    assert "household.full_restore_failed" in await activity_actions(client)
+    assert staging_paths and all(not path.exists() for path in staging_paths)
+
+
+async def test_spool_upload_temp_cleaned_on_cancellation(tmp_path, monkeypatch):
+    created: list[Path] = []
+    original_mkstemp = full_backup_service.tempfile.mkstemp
+
+    def tracking_mkstemp(*args, **kwargs):
+        fd, name = original_mkstemp(*args, **kwargs)
+        created.append(Path(name))
+        return fd, name
+
+    monkeypatch.setattr(full_backup_service.tempfile, "mkstemp", tracking_mkstemp)
+
+    class CancelledUpload:
+        async def read(self, _size: int) -> bytes:
+            raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await full_backup_service.spool_upload_to_temp(
+            CancelledUpload(), max_bytes=1024  # type: ignore[arg-type]
+        )
+    assert created and all(not path.exists() for path in created)
+
+
+async def test_full_restore_commit_cancellation_preserves_committed_files(
+    client, session, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    signup = await register(client)
+    household_id = signup["user"]["household_id"]
+    asset = await create_asset(client, "Cancel Commit Original")
+    (await upload_image(client, asset["id"], "cancel.png"))[0]
+    await upload_document(client, "asset", asset["id"], "cancel.pdf", "application/pdf", PDF_BYTES)
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "Cancel Commit Marker")
+    old_files = set(files_snapshot(uploads))
+    archive_path = tmp_path / "archive.zip"
+    archive_path.write_bytes(archive_bytes)
+
+    original_commit = AsyncSession.commit
+    state = {"raised": False}
+
+    async def commit_then_cancel(self):
+        if not state["raised"]:
+            state["raised"] = True
+            await original_commit(self)
+            raise asyncio.CancelledError()
+        return await original_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_then_cancel)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await full_backup_service.restore_full_backup(
+                session,
+                household_id,
+                archive_path,
+                uploads_dir=uploads,
+                settings=Settings(),
+                actor="Asha",
+            )
+    finally:
+        monkeypatch.setattr(AsyncSession, "commit", original_commit)
+    assert state["raised"]
+    assets = (await client.get("/api/v1/assets?status=all")).json()
+    names = {row["name"] for row in assets}
+    assert "Cancel Commit Original" in names and "Cancel Commit Marker" not in names
+    restored_asset = next(row for row in assets if row["name"] == "Cancel Commit Original")
+    restored_images = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/images")
+    ).json()
+    assert len(restored_images) == 1
+    assert (await client.get(restored_images[0]["url"])).content == PNG_BYTES
+    restored_docs = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/documents")
+    ).json()
+    assert len(restored_docs) == 1
+    assert (await client.get(restored_docs[0]["url"])).content == PDF_BYTES
+    new_files = set(files_snapshot(uploads))
+    assert len(new_files) == 2 and new_files.isdisjoint(old_files)
+
+
+async def test_full_restore_install_cancellation_cleans_new_files(
+    client, session, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    signup = await register(client)
+    household_id = signup["user"]["household_id"]
+    asset = await create_asset(client, "Cancel Install Original")
+    image = (await upload_image(client, asset["id"], "ci.png"))[0]
+    await upload_document(client, "asset", asset["id"], "ci.pdf", "application/pdf", PDF_BYTES)
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "Cancel Install Marker")
+    archive_path = tmp_path / "archive.zip"
+    archive_path.write_bytes(archive_bytes)
+    old_files = files_snapshot(uploads)
+    old_assets = (await client.get("/api/v1/assets?status=all")).json()
+
+    original_install = MediaRestorePlan.install
+
+    def cancel_after_install(self):
+        original_install(self)
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(MediaRestorePlan, "install", cancel_after_install)
+    with pytest.raises(asyncio.CancelledError):
+        await full_backup_service.restore_full_backup(
+            session,
+            household_id,
+            archive_path,
+            uploads_dir=uploads,
+            settings=Settings(),
+            actor="Asha",
+        )
+    assert files_snapshot(uploads) == old_files
+    assert (await client.get("/api/v1/assets?status=all")).json() == old_assets
+    assert (
+        await client.get(f"/api/v1/assets/{asset['id']}/images")
+    ).json()[0]["id"] == image["id"]
+
+
+async def test_full_backup_work_runs_off_event_loop_thread(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Thread Asset")
+    await upload_image(client, asset["id"], "thread.png")
+    await upload_document(client, "asset", asset["id"], "thread.pdf", "application/pdf", PDF_BYTES)
+    main_thread = threading.get_ident()
+    build_threads: list[int] = []
+    validate_threads: list[int] = []
+    original_write = full_backup_service._write_full_backup_zip
+    original_validate = full_backup_service._validate_and_stage_archive
+
+    def tracking_write(*args, **kwargs):
+        build_threads.append(threading.get_ident())
+        return original_write(*args, **kwargs)
+
+    def tracking_validate(*args, **kwargs):
+        validate_threads.append(threading.get_ident())
+        return original_validate(*args, **kwargs)
+
+    monkeypatch.setattr(full_backup_service, "_write_full_backup_zip", tracking_write)
+    monkeypatch.setattr(full_backup_service, "_validate_and_stage_archive", tracking_validate)
+    archive_bytes, _ = await download_full_backup(client)
+    assert build_threads and all(thread != main_thread for thread in build_threads)
+    clear_restore_limiter()
+    restored = await restore_via_api(client, archive_bytes)
+    assert restored.status_code == 200, restored.text
+    assert validate_threads and all(thread != main_thread for thread in validate_threads)
+
+
+async def test_full_restore_unknown_commit_state_preserves_new_files(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Unknown Original")
+    image = (await upload_image(client, asset["id"], "unknown.png"))[0]
+    doc = (
+        await upload_document(client, "asset", asset["id"], "unknown.pdf", "application/pdf", PDF_BYTES)
+    )[0]
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "Unknown Marker")
+    old_files = files_snapshot(uploads)
+    old_assets = (await client.get("/api/v1/assets?status=all")).json()
+
+    original_commit = AsyncSession.commit
+    state = {"failed": False}
+
+    async def failing_commit(self):
+        if not state["failed"]:
+            state["failed"] = True
+            raise RuntimeError("simulated commit failure")
+        return await original_commit(self)
+
+    def unavailable_probe():
+        raise RuntimeError("simulated probe connection failure")
+
+    original_probe = export_import_service.session_factory
+    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
+    monkeypatch.setattr(export_import_service, "session_factory", unavailable_probe)
+    try:
+        response = await restore_via_api(client, archive_bytes)
+    finally:
+        monkeypatch.setattr(AsyncSession, "commit", original_commit)
+        monkeypatch.setattr(export_import_service, "session_factory", original_probe)
+    assert response.status_code == 400, response.text
+    assert "restore completion could not be confirmed" in response.json()["detail"]
+    assert (await client.get("/api/v1/assets?status=all")).json() == old_assets
+    assert (
+        await client.get(f"/api/v1/assets/{asset['id']}/images")
+    ).json()[0]["id"] == image["id"]
+    assert (
+        await client.get(f"/api/v1/assets/{asset['id']}/documents")
+    ).json()[0]["id"] == doc["id"]
+    current_files = files_snapshot(uploads)
+    assert len(current_files) == len(old_files) + 2
+    for name, data in old_files.items():
+        assert current_files[name] == data
+    assert "household.full_restore_failed" in await activity_actions(client)

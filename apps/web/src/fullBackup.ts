@@ -46,6 +46,16 @@ export function fullBackupLimitsSummary(limits: FullBackupLimits): string {
   );
 }
 
+export function orphanUploadWarning(count: number): string | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const omitted = Math.trunc(count);
+  return (
+    `${omitted} unreferenced upload file${omitted === 1 ? '' : 's'} found in storage ` +
+    `${omitted === 1 ? 'is' : 'are'} omitted from full backups. Run cleanup-uploads to remove ` +
+    `${omitted === 1 ? 'it' : 'them'}.`
+  );
+}
+
 export type FullRestoreField = 'file' | 'confirmation' | 'password';
 
 export interface FullRestoreValidationInput {

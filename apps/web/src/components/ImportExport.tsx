@@ -4,6 +4,7 @@ import {
   errorMessage,
   type CsvImportIssue,
   type CsvImportResult,
+  type FullBackupConfig,
   type ImportMode,
 } from '../api';
 import { useAuth } from '../auth';
@@ -11,8 +12,8 @@ import {
   DEFAULT_FULL_BACKUP_LIMITS,
   FULL_RESTORE_CONFIRMATION,
   fullBackupLimitsSummary,
+  orphanUploadWarning,
   validateFullRestoreForm,
-  type FullBackupLimits,
   type FullRestoreField,
 } from '../fullBackup';
 import { IconDownload, IconUpload } from './icons';
@@ -206,7 +207,10 @@ export function ImportExportSection() {
   const [importModule, setImportModule] = useState<CsvImportModule>('assets');
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvPreview, setCsvPreview] = useState<CsvImportResult | null>(null);
-  const [fullConfig, setFullConfig] = useState<FullBackupLimits>(DEFAULT_FULL_BACKUP_LIMITS);
+  const [fullConfig, setFullConfig] = useState<FullBackupConfig>({
+    ...DEFAULT_FULL_BACKUP_LIMITS,
+    orphan_upload_files: 0,
+  });
   const [fullFile, setFullFile] = useState<File | null>(null);
   const [fullConfirm, setFullConfirm] = useState('');
   const [fullPassword, setFullPassword] = useState('');
@@ -288,9 +292,35 @@ export function ImportExportSection() {
     setError(null);
     setNotice(null);
     try {
-      const { blob, filename } = await api.exportFullBackup();
-      saveBlob(blob, filename);
-      setNotice(`Full backup downloaded (${formatFileSize(blob.size)}).`);
+      const status = await api.fullBackupStatus();
+      setFullConfig((previous) => ({
+        ...previous,
+        orphan_upload_files: status.orphan_upload_files,
+      }));
+      if (!status.ready) {
+        setError(
+          status.issues.length > 0
+            ? status.issues.join(' ')
+            : 'Full backup is not ready. Fix the reported issue and try again.',
+        );
+        return;
+      }
+      // Direct same-origin download: the browser writes the ZIP to disk without buffering
+      // it in JS memory; Content-Disposition supplies the filename and the page stays open.
+      const link = document.createElement('a');
+      link.href = api.fullBackupDownloadUrl();
+      link.download = '';
+      link.rel = 'noopener';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      const warning = orphanUploadWarning(status.orphan_upload_files);
+      setNotice(
+        warning
+          ? `Full backup download started. ${warning}`
+          : 'Full backup download started; check your browser downloads.',
+      );
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -521,6 +551,7 @@ export function ImportExportSection() {
     }
   }
 
+  const orphanWarning = orphanUploadWarning(fullConfig.orphan_upload_files);
   const moduleHint = CSV_IMPORT_MODULES.find((option) => option.value === importModule)?.hint;
   const csvFileIsCsv = csvFile !== null && csvFile.name.toLowerCase().endsWith('.csv');
   const canPreviewCsv = csvFileIsCsv && busy === null;
@@ -562,6 +593,11 @@ export function ImportExportSection() {
             are included; login credentials, sessions, agent/OAuth tokens and global metal rates
             are never included. <span className="full-backup-limits">{fullBackupLimitsSummary(fullConfig)}</span>
           </p>
+          {orphanWarning && (
+            <p className="transfer-warning transfer-orphan-warning" role="status">
+              {orphanWarning}
+            </p>
+          )}
           {!isOwner && (
             <p className="hint transfer-hint">
               Only the household owner can download or restore full backups.
@@ -571,7 +607,8 @@ export function ImportExportSection() {
             <div className="full-backup-panel">
               <h4 className="form-subhead">Download full backup</h4>
               <p className="hint transfer-hint">
-                Validates stored files before packaging, streams from a private temporary file
+                Preflights stored files and limits, then opens a direct same-origin download so
+                your browser streams the ZIP to disk. The server spools a private temporary file
                 and removes it when the download finishes.
               </p>
               <div className="form-actions">
@@ -582,7 +619,7 @@ export function ImportExportSection() {
                   disabled={busy !== null || !isOwner}
                 >
                   {busy === 'full-download' ? (
-                    'Preparing full backup…'
+                    'Checking full backup…'
                   ) : (
                     <>
                       <IconDownload size={16} /> Download full backup
@@ -595,12 +632,12 @@ export function ImportExportSection() {
                   <div
                     className="upload-progress is-indeterminate"
                     role="progressbar"
-                    aria-label="Preparing full backup"
-                    aria-valuetext="Preparing full backup"
+                    aria-label="Checking full backup"
+                    aria-valuetext="Checking full backup"
                   >
                     <span />
                   </div>
-                  <span className="hint">Packaging ledger and uploads…</span>
+                  <span className="hint">Preflighting stored files and limits…</span>
                 </div>
               )}
             </div>

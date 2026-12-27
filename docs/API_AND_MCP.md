@@ -39,9 +39,9 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   household return 404.
 - **REST API** accepts session cookies + CSRF (browser/UI) or scoped hashed REST agent tokens
   (`Authorization: Bearer wt_agent_...`) on domain endpoints. Cookie-only routes
-  (auth/sessions, OAuth consent/token management, agent-token management, export/import,
-  household users/invites) reject bearer headers; owner-only routes among them also require
-  an owner session (members get 403). MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
+  (auth/sessions, OAuth consent/token management, agent-token management, export/import
+  including full backup/restore, household users/invites) reject bearer headers; owner-only
+  routes among them also require an owner session (members get 403). MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
   `WT_MCP_AUTH_TOKEN` fallback documented below); agent tokens are not valid at `/mcp/`.
 
 ### OpenAPI schema and generated TypeScript contracts
@@ -906,38 +906,61 @@ instance, all households, credentials and global metal rates).
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/api/v1/backup/full/config` | cookie session + `owner` | Configured `full_backup_max_bytes`, `full_backup_max_uncompressed_bytes`, `full_backup_max_files`, `full_backup_max_compression_ratio` for the Settings UI |
-| `GET` | `/api/v1/backup/full` | cookie session + `owner` | Download `application/zip` attachment `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip`; audit `household.full_backup_downloaded` |
-| `POST` | `/api/v1/restore/full` | cookie session + CSRF + `owner` | Multipart `file` (.zip), `confirmation` (exact `REPLACE`), `password` (current account password); atomic replace restore of ledger + images/documents; audit `household.full_restore_completed` / best-effort `household.full_restore_failed` |
+| `GET` | `/api/v1/backup/full/config` | cookie session + `owner` | Configured `full_backup_max_bytes`, `full_backup_max_uncompressed_bytes`, `full_backup_max_files`, `full_backup_max_compression_ratio` and global `orphan_upload_files` count for the Settings UI |
+| `GET` | `/api/v1/backup/full/status` | cookie session + `owner` | Preflight `{ready, issues[], orphan_upload_files}` used before the UI's direct download link |
+| `GET` | `/api/v1/backup/full` | cookie session + `owner` | Stream `application/zip` attachment `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip`; response header `X-WealthTracker-Omitted-Orphan-Files`; audit `household.full_backup_downloaded` |
+| `POST` | `/api/v1/restore/full` | cookie session + CSRF + `owner` | Multipart `file` (.zip), `confirmation` (exact `REPLACE`), `password` (current account password); atomic replace restore; audit `household.full_restore_completed` / best-effort `household.full_restore_failed` |
 
 - Any `Authorization` header (including REST agent Bearer tokens) is rejected with 401 on
   these sensitive routes; non-owner users get 403. Restore also requires the double-submit
   `X-CSRF-Token` + allowed `Origin` (403) and re-verifies the current password with Argon2id.
   Failed restore attempts share a limiter keyed by client IP + account email using
   `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` (429 + `Retry-After`); success
-  resets the key best-effort. Missing/malformed form fields return sanitized 422 errors that
-  never echo the password.
+  resets the key best-effort.
+- **Auth before body read:** `POST /restore/full` takes no FastAPI `File`/`Form` parameters.
+  Auth, owner and the pre-parse rate-limit decision run before any body read (blocked/401/403
+  requests never consume the body); only then is `request.form(max_files=1, max_fields=3)`
+  called manually and uploads closed in `finally`. Non-multipart content types, duplicate/
+  unknown/missing fields and invalid confirmation/password return clear 400/422 errors
+  without echoing passwords; wrong confirmation/password returns 400 and consumes a limiter
+  attempt.
 - Archive v1 contains `manifest.json` (`format: "wealthtracker.full_backup"`, `version: 1`,
-  `created_at`, backup ref, entry paths/kinds/sizes/SHA-256 and `media` mappings to
-  `backup.json` asset/loan/policy/image/document indices), `backup.json` (existing
-  `wealthtracker.export` v1 JSON, metadata-only inside JSON) and `uploads/<uuid>.<ext>` /
-  `uploads/documents/<uuid>.<ext>` binaries. Credentials, password hashes, sessions,
-  agent/OAuth tokens, other households and global metal rates are excluded.
+  `created_at`, backup ref, entry paths/kinds/sizes/SHA-256, `media` mappings to
+  `backup.json` asset/loan/policy/image/document indices and optional count-only `warnings`),
+  `backup.json` (existing `wealthtracker.export` v1 JSON, metadata-only inside JSON) and
+  `uploads/<uuid>.<ext>` / `uploads/documents/<uuid>.<ext>` binaries; all entries are stored
+  (`ZIP_STORED`, compression ratio 1) so low configured ratio limits still round-trip.
+  Credentials, password hashes, sessions, agent/OAuth tokens, other households and global
+  metal rates are excluded. Unreferenced live UUID upload files are omitted and reported by
+  global count only (config/status/manifest warning/download header), never by path/content.
 - Limits: archive bytes `WT_FULL_BACKUP_MAX_BYTES` (default 512 MiB; restore body middleware
   cap adds 1 MiB multipart overhead), total uncompressed bytes
   `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` (default 1 GiB), file count
   `WT_FULL_BACKUP_MAX_FILES` (default 10,000), compression ratio
-  `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` (default 100:1). Over-limit → 413; corrupt/unsafe
-  zip entries (traversal/absolute/drive/backslash/reserved/duplicate/directory/symlink/
-  device/encrypted/unsupported compression), missing/extra/wrong media mappings or checksum/
-  size/content mismatches → 400/415 (invalid backup JSON schema → 422).
-- Restore is **replace-only** (no merge): validates and stages the entire archive in a
-  private temp directory first, then runs the existing JSON replace import plus media-row
-  recreation and installs validated files under new random UUID filenames with `O_EXCL`/
-  `0600` before committing. Any validation, file-install or DB commit failure rolls back the
-  transaction, removes only newly installed files and leaves existing household rows/files
-  and other households untouched; old household files are deleted only after commit. Returns
-  `ImportResult` (`mode: "replace"`, counts include `asset_images`/`entity_documents`, message
+  `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` (default 100:1). Additionally `backup.json` metadata
+  is capped by `WT_IMPORT_MAX_BYTES` (default 10 MiB) and `manifest.json` by
+  `min(archive/uncompressed limits, 64 KiB + 1 KiB × max files)`. Over-limit → 413 (including
+  EOCD/Zip64 declared entry-count and central-directory pre-scan before `ZipFile`/`infolist`);
+  corrupt/unsafe zip entries (traversal/absolute/drive/backslash/reserved/duplicate/
+  directory/symlink/device/encrypted/unsupported compression) and missing/extra/wrong media
+  mappings, path-named errors, checksum/size/business-validation failures → 400; unsupported
+  media content → 415; manifest/backup JSON schema failures → 422; deeply nested JSON returns
+  a clear 400 via an iterative depth pre-scan/`RecursionError` handling (no 500).
+- **Atomic replace + concurrency:** restore is replace-only (no merge). Filesystem/zip
+  validation, extraction, media content checks/hashing/install run in worker threads via
+  `anyio.to_thread.run_sync` (never passing the async DB session); DB operations remain async
+  on the event loop. The entire archive is validated/staged in a private temp directory and
+  validated new files are installed with `O_EXCL`/`0600` before the replace DB transaction
+  starts. Any validation/install/definite commit failure rolls back the transaction, removes
+  only newly installed files and leaves old household rows/files and other households intact;
+  old files are deleted only after a confirmed commit. Rollback failure still cleans installed
+  files; ambiguous commit acknowledgement is probed in a fresh DB session (committed → keep
+  files and succeed; not committed → rollback/cleanup; probe failure → preserve new files for
+  reconciliation and return clear 400 rather than rows pointing to missing files).
+  Cancellation cleans spooled uploads/staging/uncommitted or newly installed files, preserving
+  an already-committed result. Concurrent backups/restores contend for the worker thread pool
+  and disk/CPU; SQLite/Postgres write serialization still applies. Returns `ImportResult`
+  (`mode: "replace"`, counts include `asset_images`/`entity_documents`, message
   `Full backup restored: ...`).
 
 ```sh

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
+from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException
 
 from wealthtracker.api.deps import (
     get_current_owner,
@@ -23,12 +25,14 @@ from wealthtracker.api.deps import (
 from wealthtracker.auth.passwords import verify_password
 from wealthtracker.auth.rate_limit import full_restore_rate_limiter, normalize_client_ip
 from wealthtracker.config import Settings
+from wealthtracker.db import session_factory
 from wealthtracker.models import User, UserSession
 from wealthtracker.schemas import (
     FULL_RESTORE_CONFIRMATION,
     CsvImportResult,
     ExportPayload,
     FullBackupConfigOut,
+    FullBackupStatusOut,
     ImportResult,
 )
 from wealthtracker.services import audit as audit_service
@@ -174,22 +178,69 @@ def _require_owner(user: User) -> None:
 async def _record_full_restore_failed(
     session: AsyncSession, household_id: int, actor: str | None
 ) -> None:
-    """Best-effort failed-restore audit after rollback; never stores raw error details."""
+    """Best-effort failed-restore audit after rollback; never stores raw error details.
+
+    Uses a fresh session so a failed/ambiguous request transaction cannot be committed by
+    the audit write and a rollback failure on the request session cannot mask the audit.
+    """
     try:
-        with contextlib.suppress(Exception):
-            await session.rollback()
-        await audit_service.record_activity(
-            session,
-            household_id=household_id,
-            action="household.full_restore_failed",
-            summary="Full household backup restore failed; no changes were saved",
-            actor=actor,
-            source="web",
-        )
-        await session.commit()
+        await session.rollback()
     except Exception:  # noqa: BLE001
         with contextlib.suppress(Exception):
-            await session.rollback()
+            await session.close()
+    try:
+        async with session_factory()() as audit_session:
+            await audit_service.record_activity(
+                audit_session,
+                household_id=household_id,
+                action="household.full_restore_failed",
+                summary="Full household backup restore failed; no changes were saved",
+                actor=actor,
+                source="web",
+            )
+            await audit_session.commit()
+    except Exception:  # noqa: BLE001
+        return
+
+
+def _parse_full_restore_fields(
+    items: Sequence[tuple[str, object]],
+) -> tuple[StarletteUploadFile, str, str]:
+    """Validate manual multipart fields without echoing passwords/tokens."""
+    file_upload: StarletteUploadFile | None = None
+    values: dict[str, str] = {}
+    for key, value in items:
+        if key == "file":
+            if not isinstance(value, StarletteUploadFile):
+                raise FullBackupError("file must be an uploaded ZIP file", status_code=422)
+            if file_upload is not None:
+                raise FullBackupError("file must be provided once", status_code=422)
+            file_upload = value
+            continue
+        if key not in {"confirmation", "password"}:
+            raise FullBackupError(f"unexpected restore form field: {key[:60]!r}", status_code=422)
+        if isinstance(value, StarletteUploadFile) or key in values or not isinstance(value, str):
+            raise FullBackupError(f"{key} must be provided once as text", status_code=422)
+        if key == "confirmation" and len(value) > 32:
+            raise FullBackupError("confirmation is too long", status_code=422)
+        if key == "password" and (len(value) < 1 or len(value) > 128):
+            raise FullBackupError("password must be 1-128 characters", status_code=422)
+        values[key] = value
+    missing = [
+        name
+        for name, present in (
+            ("file", file_upload is not None),
+            ("confirmation", "confirmation" in values),
+            ("password", "password" in values),
+        )
+        if not present
+    ]
+    if missing:
+        raise FullBackupError(
+            f"missing required restore field(s): {', '.join(missing)}", status_code=422
+        )
+    assert file_upload is not None
+    return file_upload, values["confirmation"], values["password"]
 
 
 def _unlink_quietly(path: Path) -> None:
@@ -212,17 +263,42 @@ def _stream_and_remove(path: Path) -> Iterator[bytes]:
 @router.get("/backup/full/config", response_model=FullBackupConfigOut)
 async def full_backup_config(
     pair: tuple[User, UserSession] = Depends(get_current_session),
+    session: AsyncSession = Depends(get_session),
 ) -> FullBackupConfigOut:
-    """Return configured full backup limits for the Settings UI (owner-only cookie session)."""
+    """Return configured full backup limits and orphan count (owner cookie session)."""
     user, _ = pair
     _require_owner(user)
     settings = Settings()
+    orphan_count = await full_backup_service.orphan_upload_file_count(
+        session, uploads_dir=settings.uploads_dir
+    )
     return FullBackupConfigOut(
         full_backup_max_bytes=settings.full_backup_max_bytes,
         full_backup_max_uncompressed_bytes=settings.full_backup_max_uncompressed_bytes,
         full_backup_max_files=settings.full_backup_max_files,
         full_backup_max_compression_ratio=settings.full_backup_max_compression_ratio,
+        orphan_upload_files=orphan_count,
     )
+
+
+@router.get("/backup/full/status", response_model=FullBackupStatusOut)
+async def full_backup_status(
+    pair: tuple[User, UserSession] = Depends(get_current_session),
+    session: AsyncSession = Depends(get_session),
+) -> FullBackupStatusOut:
+    """Owner-only preflight status for the direct full-backup download link."""
+    user, _ = pair
+    _require_owner(user)
+    settings = Settings()
+    try:
+        return await full_backup_service.preflight_full_backup(
+            session,
+            user.household_id,
+            uploads_dir=settings.uploads_dir,
+            settings=settings,
+        )
+    except FullBackupError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.get(
@@ -265,7 +341,7 @@ async def download_full_backup(
             source="web",
         )
         await session.commit()
-    except Exception:
+    except BaseException:
         _unlink_quietly(archive.path)
         with contextlib.suppress(Exception):
             await session.rollback()
@@ -278,6 +354,7 @@ async def download_full_backup(
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Content-Length": str(archive.size_bytes),
+            "X-WealthTracker-Omitted-Orphan-Files": str(archive.orphan_upload_files),
         },
         background=BackgroundTask(_unlink_quietly, archive.path),
     )
@@ -286,22 +363,15 @@ async def download_full_backup(
 @router.post("/restore/full", response_model=ImportResult)
 async def restore_full_backup(
     request: Request,
-    file: UploadFile = File(..., description="Full backup ZIP downloaded from this app."),
-    confirmation: str = Form(
-        ...,
-        max_length=32,
-        description="Type REPLACE exactly to confirm replacing this household's ledger and uploads.",
-    ),
-    password: SecretStr = Form(..., description="Current account password for re-verification."),
     pair: tuple[User, UserSession] = Depends(get_current_session),
     session: AsyncSession = Depends(get_session),
 ) -> ImportResult:
     """Atomically restore a full household backup ZIP (destructive replace).
 
-    Cookie session + CSRF only; owner role required. The entire archive (manifest, ledger
-    JSON, media sizes/checksums/content) is validated and staged before any DB/uploads
-    mutation. Requires the exact typed confirmation REPLACE and the current account
-    password; failed password/confirmation attempts are rate limited.
+    Cookie session + CSRF only; owner role required. Auth/owner/rate-limit checks run before
+    the multipart body is read; fields are parsed manually with hard file/field caps and all
+    uploads are closed in ``finally``. Requires the exact typed confirmation REPLACE and the
+    current account password. Entire archive validation/staging precedes any mutation.
     """
     user, _ = pair
     _require_owner(user)
@@ -323,42 +393,65 @@ async def restore_full_backup(
             detail="Too many full restore attempts. Try again later.",
             headers={"Retry-After": str(decision.retry_after or 1)},
         )
-    if confirmation != FULL_RESTORE_CONFIRMATION:
-        await _record_full_restore_failed(session, household_id, actor)
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Type {FULL_RESTORE_CONFIRMATION} exactly to confirm restoring the full backup"
-            ),
-        )
-    if not verify_password(password.get_secret_value(), user.password_hash):
-        await _record_full_restore_failed(session, household_id, actor)
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
-
+    uploads: list[StarletteUploadFile] = []
     archive_path: Path | None = None
     try:
-        archive_path = await full_backup_service.spool_upload_to_temp(
-            file, max_bytes=settings.full_backup_max_bytes
-        )
-        result = await full_backup_service.restore_full_backup(
-            session,
-            household_id,
-            archive_path,
-            uploads_dir=settings.uploads_dir,
-            settings=settings,
-            actor=actor,
-        )
-    except FullBackupError as exc:
-        await _record_full_restore_failed(session, household_id, actor)
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    except DomainError:
-        await _record_full_restore_failed(session, household_id, actor)
-        raise
-    except Exception:
-        await _record_full_restore_failed(session, household_id, actor)
-        raise
+        content_type = request.headers.get("content-type", "")
+        if not content_type.lower().startswith("multipart/form-data"):
+            await _record_full_restore_failed(session, household_id, actor)
+            raise HTTPException(
+                status_code=400,
+                detail="multipart/form-data with file, confirmation and password is required",
+            )
+        try:
+            form = await request.form(max_files=1, max_fields=3)
+        except (MultiPartException, StarletteHTTPException, ValueError) as exc:
+            await _record_full_restore_failed(session, household_id, actor)
+            raise HTTPException(
+                status_code=400,
+                detail="invalid full restore multipart form (one ZIP file and two text fields allowed)",
+            ) from exc
+        items = list(form.multi_items())
+        uploads = [
+            value for _, value in items if isinstance(value, StarletteUploadFile)
+        ]
+        try:
+            file_upload, confirmation, password = _parse_full_restore_fields(items)
+            if confirmation != FULL_RESTORE_CONFIRMATION:
+                raise FullBackupError(
+                    f"Type {FULL_RESTORE_CONFIRMATION} exactly to confirm restoring the full backup"
+                )
+            if not verify_password(password, user.password_hash):
+                raise FullBackupError("Current password is incorrect")
+        except FullBackupError as exc:
+            await _record_full_restore_failed(session, household_id, actor)
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        try:
+            archive_path = await full_backup_service.spool_upload_to_temp(
+                file_upload, max_bytes=settings.full_backup_max_bytes
+            )
+            result = await full_backup_service.restore_full_backup(
+                session,
+                household_id,
+                archive_path,
+                uploads_dir=settings.uploads_dir,
+                settings=settings,
+                actor=actor,
+            )
+        except FullBackupError as exc:
+            await _record_full_restore_failed(session, household_id, actor)
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except DomainError:
+            await _record_full_restore_failed(session, household_id, actor)
+            raise
+        except Exception:
+            await _record_full_restore_failed(session, household_id, actor)
+            raise
     finally:
         if archive_path is not None:
             _unlink_quietly(archive_path)
+        for upload in uploads:
+            with contextlib.suppress(Exception):
+                await upload.close()
     await full_restore_rate_limiter.reset_best_effort(limiter_key)
     return result

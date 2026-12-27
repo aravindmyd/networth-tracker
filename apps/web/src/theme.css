@@ -4886,6 +4886,10 @@ a.upcoming-row:hover .upcoming-title {
   line-height: 1.5;
 }
 
+.transfer-orphan-warning {
+  margin-bottom: 12px;
+}
+
 .full-restore-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5124,7 +5128,11 @@ a.upcoming-row:hover .upcoming-title {
     padding: 0 4px 3px;
   }
 
-  .full-restore-fields {
+  .transfer-orphan-warning {
+  margin-bottom: 12px;
+}
+
+.full-restore-fields {
     grid-template-columns: 1fr;
   }
 }
