@@ -21,9 +21,11 @@ SECRET_ENV = {
 # Tag matrix: main push -> main + sha-*; stable vX.Y.Z tag -> latest, X.Y.Z, X.Y, sha-*;
 # prerelease vX.Y.Z-rc1 tag -> X.Y.Z-rc1 + sha-* (never latest/X.Y); non-semver vfoo -> sha-*.
 IMAGE_TAG_RULES = [
-    "type=semver,pattern=latest,enable=${{ !contains(github.ref_name, '-') }}",
+    # {{version}} must stay first so metadata-action's outputs.version/labels keep X.Y.Z
+    # on release images (pattern=latest later only adds the moving latest alias).
     "type=semver,pattern={{version}}",
     "type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}",
+    "type=semver,pattern=latest,enable=${{ !contains(github.ref_name, '-') }}",
     "type=raw,value=main,enable={{is_default_branch}}",
     "type=sha",
 ]

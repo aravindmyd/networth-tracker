@@ -1224,8 +1224,8 @@ updates (no backend runtime or migration changes):
 
 - `.venv/bin/ruff check src tests scripts/update_dockerhub_metadata.py` — all checks passed.
 - `.venv/bin/mypy src` — success, no issues found in 81 source files.
-- `.venv/bin/pytest -q` — **677 passed** (671 baseline + 4 new Docker Hub metadata tests in `tests/integration/test_dockerhub_metadata.py`); focused `test_docker_publish.py`, `test_dockerhub_metadata.py`, `test_packaging.py` — **17 passed**.
-- `python scripts/update_dockerhub_metadata.py --dry-run` — validated the maintained files (`77-char description`, `4089-char full description`) without network access; `py_compile` passed.
+- `.venv/bin/pytest -q` — **677 passed** (671 baseline + 6 new Docker Hub metadata tests in `tests/integration/test_dockerhub_metadata.py`); focused `test_docker_publish.py`, `test_dockerhub_metadata.py`, `test_packaging.py` — **19 passed**.
+- `python scripts/update_dockerhub_metadata.py --dry-run` — validated the maintained files (`77-char description`, `4244-char full description`) without network access; `py_compile` passed.
 - `git diff --check` — clean. No frontend/API runtime or migration/schema changes (Alembic head unchanged `d2e8f4a1c6b9`, 15 revisions/26 tables). Frontend typecheck/build/Node/E2E were not rerun for this workflow/docs/script change; the Docker Hub publish workflow step and live metadata sync, the annotated `v0.1.0` release tag/version tags and Docker Hub badge data are not verified in this sandbox.
 
 ### Loan payment editing / prepayment reversal validation (2026-12-26, issue #29)

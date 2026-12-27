@@ -54,11 +54,12 @@ external reverse proxy or debugging; **browsers should use the HTTPS URL**.
 > pulled. Multi-arch/QEMU publishing is not enabled yet.
 >
 > **Docker Hub availability:** `docker-compose.yml` defaults to the public Docker Hub
-> image (`aravindmdy/wealth-tracker:latest`, the latest stable release). If Docker Hub is
-> unavailable or the image cannot be pulled, use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker`
-> for the GHCR mirror or the source-build overlay; the installer falls back automatically.
-> To follow unreleased development commits instead of stable releases, set
-> `WT_VERSION=main` (see README maintainer setup/release tags).
+> image (`aravindmdy/wealth-tracker:latest`, the latest stable release; until the first
+> stable `vX.Y.Z` release tag is pushed, existing `latest` remains the last default-branch
+> image). If Docker Hub is unavailable or the image cannot be pulled, use
+> `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for the GHCR mirror or the source-build
+> overlay; the installer falls back automatically. To follow unreleased development commits
+> instead of stable releases, set `WT_VERSION=main` (see README maintainer setup/release tags).
 
 ### Option 1 — Automated installer (recommended)
 
@@ -108,7 +109,8 @@ docker compose logs -f app caddy
 
 Open **<https://localhost:8443>** and accept Caddy's local certificate warning once.
 
-`docker compose up -d` pulls `aravindmdy/wealth-tracker:latest` (the latest stable release)
+`docker compose up -d` pulls `aravindmdy/wealth-tracker:latest` (the latest stable release;
+until the first stable `vX.Y.Z` tag is pushed, this remains the last default-branch image)
 from Docker Hub by default. Pin an exact release with `WT_VERSION=0.1.0` (no leading `v`; a
 `v0.1.0` git tag publishes `0.1.0`, `0.1`, `sha-*` and moves `latest`), follow unreleased
 development with `WT_VERSION=main`, or use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for
