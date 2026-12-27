@@ -5,6 +5,11 @@ import { useAuth } from '../auth';
 import { focusAdjacentTabStop } from '../focus';
 import { hasOpenModal } from '../modalStack';
 import { useOwnerFilter } from '../ownerFilter';
+import {
+  describeScopeBanner,
+  isScopeFilteredPath,
+  SCOPED_PAGES_LABEL,
+} from '../scopeFilter';
 import { useApi } from '../useApi';
 import {
   IconAssets,
@@ -109,6 +114,10 @@ export function Layout() {
   const mainRef = useRef<HTMLElement>(null);
 
   const currentOwnerValue = view ? `view:${view.id}` : (owner ?? HOUSEHOLD_FILTER);
+  const activeOwners = owners.filter((item) => item.active);
+  const isFiltered = Boolean(owner || view);
+  const scopeSupported = isScopeFilteredPath(location.pathname);
+  const scopeBanner = describeScopeBanner(location.pathname, owner, view?.name ?? null);
   const moreActive = ['/businesses', '/history', '/settings'].some((path) =>
     location.pathname.startsWith(path),
   );
@@ -272,29 +281,58 @@ export function Layout() {
               <LogoMark size={26} />
               <span>Wealth Tracker</span>
             </Link>
-            <div className="owner-select-wrap">
+            <div
+              className={`owner-select-wrap${
+                isFiltered
+                  ? scopeSupported
+                    ? ' is-active'
+                    : ' is-unapplied'
+                  : !scopeSupported
+                    ? ' is-household-only'
+                    : ''
+              }`}
+            >
               <select
                 className="owner-select"
                 aria-label="Household view"
+                title={
+                  scopeSupported
+                    ? 'Filter figures and lists by household, family member or custom view'
+                    : `This page shows household-wide data. Your selection applies on ${SCOPED_PAGES_LABEL}.`
+                }
                 value={currentOwnerValue}
                 onChange={(event) => handleOwnerChange(event.target.value)}
               >
                 <option value={HOUSEHOLD_FILTER}>Household</option>
-                {owners
-                  .filter((item) => item.active)
-                  .map((item) => (
-                    <option key={item.id} value={item.name}>
-                      {item.name}
-                    </option>
-                  ))}
-                {views.map((item) => (
-                  <option key={`view-${item.id}`} value={`view:${item.id}`}>
-                    {item.name}
-                  </option>
-                ))}
+                {activeOwners.length > 0 && (
+                  <optgroup label="Family members">
+                    {activeOwners.map((item) => (
+                      <option key={item.id} value={item.name}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {views.length > 0 && (
+                  <optgroup label="Custom views">
+                    {views.map((item) => (
+                      <option key={`view-${item.id}`} value={`view:${item.id}`}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <IconChevronDown size={16} />
             </div>
+            {!scopeSupported && (
+              <span
+                className="owner-scope-tag"
+                title={`This page shows household-wide data. The filter applies on ${SCOPED_PAGES_LABEL}.`}
+              >
+                Household-wide
+              </span>
+            )}
           </div>
 
           <button
@@ -428,6 +466,26 @@ export function Layout() {
         </header>
 
         <main ref={mainRef} id="main-content" className="main" tabIndex={-1}>
+          {scopeBanner && (
+            <div
+              className={`scope-banner ${
+                scopeBanner.mode === 'active' ? 'is-active' : 'is-inactive'
+              }`}
+              role="status"
+            >
+              <div className="scope-banner-body">
+                <span className="scope-banner-badge">{scopeBanner.badge}</span>
+                <span className="scope-banner-text">{scopeBanner.message}</span>
+              </div>
+              <button
+                type="button"
+                className="scope-banner-reset"
+                onClick={() => setOwner(null)}
+              >
+                {scopeBanner.mode === 'active' ? 'Reset to Household' : 'Switch to Household'}
+              </button>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>
