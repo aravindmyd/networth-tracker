@@ -115,6 +115,130 @@ test('mobile header keeps household selector readable with one search control at
   }
 });
 
+test('PWA metadata and simulated safe areas keep chrome clear of notches', async ({ page }) => {
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute(
+    'content',
+    /viewport-fit=cover/,
+  );
+  await expect(page.locator('meta[name="apple-mobile-web-app-capable"]')).toHaveAttribute(
+    'content',
+    'yes',
+  );
+  await expect(
+    page.locator('meta[name="apple-mobile-web-app-status-bar-style"]'),
+  ).toHaveAttribute('content', 'default');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#FFFFFF');
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    'href',
+    /manifest\.webmanifest$/,
+  );
+
+  const client = await page.context().newCDPSession(page);
+  await client.send('Emulation.setSafeAreaInsetsOverride', {
+    insets: { top: 47, bottom: 34, left: 0, right: 0 },
+  });
+  try {
+    const layout = await page.evaluate(() => {
+      const measure = (selector: string) => {
+        const element = document.querySelector<HTMLElement>(selector);
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          top: box.top,
+          right: box.right,
+          bottom: box.bottom,
+          height: box.height,
+          paddingTop: parseFloat(style.paddingTop),
+          paddingBottom: parseFloat(style.paddingBottom),
+        };
+      };
+      return {
+        viewportHeight: window.innerHeight,
+        viewportWidth: window.innerWidth,
+        topbar: measure('.topbar'),
+        brand: measure('.topbar-brand'),
+        mnav: measure('.mnav'),
+        mnavItem: measure('.mnav-item'),
+        fab: measure('.fab'),
+      };
+    });
+
+    expect(layout.topbar).not.toBeNull();
+    expect(layout.brand).not.toBeNull();
+    expect(layout.mnav).not.toBeNull();
+    expect(layout.mnavItem).not.toBeNull();
+    expect(layout.fab).not.toBeNull();
+
+    expect(layout.topbar?.paddingTop).toBe(47);
+    expect(layout.topbar?.height).toBe(101);
+    expect(layout.brand?.top ?? 0).toBeGreaterThanOrEqual(47);
+    expect(layout.mnav?.paddingBottom).toBe(39);
+    expect(layout.mnav?.bottom).toBe(layout.viewportHeight);
+    expect(layout.mnavItem?.bottom ?? 0).toBeLessThanOrEqual(layout.viewportHeight - 34);
+    expect(layout.fab?.right ?? layout.viewportWidth).toBeLessThanOrEqual(layout.viewportWidth);
+    expect(layout.fab?.bottom ?? layout.viewportHeight).toBeLessThanOrEqual(
+      layout.mnav?.top ?? layout.viewportHeight,
+    );
+    await assertNoHorizontalOverflow(page, 'mobile safe-area assets');
+  } finally {
+    await client
+      .send('Emulation.setSafeAreaInsetsOverride', {
+        insets: { top: 0, bottom: 0, left: 0, right: 0 },
+      })
+      .catch(() => undefined);
+  }
+});
+
+test('Android back returns from detail pages to their lists', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const assetName = `Back Asset ${suffix}`;
+  const loanName = `Back Loan ${suffix}`;
+
+  const assetResponse = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: assetName,
+    invested_paise: 100_000,
+    current_value_paise: 100_000,
+    owner_allocations: { [E2E_NAME]: 100 },
+  });
+  expect(assetResponse.ok(), await assetResponse.text()).toBeTruthy();
+  const asset = (await assetResponse.json()) as { id: number };
+
+  const loanResponse = await apiPost(page, '/api/v1/loans', {
+    type: 'personal',
+    name: loanName,
+    principal_paise: 100_000,
+    annual_rate_pct: '10',
+    tenure_months: 12,
+  });
+  expect(loanResponse.ok(), await loanResponse.text()).toBeTruthy();
+  const loan = (await loanResponse.json()) as { id: number };
+
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await page.locator('.assets-mobile-list .mobile-card', { hasText: assetName }).click();
+  await expect(page).toHaveURL(new RegExp(`/assets/${asset.id}$`));
+  await expect(page.getByRole('heading', { name: assetName, exact: true })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/assets$/);
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+
+  await page.goto('/loans');
+  await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
+  await page.locator('.loans-mobile-list a.mobile-card-row', { hasText: loanName }).click();
+  await expect(page).toHaveURL(new RegExp(`/loans/${loan.id}$`));
+  await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/loans$/);
+  await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
+});
+
 test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ page }) => {
   const suffix = uniqueSuffix();
   const cashName = `Mobile Cash ${suffix}`;

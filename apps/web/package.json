@@ -20,7 +20,7 @@
     "test:scope": "node --experimental-strip-types --test tests/scopeFilter.test.mjs",
     "test:sw": "node --test tests/sw.test.mjs",
     "test:install": "node --experimental-strip-types --test tests/installPrompt.test.mjs",
-    "test:pwa": "node --test tests/manifest.test.mjs",
+    "test:pwa": "node --test tests/manifest.test.mjs tests/pwaMobile.test.mjs",
     "test:chart": "node --experimental-strip-types --test tests/chart.test.mjs",
     "test:snapshot": "node --experimental-strip-types --test tests/snapshotState.test.mjs",
     "test:realestate": "node --experimental-strip-types --test tests/realEstate.test.mjs",

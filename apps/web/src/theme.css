@@ -735,6 +735,7 @@ input[type='search']::-webkit-search-cancel-button {
 .layout {
   display: flex;
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg);
 }
 
@@ -749,7 +750,11 @@ input[type='search']::-webkit-search-cancel-button {
   height: calc(100vh - var(--app-notices-height, 0px));
   height: calc(100dvh - var(--app-notices-height, 0px));
   min-height: 0;
-  padding: 18px 14px 16px;
+  padding:
+    max(18px, env(safe-area-inset-top, 0px))
+    max(14px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(14px, env(safe-area-inset-left, 0px));
   border-right: 1px solid var(--border);
   background: var(--surface);
   overflow-y: auto;
@@ -889,6 +894,7 @@ input[type='search']::-webkit-search-cancel-button {
   flex-direction: column;
   min-width: 0;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .topbar {
@@ -898,8 +904,12 @@ input[type='search']::-webkit-search-cancel-button {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  height: var(--header-height);
-  padding: 0 var(--page-inset);
+  height: calc(var(--header-height) + max(0px, env(safe-area-inset-top, 0px)));
+  padding:
+    max(0px, env(safe-area-inset-top, 0px))
+    max(24px, env(safe-area-inset-right, 0px))
+    0
+    max(24px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.97);
   backdrop-filter: blur(6px);
@@ -4334,7 +4344,7 @@ textarea.input[aria-invalid='true'] {
 }
 
 .settings-page .section[id] {
-  scroll-margin-top: 132px;
+  scroll-margin-top: calc(132px + max(0px, env(safe-area-inset-top, 0px)));
 }
 
 .settings-page .section > h2 {
@@ -5204,8 +5214,18 @@ textarea.input[aria-invalid='true'] {
 
   .main-shell {
     min-height: 100vh;
-    padding-bottom: 136px;
+    min-height: 100dvh;
+    padding-bottom: calc(136px + max(0px, env(safe-area-inset-bottom, 0px)));
   }
+
+  .topbar {
+    padding:
+      max(0px, env(safe-area-inset-top, 0px))
+      max(16px, env(safe-area-inset-right, 0px))
+      0
+      max(16px, env(safe-area-inset-left, 0px));
+  }
+
 
   .topbar-brand {
     display: inline-flex;
@@ -5232,7 +5252,11 @@ textarea.input[aria-invalid='true'] {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     align-items: stretch;
-    padding: 5px 8px calc(5px + env(safe-area-inset-bottom));
+    padding:
+      5px
+      max(8px, env(safe-area-inset-right, 0px))
+      calc(5px + max(0px, env(safe-area-inset-bottom, 0px)))
+      max(8px, env(safe-area-inset-left, 0px));
     border-top: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.98);
     backdrop-filter: blur(8px);
@@ -5330,8 +5354,8 @@ textarea.input[aria-invalid='true'] {
 
   .fab {
     position: fixed;
-    right: 18px;
-    bottom: calc(76px + env(safe-area-inset-bottom));
+    right: max(18px, env(safe-area-inset-right, 0px));
+    bottom: calc(76px + max(0px, env(safe-area-inset-bottom, 0px)));
     z-index: 55;
     display: inline-flex;
     align-items: center;
@@ -5366,6 +5390,14 @@ textarea.input[aria-invalid='true'] {
     padding: var(--card-pad-y) var(--card-pad-x);
   }
 
+  .page {
+    padding:
+      16px
+      max(16px, env(safe-area-inset-right, 0px))
+      16px
+      max(16px, env(safe-area-inset-left, 0px));
+  }
+
   .pagehead {
     align-items: flex-start;
     gap: var(--space-3);
@@ -5391,8 +5423,11 @@ textarea.input[aria-invalid='true'] {
     column-gap: var(--space-2);
     height: auto;
     min-height: var(--mobile-topbar-height);
-    padding: calc(var(--space-2) + max(0px, env(safe-area-inset-top, 0px)))
-      var(--page-inset) var(--space-2);
+    padding:
+      calc(var(--space-2) + max(0px, env(safe-area-inset-top, 0px)))
+      max(var(--page-inset), env(safe-area-inset-right, 0px))
+      var(--space-2)
+      max(var(--page-inset), env(safe-area-inset-left, 0px));
   }
 
   .topbar-left {
@@ -5465,15 +5500,19 @@ textarea.input[aria-invalid='true'] {
   .notif-panel {
     position: fixed;
     top: calc(var(--mobile-topbar-height) + max(0px, env(safe-area-inset-top, 0px)));
-    right: 10px;
-    left: 10px;
+    right: max(10px, env(safe-area-inset-right, 0px));
+    left: max(10px, env(safe-area-inset-left, 0px));
     width: auto;
     max-height: 70vh;
     overflow-y: auto;
   }
 
   .command-backdrop {
-    padding: 8px 10px;
+    padding:
+      calc(8px + max(0px, env(safe-area-inset-top, 0px)))
+      max(10px, env(safe-area-inset-right, 0px))
+      calc(8px + max(0px, env(safe-area-inset-bottom, 0px)))
+      max(10px, env(safe-area-inset-left, 0px));
   }
 
   .command-panel {
@@ -5755,7 +5794,12 @@ textarea.input[aria-invalid='true'] {
   .sheet-wide {
     max-width: none;
     max-height: 90vh;
-    padding: 18px 16px calc(20px + env(safe-area-inset-bottom));
+    max-height: 90dvh;
+    padding:
+      18px
+      max(16px, env(safe-area-inset-right, 0px))
+      calc(20px + max(0px, env(safe-area-inset-bottom, 0px)))
+      max(16px, env(safe-area-inset-left, 0px));
     border: 0;
     border-top: 1px solid var(--border);
     border-radius: 16px 16px 0 0;
@@ -5847,7 +5891,7 @@ textarea.input[aria-invalid='true'] {
   }
 
   .settings-page .section[id] {
-    scroll-margin-top: 76px;
+    scroll-margin-top: calc(76px + max(0px, env(safe-area-inset-top, 0px)));
   }
 
   .settings-panel > .section,
@@ -7056,7 +7100,11 @@ a.reminder-row:hover .reminder-title {
 
 .offline-banner {
   margin: 0;
-  padding: 8px 16px;
+  padding:
+    calc(8px + max(0px, env(safe-area-inset-top, 0px)))
+    max(16px, env(safe-area-inset-right, 0px))
+    8px
+    max(16px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--warning-border);
   background: var(--warning-soft);
   color: var(--warning);
@@ -8600,4 +8648,32 @@ a.reminder-row:hover .reminder-title {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
+}
+
+/* --- Installed standalone app chrome --- */
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: contain;
+  }
+
+  body {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .sidebar,
+  .topbar,
+  .mnav,
+  .fab,
+  button {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .main {
+    -webkit-user-select: text;
+    user-select: text;
+  }
 }
