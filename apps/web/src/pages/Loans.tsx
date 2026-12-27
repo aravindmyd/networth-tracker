@@ -30,6 +30,7 @@ import {
   IconList,
   IconLoans,
   IconPlus,
+  IconTrendingUp,
 } from '../components/icons';
 import {
   addMonthsIso,
@@ -41,6 +42,7 @@ import {
   todayISO,
 } from '../format';
 import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
+import { weightedInterestRate } from '../loans';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
@@ -128,6 +130,7 @@ export default function LoansPage() {
     0,
   );
   const totalEmi = activeLoans.reduce((sum, loan) => sum + loan.emi_paise, 0);
+  const avgInterestRate = weightedInterestRate(activeLoans);
 
   const tabOptions: TabOption<LoanTab>[] = [
     { value: 'active', label: loans ? `Active (${activeLoans.length})` : 'Active' },
@@ -231,7 +234,7 @@ export default function LoansPage() {
         <ErrorBlock message={error} onRetry={reload} />
       ) : loans ? (
         <>
-          <div className="summary-cards summary-cards-3">
+          <div className="summary-cards summary-cards-4">
             <StatCard
               label="Remaining total"
               value={formatInr(remainingTotal)}
@@ -244,6 +247,13 @@ export default function LoansPage() {
               value={formatInr(totalEmi)}
               icon={<IconLoans size={20} />}
               tone="blue"
+            />
+            <StatCard
+              label="Weighted rate"
+              value={avgInterestRate !== null ? `${avgInterestRate.toFixed(2)}%` : '—'}
+              hint="Weighted by outstanding p.a."
+              icon={<IconTrendingUp size={20} />}
+              tone="neutral"
             />
             <StatCard
               label="Active loans"
