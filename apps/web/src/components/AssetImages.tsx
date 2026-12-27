@@ -1,22 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage, type AssetImage } from '../api';
-import { formatDateTime } from '../format';
 import {
-  classifyImageType,
-  imageTypeForFile,
-  prepareImageForUpload,
-} from '../imageCapture';
+  sizeLimitLabel,
+  validateImageSelection,
+  validatePreparedImageFiles,
+} from '../assetImageValidation';
+import { formatDateTime } from '../format';
+import { prepareImageForUpload } from '../imageCapture';
 import { CameraUploadActions, type UploadSource } from './CameraUploadActions';
 import { UploadPreviewSheet, type UploadPreviewItem } from './UploadPreview';
 import { ErrorNote, Loading, Notice, Sheet } from './ui';
 
 const DEFAULT_MAX_IMAGES = 5;
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
-
-function sizeLimitLabel(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes % (1024 * 1024) === 0 ? 0 : 1)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
-}
 
 function fileSizeLabel(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -110,43 +106,12 @@ export function AssetImages({
     };
   }, []);
 
-  function validateSelection(files: File[], existingCount: number): string | null {
-    if (files.length === 0) return 'Choose one or more images.';
-    if (existingCount + files.length > limits.maxImages) {
-      return `Each item can have up to ${limits.maxImages} images.`;
-    }
-    for (const file of files) {
-      if (classifyImageType(imageTypeForFile(file)) === 'unsupported') {
-        return `${file.name}: only JPG/JPEG, PNG, WebP and HEIC images are supported.`;
-      }
-      if (file.size === 0) return `${file.name}: the file is empty.`;
-    }
-    return null;
-  }
-
-  function validateFiles(files: File[], existingCount: number): string | null {
-    if (files.length === 0) return 'Choose one or more images.';
-    if (existingCount + files.length > limits.maxImages) {
-      return `Each item can have up to ${limits.maxImages} images.`;
-    }
-    for (const file of files) {
-      if (classifyImageType(file.type) !== 'supported') {
-        return `${file.name}: only JPG/JPEG, PNG and WebP images are supported.`;
-      }
-      if (file.size > limits.maxBytes) {
-        return `${file.name}: each image must be ${sizeLimitLabel(limits.maxBytes)} or smaller.`;
-      }
-      if (file.size === 0) return `${file.name}: the file is empty.`;
-    }
-    return null;
-  }
-
   async function handleFiles(files: File[], source: UploadSource) {
     if (files.length === 0 || uploading || preparing) return;
     setNotice(null);
     setError(null);
     setPendingError(null);
-    const selectionError = validateSelection(files, images?.length ?? 0);
+    const selectionError = validateImageSelection(files, images?.length ?? 0, limits);
     if (selectionError) {
       setError(selectionError);
       return;
@@ -166,9 +131,10 @@ export function AssetImages({
           isImage: true,
         });
       }
-      const validation = validateFiles(
+      const validation = validatePreparedImageFiles(
         prepared.map((item) => item.file),
         images?.length ?? 0,
+        limits,
       );
       if (validation) {
         revokePreviewUrls(prepared);

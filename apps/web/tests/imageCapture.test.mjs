@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  sizeLimitLabel,
+  validateImageSelection,
+  validatePreparedImageFiles,
+} from '../src/assetImageValidation.ts';
+import {
   classifyImageType,
   HEIC_CONVERSION_ERROR,
   imageTypeForFile,
@@ -40,6 +45,45 @@ test('classifyImageType accepts JPEG, PNG, WebP and HEIC/HEIF types', () => {
   assert.equal(classifyImageType('image/svg+xml'), 'unsupported');
   assert.equal(classifyImageType('application/pdf'), 'unsupported');
   assert.equal(classifyImageType(''), 'unsupported');
+});
+
+test('asset image validation accepts empty-MIME JPEG, PNG and WebP before and after preparation', () => {
+  const limits = { maxImages: 5, maxBytes: 5 * 1024 * 1024 };
+  for (const name of ['ring.jpg', 'ring.png', 'necklace.webp']) {
+    const file = new File([new Uint8Array([1, 2, 3, 4])], name, { type: '' });
+    assert.equal(validateImageSelection([file], 0, limits), null, name);
+    assert.equal(validatePreparedImageFiles([file], 0, limits), null, name);
+  }
+});
+
+test('asset image validation normalizes type parameters and enforces limits', () => {
+  const limits = { maxImages: 2, maxBytes: 4096 };
+  const upper = new File([new Uint8Array([1, 2, 3])], 'photo.jpg', {
+    type: ' IMAGE/JPEG; charset=binary ',
+  });
+  assert.equal(validateImageSelection([upper], 0, limits), null);
+  assert.equal(validatePreparedImageFiles([upper], 0, limits), null);
+
+  const heic = new File([new Uint8Array([1, 2, 3])], 'IMG_0001.HEIC', { type: '' });
+  assert.equal(validateImageSelection([heic], 0, limits), null);
+  assert.match(
+    validatePreparedImageFiles([heic], 0, limits) ?? '',
+    /only JPG\/JPEG, PNG and WebP images are supported/,
+  );
+
+  const gif = new File([new Uint8Array([1, 2, 3])], 'anim.gif', { type: 'image/gif' });
+  assert.match(
+    validateImageSelection([gif], 0, limits) ?? '',
+    /only JPG\/JPEG, PNG, WebP and HEIC images are supported/,
+  );
+
+  const big = new File([new Uint8Array(8192)], 'big.png', { type: 'image/png' });
+  assert.match(
+    validatePreparedImageFiles([big], 0, limits) ?? '',
+    /each image must be 4 KB or smaller/,
+  );
+  assert.equal(sizeLimitLabel(5 * 1024 * 1024), '5 MB');
+  assert.equal(validateImageSelection([upper, upper, upper], 0, limits), 'Each item can have up to 2 images.');
 });
 
 test('outputDimensions scales landscape, portrait and square images to the max edge', () => {
