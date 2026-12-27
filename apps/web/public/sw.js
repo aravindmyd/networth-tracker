@@ -2,7 +2,7 @@
  * Wealth Tracker service worker (classic script, plain JS, no build step).
  *
  * Offline scope is intentionally narrow: cache the built app shell, manifest, icons,
- * offline page and hashed static assets only. Never cache API/MCP/auth/health responses,
+ * offline page and hashed static assets only. Never cache API/MCP/auth/health/ready responses,
  * arbitrary same-origin responses, non-GET/range/authorized/cross-origin requests or any
  * response marked Cache-Control: no-store/private (or Vary: Cookie/Authorization/*).
  *
@@ -32,6 +32,8 @@ const EXCLUDED_EXACT_PATHS = new Set([
   '/api',
   '/mcp',
   '/health',
+  '/ready',
+  '/ready/',
   '/oauth',
   '/.well-known',
   '/openapi.json',

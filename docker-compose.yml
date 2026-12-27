@@ -20,6 +20,14 @@ name: wealth-tracker
 x-app-env: &app-env
   WT_ENVIRONMENT: production
   WT_APP_NAME: ${WT_APP_NAME:-Wealth Tracker}
+  WT_LOG_FORMAT: ${WT_LOG_FORMAT:-text}
+  WT_LOG_LEVEL: ${WT_LOG_LEVEL:-INFO}
+  WT_READINESS_TIMEOUT_SECONDS: ${WT_READINESS_TIMEOUT_SECONDS:-3}
+  WT_ERROR_TRACKING_DSN: ${WT_ERROR_TRACKING_DSN:-}
+  WT_ERROR_TRACKING_WEBHOOK_URL: ${WT_ERROR_TRACKING_WEBHOOK_URL:-}
+  WT_ERROR_TRACKING_TIMEOUT_SECONDS: ${WT_ERROR_TRACKING_TIMEOUT_SECONDS:-2}
+  WT_ALERT_WEBHOOK_URL: ${WT_ALERT_WEBHOOK_URL:-}
+  WT_ALERT_WEBHOOK_TIMEOUT_SECONDS: ${WT_ALERT_WEBHOOK_TIMEOUT_SECONDS:-2}
   WT_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-wealth}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-wealthtracker}
   WT_AUTO_CREATE_TABLES: "false"
   WT_SECRET_KEY: ${WT_SECRET_KEY:?Set WT_SECRET_KEY in .env}
@@ -97,15 +105,17 @@ services:
       # Browsers should use the Caddy HTTPS endpoint (https://localhost:8443 by default).
       - "127.0.0.1:${WT_APP_PORT:-8000}:8000"
     healthcheck:
+      # Loopback health probe sends trusted X-Forwarded-Proto: https so production
+      # WT_FORCE_HTTPS redirects stay intact for untrusted/public plain-HTTP requests.
       test:
         [
           "CMD",
           "python",
           "-c",
-          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)",
+          "import os, sys, urllib.request; t = float(os.environ.get('WT_READINESS_TIMEOUT_SECONDS', '3')) + 2.0; req = urllib.request.Request('http://127.0.0.1:8000/ready', headers={'X-Forwarded-Proto': 'https'}); sys.exit(0 if urllib.request.urlopen(req, timeout=t).status == 200 else 1)",
         ]
       interval: 30s
-      timeout: 5s
+      timeout: 15s
       start_period: 30s
       retries: 5
 

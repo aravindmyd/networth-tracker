@@ -36,6 +36,19 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
   expect(healthBody.status).toBe('ok');
   expect(healthBody.environment).toBe('development');
 
+  const ready = await page.request.get(`${BASE_URL}/ready`, {
+    headers: { 'X-Request-ID': 'e2e-ready-1' },
+  });
+  expect(ready.status()).toBe(200);
+  expect(ready.headers()['x-request-id']).toBe('e2e-ready-1');
+  expect(ready.headers()['cache-control']).toBe('no-store');
+  const readyBody = (await ready.json()) as {
+    status: string;
+    checks: Record<string, string>;
+  };
+  expect(readyBody.status).toBe('ready');
+  expect(readyBody.checks).toEqual({ database: 'ok', rate_limit_store: 'ok' });
+
   const docs = await page.request.get(`${BASE_URL}/docs`);
   expect(docs.status()).toBe(200);
   expect((await docs.text()).toLowerCase()).toContain('swagger');

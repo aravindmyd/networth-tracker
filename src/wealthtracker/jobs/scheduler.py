@@ -9,6 +9,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from wealthtracker.config import Settings
 from wealthtracker.db import session_factory
+from wealthtracker.observability import send_alert
 from wealthtracker.services import history as history_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import metal_rates as metal_rates_service
@@ -18,25 +19,54 @@ logger = logging.getLogger(__name__)
 TIMEZONE = "Asia/Kolkata"
 
 
-async def run_metal_rate_refresh() -> None:
+async def _notify_job_failure(
+    job: str, exc: BaseException, settings: Settings | None
+) -> None:
+    """Best-effort alert for a failed scheduled job; never raises or logs secrets."""
+    try:
+        resolved = settings or Settings()
+        await send_alert(
+            resolved,
+            source="scheduler",
+            event="job_failed",
+            summary=f"Scheduled job {job} failed",
+            details={"job": job, "error_type": type(exc).__name__},
+        )
+    except Exception as alert_exc:  # noqa: BLE001 - alerting must never break the scheduler
+        logger.warning(
+            "Scheduler alert delivery failed (%s)", type(alert_exc).__name__
+        )
+
+
+async def run_metal_rate_refresh(settings: Settings | None = None) -> None:
     """Fetch live gold/silver rates and revalue metal holdings. Never raises."""
     try:
         async with session_factory()() as session:
             rate = await metal_rates_service.refresh_metal_rates(session)
         logger.info("Metal rates refreshed (id=%s, source=%s)", rate.id, rate.source)
-    except Exception:  # noqa: BLE001
-        logger.exception("Daily metal-rate refresh failed; keeping the last known rates")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Daily metal-rate refresh failed (%s); keeping the last known rates",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        await _notify_job_failure("daily_metal_rate_refresh", exc, settings)
 
 
-async def run_month_end_snapshot() -> None:
+async def run_month_end_snapshot(settings: Settings | None = None) -> None:
     """Save month-end net-worth snapshots for every household. Never raises."""
     try:
         async with session_factory()() as session:
             month = history_service.current_month_ist()
             written = await history_service.generate_auto_snapshots(session, month=month)
         logger.info("Month-end snapshots saved for %s households (%s)", written, month)
-    except Exception:  # noqa: BLE001
-        logger.exception("Month-end snapshot job failed; snapshots can still be recorded manually")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Month-end snapshot job failed (%s); snapshots can still be recorded manually",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        await _notify_job_failure("month_end_snapshot", exc, settings)
 
 
 async def run_reminders(settings: Settings | None = None) -> None:
@@ -53,11 +83,16 @@ async def run_reminders(settings: Settings | None = None) -> None:
             summary.emails_skipped,
             summary.emails_failed,
         )
-    except Exception:  # noqa: BLE001
-        logger.exception("Daily reminder job failed; in-app upcoming obligations remain available")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Daily reminder job failed (%s); in-app upcoming obligations remain available",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        await _notify_job_failure("send_reminders", exc, settings)
 
 
-async def run_monthly_investments() -> None:
+async def run_monthly_investments(settings: Settings | None = None) -> None:
     """Create due fixed monthly investment contributions. Never raises."""
     try:
         async with session_factory()() as session:
@@ -70,10 +105,13 @@ async def run_monthly_investments() -> None:
             summary.skipped,
             summary.errors,
         )
-    except Exception:  # noqa: BLE001
-        logger.exception(
-            "Monthly investment job failed; contributions can still be recorded manually"
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Monthly investment job failed (%s); contributions can still be recorded manually",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
         )
+        await _notify_job_failure("monthly_investments", exc, settings)
 
 
 def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
@@ -83,6 +121,7 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
         run_metal_rate_refresh,
         CronTrigger(hour=settings.metal_rate_refresh_hour, minute=0, timezone=TIMEZONE),
         id="daily_metal_rate_refresh",
+        kwargs={"settings": settings},
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -91,6 +130,7 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
         run_month_end_snapshot,
         CronTrigger(day="last", hour=23, minute=55, timezone=TIMEZONE),
         id="month_end_snapshot",
+        kwargs={"settings": settings},
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -108,6 +148,7 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
         run_monthly_investments,
         CronTrigger(hour=9, minute=0, timezone=TIMEZONE),
         id="monthly_investments",
+        kwargs={"settings": settings},
         replace_existing=True,
         max_instances=1,
         coalesce=True,

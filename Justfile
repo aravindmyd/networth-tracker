@@ -128,3 +128,12 @@ backup:
 # Restore a backup: just restore backups/wealthtracker-YYYYmmdd-HHMMSS.sql.gz
 restore file:
 	./scripts/restore.sh {{file}}
+
+# Compose smoke test + backup/restore validation (requires Docker daemon; see docs/OPERATIONS.md).
+smoke-compose:
+	./scripts/smoke_compose.sh
+
+# Probe an existing staging/public deployment (set WT_SMOKE_BASE_URL, optional credentials).
+smoke-staging:
+	@test -n "$$WT_SMOKE_BASE_URL" || (echo "Set WT_SMOKE_BASE_URL=https://your-host first" >&2; exit 2)
+	./scripts/smoke_compose.sh

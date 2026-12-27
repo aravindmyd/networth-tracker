@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from urllib.parse import unquote, unquote_plus
+from urllib.parse import unquote
 
 from fastapi.responses import RedirectResponse
 
@@ -18,6 +18,12 @@ from wealthtracker.auth.rate_limit import (
 from wealthtracker.config import Settings
 from wealthtracker.errors import error_response, internal_error_response
 from wealthtracker.mcp.auth import mcp_auth_app
+from wealthtracker.observability import (
+    AccessLogRedactionFilter,
+    install_access_log_redaction_filter,
+    redact_sensitive_query_params,
+    report_unhandled_error,
+)
 from wealthtracker.request_context import resolve_request_id
 
 __all__ = [
@@ -47,106 +53,6 @@ _DOCUMENT_UPLOAD_PATH_RE = re.compile(
 )
 _UPLOAD_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _OAUTH_BODY_TOO_LARGE = b'{"error":"invalid_request","error_description":"Request body too large"}'
-
-_SENSITIVE_QUERY_PARAMS = frozenset(
-    {
-        "token",
-        "reset_token",
-        "code",
-        "code_verifier",
-        "access_token",
-        "refresh_token",
-        "id_token",
-        "client_secret",
-        "password",
-        "secret",
-        "api_key",
-        "state",
-    }
-)
-_REDACTED = "[REDACTED]"
-_QUERY_PARAM_RE = re.compile(r"([?&;])([^=?&#;]+)=([^?&#;]*)")
-_URL_QUERY_RE = re.compile(r"\?[^\"'\s#)]+")
-
-
-def _normalize_query_key(name: str) -> str:
-    decoded = name
-    for _ in range(3):
-        next_decoded = unquote_plus(decoded)
-        if next_decoded == decoded:
-            break
-        decoded = next_decoded
-    return decoded.strip().lower()
-
-
-def redact_sensitive_query_params(target: str) -> str:
-    """Replace sensitive query-parameter values in a request target with ``[REDACTED]``.
-
-    Preserves the path, parameter names, ordering, and non-sensitive query parameters so
-    access logs stay useful without recording plaintext secrets such as password-reset
-    tokens or OAuth authorization codes.
-    """
-    if "?" not in target:
-        return target
-    path, sep, remainder = target.partition("?")
-    query, hash_sep, fragment = remainder.partition("#")
-
-    def _replace(match: re.Match[str]) -> str:
-        delimiter, name, _value = match.groups()
-        if _normalize_query_key(name) in _SENSITIVE_QUERY_PARAMS:
-            return f"{delimiter}{name}={_REDACTED}"
-        return match.group(0)
-
-    redacted_query = _QUERY_PARAM_RE.sub(_replace, f"?{query}")[1:]
-    return f"{path}{sep}{redacted_query}{hash_sep}{fragment}"
-
-
-class AccessLogRedactionFilter(logging.Filter):
-    """Logging filter for ``uvicorn.access`` that redacts sensitive query parameters."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        args = record.args
-        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
-            redacted = redact_sensitive_query_params(args[2])
-            if redacted != args[2]:
-                record.args = (*args[:2], redacted, *args[3:])
-            return True
-        if isinstance(args, dict):
-            new_dict = {
-                key: (
-                    redact_sensitive_query_params(value)
-                    if isinstance(value, str) and "?" in value
-                    else value
-                )
-                for key, value in args.items()
-            }
-            if new_dict != args:
-                record.args = new_dict
-            return True
-        if isinstance(args, tuple) and args:
-            new_args = tuple(
-                redact_sensitive_query_params(item)
-                if isinstance(item, str) and "?" in item
-                else item
-                for item in args
-            )
-            if new_args != args:
-                record.args = new_args
-            return True
-        if isinstance(record.msg, str) and "?" in record.msg:
-            record.msg = _URL_QUERY_RE.sub(
-                lambda match: redact_sensitive_query_params(match.group(0)),
-                record.msg,
-            )
-        return True
-
-
-def install_access_log_redaction_filter(logger_name: str = "uvicorn.access") -> None:
-    """Attach :class:`AccessLogRedactionFilter` idempotently to ``logger_name``."""
-    target = logging.getLogger(logger_name)
-    if not any(isinstance(existing, AccessLogRedactionFilter) for existing in target.filters):
-        target.addFilter(AccessLogRedactionFilter())
-
 
 class _BodyTooLargeError(Exception):
     pass
@@ -475,7 +381,7 @@ def _is_no_store_path(path: str) -> bool:
     if normalized in _SENSITIVE_SPA_PATHS:
         return True
     return (
-        path in {"/api", "/mcp", "/health", "/oauth"}
+        normalized in {"/api", "/mcp", "/health", "/ready", "/oauth"}
         or path.startswith("/api/")
         or path.startswith("/mcp/")
         or path.startswith("/oauth/")
@@ -593,9 +499,22 @@ def security_middleware(settings: Settings):
             # Keep the outermost security middleware authoritative for error responses too:
             # unhandled route/middleware errors must still receive framing/CSP/no-store
             # headers instead of bypassing them via ServerErrorMiddleware's bare 500. The
-            # client sees only a generic message + request ID; the exception type/stack
-            # are logged server-side without request bodies, tokens or exception text.
+            # client sees only the generic path-aware error envelope + request ID; #28's
+            # errors module logs only safe metadata/exception class/stack locations.
             response = internal_error_response(request, exc)
+            try:
+                await report_unhandled_error(
+                    settings,
+                    exc,
+                    request_id=resolve_request_id(request),
+                    method=request.method,
+                    path=request.url.path,
+                    status=500,
+                )
+            except Exception as hook_exc:  # noqa: BLE001 - tracking must never break errors
+                logger.warning(
+                    "Error tracking hook failed (%s)", type(hook_exc).__name__
+                )
         return _apply_security_headers(settings, request, response)
 
     return middleware

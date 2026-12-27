@@ -12947,6 +12947,23 @@
           "oauth"
         ]
       }
+    },
+    "/ready": {
+      "get": {
+        "description": "Readiness probe: concurrent DB ``SELECT 1`` + shared-store ping under one deadline.",
+        "operationId": "readiness_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Readiness"
+      }
     }
   }
 }

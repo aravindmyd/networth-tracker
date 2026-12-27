@@ -22,6 +22,33 @@ to production; production startup refuses insecure values.
 | `WT_ENVIRONMENT` | `development` | `development` or `production`. Production turns on HTTPS redirect, HSTS, strict CSP, forced `Secure` cookies and startup guardrails. |
 | `WT_STATIC_DIR` | empty | Optional path to a built SPA directory containing `index.html`. When empty the bundled wheel build (`wealthtracker/static`) or checkout build (`apps/web/dist`) is used automatically. |
 
+### Observability & operations
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_LOG_FORMAT` | `text` | Structured logging format: `text` emits one key=value line per log record (including `request_id`, `event`, `method`, `path`, `status`, `duration_ms` for access lines); `json` emits one JSON object per line. Case-insensitive; blank/`None` resets to `text`; any other value fails startup validation. Request headers, cookies, bodies, passwords, tokens and query strings are never logged; sensitive query parameters remain redacted via `AccessLogRedactionFilter`, and HTTP-client INFO loggers are quieted. |
+| `WT_LOG_LEVEL` | `INFO` | Root/application log level: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (case-insensitive; blank resets to `INFO`; other values fail startup validation). Access logs are emitted at `INFO`. |
+| `WT_READINESS_TIMEOUT_SECONDS` | `3` | Overall deadline (0.1–10 s; tightened from 30) for the concurrent `GET /ready` probes: DB `SELECT 1` and configured shared rate-limit store ping run concurrently and share this one deadline, so the total probe never exceeds it. `/ready` returns `200` with `checks.database`/`checks.rate_limit_store` = `ok`, or `503` with `not_ready` and `unavailable` entries (never secrets/exception text). `/health` remains liveness with existing semantics (pings configured shared store; in-memory fallback always ok). Client cancellation while awaiting probes cancels and awaits both inner tasks (no orphaned DB/store probes). Compose/Dockerfile healthchecks add a 2s urllib margin (max 12s) within a 15s health timeout. |
+| `WT_ERROR_TRACKING_DSN` | empty | Optional Sentry-compatible DSN `https://PUBLIC_KEY[:SECRET]@host[:port]/PROJECT_ID` (no query/fragment; numeric project id; IPv6 hosts bracketed when building the store endpoint). Plain `http://` is allowed only for explicit loopback (`localhost`, `127.0.0.0/8`, `::1`). Rejects link-local/metadata/unspecified/multicast/reserved IP literals (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, etc.), all IPv4-mapped IPv6 forms (including mapped loopback/metadata), known cloud-metadata hostnames, legacy numeric IPv4 hostnames (hex `0xa9fea9fe`/`0x7f000001`, leading-zero octal `0177.0.0.1`, single integer `2130706433`, shortened `127.1`, mixed numeric labels), and malformed/trailing-dot/numeric-obfuscated hosts; HTTPS private LAN targets are allowed. Stored as `SecretStr`/masked and never logged; blank disables. Sentry events are minimal and contain only safe request metadata + exception class (never body/headers/query/exception message). |
+| `WT_ERROR_TRACKING_WEBHOOK_URL` | empty | Optional generic JSON webhook for unhandled error reports (`event: unhandled_error` with app/environment/timestamp/request_id/method/path/status/error_type only; query stripped). Same HTTPS-except-loopback and special-target/IP/hostname validation as the DSN (including IPv4-mapped/legacy numeric rejection), plus credentials (userinfo) are rejected and backslashes/whitespace/control chars/empty hosts fail validation. `@` in path/query (e.g. `/hooks/@team`) is allowed; userinfo is not. Stored as `SecretStr`/masked; blank disables. Both DSN and webhook are attempted sequentially under one shared deadline if both are set. |
+| `WT_ERROR_TRACKING_TIMEOUT_SECONDS` | `2` | One overall deadline (0.1–10 s) shared across DSN and webhook delivery, not a per-target timeout: if the first target consumes the deadline the second is not started, and delivery never exceeds this value. The 500 error response is delayed at most by this error-path deadline (tracking is not queued in the background). Failures/timeouts/non-2xx are swallowed and logged only as an exception class/status; they never fail the request or include the URL/secrets. |
+| `WT_ALERT_WEBHOOK_URL` | empty | Optional generic JSON webhook for operational alerts on failed scheduler jobs (`job_failed`, job/error class only) and failed `scripts/backup.sh`/`scripts/restore.sh` runs (`backup_failed`/`restore_failed` safe summary). Same HTTPS-except-loopback + special-target/IP/hostname validation (IPv4-mapped/legacy numeric/metadata rejected; `@` allowed only in path/query, no userinfo) and no credentials; stored as `SecretStr`/masked; blank disables. Compose passes it to the app; host `scripts/alert.sh` uses strict anchored URL parsing (exact `localhost`/`127.0.0.1`/`[::1]` loopback only with optional port/path, never prefix matching, empty host/malformed/trailing-colon empty port rejected; prefers Python `ipaddress`, which validates IPv4/IPv6 literals, with a strict POSIX-shell fallback if Python is absent: fallback supports IPv4/hostnames and only bracket `[::1]` IPv6, rejects other IPv6 literals, and enforces the same 2048-char URL / 253-char host / 63-char label limits) and reads URL/timeout from the process environment or `.env` (last assignment; optional `export`, single/double quotes, unquoted inline ` # comment`, CRLF; no expansion/multiline), never prints it, passes it via a private mode-600 curl config file (not process args), and JSON-escapes payload fields. |
+| `WT_ALERT_WEBHOOK_TIMEOUT_SECONDS` | `2` | App scheduler alert timeout (0.1–10 s, validated). Host `backup.sh`/`restore.sh` read the process environment first, then `.env`, then default `5`; values must be numeric `> 0` and `<= 30` (0/negative/non-numeric/too-large are rejected with a warning and fall back to 5, never `curl --max-time 0`). Alerts are best-effort and never mask failure status. |
+
+Request id contract (`X-Request-ID`): owned solely by `request_context.py` (issue #28) and
+shared by `errors.py` envelopes and #47 structured logs. Incoming values are accepted only when
+a single safe 1–128 char `[A-Za-z0-9._:-]` value (trimmed); missing/duplicate/unsafe values get
+a generated `req_<32hex>` id. Every response (including redirects/errors) echoes the id in one
+header; it is available via `request.state.request_id` / the single contextvar
+(`request_context.get_request_id()`, re-exported by `observability`) and appears in structured
+access/error logs. REST error bodies repeat it as `error.request_id`, and cross-module tests
+(`tests/integration/test_request_id_correlation.py`) assert
+`error.request_id == X-Request-ID == access-log request_id` across REST/OAuth/MCP/health and
+error/rate-limit/CSRF/body-limit paths. `RequestObservabilityMiddleware` is a thin #47 subclass
+of #28's `RequestContextMiddleware` that only adds the access-log line (no second ContextVar or
+header injector). See [`OPERATIONS.md`](OPERATIONS.md#structured-logging-and-request-ids) for
+payloads, examples and the shared architecture.
+
 ### Assets & valuations
 
 | Variable | Default | Description |
@@ -46,7 +73,7 @@ Full backup EOCD/Zip64 metadata and the central-directory records are stream-sca
 
 | Variable | Default | Description |
 |---|---|---|
-| `WT_DATABASE_URL` | `sqlite+aiosqlite:///./wealthtracker.db` | SQLAlchemy async URL. Local dev/Compose use `postgresql+asyncpg://user:password@host:5432/db`; SQLite is a fallback for quick experiments and tests. |
+| `WT_DATABASE_URL` | `sqlite+aiosqlite:///./wealthtracker.db` | SQLAlchemy async URL. Local dev/Compose use `postgresql+asyncpg://user:password@host:5432/db`; SQLite is a fallback for quick experiments and tests. `/ready` probes the database with `SELECT 1` (bounded by `WT_READINESS_TIMEOUT_SECONDS`). |
 | `WT_AUTO_CREATE_TABLES` | `true` | Create tables from metadata at startup. For SQLite experiments only; **must be `false`** in production and with PostgreSQL (Alembic owns the schema). |
 
 ### Auth & security
@@ -72,7 +99,7 @@ See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
 | `WT_INVITE_CREATE_MAX_REQUESTS` | `30` | Invite-creation attempts allowed per owner user within the invite window before HTTP 429 + `Retry-After` (1–10,000). |
 | `WT_INVITE_ACCEPT_MAX_ATTEMPTS` | `10` | Invite-accept attempts allowed per client IP within the invite window before HTTP 429 + `Retry-After` (1–10,000). |
 | `WT_INVITE_RATE_LIMIT_WINDOW_SECONDS` | `900` | Sliding window (seconds) for invite create/accept throttling. Uses the shared Redis store when configured; otherwise bounded in-process single-worker fallback. |
-| `WT_RATE_LIMIT_REDIS_URL` | empty | Shared rate-limit store URL (`redis://` or `rediss://`, e.g. `redis://:password@redis.internal:6379/0`; optional numeric DB path 0–65535; query parameters and fragments rejected). Blank uses the bounded in-process single-worker fallback (limits reset on restart and are not shared). URL credentials are stored as a `SecretStr`/masked and never logged; invalid schemes/hosts/ports/paths/whitespace/query/fragments fail startup validation. The store is built/pinged at startup and by `/health` (fail-closed 503 if down). Docker Compose defaults to `redis://redis:6379/0` for its private Redis service unless `WT_RATE_LIMIT_REDIS_URL` is set (explicitly blank selects fallback). |
+| `WT_RATE_LIMIT_REDIS_URL` | empty | Shared rate-limit store URL (`redis://` or `rediss://`, e.g. `redis://:password@redis.internal:6379/0`; optional numeric DB path 0–65535; query parameters and fragments rejected). Blank uses the bounded in-process single-worker fallback (limits reset on restart and are not shared). URL credentials are stored as a `SecretStr`/masked and never logged; invalid schemes/hosts/ports/paths/whitespace/query/fragments fail startup validation. The store is built/pinged at startup and by `/health` and `/ready` (fail-closed 503 if down). Docker Compose defaults to `redis://redis:6379/0` for its private Redis service unless `WT_RATE_LIMIT_REDIS_URL` is set (explicitly blank selects fallback). |
 | `WT_RATE_LIMIT_REDIS_PREFIX` | `wealthtracker:ratelimit` | Key namespace prefix for shared-store keys (1–100 chars of letters, digits, `.`, `_`, `:`, `-`; trailing `:` stripped). Keys are prefixed by limiter name + SHA-256 digest of the client identity and expire via TTL. Lua operations use one key (Cluster safe); namespace-wide clear uses SCAN + multi-key DELETE (tests/admin only, not Cluster safe). |
 | `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | `2` | Connect/read/script/ping timeout seconds for the shared store (0.1–30). |
 | `WT_API_RATE_LIMIT_MAX_REQUESTS` | `600` | General `/api/v1` + `/mcp/` request limit per window (0–10,000; `0` disables this general limiter; dedicated login/reset/OAuth limits still apply). Always enforced pre-auth per normalized client IP (IPv4/IPv6) for all API/MCP paths including dedicated/trailing-slash variants, plus a per-verified-credential bucket after authentication (arbitrary Authorization headers never create a bucket). Returns 429 + `Retry-After`. |
@@ -255,9 +282,14 @@ automatically). They are not needed by a bare Python process.
 (`WT_ENVIRONMENT=production`, `WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`,
 `WT_SESSION_COOKIE_SECURE=true`, `WT_RUN_MIGRATIONS=true`) while defaulting
 `FORWARDED_ALLOW_IPS` to `127.0.0.1,172.16.0.0/12` (overridable via `.env`) and
-passing through the settings listed in the file (`WT_APP_NAME`, `WT_SECRET_KEY`,
-`WT_MCP_*`, metal-rate settings, email reminder settings, auth throttle settings,
-`WT_ALLOWED_ORIGINS`, etc.).
+passing through the settings listed in the file (`WT_APP_NAME`, `WT_LOG_FORMAT`,
+`WT_LOG_LEVEL`, `WT_READINESS_TIMEOUT_SECONDS`, `WT_ERROR_TRACKING_*`,
+`WT_ALERT_WEBHOOK_*`, `WT_SECRET_KEY`, `WT_MCP_*`, metal-rate settings, email reminder
+settings, auth throttle settings, `WT_ALLOWED_ORIGINS`, etc.). Both the Compose `app`
+healthcheck and the image-level Dockerfile `HEALTHCHECK` call `/ready` over loopback HTTP
+with trusted `X-Forwarded-Proto: https` so production HTTPS redirects still apply to
+untrusted/plain HTTP requests; health timeouts are 15s with the command using a readiness+2s
+urllib margin (max 12s for the allowed 10s readiness maximum).
 The app image reference is `${WT_IMAGE:-aravindmdy/wealth-tracker}:${WT_VERSION:-latest}`.
 Existing `.env` files that only set `WT_VERSION` now pull from Docker Hub; set
 `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to keep using GHCR. `.github/workflows/publish.yml`
@@ -278,8 +310,27 @@ to build from source. The local development database lives in `docker-compose.de
 | `FORWARDED_ALLOW_IPS` | uvicorn default (`127.0.0.1`); Compose defaults to `127.0.0.1,172.16.0.0/12` | uvicorn inside container | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-*`. Never use `*`: a non-wildcard value makes uvicorn walk `X-Forwarded-For` right-to-left instead of trusting client-supplied leftmost entries. Override in `.env` if your Docker network uses another subnet or to pin a single proxy IP. |
 | `WT_BACKUP_KEEP_DAYS` | `30` | `scripts/backup.sh` | Delete `backups/wealthtracker-*.sql.gz` older than this many days (`0` disables pruning). |
 | `WT_RESTORE_YES` | unset | `scripts/restore.sh` | Set `1` to skip the interactive restore confirmation (for automation). |
+| `WT_ALERT_WEBHOOK_URL` | unset | `scripts/backup.sh`, `scripts/restore.sh` | Optional generic JSON failure-alert webhook; also read from the last assignment in `.env` when not in the environment. Strict anchored URL policy (HTTPS except exact loopback HTTP; no userinfo; `@` allowed in path/query; IPv4-mapped/metadata/legacy numeric rejected; empty host/malformed ports rejected). URL is never printed; delivery is best-effort (`curl` via private config). |
+| `WT_ALERT_WEBHOOK_TIMEOUT_SECONDS` | `5` (scripts; app default `2`) | backup/restore scripts | Host `curl --max-time` seconds when set in the process environment; app scheduler alerts use the validated application setting (0.1–10, default 2). |
 | `ENV_FILE` | `<repo>/.env` | `scripts/bootstrap.sh` | Alternate target path when generating an env file (useful for testing). |
 | `WT_SKIP_WEB_BUILD` | unset | `hatch_build.py` | Set `1` to skip building the SPA during a wheel build when `apps/web/dist` is already built (used by the Dockerfile). |
+
+### Compose smoke script variables (`scripts/smoke_compose.sh`)
+
+These are read only by the smoke/validation script (not app settings). See
+[`OPERATIONS.md`](OPERATIONS.md#compose-smoke-test-and-restore-validation).
+
+| Variable | Default | Description |
+|---|---|---|
+| `WT_SMOKE_BASE_URL` | unset | External/staging mode: HTTPS origin URL to probe without Docker (no credentials/whitespace/query/fragment; plain `http://` requires loopback host plus `WT_SMOKE_ALLOW_HTTP=1`). URLs are redacted from script logs. When unset the script runs local Compose mode (requires Docker daemon + Compose v2). |
+| `WT_SMOKE_HTTP_URL` | unset | External mode: optional `http://` (no credentials/whitespace/query/fragment) base URL expected to redirect to HTTPS; `https://` input is rejected. |
+| `WT_SMOKE_EMAIL` / `WT_SMOKE_PASSWORD` | unset | External mode: optional credentials for login + `GET /api/v1/networth`; use a dedicated test account, never printed. |
+| `WT_SMOKE_INSECURE` | unset | Set `1` to allow `-k` (self-signed certificate) in external mode only. |
+| `WT_SMOKE_IMAGE` | `wealth-tracker:smoke` | Local mode image to build/use. |
+| `WT_SMOKE_SKIP_BUILD` | unset | Set `1` to reuse an existing image instead of `docker build`. |
+| `WT_SMOKE_HTTPS_PORT` / `WT_SMOKE_APP_PORT` | random free ports | Local mode host ports (fallback `18443`/`18000` when `python3` is unavailable); must differ. |
+| `WT_SMOKE_TIMEOUT` | `180` | Seconds to wait for `/ready` in local mode. |
+| `WT_SMOKE_KEEP` | unset | Set `1` in local mode to retain BOTH the running Compose stack/volumes and the temp project directory on exit for debugging; the cleanup output prints the exact `docker compose -p <project> down -v --remove-orphans` teardown command. Without it, cleanup always attempts `down -v --remove-orphans` (including after a partially failed `compose up`) before removing the temp directory; if `down` itself fails, cleanup retains the temp directory and prints the project + path for manual cleanup. Local mode copies `backup.sh`, `restore.sh` and `alert.sh` into the temp scripts directory. External mode always removes its temp dir. |
 
 ### Browser E2E test harness variables
 
@@ -335,6 +386,12 @@ WT_PUBLIC_BASE_URL=https://wealth.example.com
 WT_MCP_ENABLED=false
 # Multi-worker production: share rate limits across workers (optional for a single process).
 WT_RATE_LIMIT_REDIS_URL=redis://:STRONG_REDIS_PASSWORD@redis.example.internal:6379/0
+# Structured JSON logs + request ids; optionally enable error tracking and alerts.
+WT_LOG_FORMAT=json
+WT_LOG_LEVEL=INFO
+# WT_ERROR_TRACKING_DSN=https://PUBLIC_KEY@o123.ingest.sentry.io/456
+# WT_ERROR_TRACKING_WEBHOOK_URL=https://hooks.example.com/errors
+# WT_ALERT_WEBHOOK_URL=https://hooks.example.com/alerts
 ```
 
 Then run `wealth-tracker migrate` once and `wealth-tracker serve --host 127.0.0.1 --port 8000`

@@ -41,14 +41,24 @@ flowchart LR
 
 ## Request lifecycle
 
-1. **Middleware** (`request_context.py`, `security.py`, `auth/csrf.py`) runs first:
-   request-ID generation/sanitization (`X-Request-ID` header + contextvar/log-record
-   correlation), HTTPS redirect (production), security headers/CSP/no-store, general pre-auth
-   client-IP rate limiting for all `/api/*` and `/mcp/*` paths (shared Redis using server
-   `TIME`, or bounded in-process fallback), authentication cookie lookup, CSRF double-submit
-   check and Origin validation for unsafe `/api/v1/*` requests. Verified agent/OAuth/static
-   credentials add per-token buckets after authentication; startup and `/health` probe the
-   configured shared store.
+1. **Middleware** (`request_context.py`, `observability.py`, `security.py`, `auth/csrf.py`) runs first:
+   `request_context.py` owns request-ID validation/generation (`X-Request-ID` header),
+   the single `ContextVar`/`request.state.request_id`, and header injection. Issue #47's
+   `RequestObservabilityMiddleware` is a thin subclass that adds one structured access log
+   line for the same ID (method, path only, status, duration; no headers/bodies/query
+   secrets). Inside it, HTTPS redirect (production), security headers/CSP/no-store, general
+   pre-auth client-IP rate limiting for all `/api/*` and `/mcp/*` paths (shared Redis using
+   server `TIME`, or bounded in-process fallback), authentication cookie lookup, CSRF
+   double-submit check and Origin validation for unsafe `/api/v1/*` requests run. Verified
+   agent/OAuth/static credentials add per-token buckets after authentication; startup,
+   `/health` (liveness) and `/ready` (concurrent DB `SELECT 1` + configured store ping under
+   one overall deadline, safe structured checks) probe dependencies. Production
+   Compose/Dockerfile healthchecks call loopback `/ready` with trusted
+   `X-Forwarded-Proto: https` so HTTPS redirects stay intact for untrusted plain HTTP.
+   Unhandled errors use #28's path-aware error envelope/logging (`request_id`, safe
+   path/method, exception class + stack locations only) and can report to the opt-in
+   error-tracking hook with the same request ID (one overall timeout deadline);
+   scheduler/backup/restore failures can alert an optional generic webhook.
 2. **Route handler** (`api/routes/*`) validates the request with Pydantic schemas from
    `schemas.py` and resolves the current user, household and session.
 3. **Service layer** (`services/*`) performs the business operation inside one database
@@ -72,7 +82,12 @@ src/wealthtracker/
 ├── cli.py               `wealth-tracker serve|migrate` entry point
 ├── resources.py         Locate bundled SPA build and migrations (wheel or checkout)
 ├── config.py            Pydantic settings (WT_* env vars), production guardrails
-├── security.py          HTTPS redirect, headers/CSP/no-store, API/agent rate limit, MCP bearer-token gate
+├── security.py          HTTPS redirect, headers/CSP/no-store, API/agent rate limit/body caps, MCP bearer-token gate
+├── request_context.py   Single request-ID owner: validation/generation, ContextVar/log filter,
+│                        X-Request-ID middleware/header injection
+├── errors.py            Path-aware REST error envelope, protocol exceptions, safe error logging
+├── observability.py     Structured logs/redaction/access line, /ready DB probe, optional error
+│                        tracking + alert webhooks (delegates request IDs to request_context)
 ├── db.py                Async engine/session setup
 ├── models.py            SQLAlchemy ORM models (27 application tables)
 ├── schemas.py           Pydantic request/response schemas (SecretStr password fields)
@@ -94,6 +109,7 @@ src/wealthtracker/
 ├── oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
 ├── mcp/server.py        MCP tools + resources
 └── jobs/scheduler.py    Metal-rate refresh, snapshots, reminders and monthly investments
+                         (non-raising wrappers with optional failure alerts)
 ```
 
 ### Key design rules
@@ -172,7 +188,7 @@ sensitive routes), falls back to cached shell then `offline.html` then a minimal
 and cache-first only `/assets/*`, `/icons/*`, `/manifest.webmanifest` (network-first) and
 `/offline.html`. Paths are canonicalized app-relative (subpath-safe, decoded/normalized,
 encoded separators rejected); it never intercepts/caches `/api`, `/mcp`, `/oauth`,
-`/.well-known`, `/health`, docs/OpenAPI, `sw.js`, non-GET/range/authorized/cross-origin
+`/.well-known`, `/health`, `/ready`, docs/OpenAPI, `sw.js`, non-GET/range/authorized/cross-origin
 requests or responses with `no-store`/`private` or `Vary: *|Cookie|Authorization` (the
 `Set-Cookie` check is defense-in-depth only since browsers hide that header), so authenticated
 ledger data and writes always require the network. First install skips waiting and claims
@@ -218,7 +234,20 @@ continue to work. Stale asset valuations are computed on read; see
 ```text
 Internet/LAN ──HTTPS──> Caddy (80/443) ──HTTP──> app:8000 ──> db:5432 (Postgres)
                         [certificates]          [FastAPI + SPA + MCP]   [volume]
+                                                │
+                                                ├─► redis:6379 (ephemeral rate limits)
+                                                └─► optional HTTPS webhooks: error tracking,
+                                                    operational alerts (outbound, fail-safe)
 ```
+
+Health model: `/health` is liveness (process + configured shared rate-limit store ping;
+in-memory fallback always ok); `/ready` is readiness (concurrent DB `SELECT 1` + store ping
+under one overall deadline, structured `checks`, `no-store`, `/ready/` redirect no-store;
+unauthenticated so restrict at proxy/network). Compose's app healthcheck, the image-level
+Dockerfile healthcheck and the installer wait on `/ready` (loopback checks send trusted
+`X-Forwarded-Proto: https`; public plain HTTP still redirects). Logs are structured
+key=value or JSON with request ids; the `compose-smoke` CI job validates the real stack plus
+backup/restore flow (see [`OPERATIONS.md`](OPERATIONS.md)).
 
 The Compose stack also runs an ephemeral `redis:7-alpine` service (64 MiB maxmemory +
 `allkeys-lru`, no host port/volume) and points `WT_RATE_LIMIT_REDIS_URL` at it so

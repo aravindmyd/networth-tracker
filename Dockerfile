@@ -44,8 +44,8 @@ USER wealthtracker
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
-    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+HEALTHCHECK --interval=30s --timeout=15s --start-period=30s --retries=5 \
+    CMD ["python", "-c", "import os, sys, urllib.request; t = float(os.environ.get('WT_READINESS_TIMEOUT_SECONDS', '3')) + 2.0; req = urllib.request.Request('http://127.0.0.1:8000/ready', headers={'X-Forwarded-Proto': 'https'}); sys.exit(0 if urllib.request.urlopen(req, timeout=t).status == 200 else 1)"]
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["wealth-tracker", "serve", "--host", "0.0.0.0", "--port", "8000"]

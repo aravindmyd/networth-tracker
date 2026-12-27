@@ -30,6 +30,14 @@ def _clear_stale_setting(monkeypatch):
         "WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS",
         "WT_API_RATE_LIMIT_MAX_REQUESTS",
         "WT_API_RATE_LIMIT_WINDOW_SECONDS",
+        "WT_LOG_FORMAT",
+        "WT_LOG_LEVEL",
+        "WT_READINESS_TIMEOUT_SECONDS",
+        "WT_ERROR_TRACKING_DSN",
+        "WT_ERROR_TRACKING_WEBHOOK_URL",
+        "WT_ERROR_TRACKING_TIMEOUT_SECONDS",
+        "WT_ALERT_WEBHOOK_URL",
+        "WT_ALERT_WEBHOOK_TIMEOUT_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -440,3 +448,226 @@ def test_production_accepts_random_secret_key():
         auto_create_tables=False,
         public_base_url="https://wealth.example.com",
     ).validate_production_security()
+
+
+def test_observability_settings_defaults_env_and_masking(monkeypatch):
+    settings = Settings(_env_file=None)
+    assert settings.log_format == "text"
+    assert settings.log_level == "INFO"
+    assert settings.readiness_timeout_seconds == 3.0
+    assert settings.error_tracking_timeout_seconds == 2.0
+    assert settings.alert_webhook_timeout_seconds == 2.0
+    assert isinstance(settings.error_tracking_dsn, SecretStr)
+    assert isinstance(settings.error_tracking_webhook_url, SecretStr)
+    assert isinstance(settings.alert_webhook_url, SecretStr)
+    assert settings.error_tracking_configured is False
+    assert settings.alert_webhook_configured is False
+
+    dsn_secret = "sentry-public-key"
+    webhook_secret = "alert-webhook-secret"
+    error_webhook_secret = "error-webhook-secret"
+    monkeypatch.setenv("WT_LOG_FORMAT", " JSON ")
+    monkeypatch.setenv("WT_LOG_LEVEL", "debug")
+    monkeypatch.setenv("WT_READINESS_TIMEOUT_SECONDS", "1.5")
+    monkeypatch.setenv("WT_ERROR_TRACKING_DSN", f"https://{dsn_secret}:private@sentry.example.test/42")
+    monkeypatch.setenv(
+        "WT_ERROR_TRACKING_WEBHOOK_URL",
+        f"https://hooks.example.test/{error_webhook_secret}",
+    )
+    monkeypatch.setenv("WT_ERROR_TRACKING_TIMEOUT_SECONDS", "0.5")
+    monkeypatch.setenv("WT_ALERT_WEBHOOK_URL", f"https://hooks.example.test/{webhook_secret}")
+    monkeypatch.setenv("WT_ALERT_WEBHOOK_TIMEOUT_SECONDS", "5")
+    env_settings = Settings(_env_file=None)
+    assert env_settings.log_format == "json"
+    assert env_settings.log_level == "DEBUG"
+    assert env_settings.readiness_timeout_seconds == 1.5
+    assert env_settings.error_tracking_timeout_seconds == 0.5
+    assert env_settings.alert_webhook_timeout_seconds == 5.0
+    assert env_settings.error_tracking_configured is True
+    assert env_settings.alert_webhook_configured is True
+    for secret in (dsn_secret, webhook_secret, error_webhook_secret, "private"):
+        assert secret not in repr(env_settings)
+        assert secret not in str(env_settings)
+        assert secret not in str(env_settings.model_dump())
+        assert secret not in env_settings.model_dump_json()
+
+    blank = Settings(
+        _env_file=None,
+        log_format=" ",
+        log_level="",
+        error_tracking_dsn="  ",
+        error_tracking_webhook_url="",
+        alert_webhook_url=" ",
+    )
+    assert blank.log_format == "text"
+    assert blank.log_level == "INFO"
+    assert blank.error_tracking_configured is False
+    assert blank.alert_webhook_configured is False
+
+
+@pytest.mark.parametrize("value", ["yaml", "key=value", "text,json"])
+def test_log_format_rejects_unknown_values(value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, log_format=value)
+
+
+@pytest.mark.parametrize("value", ["TRACE", "verbose", "10"])
+def test_log_level_rejects_unknown_values(value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, log_level=value)
+
+
+@pytest.mark.parametrize("kind", ["error_tracking_dsn", "error_tracking_webhook_url", "alert_webhook_url"])
+def test_observability_urls_reject_malformed_values_without_leaking_secrets(kind):
+    invalid_values = [
+        "ftp://secret-token@example.test/path",
+        "not-a-url-secret-token",
+        "https://",
+        "https://exa mple.test/hook",
+        "https://example.test/hook\nnext",
+        " https://example.test/hook",
+        "https://example.test:99999/hook",
+        "https://user:secret-token@example.test/hook",
+    ]
+    for value in invalid_values:
+        with pytest.raises(ValidationError) as exc:
+            Settings(_env_file=None, **{kind: value})
+        assert "secret-token" not in str(exc.value)
+        assert "secret-token" not in repr(exc.value)
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "https://sentry.example.test/42",
+        "https://key@sentry.example.test/not-a-project",
+        "https://key@sentry.example.test/42?foo=bar",
+        "https://key@sentry.example.test/42#frag",
+    ],
+)
+def test_error_tracking_dsn_rejects_invalid_values(dsn):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, error_tracking_dsn=dsn)
+
+
+@pytest.mark.parametrize(
+    "dsn,webhook",
+    [
+        ("http://key@localhost:9000/1", "http://localhost:8000/hook"),
+        ("https://key:secret@sentry.example.test/42", "https://hooks.example.test/hook?token=abc"),
+    ],
+)
+def test_observability_urls_accept_valid_values(dsn, webhook):
+    settings = Settings(
+        _env_file=None,
+        error_tracking_dsn=dsn,
+        error_tracking_webhook_url=webhook,
+        alert_webhook_url=webhook,
+    )
+    assert settings.error_tracking_dsn.get_secret_value() == dsn
+    assert settings.error_tracking_webhook_url.get_secret_value() == webhook
+    assert settings.alert_webhook_url.get_secret_value() == webhook
+
+
+@pytest.mark.parametrize(
+    "field,values",
+    [
+        ("error_tracking_timeout_seconds", (0, -0.5, 10.1, "abc", "")),
+        ("alert_webhook_timeout_seconds", (0, -1, 10.1, "abc", "")),
+        ("readiness_timeout_seconds", (0, -1, 10.1, 30.1, "abc", "")),
+    ],
+)
+def test_observability_timeout_bounds(field, values):
+    for value in values:
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{field: value})
+
+
+def test_observability_urls_require_https_except_loopback_and_block_special_targets():
+    # HTTPS public and private LAN targets are allowed; plain HTTP only for loopback.
+    for allowed in (
+        "https://hooks.example.test/path",
+        "https://192.168.1.20/hook",
+        "https://10.0.0.5:8443/hook",
+        "https://[fd00::1]/hook",
+        "http://localhost:9000/hook",
+        "http://127.0.0.1:9000/hook",
+        "http://127.0.0.5:9000/hook",
+        "http://[::1]:9000/hook",
+    ):
+        settings = Settings(_env_file=None, alert_webhook_url=allowed)
+        assert settings.alert_webhook_url.get_secret_value() == allowed
+        assert Settings(_env_file=None, error_tracking_webhook_url=allowed)
+
+    for rejected in (
+        "http://hooks.example.test/hook",
+        "http://192.168.1.20/hook",
+        "http://10.0.0.5/hook",
+        "https://169.254.169.254/latest/meta-data",
+        "http://169.254.169.254/latest/meta-data",
+        "https://[fe80::1]/hook",
+        "http://[fe80::1]/hook",
+        "https://0.0.0.0/hook",
+        "https://[::]/hook",
+        "https://[fd00:ec2::254]/hook",
+        "https://100.100.100.200/hook",
+        "https://metadata.google.internal/hook",
+        "https://metadata.azure.com/hook",
+        "https://metadata/hook",
+        "https://[::ffff:169.254.169.254]/hook",
+        "https://[::ffff:100.100.100.200]/hook",
+        "https://[::ffff:a9fe:a9fe]/hook",
+        "https://[::ffff:127.0.0.1]/hook",
+        "http://[::ffff:127.0.0.1]/hook",
+        "https://224.0.0.1/hook",
+        "https://[ff02::1]/hook",
+        "https://bad_host.example.test/hook",
+        "https://-bad.example.test/hook",
+        "https://example.test./hook",
+        # Legacy/obfuscated numeric IPv4 forms (no DNS resolution performed).
+        "https://2130706433/hook",
+        "https://0x7f000001/hook",
+        "https://0xa9fea9fe/hook",
+        "https://0x7f.0.0.1/hook",
+        "https://0177.0.0.1/hook",
+        "https://0127.0.0.1/hook",
+        "https://127.1/hook",
+        "https://0xa9fe.169.254/hook",
+        "https://169.254.43518/hook",
+        "https://example.test\\evil/hook",
+        "https://",
+        "https:///hook",
+        "https://user:pass@hooks.example.test/hook",
+    ):
+        for field in ("error_tracking_webhook_url", "alert_webhook_url"):
+            with pytest.raises(ValidationError) as exc:
+                Settings(_env_file=None, **{field: rejected})
+            if rejected not in {"https://", "https:///hook"}:
+                assert rejected not in str(exc.value)
+
+    # '@' is allowed in the path/query (only userinfo is rejected), and https with no host
+    # or credentials is rejected above.
+    for allowed in (
+        "https://hooks.example.test/hooks/@team",
+        "https://hooks.example.test/notify?email=team@example.test",
+        "https://hooks.example.test:8443/hooks/@team?token=abc",
+    ):
+        settings = Settings(_env_file=None, alert_webhook_url=allowed)
+        assert settings.alert_webhook_url.get_secret_value() == allowed
+        assert Settings(_env_file=None, error_tracking_webhook_url=allowed)
+
+    # Sentry DSN follows the same destination rules (with credentials allowed in userinfo).
+    for dsn in (
+        "http://key@sentry.example.test/42",
+        "https://key@169.254.169.254/42",
+        "https://key@[fe80::1]/42",
+        "https://key@metadata.google.internal/42",
+    ):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, error_tracking_dsn=dsn)
+    assert Settings(
+        _env_file=None, error_tracking_dsn="http://key@[::1]:9000/42"
+    ).error_tracking_configured
+    assert Settings(
+        _env_file=None, readiness_timeout_seconds=10
+    ).readiness_timeout_seconds == 10

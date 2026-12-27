@@ -383,7 +383,7 @@ EOF
 
     info "Waiting for application to be ready..."
     local attempts=0
-    local health_url="https://localhost:${WT_HTTPS_PORT}/health"
+    local health_url="https://localhost:${WT_HTTPS_PORT}/ready"
     until curl -ksf --max-time 3 "$health_url" >/dev/null 2>&1 || [ "$attempts" -ge 45 ]; do
         sleep 2
         attempts=$((attempts + 1))

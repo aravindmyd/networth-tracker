@@ -6,13 +6,16 @@ All adapters call the shared domain-service layer.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from wealthtracker import models  # noqa: F401  (register tables on Base.metadata)
@@ -34,10 +37,12 @@ from wealthtracker.errors import (
 )
 from wealthtracker.jobs.scheduler import create_scheduler
 from wealthtracker.mcp.server import server as mcp_server
-from wealthtracker.request_context import (
-    RequestContextMiddleware,
-    install_request_context_logging,
+from wealthtracker.observability import (
+    RequestObservabilityMiddleware,
+    check_database,
+    configure_logging,
 )
+from wealthtracker.request_context import install_request_context_logging
 from wealthtracker.resources import resolve_static_dir
 from wealthtracker.schemas import ErrorEnvelopeOut, ErrorInfoOut, ValidationIssueOut
 from wealthtracker.security import (
@@ -56,10 +61,12 @@ from wealthtracker.services.errors import ConflictError, DomainError, NotFoundEr
 
 settings = Settings()
 _SPA_DIST: Path | None = resolve_static_dir(settings)
+logger = logging.getLogger(__name__)
 
-# Ensure uvicorn access logs redact sensitive query params (e.g. password-reset tokens)
-# regardless of whether the server is started via `wealth-tracker serve` or `uvicorn`, and
-# attach the current request ID to log records for structured logging/observability.
+# Configure structured logging (WT_LOG_FORMAT/WT_LOG_LEVEL) and ensure uvicorn access logs
+# redact sensitive query params regardless of whether the server is started via
+# `wealth-tracker serve` or `uvicorn`. Request IDs are owned by request_context (#28).
+configure_logging(settings)
 install_access_log_redaction_filter()
 install_request_context_logging()
 
@@ -107,10 +114,10 @@ app.add_middleware(GlobalBodyLimitMiddleware)
 app.middleware("http")(rate_limit_middleware(settings))
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).
 app.middleware("http")(security_middleware(settings))
-# Request ID middleware is added last so it is outermost: every response (including
-# redirects, CSRF/rate-limit/body-limit errors, OAuth/MCP/static responses and 500s) gets
-# X-Request-ID and downstream handlers/logs can read the context ID.
-app.add_middleware(RequestContextMiddleware)
+# Added last so it is outermost: request_context owns the single request-ID
+# context/header injection, while RequestObservabilityMiddleware adds one structured access
+# log line for the same id on every HTTP response (including middleware/error responses).
+app.add_middleware(RequestObservabilityMiddleware)
 
 app.include_router(api_router)
 
@@ -242,6 +249,85 @@ async def health() -> dict[str, str] | JSONResponse:
             headers={"Retry-After": "1"},
         )
     return {"status": "ok", "app": settings.app_name, "environment": settings.environment}
+
+
+@app.get("/ready", response_model=None)
+async def readiness() -> dict[str, object] | JSONResponse:
+    """Readiness probe: concurrent DB ``SELECT 1`` + shared-store ping under one deadline."""
+    checks: dict[str, str] = {}
+
+    async def _database_probe() -> None:
+        await check_database(settings.readiness_timeout_seconds)
+
+    async def _store_probe() -> None:
+        await ping_rate_limit_store()
+
+    async def _run(operation: Any) -> BaseException | None:
+        try:
+            await operation
+            return None
+        except Exception as exc:  # noqa: BLE001 - report only safe class names
+            return exc
+
+    database_task = asyncio.create_task(_run(_database_probe()))
+    store_task = asyncio.create_task(_run(_store_probe()))
+    tasks = {database_task, store_task}
+    pending: set[asyncio.Task[BaseException | None]] = set(tasks)
+    try:
+        done, pending = await asyncio.wait(
+            tasks, timeout=settings.readiness_timeout_seconds
+        )
+    finally:
+        # Normal timeout or client cancellation: always cancel and await every unfinished
+        # probe so no orphaned DB/store task continues after the request is gone.
+        leftovers = [task for task in tasks if not task.done()]
+        for task in leftovers:
+            task.cancel()
+        if leftovers:
+            await asyncio.gather(*leftovers, return_exceptions=True)
+
+    failures: dict[str, BaseException] = {}
+    for name, task in (("database", database_task), ("rate_limit_store", store_task)):
+        if task in pending or task not in done:
+            failures[name] = TimeoutError()
+            checks[name] = "unavailable"
+            continue
+        try:
+            error = task.result()
+        except BaseException as exc:  # defensive: cancelled/failed task
+            error = exc
+        if error is None:
+            checks[name] = "ok"
+        else:
+            failures[name] = error
+            checks[name] = "unavailable"
+
+    ready = not failures
+    if "database" in failures:
+        logger.warning(
+            "Readiness database check failed (%s)",
+            type(failures["database"]).__name__,
+        )
+    if "rate_limit_store" in failures:
+        logger.warning(
+            "Readiness rate-limit store check failed (%s)",
+            type(failures["rate_limit_store"]).__name__,
+        )
+
+    body: dict[str, object] = {
+        "status": "ready" if ready else "not_ready",
+        "app": settings.app_name,
+        "environment": settings.environment,
+        "checks": checks,
+    }
+    if not ready:
+        return JSONResponse(status_code=503, content=body, headers={"Retry-After": "1"})
+    return body
+
+
+@app.get("/ready/", response_model=None, include_in_schema=False)
+async def readiness_trailing_slash() -> RedirectResponse:
+    return RedirectResponse(url="/ready", status_code=307)
 
 
 def _spa_file_response(path: Path) -> FileResponse:

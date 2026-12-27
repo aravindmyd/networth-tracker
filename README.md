@@ -20,6 +20,7 @@
 - **Private attachments & portable backups** — private document attachments (PDF/images/text), per-household full backup ZIP (ledger + media), JSON backup/restore, CSV exports and template-based CSV imports.
 - **AI assistants & reminders** — built-in [MCP server](docs/MCP_SERVER.md) with OAuth 2.1 (plus optional static token), scoped REST agent tokens, and daily in-app reminders with optional email digests.
 - **Security & PWA** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF/Origin checks, rate limiting, strict CSP, HTTPS via Caddy and an installable responsive web app.
+- **Operations & observability** — structured key=value/JSON logs with shared `X-Request-ID` correlation, `/health` liveness + `/ready` DB/rate-limit readiness probes, optional Sentry-compatible/generic-webhook error tracking, alert webhooks for failed jobs/backups/restores, repeatable Compose smoke + backup/restore validation, and PostgreSQL major-upgrade docs.
 
 ## Screenshots
 
@@ -102,6 +103,7 @@ Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sh
 
 - **Configuration:** copy `.env.example` or edit `.env` to set `WT_DOMAIN`, `WT_HTTPS_PORT`, `WT_VERSION`, email/SMTP, metal-rate city and more. See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for custom domains, LAN TLS and external reverse proxies.
 - **Backups:** use `./scripts/backup.sh` and `./scripts/restore.sh` for whole-instance PostgreSQL + uploads backups, or **Settings → Import & export** for portable per-household ZIP backups, JSON backups and CSV imports/exports. See [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md).
+- **Operations:** logs/request IDs, `/health` vs `/ready`, error tracking/alerts, Compose smoke/restore validation and PostgreSQL major upgrades are documented in [`docs/OPERATIONS.md`](docs/OPERATIONS.md) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 - **MCP (AI assistants):** connect Claude, Cursor or other MCP clients to `https://your-host:8443/mcp/` via OAuth 2.1 (or the optional `WT_MCP_AUTH_TOKEN` fallback). Manage OAuth grants and scoped REST agent tokens in **Settings → Agent access**. See [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
 
 ## Documentation
@@ -109,6 +111,7 @@ Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sh
 | Document | Covers |
 |---|---|
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Installer, Docker Compose, HTTPS/domains, reverse proxy, backups, upgrades, troubleshooting |
+| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Structured logs + request IDs, `/health` vs `/ready` probes, error tracking/alerts, Compose smoke/restore validation, staging checklist and troubleshooting |
 | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Every `WT_*` and Compose environment variable |
 | [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md) | Full backup ZIP, JSON backup/restore, CSV exports and template-based imports |
 | [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) | MCP endpoint, OAuth 2.1 auth, client setup and tools |
