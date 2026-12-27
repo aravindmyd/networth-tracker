@@ -112,6 +112,16 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(viewsSection).toContainText(viewName);
   await expect(viewsSection).toContainText(ownerName);
 
+  const removeViewButton = viewsSection
+    .locator('.row', { hasText: viewName })
+    .getByRole('button', { name: 'Remove' });
+  await removeViewButton.click();
+  const removeViewHeading = page.getByRole('heading', { name: /^Remove view/ });
+  await expect(removeViewHeading).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(removeViewHeading).toHaveCount(0);
+  await expect(removeViewButton).toBeFocused();
+
   const filter = page.getByLabel('Household view');
   await expect(filter.locator('option', { hasText: ownerName })).toHaveCount(1);
   await expect(filter.locator('option', { hasText: viewName })).toHaveCount(1);

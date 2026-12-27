@@ -9,6 +9,7 @@ import {
   type LoanType,
 } from '../api';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { scrollToTop } from '../focus';
 import {
   ActionMenu,
   EmptyState,
@@ -155,6 +156,7 @@ export default function LoansPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
+    scrollToTop();
   }
 
   function closeForm() {

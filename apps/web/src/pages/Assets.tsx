@@ -13,6 +13,7 @@ import {
 } from '../api';
 import { filterAssets, gainLossCard, summarizeAssets, xirrCardView } from '../assetSummary';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { scrollToTop } from '../focus';
 import {
   ActionMenu,
   EmptyState,
@@ -294,6 +295,7 @@ export default function AssetsPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
+    scrollToTop();
   }
 
   function closeForm() {

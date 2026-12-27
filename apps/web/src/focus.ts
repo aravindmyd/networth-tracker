@@ -21,6 +21,30 @@ function isTabbable(element: HTMLElement): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden';
 }
 
+export function prefersReducedMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
+/** Scroll a page to its top, honouring the user's reduced-motion preference. */
+export function scrollToTop(): void {
+  window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+}
+
+export function focusMainContent(): void {
+  document.getElementById('main-content')?.focus({ preventScroll: true });
+}
+
+export function restoreFocus(target: HTMLElement | null | undefined): void {
+  if (target && target.isConnected && target !== document.body) {
+    target.focus({ preventScroll: true });
+    return;
+  }
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) {
+    focusMainContent();
+  }
+}
+
 export function focusAdjacentTabStop(
   from: HTMLElement | null,
   direction: 1 | -1,
