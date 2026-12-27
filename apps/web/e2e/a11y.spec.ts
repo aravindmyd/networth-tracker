@@ -30,10 +30,10 @@ test('keyboard skip link and search palette Escape smoke', async ({ page }) => {
 
 test('summary money values and labels never clip at 1440 to 390px', async ({ page }) => {
   const suffix = uniqueSuffix();
-  // Max-safe asset value (₹90,07,19,92,54,74,099.91): large enough to wrap both
+  // Max-safe asset value (₹9,00,71,99,25,47,409.91): large enough to wrap both
   // stat-card values and detail-big figures at 390px.
   const assetPaise = 9_007_199_254_740_991;
-  const loanPaise = 4_503_599_627_370_495;
+  const loanPaise = 3_500_000_000_000_000;
   const assetResponse = await apiPost(page, '/api/v1/assets', {
     category: 'cash',
     name: `E2E Large Cash ${suffix}`,
