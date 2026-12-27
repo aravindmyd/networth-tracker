@@ -18,8 +18,8 @@ export const BASE_URL = process.env.WT_E2E_BASE_URL ?? 'http://127.0.0.1:8000';
 export const E2E_HOUSEHOLD = 'E2E Household';
 export const E2E_NAME = 'Aarav';
 export const E2E_EMAIL = 'e2e-owner@example.com';
-export const E2E_PASSWORD = 'RiverStone!Harbor#4827';
-export const E2E_CHANGED_PASSWORD = 'SilverMaple!Garden#9361';
+export const E2E_PASSWORD = 'RiverStone!4827';
+export const E2E_CHANGED_PASSWORD = 'SilverMaple#9361';
 export const E2E_MCP_TOKEN = process.env.WT_E2E_MCP_TOKEN ?? '';
 
 export interface PageDiagnostics {

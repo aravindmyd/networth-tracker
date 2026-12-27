@@ -18,7 +18,7 @@ test.describe('public auth pages', () => {
 
     await page.goto('/reset-password?token=fake-e2e-token');
     await expect(page.getByRole('heading', { name: 'Reset password' })).toBeVisible();
-    await page.locator('#reset-new-password').fill('RiverStone!Harbor#4827');
+    await page.locator('#reset-new-password').fill('RiverStone!4827');
     await page.locator('#reset-confirm-password').fill('DifferentPass!2026');
     await page.getByRole('button', { name: 'Reset password' }).click();
     await expect(page.getByRole('alert')).toHaveText(
@@ -30,7 +30,7 @@ test.describe('public auth pages', () => {
     await page.goto('/accept-invite?token=legacy-e2e-invite-token');
     await expect(page.getByRole('heading', { name: 'Accept invitation' })).toBeVisible();
     await page.locator('#accept-name').fill('Legacy Invitee');
-    await page.locator('#accept-password').fill('RiverStone!Harbor#4827');
+    await page.locator('#accept-password').fill('RiverStone!4827');
     await page.locator('#accept-confirm-password').fill('DifferentPass!2026');
     await page.getByRole('button', { name: 'Create account' }).click();
     await expect(page.getByRole('alert')).toHaveText(
