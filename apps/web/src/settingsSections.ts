@@ -119,6 +119,31 @@ export function settingsSectionById(
   return SETTINGS_SECTIONS.find((section) => section.id === id);
 }
 
+export const DEFAULT_SETTINGS_SECTION_ID: SettingsSectionId = 'household';
+
 export function settingsSectionsByGroup(groupId: SettingsGroupId): SettingsSectionMeta[] {
   return SETTINGS_SECTIONS.filter((section) => section.group === groupId);
+}
+
+export function resolveSettingsSectionId(
+  idOrHash: string | null | undefined,
+): SettingsSectionId {
+  const raw = (idOrHash ?? '').replace(/^#/, '');
+  return settingsSectionById(raw)?.id ?? DEFAULT_SETTINGS_SECTION_ID;
+}
+
+function normalizeSearchText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function filterSettingsSections(query: string): SettingsSectionMeta[] {
+  const terms = normalizeSearchText(query).split(' ').filter(Boolean);
+  if (terms.length === 0) return [...SETTINGS_SECTIONS];
+  return SETTINGS_SECTIONS.filter((section) => {
+    const group = SETTINGS_GROUPS.find((item) => item.id === section.group);
+    const haystack = normalizeSearchText(
+      [section.label, section.summary, section.action, group?.label ?? ''].join(' '),
+    );
+    return terms.every((term) => haystack.includes(term));
+  });
 }

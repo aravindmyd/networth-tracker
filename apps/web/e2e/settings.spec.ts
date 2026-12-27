@@ -1,6 +1,7 @@
 import {
   apiGetJson,
   apiPost,
+  E2E_EMAIL,
   E2E_NAME,
   expect,
   formatInrSummary,
@@ -71,9 +72,23 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Household data' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Account & security' })).toBeVisible();
-  await expect(page.locator('.settings-card')).toHaveCount(10);
+  await expect(page.locator('.settings-nav-link')).toHaveCount(10);
+  const profile = page.locator('.settings-profile');
+  await expect(profile).toContainText(E2E_NAME);
+  await expect(profile).toContainText(E2E_EMAIL);
+  await expect(profile).not.toContainText('Household ID');
+  const profileDetails = page.locator('.settings-profile-details');
+  await expect(profileDetails).toContainText('Access role');
+  await expect(profileDetails).toContainText('Household ID');
 
-  await page.locator('.settings-card[href="/settings#owners"]').click();
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav.getByRole('link', { name: 'Household details' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(page.locator('#household')).toBeVisible();
+
+  await nav.getByRole('link', { name: 'Family members' }).click();
   await expect(page).toHaveURL(/\/settings#owners$/);
   const ownersSection = page.locator('#owners');
   await expect(ownersSection).toBeVisible();
@@ -98,9 +113,7 @@ test('manage family members, custom views, income and metal override', async ({ 
   });
   expect(unassignedAssetResponse.ok(), await unassignedAssetResponse.text()).toBeTruthy();
 
-  await page.getByRole('link', { name: 'All settings' }).click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await page.locator('.settings-card', { hasText: 'Custom views' }).click();
+  await nav.getByRole('link', { name: 'Custom views' }).click();
   await expect(page).toHaveURL(/\/settings#views$/);
   const viewsSection = page.locator('#views');
   await expect(viewsSection).toBeVisible();
@@ -199,8 +212,7 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(page.getByLabel(`${E2E_NAME} — take-home (₹)`)).toHaveValue('85000');
   await expect(page.getByLabel(`${ownerName} — take-home (₹)`)).toHaveValue('12000');
 
-  await page.getByRole('link', { name: 'All settings' }).click();
-  await page.locator('.settings-card', { hasText: 'Metal rates' }).click();
+  await nav.getByRole('link', { name: 'Metal rates' }).click();
   await expect(page).toHaveURL(/\/settings#metal-rates$/);
   const metalSection = page.locator('#metal-rates');
   await expect(metalSection).toBeVisible();
@@ -211,4 +223,56 @@ test('manage family members, custom views, income and metal override', async ({ 
   );
   await expect(metalSection).toContainText('₹7,100.50');
   await expect(metalSection).toContainText('manual override');
+});
+
+test('desktop settings sub-nav reaches every section in one click and manages focus', async ({
+  page,
+}) => {
+  const sections = [
+    ['owners', 'Family members'],
+    ['views', 'Custom views'],
+    ['income', 'Monthly income'],
+    ['metal-rates', 'Metal rates'],
+    ['import-export', 'Import & export'],
+    ['household', 'Household details'],
+    ['members', 'Members & access'],
+    ['sessions', 'Sessions'],
+    ['change-password', 'Change password'],
+    ['agent', 'Agent access'],
+  ] as const;
+
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav.getByRole('link')).toHaveCount(sections.length);
+  await expect(nav.getByRole('link', { name: 'Household details' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+
+  for (const [id, label] of sections) {
+    const link = nav.getByRole('link', { name: label, exact: true });
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`/settings#${id}$`));
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+    const section = page.locator(`#${id}`);
+    await expect(section).toBeVisible();
+    await expect(section.locator('h2').first()).toBeFocused();
+  }
+
+  const keyboardTarget = nav.getByRole('link', { name: 'Monthly income', exact: true });
+  await keyboardTarget.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/settings#income$/);
+  await expect(keyboardTarget).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#income').locator('h2').first()).toBeFocused();
+
+  await page.goto('/settings#sessions');
+  await expect(page.locator('#sessions')).toBeVisible();
+  await expect(page.locator('#household')).toHaveCount(0);
+  await expect(nav.getByRole('link', { name: 'Sessions', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
 });

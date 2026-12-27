@@ -285,16 +285,26 @@ test('mobile settings overview and backup workspace have no horizontal overflow'
 }) => {
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(page.locator('.settings-card')).toHaveCount(10);
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
+  await expect(page.getByLabel('Search settings')).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile settings overview');
-  await page.locator('.settings-card[href="/settings#owners"]').click();
+  await page.locator('#settings-trigger-owners').click();
   await expect(page).toHaveURL(/\/settings#owners$/);
   await expect(page.locator('#owners')).toBeVisible();
+  await expect(page.locator('#settings-trigger-owners')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
   await assertNoHorizontalOverflow(page, 'mobile settings panel');
-  await page.getByRole('link', { name: 'All settings' }).click();
 
   await page.goto('/settings#import-export');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('#import-export')).toBeVisible();
+  await expect(page.locator('#settings-trigger-import-export')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await assertNoHorizontalOverflow(page, 'mobile settings deep link');
   const card = page.locator('.full-backup-card');
   await expect(
     card.getByRole('heading', { name: 'Full backup (with images & documents)' }),
@@ -318,6 +328,40 @@ test('mobile settings overview and backup workspace have no horizontal overflow'
   await expect(page.locator('#csv-import-module')).toBeVisible();
   await expect(page.locator('#csv-export-module')).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile CSV tools tab');
+});
+
+test('mobile settings search filters sections and accordion opens with keyboard', async ({
+  page,
+}) => {
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  const search = page.getByLabel('Search settings');
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
+
+  await search.fill('metal');
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(1);
+  await expect(page.locator('#settings-trigger-metal-rates')).toBeVisible();
+  await expect(page.locator('#settings-trigger-owners')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Household data' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Account & security' })).toHaveCount(0);
+  await assertNoHorizontalOverflow(page, 'mobile settings filtered list');
+
+  const trigger = page.locator('#settings-trigger-metal-rates');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/settings#metal-rates$/);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const section = page.locator('#metal-rates');
+  await expect(section).toBeVisible();
+  await expect(section.locator('h2').first()).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'mobile settings expanded section');
+
+  await search.fill('no matching setting');
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(0);
+  await expect(page.getByText('No settings match "no matching setting".')).toBeVisible();
+  await search.fill('');
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 });
 test('mobile asset and loan detail overviews and focused panels fit 390px', async ({ page }) => {
   const suffix = uniqueSuffix();

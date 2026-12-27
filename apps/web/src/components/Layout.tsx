@@ -538,9 +538,6 @@ export function Layout() {
                   <Link to="/settings" className="user-panel-item" role="menuitem">
                     <IconSettings size={16} /> Settings
                   </Link>
-                  <Link to="/settings#views" className="user-panel-item" role="menuitem">
-                    <IconAssets size={16} /> Manage custom views
-                  </Link>
                   <button
                     type="button"
                     className="user-panel-item"

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_SETTINGS_SECTION_ID,
+  filterSettingsSections,
+  resolveSettingsSectionId,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   settingsSectionById,
@@ -46,6 +49,50 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   assert.equal(settingsSectionById(''), undefined);
   assert.ok(settingsSectionsByGroup('household-data').some((s) => s.id === 'import-export'));
   assert.ok(settingsSectionsByGroup('account-security').some((s) => s.id === 'change-password'));
+  assert.deepEqual(
+    settingsSectionsByGroup('household-data').map((section) => section.label),
+    ['Family members', 'Custom views', 'Monthly income', 'Metal rates', 'Import & export'],
+  );
+  assert.deepEqual(
+    settingsSectionsByGroup('account-security').map((section) => section.label),
+    [
+      'Household details',
+      'Members & access',
+      'Sessions',
+      'Change password',
+      'Agent access',
+    ],
+  );
+  assert.equal(DEFAULT_SETTINGS_SECTION_ID, 'household');
+  assert.equal(resolveSettingsSectionId(''), 'household');
+  assert.equal(resolveSettingsSectionId('#views'), 'views');
+  assert.equal(resolveSettingsSectionId('owners'), 'owners');
+  assert.equal(resolveSettingsSectionId('#unknown'), 'household');
+});
+
+test('settings search filters sections by label, summary, action and group', () => {
+  assert.equal(filterSettingsSections('').length, SETTINGS_SECTIONS.length);
+  assert.equal(filterSettingsSections('   ').length, SETTINGS_SECTIONS.length);
+  assert.deepEqual(
+    filterSettingsSections('metal').map((section) => section.id),
+    ['metal-rates'],
+  );
+  assert.deepEqual(
+    filterSettingsSections('PASSWORD').map((section) => section.id),
+    ['change-password'],
+  );
+  assert.deepEqual(
+    filterSettingsSections('backup').map((section) => section.id),
+    ['import-export'],
+  );
+  assert.deepEqual(
+    filterSettingsSections('Update income').map((section) => section.id),
+    ['income'],
+  );
+  assert.ok(
+    filterSettingsSections('account security').some((section) => section.id === 'sessions'),
+  );
+  assert.deepEqual(filterSettingsSections('no such setting'), []);
 });
 
 test('backup workspace offers clear full and JSON export choices', () => {

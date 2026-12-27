@@ -154,8 +154,9 @@ may be out of date.
 
 In-app installation lives in `src/installPrompt.ts` (captures `beforeinstallprompt`, reports
 native prompt outcomes and detects standalone/iOS environments) and
-`src/components/InstallAppCard.tsx`. The Settings overview shows an "App" group with an
-"Install app" card when the browser offers a native prompt or on iOS (where a sheet explains
+`src/components/InstallAppCard.tsx`. Settings shows an "App" group with an "Install app" card
+(in the desktop sidebar and above the mobile accordion) when the browser offers a native
+prompt or on iOS (where a sheet explains
 Share → Add to Home Screen). The card is hidden when already running standalone and after
 "Not now", which is remembered in `localStorage` for 30 days.
 

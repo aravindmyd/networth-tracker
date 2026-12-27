@@ -20,7 +20,10 @@ test('change password and sign in with the new password', async ({
 
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await page.locator('.settings-card', { hasText: 'Change password' }).click();
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Change password' })
+    .click();
   await expect(page).toHaveURL(/\/settings#change-password$/);
   const section = page.locator('#change-password');
   await expect(section).toBeVisible();
