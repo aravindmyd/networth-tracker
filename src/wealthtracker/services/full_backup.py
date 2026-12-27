@@ -1623,6 +1623,22 @@ def _validate_and_stage_archive(
             )
         if payload.version != EXPORT_VERSION:
             raise FullBackupError(f"unsupported export version: {payload.version}")
+        # Older application builds could persist an explicit split marker alongside
+        # payment components that no longer add up to the payment amount. The marker is
+        # only a promise that the stored split is safe to preserve during later replay;
+        # it is not financial data. Keep the archived amounts intact, but clear a stale
+        # marker so a full restore can recover the rest of the household backup.
+        for loan in payload.loans:
+            if loan.type == "gold":
+                continue
+            for payment in loan.payments:
+                if (
+                    payment.split_explicit
+                    and not payment.is_prepayment
+                    and payment.principal_paise + payment.interest_paise
+                    != payment.amount_paise
+                ):
+                    payment.split_explicit = False
         try:
             export_import_service._validate_import_payload(payload)
         except RecursionError as exc:
