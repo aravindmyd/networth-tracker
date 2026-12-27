@@ -49,12 +49,27 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(schedule).toBeVisible();
   await expect(schedule.locator('tbody tr')).toHaveCount(12);
 
-  await page.getByRole('button', { name: 'Mark EMI paid' }).click();
-  await expect(page.getByRole('heading', { name: 'Mark EMI paid?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Record payment' }).click();
+  await expect(page).toHaveURL(/#record-payment$/);
+  await expect(page.getByRole('heading', { name: 'Record payment' })).toBeVisible();
+  const paymentTypes = page.getByRole('group', { name: 'Payment type' });
+  await expect(paymentTypes.getByRole('button', { name: 'EMI due' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await paymentTypes.getByRole('button', { name: 'Partial / custom' }).click();
+  await expect(page.locator('#pay-amount')).toBeVisible();
+  await expect(page.locator('#pay-date')).toHaveCount(0);
+  await paymentTypes.getByRole('button', { name: 'Dated payment' }).click();
+  await expect(page.locator('#pay-date')).toBeVisible();
+  await paymentTypes.getByRole('button', { name: 'EMI due' }).click();
   await page.getByRole('button', { name: 'Confirm EMI paid' }).click();
   await expect(page.locator('.notice').filter({ hasText: /EMI #1/ })).toContainText(
     'marked paid.',
   );
+  await page.getByRole('link', { name: 'Loan overview' }).click();
+  await page.locator('.detail-card', { hasText: 'Payment schedule' }).click();
+  await expect(schedule).toBeVisible();
   await expect(schedule.locator('tbody tr')).toHaveCount(11);
 
   await page.getByRole('link', { name: 'Loan overview' }).click();

@@ -76,13 +76,15 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   });
   await expect(recordButton).toBeVisible();
   await recordButton.click();
-  const paymentMenu = page.getByRole('menu', {
-    name: `Record payment for ${loanName}`,
+  const paymentDialog = page.getByRole('dialog', {
+    name: 'Record payment',
   });
-  await expect(paymentMenu).toBeVisible();
-  await expect(paymentMenu.getByRole('menuitem', { name: 'Mark as paid' })).toBeVisible();
+  await expect(paymentDialog).toBeVisible();
+  await expect(paymentDialog.getByRole('button', { name: 'EMI due' })).toBeVisible();
+  await expect(paymentDialog.getByRole('button', { name: 'Partial / custom' })).toBeVisible();
+  await expect(paymentDialog.getByRole('button', { name: 'Dated payment' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(paymentMenu).toBeHidden();
+  await expect(paymentDialog).toBeHidden();
   await expect(recordButton).toBeFocused();
 
   const moreButton = bottomNav.getByRole('button', { name: 'More' });

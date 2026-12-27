@@ -127,13 +127,13 @@ export const LOAN_PANEL_META: Record<LoanPanelId, DetailCardMeta<LoanPanelId>> =
   'record-payment': {
     id: 'record-payment',
     label: 'Record payment',
-    summary: 'Log an EMI or other payment against this loan.',
+    summary: 'Record a scheduled EMI due, partial/custom amount or dated payment.',
     action: 'Record payment',
   },
   prepayment: {
     id: 'prepayment',
     label: 'Prepayment',
-    summary: 'Pay a lump sum against outstanding principal.',
+    summary: 'Pay a lump sum toward outstanding principal (separate from regular EMI).',
     action: 'Record prepayment',
   },
   payments: {
@@ -256,7 +256,7 @@ export function loanOverviewGroups(input: LoanOverviewInput): DetailGroupMeta<Lo
       id: 'repayments',
       label: active ? 'Repayments' : 'Payment history',
       description: active
-        ? 'Schedule, record payments or prepayments, and close the loan.'
+        ? 'View the EMI schedule, record payments, make a principal prepayment or close the loan.'
         : 'Recorded payments for this closed loan are kept read-only.',
       cards: repaymentIds.map(loanCard),
     });

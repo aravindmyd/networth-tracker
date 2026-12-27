@@ -22,13 +22,9 @@ import {
   Sheet,
   StatCard,
   Tabs,
-  type MenuAction,
   type TabOption,
 } from '../components/ui';
 import {
-  IconCalendar,
-  IconCheck,
-  IconChevronDown,
   IconChevronRight,
   IconCreditCard,
   IconList,
@@ -49,7 +45,8 @@ import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type LoanTab = 'active' | 'closed' | 'all';
-type PaymentMode = 'mark' | 'partial' | 'dated' | 'history';
+type PaymentMode = 'emi' | 'partial' | 'dated';
+type PaymentDialogView = 'record' | 'history';
 
 const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
   active: {
@@ -86,9 +83,10 @@ export default function LoansPage() {
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
-  const [paymentDialog, setPaymentDialog] = useState<{ loan: Loan; mode: PaymentMode } | null>(
-    null,
-  );
+  const [paymentDialog, setPaymentDialog] = useState<{
+    loan: Loan;
+    view: PaymentDialogView;
+  } | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const typeParam = params.get('type');
   const typeFilter: LoanType | 'all' = LOAN_TYPES.some((option) => option.value === typeParam)
@@ -175,39 +173,10 @@ export default function LoansPage() {
     setNotice(null);
   }
 
-  function openPayment(loan: Loan, mode: PaymentMode) {
+  function openPayment(loan: Loan, view: PaymentDialogView) {
     setNotice(null);
     setShowForm(false);
-    setPaymentDialog({ loan, mode });
-  }
-
-  function paymentActions(loan: Loan): MenuAction[] {
-    const isActive = loan.status === 'active';
-    return [
-      {
-        label: 'Mark as paid',
-        icon: <IconCheck size={16} />,
-        onSelect: () => openPayment(loan, 'mark'),
-        disabled: !isActive || loan.tenure_months <= 0 || loan.emi_paise <= 0,
-      },
-      {
-        label: 'Record partial payment',
-        icon: <IconCreditCard size={16} />,
-        onSelect: () => openPayment(loan, 'partial'),
-        disabled: !isActive,
-      },
-      {
-        label: 'Add payment with date',
-        icon: <IconCalendar size={16} />,
-        onSelect: () => openPayment(loan, 'dated'),
-        disabled: !isActive,
-      },
-      {
-        label: 'View payment history',
-        icon: <IconList size={16} />,
-        onSelect: () => openPayment(loan, 'history'),
-      },
-    ];
+    setPaymentDialog({ loan, view });
   }
 
   const empty = EMPTY_COPY[tab];
@@ -403,17 +372,14 @@ export default function LoansPage() {
                         </td>
                         <td className="cell-actions">
                           {loan.status === 'active' && (
-                            <ActionMenu
-                              label={`Record payment for ${loan.name}`}
-                              actions={paymentActions(loan)}
-                              buttonClassName="btn-outline btn-sm record-payment-btn"
-                              trigger={
-                                <>
-                                  Record payment <IconChevronDown size={14} />
-                                </>
-                              }
-                              menuWidth={226}
-                            />
+                            <button
+                              type="button"
+                              className="btn-outline btn-sm record-payment-btn"
+                              aria-label={`Record payment for ${loan.name}`}
+                              onClick={() => openPayment(loan, 'record')}
+                            >
+                              Record payment
+                            </button>
                           )}
                           <ActionMenu
                             label={`More actions for ${loan.name}`}
@@ -443,7 +409,6 @@ export default function LoansPage() {
                     key={loan.id}
                     loan={loan}
                     onOpenPayment={openPayment}
-                    paymentActions={paymentActions(loan)}
                   />
                 ))}
               </div>
@@ -460,9 +425,9 @@ export default function LoansPage() {
 
       {paymentDialog && (
         <PaymentDialog
-          key={`${paymentDialog.loan.id}:${paymentDialog.mode}:${paymentDialog.loan.remaining_total_paise}`}
+          key={`${paymentDialog.loan.id}:${paymentDialog.view}:${paymentDialog.loan.remaining_total_paise}`}
           loan={paymentDialog.loan}
-          mode={paymentDialog.mode}
+          view={paymentDialog.view}
           onClose={() => setPaymentDialog(null)}
           onDone={(message) => {
             setPaymentDialog(null);
@@ -490,11 +455,9 @@ function LoanProgress({ loan }: { loan: Loan }) {
 function LoanMobileCard({
   loan,
   onOpenPayment,
-  paymentActions,
 }: {
   loan: Loan;
-  onOpenPayment: (loan: Loan, mode: PaymentMode) => void;
-  paymentActions: MenuAction[];
+  onOpenPayment: (loan: Loan, view: PaymentDialogView) => void;
 }) {
   const isActive = loan.status === 'active';
   const pct = repaidPercent(loan);
@@ -532,18 +495,14 @@ function LoanMobileCard({
       </div>
       <div className="loan-mobile-actions">
         {isActive ? (
-          <ActionMenu
-            label={`Record payment for ${loan.name}`}
-            actions={paymentActions}
-            buttonClassName="btn-outline btn-sm record-payment-btn"
-            trigger={
-              <>
-                Record payment <IconChevronDown size={14} />
-              </>
-            }
-            align="start"
-            menuWidth={226}
-          />
+          <button
+            type="button"
+            className="btn-outline btn-sm record-payment-btn"
+            aria-label={`Record payment for ${loan.name}`}
+            onClick={() => onOpenPayment(loan, 'record')}
+          >
+            Record payment
+          </button>
         ) : (
           <span className="muted small">No further payments</span>
         )}
@@ -569,26 +528,40 @@ function LoanMobileCard({
 
 function PaymentDialog({
   loan,
-  mode,
+  view,
   onClose,
   onDone,
 }: {
   loan: Loan;
-  mode: PaymentMode;
+  view: PaymentDialogView;
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
+  const canMarkEmi = loan.status === 'active' && loan.tenure_months > 0 && loan.emi_paise > 0;
+  const [mode, setMode] = useState<PaymentMode>(canMarkEmi ? 'emi' : 'partial');
   const { data: payments, loading, error, reload } = useApi<LoanPayment[]>(
-    () => (mode === 'history' ? api.listLoanPayments(loan.id) : Promise.resolve([])),
-    [loan.id, mode],
+    () => (view === 'history' ? api.listLoanPayments(loan.id) : Promise.resolve([])),
+    [loan.id, view],
   );
-  const [amount, setAmount] = useState(
-    mode === 'dated' && loan.emi_paise > 0 ? paiseToRupeesInput(loan.emi_paise) : '',
-  );
+  const [amount, setAmount] = useState('');
   const [onDate, setOnDate] = useState(todayISO());
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const modeOptions: TabOption<PaymentMode>[] = [
+    ...(canMarkEmi ? [{ value: 'emi' as const, label: 'EMI due' }] : []),
+    { value: 'partial', label: 'Partial / custom' },
+    { value: 'dated', label: 'Dated payment' },
+  ];
+
+  function changeMode(next: PaymentMode) {
+    setMode(next);
+    setFormError(null);
+    if (next === 'dated' && !amount.trim() && loan.emi_paise > 0) {
+      setAmount(paiseToRupeesInput(loan.emi_paise));
+    }
+  }
 
   async function handleMarkPaid() {
     if (busy) return;
@@ -613,7 +586,9 @@ function PaymentDialog({
       return;
     }
     if (amountPaise > loan.remaining_total_paise) {
-      setFormError(`Amount cannot be more than the outstanding balance of ${formatInr(loan.remaining_total_paise)}.`);
+      setFormError(
+        `Amount cannot be more than the outstanding balance of ${formatInr(loan.remaining_total_paise)}.`,
+      );
       return;
     }
     if (mode === 'dated' && !onDate) {
@@ -639,7 +614,7 @@ function PaymentDialog({
     }
   }
 
-  if (mode === 'history') {
+  if (view === 'history') {
     const ordered = [...(payments ?? [])].sort((a, b) => {
       const byDate = b.on.localeCompare(a.on);
       return byDate !== 0 ? byDate : b.id - a.id;
@@ -699,108 +674,119 @@ function PaymentDialog({
     );
   }
 
-  if (mode === 'mark') {
-    return (
-      <Sheet open title="Mark as paid" onClose={onClose}>
-        <p className="sheet-lede">
-          Record the next EMI of <strong className="fig">{formatInr(loan.emi_paise)}</strong> for{' '}
-          <strong>{loan.name}</strong> as paid today, using the scheduled principal and interest
-          split.
-        </p>
-        <dl className="sheet-kv">
-          <div>
-            <dt>Loan</dt>
-            <dd>{loan.name}</dd>
-          </div>
-          <div>
-            <dt>Amount</dt>
-            <dd className="fig">{formatInr(loan.emi_paise)}</dd>
-          </div>
-          <div>
-            <dt>Date</dt>
-            <dd>{formatDate(todayISO())}</dd>
-          </div>
-        </dl>
-        {formError && <ErrorNote message={formError} />}
-        <div className="form-actions sheet-actions">
-          <button type="button" className="btn" onClick={() => void handleMarkPaid()} disabled={busy}>
-            {busy ? 'Recording…' : 'Mark as paid'}
-          </button>
-          <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-        </div>
-      </Sheet>
-    );
-  }
-
   const isPartial = mode === 'partial';
   const isGold = loan.type === 'gold';
   return (
-    <Sheet
-      open
-      title={isPartial ? 'Record partial payment' : 'Add payment with date'}
-      onClose={onClose}
-    >
-      <p className="sheet-lede">
-        {isPartial
-          ? isGold
-            ? `Record an amount received against ${loan.name}. Interest accrued for the days since the last payment is cleared first; only the remainder reduces the principal.`
-            : `Record an amount received against ${loan.name}. The outstanding balance reduces by the principal part of the payment.`
-          : isGold
-            ? `Record a payment against ${loan.name} and choose the date it was made. Interest is calculated on the outstanding principal for the days since the last payment, paid first, and the rest reduces principal.`
-            : `Record a payment against ${loan.name} and choose the date it was made.`}
-      </p>
-      <form className="form" onSubmit={handleSubmit} noValidate>
-        <Field
-          label="Amount (₹)"
-          htmlFor="dialog-payment-amount"
-          hint={`Outstanding balance ${formatInr(loan.remaining_total_paise)}${loan.emi_paise > 0 ? ` · EMI ${formatInr(loan.emi_paise)}` : ''}`}
-        >
-          <input
-            id="dialog-payment-amount"
-            className="input fig"
-            type="text"
-            inputMode="decimal"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            placeholder={isPartial ? 'e.g. 25000' : 'e.g. 25000'}
-            autoComplete="off"
-            data-autofocus
-          />
-        </Field>
-        {!isPartial && (
-          <Field label="Payment date" htmlFor="dialog-payment-date">
-            <input
-              id="dialog-payment-date"
-              className="input"
-              type="date"
-              value={onDate}
-              onChange={(event) => setOnDate(event.target.value)}
-            />
-          </Field>
-        )}
-        <Field label="Note" htmlFor="dialog-payment-note" hint="Optional.">
-          <input
-            id="dialog-payment-note"
-            className="input"
-            type="text"
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder="e.g. Part payment via UPI"
-            autoComplete="off"
-          />
-        </Field>
-        {formError && <ErrorNote message={formError} />}
-        <div className="form-actions sheet-actions">
-          <button type="submit" className="btn" disabled={busy}>
-            {busy ? 'Recording…' : 'Record payment'}
-          </button>
-          <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-        </div>
-      </form>
+    <Sheet open title="Record payment" onClose={onClose}>
+      <Tabs
+        label="Payment type"
+        variant="pills"
+        className="payment-mode-tabs"
+        value={mode}
+        options={modeOptions}
+        onChange={changeMode}
+      />
+
+      {mode === 'emi' ? (
+        <>
+          <p className="sheet-lede">
+            Record the next scheduled EMI of{' '}
+            <strong className="fig">{formatInr(loan.emi_paise)}</strong> for{' '}
+            <strong>{loan.name}</strong> as paid today, using the scheduled principal and interest
+            split. For a lump-sum principal prepayment, open the loan details.
+          </p>
+          <dl className="sheet-kv">
+            <div>
+              <dt>Loan</dt>
+              <dd>{loan.name}</dd>
+            </div>
+            <div>
+              <dt>EMI amount</dt>
+              <dd className="fig">{formatInr(loan.emi_paise)}</dd>
+            </div>
+            <div>
+              <dt>Date</dt>
+              <dd>{formatDate(todayISO())}</dd>
+            </div>
+          </dl>
+          {formError && <ErrorNote message={formError} />}
+          <div className="form-actions sheet-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleMarkPaid()}
+              disabled={busy}
+            >
+              {busy ? 'Recording…' : 'Confirm EMI paid'}
+            </button>
+            <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="sheet-lede">
+            {isPartial
+              ? isGold
+                ? `Record a custom payment against ${loan.name}. Interest accrued for the days since the last payment is cleared first; only the remainder reduces principal.`
+                : `Record a partial or custom payment against ${loan.name}. This is logged as a regular payment, separate from a lump-sum principal prepayment.`
+              : isGold
+                ? `Record a payment against ${loan.name} with the date it was made. Interest is calculated on the outstanding principal for the days since the last payment, paid first, and the rest reduces principal.`
+                : `Record a payment against ${loan.name} with the date it was made.`}
+          </p>
+          <form className="form" onSubmit={handleSubmit} noValidate>
+            <Field
+              label="Amount (₹)"
+              htmlFor="dialog-payment-amount"
+              hint={`Outstanding balance ${formatInr(loan.remaining_total_paise)}${loan.emi_paise > 0 ? ` · Monthly EMI ${formatInr(loan.emi_paise)}` : ''}`}
+            >
+              <input
+                id="dialog-payment-amount"
+                className="input fig"
+                type="text"
+                inputMode="decimal"
+                value={amount}
+                onChange={(event) => setAmount(event.target.value)}
+                placeholder="e.g. 25000"
+                autoComplete="off"
+                data-autofocus
+              />
+            </Field>
+            {!isPartial && (
+              <Field label="Payment date" htmlFor="dialog-payment-date">
+                <input
+                  id="dialog-payment-date"
+                  className="input"
+                  type="date"
+                  value={onDate}
+                  onChange={(event) => setOnDate(event.target.value)}
+                />
+              </Field>
+            )}
+            <Field label="Note" htmlFor="dialog-payment-note" hint="Optional.">
+              <input
+                id="dialog-payment-note"
+                className="input"
+                type="text"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder="e.g. Part payment via UPI"
+                autoComplete="off"
+              />
+            </Field>
+            {formError && <ErrorNote message={formError} />}
+            <div className="form-actions sheet-actions">
+              <button type="submit" className="btn" disabled={busy}>
+                {busy ? 'Recording…' : 'Record payment'}
+              </button>
+              <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </>
+      )}
     </Sheet>
   );
 }
