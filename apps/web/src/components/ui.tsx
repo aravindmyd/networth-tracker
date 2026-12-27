@@ -99,6 +99,7 @@ export function Tabs<T extends string>({
 /** Compact summary card with an icon tile, label, figure and optional hint. */
 export function StatCard({
   label,
+  labelAction,
   value,
   hint,
   icon,
@@ -107,6 +108,7 @@ export function StatCard({
   className,
 }: {
   label: string;
+  labelAction?: ReactNode;
   value: ReactNode;
   hint?: ReactNode;
   icon: ReactNode;
@@ -120,7 +122,14 @@ export function StatCard({
         {icon}
       </span>
       <div className="stat-card-body">
-        <div className="stat-card-label">{label}</div>
+        {labelAction ? (
+          <div className="stat-card-label-row">
+            <div className="stat-card-label">{label}</div>
+            {labelAction}
+          </div>
+        ) : (
+          <div className="stat-card-label">{label}</div>
+        )}
         <div className="stat-card-value fig">{value}</div>
         {hint && <div className={`stat-card-hint is-${hintTone}`}>{hint}</div>}
       </div>
