@@ -40,16 +40,19 @@ Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--warning-soft` | `#FFF4E5` | Stale valuation badge/note fill |
 | `--warning-border` | `#F0D3A6` | Stale valuation badge/note border |
 | `--radius-sm` | `6px` | Small controls and inner chips |
-| `--radius` | `8px` | Cards, panels, tables and sheets |
-| `--page-inset` | `24px` (16px ≤768px) | Left/right edge of every page, the top bar and the detail/settings pages (one container, no extra indent) |
-| `--space-1` … `--space-6` | `4 / 8 / 12 / 16 / 20 / 24px` | Spacing scale for gaps and margins; use these instead of ad-hoc values |
-| `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (14px / 16px ≤768px) | Inner padding of `.card`, `.panel` and `.detail-summary` |
+| `--radius` | `8px` | Cards, panels and tables |
+| `--page-inset` | `24px` (`16px` at ≤768px) | Left/right edge of the page container and the top bar |
+| `--space-1` … `--space-7` | `4 / 8 / 12 / 16 / 20 / 24 / 32px` | Spacing scale for page header, section, grid and detail gaps |
+| `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (`14px` / `16px` at ≤768px) | Inner padding of `.card`, `.panel` and `.detail-summary` |
 | `--cell-pad-x` / `--cell-pad-y` | `14px` / `9px` | Table header and body cell padding |
-| `--grid-gap` | `16px` | Row gap for form grids and the default gap between form fields |
+| `--grid-gap` | `16px` | Form grid row gap, panel stacking and page header row gap |
 
-Layout tokens are defined once in `:root` in `apps/web/src/theme.css`. Mobile (≤768px) only
-overrides `--page-inset`, `--card-pad-x` and `--card-pad-y` on `:root`; components reference the
-tokens and do not hard-code page or card insets. Pages must not define their own left inset.
+Layout tokens are defined in the `:root` block of `apps/web/src/theme.css`. Only `--page-inset`,
+`--card-pad-x` and `--card-pad-y` are overridden at ≤768px. The page container, top bar, card,
+panel, detail-summary, table cell, form-grid, page header and detail/loan form rules read these
+tokens. Other components still use their own literal spacing and are not yet migrated.
+`designTokens.test.mjs` checks that each layout token is defined and referenced, and that the
+`.page`, `.pagehead`, `.detail-page` and `.settings-page` rules set no left inset or own width cap.
 
 The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base stylesheet.
 Primary, muted, positive and negative tokens are slightly deeper than the original palette so
