@@ -7660,3 +7660,138 @@ a.reminder-row:hover .reminder-title {
     padding: 16px 0;
   }
 }
+
+/* --- Accessible InfoHint disclosure / popover --- */
+
+.stat-card-label-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.info-hint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.info-hint-inline {
+  display: block;
+}
+
+.info-hint-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.info-hint-icon-btn:hover,
+.info-hint-icon-btn[aria-expanded='true'] {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.info-hint-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.info-hint-trigger:hover,
+.info-hint-trigger[aria-expanded='true'] {
+  background: var(--primary-soft);
+}
+
+.info-hint-popover {
+  position: fixed;
+  z-index: 320;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  box-shadow: 0 12px 32px rgba(24, 39, 75, 0.12);
+}
+
+.info-hint-panel {
+  max-width: 68ch;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.info-hint-title {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.info-hint-body {
+  margin: 0;
+  color: var(--text);
+}
+
+.info-hint-body + .info-hint-body {
+  margin-top: 6px;
+}
+
+.info-hint-note {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.assets-xirr-help {
+  margin: 10px 2px 0;
+}
+
+.th-with-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.th-sub {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}

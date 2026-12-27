@@ -13,6 +13,7 @@ import {
 import { DonutChart, type DonutSegment } from '../components/charts';
 import { NetWorthChart } from '../components/Chart';
 import { FirstSnapshotState } from '../components/FirstSnapshotState';
+import { XirrHint } from '../components/InfoHint';
 import { formatDonutShare } from '../donutChart';
 import {
   IconAssets,
@@ -462,7 +463,8 @@ function DashboardContent({
         />
         <StatCard
           className="stat-card-xirr"
-          label="Portfolio XIRR"
+          label="Annualised return (XIRR)"
+          labelAction={<XirrHint align="end" />}
           value={
             <span
               className={
@@ -477,11 +479,9 @@ function DashboardContent({
             </span>
           }
           hint={
-            <span title="Money-weighted XIRR from combined dated cash flows — not a simple average of each asset’s XIRR — across assets with purchase/opening dates or contribution history.">
-              {nw.xirr_asset_count > 0
-                ? `Weighted across ${nw.xirr_asset_count} of ${nw.asset_count} assets`
-                : 'Add purchase dates or contribution history'}
-            </span>
+            nw.xirr_asset_count > 0
+              ? `Weighted across ${nw.xirr_asset_count} of ${nw.asset_count} assets`
+              : 'Add purchase dates or contribution history'
           }
           hintTone="muted"
           icon={<IconTrendingUp size={20} />}

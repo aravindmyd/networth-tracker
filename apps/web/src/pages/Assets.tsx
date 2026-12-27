@@ -40,6 +40,7 @@ import {
 import { MetalFields } from '../components/MetalFields';
 import { JewelleryFields } from '../components/JewelleryFields';
 import { DepositFields } from '../components/DepositFields';
+import { XirrHint } from '../components/InfoHint';
 import {
   addDepositMonths,
   computeDepositSummary,
@@ -428,6 +429,7 @@ export default function AssetsPage() {
             />
             <StatCard
               label={xirrView.label}
+              labelAction={<XirrHint align="end" />}
               value={<span className={xirrView.valueClass}>{xirrView.value}</span>}
               hint={xirrView.hint}
               hintTone={xirrView.hintTone}
@@ -436,7 +438,9 @@ export default function AssetsPage() {
             />
           </div>
 
-          {xirrView.note && <p className="dash-compare-note assets-xirr-note">{xirrView.note}</p>}
+          <div className="assets-xirr-help">
+            <XirrHint variant="inline" extraNote={xirrView.note} />
+          </div>
 
           <div className="filter-bar">
             <Tabs
@@ -499,7 +503,13 @@ export default function AssetsPage() {
                       <th scope="col" className="num">Invested</th>
                       <th scope="col" className="num">Current value</th>
                       <th scope="col" className="num">Gain / loss</th>
-                      <th scope="col" className="num">XIRR</th>
+                      <th scope="col" className="num">
+                        <span className="th-with-hint">
+                          <span>Annualised return</span>
+                          <XirrHint align="end" />
+                        </span>
+                        <span className="th-sub">XIRR</span>
+                      </th>
                       <th scope="col" className="num">Last valued</th>
                       <th scope="col">
                         <span className="sr-only">Actions</span>
@@ -553,14 +563,7 @@ export default function AssetsPage() {
                             )}
                           </td>
                           <td className={`num fig gainloss ${change.className}`}>{change.text}</td>
-                          <td
-                            className={`num fig gainloss ${xirr.className}`}
-                            title={
-                              asset.xirr_pct
-                                ? 'Annualised money-weighted return'
-                                : 'XIRR needs a purchase/opening date and at least 30 days of dated history.'
-                            }
-                          >
+                          <td className={`num fig gainloss ${xirr.className}`}>
                             {xirr.text}
                           </td>
                           <td className="num muted">
@@ -637,15 +640,8 @@ export default function AssetsPage() {
                           <div className={`mobile-card-change fig ${change.className}`}>
                             {change.text}
                           </div>
-                          <div
-                            className={`mobile-card-xirr fig ${xirr.className}`}
-                            title={
-                              asset.xirr_pct
-                                ? 'Annualised money-weighted return'
-                                : 'Add a purchase/opening date or contribution history for XIRR.'
-                            }
-                          >
-                            XIRR {xirr.text}
+                          <div className={`mobile-card-xirr fig ${xirr.className}`}>
+                            Annualised return (XIRR) {xirr.text}
                           </div>
                         </div>
                         <IconChevronRight size={18} className="mobile-card-chevron" />
