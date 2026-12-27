@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { api, errorMessage, type ReminderNotification } from '../api';
 import { useAuth } from '../auth';
 import { focusAdjacentTabStop } from '../focus';
+import { roleLabel } from '../labels';
 import { hasOpenModal } from '../modalStack';
 import { useOwnerFilter } from '../ownerFilter';
 import {
@@ -18,8 +19,8 @@ import {
   IconChevronDown,
   IconDashboard,
   IconHistory,
-  IconHome,
   IconInsurance,
+  IconKey,
   IconLoans,
   IconLogout,
   IconMoreHorizontal,
@@ -351,6 +352,20 @@ export function Layout() {
           </button>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="topbar-icon topbar-search-mobile"
+              aria-label="Search"
+              aria-keyshortcuts="Meta+K Control+K"
+              onClick={() => {
+                setNotifOpen(false);
+                setUserMenuOpen(false);
+                setSearchOpen(true);
+              }}
+            >
+              <IconSearch size={19} />
+            </button>
+
             <div className="notif-wrap" ref={notifRef}>
               <button
                 ref={notifBtnRef}
@@ -492,8 +507,8 @@ export function Layout() {
 
       <nav className="mnav" aria-label="Primary">
         <NavLink to="/" end className={mobileClass}>
-          <IconHome size={20} />
-          <span>Home</span>
+          <IconDashboard size={20} />
+          <span>Dashboard</span>
         </NavLink>
         <NavLink to="/assets" className={mobileClass}>
           <IconAssets size={20} />
@@ -520,6 +535,21 @@ export function Layout() {
       </nav>
 
       <Sheet open={moreOpen} title="More" onClose={() => setMoreOpen(false)}>
+        {user && (
+          <div className="sheet-account">
+            <span className="sheet-account-avatar" aria-hidden="true">
+              {initial}
+            </span>
+            <div className="sheet-account-text">
+              <div className="sheet-account-name">
+                <strong>{user.name}</strong>
+                {user.role && <span className="tag">{roleLabel(user.role)}</span>}
+              </div>
+              <div className="sheet-account-email">{user.email}</div>
+            </div>
+          </div>
+        )}
+
         <div className="sheet-section-label">Add new</div>
         <div className="sheet-list">
           <Link to="/assets?new=1" className="sheet-item" onClick={() => setMoreOpen(false)}>
@@ -584,7 +614,7 @@ export function Layout() {
           </Link>
           <Link to="/settings#agent" className="sheet-item" onClick={() => setMoreOpen(false)}>
             <span className="sheet-item-main">
-              <IconSettings size={17} /> Agent access
+              <IconKey size={17} /> Agent access
               <span className="muted small">MCP endpoint</span>
             </span>
           </Link>

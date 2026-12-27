@@ -1,6 +1,7 @@
 import {
   apiPost,
   assertNoHorizontalOverflow,
+  E2E_EMAIL,
   E2E_NAME,
   expect,
   expectNoPageDiagnostics,
@@ -52,8 +53,20 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   const bottomNav = page.getByRole('navigation', { name: 'Primary' });
   await expect(bottomNav).toBeVisible();
+  await expect(bottomNav.getByRole('link', { name: 'Dashboard' })).toBeVisible();
   await expect(page.locator('.sidebar')).toBeHidden();
   await assertNoHorizontalOverflow(page, 'mobile dashboard');
+
+  const mobileSearchButton = page.locator('.topbar').getByRole('button', { name: 'Search' });
+  await expect(mobileSearchButton).toBeVisible();
+  const searchBox = await mobileSearchButton.boundingBox();
+  expect(searchBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+  expect(searchBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await mobileSearchButton.click();
+  const searchDialog = page.getByRole('dialog', { name: 'Search Wealth Tracker' });
+  await expect(searchDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(searchDialog).toBeHidden();
 
   await bottomNav.getByRole('link', { name: 'Assets' }).click();
   await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
@@ -91,6 +104,9 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await moreButton.click();
   const moreDialog = page.getByRole('dialog', { name: 'More' });
   await expect(moreDialog).toBeVisible();
+  await expect(moreDialog.getByText(E2E_NAME, { exact: true })).toBeVisible();
+  await expect(moreDialog.getByText(E2E_EMAIL, { exact: true })).toBeVisible();
+  await expect(moreDialog.getByText('Household admin', { exact: true })).toBeVisible();
   await expect(moreDialog.getByRole('link', { name: 'Add asset' })).toBeVisible();
   await expect(moreDialog.getByRole('link', { name: 'Add loan' })).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile More dialog');
