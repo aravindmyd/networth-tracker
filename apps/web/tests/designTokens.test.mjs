@@ -75,3 +75,37 @@ test('typography scale keeps body, inputs and smallest meta readable', () => {
   assert.match(css, /body\s*\{[^}]*font-size:\s*var\(--text-body\)/s);
   assert.match(css, /\.hint\s*\{[^}]*font-size:\s*var\(--text-xs\)/s);
 });
+
+test('layout tokens are defined in :root', () => {
+  const root = css.match(/^:root\s*\{([^}]*)\}/m);
+  assert.ok(root, 'theme.css must define a :root block');
+  for (const name of [
+    'page-inset',
+    'space-1',
+    'space-2',
+    'space-3',
+    'space-4',
+    'space-5',
+    'space-6',
+    'card-pad-x',
+    'card-pad-y',
+    'cell-pad-x',
+    'cell-pad-y',
+    'grid-gap',
+    'radius',
+    'radius-sm',
+  ]) {
+    assert.match(root[1], new RegExp(`--${name}:\\s*[0-9.]+px`), `missing layout token --${name}`);
+  }
+});
+
+test('detail and settings pages do not define their own left inset', () => {
+  for (const selector of ['detail-page', 'settings-page']) {
+    const rules = [...css.matchAll(new RegExp(`^\\s*\\.${selector}\\s*\\{([^}]*)\\}`, 'gm'))];
+    assert.ok(rules.length > 0, `missing .${selector} rule`);
+    for (const [, body] of rules) {
+      assert.doesNotMatch(body, /(^|[\s;])(padding|padding-left|padding-inline|margin|margin-left|margin-inline)\s*:/);
+      assert.doesNotMatch(body, /max-width/);
+    }
+  }
+});

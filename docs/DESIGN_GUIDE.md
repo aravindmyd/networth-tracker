@@ -39,6 +39,17 @@ Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--warning` | `#8A5A00` | Stale valuation warning text (badge and detail note) |
 | `--warning-soft` | `#FFF4E5` | Stale valuation badge/note fill |
 | `--warning-border` | `#F0D3A6` | Stale valuation badge/note border |
+| `--radius-sm` | `6px` | Small controls and inner chips |
+| `--radius` | `8px` | Cards, panels, tables and sheets |
+| `--page-inset` | `24px` (16px ≤768px) | Left/right edge of every page, the top bar and the detail/settings pages (one container, no extra indent) |
+| `--space-1` … `--space-6` | `4 / 8 / 12 / 16 / 20 / 24px` | Spacing scale for gaps and margins; use these instead of ad-hoc values |
+| `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (14px / 16px ≤768px) | Inner padding of `.card`, `.panel` and `.detail-summary` |
+| `--cell-pad-x` / `--cell-pad-y` | `14px` / `9px` | Table header and body cell padding |
+| `--grid-gap` | `16px` | Row gap for form grids and the default gap between form fields |
+
+Layout tokens are defined once in `:root` in `apps/web/src/theme.css`. Mobile (≤768px) only
+overrides `--page-inset`, `--card-pad-x` and `--card-pad-y` on `:root`; components reference the
+tokens and do not hard-code page or card insets. Pages must not define their own left inset.
 
 The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base stylesheet.
 Primary, muted, positive and negative tokens are slightly deeper than the original palette so
