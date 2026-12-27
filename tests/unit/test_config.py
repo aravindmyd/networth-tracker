@@ -97,11 +97,91 @@ def test_email_from_rejects_invalid_values(value):
 
 
 @pytest.mark.parametrize(
-    "value", ["ftp://mail.example.test/send", "mail.example.test/send", "https://", "https://a b"]
+    "value",
+    [
+        "ftp://mail.example.test/send",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "mail.example.test/send",
+        "https://",
+        "https://a b",
+        "https://user:pass@mail.example.test/send",
+        "https://mail.example.test\\evil",
+        "https://mail.example.test:99999/send",
+    ],
 )
 def test_email_api_url_rejects_invalid_values(value):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, email_api_url=value)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "metal_goodreturns_gold_url",
+        "metal_goodreturns_silver_url",
+        "metal_goodreturns_platinum_url",
+        "metal_rate_gold_url",
+        "metal_rate_silver_url",
+        "metal_rate_fx_url",
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "file:///etc/passwd",
+        "ftp://rates.example.test/gold",
+        "https://user:pass@rates.example.test/gold",
+        "https://",
+        "rates.example.test/gold",
+    ],
+)
+def test_metal_rate_urls_reject_invalid_values(field, value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{field: value})
+
+
+@pytest.mark.parametrize(
+    "field,env_name",
+    [
+        ("email_api_url", "WT_EMAIL_API_URL"),
+        ("metal_goodreturns_gold_url", "WT_METAL_GOODRETURNS_GOLD_URL"),
+        ("metal_goodreturns_silver_url", "WT_METAL_GOODRETURNS_SILVER_URL"),
+        ("metal_goodreturns_platinum_url", "WT_METAL_GOODRETURNS_PLATINUM_URL"),
+        ("metal_rate_gold_url", "WT_METAL_RATE_GOLD_URL"),
+        ("metal_rate_silver_url", "WT_METAL_RATE_SILVER_URL"),
+        ("metal_rate_fx_url", "WT_METAL_RATE_FX_URL"),
+    ],
+)
+def test_production_rejects_plain_http_outbound_urls(field, env_name):
+    with pytest.raises(RuntimeError, match=env_name):
+        Settings(
+            _env_file=None,
+            environment="production",
+            secret_key=secrets.token_urlsafe(32),
+            auto_create_tables=False,
+            public_base_url="https://wealth.example.com",
+            **{field: "http://external.example.test/endpoint"},
+        ).validate_production_security()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8080/emails",
+        "http://localhost:8080/emails",
+    ],
+)
+def test_production_allows_loopback_http_outbound_urls(url):
+    Settings(
+        _env_file=None,
+        environment="production",
+        secret_key=secrets.token_urlsafe(32),
+        auto_create_tables=False,
+        public_base_url="https://wealth.example.com",
+        email_api_url=url,
+        metal_goodreturns_gold_url=url,
+    ).validate_production_security()
 
 
 def test_email_settings_read_environment(monkeypatch):

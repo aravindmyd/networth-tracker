@@ -141,3 +141,55 @@ async def test_configured_without_recipients_skips_without_http_call():
     )
     assert result.status == "skipped"
     assert result.detail == "no_recipients"
+
+
+async def test_redirect_is_not_followed():
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if str(request.url) == "https://mail.example.test/emails":
+            return httpx.Response(
+                302, headers={"Location": "https://attacker.example.test/steal"}
+            )
+        raise AssertionError(f"Unexpected redirect followed to {request.url}")
+
+    result = await send_email(
+        _settings(),
+        to="owner@example.com",
+        subject="Subject",
+        text="Body",
+        transport=httpx.MockTransport(handler),
+    )
+    assert result.status == "failed"
+    assert result.detail == "http_302"
+    assert len(requests) == 1
+
+
+async def test_invalid_or_insecure_url_fails_without_http_call():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("HTTP must not be called for invalid or insecure URLs")
+
+    bad_scheme = _settings()
+    bad_scheme.email_api_url = "file:///etc/passwd"
+    result = await send_email(
+        bad_scheme,
+        to="owner@example.com",
+        subject="Subject",
+        text="Body",
+        transport=httpx.MockTransport(handler),
+    )
+    assert result.status == "failed"
+    assert result.detail == "invalid_url"
+
+    prod_http = _settings(environment="production")
+    prod_http.email_api_url = "http://mail.example.test/emails"
+    result = await send_email(
+        prod_http,
+        to="owner@example.com",
+        subject="Subject",
+        text="Body",
+        transport=httpx.MockTransport(handler),
+    )
+    assert result.status == "failed"
+    assert result.detail == "invalid_url"

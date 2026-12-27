@@ -15,7 +15,7 @@ from typing import Literal
 
 import httpx
 
-from wealthtracker.config import Settings
+from wealthtracker.config import Settings, validate_outbound_url
 
 logger = logging.getLogger(__name__)
 EMAIL_TIMEOUT_SECONDS = 10.0
@@ -60,6 +60,16 @@ async def send_email(
         logger.info("Email skipped: no active recipients")
         return EmailResult("skipped", "no_recipients")
 
+    try:
+        target_url = validate_outbound_url(
+            settings.email_api_url,
+            name="WT_EMAIL_API_URL",
+            require_https=settings.is_production,
+        )
+    except ValueError:
+        logger.warning("Email skipped: invalid email API URL")
+        return EmailResult("failed", "invalid_url")
+
     payload = {
         "from": settings.email_from,
         "to": recipients,
@@ -73,8 +83,10 @@ async def send_email(
         "User-Agent": _USER_AGENT,
     }
     try:
-        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
-            response = await client.post(settings.email_api_url, json=payload, headers=headers)
+        async with httpx.AsyncClient(
+            timeout=timeout, transport=transport, follow_redirects=False
+        ) as client:
+            response = await client.post(target_url, json=payload, headers=headers)
     except httpx.TimeoutException:
         logger.warning("Email delivery timed out")
         return EmailResult("failed", "timeout")

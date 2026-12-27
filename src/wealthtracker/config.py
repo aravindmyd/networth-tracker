@@ -4,15 +4,59 @@ import re
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Literal, Self
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _GOODRETURNS_CITY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_EMAIL_FROM = "wealth@example.com"
 DEFAULT_EMAIL_API_URL = "https://api.resend.com/emails"
+
+
+def validate_outbound_url(
+    url: str,
+    *,
+    name: str,
+    require_https: bool = False,
+) -> str:
+    """Validate an outbound HTTP(S) URL for allowed scheme, host and safe characters.
+
+    When ``require_https`` is true, plain ``http://`` is rejected unless targeting a
+    loopback host (``localhost``, ``127.0.0.1``, or ``::1``).
+    """
+    if not isinstance(url, str):
+        raise ValueError(f"{name} must be a valid http(s) URL")
+    raw = url.strip()
+    if not raw:
+        raise ValueError(f"{name} must be a valid http(s) URL")
+    if any(char.isspace() or ord(char) < 32 or char == "\\" for char in raw):
+        raise ValueError(
+            f"{name} must not contain whitespace, control characters or backslashes"
+        )
+    try:
+        parsed = urlsplit(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a valid http(s) URL") from exc
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"{name} must use http or https")
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"{name} must have an explicit host without credentials")
+    if parsed.netloc.endswith(":"):
+        raise ValueError(f"{name} has an invalid port")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{name} has an invalid port") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"{name} has an invalid port")
+    hostname = parsed.hostname.lower()
+    if require_https and scheme == "http" and hostname not in _LOOPBACK_HOSTS:
+        raise ValueError(f"{name} must use https unless it targets localhost")
+    return raw
 _PLACEHOLDER_SECRET_KEYS = frozenset(
     {
         "change-me",
@@ -201,6 +245,19 @@ class Settings(BaseSettings):
                 "In production WT_MCP_AUTH_TOKEN, when set, must be a random value of at least "
                 "32 characters; leave it empty for OAuth-only MCP or set WT_MCP_ENABLED=false"
             )
+        for env_name, url in (
+            ("WT_EMAIL_API_URL", self.email_api_url),
+            ("WT_METAL_GOODRETURNS_GOLD_URL", self.metal_goodreturns_gold_url),
+            ("WT_METAL_GOODRETURNS_SILVER_URL", self.metal_goodreturns_silver_url),
+            ("WT_METAL_GOODRETURNS_PLATINUM_URL", self.metal_goodreturns_platinum_url),
+            ("WT_METAL_RATE_GOLD_URL", self.metal_rate_gold_url),
+            ("WT_METAL_RATE_SILVER_URL", self.metal_rate_silver_url),
+            ("WT_METAL_RATE_FX_URL", self.metal_rate_fx_url),
+        ):
+            try:
+                validate_outbound_url(url, name=env_name, require_https=True)
+            except ValueError as exc:
+                raise RuntimeError(f"In production {exc}") from exc
 
     # Live metal-rate provider: "goodreturns" (Indian retail rates, default) or "spot"
     # (international spot converted with USD/INR; excludes Indian duty/GST/premiums).
@@ -343,14 +400,18 @@ class Settings(BaseSettings):
         raw = value.strip()
         if not raw:
             return DEFAULT_EMAIL_API_URL
-        parsed = urlparse(raw)
-        if (
-            parsed.scheme not in {"http", "https"}
-            or not parsed.netloc
-            or any(char.isspace() for char in raw)
-        ):
-            raise ValueError("WT_EMAIL_API_URL must be a valid http(s) URL")
-        return raw
+        return validate_outbound_url(raw, name="WT_EMAIL_API_URL")
+
+    @field_validator(
+        "metal_rate_gold_url",
+        "metal_rate_silver_url",
+        "metal_rate_fx_url",
+        mode="before",
+    )
+    @classmethod
+    def _validate_metal_spot_url(cls, value: Any, info: Any) -> str:
+        env_name = f"WT_{info.field_name.upper()}" if getattr(info, "field_name", None) else "URL"
+        return validate_outbound_url(value, name=env_name)
 
     @field_validator("email_api_key", mode="before")
     @classmethod
@@ -441,12 +502,18 @@ class Settings(BaseSettings):
         silver_url = self.metal_goodreturns_silver_url.strip()
         platinum_url = self.metal_goodreturns_platinum_url.strip()
         self.metal_goodreturns_gold_url = (
-            gold_url or f"https://www.goodreturns.in/gold-rates/{city}.html"
+            validate_outbound_url(gold_url, name="WT_METAL_GOODRETURNS_GOLD_URL")
+            if gold_url
+            else f"https://www.goodreturns.in/gold-rates/{city}.html"
         )
         self.metal_goodreturns_silver_url = (
-            silver_url or f"https://www.goodreturns.in/silver-rates/{city}.html"
+            validate_outbound_url(silver_url, name="WT_METAL_GOODRETURNS_SILVER_URL")
+            if silver_url
+            else f"https://www.goodreturns.in/silver-rates/{city}.html"
         )
         self.metal_goodreturns_platinum_url = (
-            platinum_url or f"https://www.goodreturns.in/platinum-rates/{city}.html"
+            validate_outbound_url(platinum_url, name="WT_METAL_GOODRETURNS_PLATINUM_URL")
+            if platinum_url
+            else f"https://www.goodreturns.in/platinum-rates/{city}.html"
         )
         return self

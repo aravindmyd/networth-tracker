@@ -22,7 +22,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.config import Settings
+from wealthtracker.config import Settings, validate_outbound_url
 from wealthtracker.domain.metals import rates_from_spot
 from wealthtracker.models import MetalRate
 from wealthtracker.schemas import MetalRateOverride
@@ -233,13 +233,33 @@ def _platinum_999_from_table(html_text: str) -> Decimal | None:
 
 
 async def _fetch_goodreturns(settings: Settings) -> dict[str, Decimal]:
+    require_https = settings.is_production
+    try:
+        gold_url = validate_outbound_url(
+            settings.metal_goodreturns_gold_url,
+            name="WT_METAL_GOODRETURNS_GOLD_URL",
+            require_https=require_https,
+        )
+        silver_url = validate_outbound_url(
+            settings.metal_goodreturns_silver_url,
+            name="WT_METAL_GOODRETURNS_SILVER_URL",
+            require_https=require_https,
+        )
+        platinum_url = validate_outbound_url(
+            settings.metal_goodreturns_platinum_url,
+            name="WT_METAL_GOODRETURNS_PLATINUM_URL",
+            require_https=require_https,
+        )
+    except ValueError as exc:
+        raise RuntimeError(f"invalid GoodReturns URL: {exc}") from exc
+
     async with httpx.AsyncClient(
-        timeout=20, headers=_GOODRETURNS_HEADERS, follow_redirects=True
+        timeout=20, headers=_GOODRETURNS_HEADERS, follow_redirects=False
     ) as client:
         gold_resp, silver_resp, platinum_resp = await asyncio.gather(
-            client.get(settings.metal_goodreturns_gold_url),
-            client.get(settings.metal_goodreturns_silver_url),
-            client.get(settings.metal_goodreturns_platinum_url),
+            client.get(gold_url),
+            client.get(silver_url),
+            client.get(platinum_url),
             return_exceptions=True,
         )
     if isinstance(gold_resp, BaseException):
@@ -274,11 +294,33 @@ async def _fetch_goodreturns(settings: Settings) -> dict[str, Decimal]:
 
 
 async def _fetch_spot(settings: Settings) -> dict[str, Decimal]:
-    async with httpx.AsyncClient(timeout=20, headers=_HTTP_HEADERS) as client:
+    require_https = settings.is_production
+    try:
+        gold_url = validate_outbound_url(
+            settings.metal_rate_gold_url,
+            name="WT_METAL_RATE_GOLD_URL",
+            require_https=require_https,
+        )
+        silver_url = validate_outbound_url(
+            settings.metal_rate_silver_url,
+            name="WT_METAL_RATE_SILVER_URL",
+            require_https=require_https,
+        )
+        fx_url = validate_outbound_url(
+            settings.metal_rate_fx_url,
+            name="WT_METAL_RATE_FX_URL",
+            require_https=require_https,
+        )
+    except ValueError as exc:
+        raise RuntimeError(f"invalid metal rate URL: {exc}") from exc
+
+    async with httpx.AsyncClient(
+        timeout=20, headers=_HTTP_HEADERS, follow_redirects=False
+    ) as client:
         gold_resp, silver_resp, fx_resp = await asyncio.gather(
-            client.get(settings.metal_rate_gold_url),
-            client.get(settings.metal_rate_silver_url),
-            client.get(settings.metal_rate_fx_url),
+            client.get(gold_url),
+            client.get(silver_url),
+            client.get(fx_url),
         )
     for response, label in ((gold_resp, "gold"), (silver_resp, "silver"), (fx_resp, "usd/inr")):
         if response.status_code != 200:
