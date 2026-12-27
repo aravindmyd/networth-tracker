@@ -1,4 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import {
   api,
@@ -113,6 +119,9 @@ export default function BusinessDetailPage() {
   const { defaultOwnerName } = useOwnerFilter();
   const [tab, setTab] = useState<BusinessTab>('overview');
   const [editingBusiness, setEditingBusiness] = useState(false);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const editPanelRef = useRef<HTMLDivElement>(null);
+  const wasEditingBusinessRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [txnSheet, setTxnSheet] = useState<
@@ -169,6 +178,24 @@ export default function BusinessDetailPage() {
       setMemberFilter(ALL_MEMBERS);
     }
   }, [memberFilter, statementOwners, summary]);
+
+  useEffect(() => {
+    const previous = wasEditingBusinessRef.current;
+    wasEditingBusinessRef.current = editingBusiness;
+    if (editingBusiness) {
+      window.scrollTo(0, 0);
+      const frame = window.requestAnimationFrame(() => {
+        editPanelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    if (previous) {
+      const frame = window.requestAnimationFrame(() => {
+        editButtonRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [editingBusiness]);
 
   if (asset && asset.category !== 'business') {
     return <Navigate to={`/assets/${asset.id}`} replace />;
@@ -237,6 +264,24 @@ export default function BusinessDetailPage() {
     setTab('transactions');
   }
 
+  function closeEditBusiness() {
+    setEditingBusiness(false);
+  }
+
+  function handleEditKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      target.closest('[role="dialog"], [role="menu"], [role="listbox"]')
+    ) {
+      return;
+    }
+    if (editPanelRef.current?.querySelector('button[type="submit"][disabled]')) return;
+    event.preventDefault();
+    closeEditBusiness();
+  }
+
   function handleSavedBusiness(updated: Asset) {
     setEditingBusiness(false);
     setNotice(`${updated.name} updated.`);
@@ -298,30 +343,36 @@ export default function BusinessDetailPage() {
         sub={`Business · ${statusLabel(asset.status)}`}
         back={{ to: '/businesses', label: 'Businesses' }}
         actions={
-          <button
-            type="button"
-            className="btn-quiet"
-            onClick={() => {
-              setNotice(null);
-              setActionError(null);
-              setEditingBusiness((open) => !open);
-            }}
-          >
-            <IconEdit size={15} /> {editingBusiness ? 'Close edit' : 'Edit Business'}
-          </button>
+          !editingBusiness ? (
+            <button
+              ref={editButtonRef}
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                setNotice(null);
+                setActionError(null);
+                setEditingBusiness(true);
+              }}
+            >
+              <IconEdit size={15} /> Edit Business
+            </button>
+          ) : undefined
         }
       />
 
       {notice && <Notice>{notice}</Notice>}
       {actionError && <ErrorNote message={actionError} />}
 
-      {editingBusiness && (
-        <EditAssetForm
-          asset={asset}
-          onSaved={handleSavedBusiness}
-          onCancel={() => setEditingBusiness(false)}
-        />
-      )}
+      {editingBusiness ? (
+        <div ref={editPanelRef} onKeyDown={handleEditKeyDown}>
+          <EditAssetForm
+            asset={asset}
+            onSaved={handleSavedBusiness}
+            onCancel={closeEditBusiness}
+          />
+        </div>
+      ) : (
+        <>
 
       <div className="summary-cards summary-cards-4 business-summary">
         <StatCard
@@ -789,6 +840,8 @@ export default function BusinessDetailPage() {
             </div>
           )}
         </section>
+      )}
+        </>
       )}
 
       {txnSheet && (

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -9,6 +9,7 @@ import {
   type PolicyUpdateInput,
   type PremiumFrequency,
 } from '../api';
+import { FormPanel } from '../components/FormPanel';
 import {
   ActionMenu,
   EmptyState,
@@ -95,6 +96,7 @@ export default function InsurancePage() {
   const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
   const [documentsPolicy, setDocumentsPolicy] = useState<Policy | null>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (confirmPolicyId === null) return;
@@ -140,7 +142,7 @@ export default function InsurancePage() {
     setEditingPolicy(null);
     setConfirmPolicyId(null);
     setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   }
 
   function closeForm() {
@@ -171,7 +173,7 @@ export default function InsurancePage() {
     setNotice(null);
     setActionError(null);
     setEditingPolicy(policy);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   }
 
   async function removePolicy(policy: Policy) {
@@ -295,21 +297,19 @@ export default function InsurancePage() {
         ? 'Use Add policy to keep track of premiums, due dates and who is covered.'
         : 'No policies match this category. Choose All to see every policy.';
 
+  const isFormOpen = showForm || Boolean(editingPolicy);
+
   return (
     <div className="page insurance-page">
       <PageHead
         title="Insurance"
         sub={subtitleParts.join(' · ')}
         actions={
-          showForm ? (
-            <button type="button" className="btn-quiet" onClick={closeForm}>
-              Close form
-            </button>
-          ) : (
-            <button type="button" className="btn" onClick={openForm}>
+          !isFormOpen ? (
+            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
               <IconPlus size={16} /> Add policy
             </button>
-          )
+          ) : undefined
         }
       />
 
@@ -349,38 +349,21 @@ export default function InsurancePage() {
         </section>
       )}
 
-      {editingPolicy && (
+      {editingPolicy ? (
         <EditPolicyForm
           policy={editingPolicy}
+          returnFocusRef={addButtonRef}
           onSaved={handleSaved}
           onCancel={() => setEditingPolicy(null)}
         />
-      )}
-
-      <Sheet
-        open={Boolean(documentsPolicy)}
-        title={documentsPolicy ? `${documentsPolicy.name} documents` : 'Documents'}
-        onClose={() => setDocumentsPolicy(null)}
-        size="wide"
-      >
-        {documentsPolicy && (
-          <DocumentsPanel
-            kind="insurance_policy"
-            entityId={documentsPolicy.id}
-            embedded
-          />
-        )}
-      </Sheet>
-
-      {showForm && (
+      ) : showForm ? (
         <AddPolicyForm
           defaultOwner={defaultOwnerName}
+          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
-      )}
-
-      {loading && !policies ? (
+      ) : loading && !policies ? (
         <Loading label="Loading insurance policies…" />
       ) : error ? (
         <ErrorBlock message={error} onRetry={reload} />
@@ -595,16 +578,33 @@ export default function InsurancePage() {
           )}
         </>
       ) : null}
+
+      <Sheet
+        open={Boolean(documentsPolicy)}
+        title={documentsPolicy ? `${documentsPolicy.name} documents` : 'Documents'}
+        onClose={() => setDocumentsPolicy(null)}
+        size="wide"
+      >
+        {documentsPolicy && (
+          <DocumentsPanel
+            kind="insurance_policy"
+            entityId={documentsPolicy.id}
+            embedded
+          />
+        )}
+      </Sheet>
     </div>
   );
 }
 
 function AddPolicyForm({
   defaultOwner,
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (policy: Policy) => void;
   onCancel: () => void;
 }) {
@@ -658,14 +658,17 @@ function AddPolicyForm({
   }
 
   return (
-    <section className="panel">
-      <h2 className="serif">Add policy</h2>
-      <p className="panel-intro">
-        Keep the premium and next due date in one place. Marking a premium paid advances the next
-        due date by the payment frequency.
-      </p>
-      <form className="form" onSubmit={handleSubmit} noValidate>
-        <div className="form-grid">
+    <FormPanel
+      title="Add policy"
+      intro="Keep the premium and next due date in one place. Marking a premium paid advances the next due date by the payment frequency."
+      onCancel={onCancel}
+      busy={busy}
+      returnFocusRef={returnFocusRef}
+      showHeaderCancel={false}
+    >
+      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
+        <section className="edit-form-section">
+          <div className="form-grid">
           <Field label="Category" htmlFor="policy-category">
             <select
               id="policy-category"
@@ -780,9 +783,10 @@ function AddPolicyForm({
               onChange={(event) => setNextDue(event.target.value)}
             />
           </Field>
-        </div>
+          </div>
+        </section>
         {error && <ErrorNote message={error} />}
-        <div className="form-actions">
+        <div className="form-actions edit-form-actions">
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Adding policy…' : 'Add policy'}
           </button>
@@ -791,16 +795,18 @@ function AddPolicyForm({
           </button>
         </div>
       </form>
-    </section>
+    </FormPanel>
   );
 }
 
 function EditPolicyForm({
   policy,
+  returnFocusRef,
   onSaved,
   onCancel,
 }: {
   policy: Policy;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
   onSaved: (policy: Policy) => void;
   onCancel: () => void;
 }) {
@@ -854,14 +860,17 @@ function EditPolicyForm({
   }
 
   return (
-    <section className="panel">
-      <h2 className="serif">Edit policy</h2>
-      <p className="panel-intro">
-        Update the policy details. Marking a premium paid still advances the next due date by the
-        selected frequency.
-      </p>
-      <form className="form" onSubmit={handleSubmit} noValidate>
-        <div className="form-grid">
+    <FormPanel
+      title="Edit policy"
+      intro="Update the policy details. Marking a premium paid still advances the next due date by the selected frequency."
+      returnFocusRef={returnFocusRef}
+      onCancel={onCancel}
+      busy={busy}
+      showHeaderCancel={false}
+    >
+      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
+        <section className="edit-form-section">
+          <div className="form-grid">
           <Field label="Category" htmlFor="edit-policy-category">
             <select
               id="edit-policy-category"
@@ -971,9 +980,10 @@ function EditPolicyForm({
               onChange={(event) => setNextDue(event.target.value)}
             />
           </Field>
-        </div>
+          </div>
+        </section>
         {error && <ErrorNote message={error} />}
-        <div className="form-actions">
+        <div className="form-actions edit-form-actions">
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Saving…' : 'Save changes'}
           </button>
@@ -982,6 +992,6 @@ function EditPolicyForm({
           </button>
         </div>
       </form>
-    </section>
+    </FormPanel>
   );
 }
