@@ -13,7 +13,7 @@ rupee investment ledger unchanged.
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 
 from wealthtracker.domain.money import round_paise
 
@@ -98,9 +98,19 @@ def parse_nav_paise_decimal(raw: object) -> Decimal:
     )
 
 
+CALCULATION_PRECISION = 60
+
+
 def compute_units_nav_value_paise(units: Decimal, nav_paise: Decimal) -> int:
-    """Return ``round_half_up(units × nav_paise)`` in integer paise."""
-    return int(round_paise(Decimal(units) * Decimal(nav_paise)))
+    """Return ``round_half_up(units × nav_paise)`` in integer paise.
+
+    Inputs have up to 19 significant digits each (product up to 38 digits); the default
+    Decimal context (28 digits) rounds the product before half-up quantization, so use an
+    explicit wider context to keep the multiplication and final rounding exact.
+    """
+    with localcontext() as context:
+        context.prec = CALCULATION_PRECISION
+        return int(round_paise(Decimal(units) * Decimal(nav_paise)))
 
 
 def parse_units_nav_pair(

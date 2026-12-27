@@ -1,0 +1,50 @@
+[
+  {
+    "name": "high_precision_example",
+    "units_input": "9223364999.999999",
+    "nav_rupees_input": "10000000.000001",
+    "expected_units": "9223364999.999999",
+    "expected_nav_paise": "1000000000.0001",
+    "expected_value_paise": "9223365000000921336"
+  },
+  {
+    "name": "max_units_boundary",
+    "units_input": "1000000000000",
+    "nav_rupees_input": "0.000001",
+    "expected_units": "1000000000000",
+    "expected_nav_paise": "0.0001",
+    "expected_value_paise": "100000000"
+  },
+  {
+    "name": "max_nav_boundary",
+    "units_input": "0.000001",
+    "nav_rupees_input": "1000000000000",
+    "expected_units": "0.000001",
+    "expected_nav_paise": "100000000000000",
+    "expected_value_paise": "100000000"
+  },
+  {
+    "name": "half_up_three_units",
+    "units_input": "3",
+    "nav_rupees_input": "0.005",
+    "expected_units": "3",
+    "expected_nav_paise": "0.5",
+    "expected_value_paise": "2"
+  },
+  {
+    "name": "half_up_ten_point_five",
+    "units_input": "10.5",
+    "nav_rupees_input": "123.4567",
+    "expected_units": "10.5",
+    "expected_nav_paise": "12345.67",
+    "expected_value_paise": "129630"
+  },
+  {
+    "name": "trailing_zeros_canonicalized",
+    "units_input": "0010.5000000",
+    "nav_rupees_input": "00123.4500000",
+    "expected_units": "10.5",
+    "expected_nav_paise": "12345",
+    "expected_value_paise": "129623"
+  }
+]

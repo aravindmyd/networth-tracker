@@ -34,6 +34,7 @@ from wealthtracker.models import (
     ActivityEvent,
     Asset,
     Household,
+    InvestmentTransaction,
     Loan,
     OAuthAuthCode,
     OAuthClient,
@@ -1187,6 +1188,268 @@ async def test_mcp_oauth_scope_filtering_and_household_binding(client, session):
         )
         assert "70000" in json.dumps(other_summary_resource)
         assert "120000" not in json.dumps(other_summary_resource)
+
+
+
+
+async def test_mcp_record_units_nav_scopes_validation_audit_and_replay(client, session):
+    async with mcp_client_context() as mcp_client:
+        signup = await register_user(client)
+        user = signup["user"]
+        created_asset = await client.post(
+            "/api/v1/assets",
+            headers=csrf_headers(client),
+            json={
+                "category": "stocks",
+                "name": "MCP Units Stock",
+                "invested_paise": 100000,
+                "acquired_on": "2026-01-10",
+                "units": "10",
+                "nav_paise": "10000",
+            },
+        )
+        assert created_asset.status_code == 200, created_asset.text
+        asset_id = created_asset.json()["id"]
+
+        other_household = Household(name="Other MCP units household")
+        session.add(other_household)
+        await session.flush()
+        other_asset = Asset(
+            household_id=other_household.id,
+            category="stocks",
+            name="Other MCP stock",
+            owner_allocations={},
+            invested_paise=1000,
+            current_value_paise=1000,
+            monthly_investment_paise=0,
+            units=None,
+            nav_paise=None,
+            status="active",
+            details={},
+        )
+        session.add(other_asset)
+        session.add(
+            User(
+                household_id=other_household.id,
+                email="other-mcp-units@example.com",
+                name="Other",
+                password_hash=hash_password(PASSWORD),
+                role="owner",
+            )
+        )
+        await session.commit()
+        other_asset_id = other_asset.id
+
+        registration = await register_client(client, client_name="Units MCP Agent")
+        assert registration.status_code == 201, registration.text
+        client_id = registration.json()["client_id"]
+        read_tokens = await obtain_tokens(client, client_id, scope="wealth:read")
+        read_session = await mcp_session(mcp_client, read_tokens["access_token"])
+        denied = await mcp_call(
+            mcp_client,
+            read_tokens["access_token"],
+            read_session,
+            "tools/call",
+            {
+                "name": "record_units_nav",
+                "arguments": {
+                    "asset_id": asset_id,
+                    "units": "12",
+                    "nav_paise": "12550.5",
+                },
+            },
+        )
+        assert denied.status_code == 403
+        assert "insufficient_scope" in denied.headers["www-authenticate"]
+        assert "wealth:write" in denied.headers["www-authenticate"]
+
+        full_tokens = await obtain_tokens(client, client_id)
+        full_session = await mcp_session(mcp_client, full_tokens["access_token"])
+        listed = mcp_result(
+            await mcp_call(
+                mcp_client, full_tokens["access_token"], full_session, "tools/list"
+            )
+        )
+        assert "record_units_nav" in {tool["name"] for tool in listed["tools"]}
+
+        valid = mcp_result(
+            await mcp_call(
+                mcp_client,
+                full_tokens["access_token"],
+                full_session,
+                "tools/call",
+                {
+                    "name": "record_units_nav",
+                    "arguments": {
+                        "asset_id": asset_id,
+                        "units": "12",
+                        "nav_paise": "12550.5",
+                        "on": "2026-02-01",
+                        "note": "MCP NAV",
+                    },
+                },
+            )
+        )
+        assert not valid.get("isError"), mcp_tool_text(valid)
+        valid_text = mcp_tool_text(valid)
+        assert "150606" in valid_text
+        assert "12550.5" in valid_text
+
+        async with session_factory()() as fresh:
+            asset_row = await fresh.scalar(select(Asset).where(Asset.id == asset_id))
+            assert asset_row is not None
+            assert str(asset_row.units) == "12.000000"
+            assert str(asset_row.nav_paise) == "12550.5000"
+            assert asset_row.current_value_paise == 150606
+            assert asset_row.invested_paise == 100000
+            assert asset_row.valuation_on is not None
+            assert asset_row.valuation_on.isoformat() == "2026-02-01"
+            snapshot = await fresh.scalar(
+                select(InvestmentTransaction)
+                .where(
+                    InvestmentTransaction.asset_id == asset_id,
+                    InvestmentTransaction.kind == "value_update",
+                    InvestmentTransaction.note == "MCP NAV",
+                )
+                .order_by(InvestmentTransaction.id.desc())
+            )
+            assert snapshot is not None
+            assert snapshot.amount_paise == 150606
+            assert str(snapshot.units) == "12.000000"
+            assert str(snapshot.nav_paise) == "12550.5000"
+            audit = await fresh.scalar(
+                select(ActivityEvent)
+                .where(
+                    ActivityEvent.household_id == user["household_id"],
+                    ActivityEvent.action == "asset.units_nav_updated",
+                    ActivityEvent.entity_id == asset_id,
+                )
+                .order_by(ActivityEvent.id.desc())
+            )
+            assert audit is not None
+            assert audit.source == "agent"
+            assert audit.actor == "Units MCP Agent"
+            assert audit.before_json["units"] == "10"
+            assert audit.after_json["units"] == "12"
+            assert audit.after_json["current_value_paise"] == 150606
+
+        invalid = mcp_result(
+            await mcp_call(
+                mcp_client,
+                full_tokens["access_token"],
+                full_session,
+                "tools/call",
+                {
+                    "name": "record_units_nav",
+                    "arguments": {"asset_id": asset_id, "units": "12", "nav_paise": "0"},
+                },
+            )
+        )
+        assert invalid.get("isError") is True
+        assert "nav_paise must be positive" in mcp_tool_text(invalid)
+        async with session_factory()() as fresh:
+            unchanged_row = await fresh.scalar(select(Asset).where(Asset.id == asset_id))
+            assert unchanged_row is not None
+            assert unchanged_row.current_value_paise == 150606
+
+        # Add a later redemption, then verify a backdated low MCP valuation fails replay.
+        redemption = await client.post(
+            f"/api/v1/assets/{asset_id}/investment-transactions",
+            headers=csrf_headers(client),
+            json={
+                "kind": "redemption",
+                "amount_paise": 50000,
+                "on": "2026-03-01",
+                "note": "Withdrawal",
+            },
+        )
+        assert redemption.status_code == 200, redemption.text
+        replay_failure = mcp_result(
+            await mcp_call(
+                mcp_client,
+                full_tokens["access_token"],
+                full_session,
+                "tools/call",
+                {
+                    "name": "record_units_nav",
+                    "arguments": {
+                        "asset_id": asset_id,
+                        "units": "0.1",
+                        "nav_paise": "10000",
+                        "on": "2026-02-15",
+                    },
+                },
+            )
+        )
+        assert replay_failure.get("isError") is True
+        assert "exceeds the account value" in mcp_tool_text(replay_failure)
+
+        not_found = mcp_result(
+            await mcp_call(
+                mcp_client,
+                full_tokens["access_token"],
+                full_session,
+                "tools/call",
+                {
+                    "name": "record_units_nav",
+                    "arguments": {
+                        "asset_id": 999999,
+                        "units": "1",
+                        "nav_paise": "10000",
+                    },
+                },
+            )
+        )
+        assert not_found.get("isError") is True
+        assert "asset not found" in mcp_tool_text(not_found)
+
+        cross_household = mcp_result(
+            await mcp_call(
+                mcp_client,
+                full_tokens["access_token"],
+                full_session,
+                "tools/call",
+                {
+                    "name": "record_units_nav",
+                    "arguments": {
+                        "asset_id": other_asset_id,
+                        "units": "1",
+                        "nav_paise": "10000",
+                    },
+                },
+            )
+        )
+        assert cross_household.get("isError") is True
+        assert "asset not found" in mcp_tool_text(cross_household)
+
+        # Valid post-redemption MCP update still works and replays cleanly.
+        post_redemption = mcp_result(
+            await mcp_call(
+                mcp_client,
+                full_tokens["access_token"],
+                full_session,
+                "tools/call",
+                {
+                    "name": "record_units_nav",
+                    "arguments": {
+                        "asset_id": asset_id,
+                        "units": "13",
+                        "nav_paise": "11000",
+                        "on": "2026-04-01",
+                    },
+                },
+            )
+        )
+        assert not post_redemption.get("isError"), mcp_tool_text(post_redemption)
+        assert "143000" in mcp_tool_text(post_redemption)
+        async with session_factory()() as fresh:
+            asset_row = await fresh.scalar(select(Asset).where(Asset.id == asset_id))
+            assert asset_row is not None
+            assert asset_row.current_value_paise == 143000
+            other_row = await fresh.scalar(select(Asset).where(Asset.id == other_asset_id))
+            assert other_row is not None
+            assert other_row.current_value_paise == 1000
+            assert other_row.units is None
 
 
 async def test_mcp_static_token_fallback_disable_and_oauth_401(client, monkeypatch):

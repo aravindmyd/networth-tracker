@@ -43,9 +43,12 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
   CHECK constraints (`ck_assets_units_nav_pair`, `ck_assets_units_positive`,
   `ck_assets_nav_paise_positive`, `ck_investment_transactions_units_nav_pair`,
   `ck_investment_transactions_units_positive`,
-  `ck_investment_transactions_nav_paise_positive`). Existing rows are untouched and stay NULL
-  (no quantity/NAV basis exists to backfill; legacy rupee-only values and ledgers are
-  preserved). Downgrade drops the constraints/columns cleanly. See `docs/VALIDATION.md`.
+  `ck_investment_transactions_nav_paise_positive`). SQLite stores the decimals exactly as
+  canonical text (`VARCHAR(40)`) to avoid REAL/double corruption; PostgreSQL uses
+  `NUMERIC(20,6)`/`NUMERIC(20,4)`; positivity checks use `CAST(... AS NUMERIC) > 0` so TEXT
+  columns enforce numeric checks on SQLite. Existing rows are untouched and stay NULL (no
+  quantity/NAV basis exists to backfill; legacy rupee-only values and ledgers are preserved).
+  Downgrade drops the constraints/columns cleanly. See `docs/VALIDATION.md`.
 
 ## 3. Data model
 
@@ -58,8 +61,8 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
 | `kind` | varchar(20) | `investment`, `redemption`, `value_update` |
 | `on` | date | entry date; cannot be in the future |
 | `amount_paise` | bigint | contribution/redemption amount, or **new total current value** for `value_update` |
-| `units` | Numeric(20,6), nullable | units snapshot for stocks/MF `value_update` rows (migration `c8f2a6d4e1b9`) |
-| `nav_paise` | Numeric(20,4), nullable | NAV per unit in Decimal paise snapshot; paired with `units` |
+| `units` | ExactDecimal(20,6), nullable | units snapshot for stocks/MF `value_update` rows (migration `c8f2a6d4e1b9`; SQLite exact text, PostgreSQL NUMERIC) |
+| `nav_paise` | ExactDecimal(20,4), nullable | NAV per unit in Decimal paise snapshot; paired with `units` |
 | `note` | varchar(500), nullable | optional |
 | `created_at` | timestamptz | |
 
@@ -239,8 +242,11 @@ importing a backup derives the same member split.
 - `assets.units` (Decimal, 6 dp, positive, ≤1e12) and `assets.nav_paise` (Decimal paise per unit,
   4 dp, positive, ≤1e14) must be provided together or both omitted; they are rejected for
   NPS/EPF/other categories. `current_value_paise = round_half_up(units × nav_paise)` using
-  Decimal half-up to integer paise (must be ≥1 paisa and fit BigInteger paise). These bounds are
-  mirrored exactly in the SPA with BigInt arithmetic (`apps/web/src/investmentUnits.ts`).
+  Decimal half-up to integer paise in an explicit 60-digit context (the default 28-digit
+  context mis-rounds high-precision products) and must be ≥1 paisa and fit BigInteger paise.
+  Values are stored exactly as canonical decimal text on SQLite and NUMERIC on PostgreSQL;
+  bounds/rounding are mirrored exactly in the SPA with BigInt arithmetic
+  (`apps/web/src/investmentUnits.ts`) against shared `tests/fixtures/units_nav_vectors.json`.
 - **Create:** `POST /assets` accepts optional `units`/`nav_paise` (strings) for stocks/MF. A
   supplied `current_value_paise` must be blank/0 or equal the computed value; otherwise 400.
   Opening ledger rows are the normal opening `investment` (when `invested_paise > 0`) plus an
@@ -254,7 +260,9 @@ importing a backup derives the same member split.
   (`before_json`/`after_json` with strings + `current_value_paise`/`valuation_on` and
   `transaction_id`/`units_value_paise`). `GET /assets/{id}/units-nav` returns newest-first
   snapshots `{id, on, units, nav_paise, value_paise, note}`. Both are household-scoped, cookie
-  or bearer scoped, and rejected 400 for non-stocks/MF.
+  or bearer scoped, and rejected 400 for non-stocks/MF. All ledger mutation paths (add/edit/
+  remove entry and units/NAV update) lock the asset row with `SELECT ... FOR UPDATE` +
+  `populate_existing` on PostgreSQL (SQLite ignores locks) before reading history.
 - **Interactions:** contributions/redemptions/XIRR/monthly investments continue unchanged; a
   units/NAV update is a valuation (not a cash flow). Because contributions/redemptions adjust
   ledger value/cost between snapshots, the latest snapshot value may differ from current ledger
@@ -265,12 +273,17 @@ importing a backup derives the same member split.
   history remains readable; generic `PATCH /assets/{id}` rejects `units`/`nav_paise` (use
   `/units-nav`).
 - **Backward compatibility / imports:** existing rows stay NULL and behave exactly as before.
-  JSON exports include canonical asset `units`/`nav_paise` and transaction snapshots; import
-  validates pairs, category, precision, computed values, transaction snapshot amounts and that
-  the latest `value_update` matches the asset snapshot. Older backups and CSV files without the
-  fields import as legacy assets; CSV exports/template carry optional `units`/`nav_paise` (CSV
-  import assets validates through the asset service). MCP adds `units`/`nav_paise` to asset
-  serializers/create_asset and a `record_units_nav` write tool (agent source/actor audit).
+  JSON exports include canonical asset `units`/`nav_paise` and transaction snapshots; JSON and
+  full-backup restore validate pairs, category, precision, computed snapshot values,
+  transaction snapshot amounts and latest-snapshot pairing, and replay every investment
+  ledger to require `invested_paise`/`current_value_paise` equal the replayed cost/value.
+  Ledger value may differ from the latest units×NAV snapshot after post-snapshot
+  contributions/redemptions/monthly-plan entries; tampered totals or un-replayable ledgers
+  are rejected before writes. Older backups and CSV files without the fields import as legacy
+  assets; CSV exports/template carry optional `units`/`nav_paise` (CSV import assets validates
+  through the asset service). MCP adds `units`/`nav_paise` to asset serializers/create_asset
+  and a `record_units_nav` write tool (agent source/actor audit, domain validation returned as
+  MCP tool error).
 
 ## 4. API
 
@@ -562,17 +575,21 @@ opening value update (+₹6,000, value after ₹36,000).
   realised 0), redemption with embedded loss/negative realised gain, negative member XIRR,
   seven-owner/larger rounding sequences and fractional share formatting (`99.99%`/`0.01%`,
   `100.04%`).
-- `tests/unit/domain/test_units_nav.py` (4 unit tests) and
-  `tests/integration/test_units_nav_api.py` (5 integration tests) — pair/precision/bounds/half-up
-  rounding, create/update/history/audit/ledger+XIRR interaction, replay rejection for backdated
-  low valuations, removal/fallback to legacy, contribution/redemption behavior, tenant/CSRF/
-  bearer scope/agent audit + MCP serializer/tool contract, JSON/CSV round-trip and legacy
-  backups/CSV compatibility/validation failures.
+- `tests/unit/domain/test_units_nav.py` (5 unit tests, including shared boundary vectors) and
+  `tests/integration/test_units_nav_api.py` (10 integration tests) — pair/precision/bounds/
+  exact 60-digit half-up rounding, create/update/history/audit/ledger+XIRR interaction, replay
+  rejection for backdated low valuations, removal/fallback to legacy, contribution/redemption
+  behavior, tenant/CSRF/bearer scope/agent audit + MCP serializer/tool contract, JSON/CSV
+  round-trip and legacy backups/CSV compatibility/validation failures, post-snapshot ledger
+  JSON/full-backup restore + tampered-ledger rejection, SQLite high-precision/max-bound exact
+  storage, and asset row lock compile/mutation-path tests.
+- `tests/integration/test_oauth_mcp.py` MCP runtime test covers `record_units_nav` scopes,
+  invalid input, replay rejection, not-found/cross-household, and agent audit attribution.
 - `tests/integration/test_asset_units_nav_migration.py` (4 tests) and
-  `apps/web/tests/investmentUnits.test.mjs` (4 Node tests, `npm run test:units`) — migration
-  fresh upgrade/downgrade/re-upgrade, existing-data preservation/NULL backfill, CHECK/invalid
-  pair enforcement, DDL compile + PostgreSQL offline SQL, and exact frontend BigInt preview/
-  input formatting.
+  `apps/web/tests/investmentUnits.test.mjs` (5 Node tests, `npm run test:units`) — migration
+  fresh upgrade/downgrade/re-upgrade, existing-data preservation/NULL backfill, SQLite exact
+  text type/storage + cast CHECK enforcement, DDL compile + PostgreSQL offline SQL, and exact
+  frontend BigInt preview/input formatting + shared boundary vector parity.
 - `tests/integration/test_investment_member_ledgers_api.py` — API auth/household isolation/
   validation for the member-ledger endpoints, 60/40 reconciliation/history/owner filter/
   ownership-change rescaling/Unassigned household preservation, three-owner rounding +

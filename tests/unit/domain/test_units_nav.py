@@ -1,4 +1,6 @@
+import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -83,3 +85,37 @@ def test_format_decimal_plain_and_category_helper():
     assert not is_units_nav_category("nps")
     assert not is_units_nav_category("epf")
     assert not is_units_nav_category("gold")
+
+
+def test_shared_units_nav_boundary_vectors_use_exact_decimal_rounding():
+    fixture = (
+        Path(__file__).resolve().parents[3]
+        / "tests"
+        / "fixtures"
+        / "units_nav_vectors.json"
+    )
+    vectors = json.loads(fixture.read_text())
+    assert vectors
+    for vector in vectors:
+        parsed = parse_units_nav_pair(
+            vector["units_input"], vector["expected_nav_paise"]
+        )
+        assert parsed is not None, vector["name"]
+        units, nav_paise = parsed
+        assert format_decimal_plain(units) == vector["expected_units"], vector["name"]
+        assert (
+            format_decimal_plain(nav_paise) == vector["expected_nav_paise"]
+        ), vector["name"]
+        assert (
+            compute_units_nav_value_paise(units, nav_paise)
+            == int(vector["expected_value_paise"])
+        ), vector["name"]
+
+    # Explicit high-precision half-up regression: default Decimal context (28 digits)
+    # would round the product to .500000000 and return ...1337 instead of ...1336.
+    assert (
+        compute_units_nav_value_paise(
+            Decimal("9223364999.999999"), Decimal("1000000000.0001")
+        )
+        == 9223365000000921336
+    )

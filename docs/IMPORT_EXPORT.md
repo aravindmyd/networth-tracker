@@ -607,6 +607,10 @@ status sold; legacy manual FD/RD rows without term keys keep their supplied manu
 details. Invalid `images` or `documents` metadata (unsupported content type, empty/bad name or
 size) is rejected, valid metadata is skipped with `skipped.asset_images`/`skipped.entity_documents`
 as described above. Older backups without the `documents` field import normally (empty).
+Stocks/mutual-fund JSON and full-backup restores preserve both the latest units/NAV snapshot
+and ledger-derived current/invested values; when contributions, redemptions or monthly-plan
+entries occurred after the last snapshot those values legitimately differ, and the restore
+replays/validates the ledger rather than forcing snapshot value equality.
 
 
 `POST /api/v1/import` accepts a JSON export document as the request body. It requires the
@@ -716,11 +720,17 @@ Response example:
     NPS/EPF/stocks/mutual-funds assets, no valuations/disposals on business or
     investment-ledger assets, monthly investment only on investment accounts;
   - stocks/mutual-fund `units`/`nav_paise` pairs (positive, bounded, ≤6/≤4 decimals) are
-    validated with computed `current_value_paise == round_half_up(units × nav_paise)` on
-    active/archived assets (or `0`/computed on sold ones); investment-transaction snapshot
-    fields are allowed only on stocks/MF `value_update` rows and must match the row's
-    `amount_paise`; the latest `value_update` snapshot must match the asset-level snapshot
-    (both null for legacy assets), so old backups without fields import unchanged;
+    validated with exact 60-digit Decimal arithmetic; investment-transaction snapshot fields
+    are allowed only on stocks/MF `value_update` rows, must equal `round_half_up(units ×
+    nav_paise)` and the row's `amount_paise`; the latest `value_update` snapshot must match
+    the asset-level snapshot (both null for legacy assets), so old backups without fields
+    import unchanged;
+  - every investment-ledger category replays its `investment_transactions` through
+    `domain.investments.replay` in chronological `(on, payload order)`; asset
+    `invested_paise`/`current_value_paise` must equal the replayed cost basis/value, which
+    may differ from the latest units×NAV snapshot after post-snapshot contributions,
+    redemptions or monthly-plan entries; un-replayable histories (e.g. over-redemption) and
+    tampered asset totals are rejected before any writes;
   - `reinvested_paise ≤ amount_paise` for profit entries and zero for other business kinds;
   - positive amounts for investment/redemption ledger entries;
   - unique schedule item numbers per loan, unique snapshot months, unique income keys per

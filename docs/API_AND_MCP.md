@@ -506,10 +506,12 @@ and are accepted only for `category` `stocks` or `mutual_funds`; existing assets
 (legacy rupee-only ledger) and are never rewritten by the migration.
 
 - **Value:** `current_value_paise = round_half_up(units × nav_paise)` using Decimal half-up
-  rounding to integer paise. Validation: positive finite plain decimals, `units` ≤ 1e12 with
-  ≤6 decimals, `nav_paise` ≤ 1e14 paise with ≤4 decimals, computed value ≥1 paisa and within
-  int64/BigInteger paise. On `POST /assets`, if `current_value_paise` is also supplied it must
-  be blank/0 or exactly match the computed value (otherwise 400 with the expected paise).
+  rounding in an explicit 60-digit context (exact across the full bounds), stored exactly as
+  canonical decimal text on SQLite / `NUMERIC(20,6)/(20,4)` on PostgreSQL. Validation:
+  positive finite plain decimals, `units` ≤ 1e12 with ≤6 decimals, `nav_paise` ≤ 1e14 paise
+  with ≤4 decimals, computed value ≥1 paisa and within int64/BigInteger paise. On
+  `POST /assets`, if `current_value_paise` is also supplied it must be blank/0 or exactly
+  match the computed value (otherwise 400 with the expected paise).
 - **Create:** pass `"units":"10.5","nav_paise":"10000"` with `category:"stocks"`. The response
   includes the computed value and strings; the opening ledger contains the opening
   `investment` (when `invested_paise > 0`) plus an opening `value_update` snapshot carrying
@@ -545,13 +547,19 @@ and are accepted only for `category` `stocks` or `mutual_funds`; existing assets
   rejects `units`/`nav_paise` (use `/units-nav`), and `POST /assets/{id}/valuations` /
   `/disposals` remain rejected for investment-ledger categories.
 - **Export/import/CSV:** JSON exports include asset `units`/`nav_paise` and per-transaction
-  snapshot fields; import validates pair/category/precision, computed value, transaction
-  snapshot consistency and that the latest `value_update` matches the asset snapshot. Older
-  backups and CSV files lacking the new fields import as legacy rupee-only assets. CSV exports
-  add `units`,`nav_paise` to `assets` and `investment_transactions`; the `assets` import
-  template adds optional `units`,`nav_paise` columns (template `assets` row/columns below).
-  MCP `get_asset`/`list_assets`/`create_asset` include units fields and the new write tool
-  `record_units_nav` records the same snapshot/audit path (cross-household not found).
+  snapshot fields. JSON/full-backup import validates pair/category/precision, transaction
+  snapshot amounts, and that the latest `value_update` matches the asset snapshot; it also
+  replays every investment ledger (`domain.investments.replay`, chronological date + payload
+  order) and requires `invested_paise`/`current_value_paise` to equal the replayed cost
+  basis/value. Ledger value may legitimately differ from the latest units×NAV snapshot after
+  post-snapshot contributions, redemptions or monthly-plan entries; tampered totals or
+  un-replayable ledgers (e.g. over-redemption) are rejected before any writes. Older backups
+  and CSV files lacking the new fields import as legacy rupee-only assets. CSV exports add
+  `units`,`nav_paise` to `assets` and `investment_transactions`; the `assets` import template
+  adds optional `units`,`nav_paise` columns (template `assets` row/columns below). MCP
+  `get_asset`/`list_assets`/`create_asset` include units fields and the write tool
+  `record_units_nav` records the same snapshot/audit path (cross-household not found, domain
+  validation/replay failures returned as MCP tool errors).
 
 ```bash
 # Create a stock tracked by units + NAV

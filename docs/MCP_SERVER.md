@@ -127,7 +127,8 @@ Once connected you can ask things like:
 Asset results include `units`/`nav_paise` (`null` when not tracked) and `create_asset` accepts
 stocks/mutual-fund `units` + `nav_paise` strings; `record_units_nav` appends the same
 `value_update` snapshot and `asset.units_nav_updated` audit as the REST endpoint (OAuth clients
-are bound to their token household; cross-household ids return not found). Other business/
+are bound to their token household; cross-household/unknown ids return not found; domain
+validation and ledger-replay failures return clear MCP tool errors). Other business/
 investment ledger operations, insurance, income and custom views are not all exposed through
 MCP yet; use the REST API for those. OAuth calls are bound to the token
 household (explicit matching `household_id` is optional); static fallback keeps legacy

@@ -101,14 +101,22 @@ def test_asset_units_nav_migration_fresh_upgrade_downgrade_reupgrade(tmp_path, m
         assert revision == (HEAD,)
         assert "units" in asset_columns and "nav_paise" in asset_columns
         assert asset_columns["units"][3] == 0 and asset_columns["nav_paise"][3] == 0
+        assert asset_columns["units"][2] == "VARCHAR(40)"
+        assert asset_columns["nav_paise"][2] == "VARCHAR(40)"
         assert "units" in txn_columns and "nav_paise" in txn_columns
         assert txn_columns["units"][3] == 0 and txn_columns["nav_paise"][3] == 0
+        assert txn_columns["units"][2] == "VARCHAR(40)"
+        assert txn_columns["nav_paise"][2] == "VARCHAR(40)"
         assert "ck_assets_units_nav_pair" in asset_ddl
         assert "ck_assets_units_positive" in asset_ddl
         assert "ck_assets_nav_paise_positive" in asset_ddl
+        assert "CAST(units AS NUMERIC)" in asset_ddl
+        assert "CAST(nav_paise AS NUMERIC)" in asset_ddl
         assert "ck_investment_transactions_units_nav_pair" in txn_ddl
         assert "ck_investment_transactions_units_positive" in txn_ddl
         assert "ck_investment_transactions_nav_paise_positive" in txn_ddl
+        assert "CAST(units AS NUMERIC)" in txn_ddl
+        assert "CAST(nav_paise AS NUMERIC)" in txn_ddl
 
         connection.execute(
             "INSERT INTO households "
@@ -173,7 +181,35 @@ def test_asset_units_nav_migration_fresh_upgrade_downgrade_reupgrade(tmp_path, m
                 "(asset_id, kind, \"on\", amount_paise, nav_paise, created_at) "
                 "VALUES (1, 'value_update', '2026-01-01', 1, 1, '2026-01-01 00:00:00')"
             )
+        connection.execute(
+            "UPDATE assets SET units = '9223364999.999999', "
+            "nav_paise = '1000000000.0001' WHERE id = 1"
+        )
+        connection.execute(
+            "UPDATE investment_transactions SET units = '9223364999.999999', "
+            "nav_paise = '1000000000.0001' WHERE id = 1"
+        )
+        stored_asset = connection.execute(
+            "SELECT typeof(units), units, typeof(nav_paise), nav_paise "
+            "FROM assets WHERE id = 1"
+        ).fetchone()
+        stored_txn = connection.execute(
+            "SELECT typeof(units), units, typeof(nav_paise), nav_paise "
+            "FROM investment_transactions WHERE id = 1"
+        ).fetchone()
         connection.commit()
+        assert stored_asset == (
+            "text",
+            "9223364999.999999",
+            "text",
+            "1000000000.0001",
+        )
+        assert stored_txn == (
+            "text",
+            "9223364999.999999",
+            "text",
+            "1000000000.0001",
+        )
 
     command.downgrade(config, PREVIOUS_HEAD)
     with sqlite3.connect(db_path) as connection:
@@ -267,14 +303,18 @@ def test_units_nav_migration_models_compile_for_postgres_and_sqlite():
     assert len(Base.metadata.tables) == 27
     for table_name in ("assets", "investment_transactions"):
         table = Base.metadata.tables[table_name]
-        for dialect in (postgresql.dialect(), sqlite.dialect()):
-            ddl = str(CreateTable(table).compile(dialect=dialect))
-            assert "units" in ddl
-            assert "nav_paise" in ddl
-            assert "CHECK" in ddl
+        sqlite_ddl = str(CreateTable(table).compile(dialect=sqlite.dialect()))
+        assert "units VARCHAR(40)" in sqlite_ddl
+        assert "nav_paise VARCHAR(40)" in sqlite_ddl
+        assert "CAST(units AS NUMERIC)" in sqlite_ddl
+        assert "CAST(nav_paise AS NUMERIC)" in sqlite_ddl
+        assert "CHECK" in sqlite_ddl
+        assert "NUMERIC(20, 6)" not in sqlite_ddl
+        assert "NUMERIC(20, 4)" not in sqlite_ddl
         postgres_ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
-        assert "NUMERIC(20, 6)" in postgres_ddl
-        assert "NUMERIC(20, 4)" in postgres_ddl
+        assert "units NUMERIC(20, 6)" in postgres_ddl
+        assert "nav_paise NUMERIC(20, 4)" in postgres_ddl
+        assert "CHECK" in postgres_ddl
 
 
 def test_units_nav_migration_compiles_postgres_offline_sql(monkeypatch):

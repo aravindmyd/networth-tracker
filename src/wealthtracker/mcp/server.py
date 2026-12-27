@@ -43,6 +43,7 @@ from wealthtracker.services import assets as assets_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import loans as loans_service
 from wealthtracker.services import networth as networth_service
+from wealthtracker.services.errors import DomainError
 
 server = MCPServer(
     name="wealth-tracker",
@@ -275,14 +276,17 @@ async def record_units_nav(
         asset = await _visible_asset(session, auth, asset_id)
         if asset is None:
             raise ToolError("asset not found")
-        updated = await investments_service.record_units_nav_update(
-            session,
-            asset_id,
-            asset.household_id,
-            payload,
-            actor=auth.actor,
-            source="agent",
-        )
+        try:
+            updated = await investments_service.record_units_nav_update(
+                session,
+                asset_id,
+                asset.household_id,
+                payload,
+                actor=auth.actor,
+                source="agent",
+            )
+        except DomainError as exc:
+            raise ToolError(str(exc)) from exc
         return {
             "id": updated.id,
             "units": format_decimal_plain(updated.units),

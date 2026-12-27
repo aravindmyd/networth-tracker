@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -25,8 +26,48 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from wealthtracker.db import Base
+
+
+class ExactDecimal(TypeDecorator):
+    """Decimal stored as NUMERIC on PostgreSQL and exact text on SQLite.
+
+    SQLite has no exact fixed-point decimal type: SQLAlchemy's Numeric binds Decimal values
+    through REAL (double precision), silently corrupting high-precision units/NAV values
+    above 2^53. Storing the canonical plain decimal string in a TEXT-affinity column keeps
+    the exact Decimal round-trip; PostgreSQL keeps `Numeric(precision, scale)`.
+    """
+
+    impl = Numeric
+    cache_ok = True
+
+    def __init__(self, precision: int, scale: int) -> None:
+        super().__init__()
+        self.precision = precision
+        self.scale = scale
+
+    def load_dialect_impl(self, dialect: Any) -> Any:
+        if dialect.name == "sqlite":
+            return dialect.type_descriptor(String(40))
+        return dialect.type_descriptor(Numeric(self.precision, self.scale))
+
+    def process_bind_param(self, value: Any, dialect: Any) -> Any:
+        if value is None:
+            return None
+        decimal_value = value if isinstance(value, Decimal) else Decimal(str(value))
+        if dialect.name == "sqlite":
+            return format(decimal_value, "f")
+        return decimal_value
+
+    def process_result_value(self, value: Any, dialect: Any) -> Decimal | None:
+        del dialect
+        if value is None:
+            return None
+        if isinstance(value, Decimal):
+            return value
+        return Decimal(str(value))
 
 
 class Household(Base):
@@ -69,10 +110,11 @@ class Asset(Base):
             name="ck_assets_units_nav_pair",
         ),
         CheckConstraint(
-            "units IS NULL OR units > 0", name="ck_assets_units_positive"
+            "units IS NULL OR CAST(units AS NUMERIC) > 0", name="ck_assets_units_positive"
         ),
         CheckConstraint(
-            "nav_paise IS NULL OR nav_paise > 0", name="ck_assets_nav_paise_positive"
+            "nav_paise IS NULL OR CAST(nav_paise AS NUMERIC) > 0",
+            name="ck_assets_nav_paise_positive",
         ),
     )
 
@@ -88,8 +130,8 @@ class Asset(Base):
     # Optional fixed monthly contribution for investment-ledger accounts (NPS/EPF/stocks/MF).
     monthly_investment_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     # Optional units + NAV tracking for stocks/mutual funds (value = round(units × nav_paise)).
-    units: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
-    nav_paise: Mapped[Decimal | None] = mapped_column(Numeric(20, 4), nullable=True)
+    units: Mapped[Decimal | None] = mapped_column(ExactDecimal(20, 6), nullable=True)
+    nav_paise: Mapped[Decimal | None] = mapped_column(ExactDecimal(20, 4), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / sold / archived
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)  # category-specific fields (e.g. real-estate costs)
@@ -199,11 +241,11 @@ class InvestmentTransaction(Base):
             name="ck_investment_transactions_units_nav_pair",
         ),
         CheckConstraint(
-            "units IS NULL OR units > 0",
+            "units IS NULL OR CAST(units AS NUMERIC) > 0",
             name="ck_investment_transactions_units_positive",
         ),
         CheckConstraint(
-            "nav_paise IS NULL OR nav_paise > 0",
+            "nav_paise IS NULL OR CAST(nav_paise AS NUMERIC) > 0",
             name="ck_investment_transactions_nav_paise_positive",
         ),
     )
@@ -214,8 +256,8 @@ class InvestmentTransaction(Base):
     on: Mapped[date] = mapped_column(Date, default=date.today)
     amount_paise: Mapped[int] = mapped_column(BigInteger)
     # Units + NAV snapshot for value_update entries recorded from units/NAV tracking.
-    units: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
-    nav_paise: Mapped[Decimal | None] = mapped_column(Numeric(20, 4), nullable=True)
+    units: Mapped[Decimal | None] = mapped_column(ExactDecimal(20, 6), nullable=True)
+    nav_paise: Mapped[Decimal | None] = mapped_column(ExactDecimal(20, 4), nullable=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
 

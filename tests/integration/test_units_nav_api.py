@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import copy
 import csv
+import hashlib
 import inspect
 import io
+import json
+import zipfile
 
 import httpx
 from httpx import ASGITransport
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.dialects import postgresql
 
 from wealthtracker.auth.passwords import hash_password
 from wealthtracker.main import app
 from wealthtracker.mcp import server as mcp_server
 from wealthtracker.models import ActivityEvent, Asset, Household, User
+from wealthtracker.services import investments as investments_service
 
 PASSWORD = "WealthLedger#2026"
 
@@ -628,7 +633,7 @@ async def test_units_nav_export_import_csv_and_legacy_compatibility(client, sess
             lambda b: next(i for i in b["assets"] if i["name"] == "Export ETF").update(
                 {"current_value_paise": 123}
             ),
-            "must equal units × nav_paise",
+            "investment ledger replay value",
         ),
         (
             lambda b: next(i for i in b["assets"] if i["name"] == "Export ETF")
@@ -757,6 +762,382 @@ async def test_units_nav_export_import_csv_and_legacy_compatibility(client, sess
     assert old_asset["units"] is None
     assert old_asset["nav_paise"] is None
     assert old_asset["current_value_paise"] == 6000
+
+
+
+
+async def _create_post_snapshot_units_asset(client: httpx.AsyncClient):
+    headers = csrf(client)
+    asset = await create_asset(
+        client,
+        headers,
+        category="stocks",
+        name="Activity ETF",
+        invested_paise=100_000,
+        acquired_on="2026-01-10",
+        units="10",
+        nav_paise="10000",
+    )
+    asset_id = asset["id"]
+    snapshot_update = await client.post(
+        f"/api/v1/assets/{asset_id}/units-nav",
+        json={"units": "12", "nav_paise": "11000", "on": "2026-01-15", "note": "Jan NAV"},
+        headers=headers,
+    )
+    assert snapshot_update.status_code == 200, snapshot_update.text
+    plan = await client.patch(
+        f"/api/v1/assets/{asset_id}",
+        json={"monthly_investment_paise": 25_000},
+        headers=headers,
+    )
+    assert plan.status_code == 200, plan.text
+    for payload in (
+        {
+            "kind": "investment",
+            "amount_paise": 50_000,
+            "on": "2026-02-01",
+            "note": "Top-up",
+        },
+        {
+            "kind": "investment",
+            "amount_paise": 25_000,
+            "on": "2026-03-01",
+            "note": "Monthly investment",
+        },
+        {
+            "kind": "redemption",
+            "amount_paise": 40_000,
+            "on": "2026-04-01",
+            "note": "Partial withdrawal",
+        },
+    ):
+        response = await client.post(
+            f"/api/v1/assets/{asset_id}/investment-transactions",
+            json=payload,
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+    asset_row = (await client.get(f"/api/v1/assets/{asset_id}")).json()
+    # Snapshot value is 12 × 11000 = 132000, while ledger value reflects later cash flows.
+    assert asset_row["units"] == "12"
+    assert asset_row["nav_paise"] == "11000"
+    assert asset_row["current_value_paise"] == 167_000
+    assert asset_row["invested_paise"] == 141_184
+    backup = (await client.get("/api/v1/export")).json()
+    exported = next(item for item in backup["assets"] if item["name"] == "Activity ETF")
+    assert exported["current_value_paise"] == 167_000
+    assert exported["invested_paise"] == 141_184
+    assert exported["current_value_paise"] != 132_000
+    return asset_id, headers, backup, exported
+
+
+async def test_units_nav_import_replays_ledger_after_snapshot_activity_and_rejects_tampering(
+    client,
+):
+    await register(client)
+    asset_id, headers, backup, exported = await _create_post_snapshot_units_asset(client)
+    original_txns = copy.deepcopy(exported["investment_transactions"])
+    assert len(original_txns) == 6
+
+    # Tampered asset current value (set to latest units×NAV snapshot) is rejected; ledger replay
+    # is authoritative and may legitimately differ from the latest snapshot.
+    tampered_current = copy.deepcopy(backup)
+    current_asset = next(
+        item for item in tampered_current["assets"] if item["name"] == "Activity ETF"
+    )
+    current_asset["current_value_paise"] = 132_000
+    rejected = await client.post(
+        "/api/v1/import?mode=replace&confirm=replace",
+        json=tampered_current,
+        headers=headers,
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert "current_value_paise must equal the investment ledger replay value (167000 paise)" in (
+        rejected.json()["detail"]
+    )
+
+    # Tampered invested cost basis is rejected.
+    tampered_invested = copy.deepcopy(backup)
+    invested_asset = next(
+        item for item in tampered_invested["assets"] if item["name"] == "Activity ETF"
+    )
+    invested_asset["invested_paise"] = 100_000
+    rejected = await client.post(
+        "/api/v1/import?mode=replace&confirm=replace",
+        json=tampered_invested,
+        headers=headers,
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert "invested_paise must equal the investment ledger cost basis (141184 paise)" in (
+        rejected.json()["detail"]
+    )
+
+    # Tampered over-redemption makes the ledger un-replayable and is rejected before mutation.
+    tampered_replay = copy.deepcopy(backup)
+    replay_asset = next(
+        item for item in tampered_replay["assets"] if item["name"] == "Activity ETF"
+    )
+    replay_asset["investment_transactions"][-1]["amount_paise"] = 99_999_999
+    rejected = await client.post(
+        "/api/v1/import?mode=replace&confirm=replace",
+        json=tampered_replay,
+        headers=headers,
+    )
+    assert rejected.status_code == 400, rejected.text
+    detail = rejected.json()["detail"]
+    assert "investment_transactions" in detail and "exceeds the account value" in detail
+    unchanged = (await client.get(f"/api/v1/assets/{asset_id}")).json()
+    assert unchanged["current_value_paise"] == 167_000
+    assert unchanged["units"] == "12"
+
+    # Valid JSON replace restores the post-snapshot ledger values and snapshot history.
+    restored = await client.post(
+        "/api/v1/import?mode=replace&confirm=replace", json=backup, headers=headers
+    )
+    assert restored.status_code == 200, restored.text
+    imported = next(
+        item
+        for item in (await client.get("/api/v1/assets?status=all")).json()
+        if item["name"] == "Activity ETF"
+    )
+    assert imported["units"] == "12"
+    assert imported["nav_paise"] == "11000"
+    assert imported["current_value_paise"] == 167_000
+    assert imported["invested_paise"] == 141_184
+    summary = (await client.get(f"/api/v1/assets/{imported['id']}/investment")).json()
+    assert len(summary["transactions"]) == 6
+    assert summary["current_value_paise"] == 167_000
+    assert summary["invested_paise"] == 141_184
+    history = (await client.get(f"/api/v1/assets/{imported['id']}/units-nav")).json()
+    assert [(row["units"], row["nav_paise"]) for row in history] == [
+        ("12", "11000"),
+        ("10", "10000"),
+    ]
+    next_update = await client.post(
+        f"/api/v1/assets/{imported['id']}/units-nav",
+        json={"units": "13", "nav_paise": "11000", "on": "2026-05-01"},
+        headers=headers,
+    )
+    assert next_update.status_code == 200, next_update.text
+    assert next_update.json()["current_value_paise"] == 143_000
+
+
+def _resign_tampered_full_backup(content: bytes, mutate) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        entries = {
+            info.filename: archive.read(info)
+            for info in archive.infolist()
+            if not info.is_dir()
+        }
+    backup = json.loads(entries["backup.json"])
+    mutate(backup)
+    entries["backup.json"] = json.dumps(backup).encode("utf-8")
+    manifest = json.loads(entries["manifest.json"])
+    digest = hashlib.sha256(entries["backup.json"]).hexdigest()
+    for entry in manifest["entries"]:
+        if entry["path"] == "backup.json":
+            entry["size_bytes"] = len(entries["backup.json"])
+            entry["sha256"] = digest
+    manifest["backup"]["size_bytes"] = len(entries["backup.json"])
+    manifest["backup"]["sha256"] = digest
+    entries["manifest.json"] = json.dumps(manifest).encode("utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+async def test_units_nav_full_backup_restore_after_snapshot_activity_and_tamper_rejection(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset_id, headers, _backup, _exported = await _create_post_snapshot_units_asset(client)
+    download = await client.get("/api/v1/backup/full")
+    assert download.status_code == 200, download.text
+    archive = download.content
+    with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+        backup_json = json.loads(zipped.read("backup.json"))
+    saved = next(item for item in backup_json["assets"] if item["name"] == "Activity ETF")
+    assert saved["current_value_paise"] == 167_000
+    assert saved["units"] == "12"
+    assert saved["nav_paise"] == "11000"
+
+    tampered_zip = _resign_tampered_full_backup(
+        archive,
+        lambda payload: next(
+            item for item in payload["assets"] if item["name"] == "Activity ETF"
+        ).update({"current_value_paise": 132_000}),
+    )
+    tampered = await client.post(
+        "/api/v1/restore/full",
+        files={"file": ("backup.zip", tampered_zip, "application/zip")},
+        data={"confirmation": "REPLACE", "password": PASSWORD},
+        headers=headers,
+    )
+    assert tampered.status_code == 400, tampered.text
+    assert "investment ledger replay value" in tampered.json()["detail"]
+    unchanged = (await client.get(f"/api/v1/assets/{asset_id}")).json()
+    assert unchanged["current_value_paise"] == 167_000
+
+    restored = await client.post(
+        "/api/v1/restore/full",
+        files={"file": ("backup.zip", archive, "application/zip")},
+        data={"confirmation": "REPLACE", "password": PASSWORD},
+        headers=headers,
+    )
+    assert restored.status_code == 200, restored.text
+    imported = next(
+        item
+        for item in (await client.get("/api/v1/assets?status=all")).json()
+        if item["name"] == "Activity ETF"
+    )
+    assert imported["units"] == "12"
+    assert imported["nav_paise"] == "11000"
+    assert imported["current_value_paise"] == 167_000
+    assert imported["invested_paise"] == 141_184
+    summary = (await client.get(f"/api/v1/assets/{imported['id']}/investment")).json()
+    assert len(summary["transactions"]) == 6
+    history = (await client.get(f"/api/v1/assets/{imported['id']}/units-nav")).json()
+    assert [(row["units"], row["nav_paise"]) for row in history] == [
+        ("12", "11000"),
+        ("10", "10000"),
+    ]
+
+
+async def test_units_nav_sqlite_exact_high_precision_and_boundary_roundtrip(client, session):
+    await register(client)
+    headers = csrf(client)
+    high = await create_asset(
+        client,
+        headers,
+        category="stocks",
+        name="High precision units",
+        invested_paise=100,
+        acquired_on="2026-01-05",
+        units="9223364999.999999",
+        nav_paise="1000000000.0001",
+    )
+    assert high["units"] == "9223364999.999999"
+    assert high["nav_paise"] == "1000000000.0001"
+    assert high["current_value_paise"] == 9_223_365_000_000_921_336
+    fetched = (await client.get(f"/api/v1/assets/{high['id']}")).json()
+    assert fetched["units"] == "9223364999.999999"
+    assert fetched["nav_paise"] == "1000000000.0001"
+    assert fetched["current_value_paise"] == 9_223_365_000_000_921_336
+    history = (await client.get(f"/api/v1/assets/{high['id']}/units-nav")).json()
+    assert history[0]["units"] == "9223364999.999999"
+    assert history[0]["nav_paise"] == "1000000000.0001"
+    assert history[0]["value_paise"] == 9_223_365_000_000_921_336
+
+    max_units = await create_asset(
+        client,
+        headers,
+        category="mutual_funds",
+        name="Max units",
+        invested_paise=100,
+        acquired_on="2026-01-05",
+        units="1000000000000",
+        nav_paise="0.0001",
+    )
+    assert max_units["units"] == "1000000000000"
+    assert max_units["nav_paise"] == "0.0001"
+    assert max_units["current_value_paise"] == 100_000_000
+
+    max_nav = await create_asset(
+        client,
+        headers,
+        category="stocks",
+        name="Max nav",
+        invested_paise=100,
+        acquired_on="2026-01-05",
+        units="0.000001",
+        nav_paise="100000000000000",
+    )
+    assert max_nav["units"] == "0.000001"
+    assert max_nav["nav_paise"] == "100000000000000"
+    assert max_nav["current_value_paise"] == 100_000_000
+
+    # SQLite stores canonical decimal text (no REAL/double rounding) and returns exact values.
+    stored = (
+        await session.execute(
+            text(
+                "SELECT units, nav_paise FROM assets WHERE id = :asset_id"
+            ),
+            {"asset_id": high["id"]},
+        )
+    ).one()
+    assert stored == ("9223364999.999999", "1000000000.0001")
+    stored_txn = (
+        await session.execute(
+            text(
+                "SELECT units, nav_paise FROM investment_transactions "
+                "WHERE asset_id = :asset_id AND kind = 'value_update'"
+            ),
+            {"asset_id": high["id"]},
+        )
+    ).all()
+    assert stored_txn == [("9223364999.999999", "1000000000.0001")]
+    exported = (await client.get("/api/v1/export")).json()
+    high_exported = next(
+        item for item in exported["assets"] if item["name"] == "High precision units"
+    )
+    assert str(high_exported["units"]) == "9223364999.999999"
+    assert str(high_exported["nav_paise"]) == "1000000000.0001"
+    assert high_exported["current_value_paise"] == 9_223_365_000_000_921_336
+
+
+def test_investment_ledger_mutations_use_asset_for_update_statement():
+    statement = investments_service._asset_lock_statement(42, 7)
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "FROM assets" in sql
+    assert "assets.household_id" in sql
+    assert "FOR UPDATE" in sql
+    assert statement._execution_options.get("populate_existing") is True
+
+
+async def test_investment_ledger_add_edit_remove_paths_use_row_lock_helper(client, monkeypatch):
+    await register(client)
+    headers = csrf(client)
+    asset = await create_asset(
+        client,
+        headers,
+        category="stocks",
+        name="Locked ledger stock",
+        invested_paise=10_000,
+        acquired_on="2026-01-05",
+    )
+    asset_id = asset["id"]
+    lock_calls: list[tuple[int, int]] = []
+    original = investments_service._get_asset_for_update
+
+    async def spy(session, requested_asset_id, household_id):
+        lock_calls.append((requested_asset_id, household_id))
+        return await original(session, requested_asset_id, household_id)
+
+    monkeypatch.setattr(investments_service, "_get_asset_for_update", spy)
+    added = await client.post(
+        f"/api/v1/assets/{asset_id}/investment-transactions",
+        json={"kind": "investment", "amount_paise": 5000, "on": "2026-02-01"},
+        headers=headers,
+    )
+    assert added.status_code == 200, added.text
+    txn_id = added.json()["id"]
+    edited = await client.patch(
+        f"/api/v1/assets/{asset_id}/investment-transactions/{txn_id}",
+        json={"kind": "investment", "amount_paise": 7000, "on": "2026-02-01"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    removed = await client.delete(
+        f"/api/v1/assets/{asset_id}/investment-transactions/{txn_id}",
+        headers=headers,
+    )
+    assert removed.status_code == 200, removed.text
+    assert lock_calls == [(asset_id, 1), (asset_id, 1), (asset_id, 1)]
 
 
 def test_mcp_units_nav_serializer_and_tools_contract():

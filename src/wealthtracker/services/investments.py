@@ -247,6 +247,34 @@ async def _get_asset(session: AsyncSession, asset_id: int, household_id: int) ->
     return asset
 
 
+def _asset_lock_statement(asset_id: int, household_id: int):
+    """Row-locking asset read for ledger mutations (PostgreSQL FOR UPDATE; SQLite no-op)."""
+    return (
+        select(Asset)
+        .where(Asset.id == asset_id, Asset.household_id == household_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _locked_asset(session: AsyncSession, asset_id: int, household_id: int) -> Asset:
+    asset = await session.scalar(_asset_lock_statement(asset_id, household_id))
+    if asset is None:
+        raise NotFoundError("asset not found")
+    return asset
+
+
+async def _get_asset_for_update(
+    session: AsyncSession, asset_id: int, household_id: int
+) -> Asset:
+    asset = await _locked_asset(session, asset_id, household_id)
+    if not is_investment_category(asset.category):
+        raise DomainError(
+            "investment ledger is only available for NPS, EPF, stocks and mutual funds"
+        )
+    return asset
+
+
 async def _transactions(session: AsyncSession, asset_id: int) -> list[InvestmentTransaction]:
     return list(
         (
@@ -359,7 +387,7 @@ def _activity(kind: str, amount_paise: int, name: str) -> tuple[str, str]:
 async def add_investment_transaction(
     session: AsyncSession, asset_id: int, household_id: int, payload: InvestmentTransactionCreate
 ) -> InvestmentTransaction:
-    asset = await _get_asset(session, asset_id, household_id)
+    asset = await _get_asset_for_update(session, asset_id, household_id)
     if asset.status != "active":
         raise DomainError("entries can only be added to an active investment")
     if payload.kind == KIND_VALUE_UPDATE and asset.units is not None:
@@ -749,20 +777,6 @@ async def get_investment_member_ledgers(
     }
 
 
-async def _get_asset_for_update_units(
-    session: AsyncSession, asset_id: int, household_id: int
-) -> Asset:
-    asset = await session.scalar(
-        select(Asset)
-        .where(Asset.id == asset_id, Asset.household_id == household_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if asset is None:
-        raise NotFoundError("asset not found")
-    return asset
-
-
 def _activity_before_after_units(asset: Asset) -> dict:
     return {
         "units": format_decimal_plain(asset.units),
@@ -790,7 +804,7 @@ async def record_units_nav_update(
     re-syncs the asset. Contributions, redemptions, cost basis and XIRR semantics are
     unchanged (a valuation entry is not a cash flow).
     """
-    asset = await _get_asset_for_update_units(session, asset_id, household_id)
+    asset = await _locked_asset(session, asset_id, household_id)
     if not is_units_nav_category(asset.category):
         raise DomainError(
             "units and NAV tracking is only available for stocks and mutual funds"
@@ -906,8 +920,10 @@ async def get_units_nav_history(
 async def _get_transaction(
     session: AsyncSession, asset_id: int, transaction_id: int, household_id: int
 ) -> tuple[Asset, InvestmentTransaction]:
-    asset = await _get_asset(session, asset_id, household_id)
-    transaction = await session.get(InvestmentTransaction, transaction_id)
+    asset = await _get_asset_for_update(session, asset_id, household_id)
+    transaction = await session.get(
+        InvestmentTransaction, transaction_id, populate_existing=True
+    )
     if transaction is None or transaction.asset_id != asset.id:
         raise NotFoundError("investment transaction not found")
     return asset, transaction

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   computeUnitsNavValuePaise,
   formatInrBig,
@@ -63,4 +64,26 @@ test('stored nav_paise formatting converts to rupees and editable inputs', () =>
   assert.equal(navPaiseToRupeesInput(null), '');
   assert.equal(unitsToInput('10.500000'), '10.5');
   assert.equal(formatInrBig(9223372036854775807n), '₹92,23,37,20,36,85,47,758.07');
+});
+
+
+test('shared Python/Node units×NAV boundary vectors match exact BigInt parity', () => {
+  const fixtureUrl = new URL('../../../tests/fixtures/units_nav_vectors.json', import.meta.url);
+  const vectors = JSON.parse(readFileSync(fixtureUrl, 'utf8'));
+  assert.ok(vectors.length > 0);
+  for (const vector of vectors) {
+    const parsed = parseUnitsNavInputs(vector.units_input, vector.nav_rupees_input);
+    assert.equal(parsed.status, 'ok', vector.name);
+    assert.equal(parsed.preview.units, vector.expected_units, vector.name);
+    assert.equal(parsed.preview.navPaise, vector.expected_nav_paise, vector.name);
+    assert.equal(
+      parsed.preview.valuePaise,
+      BigInt(vector.expected_value_paise),
+      vector.name,
+    );
+  }
+  const high = parseUnitsNavInputs('9223364999.999999', '10000000.000001');
+  assert.equal(high.status, 'ok');
+  assert.equal(high.preview.valuePaise, 9223365000000921336n);
+  assert.equal(formatInrBig(high.preview.valuePaise), '₹92,23,36,50,00,00,09,213.36');
 });

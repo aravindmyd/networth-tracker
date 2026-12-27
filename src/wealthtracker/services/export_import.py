@@ -51,6 +51,7 @@ from wealthtracker.domain.deposits import (
     compute_deposit_summary,
     normalize_deposit_details,
 )
+from wealthtracker.domain.investments import InvestmentEntry, replay
 from wealthtracker.domain.money import paise
 from wealthtracker.domain.real_estate import (
     RealEstateValidationError,
@@ -1499,18 +1500,6 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                     f"{path}.units/nav_paise are only allowed for stocks and mutual funds"
                 )
             units_value, nav_value = asset_units_nav
-            units_computed_value = compute_units_nav_value_paise(units_value, nav_value)
-            if asset.status == "sold":
-                if int(asset.current_value_paise) not in (0, units_computed_value):
-                    raise DomainError(
-                        f"{path}.current_value_paise must be 0 or equal units × nav_paise "
-                        f"({units_computed_value} paise) for a sold asset"
-                    )
-            elif int(asset.current_value_paise) != units_computed_value:
-                raise DomainError(
-                    f"{path}.current_value_paise must equal units × nav_paise "
-                    f"({units_computed_value} paise)"
-                )
             asset.units = units_value
             asset.nav_paise = nav_value
         if category == "real_estate" and _has_real_estate_rate_details(asset.details):
@@ -1620,6 +1609,7 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                 _text(txn.note, f"{b_path}.note", 500, required=False)
         latest_value_update: ExportInvestmentTransaction | None = None
         latest_value_update_key: tuple[date, int] | None = None
+        ledger_entries: list[InvestmentEntry] = []
         for i_index, inv_txn in enumerate(asset.investment_transactions):
             i_path = f"{path}.investment_transactions[{i_index}]"
             if inv_txn.kind not in _INVESTMENT_KINDS:
@@ -1651,6 +1641,17 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                     )
                 inv_txn.units = txn_units
                 inv_txn.nav_paise = txn_nav
+            ledger_entries.append(
+                InvestmentEntry(
+                    kind=inv_txn.kind,
+                    on=inv_txn.on,
+                    amount_paise=int(inv_txn.amount_paise),
+                    note=inv_txn.note,
+                    id=i_index,
+                    units=inv_txn.units,
+                    nav_paise=inv_txn.nav_paise,
+                )
+            )
             if inv_txn.kind == "value_update":
                 key = (inv_txn.on, i_index)
                 if latest_value_update_key is None or key >= latest_value_update_key:
@@ -1680,6 +1681,28 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             raise DomainError(
                 f"{path}.units/nav_paise must match the latest value_update snapshot"
             )
+        if category in _INVESTMENT_CATEGORIES:
+            sorted_entries = sorted(
+                ledger_entries, key=lambda entry: (entry.on, entry.id or 0)
+            )
+            try:
+                ledger_rows = replay(sorted_entries)
+            except ValueError as exc:
+                raise DomainError(f"{path}.investment_transactions: {exc}") from exc
+            expected_invested = (
+                ledger_rows[-1].invested_after_paise if ledger_rows else 0
+            )
+            expected_current = ledger_rows[-1].value_after_paise if ledger_rows else 0
+            if int(asset.invested_paise) != expected_invested:
+                raise DomainError(
+                    f"{path}.invested_paise must equal the investment ledger cost basis "
+                    f"({expected_invested} paise)"
+                )
+            if int(asset.current_value_paise) != expected_current:
+                raise DomainError(
+                    f"{path}.current_value_paise must equal the investment ledger replay "
+                    f"value ({expected_current} paise)"
+                )
 
     for l_index, loan in enumerate(payload.loans):
         path = f"loans[{l_index}]"
