@@ -18,10 +18,14 @@ nested fields; cells that could be interpreted as spreadsheet formulas are prefi
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
+import os
 import re
+import shutil
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -153,6 +157,95 @@ _PER_ASSET_LIMITS = {
 }
 _PER_LOAN_LIMITS = {"schedule": 5000, "payments": 50000, "documents": 100}
 _PER_POLICY_LIMITS = {"premiums": 50000, "documents": 100}
+_SAFE_RESTORED_MEDIA_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(?:jpg|png|webp|pdf|txt)$")
+
+
+@dataclass(frozen=True)
+class StagedMediaFile:
+    """One validated media file ready to be installed during a full restore."""
+
+    kind: Literal["asset_image", "entity_document"]
+    entity_type: Literal["asset", "loan", "insurance_policy"]
+    entity_index: int
+    media_index: int
+    source_path: Path
+    filename: str
+    original_name: str
+    content_type: str
+    size_bytes: int
+    sort_order: int = 0
+    uploaded_by: str | None = None
+    created_at: datetime | None = None
+
+
+class MediaRestorePlan:
+    """Validated staged media files installed atomically with a replace import.
+
+    Files are copied into private 0700/0600 targets with O_EXCL before the DB transaction
+    commits. On any DB or filesystem error, ``cleanup_installed`` unlinks only the newly
+    installed files; existing household files are left untouched until commit succeeds.
+    """
+
+    def __init__(self, uploads_dir: str | Path, files: list[StagedMediaFile]) -> None:
+        self.uploads_dir = Path(uploads_dir)
+        self.files = list(files)
+        self._installed: list[Path] = []
+        self._by_entity: dict[tuple[str, int], list[StagedMediaFile]] = {}
+        for item in self.files:
+            self._by_entity.setdefault((item.entity_type, item.entity_index), []).append(item)
+
+    def files_for(
+        self, entity_type: Literal["asset", "loan", "insurance_policy"], entity_index: int
+    ) -> list[StagedMediaFile]:
+        return self._by_entity.get((entity_type, entity_index), [])
+
+    def install(self) -> None:
+        """Copy validated staged files into the live uploads tree with private permissions."""
+        if not self.files:
+            return
+        base = self.uploads_dir.expanduser().resolve()
+        if base.exists() and not base.is_dir():
+            raise OSError(f"uploads path is not a directory: {base}")
+        base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with contextlib.suppress(OSError):
+            os.chmod(base, 0o700)
+        docs = base / "documents"
+        if docs.is_symlink() or (docs.exists() and not docs.is_dir()):
+            raise OSError(f"document storage path is not a directory: {docs}")
+        if any(item.kind == "entity_document" for item in self.files):
+            docs.mkdir(mode=0o700, exist_ok=True)
+            with contextlib.suppress(OSError):
+                os.chmod(docs, 0o700)
+            if docs.resolve().parent != base:
+                raise OSError("document storage directory escapes uploads directory")
+        for item in self.files:
+            if not _SAFE_RESTORED_MEDIA_NAME_RE.fullmatch(item.filename):
+                raise OSError("unsafe restored media filename")
+            target_dir = docs if item.kind == "entity_document" else base
+            target = (target_dir / item.filename).resolve()
+            if target.parent != target_dir.resolve():
+                raise OSError("restored media path escapes uploads directory")
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            self._installed.append(target)
+            handle = None
+            try:
+                handle = os.fdopen(fd, "wb")
+                with handle as out_handle, item.source_path.open("rb") as src_handle:
+                    shutil.copyfileobj(src_handle, out_handle, length=64 * 1024)
+            except Exception:
+                if handle is None:
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                raise
+            with contextlib.suppress(OSError):
+                os.chmod(target, 0o600)
+
+    def cleanup_installed(self) -> None:
+        """Remove only files newly installed by this plan (never pre-existing files)."""
+        for path in reversed(self._installed):
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+        self._installed.clear()
 
 
 def _has_real_estate_rate_details(details: object) -> bool:
@@ -1630,6 +1723,52 @@ async def _delete_household_ledger(session: AsyncSession, household_id: int) -> 
     await session.execute(delete(ActivityEvent).where(ActivityEvent.household_id == household_id))
 
 
+def _add_restored_media(
+    session: AsyncSession,
+    media_plan: MediaRestorePlan,
+    entity_type: Literal["asset", "loan", "insurance_policy"],
+    entity_index: int,
+    entity_id: int,
+    household_id: int,
+    imported: dict[str, int],
+) -> None:
+    """Insert restored image/document rows for one newly created entity (full restore)."""
+    for item in media_plan.files_for(entity_type, entity_index):
+        created_at = item.created_at or datetime.now(UTC)
+        if item.kind == "asset_image":
+            session.add(
+                AssetImage(
+                    asset_id=entity_id,
+                    household_id=household_id,
+                    filename=item.filename,
+                    original_name=item.original_name,
+                    content_type=item.content_type,
+                    size_bytes=item.size_bytes,
+                    sort_order=item.sort_order,
+                    created_at=created_at,
+                )
+            )
+            _row_count(imported, "asset_images")
+        else:
+            session.add(
+                EntityDocument(
+                    household_id=household_id,
+                    asset_id=entity_id if entity_type == "asset" else None,
+                    loan_id=entity_id if entity_type == "loan" else None,
+                    insurance_policy_id=(
+                        entity_id if entity_type == "insurance_policy" else None
+                    ),
+                    filename=item.filename,
+                    original_name=item.original_name,
+                    content_type=item.content_type,
+                    size_bytes=item.size_bytes,
+                    uploaded_by=item.uploaded_by,
+                    created_at=created_at,
+                )
+            )
+            _row_count(imported, "entity_documents")
+
+
 async def import_payload(
     session: AsyncSession,
     household_id: int,
@@ -1638,19 +1777,27 @@ async def import_payload(
     mode: ImportMode = "merge",
     actor: str | None = None,
     uploads_dir: str | Path | None = None,
+    media_plan: MediaRestorePlan | None = None,
+    full_restore_audit: bool = False,
+    _skip_payload_validation: bool = False,
 ) -> ImportResult:
     """Validate and import an export into the current household.
 
     All validation happens before any writes; the import then runs in one transaction and
-    rolls back completely on error.
+    rolls back completely on error. ``media_plan`` is used by the full backup/restore flow
+    to install validated staged image/document files atomically with a replace import;
+    normal JSON imports keep skipping metadata-only attachments.
     """
     if mode not in ("merge", "replace"):
         raise DomainError("mode must be 'merge' or 'replace'")
+    if media_plan is not None and mode != "replace":
+        raise DomainError("media restore requires replace mode")
     if payload.format != EXPORT_FORMAT:
         raise DomainError(f"unsupported export format: expected {EXPORT_FORMAT}")
     if payload.version != EXPORT_VERSION:
         raise DomainError(f"unsupported export version: {payload.version}")
-    _validate_import_payload(payload)
+    if not _skip_payload_validation:
+        _validate_import_payload(payload)
 
     # Serialize concurrent imports for the same household on PostgreSQL (SQLite ignores it).
     household = await session.scalar(
@@ -1830,6 +1977,8 @@ async def import_payload(
     removed_image_files: list[Path] = []
     removed_document_files: list[Path] = []
     resolved_uploads_dir = uploads_dir or Settings().uploads_dir
+    if media_plan is not None and Path(media_plan.uploads_dir) != Path(resolved_uploads_dir):
+        raise DomainError("media restore plan uploads directory mismatch")
     try:
         if mode == "replace":
             await _lock_household_entities(session, household_id)
@@ -1876,7 +2025,7 @@ async def import_payload(
         latest_rate = await session.scalar(
             select(MetalRate).order_by(MetalRate.id.desc()).limit(1)
         )
-        for asset, allocations in prepared_assets:
+        for a_index, (asset, allocations) in enumerate(prepared_assets):
             details = asset.details
             current_value_paise = asset.current_value_paise
             invested_paise = int(asset.invested_paise)
@@ -1941,12 +2090,17 @@ async def import_payload(
             session.add(orm_asset)
             await session.flush()
             _row_count(imported, "assets")
-            if asset.images:
-                skipped["asset_images"] = skipped.get("asset_images", 0) + len(asset.images)
-            if asset.documents:
-                skipped["entity_documents"] = (
-                    skipped.get("entity_documents", 0) + len(asset.documents)
+            if media_plan is not None:
+                _add_restored_media(
+                    session, media_plan, "asset", a_index, orm_asset.id, household_id, imported
                 )
+            else:
+                if asset.images:
+                    skipped["asset_images"] = skipped.get("asset_images", 0) + len(asset.images)
+                if asset.documents:
+                    skipped["entity_documents"] = (
+                        skipped.get("entity_documents", 0) + len(asset.documents)
+                    )
             for val in asset.valuations:
                 session.add(
                     AssetValuation(
@@ -1997,7 +2151,7 @@ async def import_payload(
                 _row_count(imported, "investment_transactions")
 
         # Loans, schedules and payments
-        for loan in prepared_loans:
+        for l_index, loan in enumerate(prepared_loans):
             split_flags = _resolved_payment_split_flags(loan)
             orm_loan = Loan(
                 household_id=household_id,
@@ -2033,7 +2187,11 @@ async def import_payload(
             session.add(orm_loan)
             await session.flush()
             _row_count(imported, "loans")
-            if loan.documents:
+            if media_plan is not None:
+                _add_restored_media(
+                    session, media_plan, "loan", l_index, orm_loan.id, household_id, imported
+                )
+            elif loan.documents:
                 skipped["entity_documents"] = (
                     skipped.get("entity_documents", 0) + len(loan.documents)
                 )
@@ -2069,7 +2227,7 @@ async def import_payload(
                 _row_count(imported, "loan_payments")
 
         # Insurance policies and premiums
-        for policy in prepared_policies:
+        for p_index, policy in enumerate(prepared_policies):
             orm_policy = InsurancePolicy(
                 household_id=household_id,
                 category=policy.category,
@@ -2088,7 +2246,17 @@ async def import_payload(
             session.add(orm_policy)
             await session.flush()
             _row_count(imported, "insurance_policies")
-            if policy.documents:
+            if media_plan is not None:
+                _add_restored_media(
+                    session,
+                    media_plan,
+                    "insurance_policy",
+                    p_index,
+                    orm_policy.id,
+                    household_id,
+                    imported,
+                )
+            elif policy.documents:
                 skipped["entity_documents"] = (
                     skipped.get("entity_documents", 0) + len(policy.documents)
                 )
@@ -2176,12 +2344,44 @@ async def import_payload(
             source="web",
             after={"mode": mode, "imported": imported, "skipped": skipped},
         )
+        if full_restore_audit:
+            await record_activity(
+                session,
+                household_id=household_id,
+                action="household.full_restore_completed",
+                summary=(
+                    "Full household backup restored"
+                    f" — {imported.get('asset_images', 0)} images,"
+                    f" {imported.get('entity_documents', 0)} documents"
+                ),
+                actor=actor,
+                source="web",
+                after={
+                    "imported": {
+                        key: imported[key]
+                        for key in ("assets", "loans", "insurance_policies", "asset_images", "entity_documents")
+                        if key in imported
+                    }
+                },
+            )
+        await session.flush()
+        if media_plan is not None:
+            try:
+                media_plan.install()
+            except OSError as exc:
+                raise DomainError(
+                    "could not store restored upload files; no changes were saved"
+                ) from exc
         await session.commit()
     except DomainError:
         await session.rollback()
+        if media_plan is not None:
+            media_plan.cleanup_installed()
         raise
     except Exception as exc:  # noqa: BLE001
         await session.rollback()
+        if media_plan is not None:
+            media_plan.cleanup_installed()
         raise DomainError("import failed; no changes were saved") from exc
     if removed_image_files:
         asset_images_service.remove_files(removed_image_files)

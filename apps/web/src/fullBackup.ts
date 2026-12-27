@@ -1,0 +1,103 @@
+// Pure helpers for the Settings full backup (ZIP with images/documents) UI.
+
+export const FULL_RESTORE_CONFIRMATION = 'REPLACE';
+
+export interface FullBackupLimits {
+  full_backup_max_bytes: number;
+  full_backup_max_uncompressed_bytes: number;
+  full_backup_max_files: number;
+  full_backup_max_compression_ratio: number;
+}
+
+export const DEFAULT_FULL_BACKUP_LIMITS: FullBackupLimits = {
+  full_backup_max_bytes: 512 * 1024 * 1024,
+  full_backup_max_uncompressed_bytes: 1024 * 1024 * 1024,
+  full_backup_max_files: 10_000,
+  full_backup_max_compression_ratio: 100,
+};
+
+export function formatFullBackupLimit(bytes: number): string {
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safe >= 1024 * 1024 * 1024) {
+    const value = safe / (1024 * 1024 * 1024);
+    return `${Number.isInteger(value) ? value : value.toFixed(1)} GB`;
+  }
+  if (safe >= 1024 * 1024) {
+    const value = safe / (1024 * 1024);
+    return `${Number.isInteger(value) ? value : value.toFixed(1)} MB`;
+  }
+  if (safe >= 1024) {
+    const value = safe / 1024;
+    return `${Number.isInteger(value) ? value : value.toFixed(1)} KB`;
+  }
+  return `${safe} B`;
+}
+
+export function fullBackupLimitsSummary(limits: FullBackupLimits): string {
+  const ratio = Number.isFinite(limits.full_backup_max_compression_ratio)
+    ? limits.full_backup_max_compression_ratio
+    : DEFAULT_FULL_BACKUP_LIMITS.full_backup_max_compression_ratio;
+  const ratioLabel = Number.isInteger(ratio) ? String(ratio) : ratio.toFixed(1);
+  return (
+    `Limits: archive up to ${formatFullBackupLimit(limits.full_backup_max_bytes)}, ` +
+    `${formatFullBackupLimit(limits.full_backup_max_uncompressed_bytes)} total uncompressed, ` +
+    `${limits.full_backup_max_files.toLocaleString('en-IN')} files and a ${ratioLabel}:1 ` +
+    'maximum compression ratio. Larger or unsafe archives are rejected before any changes.'
+  );
+}
+
+export type FullRestoreField = 'file' | 'confirmation' | 'password';
+
+export interface FullRestoreValidationInput {
+  fileName: string | null;
+  fileSize: number | null;
+  confirmation: string;
+  password: string;
+  maxBytes?: number;
+}
+
+export interface FullRestoreValidationIssue {
+  field: FullRestoreField;
+  message: string;
+}
+
+export function validateFullRestoreForm(
+  input: FullRestoreValidationInput,
+): FullRestoreValidationIssue | null {
+  if (!input.fileName) {
+    return { field: 'file', message: 'Choose a full backup .zip file to restore.' };
+  }
+  if (!/\.zip$/i.test(input.fileName)) {
+    return {
+      field: 'file',
+      message: 'Choose a full backup .zip file downloaded from Wealth Tracker.',
+    };
+  }
+  if (input.fileSize !== null && input.fileSize <= 0) {
+    return { field: 'file', message: 'The selected full backup file is empty.' };
+  }
+  if (
+    input.fileSize !== null &&
+    input.maxBytes !== undefined &&
+    input.fileSize > input.maxBytes
+  ) {
+    return {
+      field: 'file',
+      message: `That file is larger than the ${formatFullBackupLimit(input.maxBytes)} full backup limit.`,
+    };
+  }
+  if (input.confirmation !== FULL_RESTORE_CONFIRMATION) {
+    return {
+      field: 'confirmation',
+      message:
+        'Type REPLACE exactly to confirm replacing this household ledger and uploaded files.',
+    };
+  }
+  if (!input.password) {
+    return {
+      field: 'password',
+      message: 'Enter your current account password to confirm the restore.',
+    };
+  }
+  return null;
+}

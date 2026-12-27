@@ -746,7 +746,54 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 | `WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY` | 10 | max documents per asset/loan/insurance policy (1–100) |
 | `WT_UPLOAD_MAX_DOCUMENT_BYTES` | 10485760 | max bytes per document (1 KiB–100 MiB; PDF/JPEG/PNG/WebP/UTF-8 text only) |
 | `WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES` | 104857600 | max aggregate document batch bytes (1 KiB–256 MiB; effective body cap adds 1 MiB) |
+| `WT_FULL_BACKUP_MAX_BYTES` | 536870912 | max portable full household backup ZIP bytes for download/upload (1 KiB–4 GiB; restore body cap adds 1 MiB multipart overhead) |
+| `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` | 1073741824 | max total uncompressed bytes in a full backup ZIP (1 KiB–8 GiB) |
+| `WT_FULL_BACKUP_MAX_FILES` | 10000 | max ZIP entries in a full backup (2–100000) |
+| `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` | 100 | max per-entry/archive uncompressed:compressed ratio (1–1000; zip-bomb guard) |
 | `WT_AUTO_CREATE_TABLES` | true | production must be false |
+
+### Full household backup/restore security
+
+Portable full backups (`GET /api/v1/backup/full`, `GET /api/v1/backup/full/config`,
+`POST /api/v1/restore/full`) are a sensitive, **per-household** owner operation:
+
+- **Auth:** cookie session + CSRF/Origin only; any `Authorization` header is rejected (401
+  `"Session authentication required"`), so scoped REST agent tokens and Bearer tokens cannot
+  download/restore. Download, config and restore require `user.role == "owner"` (403 otherwise). The existing JSON export/import endpoints stay cookie-only
+  and unchanged.
+- **Destructive restore confirmation and re-auth:** replace-only; requires typed `REPLACE`
+  exactly and the current account password verified with Argon2id (`verify_password`). Failed
+  attempts are throttled by the shared/in-memory limiter keyed by normalized client IP +
+  account email using `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` (429 +
+  `Retry-After`), with successful restore resetting the key best-effort. Form fields use
+  `SecretStr`; sanitized 422 handling strips `input`/`ctx` so passwords are not echoed.
+- **Data minimization/isolation:** archive contains `manifest.json`, `backup.json` (existing
+  export payload; attachment metadata only inside JSON) and only the authenticated
+  household's referenced image/document binaries. Credentials, password hashes, sessions,
+  agent/OAuth tokens, other households' ledgers/files and global metal rates are never
+  included or modified. Audit events `household.full_backup_downloaded`,
+  `household.full_restore_completed` and best-effort `household.full_restore_failed` (after
+  rollback) contain no raw bytes, tokens, passwords or exception payloads.
+- **Streaming/limits/zip safety:** archive creation streams to a private temporary ZIP with
+  bounded chunks and cleans it up after download; restore upload is copied in chunks to a
+  private temp file and capped by middleware + exact archive byte check. Before any live DB or
+  uploads mutation the entire archive is validated/staged: corrupt/encrypted/unsupported
+  compression rejected; zip-slip traversal, absolute/drive/backslash/control/dot/reserved
+  paths, duplicate entries, directory/symlink/device entries rejected; entry count, total
+  uncompressed bytes (declared + actual), archive bytes and per-entry/archive compression
+  ratio enforced (zip-bomb guard) with 413; manifest/format/version, entry set, sizes and
+  SHA-256 checksums verified; missing/extra/duplicate media mappings rejected; media content
+  and sizes validated with the existing image/document validators (magic bytes, MIME match,
+  allowlists, size caps, safe plain text) before writes.
+- **Atomic restore/rollback:** validated files are installed under new random UUID filenames
+  with `O_EXCL`/`0600` only after all DB rows/flushes succeed inside one transaction and
+  before commit. File-install or commit failure rolls back the DB, removes only newly
+  installed files and leaves existing household rows/old files and other households' files
+  intact; old files are removed only after commit. Temporary upload/staging files/directories
+  are cleaned in all paths.
+- **Scope distinction:** `scripts/backup.sh` / `restore.sh` remain host-level admin backups
+  (whole DB + uploads volume, all households, credentials, global settings). The UI full
+  backup is per-household and excludes those global/secret scopes.
 
 ## 4. Production checklist
 
@@ -795,6 +842,17 @@ IPv4/IPv6 normalization/isolation, `max=0` disabling, dedicated-path pre-auth co
 best-effort post-success reset failure, startup/store initialization, health 503 on shared
 store loss, config URL/prefix/bounds validation and SecretStr masking, and fail-closed 503
 responses without credential/email leakage in bodies or logs.
+`tests/integration/test_full_backup_api.py` covers full ZIP download/restore round trips
+(images/documents recreated under new ids/files, metadata preserved, old household files
+removed, other households and their files untouched, global metal rates/auth/agent tokens
+unchanged, secrets/other households/global rates absent from archives, download not mutating
+ledger/uploads, owner role + cookie-only/Bearer rejection + CSRF + missing sanitized 422,
+exact `REPLACE` confirmation, current-password verification and failed-attempt rate limiting
+with safe failure audits, corrupt/unsafe ZIP entries (traversal/absolute/drive/backslash/
+reserved/duplicate/directory/symlink/device), manifest/format/version/checksum/extra/missing/
+mismatched media checks, configured archive/uncompressed/file-count/compression-ratio limits
+and middleware 413, missing stored file download failure, DB commit + file-install failure
+rollback preserving old rows/files with staging cleanup, and config bounds).
 `tests/integration/test_security.py` covers: password policy validation, SecretStr masking,
 register/login/change-password policy and compatibility for existing short passwords, cookie
 flags (`HttpOnly`, `SameSite=Lax`, Secure option, non-HttpOnly CSRF), login rate limiting (429 +

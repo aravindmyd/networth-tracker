@@ -258,7 +258,9 @@ curl -sS -b /tmp/wt.cookies -X PUT "$BASE/api/v1/metal-rates/override" \
   `wealth:read` for GET/list/download and `wealth:write` for POST/DELETE. Uploads are audited
   as `document.uploaded` and deletes as `document.removed`. JSON backups include document
   metadata only under each entity's `documents` array (import skips it with
-  `skipped.entity_documents`; CSV exports omit it); back up the uploads volume for binaries.
+  `skipped.entity_documents`; CSV exports omit it); use the portable full backup ZIP
+  (`GET /api/v1/backup/full` / `POST /api/v1/restore/full`) to include binaries for one
+  household, or back up the uploads volume at host level.
 
 ```sh
 # Upload documents (files is repeatable; file is also accepted once)
@@ -894,6 +896,64 @@ or `policy_name`; parents must be active, and unknown, cross-household, inactive
 duplicate names return row/column errors. Payment/prepayment/premium dates cannot be in the
 future, and rows for the same parent within the CSV file must be non-decreasing. Full column tables, formats,
 limits and examples are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
+
+### Full household backup and restore (images + documents)
+
+Portable, per-household full backups combine the ledger JSON with every uploaded asset image
+and entity document referenced by the household. They are separate from JSON-only export/import
+(attachment metadata only) and from host-level `scripts/backup.sh` / `restore.sh` (whole
+instance, all households, credentials and global metal rates).
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/v1/backup/full/config` | cookie session + `owner` | Configured `full_backup_max_bytes`, `full_backup_max_uncompressed_bytes`, `full_backup_max_files`, `full_backup_max_compression_ratio` for the Settings UI |
+| `GET` | `/api/v1/backup/full` | cookie session + `owner` | Download `application/zip` attachment `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip`; audit `household.full_backup_downloaded` |
+| `POST` | `/api/v1/restore/full` | cookie session + CSRF + `owner` | Multipart `file` (.zip), `confirmation` (exact `REPLACE`), `password` (current account password); atomic replace restore of ledger + images/documents; audit `household.full_restore_completed` / best-effort `household.full_restore_failed` |
+
+- Any `Authorization` header (including REST agent Bearer tokens) is rejected with 401 on
+  these sensitive routes; non-owner users get 403. Restore also requires the double-submit
+  `X-CSRF-Token` + allowed `Origin` (403) and re-verifies the current password with Argon2id.
+  Failed restore attempts share a limiter keyed by client IP + account email using
+  `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` (429 + `Retry-After`); success
+  resets the key best-effort. Missing/malformed form fields return sanitized 422 errors that
+  never echo the password.
+- Archive v1 contains `manifest.json` (`format: "wealthtracker.full_backup"`, `version: 1`,
+  `created_at`, backup ref, entry paths/kinds/sizes/SHA-256 and `media` mappings to
+  `backup.json` asset/loan/policy/image/document indices), `backup.json` (existing
+  `wealthtracker.export` v1 JSON, metadata-only inside JSON) and `uploads/<uuid>.<ext>` /
+  `uploads/documents/<uuid>.<ext>` binaries. Credentials, password hashes, sessions,
+  agent/OAuth tokens, other households and global metal rates are excluded.
+- Limits: archive bytes `WT_FULL_BACKUP_MAX_BYTES` (default 512 MiB; restore body middleware
+  cap adds 1 MiB multipart overhead), total uncompressed bytes
+  `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` (default 1 GiB), file count
+  `WT_FULL_BACKUP_MAX_FILES` (default 10,000), compression ratio
+  `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` (default 100:1). Over-limit → 413; corrupt/unsafe
+  zip entries (traversal/absolute/drive/backslash/reserved/duplicate/directory/symlink/
+  device/encrypted/unsupported compression), missing/extra/wrong media mappings or checksum/
+  size/content mismatches → 400/415 (invalid backup JSON schema → 422).
+- Restore is **replace-only** (no merge): validates and stages the entire archive in a
+  private temp directory first, then runs the existing JSON replace import plus media-row
+  recreation and installs validated files under new random UUID filenames with `O_EXCL`/
+  `0600` before committing. Any validation, file-install or DB commit failure rolls back the
+  transaction, removes only newly installed files and leaves existing household rows/files
+  and other households untouched; old household files are deleted only after commit. Returns
+  `ImportResult` (`mode: "replace"`, counts include `asset_images`/`entity_documents`, message
+  `Full backup restored: ...`).
+
+```sh
+# Download
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/backup/full" -o full-backup.zip
+
+# Restore (multipart form; exact REPLACE + current password)
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/restore/full" \
+  -H "X-CSRF-Token: $CSRF" \
+  -F "file=@full-backup.zip;type=application/zip" \
+  -F "confirmation=REPLACE" \
+  -F "password=WealthLedger#2026"
+```
+
+See [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#full-backup-ledger--images--documents) for the full
+archive format, limits, validation/rollback details and UI workflow.
 
 ### CORS, Origin and CSRF rules
 

@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
-import { api, errorMessage, type CsvImportIssue, type CsvImportResult, type ImportMode } from '../api';
+import {
+  api,
+  errorMessage,
+  type CsvImportIssue,
+  type CsvImportResult,
+  type ImportMode,
+} from '../api';
+import { useAuth } from '../auth';
+import {
+  DEFAULT_FULL_BACKUP_LIMITS,
+  FULL_RESTORE_CONFIRMATION,
+  fullBackupLimitsSummary,
+  validateFullRestoreForm,
+  type FullBackupLimits,
+  type FullRestoreField,
+} from '../fullBackup';
 import { IconDownload, IconUpload } from './icons';
 import { ErrorNote, Notice } from './ui';
 
@@ -169,8 +184,18 @@ function FileField({ id, label, accept, file, disabled, onChange, onClear, input
 }
 
 export function ImportExportSection() {
+  const { user } = useAuth();
+  const isOwner = user?.role === 'owner';
   const [busy, setBusy] = useState<
-    'json' | 'csv' | 'import' | 'template' | 'csv-preview' | 'csv-commit' | null
+    | 'json'
+    | 'csv'
+    | 'import'
+    | 'template'
+    | 'csv-preview'
+    | 'csv-commit'
+    | 'full-download'
+    | 'full-restore'
+    | null
   >(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -181,9 +206,18 @@ export function ImportExportSection() {
   const [importModule, setImportModule] = useState<CsvImportModule>('assets');
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvPreview, setCsvPreview] = useState<CsvImportResult | null>(null);
+  const [fullConfig, setFullConfig] = useState<FullBackupLimits>(DEFAULT_FULL_BACKUP_LIMITS);
+  const [fullFile, setFullFile] = useState<File | null>(null);
+  const [fullConfirm, setFullConfirm] = useState('');
+  const [fullPassword, setFullPassword] = useState('');
+  const [fullFieldError, setFullFieldError] = useState<FullRestoreField | null>(null);
+  const [restoreProgress, setRestoreProgress] = useState(0);
   const jsonFileInputRef = useRef<HTMLInputElement>(null);
   const csvFileInputRef = useRef<HTMLInputElement>(null);
   const csvPreviewHeadingRef = useRef<HTMLHeadingElement>(null);
+  const fullFileInputRef = useRef<HTMLInputElement>(null);
+  const fullConfirmRef = useRef<HTMLInputElement>(null);
+  const fullPasswordRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
@@ -200,6 +234,21 @@ export function ImportExportSection() {
   useEffect(() => {
     if (csvPreview) csvPreviewHeadingRef.current?.focus();
   }, [csvPreview]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .fullBackupConfig()
+      .then((config) => {
+        if (!cancelled) setFullConfig(config);
+      })
+      .catch(() => {
+        // Fall back to the documented defaults if the config endpoint is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleExportJson() {
     if (busy) return;
@@ -230,6 +279,92 @@ export function ImportExportSection() {
       setError(errorMessage(err));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function handleFullBackupDownload() {
+    if (busy || !isOwner) return;
+    setBusy('full-download');
+    setError(null);
+    setNotice(null);
+    try {
+      const { blob, filename } = await api.exportFullBackup();
+      saveBlob(blob, filename);
+      setNotice(`Full backup downloaded (${formatFileSize(blob.size)}).`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function handleFullFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const next = event.target.files?.[0] ?? null;
+    event.currentTarget.value = '';
+    setFullFile(next);
+    setFullConfirm('');
+    setFullPassword('');
+    setFullFieldError(null);
+    setError(null);
+    setNotice(null);
+    if (next && !next.name.toLowerCase().endsWith('.zip')) {
+      setError('Choose a full backup .zip file downloaded from Wealth Tracker.');
+      setFullFieldError('file');
+    }
+  }
+
+  function clearFullFile() {
+    setFullFile(null);
+    setFullConfirm('');
+    setFullPassword('');
+    setFullFieldError(null);
+    setError(null);
+    setNotice(null);
+    if (fullFileInputRef.current) fullFileInputRef.current.value = '';
+    focusInput(fullFileInputRef);
+  }
+
+  async function handleFullRestore() {
+    if (!fullFile || busy || !isOwner) return;
+    setError(null);
+    setNotice(null);
+    const issue = validateFullRestoreForm({
+      fileName: fullFile.name,
+      fileSize: fullFile.size,
+      confirmation: fullConfirm,
+      password: fullPassword,
+      maxBytes: fullConfig.full_backup_max_bytes,
+    });
+    if (issue) {
+      setError(issue.message);
+      setFullFieldError(issue.field);
+      if (issue.field === 'file') focusInput(fullFileInputRef);
+      else if (issue.field === 'confirmation') fullConfirmRef.current?.focus();
+      else fullPasswordRef.current?.focus();
+      return;
+    }
+    setBusy('full-restore');
+    setRestoreProgress(0);
+    setFullFieldError(null);
+    try {
+      const result = await api.restoreFullBackup(
+        fullFile,
+        fullConfirm,
+        fullPassword,
+        setRestoreProgress,
+      );
+      try {
+        window.sessionStorage.setItem(IMPORT_NOTICE_KEY, result.message);
+      } catch {
+        // Reload still refreshes the page even if the flash cannot be persisted.
+      }
+      setFullPassword('');
+      window.location.reload();
+    } catch (err) {
+      setError(errorMessage(err));
+      setFullPassword('');
+      setBusy(null);
+      setRestoreProgress(0);
     }
   }
 
@@ -396,28 +531,199 @@ export function ImportExportSection() {
     <section className="section" id="import-export">
       <h2 className="serif">Import &amp; export</h2>
       <p className="section-intro muted">
-        Download a complete JSON backup or CSV files of your household ledger. Restore a JSON
-        backup in merge or replace mode, or preview and import CSV rows for the eight supported
-        ledger, history and family-member modules. Backup and format details are in
-        <code>docs/IMPORT_EXPORT.md</code>; server-side database backup scripts are described in
-        <code>docs/DEPLOYMENT.md</code>.
+        Download a portable <strong>full backup</strong> ZIP (household ledger plus every
+        uploaded image and document), or use the separate JSON-only backup/import and CSV
+        templates below. Backup and format details are in <code>docs/IMPORT_EXPORT.md</code>;
+        whole-instance database backup scripts are described in <code>docs/DEPLOYMENT.md</code>.
       </p>
 
       {notice && <Notice>{notice}</Notice>}
       {error && <ErrorNote message={error} />}
 
       <div className="transfer-grid">
-        <div className="card transfer-card">
+        <div
+          className="card transfer-card transfer-card-wide full-backup-card"
+          aria-labelledby="full-backup-title"
+        >
           <div className="card-head">
             <div>
-              <h3 >Export</h3>
-              <p className="card-sub">Backup or analyze your data</p>
+              <h3 id="full-backup-title">Full backup (with images &amp; documents)</h3>
+              <p className="card-sub">
+                Portable ZIP for this household — ledger JSON plus every uploaded image and
+                document
+              </p>
             </div>
           </div>
           <p className="transfer-copy">
-            A full JSON backup includes household settings, family members, custom views, assets
-            with valuations, disposals and ledgers, loans with schedules and payments, insurance
-            policies and premiums, income, monthly snapshots and activity history. Login
+            Downloads one versioned <code>.zip</code> containing <code>backup.json</code> (the
+            same household ledger JSON as the JSON backup below, with metadata only),{' '}
+            <code>manifest.json</code> (paths, sizes, SHA-256 checksums and media mappings) and
+            every referenced binary under <code>uploads/</code>. Only this household&apos;s files
+            are included; login credentials, sessions, agent/OAuth tokens and global metal rates
+            are never included. <span className="full-backup-limits">{fullBackupLimitsSummary(fullConfig)}</span>
+          </p>
+          {!isOwner && (
+            <p className="hint transfer-hint">
+              Only the household owner can download or restore full backups.
+            </p>
+          )}
+          <div className="full-backup-grid">
+            <div className="full-backup-panel">
+              <h4 className="form-subhead">Download full backup</h4>
+              <p className="hint transfer-hint">
+                Validates stored files before packaging, streams from a private temporary file
+                and removes it when the download finishes.
+              </p>
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void handleFullBackupDownload()}
+                  disabled={busy !== null || !isOwner}
+                >
+                  {busy === 'full-download' ? (
+                    'Preparing full backup…'
+                  ) : (
+                    <>
+                      <IconDownload size={16} /> Download full backup
+                    </>
+                  )}
+                </button>
+              </div>
+              {busy === 'full-download' && (
+                <div className="full-backup-progress" role="status" aria-live="polite">
+                  <div
+                    className="upload-progress is-indeterminate"
+                    role="progressbar"
+                    aria-label="Preparing full backup"
+                    aria-valuetext="Preparing full backup"
+                  >
+                    <span />
+                  </div>
+                  <span className="hint">Packaging ledger and uploads…</span>
+                </div>
+              )}
+            </div>
+
+            <div className="full-backup-panel">
+              <h4 className="form-subhead">Restore full backup</h4>
+              <div className="transfer-warning" role="note">
+                <strong>Destructive replace:</strong> replaces this household&apos;s entire
+                ledger, asset images and attached documents with the archive. Other households,
+                login accounts, sessions, agent/OAuth tokens and global metal rates are untouched.
+                Everything is validated before changes; any failure leaves current data and
+                uploads unchanged. Type <code>REPLACE</code> and re-enter your current password to
+                proceed.
+              </div>
+              <FileField
+                id="full-restore-file"
+                inputRef={fullFileInputRef}
+                label="Full backup file (.zip)"
+                accept=".zip,application/zip"
+                file={fullFile}
+                disabled={busy !== null || !isOwner}
+                onChange={handleFullFileChange}
+                onClear={clearFullFile}
+              />
+              <div className="full-restore-fields">
+                <div className="field">
+                  <label className="field-label" htmlFor="full-restore-confirm">
+                    Type REPLACE to confirm
+                  </label>
+                  <input
+                    id="full-restore-confirm"
+                    ref={fullConfirmRef}
+                    className="input"
+                    type="text"
+                    value={fullConfirm}
+                    onChange={(event) => {
+                      setFullConfirm(event.target.value);
+                      setFullFieldError(null);
+                      setError(null);
+                    }}
+                    placeholder={FULL_RESTORE_CONFIRMATION}
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={32}
+                    disabled={busy !== null || !isOwner}
+                    aria-invalid={fullFieldError === 'confirmation' || undefined}
+                    aria-describedby="full-restore-confirm-hint"
+                  />
+                  <p className="hint" id="full-restore-confirm-hint">
+                    Exact uppercase {FULL_RESTORE_CONFIRMATION} is required.
+                  </p>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="full-restore-password">
+                    Current account password
+                  </label>
+                  <input
+                    id="full-restore-password"
+                    ref={fullPasswordRef}
+                    className="input"
+                    type="password"
+                    value={fullPassword}
+                    onChange={(event) => {
+                      setFullPassword(event.target.value);
+                      setFullFieldError(null);
+                      setError(null);
+                    }}
+                    autoComplete="current-password"
+                    maxLength={128}
+                    disabled={busy !== null || !isOwner}
+                    aria-invalid={fullFieldError === 'password' || undefined}
+                    aria-describedby="full-restore-password-hint"
+                  />
+                  <p className="hint" id="full-restore-password-hint">
+                    Re-verified on the server for this restore; never stored or logged.
+                  </p>
+                </div>
+              </div>
+              <div className="form-actions transfer-import-actions">
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={() => void handleFullRestore()}
+                  disabled={busy !== null || !isOwner || !fullFile}
+                >
+                  {busy === 'full-restore' ? 'Restoring full backup…' : 'Restore full backup'}
+                </button>
+              </div>
+              {busy === 'full-restore' && (
+                <div className="full-backup-progress" role="status" aria-live="polite">
+                  <div
+                    className="upload-progress"
+                    role="progressbar"
+                    aria-label="Restoring full backup"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={restoreProgress}
+                  >
+                    <span style={{ width: `${restoreProgress}%` }} />
+                  </div>
+                  <span className="hint">
+                    {restoreProgress < 100
+                      ? `Uploading… ${restoreProgress}%`
+                      : 'Validating archive and restoring…'}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="card transfer-card">
+          <div className="card-head">
+            <div>
+              <h3>JSON backup (no media)</h3>
+              <p className="card-sub">Ledger JSON only — images and documents stay metadata-only</p>
+            </div>
+          </div>
+          <p className="transfer-copy">
+            A JSON backup includes household settings, family members, custom views, assets with
+            valuations, disposals and ledgers, loans with schedules and payments, insurance
+            policies and premiums, income, monthly snapshots and activity history. Attachment
+            entries are metadata only and binary image/document files are not included. Login
             credentials, sessions, agent tokens and instance-wide metal rates are never included.
           </p>
           <div className="form-actions">
@@ -482,8 +788,8 @@ export function ImportExportSection() {
         <div className="card transfer-card">
           <div className="card-head">
             <div>
-              <h3 >Import</h3>
-              <p className="card-sub">Restore from a JSON backup</p>
+              <h3>JSON import (no media)</h3>
+              <p className="card-sub">Restore ledger JSON only — does not restore binaries</p>
             </div>
           </div>
 
@@ -531,8 +837,9 @@ export function ImportExportSection() {
                 <strong>Replace</strong>
                 <small>
                   Deletes the current household ledger (assets, loans, insurance, income,
-                  snapshots, views, family members and activity) and restores the backup.
-                  Login accounts and sessions stay.
+                  snapshots, views, family members and activity) and old attachment files, then
+                  restores the JSON ledger. Image/document metadata is skipped, so use full backup
+                  restore to bring binaries back. Login accounts and sessions stay.
                 </small>
               </span>
             </label>
@@ -571,8 +878,10 @@ export function ImportExportSection() {
         <div className="card transfer-card transfer-card-wide">
           <div className="card-head">
             <div>
-              <h3 >CSV import</h3>
-              <p className="card-sub">Import assets, history, insurance policies, income or family members</p>
+              <h3>CSV export &amp; import</h3>
+              <p className="card-sub">
+                Import assets, history, insurance policies, income or family members
+              </p>
             </div>
           </div>
           <p className="transfer-copy">

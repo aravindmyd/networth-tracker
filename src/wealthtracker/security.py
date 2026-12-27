@@ -21,6 +21,7 @@ from wealthtracker.mcp.auth import mcp_auth_app
 __all__ = [
     "AccessLogRedactionFilter",
     "DocumentUploadBodyLimitMiddleware",
+    "FullBackupBodyLimitMiddleware",
     "GlobalBodyLimitMiddleware",
     "ImportBodyLimitMiddleware",
     "OAuthBodyLimitMiddleware",
@@ -299,6 +300,23 @@ class UploadBodyLimitMiddleware(_BodyLimitMiddleware):
             settings.upload_max_images_per_asset * settings.upload_max_image_bytes
             + _UPLOAD_MULTIPART_OVERHEAD_BYTES
         )
+
+
+class FullBackupBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Cap multipart full-backup restore bodies before Starlette parses them.
+
+    The request cap is the configured archive byte limit plus 1 MiB multipart overhead;
+    the uploaded ZIP file itself is additionally checked against the exact archive limit.
+    """
+
+    payload = _BODY_TOO_LARGE
+
+    def _matches(self, method: str, path: str) -> bool:
+        return method == "POST" and path == "/api/v1/restore/full"
+
+    def _current_limit(self) -> int:
+        settings = Settings()
+        return settings.full_backup_max_bytes + _UPLOAD_MULTIPART_OVERHEAD_BYTES
 
 
 def _is_general_rate_limited_path(path: str) -> bool:

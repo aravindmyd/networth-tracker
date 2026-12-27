@@ -76,8 +76,9 @@ src/wealthtracker/
 ├── services/            Transactional orchestration: networth, assets, loans, insurance,
 │                        income, accounts (incl. household users/roles/session revocation),
 │                        views, history, metal_rates, investments, audit, export_import,
-│                        csv_import, password_reset, invites (hashed single-use invites +
-│                        accept), reminders, agent_tokens, asset_images, entity_documents
+│                        full_backup, csv_import, password_reset, invites (hashed single-use
+│                        invites + accept), reminders, agent_tokens, asset_images,
+│                        entity_documents
 ├── api/
 │   ├── deps.py          Session/user/owner/household/agent-token dependencies (get_current_owner/require_owner)
 │   └── routes/          auth (login/register/reset/accept-invite), oauth, account (household/owners/

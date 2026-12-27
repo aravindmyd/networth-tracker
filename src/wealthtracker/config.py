@@ -222,6 +222,20 @@ class Settings(BaseSettings):
     upload_max_document_batch_bytes: int = Field(
         default=100 * 1024 * 1024, ge=1024, le=256 * 1024 * 1024
     )
+    # Portable per-household ZIP backups including ledger JSON plus uploaded images/documents.
+    # Hard limits apply to both download creation and upload restore (plus zip-bomb guards):
+    # archive bytes (default 512 MiB, 1 KiB-4 GiB), total uncompressed bytes (default 1 GiB,
+    # 1 KiB-8 GiB), archive entries/files (default 10,000, 2-100,000) and maximum allowed
+    # uncompressed:compressed ratio per entry (default 100:1, 1-1000). The restore request
+    # body cap adds 1 MiB multipart overhead; the uploaded ZIP itself must not exceed max_bytes.
+    full_backup_max_bytes: int = Field(
+        default=512 * 1024 * 1024, ge=1024, le=4 * 1024 * 1024 * 1024
+    )
+    full_backup_max_uncompressed_bytes: int = Field(
+        default=1024 * 1024 * 1024, ge=1024, le=8 * 1024 * 1024 * 1024
+    )
+    full_backup_max_files: int = Field(default=10_000, ge=2, le=100_000)
+    full_backup_max_compression_ratio: float = Field(default=100.0, ge=1.0, le=1000.0)
 
     # Resend-compatible email delivery (optional). Blank WT_EMAIL_API_KEY disables outbound
     # email; in-app reminder notifications are still recorded by the daily reminders job.

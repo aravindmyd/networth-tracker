@@ -966,6 +966,9 @@ class InvestmentMemberLedgersOut(BaseModel):
 
 EXPORT_FORMAT = "wealthtracker.export"
 EXPORT_VERSION = 1
+FULL_BACKUP_FORMAT = "wealthtracker.full_backup"
+FULL_BACKUP_VERSION = 1
+FULL_RESTORE_CONFIRMATION = "REPLACE"
 
 
 class TransferModel(BaseModel):
@@ -1174,6 +1177,55 @@ class ImportResult(BaseModel):
     imported: dict[str, int]
     skipped: dict[str, int]
     message: str
+
+
+_SHA256_HEX = r"^[0-9a-f]{64}$"
+
+
+class FullBackupBackupRef(TransferModel):
+    path: str = Field(min_length=1, max_length=500)
+    format: str
+    version: StrictInt
+    size_bytes: StrictInt = Field(ge=0)
+    sha256: str = Field(pattern=_SHA256_HEX)
+
+
+class FullBackupEntry(TransferModel):
+    path: str = Field(min_length=1, max_length=500)
+    kind: Literal["backup", "asset_image", "entity_document"]
+    size_bytes: StrictInt = Field(ge=0)
+    sha256: str = Field(pattern=_SHA256_HEX)
+
+
+class FullBackupImageMedia(TransferModel):
+    kind: Literal["asset_image"]
+    path: str = Field(min_length=1, max_length=500)
+    asset_index: StrictInt = Field(ge=0)
+    image_index: StrictInt = Field(ge=0)
+
+
+class FullBackupDocumentMedia(TransferModel):
+    kind: Literal["entity_document"]
+    path: str = Field(min_length=1, max_length=500)
+    entity_type: Literal["asset", "loan", "insurance_policy"]
+    entity_index: StrictInt = Field(ge=0)
+    document_index: StrictInt = Field(ge=0)
+
+
+class FullBackupManifest(TransferModel):
+    format: str
+    version: StrictInt
+    created_at: datetime
+    backup: FullBackupBackupRef
+    entries: list[FullBackupEntry]
+    media: list[FullBackupImageMedia | FullBackupDocumentMedia]
+
+
+class FullBackupConfigOut(BaseModel):
+    full_backup_max_bytes: int
+    full_backup_max_uncompressed_bytes: int
+    full_backup_max_files: int
+    full_backup_max_compression_ratio: float
 
 
 class CsvImportIssue(BaseModel):

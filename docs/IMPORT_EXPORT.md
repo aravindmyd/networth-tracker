@@ -9,9 +9,172 @@ All amounts in exports and CSV import templates are integer **paise** (`invested
 `amount_paise`, …); dates are ISO `YYYY-MM-DD`; months are `YYYY-MM`. Exports never include
 login credentials, password hashes, sessions or agent tokens.
 
-> **Before importing in replace mode:** download a fresh JSON backup (or run
-> `./scripts/backup.sh` for the database). Replace mode deletes the current household ledger.
-> If validation fails, nothing is changed.
+> **Before importing in replace mode:** download a fresh JSON backup or full backup (or run
+> `./scripts/backup.sh` for the whole instance). Replace mode deletes the current household
+> ledger. If validation fails, nothing is changed.
+
+## Full backup (ledger + images & documents)
+
+The portable **full backup** is a single ZIP archive for one household containing the ledger
+JSON plus every uploaded asset image and entity document referenced by that household. Use it
+from **Settings → Import & export** (or the REST API) without shell/Docker access when you
+want one restorable file that includes binaries. It is distinct from the JSON-only backup
+below (metadata only for attachments) and from the host-wide database/uploads scripts
+(`scripts/backup.sh` / `restore.sh`), which cover the entire instance, every household,
+credentials/sessions/tokens and global metal rates. Full backups are **per household**:
+credentials, password hashes, sessions, agent/OAuth tokens, other households and global metal
+rates are never exported or changed.
+
+### Endpoints and auth
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/backup/full` | Stream a versioned ZIP download (`Content-Disposition: attachment; filename="wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip"`; `application/zip`) |
+| `GET` | `/api/v1/backup/full/config` | Configured archive/depth limits for the Settings UI (owner cookie session) |
+| `POST` | `/api/v1/restore/full` | Multipart restore (`file` = `.zip`, `confirmation` = exact `REPLACE`, `password` = current account password) |
+
+All three endpoints require a **cookie session** (`wt_session`) and reject any
+`Authorization` header (Bearer agent tokens are not accepted; HTTP 401 `"Session
+authentication required"`). Download, config and restore require the `owner` role (HTTP 403 for other roles). Restore also requires the normal double-submit `X-CSRF-Token` header + same-origin
+`Origin` check (403 otherwise), its request body is capped by middleware at
+`WT_FULL_BACKUP_MAX_BYTES + 1 MiB` multipart overhead (413 before parsing), and the uploaded
+ZIP itself must not exceed `WT_FULL_BACKUP_MAX_BYTES` (413). Missing/invalid form fields
+return a sanitized 422 that never echoes the password.
+
+Destructive restore is **replace-only** and requires:
+
+- `confirmation` exactly equal to `REPLACE` (case-sensitive; HTTP 400 otherwise), and
+- the signed-in account's current password re-verified with Argon2id (`verify_password`; HTTP
+  400 `"Current password is incorrect"` otherwise).
+
+Failed confirmation/password/restore attempts share a dedicated limiter keyed by normalized
+client IP + account email, reusing `WT_AUTH_MAX_LOGIN_ATTEMPTS` (default 5) and
+`WT_AUTH_LOGIN_WINDOW_SECONDS` (default 300). Exceeding it returns 429 with `Retry-After`; a
+successful restore resets the key best-effort. Each download appends
+`household.full_backup_downloaded`; a successful restore records
+`household.full_restore_completed` (plus the normal `import.completed`) in the restore
+transaction; failed restore attempts append a best-effort `household.full_restore_failed`
+audit after rollback. Audit summaries never include raw bytes, file contents, tokens,
+passwords or error payloads.
+
+```bash
+# Download a full backup
+curl -sS -b /tmp/wt.cookies \
+  "$BASE/api/v1/backup/full" \
+  -o wealth-tracker-full-backup.zip
+
+# Restore it (exact confirmation + current password; CSRF header required for cookies)
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/restore/full" \
+  -H "X-CSRF-Token: $(awk '$6 == "wt_csrf" { print $7 }' /tmp/wt.cookies)" \
+  -F "file=@wealth-tracker-full-backup.zip;type=application/zip" \
+  -F "confirmation=REPLACE" \
+  -F "password=WealthLedger#2026"
+```
+
+### Archive format (version 1)
+
+Filename: `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip` (UTC timestamp). The ZIP contains
+only regular files, no directory/symlink/device entries:
+
+| Entry | Contents |
+|---|---|
+| `manifest.json` | Format `wealthtracker.full_backup`, `version: 1`, `created_at` UTC timestamp, `backup` ref (`path: "backup.json"`, format `wealthtracker.export`, version `1`, size, SHA-256), `entries` (every non-manifest file with path, kind `backup`/`asset_image`/`entity_document`, byte size, lowercase SHA-256) and `media` mappings |
+| `backup.json` | Existing versioned household JSON export (same `format: "wealthtracker.export"`, `version: 1` shape as `GET /api/v1/export`; attachment metadata only, never binaries) |
+| `uploads/<32-hex>.<jpg\|png\|webp>` | Asset image binary referenced by this household (original stored UUID filename) |
+| `uploads/documents/<32-hex>.<pdf\|jpg\|png\|webp\|txt>` | Entity document binary referenced by an asset, loan or insurance policy of this household |
+
+`manifest.media` deterministically maps each archived binary to its metadata in `backup.json`
+using array positions in export order (assets/loans/policies ordered by id, images by
+`sort_order`/id, documents by `created_at`/id):
+
+```json
+{
+  "format": "wealthtracker.full_backup",
+  "version": 1,
+  "created_at": "2026-12-27T02:00:00Z",
+  "backup": {
+    "path": "backup.json",
+    "format": "wealthtracker.export",
+    "version": 1,
+    "size_bytes": 1234,
+    "sha256": "…64 lowercase hex…"
+  },
+  "entries": [
+    {"path": "backup.json", "kind": "backup", "size_bytes": 1234, "sha256": "…"},
+    {"path": "uploads/<uuid>.png", "kind": "asset_image", "size_bytes": 120, "sha256": "…"},
+    {"path": "uploads/documents/<uuid>.pdf", "kind": "entity_document", "size_bytes": 420, "sha256": "…"}
+  ],
+  "media": [
+    {"kind": "asset_image", "path": "uploads/<uuid>.png", "asset_index": 0, "image_index": 0},
+    {"kind": "entity_document", "path": "uploads/documents/<uuid>.pdf", "entity_type": "asset", "entity_index": 0, "document_index": 0}
+  ]
+}
+```
+
+`entity_type` is `asset`, `loan` or `insurance_policy`. Every image/document metadata entry in
+`backup.json` must have exactly one media mapping and every mapping must point at an existing
+export entity + metadata index; missing, extra or duplicate mappings are rejected. JSON/CSV
+exports keep their existing metadata-only/skip semantics (JSON import still skips image and
+document metadata with `skipped.asset_images`/`skipped.entity_documents`; CSV omits media).
+Full backup creation includes only files referenced by the authenticated household's metadata
+(other households' files and unreferenced/orphan upload files are excluded); if a referenced
+stored file is missing or its size disagrees with metadata, download fails clearly with 400 and
+does not mutate the ledger or uploads.
+
+### Hard limits and configuration
+
+Limits apply to both download creation and upload restore (all configurable, see
+[`CONFIGURATION.md`](CONFIGURATION.md)):
+
+| Setting | Default | Bounds | Enforcement |
+|---|---|---|---|
+| `WT_FULL_BACKUP_MAX_BYTES` | `536870912` (512 MiB) | 1 KiB–4 GiB | Archive file size (download output and uploaded ZIP); restore body middleware cap is this + 1 MiB multipart overhead; over-limit → 413 |
+| `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` | `1073741824` (1 GiB) | 1 KiB–8 GiB | Sum of declared and actual uncompressed entry bytes (manifest + backup JSON + media); over-limit → 413 |
+| `WT_FULL_BACKUP_MAX_FILES` | `10000` | 2–100000 | Total ZIP entries including `manifest.json`/`backup.json`; over-limit → 413 |
+| `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` | `100` | 1–1000 | Maximum uncompressed:compressed ratio per entry and archive-wide (zip-bomb guard); over-limit → 413 |
+
+Per-media content/size validation uses the existing upload rules: images must be JPEG/PNG/WebP
+magic-validated and within `WT_UPLOAD_MAX_IMAGE_BYTES` (default 5 MiB, 413 when too large);
+documents must be PDF/JPEG/PNG/WebP/safe UTF-8 text validated incrementally from the staged
+file and within `WT_UPLOAD_MAX_DOCUMENT_BYTES` (default 10 MiB; 413 when too large). Media
+`content_type` and `size_bytes` in `backup.json` must match the actual validated file; a
+mismatch is rejected with 400/415. Manifest/backup schema failures return 422; corrupt or
+unsafe archives and business-rule mismatches return 400.
+
+### Safety, validation and atomic rollback
+
+Restore validates the **entire** archive and stages every media file in a private temporary
+directory before touching the live database or `WT_UPLOADS_DIR`:
+
+- ZIP structure: rejects corrupt archives, encrypted entries, unsupported compression,
+  non-regular entries (directories, symlinks, devices), duplicate names, empty archives,
+  path traversal (`..`), leading `/`, backslashes, drive/colon paths, control characters,
+  dot/reserved entries and unexpected files; **zip-slip/zip-bomb safe** (limits above; never
+  extracts by untrusted path — staged files get sequential internal names).
+- Manifest/entries/checksums: manifest must be valid JSON with format/version 1, backup/file
+  entries must match the exact ZIP member set (no extra/missing/duplicate entries), declared
+  sizes and SHA-256 checksums are verified while streaming/decompressing each entry with
+  actual-byte caps, and `backup.json` must be a valid `ExportPayload` with format/version 1
+  passing the same validation as JSON import.
+- Media: every metadata entry in `backup.json` must have exactly one matching media file with
+  consistent size/content type; image/document bytes are validated with the existing upload
+  validators (magic bytes, declared/MIME match, size, safe plain text, allowlists); missing or
+  orphan media and mismatched indices are rejected clearly.
+- Replace semantics: restores household settings, owners, custom views, assets/loans/policies
+  and all history, income, snapshots and activity summaries (JSON replace semantics); login
+  users, sessions, agent tokens, OAuth grants and global metal rates are untouched and other
+  households' ledgers/files are untouched. Image/document metadata rows are recreated with new
+  ids (preserving original name, content type, size, sort order, uploader and created time) and
+  stored under new random UUID filenames; the UI shows them after reload.
+- Atomicity: new media files are installed with `O_EXCL`/private `0600` permissions before the
+  single DB transaction commits. If validation, file installation or the DB commit/import
+  fails, the transaction rolls back, newly installed files are unlinked and old household rows
+  and files remain intact (old files are deleted only after the commit succeeds). Staging
+  directories and uploaded temp files are cleaned in all success/failure paths. Restore is
+  replace-only; there is no merge mode.
+- Response: `ImportResult` with `mode: "replace"`, `household_updated: true`, counts in
+  `imported` (including `asset_images`/`entity_documents`), and a
+  `"Full backup restored: ..."` message.
 
 ## JSON export
 
@@ -19,19 +182,19 @@ login credentials, password hashes, sessions or agent tokens.
 > asset images under each asset's `images` array (original name, content type, size, sort
 > order, created time) and entity documents under each asset's, loan's and insurance
 > policy's `documents` array (original name, content type, size, optional `uploaded_by`,
-> created time) — never the binary files. Files live in `WT_UPLOADS_DIR` (images at the root,
-> documents under `documents/`; Docker Compose volume `wealthtracker_uploads` at
-> `/data/uploads`). Back up that directory/volume separately (`scripts/backup.sh` writes
-> `backups/wealthtracker-uploads-<stamp>.tar.gz` including `documents/` alongside the SQL
-> dump; `scripts/restore.sh` restores it automatically when present or when passed as the
-> second argument; restore validates the archive before touching Postgres and swaps through
-> a staging directory with rollback, so a corrupt/tar-slip archive leaves current uploads
-> untouched). JSON import validates `images` and `documents` metadata then **skips** them
-> (counted in `skipped.asset_images` and `skipped.entity_documents`) because binaries are not
-> in the JSON; existing attachments on merge are untouched, and replace import deletes the
-> household's old image/document rows and stored files after the import transaction commits
-> (so uploads must be restored from the uploads archive). CSV exports do not include images
-> or documents.
+> created time) — never the binary files. Use the **full backup** above for one ZIP including
+> binaries, or back up `WT_UPLOADS_DIR` separately (images at the root, documents under
+> `documents/`; Docker Compose volume `wealthtracker_uploads` at `/data/uploads`;
+> `scripts/backup.sh` writes `backups/wealthtracker-uploads-<stamp>.tar.gz` including
+> `documents/` alongside the SQL dump; `scripts/restore.sh` restores it automatically when
+> present or when passed as the second argument; restore validates the archive before
+> touching Postgres and swaps through a staging directory with rollback, so a corrupt/tar-slip
+> archive leaves current uploads untouched). JSON import validates `images` and `documents`
+> metadata then **skips** them (counted in `skipped.asset_images` and
+> `skipped.entity_documents`) because binaries are not in the JSON; existing attachments on
+> merge are untouched, and replace import deletes the household's old image/document rows and
+> stored files after the import transaction commits (so uploads must be restored from the
+> uploads archive or a full backup). CSV exports do not include images or documents.
 
 
 `GET /api/v1/export` returns a downloadable, versioned JSON document with
@@ -459,14 +622,23 @@ Response example:
 
 ## In the UI
 
-**Settings → Import & export** provides:
+**Settings → Import & export** provides separate cards:
 
-- **Download JSON backup** — saves the full export file.
-- **CSV export** — choose a module and download its CSV.
-- **Import** — choose a `.json` backup, pick **Merge** or **Replace** (replace requires typing
-  `replace`), and import. On success the page reloads and shows a summary notice.
-- **CSV import** — choose any of the eight supported modules (including valuations, loan
-  payments, premiums and family members), download its template, select a `.csv` file, click
-  **Preview CSV** to run the dry-run, review row counts, warnings and row-level errors, then
-  click **Import N rows** to commit. The form resets after a successful import and shows busy,
-  error and success feedback.
+- **Full backup (with images & documents)** — download a portable ZIP of this household
+  (ledger JSON + all uploaded images/documents) with busy/progress/error/success feedback and
+  the configured hard-limit explanation (from `GET /api/v1/backup/full/config`). Restore
+  selects a `.zip`, shows a destructive-replace warning, requires typing exact `REPLACE` and
+  the current account password, uploads with progress, shows validation/server errors and
+  reloads household data with a summary notice on success. Only the owner can use these
+  controls; non-owners see an explanatory note with disabled actions. The card is responsive
+  at 1440/1280/1024/768/390px with accessible labels, hints, focus movement to invalid fields
+  and no horizontal overflow.
+- **JSON backup (no media)** — download the JSON-only ledger export (attachment metadata only).
+- **JSON import (no media)** — choose a `.json` backup, pick **Merge** or **Replace** (replace
+  requires typing `replace`), and import. On success the page reloads and shows a summary
+  notice. Binary images/documents are not restored by JSON import.
+- **CSV export & import** — choose a module and download its CSV; choose any of the eight
+  supported modules (including valuations, loan payments, premiums and family members),
+  download its template, select a `.csv` file, click **Preview CSV** to run the dry-run,
+  review row counts, warnings and row-level errors, then click **Import N rows** to commit.
+  The form resets after a successful import and shows busy, error and success feedback.

@@ -31,6 +31,7 @@ from wealthtracker.mcp.server import server as mcp_server
 from wealthtracker.resources import resolve_static_dir
 from wealthtracker.security import (
     DocumentUploadBodyLimitMiddleware,
+    FullBackupBodyLimitMiddleware,
     GlobalBodyLimitMiddleware,
     ImportBodyLimitMiddleware,
     OAuthBodyLimitMiddleware,
@@ -83,6 +84,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.middleware("http")(csrf_middleware)
 app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
+app.add_middleware(FullBackupBodyLimitMiddleware)
 app.add_middleware(OAuthBodyLimitMiddleware, max_bytes=settings.oauth_max_body_bytes)
 app.add_middleware(UploadBodyLimitMiddleware)
 app.add_middleware(DocumentUploadBodyLimitMiddleware)

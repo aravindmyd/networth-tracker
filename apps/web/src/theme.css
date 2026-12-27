@@ -4840,6 +4840,90 @@ a.upcoming-row:hover .upcoming-title {
   grid-column: 1 / -1;
 }
 
+.full-backup-card {
+  border-color: #cfe1f6;
+}
+
+.full-backup-card .transfer-copy {
+  max-width: none;
+}
+
+.full-backup-limits {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.full-backup-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 24px;
+  margin-top: 4px;
+}
+
+.full-backup-panel {
+  min-width: 0;
+}
+
+.full-backup-panel + .full-backup-panel {
+  padding-left: 24px;
+  border-left: 1px solid var(--border);
+}
+
+.full-backup-panel .form-subhead {
+  margin-top: 0;
+}
+
+.transfer-warning {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius);
+  background: var(--warning-soft);
+  color: #6b4d00;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.full-restore-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.full-restore-fields .field {
+  min-width: 0;
+  margin: 0;
+}
+
+.full-backup-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.upload-progress.is-indeterminate span {
+  width: 35%;
+  animation: full-backup-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes full-backup-indeterminate {
+  0% {
+    transform: translateX(-10%);
+  }
+
+  50% {
+    transform: translateX(190%);
+  }
+
+  100% {
+    transform: translateX(-10%);
+  }
+}
+
 .transfer-template-button {
   white-space: nowrap;
 }
@@ -4996,6 +5080,20 @@ a.upcoming-row:hover .upcoming-title {
   }
 }
 
+@media (max-width: 900px) {
+  .full-backup-grid {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .full-backup-panel + .full-backup-panel {
+    padding-top: 18px;
+    padding-left: 0;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}
+
 @media (max-width: 768px) {
   .transfer-grid {
     grid-template-columns: 1fr;
@@ -5024,6 +5122,17 @@ a.upcoming-row:hover .upcoming-title {
   .file-picker.has-file .file-picker-meta {
     flex-basis: 100%;
     padding: 0 4px 3px;
+  }
+
+  .full-restore-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .upload-progress.is-indeterminate span {
+    width: 100%;
+    transform: none;
   }
 }
 
