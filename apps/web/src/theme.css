@@ -1496,8 +1496,8 @@ kbd {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
-  gap: var(--grid-gap) var(--space-6);
-  margin-bottom: var(--space-5);
+  gap: 14px var(--space-6);
+  margin-bottom: 22px;
 }
 
 .pagehead-text {
@@ -3466,7 +3466,7 @@ a.upcoming-row:hover .upcoming-title {
 
 .panel {
   min-width: 0;
-  margin-top: var(--grid-gap);
+  margin-top: 18px;
   padding: var(--card-pad-y) var(--card-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -3846,7 +3846,7 @@ a.upcoming-row:hover .upcoming-title {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   column-gap: var(--space-7);
-  row-gap: var(--space-5);
+  row-gap: 22px;
   align-items: start;
   margin-top: 0;
   padding: var(--card-pad-y) var(--card-pad-x);
@@ -3912,7 +3912,7 @@ a.upcoming-row:hover .upcoming-title {
 }
 
 .loan-schedule {
-  padding-top: var(--space-5);
+  padding-top: 22px;
 }
 
 .loan-schedule h2 {
@@ -4672,6 +4672,10 @@ a.upcoming-row:hover .upcoming-title {
     --card-pad-y: 16px;
   }
 
+  .empty-card {
+    padding: var(--card-pad-y) var(--card-pad-x);
+  }
+
   .pagehead {
     align-items: flex-start;
     gap: var(--space-3);
@@ -5071,7 +5075,8 @@ a.upcoming-row:hover .upcoming-title {
 
   .detail-summary {
     grid-template-columns: 1fr;
-    row-gap: 16px;
+    padding: var(--card-pad-y) var(--card-pad-x);
+    row-gap: var(--grid-gap);
   }
 
   .detail-big {
@@ -5081,7 +5086,7 @@ a.upcoming-row:hover .upcoming-title {
   .detail-forms,
   .loan-forms {
     grid-template-columns: 1fr;
-    row-gap: var(--grid-gap);
+    row-gap: 14px;
     padding-top: var(--space-4);
   }
 
@@ -7451,7 +7456,7 @@ a.reminder-row:hover .reminder-title {
 }
 
 .detail-panel {
-  margin-top: 20px;
+  margin-top: var(--space-5);
   min-width: 0;
 }
 

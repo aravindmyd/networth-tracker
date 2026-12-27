@@ -109,6 +109,14 @@ test('layout tokens are referenced outside their definitions', () => {
   }
 });
 
+test('the most-used layout tokens are referenced more than once', () => {
+  const usage = css.split('\n').filter((line) => !/^\s*--[\w-]+:/.test(line)).join('\n');
+  for (const name of ['space-5', 'card-pad-x']) {
+    const count = usage.split(`var(--${name})`).length - 1;
+    assert.ok(count >= 2, `--${name} is referenced ${count} time(s), expected at least 2`);
+  }
+});
+
 test('page, pagehead, detail and settings containers do not shift the h1 with their own inset', () => {
   for (const selector of ['page', 'pagehead', 'detail-page', 'settings-page']) {
     const rules = [...css.matchAll(new RegExp(`^\\s*\\.${selector}\\s*\\{([^}]*)\\}`, 'gm'))];

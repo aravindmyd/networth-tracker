@@ -42,17 +42,20 @@ Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--radius-sm` | `6px` | Small controls and inner chips |
 | `--radius` | `8px` | Cards, panels and tables |
 | `--page-inset` | `24px` (`16px` at ≤768px) | Left/right edge of the page container and the top bar |
-| `--space-1` … `--space-7` | `4 / 8 / 12 / 16 / 20 / 24 / 32px` | Spacing scale for page header, section, grid and detail gaps |
-| `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (`14px` / `16px` at ≤768px) | Inner padding of `.card`, `.panel` and `.detail-summary` |
+| `--space-1` … `--space-7` | `4 / 8 / 12 / 16 / 20 / 24 / 32px` | Spacing scale. Used where a literal already matches a step (for example `.form` gap, `.back-link`, detail overview and detail-summary column gap). Off-scale literals are kept |
+| `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (`14px` / `16px` at ≤768px) | Inner padding of `.card`, `.panel`, `.detail-summary`, `.empty-card` and `.detail-panel` / `.settings-panel` sections on mobile |
 | `--cell-pad-x` / `--cell-pad-y` | `14px` / `9px` | Table header and body cell padding |
-| `--grid-gap` | `16px` | Form grid row gap, panel stacking and page header row gap |
+| `--grid-gap` | `16px` | Form grid row and column gap, detail/loan form row gap, mobile detail-summary row gap |
 
 Layout tokens are defined in the `:root` block of `apps/web/src/theme.css`. Only `--page-inset`,
-`--card-pad-x` and `--card-pad-y` are overridden at ≤768px. The page container, top bar, card,
-panel, detail-summary, table cell, form-grid, page header and detail/loan form rules read these
-tokens. Other components still use their own literal spacing and are not yet migrated.
-`designTokens.test.mjs` checks that each layout token is defined and referenced, and that the
-`.page`, `.pagehead`, `.detail-page` and `.settings-page` rules set no left inset or own width cap.
+`--card-pad-x` and `--card-pad-y` are overridden at ≤768px. Remaining off-scale literals stay
+as they were: `.pagehead` (14px row gap, 22px bottom margin), `.panel` (18px top margin),
+`.detail-summary` (22px row gap) and `.loan-schedule` (22px top padding).
+
+`designTokens.test.mjs` checks that each layout token is defined and referenced, that `--space-5`
+and `--card-pad-x` are each used at least twice, and that the `.page`, `.pagehead`, `.detail-page`
+and `.settings-page` rules set no left inset. Only `.detail-page` and `.settings-page` have no
+width cap; `.page` keeps its 1440px `max-width`.
 
 The theme lives in `apps/web/src/theme.css` and is loaded after the legacy base stylesheet.
 Primary, muted, positive and negative tokens are slightly deeper than the original palette so
