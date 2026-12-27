@@ -279,8 +279,9 @@ npm run preview      # serve dist on :4173 with proxy
   fallbacks for top bar, page side padding (base rule covers 769px-1024px landscape),
   sidebar, bottom nav, floating Add button, sheets and sticky/fixed panels in `theme.css`;
   keep standalone chrome non-selectable with content and form controls selectable. The
-  offline banner reserves the top inset itself and makes the top bar static so they do not
-  double-pad or overlap. `BrowserRouter` owns history (no popstate override), so Android back
+  offline banner reserves the top inset itself (directly or inside `.app-notices`), makes the
+  top bar static and resets the shared `--safe-top` sidebar padding so they do not double-pad
+  or overlap. `BrowserRouter` owns history (no popstate override), so Android back
   navigates between sub-pages and detail pages return to their lists; sheets close on route
   change, Escape or backdrop. `npm run test:pwamobile` guards the metadata/CSS and mobile E2E
   covers simulated portrait/landscape safe areas and back navigation.

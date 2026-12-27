@@ -232,6 +232,66 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
   }
 });
 
+test('offline banner shares the top safe inset with the topbar', async ({ page }) => {
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+
+  const client = await page.context().newCDPSession(page);
+  await client.send('Emulation.setSafeAreaInsetsOverride', {
+    insets: { top: 47, bottom: 34, left: 0, right: 0 },
+  });
+  try {
+    await page.context().setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('wt:network-error')));
+    const banner = page.locator('.offline-banner');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('Offline or server unreachable');
+
+    const metrics = await page.evaluate(() => {
+      const read = (selector: string) => {
+        const element = document.querySelector<HTMLElement>(selector);
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          top: box.top,
+          bottom: box.bottom,
+          height: box.height,
+          paddingTop: parseFloat(style.paddingTop),
+          position: style.position,
+        };
+      };
+      return {
+        banner: read('.offline-banner'),
+        topbar: read('.topbar'),
+        brand: read('.topbar-brand'),
+      };
+    });
+
+    expect(metrics.banner).not.toBeNull();
+    expect(metrics.topbar).not.toBeNull();
+    expect(metrics.brand).not.toBeNull();
+    expect(metrics.banner?.paddingTop).toBe(55);
+    expect(metrics.topbar?.paddingTop).toBe(0);
+    expect(metrics.topbar?.height).toBe(54);
+    expect(metrics.topbar?.position).toBe('static');
+    expect(Math.abs((metrics.topbar?.top ?? 0) - (metrics.banner?.bottom ?? 0))).toBeLessThan(
+      1.5,
+    );
+    expect((metrics.brand?.top ?? 0) - (metrics.topbar?.top ?? 0)).toBeLessThan(30);
+    await assertNoHorizontalOverflow(page, 'mobile offline safe-area assets');
+  } finally {
+    await page.context().setOffline(false).catch(() => undefined);
+    await page.evaluate(() => window.dispatchEvent(new Event('online'))).catch(() => undefined);
+    await client
+      .send('Emulation.setSafeAreaInsetsOverride', {
+        insets: { top: 0, bottom: 0, left: 0, right: 0 },
+      })
+      .catch(() => undefined);
+  }
+});
+
 test('Android back returns from detail pages to their lists', async ({ page }) => {
   const suffix = uniqueSuffix();
   const assetName = `Back Asset ${suffix}`;

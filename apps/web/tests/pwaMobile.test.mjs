@@ -77,9 +77,9 @@ test('mobile shell safe areas keep original padding values as non-zero fallbacks
   expectRule(
     sidebar,
     [
-      'padding: max(18px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px))',
+      'padding: max(18px, var(--safe-top)) max(14px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px))',
     ],
-    'sidebar safe areas preserve 18px/14px/16px padding',
+    'sidebar safe areas share --safe-top and preserve 18px/14px/16px padding',
   );
 
   const page = ruleBlocks(/\.page\s*\{[^}]*\}/g);
@@ -152,12 +152,27 @@ test('mobile shell safe areas keep original padding values as non-zero fallbacks
   );
 });
 
-test('offline banner owns the top safe inset without doubling or overlapping the topbar', () => {
-  const bannerLayout = ruleBlocks(/\.offline-banner\s*\+\s*\.layout\s*\{[^}]*\}/g);
-  expectRule(bannerLayout, ['--safe-top: 0px'], 'layout override when offline banner is present');
+test('offline banner owns the top safe inset with or without the app-notices wrapper', () => {
+  const normalized = normalize(css);
+  assert.ok(
+    normalized.includes(
+      '.offline-banner + .layout, .app-notices:has(> .offline-banner) + .layout { --safe-top: 0px; }',
+    ),
+    'layout override should match direct offline banner and .app-notices wrapper',
+  );
+  assert.ok(
+    normalized.includes(
+      '.offline-banner + .layout .topbar, .app-notices:has(> .offline-banner) + .layout .topbar { position: static; }',
+    ),
+    'topbar override should match direct offline banner and .app-notices wrapper',
+  );
 
-  const bannerTopbar = ruleBlocks(/\.offline-banner\s*\+\s*\.layout\s+\.topbar\s*\{[^}]*\}/g);
-  expectRule(bannerTopbar, ['position: static'], 'topbar when offline banner is present');
+  const sidebar = ruleBlocks(/\.sidebar\s*\{[^}]*\}/g);
+  expectRule(
+    sidebar,
+    ['padding: max(18px, var(--safe-top))'],
+    'sidebar top padding should honor the shared offline-banner safe-top override',
+  );
 });
 
 test('standalone mode disables chrome selection and overscroll but keeps content selectable', () => {

@@ -752,7 +752,7 @@ input[type='search']::-webkit-search-cancel-button {
   height: calc(100dvh - var(--app-notices-height, 0px));
   min-height: 0;
   padding:
-    max(18px, env(safe-area-inset-top, 0px))
+    max(18px, var(--safe-top))
     max(14px, env(safe-area-inset-right, 0px))
     max(16px, env(safe-area-inset-bottom, 0px))
     max(14px, env(safe-area-inset-left, 0px));
@@ -7150,11 +7150,13 @@ a.reminder-row:hover .reminder-title {
 }
 
 /* The banner already reserves the status-bar inset above the shell. */
-.offline-banner + .layout {
+.offline-banner + .layout,
+.app-notices:has(> .offline-banner) + .layout {
   --safe-top: 0px;
 }
 
-.offline-banner + .layout .topbar {
+.offline-banner + .layout .topbar,
+.app-notices:has(> .offline-banner) + .layout .topbar {
   position: static;
 }
 /* --- Asset image gallery + uploads --- */
