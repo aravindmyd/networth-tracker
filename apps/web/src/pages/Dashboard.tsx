@@ -12,6 +12,7 @@ import {
 } from '../api';
 import { DonutChart, type DonutSegment } from '../components/charts';
 import { NetWorthChart } from '../components/Chart';
+import { FirstSnapshotState } from '../components/FirstSnapshotState';
 import { formatDonutShare } from '../donutChart';
 import {
   IconAssets,
@@ -47,6 +48,7 @@ import {
   assetGroupLabelForClass,
 } from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
+import { snapshotChartState } from '../snapshotState';
 import { useApi } from '../useApi';
 
 interface DashboardData {
@@ -392,14 +394,13 @@ function DashboardContent({
   }));
   const firstSnapshot = chartHistory[0];
   const lastSnapshot = chartHistory[chartHistory.length - 1];
+  const trendState = snapshotChartState(chartHistory.length);
   const chartAriaLabel =
-    chartHistory.length === 0
-      ? ''
-      : chartHistory.length === 1
-        ? `Net worth of ${formatInr(lastSnapshot.net_worth_paise)} recorded for ${formatMonth(lastSnapshot.month)}`
-        : `Line chart of net worth from ${formatMonth(firstSnapshot.month)} to ${formatMonth(
-            lastSnapshot.month,
-          )}, ending at ${formatInr(lastSnapshot.net_worth_paise)}`;
+    trendState === 'trend'
+      ? `Line chart of net worth from ${formatMonth(firstSnapshot.month)} to ${formatMonth(
+          lastSnapshot.month,
+        )}, ending at ${formatInr(lastSnapshot.net_worth_paise)}`
+      : '';
 
   const scopeNote = viewingOwner
     ? `${viewingOwner}'s share`
@@ -630,24 +631,37 @@ function DashboardContent({
       <ComingUpCard viewingOwner={viewingOwner} viewingView={viewingView} />
 
       <div className="dash-grid dash-grid-lower">
-        {chartHistory.length > 0 && (
+        {trendState !== 'empty' && (
           <section className="card trend-card" aria-label="Net worth over time">
             <div className="card-head">
               <div>
                 <h2>Net worth trend</h2>
                 <p className="card-sub">
-                  {chartHistory.length === 1
-                    ? 'One snapshot so far'
+                  {trendState === 'single'
+                    ? 'First snapshot recorded'
                     : `Last ${chartHistory.length} monthly snapshots`}
                 </p>
               </div>
-              <Link to="/history" className="card-link">
-                View history
-              </Link>
+              {trendState === 'trend' && (
+                <Link to="/history" className="card-link">
+                  View history
+                </Link>
+              )}
             </div>
-            <div className="chart-wrap">
-              <NetWorthChart points={chartPoints} ariaLabel={chartAriaLabel} />
-            </div>
+            {trendState === 'single' ? (
+              <FirstSnapshotState
+                snapshot={lastSnapshot}
+                action={
+                  <Link to="/history" className="btn-outline btn-sm">
+                    Open History
+                  </Link>
+                }
+              />
+            ) : (
+              <div className="chart-wrap">
+                <NetWorthChart points={chartPoints} ariaLabel={chartAriaLabel} />
+              </div>
+            )}
           </section>
         )}
 

@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { api, errorMessage, type Activity, type Snapshot } from '../api';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { NetWorthChart } from '../components/Chart';
+import { FirstSnapshotState } from '../components/FirstSnapshotState';
 import { FormPanel } from '../components/FormPanel';
 import { IconAssets, IconCreditCard, IconPlus, IconWallet } from '../components/icons';
 import {
@@ -22,6 +23,7 @@ import {
   formatMonthShort,
 } from '../format';
 import { sourceLabel } from '../labels';
+import { snapshotChartState } from '../snapshotState';
 import { useApi } from '../useApi';
 
 interface HistoryData {
@@ -85,7 +87,7 @@ export default function HistoryPage() {
       ) : error && !data ? (
         <ErrorBlock message={error} onRetry={reload} />
       ) : data ? (
-        <HistoryContent data={data} />
+        <HistoryContent data={data} onRecordSnapshot={openForm} />
       ) : null}
     </div>
   );
@@ -115,9 +117,16 @@ function snapshotDeltaHint(current: Snapshot, previous: Snapshot | undefined): {
   };
 }
 
-function HistoryContent({ data }: { data: HistoryData }) {
+function HistoryContent({
+  data,
+  onRecordSnapshot,
+}: {
+  data: HistoryData;
+  onRecordSnapshot: () => void;
+}) {
   const ordered = [...data.snapshots].sort((a, b) => a.month.localeCompare(b.month));
   const newestFirst = [...ordered].reverse();
+  const trendState = snapshotChartState(ordered.length);
   const chartPoints = ordered.map((snapshot) => ({
     label: formatMonthShort(snapshot.month),
     fullLabel: formatMonth(snapshot.month),
@@ -128,13 +137,11 @@ function HistoryContent({ data }: { data: HistoryData }) {
   const previous = ordered.length >= 2 ? ordered[ordered.length - 2] : undefined;
   const netWorthDelta = last ? snapshotDeltaHint(last, previous) : null;
   const chartAriaLabel =
-    ordered.length === 0
-      ? ''
-      : ordered.length === 1
-        ? `Net worth of ${formatInr(last.net_worth_paise)} recorded for ${formatMonth(last.month)}`
-        : `Line chart of net worth from ${formatMonth(first.month)} to ${formatMonth(
-            last.month,
-          )}, ending at ${formatInr(last.net_worth_paise)}`;
+    trendState === 'trend'
+      ? `Line chart of net worth from ${formatMonth(first.month)} to ${formatMonth(
+          last.month,
+        )}, ending at ${formatInr(last.net_worth_paise)}`
+      : '';
 
   return (
     <>
@@ -170,27 +177,31 @@ function HistoryContent({ data }: { data: HistoryData }) {
           <div>
             <h2 id="history-trend-title">Net worth over time</h2>
             <p className="card-sub">
-              {ordered.length === 0
+              {trendState === 'empty'
                 ? 'No snapshots recorded yet'
-                : ordered.length === 1
-                  ? 'One snapshot so far'
+                : trendState === 'single'
+                  ? 'First snapshot recorded'
                   : `${ordered.length} monthly snapshots`}
             </p>
           </div>
         </div>
-        {ordered.length === 0 ? (
+        {trendState === 'empty' ? (
           <EmptyState title="No snapshots yet">
             Record this month&apos;s snapshot to start your history. Each snapshot keeps assets,
             liabilities and net worth for the month.
           </EmptyState>
+        ) : trendState === 'single' ? (
+          <FirstSnapshotState
+            snapshot={last}
+            action={
+              <button type="button" className="btn btn-sm" onClick={onRecordSnapshot}>
+                Record snapshot
+              </button>
+            }
+          />
         ) : (
           <div className="chart-wrap">
             <NetWorthChart points={chartPoints} ariaLabel={chartAriaLabel} />
-            {ordered.length === 1 && (
-              <p className="muted small chart-note">
-                One snapshot so far. Record another month to see a trend.
-              </p>
-            )}
           </div>
         )}
       </section>
