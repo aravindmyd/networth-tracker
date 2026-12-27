@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -12,6 +12,8 @@ import {
   type MetalRates,
 } from '../api';
 import { filterAssets, gainLossCard, summarizeAssets, xirrCardView } from '../assetSummary';
+import { FormPanel } from '../components/FormPanel';
+import { scrollToTop } from '../focus';
 import {
   ActionMenu,
   EmptyState,
@@ -242,6 +244,7 @@ export default function AssetsPage() {
   const [debouncedSearch, setDebouncedSearch] = useState(search.trim());
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const categoryParam = params.get('category');
   const group = isAssetGroup(categoryParam) ? categoryParam : 'all';
 
@@ -286,7 +289,7 @@ export default function AssetsPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToTop();
   }
 
   function closeForm() {
@@ -371,15 +374,11 @@ export default function AssetsPage() {
         title="Assets"
         sub={subtitleParts.join(' · ')}
         actions={
-          showForm ? (
-            <button type="button" className="btn-quiet" onClick={closeForm}>
-              Close form
-            </button>
-          ) : (
-            <button type="button" className="btn" onClick={openForm}>
+          !showForm ? (
+            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
               <IconPlus size={16} /> Add asset
             </button>
-          )
+          ) : undefined
         }
       />
 
@@ -389,6 +388,7 @@ export default function AssetsPage() {
         <AddAssetForm
           defaultOwner={defaultOwnerName}
           defaultCategory={defaultCategoryForGroup(group)}
+          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
@@ -667,11 +667,13 @@ export default function AssetsPage() {
 function AddAssetForm({
   defaultOwner,
   defaultCategory,
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
   defaultCategory: AssetCategory;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (asset: Asset) => void;
   onCancel: () => void;
 }) {
@@ -1046,9 +1048,15 @@ function AddAssetForm({
   const copy = assetAddCopy(category);
 
   return (
-    <section className="panel edit-panel">
-      <h2 className="serif">Add asset</h2>
-      <p className="panel-intro edit-panel-intro">{copy.intro}</p>
+    <FormPanel
+      title="Add asset"
+      headingId="add-asset-title"
+      intro={copy.intro}
+      onCancel={onCancel}
+      busy={busy}
+      returnFocusRef={returnFocusRef}
+      showHeaderCancel={false}
+    >
       <form className="form edit-form" onSubmit={handleSubmit} noValidate>
         <section className="edit-form-section" aria-labelledby="add-asset-basics-title">
           <div className="edit-form-section-head">
@@ -1570,6 +1578,6 @@ function AddAssetForm({
           </button>
         </div>
       </form>
-    </section>
+    </FormPanel>
   );
 }
