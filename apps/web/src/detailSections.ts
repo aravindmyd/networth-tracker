@@ -22,6 +22,8 @@ export type LoanPanelId =
   | 'edit'
   | 'documents';
 
+export type BusinessPanelId = 'transactions' | 'profit' | 'members' | 'edit';
+
 export interface DetailCardMeta<T extends string> {
   id: T;
   label: string;
@@ -162,6 +164,33 @@ export const LOAN_PANEL_META: Record<LoanPanelId, DetailCardMeta<LoanPanelId>> =
   },
 };
 
+export const BUSINESS_PANEL_META: Record<BusinessPanelId, DetailCardMeta<BusinessPanelId>> = {
+  transactions: {
+    id: 'transactions',
+    label: 'Transactions',
+    summary: 'Record investments, profit earned and capital withdrawals.',
+    action: 'Open transactions',
+  },
+  profit: {
+    id: 'profit',
+    label: 'Profit history',
+    summary: 'Month-by-month profit, capital movement and returns.',
+    action: 'View profit history',
+  },
+  members: {
+    id: 'members',
+    label: 'Family members',
+    summary: 'Capital balance, ownership share and returns per family member.',
+    action: 'Review members',
+  },
+  edit: {
+    id: 'edit',
+    label: 'Edit business',
+    summary: 'Update name, ownership, chart class and notes.',
+    action: 'Edit business',
+  },
+};
+
 export interface AssetOverviewInput {
   status: 'active' | 'sold' | 'archived' | string;
   isInvestment: boolean;
@@ -274,4 +303,29 @@ export function loanOverviewGroups(input: LoanOverviewInput): DetailGroupMeta<Lo
 
 export function availableLoanPanels(input: LoanOverviewInput): LoanPanelId[] {
   return loanOverviewGroups(input).flatMap((group) => group.cards.map((card) => card.id));
+}
+
+function businessCard(id: BusinessPanelId): DetailCardMeta<BusinessPanelId> {
+  return BUSINESS_PANEL_META[id];
+}
+
+export function businessOverviewGroups(): DetailGroupMeta<BusinessPanelId>[] {
+  return [
+    {
+      id: 'ledger',
+      label: 'Capital account',
+      description: 'Transactions, monthly profit history and family member accounts.',
+      cards: (['transactions', 'profit', 'members'] as const).map(businessCard),
+    },
+    {
+      id: 'manage',
+      label: 'Business settings',
+      description: 'Name, ownership, chart class and notes.',
+      cards: (['edit'] as const).map(businessCard),
+    },
+  ];
+}
+
+export function availableBusinessPanels(): BusinessPanelId[] {
+  return businessOverviewGroups().flatMap((group) => group.cards.map((card) => card.id));
 }

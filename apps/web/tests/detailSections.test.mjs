@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ASSET_PANEL_META,
+  BUSINESS_PANEL_META,
   LOAN_PANEL_META,
   assetOverviewGroups,
   availableAssetPanels,
+  availableBusinessPanels,
   availableLoanPanels,
+  businessOverviewGroups,
   loanOverviewGroups,
 } from '../src/detailSections.ts';
 
@@ -122,8 +125,25 @@ test('loan overview groups cover active, paid and closed states', () => {
   );
 });
 
+test('business overview groups expose ledger and settings cards', () => {
+  assert.deepEqual(ids(businessOverviewGroups()), [
+    ['ledger', ['transactions', 'profit', 'members']],
+    ['manage', ['edit']],
+  ]);
+  assert.deepEqual(availableBusinessPanels(), [
+    'transactions',
+    'profit',
+    'members',
+    'edit',
+  ]);
+});
+
 test('panel metadata has a label, summary and action for every panel', () => {
-  for (const meta of [...Object.values(ASSET_PANEL_META), ...Object.values(LOAN_PANEL_META)]) {
+  for (const meta of [
+    ...Object.values(ASSET_PANEL_META),
+    ...Object.values(LOAN_PANEL_META),
+    ...Object.values(BUSINESS_PANEL_META),
+  ]) {
     assert.ok(meta.label.length > 0, meta.id);
     assert.ok(meta.summary.length > 0, meta.id);
     assert.ok(meta.action.length > 0, meta.id);

@@ -2820,6 +2820,10 @@ a.upcoming-row:hover .upcoming-title {
   gap: 10px;
 }
 
+.row-clickable {
+  cursor: pointer;
+}
+
 .business-transactions-section {
   margin-top: 16px;
 }
