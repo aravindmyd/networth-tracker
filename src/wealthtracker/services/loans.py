@@ -42,6 +42,7 @@ from wealthtracker.schemas import (
     PrepaymentCreate,
 )
 from wealthtracker.services import entity_documents as entity_documents_service
+from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -64,6 +65,7 @@ async def create_loan(
     rate = Decimal(payload.annual_rate_pct)
     if rate < 0:
         raise DomainError("annual_rate_pct cannot be negative")
+    owner = await resolve_owner_name(session, payload.household_id, payload.owner)
     is_gold = payload.type.value == "gold"
     start_on = payload.start_on
     maturity_on = payload.maturity_on
@@ -126,7 +128,7 @@ async def create_loan(
         type=payload.type.value,
         name=payload.name,
         lender=payload.lender,
-        owner=payload.owner,
+        owner=owner,
         principal_paise=principal,
         annual_rate_pct=rate,
         tenure_months=tenure,
@@ -1495,6 +1497,12 @@ async def update_loan(
         raise NotFoundError("loan not found")
 
     data = payload.model_dump(exclude_unset=True)
+    has_owner = "owner" in data
+    resolved_owner = (
+        await resolve_owner_name(session, household_id, data.pop("owner"))
+        if has_owner
+        else None
+    )
     term_keys = _TERM_FIELDS & data.keys()
     if term_keys:
         if loan.status != "active":
@@ -1513,13 +1521,15 @@ async def update_loan(
             raise DomainError("loan terms cannot be changed after payments have been recorded")
         await _apply_terms(session, loan, data)
 
-    for key in ("name", "lender", "owner", "type", "collateral"):
+    if has_owner:
+        loan.owner = resolved_owner
+    for key in ("name", "lender", "type", "collateral"):
         if key not in data or data[key] is None:
             continue
         value = data[key]
         if key == "type":
             loan.type = value.value if hasattr(value, "value") else str(value)
-        elif key in ("lender", "owner"):
+        elif key == "lender":
             setattr(loan, key, str(value).strip() or None)
         else:
             setattr(loan, key, value)
