@@ -36,7 +36,7 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(page.getByRole('heading', { name: 'Account & security' })).toBeVisible();
   await expect(page.locator('.settings-card')).toHaveCount(10);
 
-  await page.locator('.settings-card', { hasText: 'Family members' }).click();
+  await page.locator('.settings-card[href="/settings#owners"]').click();
   await expect(page).toHaveURL(/\/settings#owners$/);
   const ownersSection = page.locator('#owners');
   await expect(ownersSection).toBeVisible();

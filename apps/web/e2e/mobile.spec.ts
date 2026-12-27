@@ -109,7 +109,7 @@ test('mobile settings overview and backup workspace have no horizontal overflow'
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.locator('.settings-card')).toHaveCount(10);
   await assertNoHorizontalOverflow(page, 'mobile settings overview');
-  await page.locator('.settings-card', { hasText: 'Family members' }).click();
+  await page.locator('.settings-card[href="/settings#owners"]').click();
   await expect(page).toHaveURL(/\/settings#owners$/);
   await expect(page.locator('#owners')).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile settings panel');
