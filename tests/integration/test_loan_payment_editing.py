@@ -691,7 +691,9 @@ async def test_regular_service_legacy_and_household_scope(session):
             opening_paid_instalments=0,
         ),
     )
-    payment = await loans_service.mark_next_emi_paid(session, loan.id, on=date(2026, 1, 5))
+    payment = await loans_service.mark_next_emi_paid(
+        session, loan.id, on=date(2026, 1, 5), household_id=1
+    )
     with pytest.raises(NotFoundError):
         await loans_service.update_loan_payment(
             session, loan.id, payment.id, 2, PaymentUpdate(note="no")
@@ -708,6 +710,7 @@ async def test_regular_service_legacy_and_household_scope(session):
         PrepaymentCreate(
             amount_paise=100_000, on=date(2026, 1, 10), mode="reduce_tenure"
         ),
+        household_id=1,
     )
     prepay.recast_snapshot = None
     await session.commit()
@@ -726,6 +729,7 @@ async def test_regular_service_legacy_and_household_scope(session):
         session,
         loan.id,
         PaymentCreate(amount_paise=100_000, on=date(2026, 1, 20)),
+        household_id=1,
     )
     await loans_service.remove_loan_payment(session, loan.id, latest_regular.id, 1)
     remaining = await loans_service.list_payments(session, loan.id, 1)
@@ -1385,7 +1389,7 @@ async def test_base_state_fallback_when_base_columns_missing(session):
         ),
     )
     payment = await loans_service.mark_next_emi_paid(
-        session, loan.id, on=date(2026, 1, 5)
+        session, loan.id, on=date(2026, 1, 5), household_id=1
     )
     loan.base_tenure_months = 0
     loan.base_emi_paise = 0

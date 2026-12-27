@@ -230,10 +230,14 @@ async def _next_due_date(session: AsyncSession, loan_id: int, number: int) -> da
     )
 
 
-async def _lock_loan(session: AsyncSession, loan_id: int) -> Loan | None:
-    """Fetch a loan with a row lock for serialising balance/schedule mutations."""
+async def _lock_loan(
+    session: AsyncSession, loan_id: int, household_id: int
+) -> Loan | None:
+    """Fetch a household-scoped loan with a row lock for serialising mutations."""
     return await session.scalar(
-        select(Loan).where(Loan.id == loan_id).with_for_update()
+        select(Loan)
+        .where(Loan.id == loan_id, Loan.household_id == household_id)
+        .with_for_update()
     )
 
 
@@ -457,13 +461,14 @@ async def record_payment(
     loan_id: int,
     payload: PaymentCreate,
     *,
+    household_id: int,
     explicit_split: bool | None = None,
     commit: bool = True,
     audit: bool = True,
     actor: str | None = None,
     source: str = "web",
 ) -> LoanPayment:
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -557,10 +562,14 @@ async def record_payment(
 
 
 async def mark_next_emi_paid(
-    session: AsyncSession, loan_id: int, on: date | None = None
+    session: AsyncSession,
+    loan_id: int,
+    on: date | None = None,
+    *,
+    household_id: int,
 ) -> LoanPayment:
     """Record the next unpaid scheduled EMI with its scheduled principal/interest split."""
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -585,6 +594,7 @@ async def mark_next_emi_paid(
             principal_paise=int(item.principal_paise),
             interest_paise=int(item.interest_paise),
         ),
+        household_id=household_id,
         explicit_split=False,
     )
 
@@ -1040,7 +1050,7 @@ async def remove_loan_payment(
     recast snapshot cannot be reversed; only latest regular-payment removal keeps the old
     baseline fallback. Gold-loan payments replay accrued interest from the pledge date.
     """
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
     payment = await session.get(LoanPayment, payment_id)
@@ -1147,7 +1157,7 @@ async def update_loan_payment(
     source: str = "web",
 ) -> LoanPayment:
     """Edit a recorded payment/prepayment and deterministically replay later history."""
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
     payment = await session.get(LoanPayment, payment_id)
@@ -1327,12 +1337,13 @@ async def record_prepayment(
     loan_id: int,
     payload: PrepaymentCreate,
     *,
+    household_id: int,
     commit: bool = True,
     audit: bool = True,
     actor: str | None = None,
     source: str = "web",
 ) -> LoanPayment:
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -1446,10 +1457,11 @@ async def close_loan(
     loan_id: int,
     payload: CloseLoanRequest,
     *,
+    household_id: int,
     actor: str | None = None,
     source: str = "web",
 ) -> Loan:
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None:
         raise NotFoundError("loan not found")
     if loan.status != "active":
@@ -1492,7 +1504,7 @@ async def close_loan(
 async def update_loan(
     session: AsyncSession, loan_id: int, household_id: int, payload: LoanUpdate
 ) -> Loan:
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
 
@@ -1697,7 +1709,7 @@ async def remove_loan(
     uploads_dir: str | Path | None = None,
 ) -> None:
     """Permanently remove a loan along with its schedule, payments and documents."""
-    loan = await _lock_loan(session, loan_id)
+    loan = await _lock_loan(session, loan_id, household_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
     removed_document_files = await entity_documents_service.stage_delete_entity_documents(

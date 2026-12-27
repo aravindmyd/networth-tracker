@@ -906,14 +906,13 @@ async def record_valuation(
     asset_id: int,
     payload: ValuationCreate,
     *,
+    household_id: int,
     commit: bool = True,
     audit: bool = True,
     actor: str | None = None,
     source: str = "web",
 ) -> AssetValuation:
-    asset = await session.get(Asset, asset_id)
-    if asset is None:
-        raise NotFoundError("asset not found")
+    asset = await _get_asset(session, asset_id, household_id)
     if asset.status != "active":
         raise NotFoundError("asset is not active")
     if asset.category == "business":
@@ -981,12 +980,11 @@ async def dispose_asset(
     asset_id: int,
     payload: DisposalCreate,
     *,
+    household_id: int,
     actor: str | None = None,
     source: str = "web",
 ) -> Disposal:
-    asset = await session.get(Asset, asset_id)
-    if asset is None:
-        raise NotFoundError("asset not found")
+    asset = await _get_asset(session, asset_id, household_id)
     if asset.status != "active":
         raise NotFoundError("asset is not active")
     if asset.category == "business":
@@ -1065,9 +1063,9 @@ async def _get_asset(
     if for_update:
         asset = await session.scalar(_asset_for_update_query(asset_id, household_id))
     else:
-        asset = await session.get(Asset, asset_id)
-        if asset is not None and asset.household_id != household_id:
-            asset = None
+        asset = await session.scalar(
+            select(Asset).where(Asset.id == asset_id, Asset.household_id == household_id)
+        )
     if asset is None:
         raise NotFoundError("asset not found")
     return asset

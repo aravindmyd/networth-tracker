@@ -233,10 +233,16 @@ async def record_valuation(
     auth = require_tool_scope(ctx, "record_valuation")
     payload = ValuationCreate(value_paise=value_paise, note=note)
     async with _session() as session:
-        if await _visible_asset(session, auth, asset_id) is None:
+        asset = await _visible_asset(session, auth, asset_id)
+        if asset is None:
             raise ToolError("asset not found")
         valuation = await assets_service.record_valuation(
-            session, asset_id, payload, actor=auth.actor, source="agent"
+            session,
+            asset_id,
+            payload,
+            household_id=asset.household_id,
+            actor=auth.actor,
+            source="agent",
         )
         return {"id": valuation.id, "value_paise": valuation.value_paise}
 
@@ -249,10 +255,16 @@ async def dispose_asset(
     auth = require_tool_scope(ctx, "dispose_asset")
     payload = DisposalCreate(proceeds_paise=proceeds_paise, expenses_paise=expenses_paise)
     async with _session() as session:
-        if await _visible_asset(session, auth, asset_id) is None:
+        asset = await _visible_asset(session, auth, asset_id)
+        if asset is None:
             raise ToolError("asset not found")
         disposal = await assets_service.dispose_asset(
-            session, asset_id, payload, actor=auth.actor, source="agent"
+            session,
+            asset_id,
+            payload,
+            household_id=asset.household_id,
+            actor=auth.actor,
+            source="agent",
         )
         return {"id": disposal.id, "cost_basis_paise": disposal.cost_basis_paise}
 
@@ -321,10 +333,16 @@ async def record_loan_payment(
         interest_paise=interest_paise,
     )
     async with _session() as session:
-        if await _visible_loan(session, auth, loan_id) is None:
+        loan = await _visible_loan(session, auth, loan_id)
+        if loan is None:
             raise ToolError("loan not found")
         payment = await loans_service.record_payment(
-            session, loan_id, payload, actor=auth.actor, source="agent"
+            session,
+            loan_id,
+            payload,
+            household_id=loan.household_id,
+            actor=auth.actor,
+            source="agent",
         )
         return {"id": payment.id, "amount_paise": payment.amount_paise}
 
@@ -337,10 +355,16 @@ async def record_prepayment(
     auth = require_tool_scope(ctx, "record_prepayment")
     payload = PrepaymentCreate(amount_paise=amount_paise, mode=mode)
     async with _session() as session:
-        if await _visible_loan(session, auth, loan_id) is None:
+        loan = await _visible_loan(session, auth, loan_id)
+        if loan is None:
             raise ToolError("loan not found")
         payment = await loans_service.record_prepayment(
-            session, loan_id, payload, actor=auth.actor, source="agent"
+            session,
+            loan_id,
+            payload,
+            household_id=loan.household_id,
+            actor=auth.actor,
+            source="agent",
         )
         return {"id": payment.id, "amount_paise": payment.amount_paise}
 
@@ -358,10 +382,16 @@ async def close_loan(
         final_payment_paise=final_payment_paise, closure_type=closure_type
     )
     async with _session() as session:
-        if await _visible_loan(session, auth, loan_id) is None:
+        loan = await _visible_loan(session, auth, loan_id)
+        if loan is None:
             raise ToolError("loan not found")
         loan = await loans_service.close_loan(
-            session, loan_id, payload, actor=auth.actor, source="agent"
+            session,
+            loan_id,
+            payload,
+            household_id=loan.household_id,
+            actor=auth.actor,
+            source="agent",
         )
         return {"id": loan.id, "status": loan.status}
 

@@ -67,7 +67,7 @@ async def test_record_payment_reduces_outstanding(session):
         ),
     )
     await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=1_000_000)
+        session, loan.id, PaymentCreate(amount_paise=1_000_000), household_id=1
     )
 
     refreshed = await session.get(Loan, loan.id)
@@ -102,7 +102,10 @@ async def test_partial_payment_split_matches_amount(session):
     initial_remaining = int(loan.remaining_total_paise)
 
     payment = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=partial, on=date(2026, 1, 3))
+        session,
+        loan.id,
+        PaymentCreate(amount_paise=partial, on=date(2026, 1, 3)),
+        household_id=1,
     )
 
     assert payment.on == date(2026, 1, 3)
@@ -138,7 +141,10 @@ async def test_gold_payment_clears_accrued_interest_then_principal(session):
 
     first_date = start + timedelta(days=182)  # about six months later
     first = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=5_000_000, on=first_date)
+        session,
+        loan.id,
+        PaymentCreate(amount_paise=5_000_000, on=first_date),
+        household_id=1,
     )
     first_interest = gold_interest_paise(10_000_000, "10", 182)
     assert first.interest_paise == first_interest
@@ -149,7 +155,10 @@ async def test_gold_payment_clears_accrued_interest_then_principal(session):
 
     second_date = first_date + timedelta(days=60)
     second = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=1_000_000, on=second_date)
+        session,
+        loan.id,
+        PaymentCreate(amount_paise=1_000_000, on=second_date),
+        household_id=1,
     )
     second_interest = gold_interest_paise(principal_after_first, "10", 60)
     assert second.interest_paise == second_interest
@@ -170,6 +179,7 @@ async def test_gold_payment_clears_accrued_interest_then_principal(session):
             session,
             loan.id,
             PaymentCreate(amount_paise=100_000, on=second_date - timedelta(days=1)),
+            household_id=1,
         )
 
 
@@ -220,7 +230,10 @@ async def test_gold_payment_below_accrued_interest_leaves_principal_unchanged(se
     )
     payment_date = start + timedelta(days=365)
     payment = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=500_000, on=payment_date)
+        session,
+        loan.id,
+        PaymentCreate(amount_paise=500_000, on=payment_date),
+        household_id=1,
     )
     # ₹5,000 paid against ₹10,000 accrued interest: all of it is interest, principal unchanged.
     assert payment.interest_paise == 500_000
@@ -253,6 +266,7 @@ async def test_gold_prepayment_also_clears_interest_first(session):
             on=start + timedelta(days=365),
             mode="reduce_tenure",
         ),
+        household_id=1,
     )
     assert payment.is_prepayment is True
     assert payment.interest_paise == 1_000_000
@@ -275,7 +289,7 @@ async def test_close_loan(session):
             tenure_months=5,
         ),
     )
-    await loans_service.close_loan(session, loan.id, CloseLoanRequest())
+    await loans_service.close_loan(session, loan.id, CloseLoanRequest(), household_id=1)
 
     refreshed = await session.get(Loan, loan.id)
     assert refreshed.status == "closed"
@@ -389,7 +403,7 @@ async def test_in_progress_payment_uses_the_next_original_instalment(session):
     first = items[0]
 
     payment = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=int(first.emi_paise))
+        session, loan.id, PaymentCreate(amount_paise=int(first.emi_paise)), household_id=1
     )
     assert payment.principal_paise == int(first.principal_paise)
     assert payment.interest_paise == int(first.interest_paise)
@@ -416,7 +430,10 @@ async def test_in_progress_prepayment_reduces_tenure_and_renumbers(session):
         ),
     )
     await loans_service.record_prepayment(
-        session, loan.id, PrepaymentCreate(amount_paise=1_000_000, mode="reduce_tenure")
+        session,
+        loan.id,
+        PrepaymentCreate(amount_paise=1_000_000, mode="reduce_tenure"),
+        household_id=1,
     )
     refreshed = await session.get(Loan, loan.id)
     assert refreshed.outstanding_principal_paise == 1_000_000
@@ -437,7 +454,7 @@ async def test_in_progress_prepayment_reduces_tenure_and_renumbers(session):
     assert [item.number for item in items] == [11]
 
     payment = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=1_000_000)
+        session, loan.id, PaymentCreate(amount_paise=1_000_000), household_id=1
     )
     assert payment.principal_paise == 1_000_000
     final = await session.get(Loan, loan.id)
@@ -466,9 +483,14 @@ async def test_prepayment_does_not_shift_the_instalment_lookup(session):
     emi = int(emi_amount(principal, Decimal("12"), 12))
     assert loan.emi_paise == emi
 
-    await loans_service.record_payment(session, loan.id, PaymentCreate(amount_paise=emi))
+    await loans_service.record_payment(
+        session, loan.id, PaymentCreate(amount_paise=emi), household_id=1
+    )
     await loans_service.record_prepayment(
-        session, loan.id, PrepaymentCreate(amount_paise=emi, mode="reduce_tenure")
+        session,
+        loan.id,
+        PrepaymentCreate(amount_paise=emi, mode="reduce_tenure"),
+        household_id=1,
     )
     items = list(
         (
@@ -484,7 +506,7 @@ async def test_prepayment_does_not_shift_the_instalment_lookup(session):
     assert items[0].number == 2
 
     payment = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=emi)
+        session, loan.id, PaymentCreate(amount_paise=emi), household_id=1
     )
     assert payment.principal_paise == int(items[0].principal_paise)
     assert payment.principal_paise < emi  # at 12%, part of the EMI is interest
@@ -584,7 +606,7 @@ async def test_update_loan_terms_blocked_after_payment(session):
         ),
     )
     await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=1_000_000)
+        session, loan.id, PaymentCreate(amount_paise=1_000_000), household_id=1
     )
 
     with pytest.raises(DomainError):
@@ -757,6 +779,7 @@ async def test_gold_loan_start_closing_dates_and_rate(session):
         session,
         loan.id,
         CloseLoanRequest(on=date(2027, 1, 5), closure_type="foreclosed"),
+        household_id=1,
     )
     assert closed.status == "closed"
     assert closed.closed_on == date(2027, 1, 5)
@@ -792,14 +815,14 @@ async def test_mark_next_emi_paid_records_scheduled_emis(session):
     )
     assert len(items) == 2
 
-    first = await loans_service.mark_next_emi_paid(session, loan.id)
+    first = await loans_service.mark_next_emi_paid(session, loan.id, household_id=1)
     assert first.amount_paise == int(items[0].emi_paise)
     assert first.principal_paise == int(items[0].principal_paise)
     assert first.interest_paise == int(items[0].interest_paise)
     assert loan.outstanding_principal_paise == 100_000 - int(items[0].principal_paise)
     assert loan.remaining_total_paise == int(items[1].emi_paise)
 
-    second = await loans_service.mark_next_emi_paid(session, loan.id)
+    second = await loans_service.mark_next_emi_paid(session, loan.id, household_id=1)
     assert second.amount_paise == int(items[1].emi_paise)
     assert second.principal_paise == int(items[1].principal_paise)
     assert second.interest_paise == int(items[1].interest_paise)
@@ -807,7 +830,7 @@ async def test_mark_next_emi_paid_records_scheduled_emis(session):
     assert loan.remaining_total_paise == 0
 
     with pytest.raises(DomainError, match="no pending EMI to mark paid"):
-        await loans_service.mark_next_emi_paid(session, loan.id)
+        await loans_service.mark_next_emi_paid(session, loan.id, household_id=1)
 
     # Gold (bullet) loans have no EMI schedule.
     gold = await loans_service.create_loan(
@@ -822,7 +845,7 @@ async def test_mark_next_emi_paid_records_scheduled_emis(session):
         ),
     )
     with pytest.raises(DomainError, match="no EMI schedule"):
-        await loans_service.mark_next_emi_paid(session, gold.id)
+        await loans_service.mark_next_emi_paid(session, gold.id, household_id=1)
 
 
 async def test_regular_payment_and_prepayment_date_and_overpayment_guards(session):
@@ -845,34 +868,55 @@ async def test_regular_payment_and_prepayment_date_and_overpayment_guards(sessio
     future = today + timedelta(days=1)
     with pytest.raises(DomainError, match="future"):
         await loans_service.record_payment(
-            session, loan.id, PaymentCreate(amount_paise=1_000_000, on=future)
+            session,
+            loan.id,
+            PaymentCreate(amount_paise=1_000_000, on=future),
+            household_id=1,
         )
     with pytest.raises(DomainError, match="future"):
         await loans_service.record_prepayment(
-            session, loan.id, PrepaymentCreate(amount_paise=1_000_000, on=future)
+            session,
+            loan.id,
+            PrepaymentCreate(amount_paise=1_000_000, on=future),
+            household_id=1,
         )
     with pytest.raises(DomainError, match="positive"):
         await loans_service.record_payment(
-            session, loan.id, PaymentCreate(amount_paise=0, on=today)
+            session,
+            loan.id,
+            PaymentCreate(amount_paise=0, on=today),
+            household_id=1,
         )
     with pytest.raises(DomainError, match="positive"):
         await loans_service.record_prepayment(
-            session, loan.id, PrepaymentCreate(amount_paise=0, on=today)
+            session,
+            loan.id,
+            PrepaymentCreate(amount_paise=0, on=today),
+            household_id=1,
         )
 
     first_on = today - timedelta(days=2)
     paid = await loans_service.record_payment(
-        session, loan.id, PaymentCreate(amount_paise=1_000_000, on=first_on)
+        session,
+        loan.id,
+        PaymentCreate(amount_paise=1_000_000, on=first_on),
+        household_id=1,
     )
     assert paid.on == first_on
     earlier = first_on - timedelta(days=1)
     with pytest.raises(DomainError, match="before the last payment date"):
         await loans_service.record_payment(
-            session, loan.id, PaymentCreate(amount_paise=1_000_000, on=earlier)
+            session,
+            loan.id,
+            PaymentCreate(amount_paise=1_000_000, on=earlier),
+            household_id=1,
         )
     with pytest.raises(DomainError, match="before the last payment date"):
         await loans_service.record_prepayment(
-            session, loan.id, PrepaymentCreate(amount_paise=1_000_000, on=earlier)
+            session,
+            loan.id,
+            PrepaymentCreate(amount_paise=1_000_000, on=earlier),
+            household_id=1,
         )
     outstanding = int(loan.outstanding_principal_paise)
     with pytest.raises(DomainError, match="exceed outstanding"):
@@ -880,6 +924,7 @@ async def test_regular_payment_and_prepayment_date_and_overpayment_guards(sessio
             session,
             loan.id,
             PrepaymentCreate(amount_paise=outstanding + 1, on=today),
+            household_id=1,
         )
     assert int(loan.outstanding_principal_paise) == outstanding
 
