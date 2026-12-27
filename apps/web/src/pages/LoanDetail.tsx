@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -22,6 +22,24 @@ import {
   Notice,
   PageHead,
 } from '../components/ui';
+import {
+  IconCalendar,
+  IconCheck,
+  IconChevronRight,
+  IconCreditCard,
+  IconEdit,
+  IconFileText,
+  IconHistory,
+  IconInfo,
+  IconWallet,
+} from '../components/icons';
+import {
+  LOAN_PANEL_META,
+  availableLoanPanels,
+  loanOverviewGroups,
+  type LoanOverviewInput,
+  type LoanPanelId,
+} from '../detailSections';
 import { DocumentsPanel } from '../components/DocumentsPanel';
 import {
   addMonthsIso,
@@ -43,6 +61,7 @@ interface LoanDetailData {
 
 export default function LoanDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const loanId = Number(id);
   const validId = Number.isInteger(loanId) && loanId > 0;
@@ -62,7 +81,6 @@ export default function LoanDetailPage() {
   }, [loanId, validId]);
 
   const [closeNotice, setCloseNotice] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const [editNotice, setEditNotice] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -81,6 +99,7 @@ export default function LoanDetailPage() {
   const paymentHeadingRef = useRef<HTMLHeadingElement>(null);
   const paymentTriggerIdRef = useRef<string | null>(null);
   const editTriggerIdRef = useRef<string | null>(null);
+  const detailPanelRef = useRef<HTMLDivElement>(null);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -120,7 +139,6 @@ export default function LoanDetailPage() {
   function startMarkEmiPaid() {
     setEditNotice(null);
     setCloseNotice(null);
-    setEditing(false);
     setConfirmRemove(false);
     setConfirmPayment(null);
     setPaymentRemoveError(null);
@@ -239,14 +257,30 @@ export default function LoanDetailPage() {
   function handleClosed(message: string) {
     setCloseNotice(message);
     reload();
+    navigate(`/loans/${loanId}`, { replace: true });
     window.scrollTo(0, 0);
   }
 
   function handleSaved(updated: Loan) {
-    setEditing(false);
     setEditNotice(`${updated.name} updated.`);
     setPaymentNotice(null);
     reload();
+    navigate(`/loans/${loanId}`, { replace: true });
+    window.scrollTo(0, 0);
+  }
+
+  function openEditPanel() {
+    setEditNotice(null);
+    setConfirmRemove(false);
+    setConfirmEmiPaid(false);
+    setConfirmPayment(null);
+    setPaymentRemoveError(null);
+    setPaymentNotice(null);
+    navigate(`/loans/${loanId}#edit`);
+  }
+
+  function closeEditPanel() {
+    navigate(`/loans/${loanId}`);
   }
 
   useEffect(() => {
@@ -304,156 +338,289 @@ export default function LoanDetailPage() {
     }
   }
 
+  const overviewInput: LoanOverviewInput = {
+    status: loan?.status ?? 'active',
+    hasPayments: payments.length > 0,
+  };
+  const overviewGroups = loan ? loanOverviewGroups(overviewInput) : [];
+  const availablePanels = loan ? availableLoanPanels(overviewInput) : [];
+  const hashId = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  const activePanel = availablePanels.includes(hashId as LoanPanelId)
+    ? (hashId as LoanPanelId)
+    : null;
+  const panelKey = activePanel ?? 'overview';
+  const previousPanelRef = useRef<string>(panelKey);
+
+  useEffect(() => {
+    if (previousPanelRef.current === panelKey) return;
+    const previous = previousPanelRef.current;
+    previousPanelRef.current = panelKey;
+    window.scrollTo(0, 0);
+    if (activePanel) {
+      window.requestAnimationFrame(() => {
+        detailPanelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+      });
+    } else if (previous !== 'overview') {
+      window.requestAnimationFrame(() => {
+        document.getElementById('main-content')?.focus({ preventScroll: true });
+      });
+    }
+  }, [panelKey, activePanel]);
+
   const sub = loan
     ? [loanTypeLabel(loan.type), loan.lender, statusLabel(loan.status)].filter(Boolean).join(', ')
     : undefined;
 
-  return (
-    <div className="page">
-      <PageHead
-        title={loan?.name ?? 'Loan'}
-        sub={sub}
-        back={{ to: '/loans', label: 'Back to loans' }}
-        actions={
-          loan ? (
-            <>
-              {nextEmi && (
-                <button type="button" className="btn" onClick={startMarkEmiPaid}>
-                  Mark EMI paid
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn-quiet"
-                onClick={() => {
-                  setEditNotice(null);
-                  setConfirmRemove(false);
-                  setConfirmEmiPaid(false);
-                  setConfirmPayment(null);
-                  setPaymentRemoveError(null);
-                  setPaymentNotice(null);
-                  setEditing((open) => !open);
-                }}
-              >
-                {editing ? 'Close edit' : 'Edit loan'}
-              </button>
-              <button
-                type="button"
-                className="btn-quiet"
-                onClick={() => {
-                  setEditNotice(null);
-                  setEditing(false);
-                  setConfirmPayment(null);
-                  setPaymentRemoveError(null);
-                  setPaymentNotice(null);
-                  setRemoveError(null);
-                  setConfirmRemove(true);
-                }}
-              >
-                Remove loan
-              </button>
-            </>
-          ) : undefined
-        }
-      />
+  const overviewSummaries: Partial<Record<LoanPanelId, string>> = {};
+  if (loan) {
+    if (overviewInput.status === 'active') {
+      if (remainingSchedule.length > 0) {
+        overviewSummaries.schedule = nextEmi?.due_on
+          ? `${remainingSchedule.length} ${remainingSchedule.length === 1 ? 'EMI' : 'EMIs'} remaining · next ${formatDate(nextEmi.due_on)}`
+          : `${remainingSchedule.length} ${remainingSchedule.length === 1 ? 'EMI' : 'EMIs'} remaining`;
+      } else if (schedule.length === 0) {
+        overviewSummaries.schedule = loan.type === 'gold' ? 'Gold loan bullet repayment' : 'Bullet repayment';
+      } else {
+        overviewSummaries.schedule = 'All scheduled EMIs recorded';
+      }
+      overviewSummaries['record-payment'] =
+        loan.emi_paise > 0
+          ? `Prefilled with the ${formatInr(loan.emi_paise)} monthly EMI`
+          : 'Log an EMI or other payment.';
+      overviewSummaries.prepayment = `Outstanding principal ${formatInr(loan.outstanding_principal_paise)}`;
+    }
+    if (payments.length > 0) {
+      overviewSummaries.payments = `${payments.length} recorded ${payments.length === 1 ? 'entry' : 'entries'}`;
+    }
+    overviewSummaries.edit =
+      payments.length > 0
+        ? 'Update name, lender or owner (terms are locked).'
+        : 'Update name, lender, owner or terms.';
+  }
 
-      {editNotice && <Notice>{editNotice}</Notice>}
-      {emiNotice && <Notice>{emiNotice}</Notice>}
-      {paymentNotice && <Notice id="payment-notice">{paymentNotice}</Notice>}
+  const LOAN_CARD_ICONS: Record<LoanPanelId, typeof IconInfo> = {
+    details: IconInfo,
+    schedule: IconCalendar,
+    'record-payment': IconCreditCard,
+    prepayment: IconWallet,
+    payments: IconHistory,
+    close: IconCheck,
+    edit: IconEdit,
+    documents: IconFileText,
+  };
 
-      {confirmEmiPaid && loan && nextEmi && (
-        <section className="panel">
-          <h2 className="serif">Mark EMI paid?</h2>
-          <p className="panel-intro">
-            Record EMI #{nextEmi.number}
-            {nextEmi.due_on ? ` due ${formatDate(nextEmi.due_on)}` : ''} of{' '}
-            <span className="fig">{formatInr(nextEmi.emi_paise)}</span> for {loan.name} as paid
-            today. Principal {formatInr(nextEmi.principal_paise)}, interest{' '}
-            {formatInr(nextEmi.interest_paise)}.
+  function renderSchedulePanel(current: Loan) {
+    return (
+      <section className="panel detail-section" id="schedule">
+        <h2 className="serif" tabIndex={-1}>
+          Payment schedule
+        </h2>
+        <p className="panel-intro">
+          {current.type === 'gold'
+            ? 'Gold loans are repaid as a bullet; pay interest or close the loan when settled.'
+            : 'Upcoming instalments from the remaining repayment schedule.'}
+        </p>
+        {schedule.length === 0 ? (
+          <p className="muted schedule-note">
+            {current.type === 'gold'
+              ? `Gold loan — bullet repayment${current.maturity_on ? `, closing ${formatDate(current.maturity_on)}` : ''}. There is no EMI schedule; pay interest or close the loan when settled.`
+              : 'This is a bullet loan, so there is no instalment schedule. Pay the principal or close the loan when it is settled.'}
           </p>
-          {emiError && <ErrorNote message={emiError} />}
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void markEmiPaid()}
-              disabled={emiBusy}
-            >
-              {emiBusy ? 'Recording…' : 'Confirm EMI paid'}
-            </button>
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => {
-                setConfirmEmiPaid(false);
-                setEmiError(null);
-              }}
-              disabled={emiBusy}
-            >
-              Cancel
-            </button>
-          </div>
-        </section>
-      )}
-
-      {confirmRemove && loan && (
-        <section className="panel">
-          <h2 className="serif">Remove {loan.name}?</h2>
-          <p className="panel-intro">
-            This permanently deletes the loan, its schedule and any payment history. It cannot be
-            undone. To keep a record, close the loan instead.
+        ) : remainingSchedule.length === 0 ? (
+          <p className="muted schedule-note">
+            All scheduled instalments have been recorded. Close the loan once it is settled.
           </p>
-          {removeError && <ErrorNote message={removeError} />}
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleRemove()}
-              disabled={removing}
-            >
-              {removing ? 'Removing…' : 'Remove permanently'}
-            </button>
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => {
-                setConfirmRemove(false);
-                setRemoveError(null);
-              }}
-              disabled={removing}
-            >
-              Cancel
-            </button>
-          </div>
-        </section>
-      )}
-
-      {loading && !loan && !error && <Loading label="Loading loan…" />}
-
-      {error && (
-        <div className="section section-flush">
-          <ErrorBlock message={error} onRetry={reload} />
-        </div>
-      )}
-
-      {loan && (
-        <>
-          <section className="section detail-summary">
-            <div className="detail-figure">
-              <p className="label muted">Remaining total</p>
-              <p className="detail-big serif fig debit">{formatInr(loan.remaining_total_paise)}</p>
-              <p className="muted detail-sub">
-                Outstanding principal{' '}
-                <span className="fig">{formatInr(loan.outstanding_principal_paise)}</span>
+        ) : (
+          <>
+            <ScheduleTable items={remainingSchedule} />
+            {paidInstalments > 0 && (
+              <p className="muted small chart-note">
+                Instalments already paid are hidden from this schedule.
               </p>
-              {loan.type === 'gold' && (
-                <p className="muted small">
-                  Remaining total includes simple interest accrued to date.
-                </p>
-              )}
-            </div>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
 
-            <dl className="kv">
+  function renderPaymentsPanel(loan: Loan) {
+    return (
+                <section className="panel detail-section" id="payments">
+                  <h2 className="serif" tabIndex={-1}>Payments</h2>
+                  {!paymentsEditable ? (
+                    <p className="hint payments-note">
+                      This loan is closed, so its payments are locked and cannot be edited or
+                      removed.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="hint payments-note">
+                        Edit or remove any recorded payment or prepayment. Balances, schedules and
+                        later payment allocations are recalculated from the remaining history;
+                        removing a regular-loan prepayment reverses its recast.
+                      </p>
+                      {hasLegacyPrepayment && (
+                        <p className="hint payments-note">
+                          This loan has a legacy prepayment without a recast snapshot. Editing
+                          and prepayment reversal are locked; only removing the latest payment
+                          is available when it is a regular payment.
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {editPayment && (
+                    <PaymentEditPanel
+                      key={editPayment.id}
+                      loan={loan}
+                      payment={editPayment}
+                      onCancel={closeEditPayment}
+                      onSaved={handlePaymentEdited}
+                    />
+                  )}
+                  {confirmPayment && (
+                    <section
+                      className="panel"
+                      id="remove-payment-panel"
+                      aria-labelledby="remove-payment-title"
+                    >
+                      <h3
+                        ref={paymentHeadingRef}
+                        tabIndex={-1}
+                        className="serif form-subhead"
+                        id="remove-payment-title"
+                      >
+                        Remove this payment?
+                      </h3>
+                      <p className="panel-intro">
+                        Remove the {confirmPayment.is_prepayment ? 'prepayment' : 'payment'} of{' '}
+                        <strong className="fig">{formatInr(confirmPayment.amount_paise)}</strong>{' '}
+                        dated {formatDate(confirmPayment.on)} from {loan.name}?{' '}
+                        {loan.type === 'gold'
+                          ? 'Gold-loan accrued interest, the outstanding balance and later payment allocations will be recalculated from the pledge date.'
+                          : confirmPayment.is_prepayment
+                            ? 'Its recast will be reversed and the loan schedule, balance and later payment allocations recalculated from the remaining history.'
+                            : 'The loan balance, schedule and later payment allocations will be recalculated from the remaining history.'}{' '}
+                        This cannot be undone.
+                      </p>
+                      {paymentRemoveError && <ErrorNote message={paymentRemoveError} />}
+                      <div className="form-actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => void handleRemovePayment()}
+                          disabled={paymentRemoving}
+                        >
+                          {paymentRemoving ? 'Removing…' : 'Remove payment'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-quiet"
+                          onClick={closePaymentConfirm}
+                          disabled={paymentRemoving}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                  <div
+                    className="table-scroll"
+                    role="region"
+                    aria-label="Loan payment history"
+                    tabIndex={0}
+                  >
+                    <table className="ledger-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Date</th>
+                          <th scope="col">Type</th>
+                          <th scope="col" className="num">
+                            Amount
+                          </th>
+                          <th scope="col" className="num">
+                            Principal
+                          </th>
+                          <th scope="col" className="num">
+                            Interest
+                          </th>
+                          <th scope="col">Note</th>
+                          <th scope="col">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.map((payment) => (
+                          <tr key={payment.id}>
+                            <td className="fig">{formatDate(payment.on)}</td>
+                            <td>
+                              {payment.is_prepayment
+                                ? 'Prepayment'
+                                : payment.mode
+                                  ? `Payment (${payment.mode})`
+                                  : 'Payment'}
+                            </td>
+                            <td className="num">{formatInr(payment.amount_paise)}</td>
+                            <td className="num">{formatInr(payment.principal_paise)}</td>
+                            <td className="num">{formatInr(payment.interest_paise)}</td>
+                            <td>{payment.note || '—'}</td>
+                            <td>
+                              {paymentsEditable ? (
+                                <div className="payment-row-actions">
+                                  <button
+                                    type="button"
+                                    id={`edit-payment-trigger-${payment.id}`}
+                                    className="lnk-btn"
+                                    disabled={!canEditPayment()}
+                                    title={
+                                      !canEditPayment()
+                                        ? 'Editing is locked on a loan with a legacy prepayment'
+                                        : undefined
+                                    }
+                                    aria-label={`Edit ${payment.is_prepayment ? 'prepayment' : 'payment'} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}${!canEditPayment() ? ' (locked: legacy prepayment)' : ''}`}
+                                    onClick={() => startEditPayment(payment)}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    id={`remove-payment-trigger-${payment.id}`}
+                                    className="lnk-btn"
+                                    disabled={!canRemovePayment(payment)}
+                                    title={
+                                      !canRemovePayment(payment)
+                                        ? payment.is_prepayment
+                                          ? 'Prepayments cannot be reversed on a loan with a legacy prepayment'
+                                          : 'Only the latest payment can be removed on a loan with a legacy prepayment, and only when it is a regular payment'
+                                        : undefined
+                                    }
+                                    aria-label={`Remove ${payment.is_prepayment ? 'prepayment' : 'payment'} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}${!canRemovePayment(payment) ? ' (locked: legacy prepayment)' : ''}`}
+                                    onClick={() => startRemovePayment(payment)}
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="muted">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+    );
+  }
+
+  function renderActivePanel(loan: Loan) {
+    if (activePanel === 'details') {
+      return (
+        <section className="panel detail-section" id="details">
+          <h2 className="serif" tabIndex={-1}>
+            Loan details
+          </h2>
+          <p className="panel-intro">Terms, dates, status and reference details for {loan.name}.</p>
+          <dl className="kv">
               <div className="kv-row">
                 <dt className="muted">Loan type</dt>
                 <dd>{loanTypeLabel(loan.type)}</dd>
@@ -534,229 +701,264 @@ export default function LoanDetailPage() {
                   <dd className="fig num">{goldGrossWeight} g</dd>
                 </div>
               )}
+          </dl>
+        </section>
+      );
+    }
+    if (activePanel === 'schedule') return renderSchedulePanel(loan);
+    if (activePanel === 'record-payment') return <PaymentForm loan={loan} onChanged={reload} />;
+    if (activePanel === 'prepayment') return <PrepaymentForm loan={loan} onChanged={reload} />;
+    if (activePanel === 'payments') return renderPaymentsPanel(loan);
+    if (activePanel === 'close') return <CloseLoanForm loan={loan} onClosed={handleClosed} />;
+    if (activePanel === 'edit') {
+      return (
+        <EditLoanForm
+          loan={loan}
+          canEditTerms={isActive && payments.length === 0}
+          onSaved={handleSaved}
+          onCancel={closeEditPanel}
+        />
+      );
+    }
+    if (activePanel === 'documents') {
+      return <DocumentsPanel kind="loan" entityId={loan.id} />;
+    }
+    return null;
+  }
+
+  return (
+    <div className="page detail-page">
+      <PageHead
+        title={loan?.name ?? 'Loan'}
+        sub={sub}
+        back={
+          activePanel
+            ? { to: `/loans/${loanId}`, label: 'Loan overview' }
+            : { to: '/loans', label: 'Back to loans' }
+        }
+        actions={
+          loan ? (
+            <>
+              {nextEmi && (
+                <button type="button" className="btn" onClick={startMarkEmiPaid}>
+                  Mark EMI paid
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => (activePanel === 'edit' ? closeEditPanel() : openEditPanel())}
+              >
+                {activePanel === 'edit' ? 'Close edit' : 'Edit loan'}
+              </button>
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => {
+                  setEditNotice(null);
+                  setConfirmPayment(null);
+                  setPaymentRemoveError(null);
+                  setPaymentNotice(null);
+                  setRemoveError(null);
+                  setConfirmRemove(true);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                Remove loan
+              </button>
+            </>
+          ) : undefined
+        }
+      />
+
+      {editNotice && <Notice>{editNotice}</Notice>}
+      {emiNotice && <Notice>{emiNotice}</Notice>}
+      {paymentNotice && <Notice id="payment-notice">{paymentNotice}</Notice>}
+      {closeNotice && !isActive && <Notice>{closeNotice}</Notice>}
+
+      {confirmEmiPaid && loan && nextEmi && (
+        <section className="panel">
+          <h2 className="serif">Mark EMI paid?</h2>
+          <p className="panel-intro">
+            Record EMI #{nextEmi.number}
+            {nextEmi.due_on ? ` due ${formatDate(nextEmi.due_on)}` : ''} of{' '}
+            <span className="fig">{formatInr(nextEmi.emi_paise)}</span> for {loan.name} as paid
+            today. Principal {formatInr(nextEmi.principal_paise)}, interest{' '}
+            {formatInr(nextEmi.interest_paise)}.
+          </p>
+          {emiError && <ErrorNote message={emiError} />}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void markEmiPaid()}
+              disabled={emiBusy}
+            >
+              {emiBusy ? 'Recording…' : 'Confirm EMI paid'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                setConfirmEmiPaid(false);
+                setEmiError(null);
+              }}
+              disabled={emiBusy}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
+
+      {confirmRemove && loan && (
+        <section className="panel">
+          <h2 className="serif">Remove {loan.name}?</h2>
+          <p className="panel-intro">
+            This permanently deletes the loan, its schedule and any payment history. It cannot be
+            undone. To keep a record, close the loan instead.
+          </p>
+          {removeError && <ErrorNote message={removeError} />}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleRemove()}
+              disabled={removing}
+            >
+              {removing ? 'Removing…' : 'Remove permanently'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => {
+                setConfirmRemove(false);
+                setRemoveError(null);
+              }}
+              disabled={removing}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
+
+      {loading && !loan && !error && <Loading label="Loading loan…" />}
+
+      {error && (
+        <div className="section section-flush">
+          <ErrorBlock message={error} onRetry={reload} />
+        </div>
+      )}
+
+      {loan && (
+        <>
+          <section className="section detail-summary detail-hero" aria-label="Loan summary">
+    <div className="detail-figure">
+      <p className="label muted">Remaining total</p>
+      <p className="detail-big serif fig debit">{formatInr(loan.remaining_total_paise)}</p>
+      <p className="muted detail-sub">
+        Outstanding principal{' '}
+        <span className="fig">{formatInr(loan.outstanding_principal_paise)}</span>
+      </p>
+      {loan.type === 'gold' && (
+        <p className="muted small">
+          Remaining total includes simple interest accrued to date.
+        </p>
+      )}
+    </div>
+            <dl className="kv detail-hero-kv">
+              <div className="kv-row">
+                <dt className="muted">Loan type</dt>
+                <dd>{loanTypeLabel(loan.type)}</dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">Monthly EMI</dt>
+                <dd className="fig num">
+                  {loan.emi_paise > 0 ? formatInr(loan.emi_paise) : <span className="muted">None</span>}
+                </dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">Interest rate</dt>
+                <dd>
+                  {loan.type === 'gold' || !isBullet
+                    ? `${formatRateNumber(loan.annual_rate_pct)}% p.a.`
+                    : 'None'}
+                </dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">Tenure</dt>
+                <dd>{isBullet ? 'Bullet repayment' : `${loan.tenure_months} months`}</dd>
+              </div>
+              {loan.owner && (
+                <div className="kv-row">
+                  <dt className="muted">Owner</dt>
+                  <dd>{loan.owner}</dd>
+                </div>
+              )}
+              <div className="kv-row">
+                <dt className="muted">Status</dt>
+                <dd>
+                  <span className="tag">{statusLabel(loan.status)}</span>
+                </dd>
+              </div>
             </dl>
           </section>
 
-          {editing && (
-            <EditLoanForm
-              loan={loan}
-              canEditTerms={isActive && payments.length === 0}
-              onSaved={handleSaved}
-              onCancel={() => setEditing(false)}
-            />
-          )}
-
           {!isActive && (
-            <>
-              <p className="state-note">
-                This loan is closed. It is kept for your records and no longer counts towards net
-                worth or monthly EMI.
-              </p>
-              {closeNotice && <Notice>{closeNotice}</Notice>}
-            </>
+            <p className="state-note">
+              This loan is closed. It is kept for your records and no longer counts towards net
+              worth or monthly EMI.
+            </p>
           )}
 
-          {isActive && (
-            <div className="loan-detail">
-              <section className="loan-schedule">
-                <h2 className="serif">Payment schedule</h2>
-                {schedule.length === 0 ? (
-                  <p className="muted schedule-note">
-                    {loan.type === 'gold'
-                      ? `Gold loan — bullet repayment${loan.maturity_on ? `, closing ${formatDate(loan.maturity_on)}` : ''}. There is no EMI schedule; pay interest or close the loan when settled.`
-                      : 'This is a bullet loan, so there is no instalment schedule. Pay the principal or close the loan when it is settled.'}
-                  </p>
-                ) : remainingSchedule.length === 0 ? (
-                  <p className="muted schedule-note">
-                    All scheduled instalments have been recorded. Close the loan once it is settled.
-                  </p>
-                ) : (
-                  <>
-                    <ScheduleTable items={remainingSchedule} />
-                    {paidInstalments > 0 && (
-                      <p className="muted small chart-note">
-                        Instalments already paid are hidden from this schedule.
-                      </p>
-                    )}
-                  </>
-                )}
-              </section>
-
-              <div className="loan-forms">
-                <PaymentForm loan={loan} onChanged={reload} />
-                <PrepaymentForm loan={loan} onChanged={reload} />
-                <CloseLoanForm loan={loan} onClosed={handleClosed} />
-              </div>
+          {activePanel ? (
+            <div className="detail-panel" ref={detailPanelRef}>
+              {renderActivePanel(loan)}
             </div>
-          )}
-
-          {payments.length > 0 && (
-            <section className="section">
-              <h2 className="serif">Payments</h2>
-              {!paymentsEditable ? (
-                <p className="hint payments-note">
-                  This loan is closed, so its payments are locked and cannot be edited or
-                  removed.
-                </p>
-              ) : (
-                <>
-                  <p className="hint payments-note">
-                    Edit or remove any recorded payment or prepayment. Balances, schedules and
-                    later payment allocations are recalculated from the remaining history;
-                    removing a regular-loan prepayment reverses its recast.
-                  </p>
-                  {hasLegacyPrepayment && (
-                    <p className="hint payments-note">
-                      This loan has a legacy prepayment without a recast snapshot. Editing
-                      and prepayment reversal are locked; only removing the latest payment
-                      is available when it is a regular payment.
-                    </p>
-                  )}
-                </>
-              )}
-              {editPayment && (
-                <PaymentEditPanel
-                  key={editPayment.id}
-                  loan={loan}
-                  payment={editPayment}
-                  onCancel={closeEditPayment}
-                  onSaved={handlePaymentEdited}
-                />
-              )}
-              {confirmPayment && (
+          ) : (
+            <div className="detail-overview">
+              {overviewGroups.map((group) => (
                 <section
-                  className="panel"
-                  id="remove-payment-panel"
-                  aria-labelledby="remove-payment-title"
+                  key={group.id}
+                  className="settings-group detail-group"
+                  aria-labelledby={`loan-group-${group.id}`}
                 >
-                  <h3
-                    ref={paymentHeadingRef}
-                    tabIndex={-1}
-                    className="serif form-subhead"
-                    id="remove-payment-title"
-                  >
-                    Remove this payment?
-                  </h3>
-                  <p className="panel-intro">
-                    Remove the {confirmPayment.is_prepayment ? 'prepayment' : 'payment'} of{' '}
-                    <strong className="fig">{formatInr(confirmPayment.amount_paise)}</strong>{' '}
-                    dated {formatDate(confirmPayment.on)} from {loan.name}?{' '}
-                    {loan.type === 'gold'
-                      ? 'Gold-loan accrued interest, the outstanding balance and later payment allocations will be recalculated from the pledge date.'
-                      : confirmPayment.is_prepayment
-                        ? 'Its recast will be reversed and the loan schedule, balance and later payment allocations recalculated from the remaining history.'
-                        : 'The loan balance, schedule and later payment allocations will be recalculated from the remaining history.'}{' '}
-                    This cannot be undone.
-                  </p>
-                  {paymentRemoveError && <ErrorNote message={paymentRemoveError} />}
-                  <div className="form-actions">
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void handleRemovePayment()}
-                      disabled={paymentRemoving}
-                    >
-                      {paymentRemoving ? 'Removing…' : 'Remove payment'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      onClick={closePaymentConfirm}
-                      disabled={paymentRemoving}
-                    >
-                      Cancel
-                    </button>
+                  <div className="settings-group-head">
+                    <h2 id={`loan-group-${group.id}`} className="settings-group-title">
+                      {group.label}
+                    </h2>
+                    <p className="settings-group-desc">{group.description}</p>
+                  </div>
+                  <div className="settings-card-grid detail-card-grid">
+                    {group.cards.map((card) => {
+                      const Icon = LOAN_CARD_ICONS[card.id];
+                      const meta = LOAN_PANEL_META[card.id];
+                      return (
+                        <Link
+                          key={card.id}
+                          to={`/loans/${loan.id}#${card.id}`}
+                          className="settings-card detail-card"
+                        >
+                          <span className="settings-card-top">
+                            <span className="settings-card-icon" aria-hidden="true">
+                              <Icon size={19} />
+                            </span>
+                            <span className="settings-card-title">{meta.label}</span>
+                            <IconChevronRight size={18} className="settings-card-arrow" />
+                          </span>
+                          <span className="settings-card-summary">
+                            {overviewSummaries[card.id] ?? meta.summary}
+                          </span>
+                          <span className="settings-card-action">{meta.action}</span>
+                        </Link>
+                      );
+                    })}
                   </div>
                 </section>
-              )}
-              <div
-                className="table-scroll"
-                role="region"
-                aria-label="Loan payment history"
-                tabIndex={0}
-              >
-                <table className="ledger-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Date</th>
-                      <th scope="col">Type</th>
-                      <th scope="col" className="num">
-                        Amount
-                      </th>
-                      <th scope="col" className="num">
-                        Principal
-                      </th>
-                      <th scope="col" className="num">
-                        Interest
-                      </th>
-                      <th scope="col">Note</th>
-                      <th scope="col">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {payments.map((payment) => (
-                      <tr key={payment.id}>
-                        <td className="fig">{formatDate(payment.on)}</td>
-                        <td>
-                          {payment.is_prepayment
-                            ? 'Prepayment'
-                            : payment.mode
-                              ? `Payment (${payment.mode})`
-                              : 'Payment'}
-                        </td>
-                        <td className="num">{formatInr(payment.amount_paise)}</td>
-                        <td className="num">{formatInr(payment.principal_paise)}</td>
-                        <td className="num">{formatInr(payment.interest_paise)}</td>
-                        <td>{payment.note || '—'}</td>
-                        <td>
-                          {paymentsEditable ? (
-                            <div className="payment-row-actions">
-                              <button
-                                type="button"
-                                id={`edit-payment-trigger-${payment.id}`}
-                                className="lnk-btn"
-                                disabled={!canEditPayment()}
-                                title={
-                                  !canEditPayment()
-                                    ? 'Editing is locked on a loan with a legacy prepayment'
-                                    : undefined
-                                }
-                                aria-label={`Edit ${payment.is_prepayment ? 'prepayment' : 'payment'} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}${!canEditPayment() ? ' (locked: legacy prepayment)' : ''}`}
-                                onClick={() => startEditPayment(payment)}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                id={`remove-payment-trigger-${payment.id}`}
-                                className="lnk-btn"
-                                disabled={!canRemovePayment(payment)}
-                                title={
-                                  !canRemovePayment(payment)
-                                    ? payment.is_prepayment
-                                      ? 'Prepayments cannot be reversed on a loan with a legacy prepayment'
-                                      : 'Only the latest payment can be removed on a loan with a legacy prepayment, and only when it is a regular payment'
-                                    : undefined
-                                }
-                                aria-label={`Remove ${payment.is_prepayment ? 'prepayment' : 'payment'} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}${!canRemovePayment(payment) ? ' (locked: legacy prepayment)' : ''}`}
-                                onClick={() => startRemovePayment(payment)}
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+              ))}
+            </div>
           )}
-
-          <DocumentsPanel kind="loan" entityId={loan.id} />
         </>
       )}
     </div>

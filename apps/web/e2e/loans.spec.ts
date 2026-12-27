@@ -27,7 +27,11 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await page.getByRole('link', { name: loanName, exact: true }).click();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
   await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();
+  await expect(page.locator('.detail-big')).toBeVisible();
+  await expect(page.locator('.detail-card')).toHaveCount(7);
 
+  await page.locator('.detail-card', { hasText: 'Payment schedule' }).click();
+  await expect(page).toHaveURL(/#schedule$/);
   const schedule = page.getByRole('region', { name: 'Payment schedule' });
   await expect(schedule).toBeVisible();
   await expect(schedule.locator('tbody tr')).toHaveCount(12);
@@ -39,21 +43,30 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
     'marked paid.',
   );
   await expect(schedule.locator('tbody tr')).toHaveCount(11);
-  await expect(page.getByRole('heading', { name: 'Payments', exact: true })).toBeVisible();
 
+  await page.getByRole('link', { name: 'Loan overview' }).click();
+  await expect(page).toHaveURL(/\/loans\/\d+$/);
+  await page.locator('.detail-card', { hasText: 'Prepayment' }).click();
+  await expect(page).toHaveURL(/#prepayment$/);
   await page.locator('#prepay-amount').fill('10000');
   await page.getByRole('button', { name: 'Record prepayment' }).click();
   await expect(
     page.locator('.notice').filter({ hasText: 'Prepayment of ₹10,000 recorded.' }),
   ).toBeVisible();
+
+  await page.getByRole('link', { name: 'Loan overview' }).click();
+  await expect(page.locator('.detail-card', { hasText: 'Payments' })).toBeVisible();
+  await page.locator('.detail-card', { hasText: 'Payments' }).click();
+  await expect(page).toHaveURL(/#payments$/);
+  await expect(page.getByRole('heading', { name: 'Payments', exact: true })).toBeVisible();
   await expect(
     page
-      .locator('section')
-      .filter({ has: page.getByRole('heading', { name: 'Payments', exact: true }) })
-      .getByText('Prepayment', { exact: true }),
+      .locator('#payments')
+      .getByText('Prepayment', { exact: true })
+      .first(),
   ).toBeVisible();
 
-  const loanId = Number(page.url().split('/').pop());
+  const loanId = Number(new URL(page.url()).pathname.split('/').pop());
   const payments = await apiGetJson<PaymentRow[]>(page, `/api/v1/loans/${loanId}/payments`);
   expect(payments).toHaveLength(2);
   expect(payments.some((payment) => payment.is_prepayment && payment.amount_paise === 1_000_000)).toBe(
