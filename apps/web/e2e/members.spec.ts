@@ -30,7 +30,7 @@ test('owner invites a member, member gets separate login, owner deactivates them
   await expect(members.locator('.notice')).toContainText(`Invite created for ${inviteeEmail}`);
   await expect(members).toContainText(`One-time invite link for ${inviteeEmail}`);
   const inviteLink = await members
-    .getByLabel(`One-time invite link for ${inviteeEmail}`)
+    .getByRole('textbox', { name: `One-time invite link for ${inviteeEmail}` })
     .inputValue();
   expect(inviteLink).toContain('/accept-invite#token=');
   expect(inviteLink).not.toContain('?token=');
