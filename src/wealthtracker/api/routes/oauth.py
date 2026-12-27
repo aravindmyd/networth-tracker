@@ -349,19 +349,43 @@ def _metadata_params(request: Request) -> dict[str, str]:
     return params
 
 
+def _require_mcp_enabled() -> None:
+    if not settings.mcp_enabled:
+        raise HTTPException(
+            status_code=404,
+            detail="MCP is disabled",
+            headers=_no_store_headers(),
+        )
+
+
 # --- Discovery metadata ---
 
 
-@router.get("/.well-known/oauth-protected-resource")
-@router.get("/.well-known/oauth-protected-resource/mcp")
-@router.get("/.well-known/oauth-protected-resource/mcp/")
+@router.get(
+    "/.well-known/oauth-protected-resource",
+    dependencies=[Depends(_require_mcp_enabled)],
+)
+@router.get(
+    "/.well-known/oauth-protected-resource/mcp",
+    dependencies=[Depends(_require_mcp_enabled)],
+)
+@router.get(
+    "/.well-known/oauth-protected-resource/mcp/",
+    dependencies=[Depends(_require_mcp_enabled)],
+)
 async def protected_resource_metadata_route(request: Request) -> JSONResponse:
     base = request_base_url(request, settings)
     return _json_response(protected_resource_metadata(settings, base))
 
 
-@router.get("/.well-known/oauth-authorization-server")
-@router.get("/.well-known/openid-configuration")
+@router.get(
+    "/.well-known/oauth-authorization-server",
+    dependencies=[Depends(_require_mcp_enabled)],
+)
+@router.get(
+    "/.well-known/openid-configuration",
+    dependencies=[Depends(_require_mcp_enabled)],
+)
 async def authorization_server_metadata_route(request: Request) -> JSONResponse:
     base = request_base_url(request, settings)
     return _json_response(authorization_server_metadata(settings, base))
@@ -370,7 +394,7 @@ async def authorization_server_metadata_route(request: Request) -> JSONResponse:
 # --- Dynamic client registration ---
 
 
-@router.post("/oauth/register")
+@router.post("/oauth/register", dependencies=[Depends(_require_mcp_enabled)])
 async def register_client(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> JSONResponse:
@@ -490,7 +514,7 @@ async def register_client(
 # --- Authorization endpoint (browser) ---
 
 
-@router.get("/oauth/authorize")
+@router.get("/oauth/authorize", dependencies=[Depends(_require_mcp_enabled)])
 async def authorize(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> Any:
@@ -524,7 +548,7 @@ async def authorize(
 # --- Consent API (cookie + CSRF protected) ---
 
 
-@router.get("/api/v1/oauth/consent")
+@router.get("/api/v1/oauth/consent", dependencies=[Depends(_require_mcp_enabled)])
 async def consent_details(
     request: Request,
     user: User = Depends(get_current_user),
@@ -559,7 +583,11 @@ async def consent_details(
     }
 
 
-@router.post("/api/v1/oauth/consent", response_model=None)
+@router.post(
+    "/api/v1/oauth/consent",
+    response_model=None,
+    dependencies=[Depends(_require_mcp_enabled)],
+)
 async def consent_decision(
     payload: OAuthConsentDecision,
     request: Request,
@@ -673,7 +701,7 @@ def _token_response(issued: Any) -> JSONResponse:
     return _json_response(payload)
 
 
-@router.post("/oauth/token")
+@router.post("/oauth/token", dependencies=[Depends(_require_mcp_enabled)])
 async def token_endpoint(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> JSONResponse:
@@ -852,7 +880,7 @@ async def token_endpoint(
 # --- Revocation endpoint ---
 
 
-@router.post("/oauth/revoke")
+@router.post("/oauth/revoke", dependencies=[Depends(_require_mcp_enabled)])
 async def revoke_token(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> JSONResponse:
