@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 import pytest
 from pydantic import SecretStr, ValidationError
 
@@ -320,3 +322,41 @@ def test_invite_settings_defaults_bounds_and_environment(monkeypatch):
     ):
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **{field: 0})
+
+
+@pytest.mark.parametrize(
+    "secret_key",
+    [
+        "",
+        " " * 40,
+        "change-me",
+        "change-me-to-a-long-random-string",
+        "CHANGE-ME-TO-A-LONG-RANDOM-STRING",
+        "  change-me-to-a-long-random-string  ",
+        "change-me-to-anything-really-long-123456",
+        "change-this-to-a-long-random-string",
+        "replace-me-with-a-long-random-string",
+        "your-secret-key-here-change-in-production",
+        "a" * 31,
+        "  " + "a" * 30,
+    ],
+)
+def test_production_rejects_placeholder_and_weak_secret_keys(secret_key):
+    with pytest.raises(RuntimeError, match="WT_SECRET_KEY"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            secret_key=secret_key,
+            auto_create_tables=False,
+            public_base_url="https://wealth.example.com",
+        ).validate_production_security()
+
+
+def test_production_accepts_random_secret_key():
+    Settings(
+        _env_file=None,
+        environment="production",
+        secret_key=secrets.token_urlsafe(32),
+        auto_create_tables=False,
+        public_base_url="https://wealth.example.com",
+    ).validate_production_security()
