@@ -12,6 +12,9 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.e2e.json",
     "typecheck:e2e": "tsc -p tsconfig.e2e.json",
+    "generate:api": "node scripts/generate-api.mjs --write",
+    "check:api": "node scripts/generate-api.mjs --check",
+    "check:api:types": "node scripts/generate-api.mjs --check-types",
     "test:navigation": "node --experimental-strip-types --test tests/navigation.test.mjs",
     "test:sw": "node --test tests/sw.test.mjs",
     "test:chart": "node --experimental-strip-types --test tests/chart.test.mjs",
@@ -20,7 +23,8 @@
     "test:ledger": "node --experimental-strip-types --test tests/investmentLedger.test.mjs",
     "test:summary": "node --experimental-strip-types --test tests/assetSummary.test.mjs",
     "test:deposits": "node --experimental-strip-types --test tests/deposits.test.mjs",
-    "test": "npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:summary && npm run test:deposits",
+    "test:api": "node --test tests/apiClient.test.mjs",
+    "test": "npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:summary && npm run test:deposits && npm run test:api",
     "test:e2e": "node scripts/run-e2e.mjs",
     "test:donut": "node --experimental-strip-types --test tests/donutChart.test.mjs tests/donutInteraction.test.mjs"
   },
@@ -35,6 +39,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "swagger-typescript-api": "^13.15.0",
     "typescript": "~7.1.2",
     "vite": "^8.4.5"
   }

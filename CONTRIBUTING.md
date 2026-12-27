@@ -73,6 +73,10 @@ just check      # ruff + mypy + pytest + UI build/typecheck
   Inter typography, minimal bordered cards, defined colour tokens, mobile-first (breakpoints
   at 768px and 1024px; tokens in `apps/web/src/theme.css`).
 - All API calls go through `apps/web/src/api.ts` so cookies/CSRF/401 handling stay consistent.
+- API types are generated from the committed `apps/web/openapi.json` snapshot into
+  `apps/web/src/generated/api.ts` (`npm run generate:api` in `apps/web`, or
+  `npm --prefix apps/web run generate:api` at the root). Never hand-edit generated files;
+  update backend schemas, regenerate, and run `npm run check:api`.
 - Keep components typed, small and accessible (labels, keyboard focus, aria labels for
   meters/charts). Check desktop (1280px) and mobile (390px) layouts.
 - `npm run build` runs `tsc --noEmit`; make sure it passes with no warnings.

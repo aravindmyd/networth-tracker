@@ -42,7 +42,15 @@ ui-build: ui-install
 	cd apps/web && npm run build
 
 ui-test:
-	cd apps/web && npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:summary && npm run test:deposits
+	cd apps/web && npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:summary && npm run test:deposits && npm run test:api
+
+# Verify generated API types match the committed OpenAPI snapshot (Node-only; backend deps not needed).
+ui-check-api:
+	cd apps/web && npm run check:api:types
+
+# Regenerate apps/web/openapi.json and apps/web/src/generated/api.ts from the FastAPI app.
+ui-generate-api:
+	cd apps/web && npm run generate:api
 
 # Browser E2E against the built single-port SPA (temp SQLite, no live network/email/jobs).
 # In a sandbox without Playwright browsers, set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium.
@@ -78,7 +86,7 @@ typecheck:
 	uv run mypy src
 
 # Run the full local check suite used by CI.
-check: lint typecheck test ui-test ui-build
+check: lint typecheck test ui-check-api ui-test ui-build
 
 # --- Packaging -----------------------------------------------------------------------------
 

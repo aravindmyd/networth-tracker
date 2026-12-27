@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-27 (issue #38 document attachments for assets, loans and insurance, issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
+**Last updated:** 2026-12-27 (issue #44 generated OpenAPI TypeScript contracts + CI sync check, issue #38 document attachments for assets, loans and insurance, issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -56,8 +56,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **668 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit Node tests) and `npm run test:e2e` passes **14 Playwright browser E2E tests** (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `d2e8f4a1c6b9` (15 revisions; OAuth clients/auth
+- Verification baseline: **671 tests pass**, `ruff check .` and `mypy src` clean, SPA
+  build/typecheck clean, OpenAPI snapshot/generated-TS checks + compile-time API contract
+  guards clean and navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract Node tests pass (104 Node tests); `npm run test:e2e` passes **14 Playwright browser E2E tests** (last verified under issue #46, not rerun for #44) (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `d2e8f4a1c6b9` (15 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents). REST agent tokens use existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
 
 ---
@@ -552,8 +553,12 @@ designed).
   in-process store; dedicated login/reset/OAuth limits stay stricter. Agent bearer auth has
   scope enforcement and atomic last-used stamping; per-account lockout notifications remain
   planned.
-- [ ] OpenAPI-generated TypeScript client (`openapi-typescript`/`orval`) or equivalent CI
-  sync check (currently `apps/web/src/api.ts` is hand-maintained).
+- [x] OpenAPI-generated TypeScript contracts + CI sync check (issue #44, no migration):
+  committed `apps/web/openapi.json` snapshot + `apps/web/src/generated/api.ts`
+  (`swagger-typescript-api` 13.15.0 data contracts; `npm run generate:api` / `check:api` /
+  `check:api:types`), pytest snapshot check, Node contract/alias tests, frontend CI
+  generated-TS drift check + backend CI snapshot check; `api.ts` keeps runtime wrapper,
+  explicit dict-returning OAuth types/UI unions only.
 - [ ] Typed MCP output schemas + structured content/error contract for every tool, with
   `isError: true` actionable errors and audit events (`source=agent`, `actor=client_name`).
 

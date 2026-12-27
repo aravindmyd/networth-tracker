@@ -32,6 +32,70 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   only. MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
   `WT_MCP_AUTH_TOKEN` fallback documented below); agent tokens are not valid at `/mcp/`.
 
+### OpenAPI schema and generated TypeScript contracts
+
+FastAPI serves the live OpenAPI document at `GET /openapi.json` (interactive docs at `/docs`,
+ReDoc at `/redoc`). The repository commits a deterministic snapshot at
+`apps/web/openapi.json` and generates the TypeScript data contracts used by the SPA at
+`apps/web/src/generated/api.ts` (annotated auto-generated; do not edit by hand).
+
+- **Generation:** `scripts/export_openapi.py` imports `wealthtracker.main:app` directly in an
+  isolated temp working directory with `WT_*` environment variables removed and bytecode
+  writes disabled, then writes `app.openapi()` as canonical JSON (`indent=2`, sorted keys,
+  trailing LF newline; reads use `newline=""` and writes `newline="\n"` so CRLF drift is
+  detected). No uvicorn server, database, Redis, or other runtime service is needed.
+  `apps/web/scripts/generate-api.mjs` then runs `swagger-typescript-api` 13.15.0
+  programmatically with data contracts only (no HTTP client or route namespaces), union
+  enums, and sorted types. Fixed inputs/options make generation deterministic; the generator
+  has no `peerDependencies` and pins `typescript` `^6.0.3` as a nested runtime dependency
+  while the app uses TypeScript 7.1.2.
+- **Commands (repo root or `apps/web`):**
+
+  ```sh
+  # repo root
+  npm --prefix apps/web run generate:api     # write snapshot + generated TS
+  npm --prefix apps/web run check:api        # snapshot vs FastAPI app + generated TS vs snapshot
+  npm --prefix apps/web run check:api:types  # generated TS vs committed snapshot only (Node-only)
+  npm --prefix apps/web run test:api         # snapshot/contract/alias guard tests (Node)
+  uv run python scripts/export_openapi.py --check  # snapshot-only check
+
+  # inside apps/web
+  npm run generate:api
+  npm run check:api
+  npm run check:api:types
+  npm run test:api
+  ```
+
+  `generate:api` and `check:api` select Python via `WT_PYTHON`, then `.venv/bin/python`, then
+  `python3`; they require the backend dependencies for importing FastAPI.
+  `check:api:types` needs only Node/npm. CI runs the Python snapshot check (and the pytest
+  snapshot test in `tests/unit/test_openapi_schema.py`) in the backend job, and
+  `npm run check:api:types` plus `npm run test:api` in the frontend job, so a backend schema
+  change that is not reflected in the committed snapshot fails CI, and a stale or manually
+  edited generated TypeScript file fails CI even when the snapshot is current.
+- **Frontend usage:** `apps/web/src/api.ts` remains the runtime request wrapper — fetch with
+  `credentials: 'include'`, `X-CSRF-Token` from `wt_csrf`, 401 session handling, error
+  extraction, file downloads and XHR uploads are unchanged. Its exported API types are now
+  aliases to generated contracts (responses wrapped with `RequiredFields` because FastAPI marks
+  defaulted fields optional in OpenAPI even though responses include them; a few nested
+  contracts such as `DepositSummary`, transactions, summaries and CSV issues are overridden
+  with the corresponding stricter aliases while still keyed to generated fields; strict
+  request aliases likewise restore required `PolicyCategory` and optional
+  `PolicyCategory`/`PremiumFrequency` updates without null, and narrow `details`/`collateral`
+  dictionaries to `Record<string, unknown>`). `apps/web/tests/types/apiContract.ts` is
+  included by `tsconfig.json` and rejects bad/missing policy enums and `any` dictionary
+  values at compile time. Explicit
+  types remain only where the backend does not publish a Pydantic schema (the dict/list-returning
+  OAuth token and consent-details responses: `OAuthToken`, `OAuthConsentScopeDetail`,
+  `OAuthConsentDetails`) and for UI-only unions/filters (`DocumentEntityKind`,
+  `LoanStatusFilter`, `PolicyCategory`, `PremiumFrequency`, `PrepaymentMode`).
+- **Divergence caught at compile time:** a generated field/type rename or removal breaks
+  `npm run typecheck`/`npm run build` where `api.ts` aliases the generated contract; the
+  Python snapshot test catches backend schema edits that were never exported. The generated
+  TypeScript is erased at build time, so no runtime behavior changes. Limitations: wrapper
+  path/method strings are not compile-time checked against OpenAPI operations, and the
+  dict-returning OAuth response shapes above are not represented in `components.schemas`.
+
 ### First-run registration
 
 Registration is open only while no user exists; afterwards it returns 409. Passwords must be

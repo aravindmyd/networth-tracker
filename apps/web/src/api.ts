@@ -2,6 +2,8 @@
 // Auth travels in cookies (wt_session HttpOnly, wt_csrf readable). Unsafe methods echo
 // the wt_csrf cookie in the X-CSRF-Token header. Every request includes credentials.
 
+import type * as OpenApi from './generated/api';
+
 export const API_BASE = '/api/v1';
 
 // Let the global offline notice reflect actual request reachability, not only the browser's
@@ -286,37 +288,28 @@ async function downloadFile(
   };
 }
 
-// --- Types (mirror src/wealthtracker/schemas.py) ---
+// --- Types (generated from the FastAPI OpenAPI snapshot) ---
+//
+// API contracts come from src/generated/api.ts (regenerate with `npm run generate:api`).
+// Response DTOs are mapped with RequiredFields because FastAPI marks fields that have
+// defaults as optional in OpenAPI even though responses always include them. Types for
+// endpoints whose handlers return plain dicts/lists (not Pydantic response models) and
+// UI-only filter/validation unions remain explicit below.
 
-export interface User {
-  id: number;
-  household_id: number;
-  email: string;
-  name: string;
-  role: string;
-}
+type RequiredFields<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
+type ReplaceField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = Omit<T, K> & {
+  [P in K]: V;
+};
+type OptionalField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = Omit<T, K> & {
+  [P in K]?: V;
+};
 
-export interface AuthOut {
-  user: User;
-  csrf_token: string;
-}
+export type User = RequiredFields<OpenApi.UserOut>;
+export type AuthOut = RequiredFields<OpenApi.AuthOut>;
+export type Session = RequiredFields<OpenApi.SessionOut>;
+export type Owner = RequiredFields<OpenApi.OwnerOut>;
 
-export interface Session {
-  id: number;
-  created_at: string;
-  expires_at: string;
-  revoked_at: string | null;
-  ip: string | null;
-  user_agent: string | null;
-  current: boolean;
-}
-
-export interface Owner {
-  id: number;
-  name: string;
-  active: boolean;
-}
-
+/** OAuth management endpoint returns dicts rather than a Pydantic model; keep explicit. */
 export interface OAuthToken {
   id: number;
   kind: string;
@@ -333,151 +326,192 @@ export interface OAuthToken {
   active: boolean;
 }
 
-export interface AgentToken {
-  id: number;
-  name: string;
-  scopes: string[];
-  last_used_at: string | null;
-  revoked: boolean;
-  active: boolean;
-}
+export type AgentToken = RequiredFields<OpenApi.AgentTokenOut>;
+export type AgentTokenCreated = RequiredFields<OpenApi.AgentTokenCreatedOut>;
+export type AgentTokenInput = OpenApi.AgentTokenCreate;
+export type CustomView = RequiredFields<OpenApi.CustomViewOut>;
+export type CustomViewInput = OpenApi.CustomViewCreate;
+export type RegisterInput = OpenApi.RegisterRequest;
+export type PasswordResetOut = RequiredFields<OpenApi.PasswordResetOut>;
+export type AssetCategory = OpenApi.AssetCategory;
+export type AssetStatusFilter = OpenApi.AssetStatusFilter;
+export type DepositSummary = RequiredFields<OpenApi.DepositSummaryOut>;
 
-export interface AgentTokenCreated extends AgentToken {
-  token: string;
-  token_type: string;
-}
+type AssetResponse = RequiredFields<OpenApi.AssetOut>;
+export type Asset = ReplaceField<
+  ReplaceField<
+    ReplaceField<AssetResponse, 'details', Record<string, unknown>>,
+    'owner_allocations',
+    Record<string, number | string>
+  >,
+  'deposit_summary',
+  DepositSummary | null
+>;
 
-export interface AgentTokenInput {
-  name: string;
-  scopes?: string[];
-}
-
-export interface CustomView {
-  id: number;
-  name: string;
-  members: string[];
-}
-
-export interface CustomViewInput {
-  name: string;
-  members: string[];
-}
-
-export interface RegisterInput {
-  household_name: string;
-  name: string;
-  email: string;
-  password: string;
-}
-
-export interface PasswordResetOut {
-  status: string;
-  message: string;
-}
-
-export type AssetCategory =
-  | 'business'
-  | 'real_estate'
-  | 'nps'
-  | 'epf'
-  | 'fd'
-  | 'rd'
-  | 'gold'
-  | 'silver'
-  | 'jewellery'
-  | 'stocks'
-  | 'mutual_funds'
-  | 'bank'
-  | 'cash'
-  | 'other';
-
-export type AssetStatusFilter = 'active' | 'sold' | 'archived' | 'all';
-
-export interface DepositSummary {
-  kind: 'fd' | 'rd';
-  principal_paise: number | null;
-  monthly_installment_paise: number | null;
-  annual_rate_pct: string;
-  start_on: string;
-  maturity_on: string;
-  tenure_months: number;
-  compounding_frequency: string;
-  payout_frequency: string;
-  maturity_value_paise: number;
-  current_value_paise: number;
-  invested_paise: number;
-  total_committed_paise: number;
-  accrued_interest_paise: number;
-  total_interest_paise: number;
-  installments_paid: number | null;
-  installments_total: number | null;
-  progress_pct: string;
-  status: string;
-}
-
-export interface Asset {
-  id: number;
-  category: string;
-  name: string;
-  owner_allocations: Record<string, number | string>;
-  acquired_on: string | null;
-  invested_paise: number;
-  current_value_paise: number;
-  monthly_investment_paise: number;
-  status: string;
-  valuation_on: string | null;
-  valuation_age_days: number | null;
-  valuation_stale: boolean;
-  current_value_available: boolean;
-  valuation_message: string | null;
-  notes: string | null;
-  details: Record<string, unknown>;
-  deposit_summary?: DepositSummary | null;
-  xirr_pct: string | null;
-}
-
-export interface AssetXirr {
-  xirr_pct: string | null;
-  xirr_asset_count: number;
-  asset_count: number;
-  status: string;
-  group: string;
-  xirr_applicable: boolean;
-}
-
-export interface AssetImage {
-  id: number;
-  asset_id: number;
-  original_name: string;
-  content_type: string;
-  size_bytes: number;
-  sort_order: number;
-  created_at: string;
-  url: string;
-}
-
-export interface UploadConfig {
-  upload_max_images_per_asset: number;
-  upload_max_image_bytes: number;
-}
-
+export type AssetXirr = RequiredFields<OpenApi.AssetXirrOut>;
+export type AssetImage = RequiredFields<OpenApi.AssetImageOut>;
+export type UploadConfig = RequiredFields<OpenApi.UploadConfigOut>;
+/** UI path selector for entity document endpoints (not an API schema). */
 export type DocumentEntityKind = 'asset' | 'loan' | 'insurance_policy';
+export type EntityDocument = RequiredFields<OpenApi.DocumentOut>;
+export type DocumentConfig = RequiredFields<OpenApi.DocumentConfigOut>;
+export type AssetUpdateInput = OptionalField<
+  OpenApi.AssetUpdate,
+  'details',
+  Record<string, unknown>
+>;
+export type AssetCreateInput = OptionalField<
+  OpenApi.AssetCreate,
+  'details',
+  Record<string, unknown>
+>;
+export type BusinessTransactionKind = OpenApi.BusinessTransactionCreate['kind'];
+export type BusinessTransaction = ReplaceField<
+  RequiredFields<OpenApi.BusinessTransactionOut>,
+  'kind',
+  BusinessTransactionKind
+>;
+export type BusinessOwnerSummary = RequiredFields<OpenApi.BusinessOwnerSummaryOut>;
+export type BusinessMonthSummary = RequiredFields<OpenApi.BusinessMonthSummaryOut>;
+type BusinessSummaryContract = RequiredFields<OpenApi.BusinessSummaryOut>;
+export type BusinessSummary = ReplaceField<
+  ReplaceField<
+    ReplaceField<BusinessSummaryContract, 'transactions', BusinessTransaction[]>,
+    'by_owner',
+    BusinessOwnerSummary[]
+  >,
+  'monthly',
+  BusinessMonthSummary[]
+>;
+export type BusinessTransactionInput = OpenApi.BusinessTransactionCreate;
+export type InvestmentTransactionKind = OpenApi.InvestmentTransactionCreate['kind'];
+export type InvestmentTransaction = ReplaceField<
+  RequiredFields<OpenApi.InvestmentTransactionOut>,
+  'kind',
+  InvestmentTransactionKind
+>;
+export type MonthlyInvestmentPlanStatus = OpenApi.MonthlyInvestmentPlanOut['status'];
+export type MonthlyInvestmentPlan = RequiredFields<OpenApi.MonthlyInvestmentPlanOut>;
+type InvestmentSummaryContract = RequiredFields<OpenApi.InvestmentSummaryOut>;
+export type InvestmentSummary = ReplaceField<
+  ReplaceField<InvestmentSummaryContract, 'monthly_plan', MonthlyInvestmentPlan>,
+  'transactions',
+  InvestmentTransaction[]
+>;
+export type InvestmentOwnershipState =
+  OpenApi.InvestmentMemberLedgersOut['ownership_state'];
+export type InvestmentLedgerTotals = RequiredFields<OpenApi.InvestmentLedgerTotalsOut>;
+export type InvestmentMemberLedger = ReplaceField<
+  RequiredFields<OpenApi.InvestmentMemberLedgerOut>,
+  'transactions',
+  InvestmentTransaction[]
+>;
+export type InvestmentLedgerReconciliation =
+  RequiredFields<OpenApi.InvestmentLedgerReconciliationOut>;
+type InvestmentMemberLedgersContract = RequiredFields<OpenApi.InvestmentMemberLedgersOut>;
+export type InvestmentMemberLedgers = ReplaceField<
+  ReplaceField<
+    ReplaceField<InvestmentMemberLedgersContract, 'household', InvestmentLedgerTotals>,
+    'members',
+    InvestmentMemberLedger[]
+  >,
+  'reconciliation',
+  InvestmentLedgerReconciliation
+>;
+export type InvestmentTransactionInput = OpenApi.InvestmentTransactionCreate;
+export type ValuationInput = OpenApi.ValuationCreate;
+export type DisposalInput = OpenApi.DisposalCreate;
+export type MetalPurchaseInput = OpenApi.MetalPurchaseCreate;
+export type LoanType = OpenApi.LoanType;
+/** Loan list filter accepts `all` in addition to stored statuses (OpenAPI query enum). */
+export type LoanStatusFilter = 'active' | 'closed' | 'all';
+export type Loan = ReplaceField<
+  RequiredFields<OpenApi.LoanOut>,
+  'collateral',
+  Record<string, unknown>
+>;
+export type LoanCreateInput = OptionalField<
+  OpenApi.LoanCreate,
+  'collateral',
+  Record<string, unknown>
+>;
+export type ScheduleItem = RequiredFields<OpenApi.ScheduleItemOut>;
+export type PaymentInput = OpenApi.PaymentCreate;
+/** UI-enforced prepayment modes; backend schema currently accepts a bounded string. */
+export type PrepaymentMode = 'reduce_tenure' | 'reduce_emi';
+export type PrepaymentInput = ReplaceField<
+  OpenApi.PrepaymentCreate,
+  'mode',
+  PrepaymentMode
+>;
+export type LoanPaymentUpdateInput = OpenApi.PaymentUpdate;
+export type CloseLoanInput = OpenApi.CloseLoanRequest;
+export type LoanUpdateInput = OptionalField<
+  OpenApi.LoanUpdate,
+  'collateral',
+  Record<string, unknown>
+>;
+export type LoanPayment = RequiredFields<OpenApi.PaymentOut>;
+export type NetWorthAssetLine = RequiredFields<OpenApi.NetWorthAssetLine>;
+export type NetWorth = RequiredFields<OpenApi.NetWorthOut>;
+/** UI-enforced policy categories/frequencies; backend schemas currently use strings. */
+export type PolicyCategory = 'life' | 'health' | 'vehicle' | 'other';
+export type PremiumFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
+export type Policy = RequiredFields<OpenApi.PolicyOut>;
+type PolicyCreateContract = ReplaceField<OpenApi.PolicyCreate, 'category', PolicyCategory>;
+export type PolicyCreateInput = OptionalField<
+  PolicyCreateContract,
+  'frequency',
+  PremiumFrequency
+>;
+export type PolicyUpdateInput = OptionalField<
+  OptionalField<OpenApi.PolicyUpdate, 'category', PolicyCategory>,
+  'frequency',
+  PremiumFrequency
+>;
+export type PremiumInput = OpenApi.PremiumCreate;
+export type Income = RequiredFields<OpenApi.IncomeOut>;
+export type Snapshot = RequiredFields<OpenApi.SnapshotOut>;
+export type Activity = RequiredFields<OpenApi.ActivityOut>;
+export type UpcomingKind = OpenApi.UpcomingKind;
+export type UpcomingItem = RequiredFields<OpenApi.UpcomingItemOut>;
+export type ReminderKind = OpenApi.ReminderKind;
+export type ReminderNotification = RequiredFields<OpenApi.NotificationOut>;
+export type MetalRates = RequiredFields<OpenApi.MetalRateOut>;
+export type MetalRateKey = keyof OpenApi.MetalRateOverride;
+export type MetalOverrideInput = OpenApi.MetalRateOverride;
+export type ImportMode = OpenApi.ImportResult['mode'];
+export type ImportResult = RequiredFields<OpenApi.ImportResult>;
+export type CsvImportIssue = RequiredFields<OpenApi.CsvImportIssue>;
+type CsvImportResultContract = RequiredFields<OpenApi.CsvImportResult>;
+export type CsvImportResult = ReplaceField<
+  ReplaceField<CsvImportResultContract, 'errors', CsvImportIssue[]>,
+  'warnings',
+  CsvImportIssue[]
+>;
 
-export interface EntityDocument {
-  id: number;
-  original_name: string;
-  content_type: string;
-  size_bytes: number;
-  uploaded_by: string | null;
-  created_at: string;
-  url: string;
+/** OAuth consent details endpoint returns a dict rather than a Pydantic model; keep explicit. */
+export interface OAuthConsentScopeDetail {
+  scope: string;
+  label: string;
+  description: string;
 }
 
-export interface DocumentConfig {
-  upload_max_documents_per_entity: number;
-  upload_max_document_bytes: number;
-  upload_max_document_batch_bytes: number;
+export interface OAuthConsentDetails {
+  client_id: string;
+  client_name: string;
+  redirect_uri: string;
+  resource: string;
+  scopes: string[];
+  scope_details: OAuthConsentScopeDetail[];
+  state: string | null;
+  response_type: string;
+  code_challenge: string;
+  code_challenge_method: string;
+  user: { email: string; name: string };
 }
+
+export type OAuthConsentDecisionInput = OpenApi.OAuthConsentDecision;
 
 function documentBasePath(kind: DocumentEntityKind, entityId: number): string {
   if (kind === 'asset') return `/assets/${entityId}`;
@@ -485,554 +519,25 @@ function documentBasePath(kind: DocumentEntityKind, entityId: number): string {
   return `/insurance-policies/${entityId}`;
 }
 
-export interface AssetUpdateInput {
-  category?: AssetCategory;
-  name?: string;
-  owner_allocations?: Record<string, number>;
-  acquired_on?: string | null;
-  invested_paise?: number;
-  current_value_paise?: number;
-  monthly_investment_paise?: number;
-  valuation_on?: string | null;
-  notes?: string | null;
-  details?: Record<string, unknown>;
-  status?: 'active' | 'archived' | 'sold';
-}
-
-export interface AssetCreateInput {
-  category: AssetCategory;
-  name: string;
-  invested_paise?: number;
-  current_value_paise?: number;
-  monthly_investment_paise?: number;
-  acquired_on?: string;
-  notes?: string;
-  owner_allocations?: Record<string, number>;
-  details?: Record<string, unknown>;
-}
-
-export type BusinessTransactionKind = 'investment' | 'profit' | 'capital_withdrawal';
-
-export interface BusinessTransaction {
-  id: number;
-  kind: BusinessTransactionKind;
-  owner: string | null;
-  on: string;
-  amount_paise: number;
-  reinvested_paise: number;
-  note: string | null;
-}
-
-export interface BusinessOwnerSummary {
-  owner: string | null;
-  invested_paise: number;
-  profit_paise: number;
-  reinvested_paise: number;
-  profit_taken_paise: number;
-  withdrawn_paise: number;
-  capital_balance_paise: number;
-  xirr_pct: string | null;
-  simple_return_pct: string | null;
-}
-
-export interface BusinessMonthSummary {
-  month: string;
-  opening_capital_paise: number;
-  invested_paise: number;
-  profit_paise: number;
-  reinvested_paise: number;
-  profit_taken_paise: number;
-  withdrawn_paise: number;
-  closing_capital_paise: number;
-  return_pct: string | null;
-}
-
-export interface BusinessSummary {
-  transactions: BusinessTransaction[];
-  total_invested_paise: number;
-  total_profit_paise: number;
-  total_reinvested_paise: number;
-  total_profit_taken_paise: number;
-  total_withdrawn_paise: number;
-  capital_balance_paise: number;
-  xirr_pct: string | null;
-  simple_return_pct: string | null;
-  by_owner: BusinessOwnerSummary[];
-  monthly: BusinessMonthSummary[];
-}
-
-export interface BusinessTransactionInput {
-  kind: BusinessTransactionKind;
-  amount_paise: number;
-  reinvested_paise?: number;
-  on?: string;
-  note?: string;
-  owner?: string | null;
-}
-
-export type InvestmentTransactionKind = 'investment' | 'redemption' | 'value_update';
-
-export interface InvestmentTransaction {
-  id: number;
-  kind: InvestmentTransactionKind;
-  on: string;
-  amount_paise: number;
-  note: string | null;
-  invested_after_paise: number;
-  value_after_paise: number;
-  amount_delta_paise: number;
-  realised_gain_paise: number;
-}
-
-export type MonthlyInvestmentPlanStatus =
-  | 'unset'
-  | 'inactive'
-  | 'pending'
-  | 'recorded'
-  | 'skipped';
-
-export interface MonthlyInvestmentPlan {
-  amount_paise: number;
-  month: string;
-  status: MonthlyInvestmentPlanStatus;
-  source: 'auto' | 'manual' | null;
-  recorded_transaction_id: number | null;
-  recorded_paise: number | null;
-  recorded_on: string | null;
-}
-
-export interface InvestmentSummary {
-  transactions: InvestmentTransaction[];
-  total_contributions_paise: number;
-  total_redemptions_paise: number;
-  total_realised_gain_paise: number;
-  invested_paise: number;
-  current_value_paise: number;
-  gain_paise: number;
-  simple_return_pct: string | null;
-  xirr_pct: string | null;
-  monthly_plan: MonthlyInvestmentPlan;
-}
-
-export type InvestmentOwnershipState =
-  | 'unassigned'
-  | 'allocated'
-  | 'partial'
-  | 'over_allocated';
-
-export interface InvestmentLedgerTotals {
-  total_contributions_paise: number;
-  total_redemptions_paise: number;
-  total_realised_gain_paise: number;
-  invested_paise: number;
-  current_value_paise: number;
-  gain_paise: number;
-  simple_return_pct: string | null;
-  xirr_pct: string | null;
-  xirr_cash_flow_count: number;
-  xirr_covered: boolean;
-}
-
-export interface InvestmentMemberLedger {
-  owner: string;
-  share_pct: string;
-  owner_active: boolean;
-  total_contributions_paise: number;
-  total_redemptions_paise: number;
-  total_realised_gain_paise: number;
-  invested_paise: number;
-  current_value_paise: number;
-  gain_paise: number;
-  simple_return_pct: string | null;
-  xirr_pct: string | null;
-  xirr_cash_flow_count: number;
-  xirr_covered: boolean;
-  transactions: InvestmentTransaction[];
-}
-
-export interface InvestmentLedgerReconciliation {
-  share_total_pct: string;
-  unallocated_share_pct: string;
-  member_current_value_total_paise: number;
-  member_invested_total_paise: number;
-  value_difference_paise: number;
-  invested_difference_paise: number;
-  contributions_difference_paise: number;
-  redemptions_difference_paise: number;
-  gain_difference_paise: number;
-  reconciles: boolean;
-}
-
-export interface InvestmentMemberLedgers {
-  asset_id: number;
-  asset_name: string;
-  category: string;
-  status: string;
-  as_of: string;
-  ownership_state: InvestmentOwnershipState;
-  filtered_owner: string | null;
-  member_count: number;
-  xirr_member_count: number;
-  household: InvestmentLedgerTotals;
-  members: InvestmentMemberLedger[];
-  reconciliation: InvestmentLedgerReconciliation;
-}
-
-export interface InvestmentTransactionInput {
-  kind: InvestmentTransactionKind;
-  amount_paise: number;
-  on?: string;
-  note?: string;
-}
-
-export interface ValuationInput {
-  value_paise: number;
-  on?: string;
-  note?: string;
-}
-
-export interface DisposalInput {
-  proceeds_paise: number;
-  expenses_paise?: number;
-  on?: string;
-  note?: string;
-}
-
-export interface MetalPurchaseInput {
-  grams: string | number;
-  amount_paise: number;
-  on?: string;
-  note?: string;
-}
-
-export type LoanType = 'personal' | 'shop' | 'gold' | 'other';
-export type LoanStatusFilter = 'active' | 'closed' | 'all';
-
-export interface Loan {
-  id: number;
-  type: string;
-  name: string;
-  lender: string | null;
-  owner: string | null;
-  principal_paise: number;
-  annual_rate_pct: number | string;
-  tenure_months: number;
-  emi_paise: number;
-  first_due_on: string | null;
-  start_on: string | null;
-  maturity_on: string | null;
-  opening_paid_instalments: number;
-  outstanding_principal_paise: number;
-  remaining_total_paise: number;
-  status: string;
-  closed_on: string | null;
-  last_payment_on: string | null;
-  has_legacy_prepayment: boolean;
-  closure_type: string | null;
-  collateral: Record<string, unknown>;
-}
-
-export interface LoanCreateInput {
-  name: string;
-  type: LoanType;
-  lender?: string;
-  owner?: string;
-  principal_paise: number;
-  annual_rate_pct: string;
-  tenure_months: number;
-  emi_paise?: number;
-  first_due_on?: string;
-  start_on?: string;
-  maturity_on?: string;
-  opening_paid_instalments?: number;
-  collateral?: Record<string, unknown>;
-}
-
-export interface ScheduleItem {
-  number: number;
-  due_on: string | null;
-  emi_paise: number;
-  principal_paise: number;
-  interest_paise: number;
-  balance_paise: number;
-}
-
-export interface PaymentInput {
-  amount_paise: number;
-  on?: string;
-  principal_paise?: number;
-  interest_paise?: number;
-  mode?: string;
-  note?: string;
-}
-
-export type PrepaymentMode = 'reduce_tenure' | 'reduce_emi';
-
-export interface PrepaymentInput {
-  amount_paise: number;
-  mode: PrepaymentMode;
-}
-
-export interface LoanPaymentUpdateInput {
-  on?: string;
-  amount_paise?: number;
-  principal_paise?: number;
-  interest_paise?: number;
-  fees_paise?: number;
-  mode?: string | null;
-  note?: string | null;
-}
-
-export interface CloseLoanInput {
-  on?: string;
-  final_payment_paise?: number;
-  closure_type?: string;
-  note?: string;
-}
-
-export interface LoanUpdateInput {
-  name?: string;
-  lender?: string;
-  owner?: string;
-  type?: LoanType;
-  principal_paise?: number;
-  annual_rate_pct?: string;
-  tenure_months?: number;
-  emi_paise?: number | null;
-  first_due_on?: string | null;
-  start_on?: string | null;
-  maturity_on?: string | null;
-  opening_paid_instalments?: number | null;
-  collateral?: Record<string, unknown>;
-}
-
-export interface LoanPayment {
-  id: number;
-  on: string;
-  amount_paise: number;
-  principal_paise: number;
-  interest_paise: number;
-  fees_paise: number;
-  mode: string | null;
-  note: string | null;
-  is_prepayment: boolean;
-  split_explicit: boolean;
-}
-
-export interface NetWorthAssetLine {
-  category: string;
-  value_paise: number;
-  invested_paise: number;
-  share_pct: string;
-}
-
-export interface NetWorth {
-  household_id: number;
-  assets_paise: number;
-  liabilities_paise: number;
-  net_worth_paise: number;
-  invested_paise: number;
-  monthly_emi_paise: number;
-  monthly_income_paise: number;
-  emi_ratio_pct: string | null;
-  asset_lines: NetWorthAssetLine[];
-  portfolio_xirr_pct: string | null;
-  xirr_asset_count: number;
-  asset_count: number;
-}
-
-export type PolicyCategory = 'life' | 'health' | 'vehicle' | 'other';
-export type PremiumFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
-
-export interface Policy {
-  id: number;
-  category: string;
-  name: string;
-  owner: string | null;
-  insurer: string | null;
-  policy_no: string | null;
-  covered: string | null;
-  sum_insured_paise: number | null;
-  premium_paise: number;
-  frequency: string;
-  next_due_on: string | null;
-  status: string;
-}
-
-export interface PolicyCreateInput {
-  name: string;
-  category: PolicyCategory;
-  owner?: string | null;
-  insurer?: string;
-  policy_no?: string;
-  covered?: string;
-  premium_paise?: number;
-  frequency?: PremiumFrequency;
-  next_due_on?: string;
-}
-
-export interface PolicyUpdateInput {
-  name?: string;
-  category?: PolicyCategory;
-  owner?: string | null;
-  insurer?: string;
-  policy_no?: string;
-  covered?: string;
-  premium_paise?: number;
-  frequency?: PremiumFrequency;
-  next_due_on?: string | null;
-  status?: string;
-}
-
-export interface PremiumInput {
-  amount_paise: number;
-  on?: string;
-  period_covered?: string;
-  note?: string;
-}
-
-export interface Income {
-  month: string;
-  owner: string | null;
-  take_home_paise: number;
-}
-
-export interface Snapshot {
-  id: number;
-  month: string;
-  source: string;
-  assets_paise: number;
-  liabilities_paise: number;
-  net_worth_paise: number;
-  invested_paise: number;
-  note: string | null;
-  locked: boolean;
-}
-
-export interface Activity {
-  id: number;
-  occurred_at: string;
-  actor: string | null;
-  source: string;
-  action: string;
-  summary: string;
-  entity_type: string | null;
-  entity_id: number | null;
-}
-
-export type UpcomingKind =
-  | 'emi'
-  | 'insurance_premium'
-  | 'loan_maturity'
-  | 'gold_loan_maturity';
-
-export interface UpcomingItem {
-  kind: UpcomingKind;
-  title: string;
-  due_date: string;
-  days_until: number;
-  overdue: boolean;
-  amount_paise: number | null;
-  source_type: 'loan' | 'insurance_policy';
-  source_id: number;
-  loan_id: number | null;
-  policy_id: number | null;
-}
-
-export type ReminderKind =
-  | 'emi'
-  | 'insurance_premium'
-  | 'loan_maturity'
-  | 'gold_loan_maturity'
-  | 'valuation'
-  | 'stale_valuation';
-
-export interface ReminderNotification {
-  id: number;
-  occurred_at: string;
-  kind: ReminderKind;
-  title: string;
-  summary: string;
-  due_date: string | null;
-  days_until: number | null;
-  overdue: boolean;
-  amount_paise: number | null;
-  source_type: string;
-  source_id: number | null;
-  loan_id: number | null;
-  policy_id: number | null;
-  asset_id: number | null;
-  period: string | null;
-}
-
-export interface MetalRates {
-  fetched_at: string;
-  gold24k_per_gram: number | null;
-  gold22k_per_gram: number | null;
-  gold18k_per_gram: number | null;
-  silver999_per_gram: number | null;
-  platinum999_per_gram: number | null;
-  source: string | null;
-  override: boolean;
-}
-
-export type MetalRateKey =
-  | 'gold24k_per_gram'
-  | 'gold22k_per_gram'
-  | 'gold18k_per_gram'
-  | 'silver999_per_gram'
-  | 'platinum999_per_gram';
-
-export type MetalOverrideInput = Partial<Record<MetalRateKey, string>>;
-
-export type ImportMode = 'merge' | 'replace';
-
-export interface ImportResult {
-  mode: ImportMode;
-  household_updated: boolean;
-  imported: Record<string, number>;
-  skipped: Record<string, number>;
-  message: string;
-}
-
-export interface CsvImportIssue {
-  row: number | null;
-  column: string | null;
-  message: string;
-}
-
-export interface CsvImportResult {
-  module: string;
-  dry_run: boolean;
-  valid: boolean;
-  total_rows: number;
-  valid_rows: number;
-  invalid_rows: number;
-  counts: Record<string, number>;
-  warnings: CsvImportIssue[];
-  errors: CsvImportIssue[];
-  message: string;
-}
-
 // --- Endpoints ---
 
 export const api = {
   // Auth
   me: () => request<AuthOut>('/auth/me'),
-  login: (body: { email: string; password: string }) =>
+  login: (body: OpenApi.LoginRequest) =>
     request<AuthOut>('/auth/login', { method: 'POST', body, handle401: false }),
   register: (body: RegisterInput) =>
     request<AuthOut>('/auth/register', { method: 'POST', body, handle401: false }),
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
-  changePassword: (body: { current_password: string; new_password: string }) =>
+  changePassword: (body: OpenApi.PasswordChange) =>
     request<{ status: string }>('/auth/password', { method: 'POST', body }),
-  requestPasswordReset: (body: { email: string }) =>
+  requestPasswordReset: (body: OpenApi.PasswordResetRequest) =>
     request<PasswordResetOut>('/auth/password-reset/request', {
       method: 'POST',
       body,
       handle401: false,
     }),
-  confirmPasswordReset: (body: { token: string; new_password: string }) =>
+  confirmPasswordReset: (body: OpenApi.PasswordResetConfirm) =>
     request<PasswordResetOut>('/auth/password-reset/confirm', {
       method: 'POST',
       body,
@@ -1074,8 +579,8 @@ export const api = {
   // Owners (family members)
   listOwners: () => request<Owner[]>('/owners'),
   createOwner: (name: string) =>
-    request<Owner>('/owners', { method: 'POST', body: { name } }),
-  updateOwner: (id: number, body: { name?: string; active?: boolean }) =>
+    request<Owner>('/owners', { method: 'POST', body: { name } satisfies OpenApi.OwnerCreate }),
+  updateOwner: (id: number, body: OpenApi.OwnerUpdate) =>
     request<Owner>(`/owners/${id}`, { method: 'PATCH', body }),
 
   // Custom views (saved groups of family members)
@@ -1338,12 +843,12 @@ export const api = {
   putIncome: (month: string, takeHomePaise: number, owner: string | null = null) =>
     request<Income>(`/income/${month}`, {
       method: 'PUT',
-      body: { take_home_paise: takeHomePaise, owner },
+      body: { take_home_paise: takeHomePaise, owner } satisfies OpenApi.IncomeUpsert,
     }),
 
   // History & activity
   listHistory: () => request<Snapshot[]>('/history'),
-  createSnapshot: (body: { month: string; note?: string }) =>
+  createSnapshot: (body: OpenApi.SnapshotCreate) =>
     request<Snapshot>('/history/snapshots', { method: 'POST', body }),
   listActivity: (limit = 50) => request<Activity[]>(`/activity?limit=${limit}`),
   listUpcoming: (days?: number) => {
@@ -1378,35 +883,3 @@ export const api = {
       { method: 'POST', rawBody: csv, contentType: 'text/csv; charset=utf-8' },
     ),
 };
-
-export interface OAuthConsentScopeDetail {
-  scope: string;
-  label: string;
-  description: string;
-}
-
-export interface OAuthConsentDetails {
-  client_id: string;
-  client_name: string;
-  redirect_uri: string;
-  resource: string;
-  scopes: string[];
-  scope_details: OAuthConsentScopeDetail[];
-  state: string | null;
-  response_type: string;
-  code_challenge: string;
-  code_challenge_method: string;
-  user: { email: string; name: string };
-}
-
-export interface OAuthConsentDecisionInput {
-  response_type: string;
-  client_id: string;
-  redirect_uri: string;
-  scope?: string | null;
-  state?: string | null;
-  code_challenge: string;
-  code_challenge_method: string;
-  resource?: string | null;
-  decision: 'approve' | 'deny';
-}

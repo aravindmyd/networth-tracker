@@ -1,0 +1,101 @@
+// Compile-time guards for request enums, nullability and dictionary strictness.
+// This file is included by tsconfig.json (npm run typecheck/build); it is not bundled.
+import type {
+  Asset,
+  AssetCreateInput,
+  AssetUpdateInput,
+  Loan,
+  LoanCreateInput,
+  LoanUpdateInput,
+  PolicyCategory,
+  PolicyCreateInput,
+  PolicyUpdateInput,
+  PremiumFrequency,
+} from '../../src/api';
+
+export const policyCategories: PolicyCategory[] = ['life', 'health', 'vehicle', 'other'];
+export const premiumFrequencies: PremiumFrequency[] = [
+  'monthly',
+  'quarterly',
+  'half_yearly',
+  'annual',
+];
+
+// Valid policy payloads.
+export const validPolicyCreate: PolicyCreateInput = {
+  name: 'Term life',
+  category: 'life',
+  frequency: 'annual',
+  owner: null,
+};
+export const validPolicyCreateWithoutFrequency: PolicyCreateInput = {
+  name: 'Health cover',
+  category: 'health',
+};
+export const validPolicyUpdate: PolicyUpdateInput = {
+  category: 'vehicle',
+  frequency: 'monthly',
+  owner: null,
+};
+export const validPolicyUpdateEmpty: PolicyUpdateInput = {};
+
+// Missing or widened policy enums must fail to compile.
+// @ts-expect-error category is required on PolicyCreateInput
+export const policyCreateMissingCategory: PolicyCreateInput = { name: 'Term life' };
+// @ts-expect-error arbitrary category is not PolicyCategory
+export const policyCreateBadCategory: PolicyCreateInput = { name: 'Term life', category: 'travel' };
+// @ts-expect-error arbitrary frequency is not PremiumFrequency
+export const policyCreateBadFrequency: PolicyCreateInput = { name: 'Term life', category: 'life', frequency: 'weekly' };
+// @ts-expect-error category is not nullable on create
+export const policyCreateNullCategory: PolicyCreateInput = { name: 'Term life', category: null };
+// @ts-expect-error arbitrary category is not PolicyCategory on update
+export const policyUpdateBadCategory: PolicyUpdateInput = { category: 'travel' };
+// @ts-expect-error arbitrary frequency is not PremiumFrequency on update
+export const policyUpdateBadFrequency: PolicyUpdateInput = { frequency: 'weekly' };
+// @ts-expect-error category is not nullable on update (prior contract)
+export const policyUpdateNullCategory: PolicyUpdateInput = { category: null };
+// @ts-expect-error frequency is not nullable on update (prior contract)
+export const policyUpdateNullFrequency: PolicyUpdateInput = { frequency: null };
+
+// Dictionary fields must expose unknown values (not any) and preserve prior nullability.
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type DictionaryValue<T> = NonNullable<T> extends Record<string, infer V> ? V : never;
+type Expect<T extends true> = T;
+
+export type AssetDetailsNotAny = Expect<
+  IsAny<DictionaryValue<Asset['details']>> extends false ? true : false
+>;
+export type AssetCreateDetailsNotAny = Expect<
+  IsAny<DictionaryValue<AssetCreateInput['details']>> extends false ? true : false
+>;
+export type AssetUpdateDetailsNotAny = Expect<
+  IsAny<DictionaryValue<AssetUpdateInput['details']>> extends false ? true : false
+>;
+export type LoanCollateralNotAny = Expect<
+  IsAny<DictionaryValue<Loan['collateral']>> extends false ? true : false
+>;
+export type LoanCreateCollateralNotAny = Expect<
+  IsAny<DictionaryValue<LoanCreateInput['collateral']>> extends false ? true : false
+>;
+export type LoanUpdateCollateralNotAny = Expect<
+  IsAny<DictionaryValue<LoanUpdateInput['collateral']>> extends false ? true : false
+>;
+
+export const unknownRecord: Record<string, unknown> = { anyKey: 'value' };
+export const validAssetCreate: AssetCreateInput = {
+  category: 'business',
+  name: 'Shop',
+  details: unknownRecord,
+};
+export const validAssetUpdate: AssetUpdateInput = { details: unknownRecord };
+export const validLoanCreate: LoanCreateInput = {
+  name: 'Home loan',
+  principal_paise: 1000,
+  collateral: unknownRecord,
+};
+export const validLoanUpdate: LoanUpdateInput = { collateral: unknownRecord };
+
+// @ts-expect-error nested details are not nullable on update (prior contract)
+export const nullAssetUpdateDetails: AssetUpdateInput = { details: null };
+// @ts-expect-error collateral is not nullable on update (prior contract)
+export const nullLoanUpdateCollateral: LoanUpdateInput = { collateral: null };

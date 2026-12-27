@@ -117,7 +117,8 @@ Exact columns and relationships are in [`LLD.md` §5](LLD.md#5-data-model).
 
 ```text
 apps/web/src/
-├── api.ts               Typed fetch wrapper, CSRF header, 401 handling, API types
+├── api.ts               Typed fetch wrapper, CSRF header, 401 handling, generated type aliases
+├── generated/api.ts     Generated TypeScript API contracts from openapi.json (do not edit)
 ├── auth.tsx             AuthContext + RequireAuth route guard
 ├── ownerFilter.tsx      Global household/member/custom-view selection (persisted)
 ├── format.ts / labels.ts / metals.ts
@@ -132,7 +133,9 @@ apps/web/public/
 ├── offline.html         Precached offline navigation fallback page
 └── icons/               Branded SVG + PNG icons (192/512/maskable, apple-touch, favicon)
 apps/web/scripts/
-└── stamp-service-worker.mjs  Replaces SW build-version placeholder with a dist content hash
+├── stamp-service-worker.mjs  Replaces SW build-version placeholder with a dist content hash
+└── generate-api.mjs          Regenerates/checks openapi.json-derived TypeScript contracts
+apps/web/openapi.json    Committed snapshot of FastAPI app.openapi() (root scripts/export_openapi.py)
 ```
 
 Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/businesses`,

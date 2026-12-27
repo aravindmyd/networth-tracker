@@ -1,0 +1,2293 @@
+/**
+ * AUTO-GENERATED FILE - DO NOT EDIT.
+ * Source: apps/web/openapi.json, exported from FastAPI app.openapi().
+ * Generator: swagger-typescript-api (data contracts only).
+ * Regenerate with: npm --prefix apps/web run generate:api
+ */
+
+/** ActivityOut */
+export interface ActivityOut {
+  /** Action */
+  action: string;
+  /** Actor */
+  actor: string | null;
+  /** Entity Id */
+  entity_id: number | null;
+  /** Entity Type */
+  entity_type: string | null;
+  /** Id */
+  id: number;
+  /**
+   * Occurred At
+   * @format date-time
+   */
+  occurred_at: string;
+  /** Source */
+  source: string;
+  /** Summary */
+  summary: string;
+}
+
+/** AgentTokenCreate */
+export interface AgentTokenCreate {
+  /** Name */
+  name: string;
+  /** Scope */
+  scope?: string | null;
+  /** Scopes */
+  scopes?: string[] | string | null;
+}
+
+/** AgentTokenCreatedOut */
+export interface AgentTokenCreatedOut {
+  /** Active */
+  active: boolean;
+  /** Id */
+  id: number;
+  /** Last Used At */
+  last_used_at: string | null;
+  /** Name */
+  name: string;
+  /** Revoked */
+  revoked: boolean;
+  /** Scopes */
+  scopes: string[];
+  /** Token */
+  token: string;
+  /**
+   * Token Type
+   * @default "Bearer"
+   */
+  token_type?: string;
+}
+
+/** AgentTokenOut */
+export interface AgentTokenOut {
+  /** Active */
+  active: boolean;
+  /** Id */
+  id: number;
+  /** Last Used At */
+  last_used_at: string | null;
+  /** Name */
+  name: string;
+  /** Revoked */
+  revoked: boolean;
+  /** Scopes */
+  scopes: string[];
+}
+
+/** AssetCategory */
+export type AssetCategory =
+  | "business"
+  | "real_estate"
+  | "nps"
+  | "epf"
+  | "fd"
+  | "rd"
+  | "gold"
+  | "silver"
+  | "jewellery"
+  | "stocks"
+  | "mutual_funds"
+  | "bank"
+  | "cash"
+  | "other";
+
+/** AssetCreate */
+export interface AssetCreate {
+  /** Acquired On */
+  acquired_on?: string | null;
+  category: AssetCategory;
+  /**
+   * Current Value Paise
+   * @default 0
+   */
+  current_value_paise?: number;
+  /** Details */
+  details?: Record<string, any>;
+  /**
+   * Household Id
+   * @default 1
+   */
+  household_id?: number;
+  /**
+   * Invested Paise
+   * @default 0
+   */
+  invested_paise?: number;
+  /**
+   * Monthly Investment Paise
+   * @default 0
+   */
+  monthly_investment_paise?: number;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner Allocations */
+  owner_allocations?: Record<string, number>;
+  /** Valuation On */
+  valuation_on?: string | null;
+}
+
+/** AssetGroup */
+export type AssetGroup =
+  | "all"
+  | "real_estate"
+  | "business"
+  | "equity"
+  | "debt"
+  | "coins"
+  | "jewellery"
+  | "other";
+
+/** AssetImageOut */
+export interface AssetImageOut {
+  /** Asset Id */
+  asset_id: number;
+  /** Content Type */
+  content_type: string;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Id */
+  id: number;
+  /** Original Name */
+  original_name: string;
+  /** Size Bytes */
+  size_bytes: number;
+  /** Sort Order */
+  sort_order: number;
+  /** Url */
+  url: string;
+}
+
+/** AssetOut */
+export interface AssetOut {
+  /** Acquired On */
+  acquired_on: string | null;
+  /** Category */
+  category: string;
+  /**
+   * Current Value Available
+   * @default true
+   */
+  current_value_available?: boolean;
+  /** Current Value Paise */
+  current_value_paise: number;
+  deposit_summary?: DepositSummaryOut | null;
+  /** Details */
+  details?: Record<string, any>;
+  /** Id */
+  id: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /**
+   * Monthly Investment Paise
+   * @default 0
+   */
+  monthly_investment_paise?: number;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes: string | null;
+  /** Owner Allocations */
+  owner_allocations: Record<string, any>;
+  /** Status */
+  status: string;
+  /** Valuation Age Days */
+  valuation_age_days?: number | null;
+  /** Valuation Message */
+  valuation_message?: string | null;
+  /** Valuation On */
+  valuation_on: string | null;
+  /**
+   * Valuation Stale
+   * @default false
+   */
+  valuation_stale?: boolean;
+  /** Xirr Pct */
+  xirr_pct?: string | null;
+}
+
+/**
+ * AssetOwnersUpdate
+ * Ownership split update for an existing asset; ``{}`` means Unassigned.
+ */
+export interface AssetOwnersUpdate {
+  /** Owner Allocations */
+  owner_allocations?: Record<string, number>;
+}
+
+/** AssetStatus */
+export type AssetStatus = "active" | "sold" | "archived";
+
+/** AssetStatusFilter */
+export type AssetStatusFilter = "active" | "sold" | "archived" | "all";
+
+/** AssetUpdate */
+export interface AssetUpdate {
+  /** Acquired On */
+  acquired_on?: string | null;
+  category?: AssetCategory | null;
+  /** Current Value Paise */
+  current_value_paise?: number | null;
+  /** Details */
+  details?: Record<string, any> | null;
+  /** Invested Paise */
+  invested_paise?: number | null;
+  /** Monthly Investment Paise */
+  monthly_investment_paise?: number | null;
+  /** Name */
+  name?: string | null;
+  /** Notes */
+  notes?: string | null;
+  /** Owner Allocations */
+  owner_allocations?: Record<string, number> | null;
+  status?: AssetStatus | null;
+  /** Valuation On */
+  valuation_on?: string | null;
+}
+
+/**
+ * AssetXirrOut
+ * Filtered money-weighted XIRR plus coverage counts for the Assets summary card.
+ */
+export interface AssetXirrOut {
+  /**
+   * Asset Count
+   * @default 0
+   */
+  asset_count?: number;
+  /** Group */
+  group: string;
+  /** Status */
+  status: string;
+  /**
+   * Xirr Applicable
+   * @default true
+   */
+  xirr_applicable?: boolean;
+  /**
+   * Xirr Asset Count
+   * @default 0
+   */
+  xirr_asset_count?: number;
+  /** Xirr Pct */
+  xirr_pct?: string | null;
+}
+
+/** AuthOut */
+export interface AuthOut {
+  /** Csrf Token */
+  csrf_token: string;
+  user: UserOut;
+}
+
+/** BusinessMonthSummaryOut */
+export interface BusinessMonthSummaryOut {
+  /** Closing Capital Paise */
+  closing_capital_paise: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Month */
+  month: string;
+  /** Opening Capital Paise */
+  opening_capital_paise: number;
+  /** Profit Paise */
+  profit_paise: number;
+  /** Profit Taken Paise */
+  profit_taken_paise: number;
+  /** Reinvested Paise */
+  reinvested_paise: number;
+  /** Return Pct */
+  return_pct: string | null;
+  /** Withdrawn Paise */
+  withdrawn_paise: number;
+}
+
+/** BusinessOwnerSummaryOut */
+export interface BusinessOwnerSummaryOut {
+  /** Capital Balance Paise */
+  capital_balance_paise: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Owner */
+  owner: string | null;
+  /** Profit Paise */
+  profit_paise: number;
+  /** Profit Taken Paise */
+  profit_taken_paise: number;
+  /** Reinvested Paise */
+  reinvested_paise: number;
+  /** Simple Return Pct */
+  simple_return_pct: string | null;
+  /** Withdrawn Paise */
+  withdrawn_paise: number;
+  /** Xirr Pct */
+  xirr_pct: string | null;
+}
+
+/** BusinessSummaryOut */
+export interface BusinessSummaryOut {
+  /** By Owner */
+  by_owner: BusinessOwnerSummaryOut[];
+  /** Capital Balance Paise */
+  capital_balance_paise: number;
+  /** Monthly */
+  monthly: BusinessMonthSummaryOut[];
+  /** Simple Return Pct */
+  simple_return_pct: string | null;
+  /** Total Invested Paise */
+  total_invested_paise: number;
+  /** Total Profit Paise */
+  total_profit_paise: number;
+  /** Total Profit Taken Paise */
+  total_profit_taken_paise: number;
+  /** Total Reinvested Paise */
+  total_reinvested_paise: number;
+  /** Total Withdrawn Paise */
+  total_withdrawn_paise: number;
+  /** Transactions */
+  transactions: BusinessTransactionOut[];
+  /** Xirr Pct */
+  xirr_pct: string | null;
+}
+
+/** BusinessTransactionCreate */
+export interface BusinessTransactionCreate {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Kind */
+  kind: "investment" | "profit" | "capital_withdrawal";
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /**
+   * Reinvested Paise
+   * @default 0
+   */
+  reinvested_paise?: number;
+}
+
+/** BusinessTransactionOut */
+export interface BusinessTransactionOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Id */
+  id: number;
+  /** Kind */
+  kind: string;
+  /** Note */
+  note: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Owner */
+  owner: string | null;
+  /** Reinvested Paise */
+  reinvested_paise: number;
+}
+
+/** CloseLoanRequest */
+export interface CloseLoanRequest {
+  /**
+   * Closure Type
+   * @default "normal"
+   */
+  closure_type?: string;
+  /**
+   * Final Payment Paise
+   * @default 0
+   */
+  final_payment_paise?: number;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+}
+
+/** CsvImportIssue */
+export interface CsvImportIssue {
+  /**
+   * Column
+   * Column name for field errors, or null for row-level errors such as a wrong column count.
+   */
+  column?: string | null;
+  /** Message */
+  message: string;
+  /**
+   * Row
+   * CSV row number (header is row 1; blank lines are ignored).
+   */
+  row?: number | null;
+}
+
+/** CsvImportResult */
+export interface CsvImportResult {
+  /** Counts */
+  counts?: Record<string, number>;
+  /** Dry Run */
+  dry_run: boolean;
+  /** Errors */
+  errors?: CsvImportIssue[];
+  /** Invalid Rows */
+  invalid_rows: number;
+  /** Message */
+  message: string;
+  /** Module */
+  module: string;
+  /** Total Rows */
+  total_rows: number;
+  /** Valid */
+  valid: boolean;
+  /** Valid Rows */
+  valid_rows: number;
+  /** Warnings */
+  warnings?: CsvImportIssue[];
+}
+
+/** CustomViewCreate */
+export interface CustomViewCreate {
+  /** Members */
+  members?: string[];
+  /** Name */
+  name: string;
+}
+
+/** CustomViewOut */
+export interface CustomViewOut {
+  /** Id */
+  id: number;
+  /** Members */
+  members: string[];
+  /** Name */
+  name: string;
+}
+
+/** CustomViewUpdate */
+export interface CustomViewUpdate {
+  /** Members */
+  members?: string[] | null;
+  /** Name */
+  name?: string | null;
+}
+
+/**
+ * DepositSummaryOut
+ * Server-computed FD/RD terms, maturity value and accrued value as of today.
+ */
+export interface DepositSummaryOut {
+  /** Accrued Interest Paise */
+  accrued_interest_paise: number;
+  /** Annual Rate Pct */
+  annual_rate_pct: string;
+  /** Compounding Frequency */
+  compounding_frequency: string;
+  /** Current Value Paise */
+  current_value_paise: number;
+  /** Installments Paid */
+  installments_paid?: number | null;
+  /** Installments Total */
+  installments_total?: number | null;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Kind */
+  kind: "fd" | "rd";
+  /**
+   * Maturity On
+   * @format date
+   */
+  maturity_on: string;
+  /** Maturity Value Paise */
+  maturity_value_paise: number;
+  /** Monthly Installment Paise */
+  monthly_installment_paise?: number | null;
+  /** Payout Frequency */
+  payout_frequency: string;
+  /** Principal Paise */
+  principal_paise?: number | null;
+  /** Progress Pct */
+  progress_pct: string;
+  /**
+   * Start On
+   * @format date
+   */
+  start_on: string;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: string;
+  /** Tenure Months */
+  tenure_months: number;
+  /** Total Committed Paise */
+  total_committed_paise: number;
+  /** Total Interest Paise */
+  total_interest_paise: number;
+}
+
+/** DisposalCreate */
+export interface DisposalCreate {
+  /**
+   * Expenses Paise
+   * @default 0
+   */
+  expenses_paise?: number;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /** Proceeds Paise */
+  proceeds_paise: number;
+  /** Quantity Sold */
+  quantity_sold?: string | null;
+}
+
+/** DocumentConfigOut */
+export interface DocumentConfigOut {
+  /** Upload Max Document Batch Bytes */
+  upload_max_document_batch_bytes: number;
+  /** Upload Max Document Bytes */
+  upload_max_document_bytes: number;
+  /** Upload Max Documents Per Entity */
+  upload_max_documents_per_entity: number;
+}
+
+/** DocumentOut */
+export interface DocumentOut {
+  /** Content Type */
+  content_type: string;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Id */
+  id: number;
+  /** Original Name */
+  original_name: string;
+  /** Size Bytes */
+  size_bytes: number;
+  /** Uploaded By */
+  uploaded_by?: string | null;
+  /** Url */
+  url: string;
+}
+
+/** EmiPaidRequest */
+export interface EmiPaidRequest {
+  /** On */
+  on?: string | null;
+}
+
+/** ExportActivity */
+export interface ExportActivity {
+  /** Action */
+  action: string;
+  /** Actor */
+  actor?: string | null;
+  /**
+   * Occurred At
+   * @format date-time
+   */
+  occurred_at: string;
+  /**
+   * Source
+   * @default "web"
+   */
+  source?: string;
+  /** Summary */
+  summary: string;
+}
+
+/** ExportAssetImage */
+export interface ExportAssetImage {
+  /** Content Type */
+  content_type: string;
+  /** Created At */
+  created_at?: string | null;
+  /**
+   * Original Name
+   * @default "image"
+   */
+  original_name?: string;
+  /**
+   * Size Bytes
+   * @default 0
+   */
+  size_bytes?: number;
+  /**
+   * Sort Order
+   * @default 0
+   */
+  sort_order?: number;
+}
+
+/** ExportAsset */
+export interface ExportAssetInput {
+  /** Acquired On */
+  acquired_on?: string | null;
+  /** Business Transactions */
+  business_transactions?: ExportBusinessTransaction[];
+  /** Category */
+  category: string;
+  /**
+   * Current Value Paise
+   * @default 0
+   */
+  current_value_paise?: number;
+  /** Details */
+  details?: Record<string, any>;
+  /** Disposals */
+  disposals?: ExportDisposalInput[];
+  /** Documents */
+  documents?: ExportDocument[];
+  /** Images */
+  images?: ExportAssetImage[];
+  /**
+   * Invested Paise
+   * @default 0
+   */
+  invested_paise?: number;
+  /** Investment Transactions */
+  investment_transactions?: ExportInvestmentTransaction[];
+  /**
+   * Monthly Investment Paise
+   * @default 0
+   */
+  monthly_investment_paise?: number;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner Allocations */
+  owner_allocations?: Record<string, any>;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: string;
+  /** Valuation On */
+  valuation_on?: string | null;
+  /** Valuations */
+  valuations?: ExportValuation[];
+}
+
+/** ExportAsset */
+export interface ExportAssetOutput {
+  /** Acquired On */
+  acquired_on?: string | null;
+  /** Business Transactions */
+  business_transactions?: ExportBusinessTransaction[];
+  /** Category */
+  category: string;
+  /**
+   * Current Value Paise
+   * @default 0
+   */
+  current_value_paise?: number;
+  /** Details */
+  details?: Record<string, any>;
+  /** Disposals */
+  disposals?: ExportDisposalOutput[];
+  /** Documents */
+  documents?: ExportDocument[];
+  /** Images */
+  images?: ExportAssetImage[];
+  /**
+   * Invested Paise
+   * @default 0
+   */
+  invested_paise?: number;
+  /** Investment Transactions */
+  investment_transactions?: ExportInvestmentTransaction[];
+  /**
+   * Monthly Investment Paise
+   * @default 0
+   */
+  monthly_investment_paise?: number;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner Allocations */
+  owner_allocations?: Record<string, any>;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: string;
+  /** Valuation On */
+  valuation_on?: string | null;
+  /** Valuations */
+  valuations?: ExportValuation[];
+}
+
+/** ExportBusinessTransaction */
+export interface ExportBusinessTransaction {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Kind */
+  kind: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Owner */
+  owner?: string | null;
+  /**
+   * Reinvested Paise
+   * @default 0
+   */
+  reinvested_paise?: number;
+}
+
+/** ExportCustomView */
+export interface ExportCustomView {
+  /** Members */
+  members?: string[];
+  /** Name */
+  name: string;
+}
+
+/** ExportDisposal */
+export interface ExportDisposalInput {
+  /**
+   * Cost Basis Paise
+   * @default 0
+   */
+  cost_basis_paise?: number;
+  /**
+   * Expenses Paise
+   * @default 0
+   */
+  expenses_paise?: number;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Proceeds Paise */
+  proceeds_paise: number;
+  /** Quantity Sold */
+  quantity_sold?: number | string | null;
+}
+
+/** ExportDisposal */
+export interface ExportDisposalOutput {
+  /**
+   * Cost Basis Paise
+   * @default 0
+   */
+  cost_basis_paise?: number;
+  /**
+   * Expenses Paise
+   * @default 0
+   */
+  expenses_paise?: number;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Proceeds Paise */
+  proceeds_paise: number;
+  /** Quantity Sold */
+  quantity_sold?: string | null;
+}
+
+/** ExportDocument */
+export interface ExportDocument {
+  /** Content Type */
+  content_type: string;
+  /** Created At */
+  created_at?: string | null;
+  /**
+   * Original Name
+   * @default "document"
+   */
+  original_name?: string;
+  /**
+   * Size Bytes
+   * @default 0
+   */
+  size_bytes?: number;
+  /** Uploaded By */
+  uploaded_by?: string | null;
+}
+
+/** ExportHousehold */
+export interface ExportHousehold {
+  /**
+   * Financial Year Start Month
+   * @default 4
+   */
+  financial_year_start_month?: number;
+  /** Name */
+  name: string;
+  /**
+   * Timezone
+   * @default "Asia/Kolkata"
+   */
+  timezone?: string;
+}
+
+/** ExportIncome */
+export interface ExportIncome {
+  /** Month */
+  month: string;
+  /** Owner */
+  owner?: string | null;
+  /** Take Home Paise */
+  take_home_paise: number;
+}
+
+/** ExportInvestmentTransaction */
+export interface ExportInvestmentTransaction {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Kind */
+  kind: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+}
+
+/** ExportLoan */
+export interface ExportLoanInput {
+  /** Annual Rate Pct */
+  annual_rate_pct: number | string;
+  /** Base Emi Paise */
+  base_emi_paise?: number | null;
+  /** Base Tenure Months */
+  base_tenure_months?: number | null;
+  /** Closed On */
+  closed_on?: string | null;
+  /** Closure Type */
+  closure_type?: string | null;
+  /** Collateral */
+  collateral?: Record<string, any>;
+  /** Documents */
+  documents?: ExportDocument[];
+  /**
+   * Emi Paise
+   * @default 0
+   */
+  emi_paise?: number;
+  /** First Due On */
+  first_due_on?: string | null;
+  /** Lender */
+  lender?: string | null;
+  /** Maturity On */
+  maturity_on?: string | null;
+  /** Name */
+  name: string;
+  /**
+   * Opening Paid Instalments
+   * @default 0
+   */
+  opening_paid_instalments?: number;
+  /**
+   * Outstanding Principal Paise
+   * @default 0
+   */
+  outstanding_principal_paise?: number;
+  /** Owner */
+  owner?: string | null;
+  /** Payments */
+  payments?: ExportLoanPayment[];
+  /** Principal Paise */
+  principal_paise: number;
+  /**
+   * Remaining Total Paise
+   * @default 0
+   */
+  remaining_total_paise?: number;
+  /** Schedule */
+  schedule?: ExportScheduleItem[];
+  /** Start On */
+  start_on?: string | null;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: string;
+  /**
+   * Tenure Months
+   * @default 0
+   */
+  tenure_months?: number;
+  /**
+   * Type
+   * @default "personal"
+   */
+  type?: string;
+}
+
+/** ExportLoan */
+export interface ExportLoanOutput {
+  /** Annual Rate Pct */
+  annual_rate_pct: string;
+  /** Base Emi Paise */
+  base_emi_paise?: number | null;
+  /** Base Tenure Months */
+  base_tenure_months?: number | null;
+  /** Closed On */
+  closed_on?: string | null;
+  /** Closure Type */
+  closure_type?: string | null;
+  /** Collateral */
+  collateral?: Record<string, any>;
+  /** Documents */
+  documents?: ExportDocument[];
+  /**
+   * Emi Paise
+   * @default 0
+   */
+  emi_paise?: number;
+  /** First Due On */
+  first_due_on?: string | null;
+  /** Lender */
+  lender?: string | null;
+  /** Maturity On */
+  maturity_on?: string | null;
+  /** Name */
+  name: string;
+  /**
+   * Opening Paid Instalments
+   * @default 0
+   */
+  opening_paid_instalments?: number;
+  /**
+   * Outstanding Principal Paise
+   * @default 0
+   */
+  outstanding_principal_paise?: number;
+  /** Owner */
+  owner?: string | null;
+  /** Payments */
+  payments?: ExportLoanPayment[];
+  /** Principal Paise */
+  principal_paise: number;
+  /**
+   * Remaining Total Paise
+   * @default 0
+   */
+  remaining_total_paise?: number;
+  /** Schedule */
+  schedule?: ExportScheduleItem[];
+  /** Start On */
+  start_on?: string | null;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: string;
+  /**
+   * Tenure Months
+   * @default 0
+   */
+  tenure_months?: number;
+  /**
+   * Type
+   * @default "personal"
+   */
+  type?: string;
+}
+
+/** ExportLoanPayment */
+export interface ExportLoanPayment {
+  /** Amount Paise */
+  amount_paise: number;
+  /**
+   * Fees Paise
+   * @default 0
+   */
+  fees_paise?: number;
+  /**
+   * Interest Paise
+   * @default 0
+   */
+  interest_paise?: number;
+  /**
+   * Is Prepayment
+   * @default false
+   */
+  is_prepayment?: boolean;
+  /** Mode */
+  mode?: string | null;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /**
+   * Principal Paise
+   * @default 0
+   */
+  principal_paise?: number;
+  /** Recast Snapshot */
+  recast_snapshot?: Record<string, any> | null;
+  /**
+   * Split Explicit
+   * @default false
+   */
+  split_explicit?: boolean;
+}
+
+/** ExportOwner */
+export interface ExportOwner {
+  /**
+   * Active
+   * @default true
+   */
+  active?: boolean;
+  /** Name */
+  name: string;
+}
+
+/** ExportPayload */
+export interface ExportPayloadInput {
+  /** Activity */
+  activity?: ExportActivity[];
+  /** Assets */
+  assets?: ExportAssetInput[];
+  /** Custom Views */
+  custom_views?: ExportCustomView[];
+  /** Exported At */
+  exported_at?: string | null;
+  /** Format */
+  format: string;
+  household: ExportHousehold;
+  /** Income */
+  income?: ExportIncome[];
+  /** Insurance Policies */
+  insurance_policies?: ExportPolicy[];
+  /** Loans */
+  loans?: ExportLoanInput[];
+  /** Owners */
+  owners?: ExportOwner[];
+  /** Snapshots */
+  snapshots?: ExportSnapshot[];
+  /** Version */
+  version: number;
+}
+
+/** ExportPayload */
+export interface ExportPayloadOutput {
+  /** Activity */
+  activity?: ExportActivity[];
+  /** Assets */
+  assets?: ExportAssetOutput[];
+  /** Custom Views */
+  custom_views?: ExportCustomView[];
+  /** Exported At */
+  exported_at?: string | null;
+  /** Format */
+  format: string;
+  household: ExportHousehold;
+  /** Income */
+  income?: ExportIncome[];
+  /** Insurance Policies */
+  insurance_policies?: ExportPolicy[];
+  /** Loans */
+  loans?: ExportLoanOutput[];
+  /** Owners */
+  owners?: ExportOwner[];
+  /** Snapshots */
+  snapshots?: ExportSnapshot[];
+  /** Version */
+  version: number;
+}
+
+/** ExportPolicy */
+export interface ExportPolicy {
+  /** Category */
+  category: string;
+  /** Covered */
+  covered?: string | null;
+  /** Documents */
+  documents?: ExportDocument[];
+  /** Due Rule */
+  due_rule?: Record<string, any>;
+  /**
+   * Frequency
+   * @default "annual"
+   */
+  frequency?: string;
+  /** Insurer */
+  insurer?: string | null;
+  /** Name */
+  name: string;
+  /** Next Due On */
+  next_due_on?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Policy No */
+  policy_no?: string | null;
+  /**
+   * Premium Paise
+   * @default 0
+   */
+  premium_paise?: number;
+  /** Premiums */
+  premiums?: ExportPremiumPayment[];
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: string;
+  /** Sum Insured Paise */
+  sum_insured_paise?: number | null;
+}
+
+/** ExportPremiumPayment */
+export interface ExportPremiumPayment {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Period Covered */
+  period_covered?: string | null;
+}
+
+/** ExportScheduleItem */
+export interface ExportScheduleItem {
+  /** Balance Paise */
+  balance_paise: number;
+  /** Due On */
+  due_on?: string | null;
+  /** Emi Paise */
+  emi_paise: number;
+  /** Interest Paise */
+  interest_paise: number;
+  /** Number */
+  number: number;
+  /** Principal Paise */
+  principal_paise: number;
+}
+
+/** ExportSnapshot */
+export interface ExportSnapshot {
+  /** Assets Paise */
+  assets_paise: number;
+  /**
+   * Invested Paise
+   * @default 0
+   */
+  invested_paise?: number;
+  /** Liabilities Paise */
+  liabilities_paise: number;
+  /**
+   * Locked
+   * @default false
+   */
+  locked?: boolean;
+  /** Month */
+  month: string;
+  /** Net Worth Paise */
+  net_worth_paise: number;
+  /** Note */
+  note?: string | null;
+  /**
+   * Source
+   * @default "manual"
+   */
+  source?: string;
+}
+
+/** ExportValuation */
+export interface ExportValuation {
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /**
+   * Source
+   * @default "manual"
+   */
+  source?: string;
+  /** Value Paise */
+  value_paise: number;
+}
+
+/** HTTPValidationError */
+export interface HTTPValidationError {
+  /** Detail */
+  detail?: ValidationError[];
+}
+
+/** HouseholdOut */
+export interface HouseholdOut {
+  /** Financial Year Start Month */
+  financial_year_start_month: number;
+  /** Id */
+  id: number;
+  /** Name */
+  name: string;
+  /** Timezone */
+  timezone: string;
+}
+
+/** HouseholdUpdate */
+export interface HouseholdUpdate {
+  /** Financial Year Start Month */
+  financial_year_start_month?: number | null;
+  /** Name */
+  name?: string | null;
+  /** Timezone */
+  timezone?: string | null;
+}
+
+/** ImportResult */
+export interface ImportResult {
+  /** Household Updated */
+  household_updated: boolean;
+  /** Imported */
+  imported: Record<string, number>;
+  /** Message */
+  message: string;
+  /** Mode */
+  mode: "merge" | "replace";
+  /** Skipped */
+  skipped: Record<string, number>;
+}
+
+/** IncomeOut */
+export interface IncomeOut {
+  /** Month */
+  month: string;
+  /** Owner */
+  owner: string | null;
+  /** Take Home Paise */
+  take_home_paise: number;
+}
+
+/** IncomeUpsert */
+export interface IncomeUpsert {
+  /** Owner */
+  owner?: string | null;
+  /** Take Home Paise */
+  take_home_paise: number;
+}
+
+/** InvestmentLedgerReconciliationOut */
+export interface InvestmentLedgerReconciliationOut {
+  /** Contributions Difference Paise */
+  contributions_difference_paise: number;
+  /** Gain Difference Paise */
+  gain_difference_paise: number;
+  /** Invested Difference Paise */
+  invested_difference_paise: number;
+  /** Member Current Value Total Paise */
+  member_current_value_total_paise: number;
+  /** Member Invested Total Paise */
+  member_invested_total_paise: number;
+  /** Reconciles */
+  reconciles: boolean;
+  /** Redemptions Difference Paise */
+  redemptions_difference_paise: number;
+  /** Share Total Pct */
+  share_total_pct: string;
+  /** Unallocated Share Pct */
+  unallocated_share_pct: string;
+  /** Value Difference Paise */
+  value_difference_paise: number;
+}
+
+/** InvestmentLedgerTotalsOut */
+export interface InvestmentLedgerTotalsOut {
+  /** Current Value Paise */
+  current_value_paise: number;
+  /** Gain Paise */
+  gain_paise: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Simple Return Pct */
+  simple_return_pct: string | null;
+  /** Total Contributions Paise */
+  total_contributions_paise: number;
+  /** Total Realised Gain Paise */
+  total_realised_gain_paise: number;
+  /** Total Redemptions Paise */
+  total_redemptions_paise: number;
+  /** Xirr Cash Flow Count */
+  xirr_cash_flow_count: number;
+  /** Xirr Covered */
+  xirr_covered: boolean;
+  /** Xirr Pct */
+  xirr_pct: string | null;
+}
+
+/** InvestmentMemberLedgerOut */
+export interface InvestmentMemberLedgerOut {
+  /** Current Value Paise */
+  current_value_paise: number;
+  /** Gain Paise */
+  gain_paise: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Owner */
+  owner: string;
+  /** Owner Active */
+  owner_active: boolean;
+  /** Share Pct */
+  share_pct: string;
+  /** Simple Return Pct */
+  simple_return_pct: string | null;
+  /** Total Contributions Paise */
+  total_contributions_paise: number;
+  /** Total Realised Gain Paise */
+  total_realised_gain_paise: number;
+  /** Total Redemptions Paise */
+  total_redemptions_paise: number;
+  /** Transactions */
+  transactions: InvestmentTransactionOut[];
+  /** Xirr Cash Flow Count */
+  xirr_cash_flow_count: number;
+  /** Xirr Covered */
+  xirr_covered: boolean;
+  /** Xirr Pct */
+  xirr_pct: string | null;
+}
+
+/** InvestmentMemberLedgersOut */
+export interface InvestmentMemberLedgersOut {
+  /**
+   * As Of
+   * @format date
+   */
+  as_of: string;
+  /** Asset Id */
+  asset_id: number;
+  /** Asset Name */
+  asset_name: string;
+  /** Category */
+  category: string;
+  /** Filtered Owner */
+  filtered_owner: string | null;
+  household: InvestmentLedgerTotalsOut;
+  /** Member Count */
+  member_count: number;
+  /** Members */
+  members: InvestmentMemberLedgerOut[];
+  /** Ownership State */
+  ownership_state: "unassigned" | "allocated" | "partial" | "over_allocated";
+  reconciliation: InvestmentLedgerReconciliationOut;
+  /** Status */
+  status: string;
+  /** Xirr Member Count */
+  xirr_member_count: number;
+}
+
+/** InvestmentSummaryOut */
+export interface InvestmentSummaryOut {
+  /** Current Value Paise */
+  current_value_paise: number;
+  /** Gain Paise */
+  gain_paise: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Current-month state of an investment account's optional fixed monthly plan. */
+  monthly_plan: MonthlyInvestmentPlanOut;
+  /** Simple Return Pct */
+  simple_return_pct: string | null;
+  /** Total Contributions Paise */
+  total_contributions_paise: number;
+  /** Total Realised Gain Paise */
+  total_realised_gain_paise: number;
+  /** Total Redemptions Paise */
+  total_redemptions_paise: number;
+  /** Transactions */
+  transactions: InvestmentTransactionOut[];
+  /** Xirr Pct */
+  xirr_pct: string | null;
+}
+
+/** InvestmentTransactionCreate */
+export interface InvestmentTransactionCreate {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Kind */
+  kind: "investment" | "redemption" | "value_update";
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+}
+
+/** InvestmentTransactionOut */
+export interface InvestmentTransactionOut {
+  /** Amount Delta Paise */
+  amount_delta_paise: number;
+  /** Amount Paise */
+  amount_paise: number;
+  /** Id */
+  id: number;
+  /** Invested After Paise */
+  invested_after_paise: number;
+  /** Kind */
+  kind: string;
+  /** Note */
+  note: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Realised Gain Paise */
+  realised_gain_paise: number;
+  /** Value After Paise */
+  value_after_paise: number;
+}
+
+/** LoanCreate */
+export interface LoanCreate {
+  /**
+   * Annual Rate Pct
+   * @default "0"
+   */
+  annual_rate_pct?: string;
+  /** Collateral */
+  collateral?: Record<string, any>;
+  /** Emi Paise */
+  emi_paise?: number | null;
+  /** First Due On */
+  first_due_on?: string | null;
+  /**
+   * Household Id
+   * @default 1
+   */
+  household_id?: number;
+  /** Lender */
+  lender?: string | null;
+  /** Maturity On */
+  maturity_on?: string | null;
+  /** Name */
+  name: string;
+  /** Opening Paid Instalments */
+  opening_paid_instalments?: number | null;
+  /** Owner */
+  owner?: string | null;
+  /** Principal Paise */
+  principal_paise: number;
+  /** Start On */
+  start_on?: string | null;
+  /**
+   * Tenure Months
+   * @min 0
+   * @max 1200
+   * @default 0
+   */
+  tenure_months?: number;
+  /** @default "personal" */
+  type?: LoanType;
+}
+
+/** LoanOut */
+export interface LoanOut {
+  /** Annual Rate Pct */
+  annual_rate_pct: number;
+  /** Closed On */
+  closed_on: string | null;
+  /** Closure Type */
+  closure_type: string | null;
+  /** Collateral */
+  collateral: Record<string, any>;
+  /** Emi Paise */
+  emi_paise: number;
+  /** First Due On */
+  first_due_on: string | null;
+  /**
+   * Has Legacy Prepayment
+   * @default false
+   */
+  has_legacy_prepayment?: boolean;
+  /** Id */
+  id: number;
+  /** Last Payment On */
+  last_payment_on?: string | null;
+  /** Lender */
+  lender: string | null;
+  /** Maturity On */
+  maturity_on: string | null;
+  /** Name */
+  name: string;
+  /** Opening Paid Instalments */
+  opening_paid_instalments: number;
+  /** Outstanding Principal Paise */
+  outstanding_principal_paise: number;
+  /** Owner */
+  owner: string | null;
+  /** Principal Paise */
+  principal_paise: number;
+  /** Remaining Total Paise */
+  remaining_total_paise: number;
+  /** Start On */
+  start_on: string | null;
+  /** Status */
+  status: string;
+  /** Tenure Months */
+  tenure_months: number;
+  /** Type */
+  type: string;
+}
+
+/** LoanType */
+export type LoanType = "personal" | "shop" | "gold" | "other";
+
+/** LoanUpdate */
+export interface LoanUpdate {
+  /** Annual Rate Pct */
+  annual_rate_pct?: string | null;
+  /** Collateral */
+  collateral?: Record<string, any> | null;
+  /** Emi Paise */
+  emi_paise?: number | null;
+  /** First Due On */
+  first_due_on?: string | null;
+  /** Lender */
+  lender?: string | null;
+  /** Maturity On */
+  maturity_on?: string | null;
+  /** Name */
+  name?: string | null;
+  /** Opening Paid Instalments */
+  opening_paid_instalments?: number | null;
+  /** Owner */
+  owner?: string | null;
+  /** Principal Paise */
+  principal_paise?: number | null;
+  /** Start On */
+  start_on?: string | null;
+  /** Tenure Months */
+  tenure_months?: number | null;
+  type?: LoanType | null;
+}
+
+/** LoginRequest */
+export interface LoginRequest {
+  /**
+   * Email
+   * @maxLength 254
+   */
+  email: string;
+  /**
+   * Password
+   * @format password
+   * @minLength 1
+   * @maxLength 128
+   */
+  password: string;
+}
+
+/** MetalPurchaseCreate */
+export interface MetalPurchaseCreate {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Grams */
+  grams: number | string;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+}
+
+/** MetalRateOut */
+export interface MetalRateOut {
+  /** Gold18K Per Gram */
+  gold18k_per_gram: number | null;
+  /** Gold22K Per Gram */
+  gold22k_per_gram: number | null;
+  /** Gold24K Per Gram */
+  gold24k_per_gram: number | null;
+  /** Platinum999 Per Gram */
+  platinum999_per_gram?: number | null;
+  /** Silver999 Per Gram */
+  silver999_per_gram: number | null;
+  /**
+   * Fetched At
+   * @format date-time
+   */
+  fetched_at: string;
+  /** Override */
+  override: boolean;
+  /** Source */
+  source: string | null;
+}
+
+/** MetalRateOverride */
+export interface MetalRateOverride {
+  /** Gold18K Per Gram */
+  gold18k_per_gram?: string | null;
+  /** Gold22K Per Gram */
+  gold22k_per_gram?: string | null;
+  /** Gold24K Per Gram */
+  gold24k_per_gram?: string | null;
+  /** Platinum999 Per Gram */
+  platinum999_per_gram?: string | null;
+  /** Silver999 Per Gram */
+  silver999_per_gram?: string | null;
+}
+
+/**
+ * MonthlyInvestmentPlanOut
+ * Current-month state of an investment account's optional fixed monthly plan.
+ */
+export interface MonthlyInvestmentPlanOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Month */
+  month: string;
+  /** Recorded On */
+  recorded_on?: string | null;
+  /** Recorded Paise */
+  recorded_paise?: number | null;
+  /** Recorded Transaction Id */
+  recorded_transaction_id?: number | null;
+  /** Source */
+  source?: "auto" | "manual" | null;
+  /** Status */
+  status: "unset" | "inactive" | "pending" | "recorded" | "skipped";
+}
+
+/** NetWorthAssetLine */
+export interface NetWorthAssetLine {
+  /** Category */
+  category: string;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Share Pct */
+  share_pct: string;
+  /** Value Paise */
+  value_paise: number;
+}
+
+/** NetWorthOut */
+export interface NetWorthOut {
+  /**
+   * Asset Count
+   * @default 0
+   */
+  asset_count?: number;
+  /** Asset Lines */
+  asset_lines: NetWorthAssetLine[];
+  /** Assets Paise */
+  assets_paise: number;
+  /** Emi Ratio Pct */
+  emi_ratio_pct: string | null;
+  /** Household Id */
+  household_id: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Liabilities Paise */
+  liabilities_paise: number;
+  /** Monthly Emi Paise */
+  monthly_emi_paise: number;
+  /** Monthly Income Paise */
+  monthly_income_paise: number;
+  /** Net Worth Paise */
+  net_worth_paise: number;
+  /** Portfolio Xirr Pct */
+  portfolio_xirr_pct?: string | null;
+  /**
+   * Xirr Asset Count
+   * @default 0
+   */
+  xirr_asset_count?: number;
+}
+
+/** NotificationOut */
+export interface NotificationOut {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Asset Id */
+  asset_id?: number | null;
+  /** Days Until */
+  days_until?: number | null;
+  /** Due Date */
+  due_date?: string | null;
+  /** Id */
+  id: number;
+  kind: ReminderKind;
+  /** Loan Id */
+  loan_id?: number | null;
+  /**
+   * Occurred At
+   * @format date-time
+   */
+  occurred_at: string;
+  /**
+   * Overdue
+   * @default false
+   */
+  overdue?: boolean;
+  /** Period */
+  period?: string | null;
+  /** Policy Id */
+  policy_id?: number | null;
+  /** Source Id */
+  source_id?: number | null;
+  /** Source Type */
+  source_type: string;
+  /** Summary */
+  summary: string;
+  /** Title */
+  title: string;
+}
+
+/** OAuthConsentDecision */
+export interface OAuthConsentDecision {
+  /** Client Id */
+  client_id: string;
+  /** Code Challenge */
+  code_challenge: string;
+  /**
+   * Code Challenge Method
+   * @default "S256"
+   */
+  code_challenge_method?: string;
+  /** Decision */
+  decision: "approve" | "deny";
+  /** Redirect Uri */
+  redirect_uri: string;
+  /** Resource */
+  resource?: string | null;
+  /**
+   * Response Type
+   * @default "code"
+   */
+  response_type?: string;
+  /** Scope */
+  scope?: string | null;
+  /** State */
+  state?: string | null;
+}
+
+/** OwnerCreate */
+export interface OwnerCreate {
+  /** Name */
+  name: string;
+}
+
+/** OwnerOut */
+export interface OwnerOut {
+  /** Active */
+  active: boolean;
+  /** Id */
+  id: number;
+  /** Name */
+  name: string;
+}
+
+/** OwnerUpdate */
+export interface OwnerUpdate {
+  /** Active */
+  active?: boolean | null;
+  /** Name */
+  name?: string | null;
+}
+
+/** PasswordChange */
+export interface PasswordChange {
+  /**
+   * Current Password
+   * @format password
+   * @minLength 1
+   * @maxLength 128
+   */
+  current_password: string;
+  /**
+   * New Password
+   * @format password
+   * @minLength 12
+   * @maxLength 128
+   */
+  new_password: string;
+}
+
+/** PasswordResetConfirm */
+export interface PasswordResetConfirm {
+  /**
+   * New Password
+   * @format password
+   * @minLength 12
+   * @maxLength 128
+   */
+  new_password: string;
+  /**
+   * Token
+   * @minLength 1
+   * @maxLength 512
+   */
+  token: string;
+}
+
+/** PasswordResetOut */
+export interface PasswordResetOut {
+  /** Message */
+  message: string;
+  /**
+   * Status
+   * @default "ok"
+   */
+  status?: string;
+}
+
+/** PasswordResetRequest */
+export interface PasswordResetRequest {
+  /**
+   * Email
+   * @minLength 1
+   * @maxLength 254
+   */
+  email: string;
+}
+
+/** PaymentCreate */
+export interface PaymentCreate {
+  /** Amount Paise */
+  amount_paise: number;
+  /**
+   * Fees Paise
+   * @default 0
+   */
+  fees_paise?: number;
+  /** Interest Paise */
+  interest_paise?: number | null;
+  /** Mode */
+  mode?: string | null;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /** Principal Paise */
+  principal_paise?: number | null;
+}
+
+/** PaymentOut */
+export interface PaymentOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Fees Paise */
+  fees_paise: number;
+  /** Id */
+  id: number;
+  /** Interest Paise */
+  interest_paise: number;
+  /** Is Prepayment */
+  is_prepayment: boolean;
+  /** Mode */
+  mode: string | null;
+  /** Note */
+  note: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Principal Paise */
+  principal_paise: number;
+  /**
+   * Split Explicit
+   * @default false
+   */
+  split_explicit?: boolean;
+}
+
+/** PaymentUpdate */
+export interface PaymentUpdate {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Fees Paise */
+  fees_paise?: number | null;
+  /** Interest Paise */
+  interest_paise?: number | null;
+  /** Mode */
+  mode?: string | null;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /** Principal Paise */
+  principal_paise?: number | null;
+}
+
+/** PolicyCreate */
+export interface PolicyCreate {
+  /**
+   * Category
+   * @default "life"
+   */
+  category?: string;
+  /** Covered */
+  covered?: string | null;
+  /** Due Rule */
+  due_rule?: Record<string, any>;
+  /**
+   * Frequency
+   * @default "annual"
+   */
+  frequency?: string;
+  /**
+   * Household Id
+   * @default 1
+   */
+  household_id?: number;
+  /** Insurer */
+  insurer?: string | null;
+  /** Name */
+  name: string;
+  /** Next Due On */
+  next_due_on?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Policy No */
+  policy_no?: string | null;
+  /**
+   * Premium Paise
+   * @default 0
+   */
+  premium_paise?: number;
+  /** Sum Insured Paise */
+  sum_insured_paise?: number | null;
+}
+
+/** PolicyOut */
+export interface PolicyOut {
+  /** Category */
+  category: string;
+  /** Covered */
+  covered: string | null;
+  /** Frequency */
+  frequency: string;
+  /** Id */
+  id: number;
+  /** Insurer */
+  insurer: string | null;
+  /** Name */
+  name: string;
+  /** Next Due On */
+  next_due_on: string | null;
+  /** Owner */
+  owner: string | null;
+  /** Policy No */
+  policy_no: string | null;
+  /** Premium Paise */
+  premium_paise: number;
+  /** Status */
+  status: string;
+  /** Sum Insured Paise */
+  sum_insured_paise: number | null;
+}
+
+/** PolicyUpdate */
+export interface PolicyUpdate {
+  /** Category */
+  category?: string | null;
+  /** Covered */
+  covered?: string | null;
+  /** Due Rule */
+  due_rule?: Record<string, any> | null;
+  /** Frequency */
+  frequency?: string | null;
+  /** Insurer */
+  insurer?: string | null;
+  /** Name */
+  name?: string | null;
+  /** Next Due On */
+  next_due_on?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Policy No */
+  policy_no?: string | null;
+  /** Premium Paise */
+  premium_paise?: number | null;
+  /** Status */
+  status?: string | null;
+  /** Sum Insured Paise */
+  sum_insured_paise?: number | null;
+}
+
+/** PremiumCreate */
+export interface PremiumCreate {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /** Period Covered */
+  period_covered?: string | null;
+}
+
+/** PremiumPaymentOut */
+export interface PremiumPaymentOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Id */
+  id: number;
+  /** Note */
+  note: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Period Covered */
+  period_covered: string | null;
+}
+
+/** PrepaymentCreate */
+export interface PrepaymentCreate {
+  /** Amount Paise */
+  amount_paise: number;
+  /**
+   * Mode
+   * @maxLength 40
+   * @default "reduce_tenure"
+   */
+  mode?: string;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+}
+
+/** RegisterRequest */
+export interface RegisterRequest {
+  /**
+   * Email
+   * @maxLength 254
+   */
+  email: string;
+  /**
+   * Household Name
+   * @maxLength 120
+   * @default "Household"
+   */
+  household_name?: string;
+  /**
+   * Name
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+  /**
+   * Password
+   * @format password
+   * @minLength 12
+   * @maxLength 128
+   */
+  password: string;
+}
+
+/** ReminderKind */
+export type ReminderKind =
+  | "emi"
+  | "insurance_premium"
+  | "loan_maturity"
+  | "gold_loan_maturity"
+  | "valuation"
+  | "stale_valuation";
+
+/** ScheduleItemOut */
+export interface ScheduleItemOut {
+  /** Balance Paise */
+  balance_paise: number;
+  /** Due On */
+  due_on: string | null;
+  /** Emi Paise */
+  emi_paise: number;
+  /** Interest Paise */
+  interest_paise: number;
+  /** Number */
+  number: number;
+  /** Principal Paise */
+  principal_paise: number;
+}
+
+/** SessionOut */
+export interface SessionOut {
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Current */
+  current: boolean;
+  /**
+   * Expires At
+   * @format date-time
+   */
+  expires_at: string;
+  /** Id */
+  id: number;
+  /** Ip */
+  ip: string | null;
+  /** Revoked At */
+  revoked_at: string | null;
+  /** User Agent */
+  user_agent: string | null;
+}
+
+/** SnapshotCreate */
+export interface SnapshotCreate {
+  /** Month */
+  month: string;
+  /** Note */
+  note?: string | null;
+}
+
+/** SnapshotOut */
+export interface SnapshotOut {
+  /** Assets Paise */
+  assets_paise: number;
+  /** Id */
+  id: number;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Liabilities Paise */
+  liabilities_paise: number;
+  /** Locked */
+  locked: boolean;
+  /** Month */
+  month: string;
+  /** Net Worth Paise */
+  net_worth_paise: number;
+  /** Note */
+  note: string | null;
+  /** Source */
+  source: string;
+}
+
+/** UpcomingItemOut */
+export interface UpcomingItemOut {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Days Until */
+  days_until: number;
+  /**
+   * Due Date
+   * @format date
+   */
+  due_date: string;
+  kind: UpcomingKind;
+  /** Loan Id */
+  loan_id?: number | null;
+  /** Overdue */
+  overdue: boolean;
+  /** Policy Id */
+  policy_id?: number | null;
+  /** Source Id */
+  source_id: number;
+  /** Source Type */
+  source_type: "loan" | "insurance_policy";
+  /** Title */
+  title: string;
+}
+
+/** UpcomingKind */
+export type UpcomingKind =
+  | "emi"
+  | "insurance_premium"
+  | "loan_maturity"
+  | "gold_loan_maturity";
+
+/** UploadConfigOut */
+export interface UploadConfigOut {
+  /** Upload Max Image Bytes */
+  upload_max_image_bytes: number;
+  /** Upload Max Images Per Asset */
+  upload_max_images_per_asset: number;
+}
+
+/** UserOut */
+export interface UserOut {
+  /** Email */
+  email: string;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Name */
+  name: string;
+  /** Role */
+  role: string;
+}
+
+/** ValidationError */
+export interface ValidationError {
+  /** Context */
+  ctx?: object;
+  /** Input */
+  input?: any;
+  /** Location */
+  loc: (string | number)[];
+  /** Message */
+  msg: string;
+  /** Error Type */
+  type: string;
+}
+
+/** ValuationCreate */
+export interface ValuationCreate {
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /**
+   * Source
+   * @default "manual"
+   */
+  source?: string;
+  /** Value Paise */
+  value_paise: number;
+}
+
+/** ValuationOut */
+export interface ValuationOut {
+  /** Id */
+  id: number;
+  /** Note */
+  note: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Source */
+  source: string;
+  /** Value Paise */
+  value_paise: number;
+}
