@@ -14,6 +14,7 @@ import {
   type PrepaymentMode,
   type ScheduleItem,
 } from '../api';
+import { ConfirmPanel } from '../components/ConfirmPanel';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import {
   ErrorBlock,
@@ -106,16 +107,8 @@ export default function LoanDetailPage() {
   const paymentHeadingRef = useRef<HTMLHeadingElement>(null);
   const paymentTriggerIdRef = useRef<string | null>(null);
   const editTriggerIdRef = useRef<string | null>(null);
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
   const detailPanelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!confirmRemove) return;
-    const frame = window.requestAnimationFrame(() => {
-      cancelDeleteRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [confirmRemove]);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -760,6 +753,7 @@ export default function LoanDetailPage() {
                 Edit loan
               </button>
               <button
+                ref={deleteButtonRef}
                 type="button"
                 className="btn-quiet"
                 onClick={() => {
@@ -785,21 +779,16 @@ export default function LoanDetailPage() {
       {closeNotice && !isActive && <Notice>{closeNotice}</Notice>}
 
       {confirmRemove && loan && (
-        <section
-          className="panel confirm-panel confirm-panel-danger"
-          role="group"
-          aria-labelledby="delete-loan-heading"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !removing) {
-              event.preventDefault();
-              setConfirmRemove(false);
-              setRemoveError(null);
-            }
+        <ConfirmPanel
+          title={`Delete ${loan.name} permanently?`}
+          headingId="delete-loan-heading"
+          onCancel={() => {
+            setConfirmRemove(false);
+            setRemoveError(null);
           }}
+          busy={removing}
+          returnFocusRef={deleteButtonRef}
         >
-          <h2 id="delete-loan-heading" className="serif">
-            Delete {loan.name} permanently?
-          </h2>
           <p className="panel-intro">
             This permanently deletes the loan, its schedule and all payment history. This cannot be
             undone. To keep a record after paying it off, use “Close loan” instead.
@@ -815,7 +804,6 @@ export default function LoanDetailPage() {
               {removing ? 'Deleting…' : 'Delete loan permanently'}
             </button>
             <button
-              ref={cancelDeleteRef}
               type="button"
               className="btn-quiet"
               onClick={() => {
@@ -827,7 +815,7 @@ export default function LoanDetailPage() {
               Cancel
             </button>
           </div>
-        </section>
+        </ConfirmPanel>
       )}
 
       {loading && !loan && !error && <Loading label="Loading loan…" />}
@@ -2166,15 +2154,7 @@ function CloseLoanForm({
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cancelCloseRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!confirming) return;
-    const frame = window.requestAnimationFrame(() => {
-      cancelCloseRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [confirming]);
+  const closeTriggerRef = useRef<HTMLButtonElement>(null);
 
   function buildPayload(): CloseLoanInput | null {
     let finalPaise: number | undefined;
@@ -2289,20 +2269,14 @@ function CloseLoanForm({
         </Field>
         {error && <ErrorNote message={error} />}
         {confirming ? (
-          <div
-            className="panel confirm-panel confirm-panel-danger"
-            role="group"
-            aria-labelledby="close-loan-confirm-title"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !busy) {
-                event.preventDefault();
-                setConfirming(false);
-              }
-            }}
+          <ConfirmPanel
+            title={`Close ${loan.name}?`}
+            headingId="close-loan-confirm-title"
+            headingLevel={3}
+            onCancel={() => setConfirming(false)}
+            busy={busy}
+            returnFocusRef={closeTriggerRef}
           >
-            <h3 id="close-loan-confirm-title" className="serif form-subhead">
-              Close {loan.name}?
-            </h3>
             <p className="panel-intro">
               This marks the loan closed and stops counting it towards your liabilities. This
               cannot be undone from here.
@@ -2317,7 +2291,6 @@ function CloseLoanForm({
                 {busy ? 'Closing loan…' : 'Close loan now'}
               </button>
               <button
-                ref={cancelCloseRef}
                 type="button"
                 className="btn-quiet"
                 onClick={() => setConfirming(false)}
@@ -2326,10 +2299,10 @@ function CloseLoanForm({
                 Cancel
               </button>
             </div>
-          </div>
+          </ConfirmPanel>
         ) : (
           <div className="form-actions">
-            <button type="submit" className="btn-quiet" disabled={busy}>
+            <button ref={closeTriggerRef} type="submit" className="btn-quiet" disabled={busy}>
               Close loan
             </button>
           </div>

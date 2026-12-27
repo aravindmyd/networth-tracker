@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, type Asset, type AssetCreateInput, type BusinessSummary } from '../api';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { scrollToTop } from '../focus';
 import {
   EmptyState,
   ErrorBlock,
@@ -97,6 +98,7 @@ export default function BusinessesPage() {
     const next = new URLSearchParams(searchParams);
     next.set('new', '1');
     setSearchParams(next, { replace: true });
+    scrollToTop();
   }
 
   function closeForm() {

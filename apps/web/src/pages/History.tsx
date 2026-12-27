@@ -15,6 +15,7 @@ import { ActivityFeed } from '../components/ActivityFeed';
 import { NetWorthChart } from '../components/Chart';
 import { FirstSnapshotState } from '../components/FirstSnapshotState';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { scrollToTop } from '../focus';
 import { IconAssets, IconCreditCard, IconPlus, IconWallet } from '../components/icons';
 import {
   EmptyState,
@@ -71,6 +72,7 @@ export default function HistoryPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
+    scrollToTop();
   }
 
   function closeForm() {

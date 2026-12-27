@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { formatDate } from '../format';
-import { focusAdjacentTabStop } from '../focus';
+import { focusAdjacentTabStop, restoreFocus } from '../focus';
 import { isTopModal, pushModal, removeModal } from '../modalStack';
 import {
   IconChevronLeft,
@@ -514,6 +514,7 @@ export function Sheet({
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -522,6 +523,7 @@ export function Sheet({
   busyRef.current = busy;
   const returnFocusRefLatest = useRef(returnFocusRef);
   returnFocusRefLatest.current = returnFocusRef;
+  const side = variant === 'side';
 
   useEffect(() => {
     if (!open) return;
@@ -568,13 +570,17 @@ export function Sheet({
     document.body.style.overflow = 'hidden';
     const root = sheetRef.current;
     if (!root?.contains(document.activeElement)) {
-      const preferred = root?.querySelector<HTMLElement>('[data-autofocus]');
-      const field =
-        preferred ??
-        root?.querySelector<HTMLElement>(
-          'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
-        );
-      (field ?? closeRef.current)?.focus();
+      if (side) {
+        headingRef.current?.focus({ preventScroll: true });
+      } else {
+        const preferred = root?.querySelector<HTMLElement>('[data-autofocus]');
+        const field =
+          preferred ??
+          root?.querySelector<HTMLElement>(
+            'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
+          );
+        (field ?? closeRef.current)?.focus();
+      }
     }
     return () => {
       removeModal(modalToken);
@@ -595,14 +601,13 @@ export function Sheet({
         : isUsableTarget(fallback)
           ? fallback
           : document.getElementById('main-content');
-      target?.focus({ preventScroll: true });
+      restoreFocus(target);
       previousFocusRef.current = null;
     };
-  }, [open]);
+  }, [open, side]);
 
   if (!open) return null;
 
-  const side = variant === 'side';
   const requestClose = () => {
     if (!busyRef.current) onCloseRef.current();
   };
@@ -622,7 +627,9 @@ export function Sheet({
         <div className="sheet-head">
           <div className="sheet-head-title">
             {eyebrow && <p className="edit-panel-eyebrow">{eyebrow}</p>}
-            <h2 id={titleId}>{title}</h2>
+            <h2 ref={headingRef} id={titleId} tabIndex={side ? -1 : undefined}>
+              {title}
+            </h2>
           </div>
           <button
             ref={closeRef}

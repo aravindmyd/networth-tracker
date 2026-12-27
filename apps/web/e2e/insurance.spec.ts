@@ -8,6 +8,9 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   await page.getByRole('button', { name: 'Add policy' }).first().click();
   const addDialog = page.getByRole('dialog', { name: 'Add policy' });
   await expect(addDialog).toBeVisible();
+  await expect(
+    addDialog.getByRole('heading', { name: 'Add policy', exact: true }),
+  ).toBeFocused();
   await expect(addDialog.locator('#policy-name')).toBeVisible();
   await expect(addDialog.locator('#policy-owner option', { hasText: E2E_NAME })).toHaveCount(1);
 
@@ -36,6 +39,21 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   await expect(page.getByText('No policies match your search')).toBeVisible();
   await page.getByRole('button', { name: 'Reset filters' }).click();
   await expect(row).toBeVisible();
+
+  // Delete confirmation focuses its heading and Escape returns focus to the row actions trigger.
+  const actionsButton = page
+    .getByRole('button', { name: `Actions for ${policyName}` })
+    .first();
+  await actionsButton.click();
+  await page.getByRole('menuitem', { name: 'Delete policy' }).click();
+  await expect(
+    page.getByRole('heading', { name: `Delete ${policyName} permanently?` }),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('heading', { name: `Delete ${policyName} permanently?` }),
+  ).toHaveCount(0);
+  await expect(actionsButton).toBeFocused();
 
   // Open focused policy details sheet and verify key fields + actions.
   await row.getByRole('button', { name: policyName, exact: true }).click();
