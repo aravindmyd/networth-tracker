@@ -21,14 +21,12 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   hashed server-side with **Argon2id** (never stored/logged in plain text).
 - **Request models mask secrets.** `RegisterRequest`, `LoginRequest`, `PasswordChange` and
   `PasswordResetConfirm` use Pydantic `SecretStr`, so `repr`/`model_dump` never print the
-  password; no application code logs request bodies. Default uvicorn access logs record method,
-  path (including query strings) and status: password-reset links still carry their token in
-  `/reset-password?token=…` queries, so that token may appear in server/proxy access logs
-  (single-use hashing, `Referrer-Policy: no-referrer`, `no-store` and frontend URL scrubbing
-  reduce exposure but do not erase logs), whereas invite links use URL fragments that are
-  never sent to the server or proxy logs. Passwords are never written to the audit/activity
-  log or responses. Password-reset tokens are sent in JSON bodies/link query strings over TLS
-  and stored only as SHA-256 hashes.
+  password; no code logs request bodies, and an `AccessLogRedactionFilter` on `uvicorn.access`
+  redacts sensitive query parameter values (including `token`, `reset_token`, `code`,
+  `code_verifier`, `access_token`, `refresh_token`, `id_token`, `client_secret`, `password`,
+  `secret`, `api_key`, and `state`) to `[REDACTED]` before access logs are emitted.
+  Passwords are never written to the audit/activity log or responses. Password-reset tokens are
+  sent in JSON bodies/link query strings over TLS and stored only as SHA-256 hashes.
 - **Validation errors never echo secrets:** the app replaces FastAPI's default 422 handler
   with one that strips `input` and `ctx` from every validation error and returns only
   `type`, `loc` and `msg`. Plaintext passwords, reset tokens and other submitted values

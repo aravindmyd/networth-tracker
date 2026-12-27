@@ -109,6 +109,9 @@ def _cleanup_uploads() -> int:
 def _serve(host: str, port: int, reload: bool) -> None:
     import uvicorn
 
+    from wealthtracker.security import install_access_log_redaction_filter
+
+    install_access_log_redaction_filter()
     uvicorn.run(
         "wealthtracker.main:app",
         host=host,

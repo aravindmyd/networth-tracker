@@ -31,9 +31,11 @@ from wealthtracker.mcp.server import server as mcp_server
 from wealthtracker.resources import resolve_static_dir
 from wealthtracker.security import (
     DocumentUploadBodyLimitMiddleware,
+    GlobalBodyLimitMiddleware,
     ImportBodyLimitMiddleware,
     OAuthBodyLimitMiddleware,
     UploadBodyLimitMiddleware,
+    install_access_log_redaction_filter,
     mcp_auth_app,
     rate_limit_middleware,
     security_middleware,
@@ -43,6 +45,10 @@ from wealthtracker.services.errors import ConflictError, DomainError, NotFoundEr
 settings = Settings()
 _SPA_DIST: Path | None = resolve_static_dir(settings)
 
+# Ensure uvicorn access logs redact sensitive query params (e.g. password-reset tokens)
+# regardless of whether the server is started via `wealth-tracker serve` or `uvicorn`.
+install_access_log_redaction_filter()
+
 # MCP Streamable HTTP app. Path "/" inside the app because it is mounted at /mcp; host
 # "0.0.0.0" disables localhost-only DNS rebinding protection (OAuth/static auth and the
 # reverse proxy protect the endpoint).
@@ -51,6 +57,7 @@ _mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    install_access_log_redaction_filter()
     settings.validate_production_security()
     settings.validate_uploads_dir()
     scheduler = None
@@ -79,6 +86,7 @@ app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_byte
 app.add_middleware(OAuthBodyLimitMiddleware, max_bytes=settings.oauth_max_body_bytes)
 app.add_middleware(UploadBodyLimitMiddleware)
 app.add_middleware(DocumentUploadBodyLimitMiddleware)
+app.add_middleware(GlobalBodyLimitMiddleware)
 # General API/agent rate limit (inside security headers so 429/503 still get security headers).
 app.middleware("http")(rate_limit_middleware(settings))
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).

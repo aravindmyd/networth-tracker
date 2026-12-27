@@ -12,7 +12,13 @@ from wealthtracker.auth.rate_limit import login_rate_limiter
 from wealthtracker.config import Settings
 from wealthtracker.models import Household, User
 from wealthtracker.schemas import LoginRequest, PasswordChange, RegisterRequest
-from wealthtracker.security import mcp_auth_app, security_middleware
+from wealthtracker.security import (
+    DocumentUploadBodyLimitMiddleware,
+    GlobalBodyLimitMiddleware,
+    UploadBodyLimitMiddleware,
+    mcp_auth_app,
+    security_middleware,
+)
 
 STRONG_PASSWORD = "WealthLedger#2026"
 
@@ -419,3 +425,320 @@ async def test_actual_mcp_endpoint_requires_configured_token(client, monkeypatch
     assert unauthenticated.status_code == 401
     wrong = await client.post("/mcp/", json={}, headers={"Authorization": "Bearer wrong"})
     assert wrong.status_code == 401
+
+
+async def test_global_body_limit_middleware_tiers_and_exclusions():
+    async def inner(scope, receive, send):
+        while True:
+            message = await receive()
+            if not message.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = GlobalBodyLimitMiddleware(
+        inner, max_bytes=20, auth_max_bytes=5, mcp_max_bytes=10
+    )
+
+    async def call(method: str, path: str, chunks: list[bytes], content_length: int | None = None):
+        headers = []
+        if content_length is not None:
+            headers.append((b"content-length", str(content_length).encode("ascii")))
+        scope = {"type": "http", "method": method, "path": path, "headers": headers}
+        messages = iter(
+            [
+                {"type": "http.request", "body": chunk, "more_body": i < len(chunks) - 1}
+                for i, chunk in enumerate(chunks)
+            ]
+        )
+        sent = []
+
+        async def receive():
+            return next(messages)
+
+        async def send(message):
+            sent.append(message)
+
+        await middleware(scope, receive, send)
+        return sent[0]["status"]
+
+    # Auth tier (5 bytes).
+    assert await call("POST", "/api/v1/auth/login", [b"12345"], 5) == 200
+    assert await call("POST", "/api/v1/auth/login", [b"123456"], 6) == 413
+    assert await call("POST", "/api/v1/auth/register", [b"123", b"456"]) == 413
+
+    # MCP tier (10 bytes).
+    assert await call("POST", "/mcp/", [b"x" * 10], 10) == 200
+    assert await call("POST", "/mcp/", [b"x" * 11], 11) == 413
+    assert await call("POST", "/mcp/", [b"x" * 6, b"y" * 5]) == 413
+
+    # General tier (20 bytes).
+    assert await call("POST", "/api/v1/assets", [b"x" * 20], 20) == 200
+    assert await call("POST", "/api/v1/assets", [b"x" * 21], 21) == 413
+    assert await call("POST", "/api/v1/assets", [b"x" * 12, b"y" * 9]) == 413
+
+    # Specialized POST endpoints are skipped so their own middlewares remain authoritative.
+    for excluded_path in (
+        "/api/v1/import",
+        "/api/v1/import/assets.csv",
+        "/oauth/register",
+        "/oauth/token",
+        "/oauth/revoke",
+        "/api/v1/oauth/consent",
+        "/api/v1/assets/1/images",
+        "/api/v1/assets/1/documents",
+        "/api/v1/loans/2/documents",
+        "/api/v1/insurance-policies/3/documents",
+    ):
+        assert await call("POST", excluded_path, [b"x" * 50], 50) == 200
+
+
+async def test_app_global_body_size_limits(client):
+    async def chunked(size_bytes: int, chunk_size: int = 16 * 1024):
+        remaining = size_bytes
+        while remaining > 0:
+            step = min(chunk_size, remaining)
+            yield b"x" * step
+            remaining -= step
+
+    # Auth endpoints reject > 64 KiB (declared and chunked) with 413 + security headers.
+    auth_oversized = b'{"email":"a@example.com","password":"' + b"x" * (65 * 1024) + b'"}'
+    auth_declared = await client.post(
+        "/api/v1/auth/login",
+        content=auth_oversized,
+        headers={"Content-Type": "application/json"},
+    )
+    assert auth_declared.status_code == 413
+    assert auth_declared.json()["detail"] == "Request body too large"
+    assert auth_declared.headers["x-content-type-options"] == "nosniff"
+    assert auth_declared.headers["cache-control"] == "no-store"
+
+    auth_streamed = await client.post(
+        "/api/v1/auth/register",
+        content=chunked(65 * 1024),
+        headers={"Content-Type": "application/json"},
+    )
+    assert auth_streamed.status_code == 413
+
+    # MCP endpoint rejects > 1 MiB (declared and chunked) with 413.
+    mcp_declared = await client.post(
+        "/mcp/",
+        content=b"x" * (1024 * 1024 + 1),
+        headers={"Content-Type": "application/json"},
+    )
+    assert mcp_declared.status_code == 413
+    assert mcp_declared.json()["detail"] == "Request body too large"
+
+    mcp_streamed = await client.post(
+        "/mcp/",
+        content=chunked(1024 * 1024 + 1024, chunk_size=256 * 1024),
+        headers={"Content-Type": "application/json"},
+    )
+    assert mcp_streamed.status_code == 413
+
+    # General API route rejects > 2 MiB with 413.
+    api_oversized = await client.post(
+        "/api/v1/assets",
+        content=b"x" * (2 * 1024 * 1024 + 1),
+        headers={"Content-Type": "application/json"},
+    )
+    assert api_oversized.status_code == 413
+    assert api_oversized.json()["detail"] == "Request body too large"
+
+    # Normal auth/API request still succeeds.
+    assert (await register(client, email="bodylimit@example.com")).status_code == 200
+    headers = csrf(client)
+
+    # Import endpoint still allows > 2 MiB (within its 10 MiB cap) rather than hitting the global cap.
+    import_resp = await client.post(
+        "/api/v1/import",
+        content=b" " * (2 * 1024 * 1024 + 1024) + b"{}",
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert import_resp.status_code != 413
+
+    # OAuth endpoint still uses its own RFC-style 413 body.
+    oauth_resp = await client.post(
+        "/oauth/register",
+        content=b"x" * (65 * 1024),
+        headers={"Content-Type": "application/json"},
+    )
+    assert oauth_resp.status_code == 413
+    assert oauth_resp.json()["error"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    ("middleware_cls", "path"),
+    [
+        (UploadBodyLimitMiddleware, "/api/v1/assets/+1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/%2B1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/%2b1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/-1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/001/images"),
+        (DocumentUploadBodyLimitMiddleware, "/api/v1/assets/+1/documents"),
+        (DocumentUploadBodyLimitMiddleware, "/api/v1/loans/+1/documents"),
+        (DocumentUploadBodyLimitMiddleware, "/api/v1/insurance-policies/%2B1/documents"),
+    ],
+)
+async def test_upload_body_limit_blocks_non_canonical_paths_before_form_parse(
+    middleware_cls, path, monkeypatch
+):
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGES_PER_ASSET", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGE_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES", "1024")
+
+    reached_app = False
+
+    async def downstream_app(scope, receive, send):
+        nonlocal reached_app
+        reached_app = True
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", b"0")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
+    guarded = middleware_cls(downstream_app)
+    oversized = b"x" * (1024 * 1024 + 4096)
+
+    # Declared Content-Length over limit is rejected before the downstream app runs.
+    messages_declared = []
+
+    async def receive_declared():
+        return {"type": "http.request", "body": oversized, "more_body": False}
+
+    async def send_declared(message):
+        messages_declared.append(message)
+
+    await guarded(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": path,
+            "headers": [
+                (b"content-type", b"multipart/form-data; boundary=test"),
+                (b"content-length", str(len(oversized)).encode("ascii")),
+            ],
+        },
+        receive_declared,
+        send_declared,
+    )
+    assert not reached_app
+    assert messages_declared[0]["status"] == 413
+
+    # Empty path with raw_path fallback also enforces the limit.
+    messages_raw = []
+
+    async def send_raw(message):
+        messages_raw.append(message)
+
+    await guarded(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "",
+            "raw_path": path.encode("ascii"),
+            "headers": [
+                (b"content-type", b"multipart/form-data; boundary=test"),
+                (b"content-length", str(len(oversized)).encode("ascii")),
+            ],
+        },
+        receive_declared,
+        send_raw,
+    )
+    assert not reached_app
+    assert messages_raw[0]["status"] == 413
+
+    # Chunked/streaming body (no Content-Length) is rejected once bytes exceed the limit.
+    stream_chunks = [b"x" * (64 * 1024) for _ in range(40)]
+    stream_index = 0
+    messages_stream = []
+
+    async def receive_stream():
+        nonlocal stream_index
+        if stream_index >= len(stream_chunks):
+            return {"type": "http.request", "body": b"", "more_body": False}
+        body = stream_chunks[stream_index]
+        stream_index += 1
+        return {
+            "type": "http.request",
+            "body": body,
+            "more_body": stream_index < len(stream_chunks),
+        }
+
+    async def consuming_app(scope, receive, send):
+        while True:
+            message = await receive()
+            if not message.get("more_body", False):
+                break
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", b"0")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
+    async def send_stream(message):
+        messages_stream.append(message)
+
+    stream_guarded = middleware_cls(consuming_app)
+    await stream_guarded(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": path,
+            "headers": [(b"content-type", b"multipart/form-data; boundary=streamed")],
+        },
+        receive_stream,
+        send_stream,
+    )
+    assert messages_stream[0]["status"] == 413
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/assets/+1/images",
+        "/api/v1/assets/%2B1/images",
+        "/api/v1/assets/+1/documents",
+        "/api/v1/loans/+1/documents",
+        "/api/v1/insurance-policies/%2B1/documents",
+    ],
+)
+async def test_upload_body_limit_non_canonical_paths_return_413_end_to_end(
+    client, monkeypatch, path
+):
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGES_PER_ASSET", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGE_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES", "1024")
+
+    oversized = b"x" * (1024 * 1024 + 4096)
+    response = await client.post(
+        path,
+        content=oversized,
+        headers={
+            "Content-Type": "multipart/form-data; boundary=declared",
+            "Content-Length": str(len(oversized)),
+        },
+    )
+    assert response.status_code == 413
+
+
+def test_upload_body_limit_does_not_match_unrelated_paths():
+    img_mw = UploadBodyLimitMiddleware(None)
+    doc_mw = DocumentUploadBodyLimitMiddleware(None)
+    assert not img_mw._matches("GET", "/api/v1/assets/+1/images")
+    assert not img_mw._matches("POST", "/api/v1/assets/images")
+    assert not img_mw._matches("POST", "/api/v1/assets/+1/images/extra")
+    assert not doc_mw._matches("GET", "/api/v1/assets/+1/documents")
+    assert not doc_mw._matches("POST", "/api/v1/loans/documents")
+    assert not doc_mw._matches("POST", "/api/v1/insurance-policies/%2B1/documents/1")

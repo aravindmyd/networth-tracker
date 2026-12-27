@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import re
+from urllib.parse import unquote, unquote_plus
 
 from fastapi.responses import JSONResponse, RedirectResponse
 
@@ -17,23 +19,126 @@ from wealthtracker.config import Settings
 from wealthtracker.mcp.auth import mcp_auth_app
 
 __all__ = [
+    "AccessLogRedactionFilter",
     "DocumentUploadBodyLimitMiddleware",
+    "GlobalBodyLimitMiddleware",
     "ImportBodyLimitMiddleware",
     "OAuthBodyLimitMiddleware",
     "UploadBodyLimitMiddleware",
+    "install_access_log_redaction_filter",
     "mcp_auth_app",
     "rate_limit_middleware",
+    "redact_sensitive_query_params",
     "security_middleware",
 ]
 
 _BODY_TOO_LARGE = b'{"detail":"Request body too large"}'
-_UPLOAD_PATH_RE = re.compile(r"^/api/v1/assets/[0-9]+/images/?$")
+_UPLOAD_PATH_RE = re.compile(r"^/api/v1/assets/[^/]+/images/?$")
 _DOCUMENT_UPLOAD_PATH_RE = re.compile(
-    r"^/api/v1/(?:assets|loans)/[0-9]+/documents/?$|"
-    r"^/api/v1/insurance-policies/[0-9]+/documents/?$"
+    r"^/api/v1/(?:assets|loans)/[^/]+/documents/?$|"
+    r"^/api/v1/insurance-policies/[^/]+/documents/?$"
 )
 _UPLOAD_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _OAUTH_BODY_TOO_LARGE = b'{"error":"invalid_request","error_description":"Request body too large"}'
+
+_SENSITIVE_QUERY_PARAMS = frozenset(
+    {
+        "token",
+        "reset_token",
+        "code",
+        "code_verifier",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "client_secret",
+        "password",
+        "secret",
+        "api_key",
+        "state",
+    }
+)
+_REDACTED = "[REDACTED]"
+_QUERY_PARAM_RE = re.compile(r"([?&;])([^=?&#;]+)=([^?&#;]*)")
+_URL_QUERY_RE = re.compile(r"\?[^\"'\s#)]+")
+
+
+def _normalize_query_key(name: str) -> str:
+    decoded = name
+    for _ in range(3):
+        next_decoded = unquote_plus(decoded)
+        if next_decoded == decoded:
+            break
+        decoded = next_decoded
+    return decoded.strip().lower()
+
+
+def redact_sensitive_query_params(target: str) -> str:
+    """Replace sensitive query-parameter values in a request target with ``[REDACTED]``.
+
+    Preserves the path, parameter names, ordering, and non-sensitive query parameters so
+    access logs stay useful without recording plaintext secrets such as password-reset
+    tokens or OAuth authorization codes.
+    """
+    if "?" not in target:
+        return target
+    path, sep, remainder = target.partition("?")
+    query, hash_sep, fragment = remainder.partition("#")
+
+    def _replace(match: re.Match[str]) -> str:
+        delimiter, name, _value = match.groups()
+        if _normalize_query_key(name) in _SENSITIVE_QUERY_PARAMS:
+            return f"{delimiter}{name}={_REDACTED}"
+        return match.group(0)
+
+    redacted_query = _QUERY_PARAM_RE.sub(_replace, f"?{query}")[1:]
+    return f"{path}{sep}{redacted_query}{hash_sep}{fragment}"
+
+
+class AccessLogRedactionFilter(logging.Filter):
+    """Logging filter for ``uvicorn.access`` that redacts sensitive query parameters."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            redacted = redact_sensitive_query_params(args[2])
+            if redacted != args[2]:
+                record.args = (*args[:2], redacted, *args[3:])
+            return True
+        if isinstance(args, dict):
+            new_dict = {
+                key: (
+                    redact_sensitive_query_params(value)
+                    if isinstance(value, str) and "?" in value
+                    else value
+                )
+                for key, value in args.items()
+            }
+            if new_dict != args:
+                record.args = new_dict
+            return True
+        if isinstance(args, tuple) and args:
+            new_args = tuple(
+                redact_sensitive_query_params(item)
+                if isinstance(item, str) and "?" in item
+                else item
+                for item in args
+            )
+            if new_args != args:
+                record.args = new_args
+            return True
+        if isinstance(record.msg, str) and "?" in record.msg:
+            record.msg = _URL_QUERY_RE.sub(
+                lambda match: redact_sensitive_query_params(match.group(0)),
+                record.msg,
+            )
+        return True
+
+
+def install_access_log_redaction_filter(logger_name: str = "uvicorn.access") -> None:
+    """Attach :class:`AccessLogRedactionFilter` idempotently to ``logger_name``."""
+    target = logging.getLogger(logger_name)
+    if not any(isinstance(existing, AccessLogRedactionFilter) for existing in target.filters):
+        target.addFilter(AccessLogRedactionFilter())
 
 
 class _BodyTooLargeError(Exception):
@@ -46,6 +151,20 @@ def _contains_body_too_large(exc: BaseException) -> bool:
     if isinstance(exc, BaseExceptionGroup):
         return any(_contains_body_too_large(inner) for inner in exc.exceptions)
     return False
+
+
+def _request_path(scope) -> str:
+    path = scope.get("path")
+    if path:
+        return str(path)
+    raw_path = scope.get("raw_path")
+    if isinstance(raw_path, (bytes, bytearray)):
+        return raw_path.decode("latin-1")
+    return ""
+
+
+def _matches_path_pattern(pattern: re.Pattern[str], path: str) -> bool:
+    return bool(pattern.fullmatch(path) or pattern.fullmatch(unquote(path)))
 
 
 def _is_limited_import_path(path: str) -> bool:
@@ -67,16 +186,16 @@ class _BodyLimitMiddleware:
     def _current_limit(self) -> int:
         return self.max_bytes
 
+    def _limit_for(self, method: str, path: str) -> int:
+        return self._current_limit()
+
     async def __call__(self, scope, receive, send) -> None:
-        if (
-            scope.get("type") != "http"
-            or not self._matches(
-                str(scope.get("method") or ""), str(scope.get("path") or "")
-            )
-        ):
+        method = str(scope.get("method") or "")
+        path = _request_path(scope)
+        if scope.get("type") != "http" or not self._matches(method, path):
             await self.app(scope, receive, send)
             return
-        limit = self._current_limit()
+        limit = self._limit_for(method, path)
         headers = {
             key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in (scope.get("headers") or [])
@@ -172,7 +291,7 @@ class UploadBodyLimitMiddleware(_BodyLimitMiddleware):
     payload = _BODY_TOO_LARGE
 
     def _matches(self, method: str, path: str) -> bool:
-        return method == "POST" and bool(_UPLOAD_PATH_RE.fullmatch(path))
+        return method == "POST" and _matches_path_pattern(_UPLOAD_PATH_RE, path)
 
     def _current_limit(self) -> int:
         settings = Settings()
@@ -236,7 +355,9 @@ class DocumentUploadBodyLimitMiddleware(_BodyLimitMiddleware):
     payload = _BODY_TOO_LARGE
 
     def _matches(self, method: str, path: str) -> bool:
-        return method == "POST" and bool(_DOCUMENT_UPLOAD_PATH_RE.fullmatch(path))
+        return method == "POST" and _matches_path_pattern(
+            _DOCUMENT_UPLOAD_PATH_RE, path
+        )
 
     def _current_limit(self) -> int:
         settings = Settings()
@@ -246,6 +367,47 @@ class DocumentUploadBodyLimitMiddleware(_BodyLimitMiddleware):
             settings.upload_max_document_batch_bytes,
         )
         return aggregate + _UPLOAD_MULTIPART_OVERHEAD_BYTES
+
+
+class GlobalBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Enforce streaming request-body-size limits across all HTTP routes.
+
+    Applies tighter caps to auth and MCP endpoints, a conservative default cap elsewhere,
+    and defers to the specialized upload, import, and OAuth body-limit middlewares so their
+    configured limits and error payloads remain authoritative.
+    """
+
+    payload = _BODY_TOO_LARGE
+
+    def __init__(
+        self,
+        app,
+        max_bytes: int = 2 * 1024 * 1024,
+        *,
+        auth_max_bytes: int = 64 * 1024,
+        mcp_max_bytes: int = 1 * 1024 * 1024,
+    ) -> None:
+        super().__init__(app, max_bytes=max_bytes)
+        self.auth_max_bytes = auth_max_bytes
+        self.mcp_max_bytes = mcp_max_bytes
+
+    def _matches(self, method: str, path: str) -> bool:
+        return not (
+            method == "POST"
+            and (
+                _is_limited_import_path(path)
+                or path in OAuthBodyLimitMiddleware._paths
+                or _matches_path_pattern(_UPLOAD_PATH_RE, path)
+                or _matches_path_pattern(_DOCUMENT_UPLOAD_PATH_RE, path)
+            )
+        )
+
+    def _limit_for(self, method: str, path: str) -> int:
+        if path == "/api/v1/auth" or path.startswith("/api/v1/auth/"):
+            return self.auth_max_bytes
+        if path == "/mcp" or path.startswith("/mcp/"):
+            return self.mcp_max_bytes
+        return self.max_bytes
 
 
 _SENSITIVE_SPA_PATHS = frozenset(

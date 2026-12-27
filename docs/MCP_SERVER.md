@@ -130,8 +130,9 @@ household (explicit matching `household_id` is optional); static fallback keeps 
 
 ## Running behind a reverse proxy (Docker)
 
-The bundled Compose stack runs the app behind Caddy and trusts `X-Forwarded-*` headers from the
-Docker network (`FORWARDED_ALLOW_IPS=*`). When using your own reverse proxy:
+The bundled Compose stack runs the app behind Caddy and trusts `X-Forwarded-*` headers only from
+loopback and Docker's default bridge range (`FORWARDED_ALLOW_IPS`, defaulting to
+`127.0.0.1,172.16.0.0/12`). When using your own reverse proxy:
 
 - Proxy to `http://127.0.0.1:8000` (or your `WT_APP_PORT`).
 - Preserve the original `Host` header and forward `X-Forwarded-Proto: https`.
