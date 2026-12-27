@@ -137,11 +137,14 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
   );
 
   const client = await page.context().newCDPSession(page);
-  await client.send('Emulation.setSafeAreaInsetsOverride', {
-    insets: { top: 47, bottom: 34, left: 0, right: 0 },
-  });
-  try {
-    const layout = await page.evaluate(() => {
+  const setInsets = (insets: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+  }) => client.send('Emulation.setSafeAreaInsetsOverride', { insets });
+  const measureLayout = () =>
+    page.evaluate(() => {
       const measure = (selector: string) => {
         const element = document.querySelector<HTMLElement>(selector);
         if (!element) return null;
@@ -153,7 +156,9 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
           bottom: box.bottom,
           height: box.height,
           paddingTop: parseFloat(style.paddingTop),
+          paddingRight: parseFloat(style.paddingRight),
           paddingBottom: parseFloat(style.paddingBottom),
+          paddingLeft: parseFloat(style.paddingLeft),
         };
       };
       return {
@@ -161,14 +166,30 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
         viewportWidth: window.innerWidth,
         topbar: measure('.topbar'),
         brand: measure('.topbar-brand'),
+        page: measure('.page'),
         mnav: measure('.mnav'),
         mnavItem: measure('.mnav-item'),
         fab: measure('.fab'),
       };
     });
 
+  try {
+    await setInsets({ top: 0, bottom: 0, left: 0, right: 0 });
+    const baseline = await measureLayout();
+    expect(baseline.viewportWidth).toBe(390);
+    expect(baseline.topbar?.paddingTop).toBe(0);
+    expect(baseline.topbar?.height).toBe(54);
+    expect(baseline.page?.paddingLeft).toBe(16);
+    expect(baseline.page?.paddingRight).toBe(16);
+    expect(baseline.mnav?.paddingBottom).toBe(5);
+    expect(baseline.mnav?.paddingLeft).toBe(8);
+    expect(baseline.mnav?.paddingRight).toBe(8);
+
+    await setInsets({ top: 47, bottom: 34, left: 0, right: 0 });
+    const layout = await measureLayout();
     expect(layout.topbar).not.toBeNull();
     expect(layout.brand).not.toBeNull();
+    expect(layout.page).not.toBeNull();
     expect(layout.mnav).not.toBeNull();
     expect(layout.mnavItem).not.toBeNull();
     expect(layout.fab).not.toBeNull();
@@ -176,6 +197,8 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
     expect(layout.topbar?.paddingTop).toBe(47);
     expect(layout.topbar?.height).toBe(101);
     expect(layout.brand?.top ?? 0).toBeGreaterThanOrEqual(47);
+    expect(layout.page?.paddingLeft).toBe(16);
+    expect(layout.page?.paddingRight).toBe(16);
     expect(layout.mnav?.paddingBottom).toBe(39);
     expect(layout.mnav?.bottom).toBe(layout.viewportHeight);
     expect(layout.mnavItem?.bottom ?? 0).toBeLessThanOrEqual(layout.viewportHeight - 34);
@@ -184,12 +207,28 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
       layout.mnav?.top ?? layout.viewportHeight,
     );
     await assertNoHorizontalOverflow(page, 'mobile safe-area assets');
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await setInsets({ top: 0, bottom: 21, left: 47, right: 47 });
+    const landscape = await measureLayout();
+    expect(landscape.viewportWidth).toBe(844);
+    expect(landscape.viewportHeight).toBe(390);
+    expect(landscape.topbar?.height).toBe(56);
+    expect(landscape.topbar?.paddingLeft).toBe(47);
+    expect(landscape.topbar?.paddingRight).toBe(47);
+    expect(landscape.page?.paddingLeft).toBe(47);
+    expect(landscape.page?.paddingRight).toBe(47);
+    expect(landscape.mnav?.paddingLeft).toBe(47);
+    expect(landscape.mnav?.paddingRight).toBe(47);
+    expect(landscape.mnav?.paddingBottom).toBe(26);
+    expect(landscape.mnav?.bottom).toBe(390);
+    expect(844 - (landscape.fab?.right ?? 0)).toBe(47);
+    expect(390 - (landscape.fab?.bottom ?? 0)).toBe(97);
+    expect(landscape.fab?.bottom ?? 390).toBeLessThanOrEqual(landscape.mnav?.top ?? 390);
+    await assertNoHorizontalOverflow(page, 'mobile landscape safe-area assets');
   } finally {
-    await client
-      .send('Emulation.setSafeAreaInsetsOverride', {
-        insets: { top: 0, bottom: 0, left: 0, right: 0 },
-      })
-      .catch(() => undefined);
+    await page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+    await setInsets({ top: 0, bottom: 0, left: 0, right: 0 }).catch(() => undefined);
   }
 });
 
