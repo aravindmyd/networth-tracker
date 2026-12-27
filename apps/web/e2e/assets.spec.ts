@@ -65,6 +65,13 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await page.getByRole('button', { name: 'Edit asset' }).click();
   await expect(page).toHaveURL(/#edit$/);
   await expect(page.getByRole('heading', { name: 'Edit asset' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Basic details' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Ownership' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Property cost & valuation' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Notes', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close edit' })).toHaveCount(0);
+  await expect(page.locator('.edit-panel-intro')).toContainText('area × rate');
+  await expect(page.locator('.edit-panel-intro')).not.toContainText('For FD and RD');
   await page.locator('#edit-asset-name').fill(updatedName);
   await page.locator('section.panel form').getByRole('button', { name: 'Save changes' }).click();
   await expect(page).toHaveURL(/\/assets\/\d+$/);

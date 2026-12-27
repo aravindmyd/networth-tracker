@@ -33,6 +33,7 @@ import {
   IconInfo,
   IconWallet,
 } from '../components/icons';
+import { loanEditCopy } from '../editCopy';
 import {
   LOAN_PANEL_META,
   availableLoanPanels,
@@ -744,13 +745,15 @@ export default function LoanDetailPage() {
                   Mark EMI paid
                 </button>
               )}
-              <button
-                type="button"
-                className="btn-quiet"
-                onClick={() => (activePanel === 'edit' ? closeEditPanel() : openEditPanel())}
-              >
-                {activePanel === 'edit' ? 'Close edit' : 'Edit loan'}
-              </button>
+              {activePanel !== 'edit' && (
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={openEditPanel}
+                >
+                  Edit loan
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-quiet"
@@ -1309,105 +1312,129 @@ function EditLoanForm({
     }
   }
 
-  return (
-    <section className="panel">
-      <h2 className="serif">Edit loan</h2>
-      <p className="panel-intro">
-        Update the loan&apos;s name, type, lender, owner or terms. Terms (including gold-loan start
-        and closing dates and rate) can be corrected until the first payment is recorded.
-      </p>
-      <form className="form" onSubmit={handleSubmit} noValidate>
-        <div className="form-grid">
-          <Field label="Loan name" htmlFor="edit-loan-name">
-            <input
-              id="edit-loan-name"
-              className="input"
-              type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              autoComplete="off"
-            />
-          </Field>
-          <Field label="Type" htmlFor="edit-loan-type">
-            <select
-              id="edit-loan-type"
-              className="input"
-              value={type}
-              onChange={(event) => setType(event.target.value as LoanType)}
-            >
-              {LOAN_TYPES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Lender" htmlFor="edit-loan-lender" hint="Optional.">
-            <input
-              id="edit-loan-lender"
-              className="input"
-              type="text"
-              value={lender}
-              onChange={(event) => setLender(event.target.value)}
-              placeholder="e.g. HDFC Bank"
-              autoComplete="off"
-            />
-          </Field>
-          <Field label="Owner" htmlFor="edit-loan-owner">
-            <select
-              id="edit-loan-owner"
-              className="input"
-              value={owner}
-              onChange={(event) => setOwner(event.target.value)}
-            >
-              <option value="">Unassigned</option>
-              {ownerOptions.map((option) => (
-                <option key={option.id} value={option.name}>
-                  {option.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {type === 'gold' && (
-            <>
-              <Field
-                label="Loan / account ID"
-                htmlFor="edit-loan-account-id"
-                hint="As printed on the bank receipt."
-              >
-                <input
-                  id="edit-loan-account-id"
-                  className="input"
-                  type="text"
-                  value={loanAccountId}
-                  onChange={(event) => setLoanAccountId(event.target.value)}
-                  placeholder="e.g. 1234567890"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field
-                label="Gross weight (g)"
-                htmlFor="edit-loan-gross-weight"
-                hint="Weight of the gold pledged."
-              >
-                <input
-                  id="edit-loan-gross-weight"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={grossWeight}
-                  onChange={(event) => setGrossWeight(event.target.value)}
-                  placeholder="e.g. 50"
-                  autoComplete="off"
-                />
-              </Field>
-            </>
-          )}
-        </div>
+  const copy = loanEditCopy(canEditTerms);
+  const termsHint = isGold
+    ? 'Set the pledge period and simple interest. Closing date is usually 11 months after the start date.'
+    : isBullet
+      ? 'This is a bullet loan. Only the principal is edited here; record repayments from the loan overview.'
+      : 'Leave EMI blank to calculate it from principal, rate and tenure. Terms lock after the first payment.';
 
-        {canEditTerms ? (
-          <>
-            <h3 className="serif form-subhead">Loan terms</h3>
+  return (
+    <section className="panel edit-panel">
+      <h2 className="serif" tabIndex={-1}>
+        Edit loan
+      </h2>
+      <p className="panel-intro edit-panel-intro">{copy.intro}</p>
+      {copy.lockedNote && (
+        <p className="edit-note" role="note">
+          {copy.lockedNote}
+        </p>
+      )}
+      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
+        <section className="edit-form-section" aria-labelledby="edit-loan-identity-title">
+          <div className="edit-form-section-head">
+            <h3 id="edit-loan-identity-title" className="serif form-subhead">
+              Loan identity
+            </h3>
+            <p className="hint">Name the loan, choose its type, lender and owner.</p>
+          </div>
+          <div className="form-grid">
+            <Field label="Loan name" htmlFor="edit-loan-name">
+              <input
+                id="edit-loan-name"
+                className="input"
+                type="text"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+            <Field label="Type" htmlFor="edit-loan-type">
+              <select
+                id="edit-loan-type"
+                className="input"
+                value={type}
+                onChange={(event) => setType(event.target.value as LoanType)}
+              >
+                {LOAN_TYPES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Lender" htmlFor="edit-loan-lender" hint="Optional.">
+              <input
+                id="edit-loan-lender"
+                className="input"
+                type="text"
+                value={lender}
+                onChange={(event) => setLender(event.target.value)}
+                placeholder="e.g. HDFC Bank"
+                autoComplete="off"
+              />
+            </Field>
+            <Field label="Owner" htmlFor="edit-loan-owner">
+              <select
+                id="edit-loan-owner"
+                className="input"
+                value={owner}
+                onChange={(event) => setOwner(event.target.value)}
+              >
+                <option value="">Unassigned</option>
+                {ownerOptions.map((option) => (
+                  <option key={option.id} value={option.name}>
+                    {option.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {type === 'gold' && (
+              <>
+                <Field
+                  label="Loan / account ID"
+                  htmlFor="edit-loan-account-id"
+                  hint="As printed on the bank receipt."
+                >
+                  <input
+                    id="edit-loan-account-id"
+                    className="input"
+                    type="text"
+                    value={loanAccountId}
+                    onChange={(event) => setLoanAccountId(event.target.value)}
+                    placeholder="e.g. 1234567890"
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label="Gross weight (g)"
+                  htmlFor="edit-loan-gross-weight"
+                  hint="Weight of the gold pledged."
+                >
+                  <input
+                    id="edit-loan-gross-weight"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={grossWeight}
+                    onChange={(event) => setGrossWeight(event.target.value)}
+                    placeholder="e.g. 50"
+                    autoComplete="off"
+                  />
+                </Field>
+              </>
+            )}
+          </div>
+        </section>
+
+        {canEditTerms && (
+          <section className="edit-form-section" aria-labelledby="edit-loan-terms-title">
+            <div className="edit-form-section-head">
+              <h3 id="edit-loan-terms-title" className="serif form-subhead">
+                Loan terms
+              </h3>
+              <p className="hint">{termsHint}</p>
+            </div>
             <div className="form-grid">
               <Field label="Principal (₹)" htmlFor="edit-loan-principal">
                 <input
@@ -1529,17 +1556,11 @@ function EditLoanForm({
                 </>
               )}
             </div>
-          </>
-        ) : (
-          <p className="hint form-hint">
-            Payments have been recorded (or the loan is closed), so principal, rate, dates, tenure,
-            EMI and EMIs already paid are locked. Name, type, lender and owner can still be edited.
-            Close and re-add the loan to change its structure.
-          </p>
+          </section>
         )}
 
         {error && <ErrorNote message={error} />}
-        <div className="form-actions">
+        <div className="form-actions edit-form-actions">
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Saving…' : 'Save changes'}
           </button>
