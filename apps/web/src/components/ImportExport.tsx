@@ -311,20 +311,22 @@ export function ImportExportSection() {
       // Direct same-origin download into a hidden iframe: the browser streams the ZIP to
       // disk without JS Blob memory buffering and a post-preflight error response stays out
       // of the main page (the iframe onLoad handler surfaces its JSON/text detail as an alert).
+      const frame = fullDownloadFrameRef.current;
+      if (!frame) {
+        setError('Full backup download is unavailable in this browser. Reload and try again.');
+        return;
+      }
       try {
         // Clear any previous iframe error document so a stale body can never re-surface.
-        fullDownloadFrameRef.current?.contentDocument?.body?.replaceChildren();
+        frame.contentDocument?.body?.replaceChildren();
       } catch {
         // Ignore inaccessible iframe documents; same-origin navigation handles errors.
       }
-      const link = document.createElement('a');
-      link.href = api.fullBackupDownloadUrl();
-      link.target = FULL_DOWNLOAD_FRAME_NAME;
-      link.rel = 'noopener';
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      // Navigate the off-screen (not display:none) iframe directly. Chromium cancels
+      // downloads initiated from display:none frames; a unique cache-busting query makes
+      // repeat clicks reload the endpoint while keeping the same path for auth/headers.
+      const separator = api.fullBackupDownloadUrl().includes('?') ? '&' : '?';
+      frame.src = `${api.fullBackupDownloadUrl()}${separator}_wt=${Date.now()}`;
       const warning = orphanUploadWarning(status.orphan_upload_files);
       setNotice(
         warning
@@ -1112,7 +1114,17 @@ export function ImportExportSection() {
         title="Full backup download"
         aria-hidden="true"
         tabIndex={-1}
-        style={{ display: 'none' }}
+        src="about:blank"
+        style={{
+          position: 'fixed',
+          left: -10000,
+          top: -10000,
+          width: 1,
+          height: 1,
+          opacity: 0,
+          pointerEvents: 'none',
+          border: 0,
+        }}
         onLoad={handleFullDownloadFrameLoad}
       />
     </section>
