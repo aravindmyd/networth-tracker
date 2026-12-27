@@ -1,3 +1,4 @@
+import { invalidFieldProps } from '../formErrors';
 import {
   JEWELLERY_DEFAULT_QUALITY,
   JEWELLERY_METAL_TYPES,
@@ -14,6 +15,7 @@ export function JewelleryFields({
   weight,
   onWeightChange,
   idPrefix,
+  errors,
 }: {
   metalType: string;
   onMetalTypeChange: (value: string) => void;
@@ -22,6 +24,7 @@ export function JewelleryFields({
   weight: string;
   onWeightChange: (value: string) => void;
   idPrefix: string;
+  errors?: { weight?: string; quality?: string };
 }) {
   const options = jewelleryQualities(metalType);
   return (
@@ -48,12 +51,14 @@ export function JewelleryFields({
         label="Quality"
         htmlFor={`${idPrefix}-quality`}
         hint="Options depend on the selected metal."
+        error={errors?.quality}
       >
         <select
           id={`${idPrefix}-quality`}
           className="input"
           value={quality}
           onChange={(event) => onQualityChange(event.target.value)}
+          {...invalidFieldProps(`${idPrefix}-quality`, errors?.quality)}
         >
           {options.map((option) => (
             <option key={option.value} value={option.value}>
@@ -66,6 +71,7 @@ export function JewelleryFields({
         label="Weight (gms)"
         htmlFor={`${idPrefix}-weight`}
         hint="Net precious-metal weight excluding stones and other materials."
+        error={errors?.weight}
       >
         <input
           id={`${idPrefix}-weight`}
@@ -76,6 +82,7 @@ export function JewelleryFields({
           onChange={(event) => onWeightChange(event.target.value)}
           placeholder="e.g. 10"
           autoComplete="off"
+          {...invalidFieldProps(`${idPrefix}-weight`, errors?.weight)}
         />
       </Field>
     </>

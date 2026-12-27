@@ -8,15 +8,20 @@ test('create a business and record profit, withdrawal and member statement', asy
   await expect(page.getByRole('heading', { name: 'Businesses' })).toBeVisible();
   await page.getByRole('button', { name: 'Add business' }).first().click();
   await expect(page).toHaveURL(/\/businesses\?new=1$/);
-  await expect(page.locator('#business-name')).toBeVisible();
-  await expect(page.locator('#business-owner option', { hasText: E2E_NAME })).toHaveCount(1);
+  const addDialog = page.getByRole('dialog', { name: 'Add business' });
+  await expect(addDialog).toBeVisible();
+  await expect(addDialog.locator('#business-name')).toBeVisible();
+  await expect(addDialog.locator('#business-owner option', { hasText: E2E_NAME })).toHaveCount(1);
 
-  await page.locator('#business-name').fill(businessName);
-  await page.locator('#business-owner').selectOption(E2E_NAME);
-  await page.locator('#business-invested').fill('100000');
-  await page.locator('#business-acquired').fill('2020-01-01');
-  await page.locator('#business-notes').fill('E2E business');
-  await page.locator('section.panel form').getByRole('button', { name: 'Add business' }).click();
+  await addDialog.locator('#business-name').fill(businessName);
+  await addDialog.locator('#business-owner').selectOption(E2E_NAME);
+  await addDialog.locator('#business-invested').fill('100000');
+  await addDialog.locator('#business-acquired').fill('2020-01-01');
+  await expect(addDialog.locator('#business-notes')).toHaveCount(0);
+  await addDialog.getByRole('button', { name: 'Add notes' }).click();
+  await addDialog.locator('#business-notes').fill('E2E business');
+  await addDialog.getByRole('button', { name: 'Add business' }).click();
+  await expect(addDialog).toBeHidden();
 
   await expect(page.locator('.notice')).toContainText(`${businessName} added.`);
   await page.getByRole('link', { name: businessName, exact: true }).click();

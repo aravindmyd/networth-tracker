@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -8,7 +8,7 @@ import {
   type LoanPayment,
   type LoanType,
 } from '../api';
-import { FormPanel } from '../components/FormPanel';
+import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import {
   ActionMenu,
   EmptyState,
@@ -47,6 +47,11 @@ import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
 import { weightedInterestRate } from '../loans';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
+import {
+  focusInvalidField,
+  invalidFieldProps,
+  type FieldErrors,
+} from '../formErrors';
 
 type LoanTab = 'active' | 'closed' | 'all';
 type PaymentMode = 'emi' | 'partial' | 'dated';
@@ -150,7 +155,6 @@ export default function LoansPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
-    window.scrollTo(0, 0);
   }
 
   function closeForm() {
@@ -212,25 +216,24 @@ export default function LoansPage() {
         title="Loans"
         sub={subtitleParts.join(' · ')}
         actions={
-          !showForm ? (
-            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
-              <IconPlus size={16} /> Add loan
-            </button>
-          ) : undefined
+          <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
+            <IconPlus size={16} /> Add loan
+          </button>
         }
       />
 
       {notice && <Notice>{notice}</Notice>}
 
-      {showForm ? (
+      {showForm && (
         <AddLoanForm
           defaultOwner={defaultOwnerName}
           defaultType={typeFilter === 'all' ? 'personal' : typeFilter}
-          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
-      ) : loading && !loans ? (
+      )}
+
+      {loading && !loans ? (
         <Loading label="Loading loans…" />
       ) : error ? (
         <ErrorBlock message={error} onRetry={reload} />
@@ -427,11 +430,9 @@ export default function LoansPage() {
             </>
           )}
 
-          {!showForm && (
-            <button type="button" className="fab" onClick={openForm} aria-label="Add loan">
-              <IconPlus size={24} />
-            </button>
-          )}
+          <button type="button" className="fab" onClick={openForm} aria-label="Add loan">
+            <IconPlus size={24} />
+          </button>
         </>
       ) : null}
 
@@ -807,16 +808,38 @@ function PaymentDialog({
   );
 }
 
+type LoanErrors = {
+  name: string;
+  principal: string;
+  rate: string;
+  tenure: string;
+  emi: string;
+  openingPaid: string;
+  goldStart: string;
+  goldClosing: string;
+  grossWeight: string;
+};
+
+const LOAN_ERROR_ORDER: readonly (keyof LoanErrors)[] = [
+  'name',
+  'principal',
+  'goldStart',
+  'goldClosing',
+  'rate',
+  'tenure',
+  'emi',
+  'openingPaid',
+  'grossWeight',
+];
+
 function AddLoanForm({
   defaultOwner,
   defaultType,
-  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
   defaultType: LoanType;
-  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (loan: Loan) => void;
   onCancel: () => void;
 }) {
@@ -835,10 +858,22 @@ function AddLoanForm({
   const [goldClosing, setGoldClosing] = useState(() => addMonthsIso(defaultStart, 11));
   const [loanAccountId, setLoanAccountId] = useState('');
   const [grossWeight, setGrossWeight] = useState('');
+  const [errors, setErrors] = useState<FieldErrors<keyof LoanErrors>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isGold = type === 'gold';
   const { data: owners } = useApi(() => api.listOwners(), []);
+  const fieldIds: Record<keyof LoanErrors, string> = {
+    name: 'loan-name',
+    principal: 'loan-principal',
+    rate: isGold ? 'loan-gold-rate' : 'loan-rate',
+    tenure: 'loan-tenure',
+    emi: 'loan-emi',
+    openingPaid: 'loan-opening-paid',
+    goldStart: 'loan-gold-start',
+    goldClosing: 'loan-gold-closing',
+    grossWeight: 'loan-gross-weight',
+  };
 
   function changeGoldStart(value: string) {
     setGoldStart(value);
@@ -846,91 +881,101 @@ function AddLoanForm({
     if (value) setGoldClosing(addMonthsIso(value, 11));
   }
 
+  function clearFieldError(field: keyof LoanErrors) {
+    setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Enter a name for the loan.');
-      return;
-    }
     const principalPaise = rupeesToPaise(principal);
+    const rateText = rate.trim();
+    const nextErrors: FieldErrors<keyof LoanErrors> = {};
+    if (!trimmedName) nextErrors.name = 'Enter a name for the loan.';
     if (principalPaise === null || principalPaise <= 0) {
-      setError('Enter the loan principal in rupees, for example 500000.');
+      nextErrors.principal = 'Enter the loan principal in rupees, for example 500000.';
+    }
+    if (!/^\d+(\.\d+)?$/.test(rateText)) {
+      nextErrors.rate = 'Enter the annual interest rate as a number, for example 9.5.';
+    }
+
+    let tenureMonths = 0;
+    let emiPaise: number | undefined;
+    let openingPaidCount: number | undefined;
+    let grossWeightValue: number | undefined;
+    if (isGold) {
+      if (!goldStart) nextErrors.goldStart = 'Enter the start (pledging) date.';
+      if (!goldClosing) nextErrors.goldClosing = 'Enter the closing date.';
+      if (goldStart && goldClosing && goldClosing <= goldStart) {
+        nextErrors.goldClosing = 'Closing date must be after the start date.';
+      }
+      if (grossWeight.trim() !== '') {
+        if (!/^\d+(\.\d+)?$/.test(grossWeight.trim()) || Number(grossWeight.trim()) <= 0) {
+          nextErrors.grossWeight =
+            'Enter the gross weight in grams as a positive number, or leave it blank.';
+        } else {
+          grossWeightValue = Number(grossWeight.trim());
+        }
+      }
+    } else {
+      const tenureText = tenure.trim();
+      if (!/^\d+$/.test(tenureText) || Number(tenureText) < 1) {
+        nextErrors.tenure = 'Enter the tenure in months as a whole number, for example 24.';
+      } else {
+        tenureMonths = Number(tenureText);
+      }
+      if (emi.trim() !== '') {
+        const parsedEmi = rupeesToPaise(emi);
+        if (parsedEmi === null || parsedEmi <= 0) {
+          nextErrors.emi = 'Enter the EMI in rupees, or leave it blank to calculate it.';
+        } else {
+          emiPaise = parsedEmi;
+        }
+      }
+      if (openingPaid.trim() !== '') {
+        if (!/^\d+$/.test(openingPaid.trim())) {
+          nextErrors.openingPaid =
+            'Enter the number of EMIs already paid as a whole number, or leave it blank.';
+        } else {
+          openingPaidCount = Number(openingPaid.trim());
+          if (tenureMonths > 0 && openingPaidCount >= tenureMonths) {
+            nextErrors.openingPaid =
+              'EMIs already paid must be less than the tenure. A fully paid loan is closed.';
+          }
+        }
+      }
+    }
+
+    if (Object.values(nextErrors).some(Boolean)) {
+      setErrors(nextErrors);
+      setError(null);
+      window.requestAnimationFrame(() =>
+        focusInvalidField(nextErrors, LOAN_ERROR_ORDER, fieldIds),
+      );
       return;
     }
+    setErrors({});
 
     const body: LoanCreateInput = {
       type,
       name: trimmedName,
-      principal_paise: principalPaise,
-      annual_rate_pct: '0',
+      principal_paise: principalPaise ?? 0,
+      annual_rate_pct: rateText,
       tenure_months: 0,
     };
     if (lender.trim()) body.lender = lender.trim();
     if (owner) body.owner = owner;
 
-    const rateText = rate.trim();
-    if (!/^\d+(\.\d+)?$/.test(rateText)) {
-      setError('Enter the annual interest rate as a number, for example 9.5.');
-      return;
-    }
-    body.annual_rate_pct = rateText;
-
     if (isGold) {
-      if (!goldStart) {
-        setError('Enter the start (pledging) date.');
-        return;
-      }
-      if (!goldClosing) {
-        setError('Enter the closing date.');
-        return;
-      }
-      if (goldClosing <= goldStart) {
-        setError('Closing date must be after the start date.');
-        return;
-      }
-      body.tenure_months = 0;
       body.start_on = goldStart;
       body.maturity_on = goldClosing;
       const collateral: Record<string, unknown> = {};
       if (loanAccountId.trim()) collateral.loan_id = loanAccountId.trim();
-      if (grossWeight.trim() !== '') {
-        if (!/^\d+(\.\d+)?$/.test(grossWeight.trim()) || Number(grossWeight.trim()) <= 0) {
-          setError('Enter the gross weight in grams as a positive number, or leave it blank.');
-          return;
-        }
-        collateral.gross_weight_g = Number(grossWeight.trim());
-      }
+      if (grossWeightValue !== undefined) collateral.gross_weight_g = grossWeightValue;
       if (Object.keys(collateral).length > 0) body.collateral = collateral;
     } else {
-      const tenureText = tenure.trim();
-      if (!/^\d+$/.test(tenureText) || Number(tenureText) < 1) {
-        setError('Enter the tenure in months as a whole number, for example 24.');
-        return;
-      }
-      let emiPaise: number | undefined;
-      if (emi.trim() !== '') {
-        const parsedEmi = rupeesToPaise(emi);
-        if (parsedEmi === null || parsedEmi <= 0) {
-          setError('Enter the EMI in rupees, or leave it blank to calculate it.');
-          return;
-        }
-        emiPaise = parsedEmi;
-      }
-      let openingPaidCount: number | undefined;
-      if (openingPaid.trim() !== '') {
-        if (!/^\d+$/.test(openingPaid.trim())) {
-          setError('Enter the number of EMIs already paid as a whole number, or leave it blank.');
-          return;
-        }
-        openingPaidCount = Number(openingPaid.trim());
-        if (openingPaidCount >= Number(tenureText)) {
-          setError('EMIs already paid must be less than the tenure. A fully paid loan is closed.');
-          return;
-        }
-      }
-      body.tenure_months = Number(tenureText);
+      body.tenure_months = tenureMonths;
       if (emiPaise !== undefined) body.emi_paise = emiPaise;
       if (firstDue) body.first_due_on = firstDue;
       if (openingPaidCount !== undefined) body.opening_paid_instalments = openingPaidCount;
@@ -948,17 +993,19 @@ function AddLoanForm({
   }
 
   return (
-    <FormPanel
+    <FormSheet
+      open
       title="Add loan"
       intro="Record a personal, shop, gold or other loan. EMIs are calculated from principal, rate and tenure; for a loan already running, enter the EMIs already paid (or leave it blank to count past due dates). Gold loans are bullet loans with a pledging date and a closing date."
-      onCancel={onCancel}
+      onClose={onCancel}
+      onSubmit={handleSubmit}
       busy={busy}
-      returnFocusRef={returnFocusRef}
-      showHeaderCancel={false}
+      submitLabel="Add loan"
+      busyLabel="Adding loan…"
+      errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
     >
-      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
-        <section className="edit-form-section">
-          <div className="form-grid">
+      <section className="edit-form-section">
+        <div className="form-grid">
           <Field
             label="Type"
             htmlFor="loan-type"
@@ -974,7 +1021,7 @@ function AddLoanForm({
               value={type}
               onChange={(event) => {
                 setType(event.target.value as LoanType);
-                setError(null);
+                setErrors({});
               }}
             >
               {LOAN_TYPES.map((option) => (
@@ -984,15 +1031,19 @@ function AddLoanForm({
               ))}
             </select>
           </Field>
-          <Field label="Loan name" htmlFor="loan-name">
+          <Field label="Loan name" htmlFor="loan-name" error={errors.name}>
             <input
               id="loan-name"
               className="input"
               type="text"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setName(event.target.value);
+                clearFieldError('name');
+              }}
               placeholder="e.g. Shop loan"
               autoComplete="off"
+              {...invalidFieldProps('loan-name', errors.name)}
             />
           </Field>
           <Field label="Lender" htmlFor="loan-lender" hint="Optional.">
@@ -1023,49 +1074,62 @@ function AddLoanForm({
                 ))}
             </select>
           </Field>
-          <Field label="Principal (₹)" htmlFor="loan-principal">
+          <Field label="Principal (₹)" htmlFor="loan-principal" error={errors.principal}>
             <input
               id="loan-principal"
               className="input fig"
               type="text"
               inputMode="decimal"
               value={principal}
-              onChange={(event) => setPrincipal(event.target.value)}
+              onChange={(event) => {
+                setPrincipal(event.target.value);
+                clearFieldError('principal');
+              }}
               placeholder="e.g. 500000"
               autoComplete="off"
+              {...invalidFieldProps('loan-principal', errors.principal)}
             />
           </Field>
 
           {!isGold && (
             <>
-              <Field label="Annual interest rate (% p.a.)" htmlFor="loan-rate">
+              <Field label="Annual interest rate (% p.a.)" htmlFor="loan-rate" error={errors.rate}>
                 <input
                   id="loan-rate"
                   className="input fig"
                   type="text"
                   inputMode="decimal"
                   value={rate}
-                  onChange={(event) => setRate(event.target.value)}
+                  onChange={(event) => {
+                    setRate(event.target.value);
+                    clearFieldError('rate');
+                  }}
                   placeholder="e.g. 9.5"
                   autoComplete="off"
+                  {...invalidFieldProps('loan-rate', errors.rate)}
                 />
               </Field>
-              <Field label="Tenure (months)" htmlFor="loan-tenure">
+              <Field label="Tenure (months)" htmlFor="loan-tenure" error={errors.tenure}>
                 <input
                   id="loan-tenure"
                   className="input fig"
                   type="text"
                   inputMode="numeric"
                   value={tenure}
-                  onChange={(event) => setTenure(event.target.value)}
+                  onChange={(event) => {
+                    setTenure(event.target.value);
+                    clearFieldError('tenure');
+                  }}
                   placeholder="e.g. 24"
                   autoComplete="off"
+                  {...invalidFieldProps('loan-tenure', errors.tenure)}
                 />
               </Field>
               <Field
                 label="EMI (₹)"
                 htmlFor="loan-emi"
                 hint="Optional. Leave blank to let the ledger calculate it."
+                error={errors.emi}
               >
                 <input
                   id="loan-emi"
@@ -1073,9 +1137,13 @@ function AddLoanForm({
                   type="text"
                   inputMode="decimal"
                   value={emi}
-                  onChange={(event) => setEmi(event.target.value)}
+                  onChange={(event) => {
+                    setEmi(event.target.value);
+                    clearFieldError('emi');
+                  }}
                   placeholder="Calculated automatically"
                   autoComplete="off"
+                  {...invalidFieldProps('loan-emi', errors.emi)}
                 />
               </Field>
               <Field label="First EMI due on" htmlFor="loan-first-due" hint="Optional.">
@@ -1091,6 +1159,7 @@ function AddLoanForm({
                 label="EMIs already paid"
                 htmlFor="loan-opening-paid"
                 hint="For loans already running. Leave blank to count EMIs whose due date has passed."
+                error={errors.openingPaid}
               >
                 <input
                   id="loan-opening-paid"
@@ -1098,9 +1167,13 @@ function AddLoanForm({
                   type="text"
                   inputMode="numeric"
                   value={openingPaid}
-                  onChange={(event) => setOpeningPaid(event.target.value)}
+                  onChange={(event) => {
+                    setOpeningPaid(event.target.value);
+                    clearFieldError('openingPaid');
+                  }}
                   placeholder="e.g. 12"
                   autoComplete="off"
+                  {...invalidFieldProps('loan-opening-paid', errors.openingPaid)}
                 />
               </Field>
             </>
@@ -1108,32 +1181,43 @@ function AddLoanForm({
 
           {isGold && (
             <>
-              <Field label="Start date (pledging)" htmlFor="loan-gold-start">
+              <Field label="Start date (pledging)" htmlFor="loan-gold-start" error={errors.goldStart}>
                 <input
                   id="loan-gold-start"
                   className="input"
                   type="date"
                   value={goldStart}
-                  onChange={(event) => changeGoldStart(event.target.value)}
+                  onChange={(event) => {
+                    changeGoldStart(event.target.value);
+                    clearFieldError('goldStart');
+                    clearFieldError('goldClosing');
+                  }}
+                  {...invalidFieldProps('loan-gold-start', errors.goldStart)}
                 />
               </Field>
               <Field
                 label="Closing date"
                 htmlFor="loan-gold-closing"
                 hint="Usually 11 months from the start date. You can change it."
+                error={errors.goldClosing}
               >
                 <input
                   id="loan-gold-closing"
                   className="input"
                   type="date"
                   value={goldClosing}
-                  onChange={(event) => setGoldClosing(event.target.value)}
+                  onChange={(event) => {
+                    setGoldClosing(event.target.value);
+                    clearFieldError('goldClosing');
+                  }}
+                  {...invalidFieldProps('loan-gold-closing', errors.goldClosing)}
                 />
               </Field>
               <Field
                 label="Annual interest rate (% p.a.)"
                 htmlFor="loan-gold-rate"
                 hint="Interest rate charged on the gold loan."
+                error={errors.rate}
               >
                 <input
                   id="loan-gold-rate"
@@ -1141,9 +1225,13 @@ function AddLoanForm({
                   type="text"
                   inputMode="decimal"
                   value={rate}
-                  onChange={(event) => setRate(event.target.value)}
+                  onChange={(event) => {
+                    setRate(event.target.value);
+                    clearFieldError('rate');
+                  }}
                   placeholder="e.g. 11.5"
                   autoComplete="off"
+                  {...invalidFieldProps('loan-gold-rate', errors.rate)}
                 />
               </Field>
               <Field
@@ -1165,6 +1253,7 @@ function AddLoanForm({
                 label="Gross weight (g)"
                 htmlFor="loan-gross-weight"
                 hint="Weight of the gold pledged."
+                error={errors.grossWeight}
               >
                 <input
                   id="loan-gross-weight"
@@ -1172,25 +1261,19 @@ function AddLoanForm({
                   type="text"
                   inputMode="decimal"
                   value={grossWeight}
-                  onChange={(event) => setGrossWeight(event.target.value)}
+                  onChange={(event) => {
+                    setGrossWeight(event.target.value);
+                    clearFieldError('grossWeight');
+                  }}
                   placeholder="e.g. 50"
                   autoComplete="off"
+                  {...invalidFieldProps('loan-gross-weight', errors.grossWeight)}
                 />
               </Field>
             </>
           )}
-          </div>
-        </section>
-        {error && <ErrorNote message={error} />}
-        <div className="form-actions edit-form-actions">
-          <button type="submit" className="btn" disabled={busy}>
-            {busy ? 'Adding loan…' : 'Add loan'}
-          </button>
-          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
         </div>
-      </form>
-    </FormPanel>
+      </section>
+    </FormSheet>
   );
 }

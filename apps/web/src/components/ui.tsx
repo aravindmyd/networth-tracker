@@ -184,7 +184,7 @@ export function Field({
       {children}
       {hint && !error && <p className="hint">{hint}</p>}
       {error && (
-        <p className="hint field-error" role="alert">
+        <p id={`${htmlFor}-error`} className="hint field-error" role="alert">
           {error}
         </p>
       )}
@@ -481,19 +481,32 @@ export function ActionMenu({
   );
 }
 
-/** Bottom sheet on mobile, centred dialog on desktop. */
+/**
+ * Bottom sheet on mobile, centred dialog on desktop. The `side` variant is a
+ * right-side desktop sheet / full-height mobile sheet with a sticky footer.
+ */
 export function Sheet({
   open,
   title,
   onClose,
   children,
   size = 'default',
+  variant = 'default',
+  eyebrow,
+  intro,
+  footer,
+  busy = false,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
   size?: 'default' | 'wide';
+  variant?: 'default' | 'side';
+  eyebrow?: ReactNode;
+  intro?: ReactNode;
+  footer?: ReactNode;
+  busy?: boolean;
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -501,6 +514,8 @@ export function Sheet({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   useEffect(() => {
     if (!open) return;
@@ -520,7 +535,7 @@ export function Sheet({
       if (!isTopModal(modalToken)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        onCloseRef.current();
+        if (!busyRef.current) onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -571,29 +586,50 @@ export function Sheet({
 
   if (!open) return null;
 
+  const side = variant === 'side';
+  const requestClose = () => {
+    if (!busyRef.current) onCloseRef.current();
+  };
   return (
-    <div className="sheet-backdrop" onClick={() => onCloseRef.current()}>
+    <div
+      className={`sheet-backdrop${side ? ' sheet-backdrop-side' : ''}`}
+      onClick={requestClose}
+    >
       <div
         ref={sheetRef}
-        className={`sheet${size === 'wide' ? ' sheet-wide' : ''}`}
+        className={`sheet${side ? ' sheet-side' : ''}${size === 'wide' ? ' sheet-wide' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="sheet-head">
-          <h2 id={titleId}>{title}</h2>
+          <div className="sheet-head-title">
+            {eyebrow && <p className="edit-panel-eyebrow">{eyebrow}</p>}
+            <h2 id={titleId}>{title}</h2>
+          </div>
           <button
             ref={closeRef}
             type="button"
             className="sheet-close"
             aria-label="Close dialog"
-            onClick={onClose}
+            disabled={busy}
+            onClick={requestClose}
           >
             <IconClose size={18} />
           </button>
         </div>
-        {children}
+        {side ? (
+          <>
+            <div className="sheet-side-body">
+              {intro && <p className="panel-intro edit-panel-intro">{intro}</p>}
+              {children}
+            </div>
+            {footer && <div className="sheet-side-footer">{footer}</div>}
+          </>
+        ) : (
+          children
+        )}
       </div>
     </div>
   );
