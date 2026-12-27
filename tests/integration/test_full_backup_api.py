@@ -717,6 +717,56 @@ async def _valid_archive(client: httpx.AsyncClient, tmp_path: Path, monkeypatch)
     return archive_bytes
 
 
+async def test_full_restore_recovers_payment_with_stale_explicit_split_marker(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Backup media")
+    original_images = await upload_image(client, asset["id"], "backup.png")
+    loan = await create_loan(client, "Split recovery loan")
+    payment = await client.post(
+        f"/api/v1/loans/{loan['id']}/payments",
+        json={
+            "amount_paise": 100_000,
+            "on": "2026-01-05",
+            "principal_paise": 80_000,
+            "interest_paise": 20_000,
+        },
+        headers=csrf(client),
+    )
+    assert payment.status_code == 200, payment.text
+
+    archive_bytes, _ = await download_full_backup(client)
+    entries = zip_entries(archive_bytes)
+    backup = json.loads(entries["backup.json"])
+    archived_payment = backup["loans"][0]["payments"][0]
+    # Simulate a legacy/stale database row included by an older full backup.
+    archived_payment["amount_paise"] += 1
+    entries["backup.json"] = json.dumps(backup).encode("utf-8")
+    resign_manifest(entries)
+
+    restored = await restore_via_api(client, make_zip(entries))
+    assert restored.status_code == 200, restored.text
+    loans = (await client.get("/api/v1/loans?status=all")).json()
+    restored_loan = next(item for item in loans if item["name"] == "Split recovery loan")
+    payments = (await client.get(f"/api/v1/loans/{restored_loan['id']}/payments")).json()
+    assert payments[0]["amount_paise"] == 100_001
+    assert payments[0]["principal_paise"] == 80_000
+    assert payments[0]["interest_paise"] == 20_000
+    assert payments[0]["split_explicit"] is False
+    restored_asset = next(
+        item
+        for item in (await client.get("/api/v1/assets?status=all")).json()
+        if item["name"] == "Backup media"
+    )
+    images = (await client.get(f"/api/v1/assets/{restored_asset['id']}/images")).json()
+    assert [item["original_name"] for item in images] == [
+        item["original_name"] for item in original_images
+    ]
+
+
 async def test_full_restore_rejects_manifest_checksum_and_media_mismatches(client, tmp_path, monkeypatch):
     uploads = tmp_path / "uploads"
     archive_bytes = await _valid_archive(client, tmp_path, monkeypatch)
