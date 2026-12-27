@@ -65,8 +65,10 @@ x-app-env: &app-env
   WT_EMAIL_API_URL: ${WT_EMAIL_API_URL:-https://api.resend.com/emails}
   WT_EMAIL_API_KEY: ${WT_EMAIL_API_KEY:-}
   WT_RUN_MIGRATIONS: "true"
-  # Trust X-Forwarded-* from Caddy or a host reverse proxy on the Docker network.
-  FORWARDED_ALLOW_IPS: "*"
+  # Trust X-Forwarded-* only from loopback or Docker's default bridge range (never "*"),
+  # so uvicorn walks X-Forwarded-For right-to-left instead of trusting client-supplied values.
+  # Override in .env if your Docker network uses another subnet or to pin a single proxy IP.
+  FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12}
   TZ: ${TZ:-Asia/Kolkata}
 
 services:

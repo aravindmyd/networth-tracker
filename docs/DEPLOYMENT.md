@@ -207,9 +207,12 @@ docker compose up -d app db     # starts app + db only; Caddy and the HTTPS port
 
 - Proxy to `http://127.0.0.1:8000` (change `WT_APP_PORT` in `.env` if needed).
 - Preserve the original `Host` header and send `X-Forwarded-Proto: https`.
-- Uvicorn in the container trusts forwarded headers from the Docker network
-  (`FORWARDED_ALLOW_IPS=*`), so HTTPS redirects, HSTS and secure cookies work behind the
-  proxy. Do not expose port 8000 to untrusted networks.
+- Uvicorn in the container trusts forwarded headers only from loopback and Docker's default
+  bridge range (`FORWARDED_ALLOW_IPS`, defaulting to `127.0.0.1,172.16.0.0/12` in Compose —
+  never `*`), so HTTPS redirects, HSTS and secure cookies work behind Caddy or a host proxy
+  without trusting spoofed leftmost `X-Forwarded-For` entries. Override `FORWARDED_ALLOW_IPS`
+  in `.env` if your proxy uses a different address/subnet or to pin a single proxy IP. Do not
+  expose port 8000 to untrusted networks.
 
 Nginx example:
 
@@ -224,7 +227,7 @@ server {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
