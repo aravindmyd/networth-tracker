@@ -39,7 +39,7 @@ The default Compose configuration pulls `aravindmdy/wealth-tracker:latest`.
 | `main` | Latest development build from the `main` branch |
 | `sha-<short>` | Commit-pinned build for rollback and reproducibility |
 
-Pin a release tag in production (`WT_VERSION=0.1.0` in `.env`). Use `main` only if you want the newest unreleased changes. Prerelease tags are published as their semver version only and never move `latest` or `X.Y`.
+Pin a release tag in production (`WT_VERSION=0.1.0` in `.env`). Use `main` only if you want the newest unreleased changes. Prerelease tags publish their exact semver version plus `sha-*` and never move `latest` or `X.Y`. Re-running an older stable release workflow can move `latest`/`X.Y` backwards; avoid re-running old release tags (prefer pinning exact `X.Y.Z` tags).
 
 ## Platforms
 

@@ -12,7 +12,7 @@ see [`DEVELOPMENT.md`](DEVELOPMENT.md); for every setting see [`CONFIGURATION.md
 
 | Service | Image | Role |
 |---|---|---|
-| `app` | `aravindmdy/wealth-tracker:latest` | FastAPI REST API + MCP server + built React SPA on port 8000 (Docker Hub default once published via maintainer setup; override `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for the GHCR mirror or build from source) |
+| `app` | `aravindmdy/wealth-tracker:latest` | FastAPI REST API + MCP server + built React SPA on port 8000 (published Docker Hub image; `latest` tracks the latest stable release, or override `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for the GHCR mirror or build from source) |
 | `db` | `postgres:16-alpine` | PostgreSQL database (persistent volume) |
 | `redis` | `redis:7-alpine` | Ephemeral shared rate-limit store (no volume or published port; 64 MiB maxmemory + allkeys-lru eviction; not required for backups) |
 | `caddy` | `caddy:2-alpine` | HTTPS reverse proxy with automatic certificates |
@@ -255,8 +255,8 @@ services). Never commit `.env`. Key options for the home-lab stack:
 | `WT_HTTPS_PORT` | `8443` | Host port mapped to Caddy HTTPS (`443` for public ACME domains) |
 | `WT_APP_PORT` | `8000` | Loopback-only raw app port (`127.0.0.1:8000`) |
 | `WT_TLS_INTERNAL` | empty | Set `1` to force Caddy's internal CA for private/LAN hostnames |
-| `WT_IMAGE` | `aravindmdy/wealth-tracker` | Container image repository (no tag) pulled by `docker-compose.yml`; defaults to Docker Hub, pullable after maintainer repository/secrets setup and a successful publish. Set `ghcr.io/aravindmyd/networth-tracker` to use the GHCR mirror or another registry/mirror. `docker-compose.build.yml` overrides it for local source builds. |
-| `WT_VERSION` | `latest` | Image tag appended to `WT_IMAGE`. `latest` is the latest stable release and moves only on stable `vX.Y.Z` tags; `main` tracks the default branch (development, may be unstable); stable release tags publish `X.Y.Z`, `X.Y`, `sha-*` and move `latest`, while prerelease `vX.Y.Z-*` tags publish only their exact semver version. Pin `WT_VERSION=0.1.0` (no leading `v`; default `latest`). Existing `.env` files without `WT_IMAGE` pull from Docker Hub on the next update; add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to stay on GHCR. |
+| `WT_IMAGE` | `aravindmdy/wealth-tracker` | Container image repository (no tag) pulled by `docker-compose.yml`; defaults to the public Docker Hub repository. Set `ghcr.io/aravindmyd/networth-tracker` to use the GHCR mirror or another registry/mirror. `docker-compose.build.yml` overrides it for local source builds. |
+| `WT_VERSION` | `latest` | Image tag appended to `WT_IMAGE`. `latest` is the latest stable release (updated by stable `vX.Y.Z` tags; until the first release tag it remains the last default-branch image); `main` tracks the default branch (development, may be unstable); stable release tags publish `X.Y.Z`, `X.Y`, `sha-*` and `latest`, while prerelease `vX.Y.Z-*` tags publish their exact semver version plus `sha-*` and never move `latest`/`X.Y`. Re-running an older release workflow can move `latest`/`X.Y` back, so pin exact versions or avoid rerunning old tags. Pin `WT_VERSION=0.1.0` (no leading `v`; default `latest`). Existing `.env` files without `WT_IMAGE` pull from Docker Hub on the next update; add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to stay on GHCR. |
 | `WT_SECRET_KEY` | generated | ≥32 random chars (required in production) |
 | `POSTGRES_USER` / `POSTGRES_DB` | `wealth` / `wealthtracker` | Database role/name |
 | `POSTGRES_PASSWORD` | generated | Database password (keep in sync; bootstrap/installer handles it) |

@@ -56,7 +56,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **675 tests pass**, `ruff check .` and `mypy src` clean, SPA
+- Verification baseline: **677 tests pass**, `ruff check .` and `mypy src` clean, SPA
   build/typecheck clean, OpenAPI snapshot/generated-TS checks + compile-time API contract
   guards clean and navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract Node tests pass (104 Node tests); `npm run test:e2e` passes **14 Playwright browser E2E tests** (last verified under issue #46, not rerun for #44) (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `d2e8f4a1c6b9` (15 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents). REST agent tokens use existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
@@ -708,10 +708,12 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   `aravindmdy/wealth-tracker` created automatically on first publish; `DOCKERHUB_USERNAME`
   (repository variable or secret) and `DOCKERHUB_TOKEN` (repository secret) configured;
   workflow publishes `main` + `sha-*` from default branch and stable `X.Y.Z`/`X.Y`/`latest`
-  (+ `sha-*`) on release tags, and syncs the repository description from
-  `docs/DOCKERHUB.md` / `docs/DOCKERHUB_SHORT_DESCRIPTION.txt`. Remaining maintainer action:
-  create annotated `v0.1.0` release tag and verify version tags/pull-count badges; live
-  metadata sync/badge data are not verified in the development sandbox.
+  (+ `sha-*`) on release tags (prereleases add only exact version + `sha-*`, never
+  `latest`/`X.Y`), and syncs the repository description from `docs/DOCKERHUB.md` /
+  `docs/DOCKERHUB_SHORT_DESCRIPTION.txt`. Remaining maintainer action: create annotated
+  `v0.1.0` release tag and verify version tags/pull-count badges (pushes to `main` no longer
+  move `latest`; it stays on the last default-branch image until the first stable release tag);
+  live metadata sync/badge data are not verified in the development sandbox.
 - [ ] **GitHub repository settings & release housekeeping** (maintainer action outside
   code): enable Dependabot alerts and security updates, optionally enable Code Scanning/
   GitHub Advanced Security and set repository variable `ENABLE_CODE_SCANNING=true`, verify

@@ -184,3 +184,88 @@ def test_dockerhub_metadata_http_errors_are_sanitized(capsys):
     message = str(exc_info.value)
     assert "HTTP 401" in message
     assert "pat-secret-value" not in message
+
+
+def test_dockerhub_metadata_full_description_boundary_and_file_validation(tmp_path):
+    module = _module()
+    short = tmp_path / "short.txt"
+    full = tmp_path / "full.md"
+    short.write_text("Short description", encoding="utf-8")
+
+    full.write_text("x" * (module.FULL_DESCRIPTION_MAX - 1), encoding="utf-8")
+    _, payload = module.load_metadata(short, full)
+    assert len(payload) == module.FULL_DESCRIPTION_MAX
+    assert payload.endswith("\n")
+
+    full.write_text("x" * module.FULL_DESCRIPTION_MAX, encoding="utf-8")
+    with pytest.raises(module.MetadataError):
+        module.load_metadata(short, full)
+
+    full.write_bytes(b"\xff\xfeinvalid")
+    with pytest.raises(module.MetadataError):
+        module.load_metadata(short, full)
+
+    with pytest.raises(module.MetadataError):
+        module.load_metadata(tmp_path / "missing.txt", tmp_path / "full.md")
+    with pytest.raises(module.MetadataError):
+        module.load_metadata(short, tmp_path / "missing-full.md")
+
+
+def test_dockerhub_metadata_invalid_names_and_api_response_shapes(tmp_path, capsys):
+    module = _module()
+    short = tmp_path / "short.txt"
+    full = tmp_path / "full.md"
+    short.write_text("Short description", encoding="utf-8")
+    full.write_text("# Full description\n", encoding="utf-8")
+    calls = []
+
+    def fake_urlopen(request, timeout=30):
+        calls.append((request.get_method(), request.full_url))
+        if request.full_url.endswith("/users/login"):
+            return _Response({"unexpected": "shape"})
+        return _Response({"ok": True})
+
+    base_args = ["--short-file", str(short), "--full-file", str(full)]
+    assert module.main([*base_args, "--namespace", "Bad Name"], environ={}) == 1
+    assert module.main([*base_args, "--repository", "../escape"], environ={}) == 1
+    assert calls == []
+
+    assert (
+        module.main(
+            base_args,
+            environ={"DOCKERHUB_USERNAME": "aravindmdy", "DOCKERHUB_TOKEN": "pat"},
+            opener=fake_urlopen,
+        )
+        == 1
+    )
+    assert len(calls) == 1
+
+    class BadResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"not json"
+
+    def bad_json_urlopen(request, timeout=30):
+        calls.append((request.get_method(), request.full_url))
+        if request.full_url.endswith("/users/login"):
+            return _Response({"token": "jwt"})
+        return BadResponse()
+
+    calls.clear()
+    assert (
+        module.main(
+            base_args,
+            environ={"DOCKERHUB_USERNAME": "aravindmdy", "DOCKERHUB_TOKEN": "pat"},
+            opener=bad_json_urlopen,
+        )
+        == 1
+    )
+    assert len(calls) == 2
+    captured = capsys.readouterr()
+    assert "pat" not in captured.out + captured.err
+    assert "jwt" not in captured.out + captured.err

@@ -18,9 +18,10 @@ SECRET_ENV = {
     "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}",
     "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
 }
+# Tag matrix: main push -> main + sha-*; stable vX.Y.Z tag -> latest, X.Y.Z, X.Y, sha-*;
+# prerelease vX.Y.Z-rc1 tag -> X.Y.Z-rc1 + sha-* (never latest/X.Y); non-semver vfoo -> sha-*.
 IMAGE_TAG_RULES = [
-    "type=raw,value=latest,enable=${{ github.ref_type == 'tag' && "
-    "startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-') }}",
+    "type=semver,pattern=latest,enable=${{ !contains(github.ref_name, '-') }}",
     "type=semver,pattern={{version}}",
     "type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}",
     "type=raw,value=main,enable={{is_default_branch}}",
@@ -240,7 +241,7 @@ def test_compose_defaults_to_docker_hub_and_supports_ghcr_override():
     assert example["WT_VERSION"] == "latest"
     example_text = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
     assert "no leading `v`" in example_text
-    assert "only pullable after" in example_text
+    assert "Docker Hub is pullable after" in example_text
 
 
 def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
@@ -280,8 +281,9 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         "DOCKERHUB.md",
         "DOCKERHUB_SHORT_DESCRIPTION.txt",
         "publish.yml` syncs",
-        "latest moves only on stable",
+        "stable non-prerelease semver `vX.Y.Z` tags move `latest`",
         "vX.Y.Z-rc1",
+        "avoid re-running old release tags",
     ):
         assert needle in docs, needle
     deployment = (PROJECT_ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")

@@ -820,7 +820,7 @@ owners, change password, session list/revoke); self-service password reset (hash
 enumeration-safe request, throttling, email delivery with mocked tests, all-session revocation, SPA forgot/reset
 pages); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; generated OpenAPI TypeScript contracts + CI sync checks; **675 backend tests**;
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; generated OpenAPI TypeScript contracts + CI sync checks; **677 backend tests**;
 security baseline (Argon2id policy + SecretStr masking + shared/in-memory sliding-window rate limiting with general API/agent limits, secure cookies, CSRF +
 Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
 interim MCP bearer gate; `docs/SECURITY.md`); open-source packaging and home-lab deployment (MIT license,

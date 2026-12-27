@@ -522,12 +522,16 @@ and it has two independent jobs:
   never printed).
 
 Both metadata-action steps set `flavor: latest=false` and use the same release-oriented tag
-rules: latest moves only on stable non-prerelease `vX.Y.Z` release tags, so prereleases such
-as `vX.Y.Z-rc1` publish only their exact semver version and never move `latest` or `X.Y`;
-`X.Y.Z` exact versions; `X.Y` stable minor line; `main` tracks the default branch; `sha-*`
-is a commit-pinned tag on every build. Both jobs build `linux/amd64` images. Docker
-metadata-action otherwise defaults to `latest=auto`, so `flavor: latest=false` plus explicit
-`enable` expressions keep `latest`/`X.Y` from moving backwards on older or prerelease tags.
+rules: stable non-prerelease semver `vX.Y.Z` tags move `latest` (semver-gated rule, so
+non-semver `v*` tags do not match); prereleases such as `vX.Y.Z-rc1` publish their exact
+semver version plus `sha-*` and never move `latest` or `X.Y`; `X.Y.Z` exact versions; `X.Y`
+stable minor line; `main` tracks the default branch; `sha-*` is a commit-pinned tag on every
+build. Both jobs build `linux/amd64` images. Docker metadata-action otherwise defaults to
+`latest=auto`, so `flavor: latest=false` plus explicit semver/enable expressions keep
+prerelease and non-semver tags from touching `latest`/`X.Y`. Tag evaluation is per-workflow:
+re-running an older stable `vX.Y.Z` workflow would republish that tag's `latest`/`X.Y`
+aliases, so avoid re-running old release tags (prefer pinning exact `X.Y.Z` tags or marking
+released tags immutable in GitHub/Docker Hub settings).
 
 Docker Hub credentials are mapped with step-level `env` only on the first gate step (which
 checks that both are non-empty and writes `enabled=true|false` to `$GITHUB_OUTPUT`), the

@@ -65,17 +65,19 @@ Pull the public image:
 docker pull aravindmdy/wealth-tracker:latest
 ```
 
+> **Release tags:** `latest` is updated by stable release tags. Until the first stable `vX.Y.Z` tag is pushed, the existing `latest` image is the last default-branch build; pushes to `main` after that publish `main` + `sha-*` only.
+
 The image is published at [hub.docker.com/r/aravindmdy/wealth-tracker](https://hub.docker.com/r/aravindmdy/wealth-tracker) and mirrored to GHCR at `ghcr.io/aravindmyd/networth-tracker`. Tags follow release-oriented best practice:
 
 | Tag | Meaning |
 |---|---|
-| `latest` | **Latest stable release** — moves only on stable, non-prerelease `vX.Y.Z` git tags |
+| `latest` | **Latest stable release** — updated by stable, non-prerelease `vX.Y.Z` git tags (re-running an older release workflow can move it back; avoid rerunning old tags) |
 | `X.Y.Z` | Exact release version (e.g. `0.1.0`, no leading `v`) |
 | `X.Y` | Latest stable patch in that minor line (e.g. `0.1`) |
 | `main` | Latest development build from the `main` branch (`main` tracks the default branch; may be unstable) |
 | `sha-<short>` | Commit-pinned image for rollback/reproducibility |
 
-Prerelease tags such as `vX.Y.Z-rc1` publish only their exact semver version and never move `latest` or `X.Y`. The Docker Compose stack defaults to Docker Hub (`aravindmdy/wealth-tracker:latest`). To follow unreleased commits set `WT_VERSION=main`; if the registry is unavailable set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, use `docker-compose.build.yml`, or use the installer (which falls back to GHCR and then a local source build). The pull-count and version badges above are live dynamic shields.io metrics; no pull or popularity numbers are claimed here.
+Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sha-*` and never move `latest` or `X.Y`. The Docker Compose stack defaults to Docker Hub (`aravindmdy/wealth-tracker:latest`). To follow unreleased commits set `WT_VERSION=main`; if the registry is unavailable set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, use `docker-compose.build.yml`, or use the installer (which falls back to GHCR and then a local source build). The pull-count and version badges above are live dynamic shields.io metrics; no pull or popularity numbers are claimed here.
 
 ### Option 1 — Automated installer (recommended)
 
@@ -153,7 +155,7 @@ Database migrations run automatically on app startup. Data lives in Docker volum
 
 ## Container image publishing (maintainers)
 
-`.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` to GHCR and mirrors the same tags to Docker Hub as `aravindmdy/wealth-tracker`. Pushes to `main` publish `main` + `sha-*` only; stable `vX.Y.Z` tags publish `X.Y.Z`, `X.Y`, `sha-*` and move `latest`; prerelease `vX.Y.Z-*` tags publish only their exact semver version. Both metadata steps set `flavor: latest=false` so metadata-action never auto-adds `latest`, and `latest` comes only from an explicit stable-tag rule. Images are built for `linux/amd64` only; arm64 hosts (for example a 64-bit Raspberry Pi) must use the local source build (`docker-compose.build.yml`) until multi-arch publishing is tested. The GHCR job only uses the built-in `GITHUB_TOKEN` and stays independent. The Docker Hub job checks credentials in a gate step and is skipped (with a summary notice) when credentials are missing; when enabled it also syncs the Docker Hub short/full description from `docs/DOCKERHUB_SHORT_DESCRIPTION.txt` and `docs/DOCKERHUB.md` after pushing the image.
+`.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` to GHCR and mirrors the same tags to Docker Hub as `aravindmdy/wealth-tracker`. Pushes to `main` publish `main` + `sha-*` only; stable `vX.Y.Z` tags publish `X.Y.Z`, `X.Y`, `sha-*` and move `latest`; prerelease `vX.Y.Z-*` tags publish their exact semver version plus `sha-*` and never move `latest`/`X.Y`. Tag generation is per-workflow, so avoid re-running an older release workflow (it would republish that version's `latest`/`X.Y` aliases). Both metadata steps set `flavor: latest=false` so metadata-action never auto-adds `latest`, and `latest` comes only from an explicit stable-tag rule. Images are built for `linux/amd64` only; arm64 hosts (for example a 64-bit Raspberry Pi) must use the local source build (`docker-compose.build.yml`) until multi-arch publishing is tested. The GHCR job only uses the built-in `GITHUB_TOKEN` and stays independent. The Docker Hub job checks credentials in a gate step and is skipped (with a summary notice) when credentials are missing; when enabled it also syncs the Docker Hub short/full description from `docs/DOCKERHUB_SHORT_DESCRIPTION.txt` and `docs/DOCKERHUB.md` after pushing the image.
 
 Docker Hub setup and release flow (maintainer):
 

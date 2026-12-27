@@ -9,6 +9,7 @@ metadata files without making network requests.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -39,7 +40,7 @@ def load_metadata(short_path: str | Path, full_path: str | Path) -> tuple[str, s
     try:
         short = Path(short_path).read_text(encoding="utf-8").strip()
         full = Path(full_path).read_text(encoding="utf-8").strip()
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise MetadataError(f"could not read Docker Hub metadata file: {exc}") from exc
     if not short:
         raise MetadataError("Docker Hub short description is empty")
@@ -51,11 +52,12 @@ def load_metadata(short_path: str | Path, full_path: str | Path) -> tuple[str, s
         )
     if not full:
         raise MetadataError("Docker Hub full description is empty")
-    if len(full) > FULL_DESCRIPTION_MAX:
+    full_payload = full + "\n"
+    if len(full_payload) > FULL_DESCRIPTION_MAX:
         raise MetadataError(
             f"Docker Hub full description is too long (max {FULL_DESCRIPTION_MAX} characters)"
         )
-    return short, full + "\n"
+    return short, full_payload
 
 
 def build_payload(short: str, full: str) -> dict[str, str]:
@@ -65,16 +67,20 @@ def build_payload(short: str, full: str) -> dict[str, str]:
 def _error_detail(exc: urllib.error.HTTPError) -> str:
     """Return a short, token-free error message from a Docker Hub error response."""
     try:
-        raw = exc.read(2048)
-        data = json.loads(raw.decode("utf-8", errors="replace"))
-    except (OSError, ValueError, TypeError):
+        try:
+            raw = exc.read(2048)
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except (OSError, ValueError, TypeError):
+            return ""
+        if isinstance(data, dict):
+            for key in ("message", "detail", "error"):
+                value = data.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()[:200]
         return ""
-    if isinstance(data, dict):
-        for key in ("message", "detail", "error"):
-            value = data.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()[:200]
-    return ""
+    finally:
+        with contextlib.suppress(Exception):
+            exc.close()
 
 
 def request_json(
