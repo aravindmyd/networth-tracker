@@ -177,29 +177,36 @@ def parse_goodreturns_platinum_html(html_text: str) -> Decimal:
 
     Accepts explicit 999-platinum-per-gram context and the dedicated GoodReturns city-page
     intro phrasing ("The price of platinum in <City> today is ₹ X per gram") when no
-    950/900/gold/silver qualifier is present. Ambiguous pages (950-only, other metals,
-    per-10-gram prices, or tables without a 999-platinum label) are rejected so the caller
-    treats platinum as unavailable instead of storing a wrong rate.
+    950/900/gold/silver qualifier is present in that sentence. Ambiguous pages (950-only,
+    other metals, per-10-gram prices, or tables without a 999-platinum label) are rejected
+    so the caller treats platinum as unavailable instead of storing a wrong rate.
     """
     intro = _plain_text(_intro_section(html_text))
     amount = r"([0-9][0-9,]*(?:\.[0-9]+)?)"
     value: Decimal | None = None
-    patterns = [
+    patterns = (
         rf"₹\s*{amount}\s+per gram for\s+999(?:\s*\([^)]*\))?\s*(?:purity\s*)?(?:fine\s+)?platinum\b",
         rf"₹\s*{amount}\s+per gram for\s+platinum\s*\(?\s*999\s*\)?",
         rf"999(?:\s*\([^)]*\))?\s*(?:purity\s*)?(?:fine\s+)?platinum\b"
         rf"(?:(?!\b(?:gold|silver)\b)[^₹.]){{0,80}}?₹\s*{amount}\s+per gram\b",
-    ]
-    if not re.search(r"\b(?:950|900|gold|silver)\b", intro, re.I):
-        patterns.append(
-            rf"\bthe\s+price\s+of\s+platinum\s+in\s+[a-z][a-z\s-]*?\s+today\s+is\s+"
-            rf"₹\s*{amount}\s+per\s+gram\b"
-        )
+    )
     for pattern in patterns:
         match = re.search(pattern, intro, re.I)
         if match:
             value = _rupees(match.group(1))
             break
+    if value is None:
+        city_pattern = (
+            rf"\bthe\s+price\s+of\s+platinum\s+in\s+[a-z][a-z\s-]*?\s+today\s+is\s+"
+            rf"₹\s*{amount}\s+per\s+gram\b"
+        )
+        for sentence in re.split(r"(?<=[.!?])\s+", intro):
+            if re.search(r"\b(?:950|900|gold|silver)\b", sentence, re.I):
+                continue
+            match = re.search(city_pattern, sentence, re.I)
+            if match:
+                value = _rupees(match.group(1))
+                break
     if value is None:
         value = _platinum_999_from_table(html_text)
     if value is None or value <= 0:
