@@ -243,6 +243,8 @@ async function main() {
       WT_SECRET_KEY: randomBytes(32).toString('hex'),
       WT_SESSION_COOKIE_SECURE: 'false',
       WT_FORCE_HTTPS: 'false',
+      // Disable only the general API bucket so long E2E suites do not hit 429; login limits stay on.
+      WT_API_RATE_LIMIT_MAX_REQUESTS: '0',
       WT_AUTH_MAX_LOGIN_ATTEMPTS: '20',
       PYTHONUNBUFFERED: '1',
     });
