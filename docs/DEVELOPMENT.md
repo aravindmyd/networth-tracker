@@ -285,8 +285,9 @@ npm run preview      # serve dist on :4173 with proxy
   TypeScript. Do not hand-edit `openapi.json` or `src/generated/api.ts`, and never commit
   manual changes to `apps/web/dist`.
 - PWA/offline changes live in `apps/web/public/` (`manifest.webmanifest`, `sw.js`,
-  `offline.html`, `icons/`), `scripts/stamp-service-worker.mjs` and
-  `src/components/OfflineNotice.tsx`. `npm run build` stamps the `__WT_BUILD_VERSION__`
+  `offline.html`, `icons/`), `scripts/stamp-service-worker.mjs`,
+  `src/components/OfflineNotice.tsx` and `src/components/UpdateBanner.tsx`. `npm run build`
+  stamps the `__WT_BUILD_VERSION__`
   placeholder in `dist/sw.js` with a content hash of the built dist (including the SW
   template), so changed builds automatically produce new `sw.js` bytes and new
   `wealth-tracker-shell-<hash>`/`wealth-tracker-assets-<hash>` cache names; do not manually
@@ -298,8 +299,12 @@ npm run preview      # serve dist on :4173 with proxy
   (shell updates only for validated shell HTML, skipping sensitive routes and offline/error
   pages); cache-first is restricted to `/assets/`, `/icons/`, `/manifest.webmanifest` and
   `/offline.html`, leaving all other same-origin GETs network-only. First install uses
-  `skipWaiting()` + activate cleanup/`clients.claim()`; updates wait for old clients to
-  close before activating/deleting old caches. `Set-Cookie` checks are defense-in-depth only
+  `skipWaiting()` + activate cleanup/`clients.claim()`; updates stay waiting, post
+  `{ type: 'SW_UPDATE_AVAILABLE' }` to window clients, and activate/delete old caches only
+  after each page posts `{ type: 'SKIP_WAITING' }` or old clients close. `UpdateBanner` listens
+  for that message (and `controllerchange`), reloads once after sending `SKIP_WAITING`, and
+  can be dismissed. `OfflineNotice` is shown for `navigator.onLine === false` or API network
+  failures and says figures may be out of date. `Set-Cookie` checks are defense-in-depth only
   (browsers hide it from SW responses); backend `no-store`/`private` headers are authoritative.
 
 ### OpenAPI snapshot and generated TypeScript types

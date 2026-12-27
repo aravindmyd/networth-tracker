@@ -3,6 +3,7 @@ import { AuthProvider, RequireAuth, useAuth } from './auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { OfflineNotice } from './components/OfflineNotice';
+import { UpdateBanner } from './components/UpdateBanner';
 import { OwnerFilterProvider } from './ownerFilter';
 import AcceptInvitePage from './pages/AcceptInvite';
 import AssetDetailPage from './pages/AssetDetail';
@@ -45,6 +46,7 @@ export default function App() {
     <BrowserRouter>
       <ErrorBoundary>
         <OfflineNotice />
+        <UpdateBanner />
         <AuthProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
