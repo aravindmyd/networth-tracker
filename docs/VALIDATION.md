@@ -25,11 +25,10 @@ test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
 `npm run test:ledger` passes (6 Node tests), `npm run test:summary` passes (11 Node tests),
 `npm run test:deposits` passes (10 Node tests), `npm run test:api` passes (5 Node tests),
 `npm run test:invite` passes (7 Node tests) — **111 Node tests total** — and `npm run check:api` passes.
-The Playwright suite defines **16 browser E2E specs** (the 14-test baseline including setup,
-desktop Chromium and 390px mobile-chromium last ran under issue #46; 2 new invite-flow/mobile
-specs are typechecked), but the browser run was **not executed in this environment** because
-no Chromium executable is available (`/usr/bin/chromium` absent and Playwright browser cache
-empty); it remains configured for CI's `e2e` job. Reminder
+The Playwright suite defines and **passed 16 browser E2E specs locally** with system Chromium
+159.0.8154.58 on Alpine Linux (`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium`,
+`WT_E2E_SKIP_BUILD=1 npm --prefix apps/web run test:e2e`, 35.9s; includes the 14-test
+baseline plus the 2 new invite-flow/mobile specs), and remains configured for CI's `e2e` job. Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Shared rate-limit tests use in-memory `fakeredis[lua]` with a faked Redis server
 `TIME` clock only: no live Redis server is started or contacted. Integration tests run against SQLite; the

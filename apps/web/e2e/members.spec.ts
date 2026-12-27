@@ -72,9 +72,12 @@ test('owner invites a member, member gets separate login, owner deactivates them
     );
     expectNoPageDiagnostics(fresh.diagnostics, 'member accept flow');
 
-    // Owner deactivates the member; the member's existing session is invalidated.
+    // Owner reloads Settings to pick up the accepted member, then deactivates them; the
+    // member's existing session is invalidated.
     await page.goto('/settings#members');
+    await page.reload();
     const ownerMembers = page.locator('#members');
+    await expect(ownerMembers.locator('.members-list')).toContainText(inviteeEmail);
     await ownerMembers.getByRole('button', { name: `Deactivate ${inviteeEmail}` }).click();
     await expect(ownerMembers.locator('.agent-confirm')).toContainText(
       `Deactivate ${inviteeEmail}?`,
