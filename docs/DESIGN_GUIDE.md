@@ -1,6 +1,6 @@
 # Wealth Tracker design guide
 
-Version 2.2 · clean, compact household-wealth UI inspired by Zerodha's simplicity.
+Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplicity.
 
 ## Design principles
 
@@ -8,7 +8,7 @@ Version 2.2 · clean, compact household-wealth UI inspired by Zerodha's simplici
 - **Primary blue:** `#2F6FBD` (slightly deepened from `#387ED1` for WCAG AA text and button contrast).
 - **Text:** dark charcoal (`#222222`).
 - **Secondary text:** muted grey (`#666666`).
-- **Borders:** light grey (`#EAEAEA`).
+- **Borders:** calm grey cards/dividers (`#CBD3DC`); darker form-control outlines (`#7D8794`, 3.6:1 on white).
 - **Positive values:** green (`#0F7A48`).
 - **Negative values:** red (`#B83232`).
 - **Cards:** minimal 1px borders, 8px radius, no unnecessary shadows.
@@ -23,8 +23,17 @@ Version 2.2 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--primary-dark` | `#235A9C` | Primary hover and focused chart points |
 | `--primary-soft` | `#EAF3FD` | Active nav fill, icon tiles, selected states |
 | `--text` | `#222222` | Headings, figures, body copy |
-| `--muted` | `#666666` | Labels, metadata, dates, helper text |
-| `--border` | `#EAEAEA` | Cards, tables, inputs and dividers |
+| `--muted` | `#666666` | Labels, metadata, dates, helper text (5.7:1 on white) |
+| `--border` | `#CBD3DC` | Cards, panels, tables and dividers |
+| `--border-soft` | `#E3E8EE` | Inner row separators and soft dividers |
+| `--border-control` | `#7D8794` | Inputs, selects, textareas and outlined controls (3.6:1 on white, 3.4:1 on `--surface-soft`, WCAG 1.4.11) |
+| `--border-control-hover` | `#5F6B78` | Hover outline for form controls |
+| `--border-control-disabled` | `#B3BCC6` | Disabled/read-only control outline (non-interactive state) |
+| `--text-body` | `15px` | Base body copy |
+| `--text-label` | `13px` | Field labels and form group labels |
+| `--text-input` | `14px` | Desktop input/select/textarea text (16px on mobile) |
+| `--text-sm` | `13px` | Secondary labels, buttons and compact metadata |
+| `--text-xs` | `12px` | Helper hints, chart labels and smallest meta text (never smaller) |
 | `--positive` | `#0F7A48` | Gains and positive change |
 | `--negative` | `#B83232` | Losses, liabilities, overdue reminders, destructive actions |
 | `--warning` | `#8A5A00` | Stale valuation warning text (badge and detail note) |
@@ -36,6 +45,18 @@ Primary, muted, positive and negative tokens are slightly deeper than the origin
 normal text, button labels and semantic text meet WCAG AA contrast on white and on the soft
 blue/green/red fills; meaning and hue family stay unchanged.
 
+### Typography & contrast scale
+- Body copy is 15px with a 1.55 line height; field labels are 13px, desktop inputs 14px and
+  mobile inputs 16px. Secondary metadata lives in the 12–13.5px range; nothing in the theme is
+  authored below 12px.
+- Cards/panels use the calm `--border` token, while interactive controls use `--border-control`
+  so inputs/selects/textareas remain distinguishable before focus (≥3:1 non-text contrast).
+- Placeholder text uses `--muted` at full opacity (5.7:1 on white); disabled/read-only controls
+  switch to `--surface-soft` with the disabled outline and muted text. Focus uses the primary
+  border plus a 3px ring and a 2px `:focus-visible` outline for keyboard users.
+- The web unit suite includes `designTokens.test.mjs` to guard these contrast and minimum-size
+  invariants.
+
 ## Component standards
 
 | Component | Standard |
@@ -44,8 +65,8 @@ blue/green/red fills; meaning and hue family stay unchanged.
 | Header | 56px, sticky; household selector, search (`Cmd/Ctrl+K`), notifications bell, avatar |
 | Content max width | 1440px |
 | Page padding | 24px desktop / 16px mobile |
-| Cards | 8px radius, 1px `#EAEAEA` border, white fill |
-| Inputs | 40px height, 8px radius, 1px border, blue focus ring |
+| Cards | 8px radius, 1px `--border` (`#CBD3DC`) border, white fill |
+| Inputs | 40px height, 8px radius, 1px `--border-control` (`#7D8794`) border, blue focus ring/outline |
 | Tables | Compact 48px rows, light header strip, right-aligned figures, overflow menus |
 | Filter chips | Rounded pills; active pill is solid blue with white text |
 | Tabs | Underlined section tabs; active tab is blue with a 2px underline |
@@ -56,7 +77,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
 
 ## Accessibility & interaction
 
-- Normal text and controls keep at least 4.5:1 contrast in default and hover states; placeholder, `kbd`, select-chevron and logo/favicon colours use the primary/muted tokens.
+- Normal text and controls keep at least 4.5:1 contrast in default and hover states; placeholder, `kbd`, select-chevron and logo/favicon colours use the primary/muted tokens. Form-control boundaries meet 3:1 non-text contrast in default and hover states via `--border-control`; focus states meet 3:1 via the primary border/ring and outline.
 - Dialogs/bottom sheets and the search palette share a modal stack: only the top dialog handles Escape/Tab, Tab is trapped inside, and focus restores to the trigger. The search palette uses combobox/listbox semantics with `aria-activedescendant` and scrolls the active option into view. Action/account menus support Arrow keys, Home/End and Escape; Tab/Shift+Tab close the menu and move to the next/previous tabbable control (not back to the trigger). Route changes move focus to main content and reset scroll; a skip link jumps to main content. Cmd/Ctrl+K is ignored while a modal or action menu is open and toggles the palette closed when it is open.
 - Form errors (`role="alert"`) and success notices (`role="status"`) are announced by their live roles; they move focus only when a disabled submit dropped focus to `<body>`, never stealing focus from fields or buttons, and effects key on the string message.
 - Image upload/gallery: visible labels for file inputs, `aria-label` on preview/delete buttons, `role="progressbar"` with `aria-valuenow` during upload, error/limit messages in `role="alert"`, image preview in the shared `Sheet` modal (Escape/focus restore), responsive thumbnail grid (1440/1280/1024/768/390), and `alt` text from the original filename. Limits/copy come from `GET /api/v1/uploads/config` (defaults 5 images / 5 MB if unavailable) so env overrides are reflected. Never colour-only: unavailable rates show text, not just a missing ₹0. Jewellery with no buy price shows a note that a buy price is needed before recording a sale.
