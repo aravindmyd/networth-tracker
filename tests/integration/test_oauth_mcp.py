@@ -1930,3 +1930,90 @@ async def test_oauth_routes_return_404_when_mcp_disabled(client, monkeypatch):
     assert unauth_get.status_code == 404
     unauth_post = await client.post("/api/v1/oauth/consent", json={})
     assert unauth_post.status_code == 404
+
+
+async def test_oauth_authorize_rate_limited(client, monkeypatch):
+    oauth_routes.oauth_consent_limiter.clear_all()
+    registration = await register_client(client)
+    assert registration.status_code == 201
+    client_id = registration.json()["client_id"]
+    _, challenge = pkce_pair()
+    params = authorization_params(client_id, challenge=challenge)
+
+    monkeypatch.setattr(oauth_routes.settings, "oauth_consent_max_requests", 2)
+    for _ in range(2):
+        resp = await client.get("/oauth/authorize", params=params, follow_redirects=False)
+        assert resp.status_code == 303
+    limited = await client.get("/oauth/authorize", params=params, follow_redirects=False)
+    assert limited.status_code == 429
+    assert "retry-after" in limited.headers
+    assert limited.json()["error"] == "temporarily_unavailable"
+
+
+async def test_mcp_rejects_duplicate_authorization_headers():
+    app = mcp_auth_app(
+        lambda scope, receive, send: None,
+        Settings(mcp_enabled=True, mcp_auth_token="secret-static-token"),
+    )
+    async with httpx.AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as http_client:
+        response = await http_client.post(
+            "/mcp/",
+            headers=[
+                ("Authorization", "Bearer secret-static-token"),
+                ("Authorization", "Bearer other-token"),
+            ],
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Multiple Authorization headers are not allowed"}
+    assert 'error="invalid_request"' in response.headers["www-authenticate"]
+    assert response.headers["cache-control"] == "no-store"
+
+
+async def test_mcp_list_transactions_caps_limit(session):
+    from types import SimpleNamespace
+
+    from wealthtracker.mcp.server import MAX_TRANSACTIONS_LIMIT, list_transactions
+
+    household = Household(name="MCP Limit Household")
+    session.add(household)
+    await session.flush()
+    now = datetime.now(UTC)
+    session.add_all(
+        [
+            ActivityEvent(
+                household_id=household.id,
+                occurred_at=now - timedelta(seconds=idx),
+                actor="tester",
+                source="web",
+                action="test.event",
+                summary=f"event {idx}",
+            )
+            for idx in range(MAX_TRANSACTIONS_LIMIT + 15)
+        ]
+    )
+    await session.commit()
+
+    auth = default_auth_context()
+    from wealthtracker.mcp.auth import MCPAuthContext
+
+    read_auth = MCPAuthContext(
+        mode="oauth",
+        scopes=frozenset({auth.read_scope}),
+        read_scope=auth.read_scope,
+        write_scope=auth.write_scope,
+        user_id=1,
+        household_id=household.id,
+        client_id="client-1",
+    )
+    ctx = SimpleNamespace(
+        request_context=SimpleNamespace(
+            request=SimpleNamespace(state=SimpleNamespace(mcp_auth=read_auth))
+        )
+    )
+    capped = await list_transactions(ctx, limit=1000)
+    assert len(capped) == MAX_TRANSACTIONS_LIMIT
+    minimum = await list_transactions(ctx, limit=0)
+    assert len(minimum) == 1

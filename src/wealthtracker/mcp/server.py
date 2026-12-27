@@ -78,6 +78,8 @@ async def _visible_loan(
     return loan
 
 
+MAX_TRANSACTIONS_LIMIT = 200
+
 # --- Read tools ---
 
 
@@ -150,9 +152,10 @@ async def get_loan(ctx: Context, loan_id: int) -> dict:
 async def list_transactions(
     ctx: Context, household_id: int | None = None, limit: int = 20
 ) -> list[dict]:
-    """Return recent activity events (older transactions), newest first."""
+    """Return recent activity events (older transactions), newest first (max 200)."""
     auth = require_tool_scope(ctx, "list_transactions")
     resolved_household = resolve_household_id(auth, household_id)
+    bounded_limit = min(max(limit, 1), MAX_TRANSACTIONS_LIMIT)
     async with _session() as session:
         rows = (
             (
@@ -160,7 +163,7 @@ async def list_transactions(
                     select(ActivityEvent)
                     .where(ActivityEvent.household_id == resolved_household)
                     .order_by(ActivityEvent.occurred_at.desc())
-                    .limit(max(limit, 1))
+                    .limit(bounded_limit)
                 )
             )
             .scalars()

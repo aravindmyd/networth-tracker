@@ -518,6 +518,14 @@ async def register_client(
 async def authorize(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> Any:
+    limited = await _check_oauth_rate_limit(
+        request,
+        oauth_consent_limiter,
+        "oauth-authorize",
+        settings.oauth_consent_max_requests,
+    )
+    if limited is not None:
+        return limited
     try:
         params = _metadata_params(request)
         base = request_base_url(request, settings)
@@ -677,7 +685,10 @@ async def consent_decision(
 
 
 def _client_id_from_basic(request: Request) -> str | None:
-    header = request.headers.get("authorization") or ""
+    headers = request.headers.getlist("authorization")
+    if len(headers) != 1:
+        return None
+    header = headers[0]
     if not header.lower().startswith("basic "):
         return None
     try:
