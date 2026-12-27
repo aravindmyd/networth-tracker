@@ -119,14 +119,14 @@ def test_asset_search_text_mirrors_assets_page_fields():
         name="Wedding chain",
         category="jewellery",
         details={"asset_class": "gold"},
-        owner_names=["Aravindh", "Meera"],
+        owner_names=["Asha", "Meera"],
         status="active",
     ).lower()
     for term in (
         "wedding chain",
         "jewellery",
         "silver / gold coins",
-        "aravindh",
+        "asha",
         "meera",
         "active",
     ):

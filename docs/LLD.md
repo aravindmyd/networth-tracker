@@ -153,7 +153,7 @@ complete reference, including Compose/container/script variables, is
 
 **households** — `id`, `name`, `timezone` (Asia/Kolkata), `financial_year_start_month` (4), `created_at`.
 
-**owners** — `id`, `household_id→households`, `name`, `active`. Defaults: Aravindh, Jothika, Joint.
+**owners** — `id`, `household_id→households`, `name`, `active`. Defaults: Asha, Priya, Joint.
 
 **custom_views** — `id`, `household_id→households` (indexed), `name` (varchar 80, unique per household case-insensitively in service), `members` JSON list of canonical owner names (non-empty), `created_at`. Saved groups for combined views; see `docs/CUSTOM_VIEWS.md`.
 

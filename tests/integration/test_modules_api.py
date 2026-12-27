@@ -10,7 +10,7 @@ PASSWORD = "WealthLedger#2026"
 async def register(client):
     response = await client.post(
         "/api/v1/auth/register",
-        json={"household_name": "Our household", "name": "Aravindh", "email": "a@example.com", "password": PASSWORD},
+        json={"household_name": "Our household", "name": "Asha", "email": "a@example.com", "password": PASSWORD},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -71,17 +71,17 @@ async def test_income_upsert_and_emi_ratio(client):
     await register(client)
     headers = csrf(client)
 
-    jothika = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
-    assert jothika.status_code == 200
+    priya = await client.post("/api/v1/owners", json={"name": "Priya"}, headers=headers)
+    assert priya.status_code == 200
 
     loan = await client.post(
         "/api/v1/loans",
         json={
-            "name": "Aravindh loan",
+            "name": "Asha loan",
             "principal_paise": 12_000_000,
             "annual_rate_pct": "0",
             "tenure_months": 12,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "opening_paid_instalments": 0,
         },
         headers=headers,
@@ -92,44 +92,44 @@ async def test_income_upsert_and_emi_ratio(client):
     assert empty_latest.status_code == 200
     assert empty_latest.json() == []
 
-    aravindh = await client.put(
-        "/api/v1/income/2026-12", json={"take_home_paise": 4_000_000, "owner": "Aravindh"}, headers=headers
+    asha = await client.put(
+        "/api/v1/income/2026-12", json={"take_home_paise": 4_000_000, "owner": "Asha"}, headers=headers
     )
-    assert aravindh.status_code == 200, aravindh.text
-    assert aravindh.json() == {"month": "2026-12", "owner": "Aravindh", "take_home_paise": 4_000_000}
+    assert asha.status_code == 200, asha.text
+    assert asha.json() == {"month": "2026-12", "owner": "Asha", "take_home_paise": 4_000_000}
 
-    jothika_income = await client.put(
-        "/api/v1/income/2026-12", json={"take_home_paise": 3_000_000, "owner": "Jothika"}, headers=headers
+    priya_income = await client.put(
+        "/api/v1/income/2026-12", json={"take_home_paise": 3_000_000, "owner": "Priya"}, headers=headers
     )
-    assert jothika_income.status_code == 200, jothika_income.text
+    assert priya_income.status_code == 200, priya_income.text
 
     # Upsert replaces only that member's value for the month.
-    aravindh2 = await client.put(
-        "/api/v1/income/2026-12", json={"take_home_paise": 5_000_000, "owner": "Aravindh"}, headers=headers
+    asha2 = await client.put(
+        "/api/v1/income/2026-12", json={"take_home_paise": 5_000_000, "owner": "Asha"}, headers=headers
     )
-    assert aravindh2.status_code == 200
+    assert asha2.status_code == 200
 
     listed = (await client.get("/api/v1/income")).json()
     assert len(listed) == 2
     latest = {row["owner"]: row["take_home_paise"] for row in (await client.get("/api/v1/income/latest")).json()}
-    assert latest == {"Aravindh": 5_000_000, "Jothika": 3_000_000}
+    assert latest == {"Asha": 5_000_000, "Priya": 3_000_000}
 
     household = (await client.get("/api/v1/networth")).json()
     assert household["monthly_emi_paise"] == 1_000_000
     assert household["monthly_income_paise"] == 8_000_000
     assert household["emi_ratio_pct"] == "12.5%"
 
-    aravindh_view = (await client.get("/api/v1/networth", params={"owner": "Aravindh"})).json()
-    assert aravindh_view["monthly_income_paise"] == 5_000_000
-    assert aravindh_view["monthly_emi_paise"] == 1_000_000
-    assert aravindh_view["emi_ratio_pct"] == "20.0%"
+    asha_view = (await client.get("/api/v1/networth", params={"owner": "Asha"})).json()
+    assert asha_view["monthly_income_paise"] == 5_000_000
+    assert asha_view["monthly_emi_paise"] == 1_000_000
+    assert asha_view["emi_ratio_pct"] == "20.0%"
 
-    jothika_view = (await client.get("/api/v1/networth", params={"owner": "Jothika"})).json()
-    assert jothika_view["monthly_income_paise"] == 3_000_000
-    assert jothika_view["monthly_emi_paise"] == 0
+    priya_view = (await client.get("/api/v1/networth", params={"owner": "Priya"})).json()
+    assert priya_view["monthly_income_paise"] == 3_000_000
+    assert priya_view["monthly_emi_paise"] == 0
 
     bad_month = await client.put(
-        "/api/v1/income/2026-13", json={"take_home_paise": 1, "owner": "Aravindh"}, headers=headers
+        "/api/v1/income/2026-13", json={"take_home_paise": 1, "owner": "Asha"}, headers=headers
     )
     assert bad_month.status_code == 400
 
@@ -207,7 +207,7 @@ async def test_business_investments_profits_and_return(client):
         "/api/v1/assets",
         json={
             "category": "business",
-            "name": "OTK Shop",
+            "name": "Demo Shop",
             "invested_paise": 100_000_000,
             "current_value_paise": 100_000_000,
             "acquired_on": "2026-01-10",
@@ -335,7 +335,7 @@ async def test_update_and_remove_business_transactions(client):
         "/api/v1/assets",
         json={
             "category": "business",
-            "name": "OTK Shop",
+            "name": "Demo Shop",
             "invested_paise": 100_000_000,
             "current_value_paise": 100_000_000,
             "acquired_on": "2026-01-10",
@@ -457,17 +457,17 @@ async def test_remove_insurance_policy(client):
 async def test_business_transactions_per_family_member(client):
     await register(client)
     headers = csrf(client)
-    added = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
+    added = await client.post("/api/v1/owners", json={"name": "Priya"}, headers=headers)
     assert added.status_code == 200
 
     created = await client.post(
         "/api/v1/assets",
         json={
             "category": "business",
-            "name": "OTK Shop",
+            "name": "Demo Shop",
             "invested_paise": 100_000_000,
             "current_value_paise": 100_000_000,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
         headers=headers,
     )
@@ -492,10 +492,10 @@ async def test_business_transactions_per_family_member(client):
         ]
 
     summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
-    assert summary["transactions"][0]["owner"] == "Aravindh"
+    assert summary["transactions"][0]["owner"] == "Asha"
     assert owner_fields(summary) == [
         {
-            "owner": "Aravindh",
+            "owner": "Asha",
             "invested_paise": 100_000_000,
             "profit_paise": 0,
             "reinvested_paise": 0,
@@ -516,10 +516,10 @@ async def test_business_transactions_per_family_member(client):
         assert response.status_code == 200, response.text
         return response.json()
 
-    await add_txn("investment", 100_000_000, "Jothika", "2026-02-10", "Jothika capital")
-    await add_txn("investment", 50_000_000, "Aravindh", "2026-03-10", "Aravindh top-up")
-    await add_txn("profit", 30_000_000, "Aravindh", "2026-09-30")
-    jothika_profit = await add_txn("profit", 20_000_000, "Jothika", "2026-09-30")
+    await add_txn("investment", 100_000_000, "Priya", "2026-02-10", "Priya capital")
+    await add_txn("investment", 50_000_000, "Asha", "2026-03-10", "Asha top-up")
+    await add_txn("profit", 30_000_000, "Asha", "2026-09-30")
+    priya_profit = await add_txn("profit", 20_000_000, "Priya", "2026-09-30")
 
     summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
     assert summary["total_invested_paise"] == 250_000_000
@@ -527,7 +527,7 @@ async def test_business_transactions_per_family_member(client):
     assert summary["simple_return_pct"] == "20.0%"
     assert owner_fields(summary) == [
         {
-            "owner": "Aravindh",
+            "owner": "Asha",
             "invested_paise": 150_000_000,
             "profit_paise": 30_000_000,
             "reinvested_paise": 0,
@@ -537,7 +537,7 @@ async def test_business_transactions_per_family_member(client):
             "simple_return_pct": "20.0%",
         },
         {
-            "owner": "Jothika",
+            "owner": "Priya",
             "invested_paise": 100_000_000,
             "profit_paise": 20_000_000,
             "reinvested_paise": 0,
@@ -548,23 +548,23 @@ async def test_business_transactions_per_family_member(client):
         },
     ]
 
-    # Reassign Jothika's 20M profit to Aravindh.
+    # Reassign Priya's 20M profit to Asha.
     patched = await client.patch(
-        f"/api/v1/assets/{business_id}/business-transactions/{jothika_profit['id']}",
+        f"/api/v1/assets/{business_id}/business-transactions/{priya_profit['id']}",
         json={
             "kind": "profit",
             "amount_paise": 20_000_000,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "on": "2026-09-30",
         },
         headers=headers,
     )
     assert patched.status_code == 200, patched.text
-    assert patched.json()["owner"] == "Aravindh"
+    assert patched.json()["owner"] == "Asha"
     summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
     assert owner_fields(summary) == [
         {
-            "owner": "Aravindh",
+            "owner": "Asha",
             "invested_paise": 150_000_000,
             "profit_paise": 50_000_000,
             "reinvested_paise": 0,
@@ -574,7 +574,7 @@ async def test_business_transactions_per_family_member(client):
             "simple_return_pct": "33.3%",
         },
         {
-            "owner": "Jothika",
+            "owner": "Priya",
             "invested_paise": 100_000_000,
             "profit_paise": 0,
             "reinvested_paise": 0,
@@ -692,18 +692,18 @@ async def test_metal_asset_auto_valuation_and_revalue_on_override(client):
 async def test_business_capital_account_ledger(client):
     await register(client)
     headers = csrf(client)
-    added = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
+    added = await client.post("/api/v1/owners", json={"name": "Priya"}, headers=headers)
     assert added.status_code == 200
 
     created = await client.post(
         "/api/v1/assets",
         json={
             "category": "business",
-            "name": "OTK Shop",
+            "name": "Demo Shop",
             "invested_paise": 100_000_000,
             "current_value_paise": 999_000_000,
             "acquired_on": "2026-01-10",
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
         },
         headers=headers,
     )
@@ -736,7 +736,7 @@ async def test_business_capital_account_ledger(client):
 
     assert (
         await add(
-            {"kind": "investment", "amount_paise": 100_000_000, "owner": "Jothika", "on": "2026-02-10"}
+            {"kind": "investment", "amount_paise": 100_000_000, "owner": "Priya", "on": "2026-02-10"}
         )
     ).status_code == 200
 
@@ -745,7 +745,7 @@ async def test_business_capital_account_ledger(client):
             "kind": "profit",
             "amount_paise": 20_000_000,
             "reinvested_paise": 12_000_000,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "on": "2026-06-30",
         }
     )
@@ -753,14 +753,14 @@ async def test_business_capital_account_ledger(client):
     assert profit.json()["reinvested_paise"] == 12_000_000
 
     assert (
-        await add({"kind": "profit", "amount_paise": 20_000_000, "owner": "Jothika", "on": "2026-06-30"})
+        await add({"kind": "profit", "amount_paise": 20_000_000, "owner": "Priya", "on": "2026-06-30"})
     ).status_code == 200
     assert (
         await add(
             {
                 "kind": "capital_withdrawal",
                 "amount_paise": 30_000_000,
-                "owner": "Aravindh",
+                "owner": "Asha",
                 "on": "2026-10-15",
             }
         )
@@ -773,9 +773,9 @@ async def test_business_capital_account_ledger(client):
 
     networth = (await client.get("/api/v1/networth")).json()
     assert networth["assets_paise"] == 182_000_000
-    aravindh = (await client.get("/api/v1/networth", params={"owner": "Aravindh"})).json()
-    assert aravindh["assets_paise"] == 82_000_000
-    assert aravindh["asset_lines"] == [
+    asha = (await client.get("/api/v1/networth", params={"owner": "Asha"})).json()
+    assert asha["assets_paise"] == 82_000_000
+    assert asha["asset_lines"] == [
         {
             "category": "business",
             "value_paise": 82_000_000,
@@ -783,8 +783,8 @@ async def test_business_capital_account_ledger(client):
             "share_pct": "100.0%",
         }
     ]
-    jothika = (await client.get("/api/v1/networth", params={"owner": "Jothika"})).json()
-    assert jothika["assets_paise"] == 100_000_000
+    priya = (await client.get("/api/v1/networth", params={"owner": "Priya"})).json()
+    assert priya["assets_paise"] == 100_000_000
 
     summary = (await client.get(f"/api/v1/assets/{business_id}/business")).json()
     assert summary["capital_balance_paise"] == 182_000_000
@@ -802,15 +802,15 @@ async def test_business_capital_account_ledger(client):
     assert months["2026-06"]["return_pct"] == "20.0%"
     assert months["2026-10"]["closing_capital_paise"] == 182_000_000
     members = {row["owner"]: row for row in summary["by_owner"]}
-    assert members["Aravindh"]["capital_balance_paise"] == 82_000_000
-    assert members["Jothika"]["capital_balance_paise"] == 100_000_000
+    assert members["Asha"]["capital_balance_paise"] == 82_000_000
+    assert members["Priya"]["capital_balance_paise"] == 100_000_000
 
     # Validation: over-withdrawal, reinvested > profit, reinvested on investment, future date.
     over = await add(
         {
             "kind": "capital_withdrawal",
             "amount_paise": 90_000_000,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "on": "2026-12-01",
         }
     )
@@ -820,7 +820,7 @@ async def test_business_capital_account_ledger(client):
             "kind": "profit",
             "amount_paise": 10_000_000,
             "reinvested_paise": 12_000_000,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "on": "2026-12-01",
         }
     )
@@ -830,19 +830,19 @@ async def test_business_capital_account_ledger(client):
             "kind": "investment",
             "amount_paise": 10_000_000,
             "reinvested_paise": 5_000_000,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "on": "2026-12-01",
         }
     )
     assert bad_kind.status_code == 400
     future = await add(
-        {"kind": "investment", "amount_paise": 10_000_000, "owner": "Aravindh", "on": "2099-01-01"}
+        {"kind": "investment", "amount_paise": 10_000_000, "owner": "Asha", "on": "2099-01-01"}
     )
     assert future.status_code == 400
 
-    # Removing Aravindh's opening investment would take his capital below zero.
+    # Removing Asha's opening investment would take his capital below zero.
     opening = summary["transactions"][0]
-    assert opening["owner"] == "Aravindh"
+    assert opening["owner"] == "Asha"
     blocked = await client.delete(
         f"/api/v1/assets/{business_id}/business-transactions/{opening['id']}", headers=headers
     )

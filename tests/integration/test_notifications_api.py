@@ -25,7 +25,7 @@ async def register(client, email="a@example.com"):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },
@@ -270,7 +270,7 @@ async def test_activity_feed_hides_system_reminder_events(client, session):
     session.add(
         ActivityEvent(
             household_id=household_id,
-            actor="Aravindh",
+            actor="Asha",
             source="web",
             action="asset.created",
             summary="Flat added",

@@ -21,7 +21,7 @@ async def register(client, email: str = "payments@example.com"):
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },

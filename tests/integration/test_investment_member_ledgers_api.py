@@ -14,7 +14,7 @@ from wealthtracker.models import Household, User
 PASSWORD = "WealthLedger#2026"
 
 
-async def register(client, email="members@example.com", name="Aravindh"):
+async def register(client, email="members@example.com", name="Asha"):
     response = await client.post(
         "/api/v1/auth/register",
         json={
@@ -57,7 +57,7 @@ async def add_entry(client, headers, asset_id, **payload):
 async def test_member_ledgers_split_reconcile_filter_history_and_ownership_change(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     asset = await create_asset(
         client,
         headers,
@@ -66,7 +66,7 @@ async def test_member_ledgers_split_reconcile_filter_history_and_ownership_chang
         invested_paise=10_000_000,
         current_value_paise=10_000_000,
         acquired_on="2026-01-10",
-        owner_allocations={"Aravindh": 60, "Jothika": 40},
+        owner_allocations={"Asha": 60, "Priya": 40},
     )
     asset_id = asset["id"]
     await add_entry(
@@ -145,41 +145,41 @@ async def test_member_ledgers_split_reconcile_filter_history_and_ownership_chang
     }
 
     members = {row["owner"]: row for row in body["members"]}
-    assert list(members) == ["Aravindh", "Jothika"]
-    aravindh = members["Aravindh"]
-    jothika = members["Jothika"]
-    assert aravindh["share_pct"] == "60.0%"
-    assert jothika["share_pct"] == "40.0%"
-    assert aravindh["owner_active"] is True
-    assert aravindh["total_contributions_paise"] == 9_000_000
-    assert jothika["total_contributions_paise"] == 6_000_000
-    assert aravindh["total_redemptions_paise"] == 3_600_000
-    assert jothika["total_redemptions_paise"] == 2_400_000
-    assert aravindh["total_realised_gain_paise"] == 600_000
-    assert jothika["total_realised_gain_paise"] == 400_000
-    assert aravindh["invested_paise"] == 6_000_000
-    assert jothika["invested_paise"] == 4_000_000
-    assert aravindh["current_value_paise"] == 7_200_000
-    assert jothika["current_value_paise"] == 4_800_000
-    assert aravindh["gain_paise"] == 1_800_000
-    assert jothika["gain_paise"] == 1_200_000
-    assert aravindh["simple_return_pct"] == "20.0%"
-    assert jothika["simple_return_pct"] == "20.0%"
-    assert aravindh["xirr_pct"] == household["xirr_pct"]
-    assert jothika["xirr_pct"] == household["xirr_pct"]
-    assert aravindh["xirr_covered"] is True
-    assert aravindh["xirr_cash_flow_count"] == 4
-    assert [row["kind"] for row in aravindh["transactions"]] == [
+    assert list(members) == ["Asha", "Priya"]
+    asha = members["Asha"]
+    priya = members["Priya"]
+    assert asha["share_pct"] == "60.0%"
+    assert priya["share_pct"] == "40.0%"
+    assert asha["owner_active"] is True
+    assert asha["total_contributions_paise"] == 9_000_000
+    assert priya["total_contributions_paise"] == 6_000_000
+    assert asha["total_redemptions_paise"] == 3_600_000
+    assert priya["total_redemptions_paise"] == 2_400_000
+    assert asha["total_realised_gain_paise"] == 600_000
+    assert priya["total_realised_gain_paise"] == 400_000
+    assert asha["invested_paise"] == 6_000_000
+    assert priya["invested_paise"] == 4_000_000
+    assert asha["current_value_paise"] == 7_200_000
+    assert priya["current_value_paise"] == 4_800_000
+    assert asha["gain_paise"] == 1_800_000
+    assert priya["gain_paise"] == 1_200_000
+    assert asha["simple_return_pct"] == "20.0%"
+    assert priya["simple_return_pct"] == "20.0%"
+    assert asha["xirr_pct"] == household["xirr_pct"]
+    assert priya["xirr_pct"] == household["xirr_pct"]
+    assert asha["xirr_covered"] is True
+    assert asha["xirr_cash_flow_count"] == 4
+    assert [row["kind"] for row in asha["transactions"]] == [
         "investment",
         "investment",
         "value_update",
         "redemption",
     ]
-    assert aravindh["transactions"][0]["amount_paise"] == 6_000_000
-    assert aravindh["transactions"][2]["amount_paise"] == 10_800_000
-    assert aravindh["transactions"][2]["amount_delta_paise"] == 1_800_000
-    assert aravindh["transactions"][-1]["amount_delta_paise"] == -3_600_000
-    assert aravindh["transactions"][-1]["realised_gain_paise"] == 600_000
+    assert asha["transactions"][0]["amount_paise"] == 6_000_000
+    assert asha["transactions"][2]["amount_paise"] == 10_800_000
+    assert asha["transactions"][2]["amount_delta_paise"] == 1_800_000
+    assert asha["transactions"][-1]["amount_delta_paise"] == -3_600_000
+    assert asha["transactions"][-1]["realised_gain_paise"] == 600_000
 
     # Alias path returns the same derived payload.
     alias = await client.get(f"/api/v1/assets/{asset_id}/investment-ledger/member-ledgers")
@@ -188,13 +188,13 @@ async def test_member_ledgers_split_reconcile_filter_history_and_ownership_chang
 
     # Optional owner filter is case-insensitive and only narrows the returned member list.
     filtered = await client.get(
-        f"/api/v1/assets/{asset_id}/investment-ledger", params={"owner": " jothika "}
+        f"/api/v1/assets/{asset_id}/investment-ledger", params={"owner": " priya "}
     )
     assert filtered.status_code == 200
     filtered_body = filtered.json()
-    assert filtered_body["filtered_owner"] == "jothika"
+    assert filtered_body["filtered_owner"] == "priya"
     assert filtered_body["member_count"] == 1
-    assert [row["owner"] for row in filtered_body["members"]] == ["Jothika"]
+    assert [row["owner"] for row in filtered_body["members"]] == ["Priya"]
     assert filtered_body["household"] == household
     assert filtered_body["reconciliation"] == reconciliation
 
@@ -208,18 +208,18 @@ async def test_member_ledgers_split_reconcile_filter_history_and_ownership_chang
     # Ownership edits rescale every historical member flow on read; household stays unchanged.
     changed = await client.patch(
         f"/api/v1/assets/{asset_id}/owners",
-        json={"owner_allocations": {"Aravindh": 50, "Jothika": 50}},
+        json={"owner_allocations": {"Asha": 50, "Priya": 50}},
         headers=headers,
     )
     assert changed.status_code == 200, changed.text
     rescaled = (await client.get(f"/api/v1/assets/{asset_id}/investment-ledger")).json()
     rescaled_members = {row["owner"]: row for row in rescaled["members"]}
     assert rescaled["household"]["current_value_paise"] == 12_000_000
-    assert rescaled_members["Aravindh"]["total_contributions_paise"] == 7_500_000
-    assert rescaled_members["Jothika"]["total_contributions_paise"] == 7_500_000
-    assert rescaled_members["Aravindh"]["current_value_paise"] == 6_000_000
-    assert rescaled_members["Jothika"]["current_value_paise"] == 6_000_000
-    assert rescaled_members["Aravindh"]["share_pct"] == "50.0%"
+    assert rescaled_members["Asha"]["total_contributions_paise"] == 7_500_000
+    assert rescaled_members["Priya"]["total_contributions_paise"] == 7_500_000
+    assert rescaled_members["Asha"]["current_value_paise"] == 6_000_000
+    assert rescaled_members["Priya"]["current_value_paise"] == 6_000_000
+    assert rescaled_members["Asha"]["share_pct"] == "50.0%"
     assert rescaled["reconciliation"]["reconciles"] is True
 
     # Clearing ownership -> explicit Unassigned: empty member list, identical household ledger.
@@ -244,7 +244,7 @@ async def test_member_ledgers_split_reconcile_filter_history_and_ownership_chang
 async def test_member_ledgers_three_owner_rounding_inactive_owner_and_archived_asset(client):
     await register(client)
     headers = csrf(client)
-    asha = await add_owner(client, headers, "Asha")
+    chitra = await add_owner(client, headers, "Chitra")
     await add_owner(client, headers, "Ben")
     asset = await create_asset(
         client,
@@ -254,7 +254,7 @@ async def test_member_ledgers_three_owner_rounding_inactive_owner_and_archived_a
         invested_paise=10_001,
         current_value_paise=15_005,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 33, "Asha": 33, "Ben": 34},
+        owner_allocations={"Asha": 33, "Ben": 34, "Chitra": 33},
     )
     asset_id = asset["id"]
     await add_entry(
@@ -274,8 +274,8 @@ async def test_member_ledgers_three_owner_rounding_inactive_owner_and_archived_a
     assert body["reconciliation"]["reconciles"] is True
     assert body["reconciliation"]["share_total_pct"] == "100.0%"
     members = body["members"]
-    assert [row["owner"] for row in members] == ["Aravindh", "Asha", "Ben"]
-    assert [row["share_pct"] for row in members] == ["33.0%", "33.0%", "34.0%"]
+    assert [row["owner"] for row in members] == ["Asha", "Ben", "Chitra"]
+    assert [row["share_pct"] for row in members] == ["33.0%", "34.0%", "33.0%"]
     for key in (
         "total_contributions_paise",
         "total_redemptions_paise",
@@ -291,26 +291,26 @@ async def test_member_ledgers_three_owner_rounding_inactive_owner_and_archived_a
         assert all(txn["value_after_paise"] >= 0 for txn in row["transactions"])
         assert row["owner_active"] is True
     by_owner = {row["owner"]: row for row in members}
-    assert by_owner["Aravindh"]["total_contributions_paise"] == 3_300
     assert by_owner["Asha"]["total_contributions_paise"] == 3_300
+    assert by_owner["Chitra"]["total_contributions_paise"] == 3_300
     assert by_owner["Ben"]["total_contributions_paise"] == 3_401
 
     # Deactivating an owner keeps their allocation/sub-ledger and marks owner_active=false.
     deactivated = await client.patch(
-        f"/api/v1/owners/{asha['id']}", json={"active": False}, headers=headers
+        f"/api/v1/owners/{chitra['id']}", json={"active": False}, headers=headers
     )
     assert deactivated.status_code == 200, deactivated.text
     after = (await client.get(f"/api/v1/assets/{asset_id}/investment-ledger")).json()
-    asha_after = {row["owner"]: row for row in after["members"]}["Asha"]
-    assert asha_after["owner_active"] is False
-    assert asha_after["current_value_paise"] == by_owner["Asha"]["current_value_paise"]
+    chitra_after = {row["owner"]: row for row in after["members"]}["Chitra"]
+    assert chitra_after["owner_active"] is False
+    assert chitra_after["current_value_paise"] == by_owner["Chitra"]["current_value_paise"]
     assert after["reconciliation"]["reconciles"] is True
     inactive_filter = (
         await client.get(
-            f"/api/v1/assets/{asset_id}/investment-ledger", params={"owner": "ASHA"}
+            f"/api/v1/assets/{asset_id}/investment-ledger", params={"owner": "CHITRA"}
         )
     ).json()
-    assert [row["owner"] for row in inactive_filter["members"]] == ["Asha"]
+    assert [row["owner"] for row in inactive_filter["members"]] == ["Chitra"]
     assert inactive_filter["members"][0]["owner_active"] is False
 
     # Archived assets remain readable with their member sub-ledgers and household totals.
@@ -328,7 +328,7 @@ async def test_member_ledgers_three_owner_rounding_inactive_owner_and_archived_a
 async def test_member_ledgers_unassigned_gift_zero_history_and_full_redemption(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
 
     gifted = await create_asset(
         client,
@@ -338,7 +338,7 @@ async def test_member_ledgers_unassigned_gift_zero_history_and_full_redemption(c
         invested_paise=0,
         current_value_paise=5_000_000,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     gift_body = (
         await client.get(f"/api/v1/assets/{gifted['id']}/investment-ledger")
@@ -367,7 +367,7 @@ async def test_member_ledgers_unassigned_gift_zero_history_and_full_redemption(c
         invested_paise=0,
         current_value_paise=0,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     empty_body = (await client.get(f"/api/v1/assets/{empty['id']}/investment-ledger")).json()
     assert empty_body["members"][0]["transactions"] == []
@@ -407,7 +407,7 @@ async def test_member_ledgers_unassigned_gift_zero_history_and_full_redemption(c
         invested_paise=1_000_000,
         current_value_paise=1_000_000,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 50, "Jothika": 50},
+        owner_allocations={"Asha": 50, "Priya": 50},
     )
     await add_entry(
         client,
@@ -454,7 +454,7 @@ async def test_member_ledgers_validation_tenant_isolation_and_bearer_scopes(clie
         invested_paise=1_000_000,
         current_value_paise=1_000_000,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     asset_id = asset["id"]
     other = await create_asset(
@@ -536,7 +536,7 @@ async def test_member_ledgers_validation_tenant_isolation_and_bearer_scopes(clie
 async def test_member_ledgers_export_import_contract_and_roundtrip(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     asset = await create_asset(
         client,
         headers,
@@ -545,7 +545,7 @@ async def test_member_ledgers_export_import_contract_and_roundtrip(client):
         invested_paise=300_000,
         current_value_paise=360_000,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 60, "Jothika": 40},
+        owner_allocations={"Asha": 60, "Priya": 40},
     )
     await add_entry(
         client,
@@ -561,7 +561,7 @@ async def test_member_ledgers_export_import_contract_and_roundtrip(client):
     exported_asset = next(
         row for row in backup["assets"] if row["name"] == "Index ETF"
     )
-    assert exported_asset["owner_allocations"] == {"Aravindh": 60, "Jothika": 40}
+    assert exported_asset["owner_allocations"] == {"Asha": 60, "Priya": 40}
     assert len(exported_asset["investment_transactions"]) == 3
     assert "member_ledgers" not in exported_asset
     assert "member_ledgers" not in backup
@@ -582,7 +582,7 @@ async def test_member_ledgers_export_import_contract_and_roundtrip(client):
 async def test_member_ledgers_legacy_partial_and_over_allocated_imports(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
+    await add_owner(client, headers, "Priya")
     asset = await create_asset(
         client,
         headers,
@@ -591,7 +591,7 @@ async def test_member_ledgers_legacy_partial_and_over_allocated_imports(client):
         invested_paise=1_000_000,
         current_value_paise=1_250_000,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 60, "Jothika": 40},
+        owner_allocations={"Asha": 60, "Priya": 40},
     )
     baseline = (await client.get(f"/api/v1/assets/{asset['id']}/investment-ledger")).json()
     backup = (await client.get("/api/v1/export")).json()
@@ -600,7 +600,7 @@ async def test_member_ledgers_legacy_partial_and_over_allocated_imports(client):
     partial_asset = next(
         row for row in partial_backup["assets"] if row["name"] == "Legacy split ETF"
     )
-    partial_asset["owner_allocations"] = {"Aravindh": 60, "Jothika": 25}
+    partial_asset["owner_allocations"] = {"Asha": 60, "Priya": 25}
     imported = await client.post(
         "/api/v1/import?mode=replace&confirm=replace", json=partial_backup, headers=headers
     )
@@ -616,7 +616,7 @@ async def test_member_ledgers_legacy_partial_and_over_allocated_imports(client):
     assert all(member["current_value_paise"] >= 0 for member in partial["members"])
     filtered = (
         await client.get(
-            f"/api/v1/assets/{asset['id']}/investment-ledger", params={"owner": "jothika"}
+            f"/api/v1/assets/{asset['id']}/investment-ledger", params={"owner": "priya"}
         )
     ).json()
     assert filtered["members"][0]["share_pct"] == "25.0%"
@@ -625,7 +625,7 @@ async def test_member_ledgers_legacy_partial_and_over_allocated_imports(client):
     over_asset = next(
         row for row in over_backup["assets"] if row["name"] == "Legacy split ETF"
     )
-    over_asset["owner_allocations"] = {"Aravindh": 60, "Jothika": 60}
+    over_asset["owner_allocations"] = {"Asha": 60, "Priya": 60}
     imported = await client.post(
         "/api/v1/import?mode=replace&confirm=replace", json=over_backup, headers=headers
     )
@@ -642,8 +642,8 @@ async def test_member_ledgers_legacy_partial_and_over_allocated_imports(client):
 async def test_member_ledgers_fractional_partial_and_over_share_formatting(client):
     await register(client)
     headers = csrf(client)
-    await add_owner(client, headers, "Jothika")
-    await add_owner(client, headers, "Asha")
+    await add_owner(client, headers, "Priya")
+    await add_owner(client, headers, "Chitra")
     asset = await create_asset(
         client,
         headers,
@@ -652,7 +652,7 @@ async def test_member_ledgers_fractional_partial_and_over_share_formatting(clien
         invested_paise=1_000_000,
         current_value_paise=1_000_000,
         acquired_on="2026-01-01",
-        owner_allocations={"Aravindh": 34, "Jothika": 33, "Asha": 33},
+        owner_allocations={"Asha": 34, "Priya": 33, "Chitra": 33},
     )
     backup = (await client.get("/api/v1/export")).json()
 
@@ -661,9 +661,9 @@ async def test_member_ledgers_fractional_partial_and_over_share_formatting(clien
         row for row in partial_backup["assets"] if row["name"] == "Fractional split ETF"
     )
     partial_asset["owner_allocations"] = {
-        "Aravindh": 33.33,
-        "Jothika": 33.33,
         "Asha": 33.33,
+        "Priya": 33.33,
+        "Chitra": 33.33,
     }
     imported = await client.post(
         "/api/v1/import?mode=replace&confirm=replace", json=partial_backup, headers=headers
@@ -686,9 +686,9 @@ async def test_member_ledgers_fractional_partial_and_over_share_formatting(clien
         row for row in over_backup["assets"] if row["name"] == "Fractional split ETF"
     )
     over_asset["owner_allocations"] = {
-        "Aravindh": 33.35,
-        "Jothika": 33.35,
         "Asha": 33.35,
+        "Priya": 33.35,
+        "Chitra": 33.35,
     }
     imported = await client.post(
         "/api/v1/import?mode=replace&confirm=replace", json=over_backup, headers=headers

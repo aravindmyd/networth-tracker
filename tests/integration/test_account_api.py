@@ -14,7 +14,7 @@ PASSWORD = "WealthLedger#2026"
 async def register(client, email="a@example.com"):
     response = await client.post(
         "/api/v1/auth/register",
-        json={"household_name": "Our household", "name": "Aravindh", "email": email, "password": PASSWORD},
+        json={"household_name": "Our household", "name": "Asha", "email": email, "password": PASSWORD},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -42,11 +42,11 @@ async def test_household_and_owners(client):
 
     owners = await client.get("/api/v1/owners")
     assert owners.status_code == 200
-    assert [o["name"] for o in owners.json()] == ["Aravindh"]
+    assert [o["name"] for o in owners.json()] == ["Asha"]
 
-    jothika = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
-    assert jothika.status_code == 200
-    owner_id = jothika.json()["id"]
+    priya = await client.post("/api/v1/owners", json={"name": "Priya"}, headers=headers)
+    assert priya.status_code == 200
+    owner_id = priya.json()["id"]
 
     deactivated = await client.patch(
         f"/api/v1/owners/{owner_id}", json={"active": False}, headers=headers
@@ -120,7 +120,7 @@ async def test_loan_patch_and_payment_list(client):
 
     patched = await client.patch(
         f"/api/v1/loans/{loan_id}",
-        json={"name": "Renamed loan", "lender": "HDFC", "owner": "Aravindh"},
+        json={"name": "Renamed loan", "lender": "HDFC", "owner": "Asha"},
         headers=headers,
     )
     assert patched.status_code == 200
@@ -228,12 +228,12 @@ async def test_owner_creation_and_owner_filtered_networth(client):
     headers = csrf(client)
 
     owners = await client.get("/api/v1/owners")
-    assert [o["name"] for o in owners.json()] == ["Aravindh"]
+    assert [o["name"] for o in owners.json()] == ["Asha"]
 
-    jothika = await client.post("/api/v1/owners", json={"name": "Jothika"}, headers=headers)
-    assert jothika.status_code == 200, jothika.text
+    priya = await client.post("/api/v1/owners", json={"name": "Priya"}, headers=headers)
+    assert priya.status_code == 200, priya.text
 
-    duplicate = await client.post("/api/v1/owners", json={"name": " jothika "}, headers=headers)
+    duplicate = await client.post("/api/v1/owners", json={"name": " priya "}, headers=headers)
     assert duplicate.status_code == 400
     blank = await client.post("/api/v1/owners", json={"name": "   "}, headers=headers)
     assert blank.status_code == 400
@@ -245,7 +245,7 @@ async def test_owner_creation_and_owner_filtered_networth(client):
             "name": "Shared asset",
             "invested_paise": 10_000_000,
             "current_value_paise": 10_000_000,
-            "owner_allocations": {"Aravindh": 60, "Jothika": 40},
+            "owner_allocations": {"Asha": 60, "Priya": 40},
         },
         headers=headers,
     )
@@ -264,11 +264,11 @@ async def test_owner_creation_and_owner_filtered_networth(client):
     loan = await client.post(
         "/api/v1/loans",
         json={
-            "name": "Aravindh loan",
+            "name": "Asha loan",
             "principal_paise": 2_000_000,
             "annual_rate_pct": "0",
             "tenure_months": 2,
-            "owner": "Aravindh",
+            "owner": "Asha",
             "opening_paid_instalments": 0,
         },
         headers=headers,
@@ -280,11 +280,11 @@ async def test_owner_creation_and_owner_filtered_networth(client):
     assert household["liabilities_paise"] == 2_000_000
     assert household["net_worth_paise"] == 13_000_000
 
-    aravindh = (await client.get("/api/v1/networth", params={"owner": "Aravindh"})).json()
-    assert aravindh["assets_paise"] == 6_000_000
-    assert aravindh["liabilities_paise"] == 2_000_000
-    assert aravindh["net_worth_paise"] == 4_000_000
-    assert aravindh["asset_lines"] == [
+    asha = (await client.get("/api/v1/networth", params={"owner": "Asha"})).json()
+    assert asha["assets_paise"] == 6_000_000
+    assert asha["liabilities_paise"] == 2_000_000
+    assert asha["net_worth_paise"] == 4_000_000
+    assert asha["asset_lines"] == [
         {
             "category": "other",
             "value_paise": 6_000_000,
@@ -293,7 +293,7 @@ async def test_owner_creation_and_owner_filtered_networth(client):
         }
     ]
 
-    jothika_nw = (await client.get("/api/v1/networth", params={"owner": "Jothika"})).json()
-    assert jothika_nw["assets_paise"] == 4_000_000
-    assert jothika_nw["liabilities_paise"] == 0
-    assert jothika_nw["net_worth_paise"] == 4_000_000
+    priya_nw = (await client.get("/api/v1/networth", params={"owner": "Priya"})).json()
+    assert priya_nw["assets_paise"] == 4_000_000
+    assert priya_nw["liabilities_paise"] == 0
+    assert priya_nw["net_worth_paise"] == 4_000_000

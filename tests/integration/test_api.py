@@ -8,7 +8,7 @@ from wealthtracker.models import Household, User
 PASSWORD = "WealthLedger#2026"
 
 
-async def register(client, email="aravindh@example.com", name="Aravindh"):
+async def register(client, email="asha@example.com", name="Asha"):
     response = await client.post(
         "/api/v1/auth/register",
         json={"household_name": "Our household", "name": name, "email": email, "password": PASSWORD},
@@ -37,13 +37,13 @@ async def test_unauthenticated_requests_are_rejected(client):
 
 async def test_register_login_me_logout_flow(client):
     data = await register(client)
-    assert data["user"]["email"] == "aravindh@example.com"
+    assert data["user"]["email"] == "asha@example.com"
     assert data["user"]["role"] == "owner"
     assert data["csrf_token"]
 
     me = await client.get("/api/v1/auth/me")
     assert me.status_code == 200
-    assert me.json()["user"]["email"] == "aravindh@example.com"
+    assert me.json()["user"]["email"] == "asha@example.com"
 
     # CSRF: write without header is rejected, with header succeeds
     asset_payload = {
@@ -80,7 +80,7 @@ async def test_register_only_once(client):
 async def test_login_rejects_bad_password(client):
     await register(client)
     response = await client.post(
-        "/api/v1/auth/login", json={"email": "aravindh@example.com", "password": "wrong-password"}
+        "/api/v1/auth/login", json={"email": "asha@example.com", "password": "wrong-password"}
     )
     assert response.status_code == 401
 
@@ -89,7 +89,7 @@ async def test_login_works_after_logout(client):
     await register(client)
     await client.post("/api/v1/auth/logout", headers=csrf(client))
     response = await client.post(
-        "/api/v1/auth/login", json={"email": "aravindh@example.com", "password": PASSWORD}
+        "/api/v1/auth/login", json={"email": "asha@example.com", "password": PASSWORD}
     )
     assert response.status_code == 200
     assert (await client.get("/api/v1/auth/me")).status_code == 200
@@ -252,7 +252,7 @@ async def test_edit_loan_details_and_terms(client):
         json={
             "name": "Corrected loan",
             "lender": "HDFC",
-            "owner": "Aravindh",
+            "owner": "Asha",
             "principal_paise": 12_000_000,
             "annual_rate_pct": "0",
             "tenure_months": 12,
@@ -266,7 +266,7 @@ async def test_edit_loan_details_and_terms(client):
     body = patched.json()
     assert body["name"] == "Corrected loan"
     assert body["lender"] == "HDFC"
-    assert body["owner"] == "Aravindh"
+    assert body["owner"] == "Asha"
     assert body["principal_paise"] == 12_000_000
     assert body["tenure_months"] == 12
     assert body["opening_paid_instalments"] == 2
@@ -354,7 +354,7 @@ async def test_edit_archive_and_restore_asset(client):
             "name": "Gold 22K",
             "invested_paise": 110_000,
             "current_value_paise": 120_000,
-            "owner_allocations": {"Aravindh": 100},
+            "owner_allocations": {"Asha": 100},
             "notes": "edited",
         },
         headers=headers,
@@ -364,7 +364,7 @@ async def test_edit_archive_and_restore_asset(client):
     assert body["name"] == "Gold 22K"
     assert body["invested_paise"] == 110_000
     assert body["current_value_paise"] == 120_000
-    assert body["owner_allocations"] == {"Aravindh": 100}
+    assert body["owner_allocations"] == {"Asha": 100}
     assert body["notes"] == "edited"
 
     archived = await client.patch(

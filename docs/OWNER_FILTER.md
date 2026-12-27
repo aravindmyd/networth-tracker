@@ -106,8 +106,8 @@ both household (`owner` absent/blank) and member views.
   - Household row: business total capital, meta "Shared capital account · all members".
   - Member row: the member's capital balance, meta "<Member>'s capital balance · open shared
     business page".
-  This implements the household example: clicking **OTK Shop** on the Dashboard opens the shared
-  OTK Shop page showing all members' investments.
+  This implements the household example: clicking **Demo Shop** on the Dashboard opens the shared
+  Demo Shop page showing all members' investments.
 - Owner-filtered net worth counts a business at the member's ledger capital; the household net
   worth uses the full capital balance (`assets.current_value_paise`).
 
@@ -136,7 +136,7 @@ both household (`owner` absent/blank) and member views.
 
 - `tests/integration/test_capital_and_owners_api.py::test_global_owner_filters_assets_loans_and_insurance`:
   shared asset percentage scaling, owner-only assets, business ledger capital, exclusion of
-  Jothika-only/unassigned assets, detail endpoints staying full, business summary containing all
+  Priya-only/unassigned assets, detail endpoints staying full, business summary containing all
   owners, loan owner filter (case-insensitive, status + owner), policy owner create/validate/
   filter/reassign/clear.
 - Existing `tests/integration/test_account_api.py::test_owner_creation_and_owner_filtered_networth`
@@ -146,11 +146,11 @@ both household (`owner` absent/blank) and member views.
   CSRF isolation, archived behavior and JSON/CSV export-import compatibility.
 - Headless Chromium (desktop + 390px mobile, 0 page errors): global bar present on
   loans/insurance/history/settings; owner selection persists across navigation and reload;
-  Aravindh-filtered Assets shows only his four assets with his share (OTK Shop ₹1,00,000);
-  Jothika-filtered Assets shows her three assets (OTK Shop ₹50,000 in the list) but clicking
-  OTK Shop opens the common page with ₹1,50,000 and both members' entries; Jothika Dashboard
+  Asha-filtered Assets shows only his four assets with his share (Demo Shop ₹1,00,000);
+  Priya-filtered Assets shows her three assets (Demo Shop ₹50,000 in the list) but clicking
+  Demo Shop opens the common page with ₹1,50,000 and both members' entries; Priya Dashboard
   balance sheet (Business ₹50,000, Stocks ₹36,000, Other ₹50,000, total assets ₹1,36,000) and
-  Businesses row click opens the common page; Household/Aravindh dashboard values; History note;
+  Businesses row click opens the common page; Household/Asha dashboard values; History note;
   Loans and Insurance lists filter, new forms default to the selected owner, and policy owner
   edit to Unassigned removes it from the member's list.
 

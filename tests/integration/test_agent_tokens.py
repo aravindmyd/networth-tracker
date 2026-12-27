@@ -23,7 +23,7 @@ async def register(client: httpx.AsyncClient, email: str = "agents@example.com")
         "/api/v1/auth/register",
         json={
             "household_name": "Our household",
-            "name": "Aravindh",
+            "name": "Asha",
             "email": email,
             "password": PASSWORD,
         },

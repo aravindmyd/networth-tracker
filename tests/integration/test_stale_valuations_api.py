@@ -15,7 +15,7 @@ from wealthtracker.services import investments as investments_service
 PASSWORD = "WealthLedger#2026"
 
 
-async def register(client, email="stale@example.com", name="Aravindh"):
+async def register(client, email="stale@example.com", name="Asha"):
     response = await client.post(
         "/api/v1/auth/register",
         json={
@@ -95,7 +95,7 @@ async def test_stale_valuation_metadata_boundaries_and_exclusions(client, sessio
         invested_paise=100_000,
         current_value_paise=150_000,
         valuation_on=(today - timedelta(days=46)).isoformat(),
-        owner_allocations={"Aravindh": 100},
+        owner_allocations={"Asha": 100},
     )
     archived = await create_asset(
         client,
@@ -204,7 +204,7 @@ async def test_stale_valuation_metadata_boundaries_and_exclusions(client, sessio
 
     # Owner-filtered list path also carries computed stale metadata.
     owner_rows = (
-        await client.get("/api/v1/assets", params={"owner": "Aravindh"})
+        await client.get("/api/v1/assets", params={"owner": "Asha"})
     ).json()
     owner_stale = next(row for row in owner_rows if row["name"] == "Stale flat")
     assert owner_stale["current_value_paise"] == 150_000
@@ -213,7 +213,7 @@ async def test_stale_valuation_metadata_boundaries_and_exclusions(client, sessio
 
     view_response = await client.post(
         "/api/v1/views",
-        json={"name": "Owner only", "members": ["Aravindh"]},
+        json={"name": "Owner only", "members": ["Asha"]},
         headers=headers,
     )
     assert view_response.status_code == 200, view_response.text
@@ -356,7 +356,7 @@ async def test_stale_metadata_tenant_isolation(client, session):
         User(
             household_id=other_household.id,
             email="second@example.com",
-            name="Jothika",
+            name="Priya",
             password_hash=hash_password(PASSWORD),
             role="owner",
         )

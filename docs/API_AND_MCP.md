@@ -122,7 +122,7 @@ curl -sS -c /tmp/wt.cookies -X POST "$BASE/api/v1/auth/register" \
   -H 'Content-Type: application/json' \
   -d '{
     "household_name": "Our household",
-    "name": "Aravindh",
+    "name": "Asha",
     "email": "you@example.com",
     "password": "WealthLedger#2026"
   }'
@@ -156,7 +156,7 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
     "invested_paise": 500000000,
     "current_value_paise": 650000000,
     "acquired_on": "2020-04-01",
-    "owner_allocations": {"Aravindh": 100}
+    "owner_allocations": {"Asha": 100}
   }'
 
 # Jewellery asset (category jewellery): value is computed from live rates, never manual.
@@ -288,7 +288,7 @@ filtered assets:
 ```sh
 # Group pill, search box, status and owner/view scope all combine
 curl -sS -b /tmp/wt.cookies \
-  "$BASE/api/v1/assets/xirr?status=active&group=coins&search=silver&owner=Aravindh"
+  "$BASE/api/v1/assets/xirr?status=active&group=coins&search=silver&owner=Asha"
 curl -sS -b /tmp/wt.cookies \
   "$BASE/api/v1/assets/xirr?status=active&group=all&view_id=2"
 ```
@@ -513,12 +513,12 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/owners"
 # Replace the split via the dedicated endpoint (wrapper or direct owner-name mapping accepted)
 curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1/owners" \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
-  -d '{"owner_allocations": {"Aravindh": 60, "Jothika": 40}}'
+  -d '{"owner_allocations": {"Asha": 60, "Priya": 40}}'
 
 # Or alongside other edits on the existing asset PATCH
 curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1" \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
-  -d '{"name": "Family flat", "owner_allocations": {"Aravindh": 30, "Jothika": 70}}'
+  -d '{"name": "Family flat", "owner_allocations": {"Asha": 30, "Priya": 70}}'
 
 # Intentional clear to Unassigned (household totals still include it; member views exclude it)
 curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1/owners" \
@@ -1240,7 +1240,7 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger"
 curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger/member-ledgers"
 
 # Optional case-insensitive owner filter: narrows members only; household/reconciliation stay full
-curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=jothika"
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=priya"
 ```
 
 - **Routes:** `GET /api/v1/assets/{id}/investment-ledger` and alias

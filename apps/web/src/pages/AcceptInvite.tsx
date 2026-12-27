@@ -114,7 +114,7 @@ export default function AcceptInvitePage() {
                   maxLength={120}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder="e.g. Jothika"
+                  placeholder="e.g. Priya"
                 />
               </Field>
               <Field

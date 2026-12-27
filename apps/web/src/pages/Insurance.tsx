@@ -727,7 +727,7 @@ function AddPolicyForm({
               type="text"
               value={covered}
               onChange={(event) => setCovered(event.target.value)}
-              placeholder="e.g. Aravindh"
+              placeholder="e.g. Asha"
               autoComplete="off"
             />
           </Field>

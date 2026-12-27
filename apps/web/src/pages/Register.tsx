@@ -99,7 +99,7 @@ export default function RegisterPage() {
               maxLength={120}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. Aravindh"
+              placeholder="e.g. Asha"
             />
           </Field>
           <Field label="Email" htmlFor="register-email">
