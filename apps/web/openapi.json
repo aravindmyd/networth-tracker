@@ -128,7 +128,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Expires At"
           },
           "id": {
@@ -200,7 +199,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Expires At"
           },
           "id": {
