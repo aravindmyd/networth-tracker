@@ -26,7 +26,8 @@ PLATINUM_INTRO = (
 )
 PLATINUM_LIVE_CITY_INTRO = (
     '<section id="gr_top_intro_content"><p>The price of platinum in Chennai today is '
-    "&#8377; 4,117 per gram and &#8377; 41,170 per 10 grams.</p></section>"
+    "&#8377; 4,117 per gram and &#8377; 41,170 per 10 grams. "
+    'Its name, meaning "little silver," comes from the latin word platino.</p></section>'
 )
 PLATINUM_TABLE = """
 <html><body><h2>Today Platinum Price Per Gram in Chennai (INR)</h2>
@@ -142,6 +143,11 @@ def test_platinum_parser_rejects_ambiguous_or_non_999_pages():
         # Table explicitly per-10g even if labelled 999 platinum.
         """<html><body><h2>Today Platinum Price Per Gram</h2><table><tbody>
         <tr><td>999 Platinum (per 10 gram)</td><td>₹27,000</td></tr></tbody></table></body></html>""",
+        # City-page phrasing with 950/900/gold/silver in the same sentence must be rejected.
+        '<section id="gr_top_intro_content"><p>The price of platinum in Chennai today is '
+        "₹ 4,117 per gram for 950 platinum.</p></section>",
+        '<section id="gr_top_intro_content"><p>Gold is ₹10,000 and the price of platinum in '
+        "Chennai today is ₹ 4,117 per gram.</p></section>",
     ]
     for html in fixtures:
         with pytest.raises(ValueError, match="could not parse 999 platinum"):
