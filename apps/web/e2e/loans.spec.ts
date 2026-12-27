@@ -1,4 +1,12 @@
-import { apiGetJson, E2E_NAME, expect, test, uniqueSuffix } from './support';
+import {
+  apiGetJson,
+  assertTableHeaderLayout,
+  E2E_NAME,
+  expect,
+  expectRowMenuActions,
+  test,
+  uniqueSuffix,
+} from './support';
 
 interface PaymentRow {
   amount_paise: number;
@@ -40,6 +48,35 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(addDialog).toBeHidden();
 
   await expect(page.locator('.notice')).toContainText(`${loanName} added.`);
+  await assertTableHeaderLayout(page, '.loans-table', 'Loans table', {
+    numericHeaders: ['Outstanding', 'EMI', 'Last payment / closed'],
+  });
+  await expectRowMenuActions(
+    page,
+    page
+      .locator('.loans-table tbody tr', { hasText: loanName })
+      .getByRole('button', { name: `Actions for ${loanName}` }),
+    ['View details', 'View payment history'],
+    'Loans desktop row menu',
+  );
+  const loanSearch = page.getByRole('searchbox', { name: 'Search loans' });
+  await loanSearch.fill('no-such-loan-xyz');
+  await expect(page.getByText('No loans match your search')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(loanSearch).toHaveValue('');
+  await expect(page.getByRole('link', { name: loanName, exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileLoanCard = page.locator('.loans-mobile-list .mobile-card', { hasText: loanName });
+  await expect(mobileLoanCard).toBeVisible();
+  await expectRowMenuActions(
+    page,
+    mobileLoanCard.getByRole('button', { name: `Actions for ${loanName}` }),
+    ['View details', 'View payment history'],
+    'Loans mobile card menu',
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
   await page.getByRole('link', { name: loanName, exact: true }).click();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
   await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();

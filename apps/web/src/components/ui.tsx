@@ -13,6 +13,7 @@ import { Link } from 'react-router-dom';
 import { formatDate } from '../format';
 import { focusAdjacentTabStop, restoreFocus } from '../focus';
 import { isTopModal, pushModal, removeModal } from '../modalStack';
+import { orderRowMenuActions } from '../tableLayout';
 import {
   IconChevronLeft,
   IconClose,
@@ -270,11 +271,57 @@ export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
-export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+export interface EmptyStateAction {
+  label: string;
+  onClick?: () => void;
+  to?: string;
+}
+
+function EmptyStateActionControl({
+  action,
+  variant,
+}: {
+  action: EmptyStateAction;
+  variant: 'primary' | 'secondary';
+}) {
+  const className = variant === 'primary' ? 'btn' : 'lnk-btn';
+  if (action.to) {
+    return (
+      <Link to={action.to} className={className}>
+        {action.label}
+      </Link>
+    );
+  }
+  return (
+    <button type="button" className={className} onClick={action.onClick}>
+      {action.label}
+    </button>
+  );
+}
+
+export function EmptyState({
+  title,
+  children,
+  action,
+  secondaryAction,
+}: {
+  title: string;
+  children?: ReactNode;
+  action?: EmptyStateAction;
+  secondaryAction?: EmptyStateAction;
+}) {
   return (
     <div className="empty">
       <p className="empty-title">{title}</p>
       {children && <div className="empty-body muted">{children}</div>}
+      {(action || secondaryAction) && (
+        <div className="empty-actions">
+          {action && <EmptyStateActionControl action={action} variant="primary" />}
+          {secondaryAction && (
+            <EmptyStateActionControl action={secondaryAction} variant="secondary" />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -338,13 +385,14 @@ export function ActionMenu({
   const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const orderedActions = orderRowMenuActions(actions);
 
   function openMenu() {
     const button = buttonRef.current;
     if (!button) return;
     const rect = button.getBoundingClientRect();
     const width = menuWidth;
-    const estimatedHeight = actions.length * 44 + 12;
+    const estimatedHeight = orderedActions.length * 44 + 12;
     let left = align === 'end' ? rect.right - width : rect.left;
     left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
     let top = rect.bottom + 6;
@@ -369,10 +417,25 @@ export function ActionMenu({
       }
     };
     const close = () => setOpen(false);
+    const openedScrollX = window.scrollX;
+    const openedScrollY = window.scrollY;
+    // A scroll event queued by the click that opened the menu can arrive with
+    // the page still at the same position; only close when the page moved or
+    // an inner scroller changed.
+    const onScroll = (event: Event) => {
+      if (
+        event.target === document &&
+        window.scrollX === openedScrollX &&
+        window.scrollY === openedScrollY
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', onScroll, true);
     const focusFrame = window.requestAnimationFrame(() => {
       menuRef.current
         ?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
@@ -383,7 +446,7 @@ export function ActionMenu({
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [open]);
 
@@ -437,7 +500,7 @@ export function ActionMenu({
             style={{ top: coords.top, left: coords.left, width: coords.width }}
             onKeyDown={handleMenuKeyDown}
           >
-            {actions.map((action) => {
+            {orderedActions.map((action) => {
               const content = (
                 <>
                   {action.icon && <span className="action-menu-icon">{action.icon}</span>}

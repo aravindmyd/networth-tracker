@@ -26,6 +26,7 @@ import {
   StaleValuationBadge,
   StatCard,
   Tabs,
+  type MenuAction,
   type TabOption,
 } from '../components/ui';
 import {
@@ -37,6 +38,7 @@ import {
   IconBusiness,
   IconChevronRight,
   IconCoins,
+  IconEdit,
   IconFileText,
   IconHome,
   IconPlus,
@@ -105,6 +107,11 @@ import {
   paiseBigToRupeesInput,
 } from '../investmentUnits';
 import { assetAddCopy } from '../editCopy';
+import {
+  tableColumnClass,
+  XIRR_HEADER_LABEL,
+  XIRR_HEADER_TITLE,
+} from '../tableLayout';
 import { useApi } from '../useApi';
 
 const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
@@ -312,6 +319,32 @@ export default function AssetsPage() {
     setNotice(null);
   }
 
+  function assetRowActions(asset: Asset): MenuAction[] {
+    const to = assetDetailPath(asset);
+    if (asset.category === 'business') {
+      return [
+        { label: 'View details', icon: <IconChevronRight size={15} />, to },
+        { label: 'Edit business', icon: <IconEdit size={15} />, to: `${to}#edit` },
+      ];
+    }
+    return [
+      { label: 'View details', icon: <IconChevronRight size={15} />, to },
+      { label: 'Edit asset', icon: <IconEdit size={15} />, to: `${to}#edit` },
+      { label: 'Media & documents', icon: <IconFileText size={15} />, to: `${to}#media` },
+    ];
+  }
+
+  function clearFilters() {
+    const next = new URLSearchParams(params);
+    next.delete('category');
+    next.delete('new');
+    setParams(next, { replace: true });
+    setSearch('');
+    const hasActive = (allAssets ?? []).some((asset) => asset.status === 'active');
+    setStatus(hasActive ? 'active' : 'all');
+    setNotice(null);
+  }
+
   function handleCreated(asset: Asset) {
     setShowForm(false);
     const next = new URLSearchParams(params);
@@ -337,7 +370,10 @@ export default function AssetsPage() {
     data: xirr.data,
   });
 
-  const groupOptions: TabOption<string>[] = ASSET_GROUPS.map((option) => {
+  const groupOptions: TabOption<string>[] = ASSET_GROUPS.filter((option) => {
+    if (option.value === 'all' || option.value === group) return true;
+    return (allAssets ?? []).some((asset) => assetGroupOf(asset) === option.value);
+  }).map((option) => {
     const count =
       option.value === 'all'
         ? (allAssets ?? []).length
@@ -360,6 +396,8 @@ export default function AssetsPage() {
       ].filter(Boolean)
     : [];
 
+  const hasAnyAssets = (allAssets ?? []).length > 0;
+  const isFilterEmpty = hasAnyAssets && filtered.length === 0;
   const empty = EMPTY_COPY[status];
   const emptyTitle =
     q && filtered.length === 0 && (allAssets ?? []).length > 0
@@ -437,17 +475,13 @@ export default function AssetsPage() {
             />
             <StatCard
               label={xirrView.label}
-              labelAction={<XirrHint align="end" />}
+              labelAction={<XirrHint align="end" extraNote={xirrView.note} />}
               value={<span className={xirrView.valueClass}>{xirrView.value}</span>}
               hint={xirrView.hint}
               hintTone={xirrView.hintTone}
               icon={<IconTrendingUp size={20} />}
               tone={xirrView.tone}
             />
-          </div>
-
-          <div className="assets-xirr-help">
-            <XirrHint variant="inline" extraNote={xirrView.note} />
           </div>
 
           <div className="filter-bar">
@@ -493,7 +527,15 @@ export default function AssetsPage() {
 
           {filtered.length === 0 ? (
             <div className="card empty-card">
-              <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
+              <EmptyState
+                title={emptyTitle}
+                action={hasAnyAssets ? undefined : { label: 'Add asset', onClick: openForm }}
+                secondaryAction={
+                  isFilterEmpty ? { label: 'Clear filters', onClick: clearFilters } : undefined
+                }
+              >
+                {emptyBody}
+              </EmptyState>
             </div>
           ) : (
             <>
@@ -508,18 +550,21 @@ export default function AssetsPage() {
                     <tr>
                       <th scope="col">Asset ↑</th>
                       <th scope="col">Type</th>
-                      <th scope="col" className="num">Invested</th>
-                      <th scope="col" className="num">Current value</th>
-                      <th scope="col" className="num">Gain / loss</th>
-                      <th scope="col" className="num">
+                      <th scope="col" className={tableColumnClass('num')}>Invested</th>
+                      <th scope="col" className={tableColumnClass('num')}>Current value</th>
+                      <th scope="col" className={tableColumnClass('num')}>Gain / loss</th>
+                      <th
+                        scope="col"
+                        className={tableColumnClass('num')}
+                        title={XIRR_HEADER_TITLE}
+                      >
                         <span className="th-with-hint">
-                          <span>Annualised return</span>
+                          <span>{XIRR_HEADER_LABEL}</span>
                           <XirrHint align="end" />
                         </span>
-                        <span className="th-sub">XIRR</span>
                       </th>
-                      <th scope="col" className="num">Last valued</th>
-                      <th scope="col">
+                      <th scope="col" className={tableColumnClass('num')}>Last valued</th>
+                      <th scope="col" className={tableColumnClass('actions')}>
                         <span className="sr-only">Actions</span>
                       </th>
                     </tr>
@@ -589,13 +634,7 @@ export default function AssetsPage() {
                           <td className="cell-action">
                             <ActionMenu
                               label={`Actions for ${asset.name}`}
-                              actions={[
-                                {
-                                  label: asset.category === 'business' ? 'Open business' : 'View details',
-                                  icon: <IconChevronRight size={15} />,
-                                  to,
-                                },
-                              ]}
+                              actions={assetRowActions(asset)}
                             />
                           </td>
                         </tr>
@@ -612,8 +651,8 @@ export default function AssetsPage() {
                   const cls = assetClass(asset);
                   const classOverridden = cls !== defaultAssetClass(asset.category);
                   return (
-                    <Link key={asset.id} to={assetDetailPath(asset)} className="mobile-card">
-                      <div className="mobile-card-row">
+                    <div key={asset.id} className="mobile-card asset-mobile-card">
+                      <Link to={assetDetailPath(asset)} className="mobile-card-row">
                         <div className="mobile-card-main">
                           <div className="mobile-card-title">{asset.name}</div>
                           <div className="mobile-card-meta">
@@ -649,12 +688,18 @@ export default function AssetsPage() {
                             {change.text}
                           </div>
                           <div className={`mobile-card-xirr fig ${xirr.className}`}>
-                            Annualised return (XIRR) {xirr.text}
+                            XIRR {xirr.text}
                           </div>
                         </div>
                         <IconChevronRight size={18} className="mobile-card-chevron" />
+                      </Link>
+                      <div className="mobile-card-actions">
+                        <ActionMenu
+                          label={`Actions for ${asset.name}`}
+                          actions={assetRowActions(asset)}
+                        />
                       </div>
-                    </Link>
+                    </div>
                   );
                 })}
               </div>

@@ -1665,7 +1665,7 @@ kbd {
 }
 
 .empty {
-  padding: 26px 16px;
+  padding: var(--space-6) var(--space-4);
   border: 0;
   border-radius: var(--radius);
   background: transparent;
@@ -1681,10 +1681,19 @@ kbd {
 
 .empty-body {
   max-width: 48ch;
-  margin: 6px auto 0;
+  margin: var(--space-1) auto 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 .empty-card {
@@ -2703,8 +2712,8 @@ a.upcoming-row:hover .upcoming-title {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 12px 20px;
-  margin-top: 20px;
+  gap: var(--space-3) var(--space-5);
+  margin-top: var(--space-5);
 }
 
 .filter-pills {
@@ -2787,7 +2796,9 @@ a.upcoming-row:hover .upcoming-title {
 }
 
 .data-table th.num,
-.data-table td.num {
+.data-table td.num,
+.data-table th.cell-action,
+.data-table th.cell-actions {
   text-align: right;
 }
 
@@ -2832,6 +2843,44 @@ a.upcoming-row:hover .upcoming-title {
 .assets-table,
 .loans-table {
   min-width: 960px;
+}
+
+@media (min-width: 769px) {
+  .assets-page .filter-bar {
+    flex-wrap: nowrap;
+    margin-top: var(--space-4);
+  }
+
+  .assets-page .filter-pills {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .assets-page .filter-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .assets-page .filter-pills .pill {
+    min-height: 40px;
+    padding: 0 var(--space-2);
+  }
+
+  .assets-page .filter-controls {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+
+  .assets-page .summary-cards {
+    gap: var(--space-3);
+  }
+
+  .assets-page .stat-card {
+    min-height: 72px;
+    padding: var(--space-3) var(--space-4);
+  }
 }
 
 .class-chip {
@@ -3024,17 +3073,20 @@ a.upcoming-row:hover .upcoming-title {
 }
 
 .loan-mobile-progress {
-  margin-top: 10px;
+  margin-top: var(--space-2);
 }
 
-.loan-mobile-actions {
+.mobile-card-actions {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  margin-top: 11px;
-  padding-top: 10px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--border-soft);
+}
+
+.mobile-card-actions .action-menu-wrap {
+  margin-left: auto;
 }
 
 .policy-mobile-card {
@@ -8640,27 +8692,13 @@ a.reminder-row:hover .reminder-title {
   font-size: 12.5px;
 }
 
-.assets-xirr-help {
-  margin: 10px 2px 0;
-}
-
 .th-with-hint {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: var(--space-1);
   white-space: nowrap;
 }
-
-.th-sub {
-  display: block;
-  margin-top: 1px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
 /* --- Installed standalone app chrome --- */
 
 @media (display-mode: standalone) {

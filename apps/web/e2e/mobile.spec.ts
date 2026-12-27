@@ -8,6 +8,7 @@ import {
   E2E_NAME,
   expect,
   expectNoPageDiagnostics,
+  expectRowMenuActions,
   getCsrfToken,
   openFreshPage,
   test,
@@ -461,10 +462,17 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
 
   await bottomNav.getByRole('link', { name: 'Wealth' }).click();
   await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
-  await expect(
-    page.locator('.assets-mobile-list .mobile-card', { hasText: cashName }),
-  ).toBeVisible();
+  const mobileAssetCard = page.locator('.assets-mobile-list .mobile-card', {
+    hasText: cashName,
+  });
+  await expect(mobileAssetCard).toBeVisible();
   await expect(page.locator('.assets-table')).toBeHidden();
+  await expectRowMenuActions(
+    page,
+    mobileAssetCard.getByRole('button', { name: `Actions for ${cashName}` }),
+    ['View details', 'Edit asset', 'Media & documents'],
+    'Mobile assets card menu',
+  );
   await assertNoHorizontalOverflow(page, 'mobile assets');
 
   const moreButton = bottomNav.getByRole('button', { name: 'More' });
@@ -494,10 +502,15 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(
     page.locator('.loans-page .summary-cards', { hasText: 'Weighted rate' }),
   ).toBeVisible();
-  await expect(
-    page.locator('.loans-mobile-list .mobile-card', { hasText: loanName }),
-  ).toBeVisible();
+  const mobileLoanCard = page.locator('.loans-mobile-list .mobile-card', { hasText: loanName });
+  await expect(mobileLoanCard).toBeVisible();
   await expect(page.locator('.loans-table')).toBeHidden();
+  await expectRowMenuActions(
+    page,
+    mobileLoanCard.getByRole('button', { name: `Actions for ${loanName}` }),
+    ['View details', 'View payment history'],
+    'Mobile loans card menu',
+  );
   await assertNoHorizontalOverflow(page, 'mobile loans');
 
   const recordButton = page.getByRole('button', {

@@ -267,7 +267,10 @@ function HistoryContent({
               </div>
             </div>
             {trendState === 'empty' ? (
-              <EmptyState title="No snapshots yet">
+              <EmptyState
+                title="No snapshots yet"
+                action={{ label: 'Add snapshot', onClick: onRecordSnapshot }}
+              >
                 Record this month&apos;s snapshot to start your history. Each snapshot keeps assets,
                 liabilities and net worth for the month.
               </EmptyState>
@@ -299,7 +302,10 @@ function HistoryContent({
               </div>
             </div>
             {newestFirst.length === 0 ? (
-              <EmptyState title="No monthly snapshots yet">
+              <EmptyState
+                title="No monthly snapshots yet"
+                action={{ label: 'Add snapshot', onClick: onRecordSnapshot }}
+              >
                 Use Add snapshot to record the current balance sheet for a month.
               </EmptyState>
             ) : (
@@ -511,7 +517,10 @@ function HistoryActivitySection({ items }: { items: Activity[] }) {
           </p>
 
           {filtered.length === 0 ? (
-            <EmptyState title="No matching activity">
+            <EmptyState
+              title="No matching activity"
+              secondaryAction={{ label: 'Clear filters', onClick: resetFilters }}
+            >
               Try a different search or filter to see more changes.
             </EmptyState>
           ) : (

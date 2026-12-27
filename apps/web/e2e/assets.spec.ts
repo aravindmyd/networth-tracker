@@ -1,8 +1,10 @@
 import {
   apiGetJson,
   apiPost,
+  assertTableHeaderLayout,
   E2E_NAME,
   expect,
+  expectRowMenuActions,
   test,
   uniqueSuffix,
 } from './support';
@@ -148,6 +150,52 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   const updatedLink = page.getByRole('link', { name: updatedName, exact: true });
   const cashLink = page.getByRole('link', { name: cashName, exact: true });
 
+  const xirrHeader = page.locator('.assets-table thead th').filter({ hasText: 'Return (XIRR)' });
+  await expect(xirrHeader).toHaveCount(1);
+  await expect(xirrHeader).toHaveAttribute('title', 'Annualised return (XIRR)');
+  await expect(page.locator('.assets-table thead .th-sub')).toHaveCount(0);
+  await assertTableHeaderLayout(page, '.assets-table', 'Assets table', {
+    numericHeaders: ['Invested', 'Current value', 'Gain / loss', 'Return (XIRR)', 'Last valued'],
+  });
+
+  const filterAlignment = await page.evaluate(() => {
+    const bar = document.querySelector<HTMLElement>('.assets-page .filter-bar');
+    const pills = bar?.querySelector<HTMLElement>('.filter-pills');
+    const controls = bar?.querySelector<HTMLElement>('.filter-controls');
+    if (!bar || !pills || !controls) return null;
+    const pillBoxes = [...pills.querySelectorAll<HTMLElement>('.pill')].map((el) =>
+      el.getBoundingClientRect(),
+    );
+    const inputBoxes = [...controls.querySelectorAll<HTMLElement>('.input')].map((el) =>
+      el.getBoundingClientRect(),
+    );
+    const barBox = bar.getBoundingClientRect();
+    const pillsBox = pills.getBoundingClientRect();
+    const controlsBox = controls.getBoundingClientRect();
+    return {
+      oneRow:
+        Math.abs(controlsBox.top - pillsBox.top) < 40 &&
+        pillBoxes.every((box) => Math.abs(box.top - pillBoxes[0].top) <= 1) &&
+        inputBoxes.every((box) => Math.abs(box.top - inputBoxes[0].top) <= 1) &&
+        barBox.height < 64,
+      centerDelta: Math.abs(
+        (pillsBox.top + pillsBox.bottom) / 2 - (controlsBox.top + controlsBox.bottom) / 2,
+      ),
+    };
+  });
+  expect(filterAlignment).not.toBeNull();
+  expect(filterAlignment?.oneRow, 'Assets desktop filters fit on one row').toBe(true);
+  expect(filterAlignment?.centerDelta ?? 99).toBeLessThanOrEqual(2);
+
+  await expectRowMenuActions(
+    page,
+    page
+      .locator('.assets-table tbody tr', { hasText: updatedName })
+      .getByRole('button', { name: `Actions for ${updatedName}` }),
+    ['View details', 'Edit asset', 'Media & documents'],
+    'Assets desktop row menu',
+  );
+
   await search.fill(updatedName);
   await expect(updatedLink).toBeVisible();
   await expect(cashLink).toHaveCount(0);
@@ -178,6 +226,12 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await expect(cashLink).toHaveCount(0);
   await expect(page.locator('.stat-card').filter({ hasText: 'Filtered XIRR' })).toContainText('—');
   await expect(page.getByText('No matching assets').first()).toBeVisible();
+  const clearFilters = page.getByRole('button', { name: 'Clear filters' });
+  await expect(clearFilters).toBeVisible();
+  await clearFilters.click();
+  await expect(search).toHaveValue('');
+  await expect(updatedLink).toBeVisible();
+  await expect(cashLink).toBeVisible();
 
   // Group filter excludes the cash asset, and the selected group's XIRR card matches the API.
   await search.fill('');
@@ -200,4 +254,17 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await expect(
     page.locator('.stat-card').filter({ hasText: 'Real Estate XIRR' }),
   ).toContainText(realEstateXirr.xirr_pct!);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileAssetCard = page.locator('.assets-mobile-list .mobile-card', {
+    hasText: updatedName,
+  });
+  await expect(mobileAssetCard).toBeVisible();
+  await expectRowMenuActions(
+    page,
+    mobileAssetCard.getByRole('button', { name: `Actions for ${updatedName}` }),
+    ['View details', 'Edit asset', 'Media & documents'],
+    'Assets mobile card menu',
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
 });

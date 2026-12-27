@@ -47,6 +47,7 @@ import {
 import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
 import { weightedInterestRate } from '../loans';
 import { useOwnerFilter } from '../ownerFilter';
+import { tableColumnClass } from '../tableLayout';
 import { useApi } from '../useApi';
 import {
   focusInvalidField,
@@ -184,12 +185,29 @@ export default function LoansPage() {
     setNotice(null);
   }
 
+  function clearLoanFilters() {
+    setSearch('');
+    const hasActive = (loans ?? []).some((loan) => loan.status === 'active');
+    setTab(hasActive ? 'active' : 'all');
+    changeType('all');
+    setNotice(null);
+  }
+
+  function showAllLoans() {
+    setSearch('');
+    setTab('all');
+    changeType('all');
+    setNotice(null);
+  }
+
   function openPayment(loan: Loan, view: PaymentDialogView) {
     setNotice(null);
     setShowForm(false);
     setPaymentDialog({ loan, view });
   }
 
+  const hasAnyLoans = (loans ?? []).length > 0;
+  const hasLoanFilters = q !== '' || typeFilter !== 'all';
   const empty = EMPTY_COPY[tab];
   const emptyTitle =
     q && visible.length === 0 && tabLoans.length > 0
@@ -315,7 +333,19 @@ export default function LoansPage() {
 
           {visible.length === 0 ? (
             <div className="card empty-card">
-              <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
+              <EmptyState
+                title={emptyTitle}
+                action={hasAnyLoans ? undefined : { label: 'Add loan', onClick: openForm }}
+                secondaryAction={
+                  hasAnyLoans && hasLoanFilters
+                    ? { label: 'Clear filters', onClick: clearLoanFilters }
+                    : hasAnyLoans && tab !== 'all'
+                      ? { label: 'Show all loans', onClick: showAllLoans }
+                      : undefined
+                }
+              >
+                {emptyBody}
+              </EmptyState>
             </div>
           ) : (
             <>
@@ -330,11 +360,13 @@ export default function LoansPage() {
                     <tr>
                       <th scope="col">Loan ↑</th>
                       <th scope="col">Lender / type</th>
-                      <th scope="col" className="num">Outstanding</th>
-                      <th scope="col" className="num">EMI</th>
+                      <th scope="col" className={tableColumnClass('num')}>Outstanding</th>
+                      <th scope="col" className={tableColumnClass('num')}>EMI</th>
                       <th scope="col">Progress</th>
-                      <th scope="col">Last payment / closed</th>
-                      <th scope="col">
+                      <th scope="col" className={tableColumnClass('num')}>
+                        Last payment / closed
+                      </th>
+                      <th scope="col" className={tableColumnClass('actions')}>
                         <span className="sr-only">Actions</span>
                       </th>
                     </tr>
@@ -370,7 +402,7 @@ export default function LoansPage() {
                         <td>
                           <LoanProgress loan={loan} />
                         </td>
-                        <td>
+                        <td className={tableColumnClass('num')}>
                           {loan.status === 'closed' ? (
                             <>
                               <div className="fig">
@@ -400,7 +432,7 @@ export default function LoansPage() {
                             </button>
                           )}
                           <ActionMenu
-                            label={`More actions for ${loan.name}`}
+                            label={`Actions for ${loan.name}`}
                             actions={[
                               {
                                 label: 'View details',
@@ -513,7 +545,7 @@ function LoanMobileCard({
       <div className="loan-mobile-progress">
         <Meter value={pct} label={`${Math.round(pct)}% repaid`} />
       </div>
-      <div className="loan-mobile-actions">
+      <div className="mobile-card-actions">
         {isActive ? (
           <button
             type="button"
@@ -527,7 +559,7 @@ function LoanMobileCard({
           <span className="muted small">No further payments</span>
         )}
         <ActionMenu
-          label={`More actions for ${loan.name}`}
+          label={`Actions for ${loan.name}`}
           actions={[
             {
               label: 'View details',

@@ -5,6 +5,7 @@ import {
   type APIResponse,
   type Browser,
   type BrowserContext,
+  type Locator,
   type Page,
 } from '@playwright/test';
 import path from 'node:path';
@@ -320,4 +321,140 @@ export async function assertNoStatCardOverflow(page: Page, label: string): Promi
     return [...horizontal, ...labels];
   });
   expect(issues, `${label} clipped or overlapping summary values or labels`).toEqual([]);
+}
+
+/** Assert one-line headers, matching header/cell alignment and right-aligned numeric columns. */
+export async function assertTableHeaderLayout(
+  page: Page,
+  tableSelector: string,
+  label: string,
+  options: { numericHeaders?: string[] } = {},
+): Promise<void> {
+  const tableLocator = page.locator(tableSelector);
+  await expect(tableLocator, `${label}: table ${tableSelector} should be visible`).toBeVisible();
+  await expect(
+    tableLocator.locator('tbody tr').first(),
+    `${label}: table ${tableSelector} should have a visible row`,
+  ).toBeVisible();
+  const result = await page.evaluate(
+    (
+      selector,
+    ): {
+      missing: boolean;
+      wraps: { text: string; lines: number }[];
+      columns: {
+        index: number;
+        header: string;
+        headerAlign: string;
+        cellAlign: string | null;
+        numericClass: boolean;
+      }[];
+      headerHeights: number[];
+    } => {
+      const table = document.querySelector<HTMLTableElement>(selector);
+      if (!table) return { missing: true, wraps: [], columns: [], headerHeights: [] };
+      const isVisible = (element: Element) =>
+        (element as HTMLElement).getClientRects().length > 0;
+      const normalizeAlign = (value: string) => {
+        if (value === 'start') return 'left';
+        if (value === 'end') return 'right';
+        return value;
+      };
+      const headCells = Array.from(table.querySelectorAll<HTMLTableCellElement>('thead th'));
+      const bodyRow = Array.from(table.querySelectorAll<HTMLTableRowElement>('tbody tr')).find(
+        isVisible,
+      );
+      const wraps: { text: string; lines: number }[] = [];
+      for (const th of headCells) {
+        const text =
+          (th.textContent ?? '').trim() ||
+          th.querySelector('[aria-label]')?.getAttribute('aria-label') ||
+          '';
+        const lineTops = new Set<number>();
+        const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node) {
+          if ((node.textContent ?? '').trim().length > 0) {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const rect of Array.from(range.getClientRects())) {
+              if (rect.width > 0 && rect.height > 0) {
+                lineTops.add(Math.round(rect.top));
+              }
+            }
+          }
+          node = walker.nextNode();
+        }
+        if (lineTops.size > 1) wraps.push({ text, lines: lineTops.size });
+      }
+      const columns = headCells.map((th, index) => {
+        const td = bodyRow?.children[index] as HTMLTableCellElement | undefined;
+        return {
+          index,
+          header: (th.textContent ?? '').trim(),
+          headerAlign: normalizeAlign(getComputedStyle(th).textAlign),
+          cellAlign: td ? normalizeAlign(getComputedStyle(td).textAlign) : null,
+          numericClass: th.classList.contains('num'),
+        };
+      });
+      return {
+        missing: false,
+        wraps,
+        columns,
+        headerHeights: headCells.map((th) => Math.round(th.getBoundingClientRect().height)),
+      };
+    },
+    tableSelector,
+  );
+
+  expect(result.missing, `${label}: table ${tableSelector} not found`).toBe(false);
+  expect(result.wraps, `${label}: wrapped table headers`).toEqual([]);
+  expect(result.headerHeights.length, `${label}: no table headers found`).toBeGreaterThan(0);
+  expect(
+    Math.max(...result.headerHeights) - Math.min(...result.headerHeights),
+    `${label}: header row heights should match one-line headers`,
+  ).toBeLessThanOrEqual(1);
+  for (const column of result.columns) {
+    const columnName = column.header || `column ${column.index + 1}`;
+    expect(column.cellAlign, `${label}: ${columnName} has no body cell`).not.toBeNull();
+    expect(
+      column.headerAlign,
+      `${label}: header and body alignment differ for ${columnName}`,
+    ).toBe(column.cellAlign);
+    if (column.numericClass) {
+      expect(column.headerAlign, `${label}: numeric header ${columnName} should be right`).toBe(
+        'right',
+      );
+      expect(column.cellAlign, `${label}: numeric cells for ${columnName} should be right`).toBe(
+        'right',
+      );
+    }
+  }
+  for (const header of options.numericHeaders ?? []) {
+    const column = result.columns.find((item) => item.header === header);
+    expect(column, `${label}: missing numeric column ${header}`).toBeDefined();
+    expect(column?.headerAlign, `${label}: ${header} header should be right`).toBe('right');
+    expect(column?.cellAlign, `${label}: ${header} cells should be right`).toBe('right');
+  }
+}
+
+/** Open a row or card ActionMenu and assert the menuitem labels and order. */
+export async function expectRowMenuActions(
+  page: Page,
+  trigger: Locator,
+  expected: string[],
+  label: string,
+  options: { dangerLast?: boolean } = {},
+): Promise<void> {
+  await trigger.click();
+  const menu = page.getByRole('menu');
+  await expect(menu, `${label}: action menu should open`).toBeVisible();
+  const items = menu.getByRole('menuitem');
+  const labels = (await items.allTextContents()).map((text) => text.trim());
+  expect(labels, `${label}: row menu actions and order`).toEqual(expected);
+  if (options.dangerLast) {
+    await expect(items.last(), `${label}: danger action should be last`).toHaveClass(/is-danger/);
+  }
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 }

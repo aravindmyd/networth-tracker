@@ -52,6 +52,7 @@ import {
   groupRenewalReminders,
   type PolicyStatusFilter,
 } from '../insurance';
+import { tableColumnClass } from '../tableLayout';
 import {
   POLICY_CATEGORIES,
   PREMIUM_FREQUENCIES,
@@ -256,12 +257,6 @@ export default function InsurancePage() {
         onSelect: () => openDetails(policy),
       },
       {
-        label: 'Mark premium paid',
-        icon: <IconCheck size={16} />,
-        onSelect: () => void markPaid(policy),
-        disabled: busyId !== null || policy.premium_paise <= 0,
-      },
-      {
         label: 'Edit policy',
         icon: <IconEdit size={16} />,
         onSelect: () => startEdit(policy),
@@ -280,6 +275,10 @@ export default function InsurancePage() {
     ];
   }
 
+  function canRecordPremiumPaid(policy: Policy): boolean {
+    return policy.status === 'active' && policy.premium_paise > 0;
+  }
+
   const categoryOptions: TabOption<CategoryFilter>[] = [
     { value: 'all', label: `All (${(policies ?? []).length})` },
     ...POLICY_CATEGORIES.filter((option) => option.value !== 'other' && (option.value !== 'vehicle' || hasVehicle)).map(
@@ -294,6 +293,7 @@ export default function InsurancePage() {
     },
   ];
 
+  const hasAnyPolicies = (policies ?? []).length > 0;
   const hasSearch = search.trim().length > 0;
   const hasFilters = category !== 'all' || statusFilter !== 'all' || hasSearch;
 
@@ -330,7 +330,7 @@ export default function InsurancePage() {
       : hasSearch
         ? 'Try a different policy name, insurer, policy number, covered person, or family member.'
         : hasFilters
-          ? 'No policies match the selected filters. Reset filters to see every policy.'
+          ? 'No policies match the selected filters. Clear filters to see every policy.'
           : 'Use Add policy to keep track of premiums, due dates and who is covered.';
 
   return (
@@ -573,13 +573,18 @@ export default function InsurancePage() {
 
           {filtered.length === 0 ? (
             <div className="card empty-card">
-              <EmptyState title={emptyTitle}>
+              <EmptyState
+                title={emptyTitle}
+                action={
+                  !hasAnyPolicies || !hasFilters
+                    ? { label: 'Add policy', onClick: openForm }
+                    : undefined
+                }
+                secondaryAction={
+                  hasFilters ? { label: 'Clear filters', onClick: resetFilters } : undefined
+                }
+              >
                 <p>{emptyBody}</p>
-                {hasFilters && (
-                  <button type="button" className="btn-outline btn-sm" onClick={resetFilters}>
-                    Reset filters
-                  </button>
-                )}
               </EmptyState>
             </div>
           ) : (
@@ -596,10 +601,10 @@ export default function InsurancePage() {
                       <th scope="col">Policy</th>
                       <th scope="col">Provider</th>
                       <th scope="col">Type</th>
-                      <th scope="col" className="num">Premium (annual)</th>
-                      <th scope="col">Next due</th>
+                      <th scope="col" className={tableColumnClass('num')}>Premium (annual)</th>
+                      <th scope="col" className={tableColumnClass('num')}>Next due</th>
                       <th scope="col">Status</th>
-                      <th scope="col">
+                      <th scope="col" className={tableColumnClass('actions')}>
                         <span className="sr-only">Actions</span>
                       </th>
                     </tr>
@@ -641,7 +646,7 @@ export default function InsurancePage() {
                               <span className="muted">Not set</span>
                             )}
                           </td>
-                          <td>
+                          <td className={tableColumnClass('num')}>
                             {policy.next_due_on ? (
                               <>
                                 <div className="fig">{formatShortDate(policy.next_due_on)}</div>
@@ -662,7 +667,18 @@ export default function InsurancePage() {
                               {statusLabel(policy.status)}
                             </span>
                           </td>
-                          <td className="cell-action">
+                          <td className="cell-actions">
+                            {canRecordPremiumPaid(policy) && (
+                              <button
+                                type="button"
+                                className="btn-outline btn-sm record-payment-btn"
+                                aria-label={`Record paid for ${policy.name}`}
+                                onClick={() => void markPaid(policy)}
+                                disabled={busyId !== null}
+                              >
+                                Record paid
+                              </button>
+                            )}
                             <ActionMenu
                               label={`Actions for ${policy.name}`}
                               actions={rowActions(policy)}
@@ -698,10 +714,6 @@ export default function InsurancePage() {
                               .join(' · ')}
                           </div>
                         </div>
-                        <ActionMenu
-                          label={`Actions for ${policy.name}`}
-                          actions={rowActions(policy)}
-                        />
                       </div>
                       <div className="policy-mobile-grid">
                         <div>
@@ -730,6 +742,23 @@ export default function InsurancePage() {
                             {statusLabel(policy.status)}
                           </span>
                         </div>
+                      </div>
+                      <div className="mobile-card-actions">
+                        {canRecordPremiumPaid(policy) && (
+                          <button
+                            type="button"
+                            className="btn-outline btn-sm record-payment-btn"
+                            aria-label={`Record paid for ${policy.name}`}
+                            onClick={() => void markPaid(policy)}
+                            disabled={busyId !== null}
+                          >
+                            Record paid
+                          </button>
+                        )}
+                        <ActionMenu
+                          label={`Actions for ${policy.name}`}
+                          actions={rowActions(policy)}
+                        />
                       </div>
                     </div>
                   );
