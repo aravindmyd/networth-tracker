@@ -1,0 +1,156 @@
+import {
+  apiGetJson,
+  apiPost,
+  E2E_NAME,
+  expect,
+  test,
+  uniqueSuffix,
+} from './support';
+
+interface NetWorthResponse {
+  net_worth_paise: number;
+}
+
+interface AssetXirrResponse {
+  xirr_pct: string | null;
+  xirr_asset_count: number;
+  asset_count: number;
+}
+
+test('add, edit, rate-update, archive/restore and search a real-estate asset', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const homeName = `E2E Home ${suffix}`;
+  const updatedName = `E2E Villa ${suffix}`;
+  const cashName = `E2E Cash ${suffix}`;
+
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  const before = await apiGetJson<NetWorthResponse>(page, '/api/v1/networth');
+
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  await expect(page.locator('#asset-name')).toBeVisible();
+  await page.locator('#asset-category').selectOption('real_estate');
+  await expect(page.locator('#asset-owner option', { hasText: E2E_NAME })).toHaveCount(1);
+  await page.locator('#asset-name').fill(homeName);
+  await page.locator('#asset-owner').selectOption(E2E_NAME);
+  await page.locator('#asset-invested').fill('100000');
+  await page.locator('#asset-area-sqft').fill('1000');
+  await page.locator('#asset-rate').fill('200');
+  await page.locator('#asset-acquired').fill('2020-01-15');
+  await page.locator('#asset-notes').fill('E2E asset for browser smoke');
+  await expect(page.locator('section.panel')).toContainText('Current value: ₹2,00,000');
+  await page.locator('section.panel form').getByRole('button', { name: 'Add asset' }).click();
+
+  await expect(page.locator('.notice')).toContainText(`${homeName} added.`);
+  const homeLink = page.getByRole('link', { name: homeName, exact: true });
+  await expect(homeLink).toBeVisible();
+  await homeLink.click();
+  await expect(page).toHaveURL(/\/assets\/\d+$/);
+  await expect(page.getByRole('heading', { name: homeName, exact: true })).toBeVisible();
+  await expect(page.locator('.detail-big')).toHaveText('₹2,00,000');
+  await expect(page.locator('.ownership-summary')).toContainText(`${E2E_NAME} 100%`);
+
+  await page.locator('#real-estate-rate').fill('250');
+  await page.locator('#real-estate-rate-date').fill('2021-01-01');
+  await page.locator('#real-estate-rate-note').fill('E2E broker rate');
+  await page.getByRole('button', { name: 'Update rate' }).click();
+  await expect(page.locator('.notice')).toContainText('Rate updated to ₹250/sq.ft');
+  await expect(page.locator('.detail-big')).toHaveText('₹2,50,000');
+  await expect(page.getByText('₹250/sq.ft').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit asset' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit asset' })).toBeVisible();
+  await page.locator('#edit-asset-name').fill(updatedName);
+  await page.locator('section.panel form').getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.locator('.notice')).toContainText(`${updatedName} updated.`);
+  await expect(page.getByRole('heading', { name: updatedName, exact: true })).toBeVisible();
+  await expect(page.locator('.detail-big')).toHaveText('₹2,50,000');
+
+  await expect
+    .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
+    .toBe(before.net_worth_paise + 25_000_000);
+
+  await page.locator('.pagehead-actions').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('heading', { name: `Remove ${updatedName}?` })).toBeVisible();
+  await page.getByRole('button', { name: 'Remove asset' }).click();
+  await expect(page.locator('.notice')).toContainText(`${updatedName} removed. It is now in Archived`);
+  await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();
+  await expect
+    .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
+    .toBe(before.net_worth_paise);
+
+  await page.getByRole('button', { name: 'Restore' }).click();
+  await expect(page.locator('.notice')).toContainText(`${updatedName} restored to active assets.`);
+  await expect
+    .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
+    .toBe(before.net_worth_paise + 25_000_000);
+
+  // A second differently named asset verifies search/filter exclusion and scoped summaries.
+  const cashResponse = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: cashName,
+    invested_paise: 500_000,
+    current_value_paise: 500_000,
+    owner_allocations: { [E2E_NAME]: 100 },
+  });
+  expect(cashResponse.ok(), await cashResponse.text()).toBeTruthy();
+
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  const search = page.getByLabel('Search assets');
+  const updatedLink = page.getByRole('link', { name: updatedName, exact: true });
+  const cashLink = page.getByRole('link', { name: cashName, exact: true });
+
+  await search.fill(updatedName);
+  await expect(updatedLink).toBeVisible();
+  await expect(cashLink).toHaveCount(0);
+  const summaryCards = page.locator('.summary-cards');
+  await expect(summaryCards).toContainText('₹2,50,000');
+  await expect(summaryCards).toContainText('₹1,00,000');
+  await expect(summaryCards).toContainText('+₹1,50,000');
+  const filteredCard = page.locator('.stat-card').filter({ hasText: 'Filtered XIRR' });
+  await expect(filteredCard).toBeVisible();
+  const xirr = await apiGetJson<AssetXirrResponse>(
+    page,
+    `/api/v1/assets/xirr?status=active&group=all&search=${encodeURIComponent(updatedName)}`,
+  );
+  expect(xirr.asset_count).toBe(1);
+  expect(xirr.xirr_asset_count).toBe(1);
+  expect(xirr.xirr_pct).not.toBeNull();
+  await expect(filteredCard).toContainText(xirr.xirr_pct!);
+
+  await search.fill(cashName);
+  await expect(cashLink).toBeVisible();
+  await expect(updatedLink).toHaveCount(0);
+  await expect(summaryCards).toContainText('₹5,000');
+  await expect(page.locator('.stat-card').filter({ hasText: 'Filtered XIRR' })).toContainText('—');
+
+  await search.fill(`zzzz-no-match-${suffix}`);
+  await expect(page.getByText('No assets match your search')).toBeVisible();
+  await expect(updatedLink).toHaveCount(0);
+  await expect(cashLink).toHaveCount(0);
+  await expect(page.locator('.stat-card').filter({ hasText: 'Filtered XIRR' })).toContainText('—');
+  await expect(page.getByText('No matching assets').first()).toBeVisible();
+
+  // Group filter excludes the cash asset, and the selected group's XIRR card matches the API.
+  await search.fill('');
+  await page.getByRole('button', { name: /^Real Estate \(/ }).click();
+  await expect(updatedLink).toBeVisible();
+  await expect(cashLink).toHaveCount(0);
+  await expect(page.getByText('Real Estate XIRR')).toBeVisible();
+
+  await search.fill(updatedName);
+  await expect(summaryCards).toContainText('₹2,50,000');
+  await expect(summaryCards).toContainText('₹1,00,000');
+  await expect(summaryCards).toContainText('+₹1,50,000');
+  const realEstateXirr = await apiGetJson<AssetXirrResponse>(
+    page,
+    `/api/v1/assets/xirr?status=active&group=real_estate&search=${encodeURIComponent(updatedName)}`,
+  );
+  expect(realEstateXirr.asset_count).toBe(1);
+  expect(realEstateXirr.xirr_asset_count).toBe(1);
+  expect(realEstateXirr.xirr_pct).not.toBeNull();
+  await expect(
+    page.locator('.stat-card').filter({ hasText: 'Real Estate XIRR' }),
+  ).toContainText(realEstateXirr.xirr_pct!);
+});

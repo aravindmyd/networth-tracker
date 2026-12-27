@@ -120,6 +120,10 @@ apps/web/              React 19 + TypeScript + Vite SPA
                        History, Notifications, Settings, OAuthConsent
   src/styles.css       base primitives (legacy reference)
   src/theme.css        active clean blue Inter design system tokens/components
+  e2e/                 Playwright specs, auth setup and shared fixtures/support
+  playwright.config.ts Playwright projects: setup, desktop chromium, 390px mobile-chromium
+  tsconfig.e2e.json    TypeScript config for Playwright config/specs (`npm run typecheck:e2e`)
+  scripts/run-e2e.mjs  builds SPA, starts single-port FastAPI on temp SQLite, runs E2E, cleans up
 migrations/            Alembic environment + 14 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
@@ -202,7 +206,8 @@ cd apps/web
 npm ci
 npm run dev          # Vite dev server, proxies /api and /mcp to localhost:8000
 npm run build        # tsc --noEmit && vite build && stamp dist/sw.js -> apps/web/dist
-npm run typecheck    # tsc --noEmit
+npm run typecheck    # tsc --noEmit for src + tsc -p tsconfig.e2e.json (Playwright config/e2e)
+npm run typecheck:e2e  # E2E TypeScript only
 npm run test:navigation  # safe next-route navigation tests
 npm run test:sw      # service-worker cache/offline policy tests (Node)
 npm run test:chart   # net-worth chart scale/nearest-point tests (Node)
@@ -212,6 +217,7 @@ npm run test:classes  # asset class labels, defaults, group mappings, prototype-
 npm run test:ledger  # member investment sub-ledger helper tests (selection, ownership notices, XIRR coverage) (Node)
 npm run test:summary  # Assets summary filter/search, signed gain/loss (incl. no-buy-price jewellery) and XIRR card helpers (Node)
 npm run test:deposits  # FD/RD deposit formulas/preview BigInt tests (Node)
+npm run test:e2e    # Playwright browser E2E against built single-port app (temp SQLite)
 npm run preview      # serve dist on :4173 with proxy
 ```
 
@@ -246,6 +252,68 @@ npm run preview      # serve dist on :4173 with proxy
   close before activating/deleting old caches. `Set-Cookie` checks are defense-in-depth only
   (browsers hide it from SW responses); backend `no-store`/`private` headers are authoritative.
 
+### Browser E2E
+
+The Playwright suite (`apps/web/e2e`, config `apps/web/playwright.config.ts`) exercises the
+built SPA served single-port by FastAPI against a throwaway SQLite database:
+
+```sh
+cd apps/web
+npm run test:e2e                  # builds dist, starts temp server, runs Playwright, cleans up
+WT_E2E_SKIP_BUILD=1 npm run test:e2e   # reuse an existing apps/web/dist
+PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e  # system Chromium
+just e2e                          # root shortcut
+```
+
+`scripts/run-e2e.mjs` builds the SPA by default, picks a free loopback port, creates a temp
+directory, and starts uvicorn with `cwd` set to that temp directory plus `PYTHONPATH`
+pointing at the checkout `src/` — so a developer `.env` in the repo root is never loaded.
+It clears inherited `WT_*` variables, sets `WT_ENVIRONMENT=development`, a temp
+`WT_DATABASE_URL=sqlite+aiosqlite:///...`, `WT_AUTO_CREATE_TABLES=true`, a temp
+`WT_UPLOADS_DIR`, `WT_METAL_SCHEDULER_ENABLED=false`, blank `WT_EMAIL_API_KEY`, a random
+`WT_SECRET_KEY` and a temporary `WT_MCP_AUTH_TOKEN`, then waits for `/health`. The
+Playwright child environment also omits inherited `WT_*` vars and receives only
+`WT_E2E_BASE_URL`, `WT_E2E_MCP_TOKEN` and (when set) `WT_E2E_CHROMIUM_EXECUTABLE_PATH`.
+The runner tracks all child process trees (build, uvicorn, Playwright/Chromium), terminates
+them on normal exit or SIGINT/SIGTERM (POSIX process groups; `taskkill /T` on Windows), and
+always removes the temp directory/database/uploads. No live PostgreSQL, GoodReturns, email
+or external network is used. Windows support uses `shell: true` only for `.cmd` shims and
+normalizes the SQLite URL path; POSIX is the validated path.
+
+Playwright projects: `setup` registers the first household through the UI and saves session
+state (`e2e/.auth/`, gitignored); `chromium` runs desktop specs at 1440x1000; `mobile-chromium`
+runs `mobile.spec.ts` at 390x844. The config uses `Asia/Kolkata`, one worker, `retries: 1` in
+CI (`0` locally), trace `retain-on-failure`, screenshots `only-on-failure` and `video: off`.
+Contexts block service workers (`serviceWorkers: 'block'`) and abort every request outside the
+single-port test origin (Google Fonts fall back to system fonts). Tests fail on uncaught
+`pageerror`, unexpected console errors (expected blocked/external font noise and deliberate
+4xx API validation responses are filtered) and same-origin 5xx responses; fresh contexts use
+the same `openFreshPage` diagnostics wrapper. Auth state, reports and traces are gitignored
+and explicitly excluded from the sdist (`pyproject.toml` excludes `/apps/web/e2e/.auth`,
+`/apps/web/playwright-report`, `/apps/web/test-results` and `/apps/web/blob-report`), so
+`e2e/.auth/state.json` can never be packaged. Failures write `apps/web/test-results`
+(trace/screenshot) and `apps/web/playwright-report` (HTML report). Coverage includes auth
+(register, login/wrong password, logout, change password + sign-in with the new password,
+client-side forgot/reset validation without sending mail), real-estate assets (add, edit,
+property-rate update, totals/net worth, archive/restore, search/filter/XIRR with a second
+asset excluded), loans (schedule, mark EMI paid, prepayment/payment history), insurance
+(create, mark premium paid/advance next due), business capital-account ledger,
+stocks/investment account + member sub-ledger + monthly plan, custom views/owner filter/
+income/metal override (retry-safe owner income API assertions, persisted member filter,
+unassigned asset exclusion and combined-view net worth matched against the scoped API),
+REST health/OpenAPI/login/agent-token lifecycle, MCP Streamable HTTP
+initialize/tools/list/tools/call with the static test token, 390px mobile
+navigation/cards/dialogs/overflow checks and keyboard skip-link/search-palette Escape smoke.
+
+CI uses `npx playwright install --with-deps chromium`; browser binaries are never committed.
+When Playwright's browser is unavailable (e.g. a sandbox with system Chromium), set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (or `WT_E2E_CHROMIUM_EXECUTABLE_PATH`) to an executable
+path; `WT_E2E_PYTHON` overrides the interpreter (default `.venv/bin/python`), `WT_E2E_PORT`
+fixes the loopback port, and `WT_E2E_SKIP_BUILD=1` reuses `dist/`. The runner passes extra
+arguments after `--` to `playwright test`, e.g.
+`npm run test:e2e -- --grep "register the first household|mobile"` (include the setup spec
+title so a filtered run still runs the registration project before dependent specs).
+
 ## Tests and quality gates
 
 ```sh
@@ -254,6 +322,7 @@ just test-cov    # coverage report (pytest-cov)
 just lint        # uv run ruff check . (line length 120, py312 rules)
 just typecheck   # uv run mypy src (strict checks on domain)
 just check       # lint + typecheck + test + ui-build (= tsc + vite build)
+just e2e         # Playwright browser E2E (built SPA + temp SQLite; needs Chromium)
 just format      # uv run ruff format . (optional; check what it touches first)
 ```
 
@@ -270,6 +339,9 @@ just format      # uv run ruff format . (optional; check what it touches first)
   `tests/integration/test_oauth_migration.py` and
   `tests/integration/test_password_reset_migration.py`; packaging/CLI tests in
   `tests/integration/test_packaging.py`.
+- Browser E2E specs live in `apps/web/e2e/` and run via `npm run test:e2e` / `just e2e`
+  (see Browser E2E above); they are separate from the fast Node/Python suites and run in the
+  dedicated CI `e2e` job.
 - See [`VALIDATION.md`](VALIDATION.md) for the test map, manual API smoke script and UI
   smoke history.
 - `ruff` is the linter; no formatter is enforced by CI beyond `ruff check`. TypeScript is
@@ -417,8 +489,14 @@ installer fallbacks, and unit-test the installer `.env` helpers without requirin
 
 - **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
   `pytest -q`.
-- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
+- **frontend:** Node 22, `npm ci`, `npm run typecheck` (`tsc --noEmit` for `src` + `tsc -p tsconfig.e2e.json`), `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
 - **package:** `uv build` and verifies the wheel bundles the SPA (including stamped `sw.js`, manifest, offline page and SVG/PNG/maskable/apple-touch/favicon icons), migrations and CLI.
+- **e2e:** Python 3.12 + Node 22, `uv sync --frozen --extra dev`, `npm ci`, `npm run build`,
+  `npx playwright install --with-deps chromium`, then `WT_E2E_SKIP_BUILD=1 npm run test:e2e`
+  (20-minute timeout). Actions are pinned to the same verified commit SHAs/comments as
+  `security.yml`; on failure (`if: ${{ !cancelled() && failure() }}`) it uploads
+  `apps/web/playwright-report` and `apps/web/test-results` as `playwright-e2e-artifacts`
+  (`if-no-files-found: ignore`, 14-day retention).
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
 
 `.github/workflows/security.yml` runs on pull requests, pushes to `main`, weekly (Monday
@@ -454,8 +532,9 @@ after 10 minutes and the container scan after 30. Checkouts disable persisted cr
 `.github/dependabot.yml` checks weekly for `uv` (root), npm (`/apps/web`), Docker (`/`) and
 GitHub Actions (`/`) updates with `chore(deps)` commit prefixes; minor/patch Python, npm and
 Actions updates are grouped, while major and Docker updates open separately. CI/publish
-workflows pin actions to release tags; the security workflow pins actions to verified commit
-SHAs with version comments (Dependabot updates both forms). The config is committed, but
+workflows pin actions to release tags except the CI `e2e` job and the security workflow,
+which pin actions to verified commit SHAs with version comments (Dependabot updates both
+forms). The config is committed, but
 Dependabot alerts/security updates and optional Code Scanning/GitHub Advanced Security must
 be enabled in the repository's GitHub settings; set repository variable
 `ENABLE_CODE_SCANNING=true` after enabling Code Scanning.

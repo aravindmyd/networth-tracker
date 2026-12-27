@@ -586,8 +586,10 @@ and backend-path detection; packaging/CLI tests cover the example env file and m
 - Session-management UI in Settings is built alongside Agent access (keep both covered by
   smoke checks when changing auth UI).
 - Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
-- Automated browser E2E in CI, monitoring/error tracking (including production monitoring
-  notes), and automated off-host backup rotation/verification.
+- Monitoring/error tracking (including production monitoring notes) and automated off-host
+  backup rotation/verification remain. Automated browser E2E in CI is built (Playwright suite
+  in `.github/workflows/ci.yml` `e2e` job; temporary SQLite, no live network/email) — keep it
+  passing when changing auth UI/CSRF/cookie behavior.
 - Enable Dependabot alerts/security updates and optional Code Scanning/GitHub Advanced
   Security in repository settings (config/workflow are committed; Code Scanning ingestion
   remains disabled until enabled and `ENABLE_CODE_SCANNING=true` is set).

@@ -31,6 +31,12 @@ build/
 *.egg-info/
 src/wealthtracker/static/
 
+# Browser E2E artifacts (also listed in apps/web/.gitignore)
+apps/web/e2e/.auth/
+apps/web/playwright-report/
+apps/web/test-results/
+apps/web/blob-report/
+
 # Editors / OS
 .DS_Store
 .idea/

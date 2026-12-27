@@ -28,7 +28,8 @@ workflow: [`docs/DEVELOPMENT.md`](../../docs/DEVELOPMENT.md).
 ```sh
 npm run dev         # Vite dev server on :5173 with API/MCP proxy
 npm run build       # tsc --noEmit && vite build && stamp dist/sw.js -> dist/
-npm run typecheck   # tsc --noEmit
+npm run typecheck   # tsc --noEmit (app) + tsc -p tsconfig.e2e.json (Playwright config/e2e)
+npm run typecheck:e2e  # Playwright config/e2e TypeScript only
 npm run test:navigation  # safe next-route navigation tests
 npm run test:sw     # service-worker cache/offline policy tests (Node)
 npm run test:chart  # net-worth chart scale + nearest-point tests (Node)
@@ -38,6 +39,7 @@ npm run test:classes  # asset class labels/defaults/group/override tests (Node)
 npm run test:ledger  # member investment sub-ledger helper tests (Node)
 npm run test:summary  # Assets summary filter/search, signed gain/loss and XIRR card helpers (Node)
 npm run test:deposits  # FD/RD deposit summary/preview BigInt tests (Node)
+npm run test:e2e    # Playwright browser E2E against built single-port app (temp SQLite)
 npm run preview     # serve dist/ on :4173 with API/MCP proxy
 ```
 
@@ -61,7 +63,42 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
   [`docs/DESIGN_GUIDE.md`](../../docs/DESIGN_GUIDE.md))
 - `public/` — PWA manifest, icons, `offline.html` and plain-JS `sw.js` template (copied to `dist/`)
 - `scripts/stamp-service-worker.mjs` — stamps `dist/sw.js` with a deterministic build hash
+- `scripts/run-e2e.mjs` — builds the SPA, starts FastAPI on a free loopback port with temp SQLite/uploads and runs Playwright, then cleans up
+- `playwright.config.ts` + `e2e/` — Playwright config/fixtures and specs (`setup`, desktop `chromium`, `mobile-chromium`); auth state/reports/traces are gitignored
 - `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary and deposit tests (`npm test` runs all)
+
+## Browser E2E
+
+Playwright specs run against the production build served single-port by FastAPI with a
+throwaway SQLite database, no live network/email/GoodReturns/Postgres and no service worker:
+
+```sh
+npm run test:e2e                      # builds dist, starts temp server, runs Playwright, cleans up
+WT_E2E_SKIP_BUILD=1 npm run test:e2e  # reuse existing dist/
+PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e  # system Chromium
+```
+
+`scripts/run-e2e.mjs` clears inherited `WT_*` variables, sets `WT_ENVIRONMENT=development`,
+`WT_AUTO_CREATE_TABLES=true`, temp `WT_DATABASE_URL`/`WT_UPLOADS_DIR`,
+`WT_METAL_SCHEDULER_ENABLED=false`, blank `WT_EMAIL_API_KEY`, a temporary `WT_MCP_AUTH_TOKEN`
+and random test secrets, runs uvicorn from the temp directory with `PYTHONPATH` pointing at
+the repo `src/` (so a repo-root `.env` is not loaded), waits for `/health`, tracks child
+process trees, and always stops the server/Playwright and deletes the temp directory. The
+Playwright child receives only `WT_E2E_BASE_URL`, `WT_E2E_MCP_TOKEN` and optional
+`WT_E2E_CHROMIUM_EXECUTABLE_PATH` (no other inherited `WT_*` vars).
+`WT_E2E_PYTHON` overrides the interpreter (default repo `.venv/bin/python`); `WT_E2E_PORT`
+fixes the port; `WT_E2E_SKIP_BUILD=1` reuses `dist/`; arguments after `--` pass to
+`playwright test` (include the setup title for filtered runs, e.g.
+`--grep "register the first household|mobile"`). Contexts block external requests (Google
+Fonts fall back to system fonts), use `Asia/Kolkata`, one worker, CI retries 1, trace/
+screenshot on failure only and video off; tests fail on uncaught page errors, unexpected
+console errors and same-origin 5xx responses, with the same diagnostics wrapper for fresh
+contexts. Failures write gitignored `test-results/` (trace/screenshot) and
+`playwright-report/`; `e2e/.auth/` and report paths are explicitly excluded from the sdist.
+Coverage spans auth (register, login/wrong password, logout, client-side forgot/reset
+validation, change password), assets, loans, insurance, business/investment ledgers, custom
+views/income/metal override, REST/MCP smoke, keyboard basics and 390px mobile flows. See
+[`docs/DEVELOPMENT.md`](../../docs/DEVELOPMENT.md#browser-e2e).
 
 ## PWA / offline
 
