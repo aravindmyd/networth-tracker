@@ -195,6 +195,14 @@ export function formatInr(paise: number): string {
   return `${sign}₹${grouped}`;
 }
 
+/** Whole-rupee summary formatter mirroring formatInrSummary in apps/web/src/format.ts. */
+export function formatInrSummary(paise: number): string {
+  const amount = Math.trunc(paise);
+  const rupees = Math.floor((Math.abs(amount) + 50) / 100);
+  if (rupees === 0) return '₹0';
+  return formatInr(Math.sign(amount) * rupees * 100);
+}
+
 export async function getCsrfToken(page: Page): Promise<string> {
   const cookies = await page.context().cookies();
   const token = cookies.find((cookie) => cookie.name === 'wt_csrf')?.value;
@@ -257,4 +265,20 @@ export async function assertNoHorizontalOverflow(page: Page, label: string): Pro
     dimensions.scrollWidth,
     `${label} horizontal overflow (${dimensions.scrollWidth} > ${dimensions.innerWidth})`,
   ).toBeLessThanOrEqual(dimensions.innerWidth + 1);
+}
+
+/** Assert visible summary values and labels are not clipped or overflowing horizontally. */
+export async function assertNoStatCardOverflow(page: Page, label: string): Promise<void> {
+  const clipped = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('.stat-card-value, .stat-card-label, .detail-big')]
+      .filter((element) => element.getClientRects().length > 0)
+      .map((element) => ({
+        selector: element.className,
+        text: element.textContent?.trim() ?? '',
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      }))
+      .filter((item) => item.scrollWidth > item.clientWidth + 1),
+  );
+  expect(clipped, `${label} clipped summary values or labels`).toEqual([]);
 }

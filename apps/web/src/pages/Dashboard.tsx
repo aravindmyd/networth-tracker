@@ -29,6 +29,7 @@ import {
   EmptyState,
   ErrorBlock,
   Loading,
+  Money,
   PageHead,
   StatCard,
 } from '../components/ui';
@@ -36,6 +37,7 @@ import {
   currentMonthKolkata,
   formatCompact,
   formatInr,
+  formatInrSummary,
   formatMonth,
   formatMonthShort,
   formatShortDate,
@@ -315,7 +317,7 @@ function DashboardContent({
         <StatCard
           className="stat-card-networth"
           label="Net worth"
-          value={formatInr(nw.net_worth_paise)}
+          value={formatInrSummary(nw.net_worth_paise)}
           hint={
             netWorthChange.hint ? (
               <span title={netWorthChange.title}>{netWorthChange.hint}</span>
@@ -327,7 +329,7 @@ function DashboardContent({
         />
         <StatCard
           label="Total assets"
-          value={formatInr(nw.assets_paise)}
+          value={formatInrSummary(nw.assets_paise)}
           hint={
             assetsChange.hint ? (
               <span title={assetsChange.title}>{assetsChange.hint}</span>
@@ -339,7 +341,7 @@ function DashboardContent({
         />
         <StatCard
           label="Total liabilities"
-          value={formatInr(nw.liabilities_paise)}
+          value={formatInrSummary(nw.liabilities_paise)}
           hint={
             liabilitiesChange.hint ? (
               <span title={liabilitiesChange.title}>{liabilitiesChange.hint}</span>
@@ -351,7 +353,7 @@ function DashboardContent({
         />
         <StatCard
           label="Total invested"
-          value={formatInr(nw.invested_paise)}
+          value={formatInrSummary(nw.invested_paise)}
           hint={
             investedChange.hint ? (
               <span title={investedChange.title}>{investedChange.hint}</span>
@@ -470,7 +472,9 @@ function DashboardContent({
                     />
                     <span className="legend-label">{assetClassLabel(line.key)}</span>
                     <span className="legend-share fig">{line.shareLabel}</span>
-                    <span className="legend-value fig">{formatInr(line.value)}</span>
+                    <span className="legend-value fig">
+                      <Money value={formatInrSummary(line.value)} />
+                    </span>
                     <span className="sr-only">{line.actionLabel}</span>
                   </Link>
                 ))}
@@ -492,18 +496,22 @@ function DashboardContent({
           </div>
           <div className="loan-summary-list">
             <Link to="/loans" className="loan-summary-row">
-              <span className="summary-icon summary-icon-red">
+              <span className="summary-icon summary-icon-blue">
                 <IconCreditCard size={18} />
               </span>
               <span className="summary-label">Outstanding</span>
-              <span className="summary-value fig debit">{formatInr(nw.liabilities_paise)}</span>
+              <span className="summary-value fig">
+                <Money value={formatInrSummary(nw.liabilities_paise)} />
+              </span>
             </Link>
             <Link to="/loans" className="loan-summary-row">
               <span className="summary-icon summary-icon-blue">
                 <IconLoans size={18} />
               </span>
               <span className="summary-label">Monthly EMI</span>
-              <span className="summary-value fig">{formatInr(nw.monthly_emi_paise)}</span>
+              <span className="summary-value fig">
+                <Money value={formatInrSummary(nw.monthly_emi_paise)} />
+              </span>
             </Link>
             <Link to="/loans" className="loan-summary-row">
               <span className="summary-icon summary-icon-green">

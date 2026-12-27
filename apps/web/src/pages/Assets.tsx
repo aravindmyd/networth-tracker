@@ -19,6 +19,7 @@ import {
   ErrorNote,
   Field,
   Loading,
+  Money,
   Notice,
   PageHead,
   StaleValuationBadge,
@@ -56,6 +57,7 @@ import {
 } from '../deposits';
 import {
   formatInr,
+  formatInrSummary,
   formatRateValue,
   formatShortDate,
   paiseToRupeesInput,
@@ -346,7 +348,7 @@ export default function AssetsPage() {
   const subtitleParts = allAssets
     ? [
         countLabel,
-        `Total value ${formatInr(summary.totalValuePaise)}`,
+        `Total value ${formatInrSummary(summary.totalValuePaise)}`,
         owner ? `${owner}'s share` : view ? `${view.name} combined` : null,
       ].filter(Boolean)
     : [];
@@ -403,19 +405,23 @@ export default function AssetsPage() {
           <div className="summary-cards summary-cards-4" role="group" aria-label="Asset summary">
             <StatCard
               label="Total assets"
-              value={formatInr(summary.totalValuePaise)}
+              value={formatInrSummary(summary.totalValuePaise)}
               icon={<IconWallet size={20} />}
               tone="blue"
             />
             <StatCard
               label="Total invested"
-              value={formatInr(summary.totalInvestedPaise)}
+              value={formatInrSummary(summary.totalInvestedPaise)}
               icon={<IconTrendingUp size={20} />}
               tone="blue"
             />
             <StatCard
               label={gainCard.label}
-              value={<span className={gainCard.valueClass}>{gainCard.value}</span>}
+              value={
+                <span className={gainCard.valueClass}>
+                  <Money value={gainCard.value} />
+                </span>
+              }
               hint={gainCard.hint}
               hintTone={gainCard.hintTone}
               icon={

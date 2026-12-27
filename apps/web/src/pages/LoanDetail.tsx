@@ -19,6 +19,7 @@ import {
   ErrorNote,
   Field,
   Loading,
+  Money,
   Notice,
   PageHead,
   Tabs,
@@ -48,6 +49,7 @@ import {
   addMonthsIso,
   formatDate,
   formatInr,
+  formatInrSummary,
   formatRateNumber,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -846,10 +848,14 @@ export default function LoanDetailPage() {
           <section className="section detail-summary detail-hero" aria-label="Loan summary">
     <div className="detail-figure">
       <p className="label muted">Remaining total</p>
-      <p className="detail-big serif fig debit">{formatInr(loan.remaining_total_paise)}</p>
+      <p className="detail-big serif fig">
+        <Money value={formatInrSummary(loan.remaining_total_paise)} />
+      </p>
       <p className="muted detail-sub">
         Outstanding principal{' '}
-        <span className="fig">{formatInr(loan.outstanding_principal_paise)}</span>
+        <span className="fig">
+          <Money value={formatInrSummary(loan.outstanding_principal_paise)} />
+        </span>
       </p>
       {loan.type === 'gold' && (
         <p className="muted small">
@@ -865,7 +871,11 @@ export default function LoanDetailPage() {
               <div className="kv-row">
                 <dt className="muted">Monthly EMI</dt>
                 <dd className="fig num">
-                  {loan.emi_paise > 0 ? formatInr(loan.emi_paise) : <span className="muted">None</span>}
+                  {loan.emi_paise > 0 ? (
+                    formatInrSummary(loan.emi_paise)
+                  ) : (
+                    <span className="muted">None</span>
+                  )}
                 </dd>
               </div>
               <div className="kv-row">

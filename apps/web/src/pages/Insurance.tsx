@@ -38,6 +38,7 @@ import {
 import {
   daysUntil,
   formatInr,
+  formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -412,7 +413,7 @@ export default function InsurancePage() {
             />
             <StatCard
               label="Annual premium"
-              value={formatInr(
+              value={formatInrSummary(
                 activePolicies.reduce((sum, policy) => sum + annualPremium(policy), 0),
               )}
               icon={<IconWallet size={20} />}

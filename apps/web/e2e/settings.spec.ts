@@ -3,7 +3,7 @@ import {
   apiPost,
   E2E_NAME,
   expect,
-  formatInr,
+  formatInrSummary,
   test,
   uniqueSuffix,
 } from './support';
@@ -113,7 +113,7 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(page.locator('.dashboard-page')).toContainText(`${viewName} combined`);
   await expect(page.locator('.stat-card-networth .stat-card-value')).toHaveText(
-    formatInr(viewNetWorth.net_worth_paise),
+    formatInrSummary(viewNetWorth.net_worth_paise),
   );
 
   // Switching back to Household shows both the owned and unassigned assets.

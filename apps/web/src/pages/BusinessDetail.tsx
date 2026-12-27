@@ -49,6 +49,7 @@ import {
 } from '../detailSections';
 import {
   formatInr,
+  formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -749,19 +750,19 @@ export default function BusinessDetailPage() {
           <div className="summary-cards summary-cards-4 business-summary">
             <StatCard
               label="Business capital"
-              value={formatInr(summary.capital_balance_paise)}
+              value={formatInrSummary(summary.capital_balance_paise)}
               icon={<IconBusiness size={20} />}
               tone="blue"
             />
             <StatCard
               label="Total invested"
-              value={formatInr(summary.total_invested_paise)}
+              value={formatInrSummary(summary.total_invested_paise)}
               icon={<IconWallet size={20} />}
               tone="blue"
             />
             <StatCard
               label="Profit earned"
-              value={formatInr(summary.total_profit_paise)}
+              value={formatInrSummary(summary.total_profit_paise)}
               icon={<IconTrendingUp size={20} />}
               tone={summary.total_profit_paise < 0 ? 'red' : 'green'}
             />

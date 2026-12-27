@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Snapshot } from '../api';
-import { formatInr, formatMonth, formatMonthShort } from '../format';
+import { formatInrSummary, formatMonth, formatMonthShort } from '../format';
 
 /**
  * Compact baseline summary rendered on Dashboard and History when only one
@@ -21,17 +21,19 @@ export function FirstSnapshotState({
       <div className="first-snapshot-summary">
         <div className="first-snapshot-primary">
           <span className="first-snapshot-label">Baseline · {monthLabel}</span>
-          <span className="first-snapshot-value fig">{formatInr(snapshot.net_worth_paise)}</span>
+          <span className="first-snapshot-value fig">
+            {formatInrSummary(snapshot.net_worth_paise)}
+          </span>
         </div>
         <dl className="first-snapshot-breakdown">
           <div className="first-snapshot-metric">
             <dt>Assets</dt>
-            <dd className="fig">{formatInr(snapshot.assets_paise)}</dd>
+            <dd className="fig">{formatInrSummary(snapshot.assets_paise)}</dd>
           </div>
           <div className="first-snapshot-metric">
             <dt>Liabilities</dt>
             <dd className={`fig${snapshot.liabilities_paise > 0 ? ' debit' : ''}`}>
-              {formatInr(snapshot.liabilities_paise)}
+              {formatInrSummary(snapshot.liabilities_paise)}
             </dd>
           </div>
         </dl>

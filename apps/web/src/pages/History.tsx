@@ -31,6 +31,7 @@ import {
   currentMonthKolkata,
   formatCompact,
   formatInr,
+  formatInrSummary,
   formatMonth,
   formatMonthShort,
   todayKolkata,
@@ -207,7 +208,7 @@ function HistoryContent({
             <div className="summary-cards summary-cards-3 history-stats">
               <StatCard
                 label="Latest net worth"
-                value={formatInr(last.net_worth_paise)}
+                value={formatInrSummary(last.net_worth_paise)}
                 hint={<span title={netWorthDelta.title}>{netWorthDelta.text}</span>}
                 hintTone={netWorthDelta.tone}
                 icon={<IconWallet size={20} />}
@@ -215,14 +216,14 @@ function HistoryContent({
               />
               <StatCard
                 label="Latest assets"
-                value={formatInr(last.assets_paise)}
+                value={formatInrSummary(last.assets_paise)}
                 hint={formatMonth(last.month)}
                 icon={<IconAssets size={20} />}
                 tone="blue"
               />
               <StatCard
                 label="Latest liabilities"
-                value={formatInr(last.liabilities_paise)}
+                value={formatInrSummary(last.liabilities_paise)}
                 hint={formatMonth(last.month)}
                 icon={<IconCreditCard size={20} />}
                 tone={last.liabilities_paise > 0 ? 'red' : 'neutral'}

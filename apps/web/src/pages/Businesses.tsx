@@ -19,7 +19,7 @@ import {
   IconTrendingUp,
   IconUsers,
 } from '../components/icons';
-import { formatInr, rupeesToPaise } from '../format';
+import { formatInr, formatInrSummary, rupeesToPaise } from '../format';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
@@ -152,19 +152,19 @@ export default function BusinessesPage() {
           <div className="summary-cards summary-cards-3">
             <StatCard
               label="Total capital"
-              value={formatInr(totalCapital)}
+              value={formatInrSummary(totalCapital)}
               icon={<IconBusiness size={20} />}
               tone="blue"
             />
             <StatCard
               label="Total invested"
-              value={formatInr(totalInvested)}
+              value={formatInrSummary(totalInvested)}
               icon={<IconUsers size={20} />}
               tone="blue"
             />
             <StatCard
               label="Profit earned"
-              value={formatInr(totalProfit)}
+              value={formatInrSummary(totalProfit)}
               icon={<IconTrendingUp size={20} />}
               tone={totalProfit < 0 ? 'red' : 'green'}
             />

@@ -17,6 +17,7 @@ import {
   Field,
   Loading,
   Meter,
+  Money,
   Notice,
   PageHead,
   Sheet,
@@ -36,6 +37,7 @@ import {
   addMonthsIso,
   formatDate,
   formatInr,
+  formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -237,14 +239,14 @@ export default function LoansPage() {
           <div className="summary-cards summary-cards-4">
             <StatCard
               label="Remaining total"
-              value={formatInr(remainingTotal)}
-              hint={`Outstanding Principal ${formatInr(principalOutstanding)}`}
+              value={formatInrSummary(remainingTotal)}
+              hint={`Outstanding Principal ${formatInrSummary(principalOutstanding)}`}
               icon={<IconCreditCard size={20} />}
-              tone="red"
+              tone="neutral"
             />
             <StatCard
               label="Monthly EMI"
-              value={formatInr(totalEmi)}
+              value={formatInrSummary(totalEmi)}
               icon={<IconLoans size={20} />}
               tone="blue"
             />
@@ -347,14 +349,14 @@ export default function LoansPage() {
                         </td>
                         <td className="num fig strong">
                           {loan.status === 'active' ? (
-                            formatInr(loan.remaining_total_paise)
+                            formatInrSummary(loan.remaining_total_paise)
                           ) : (
                             <span className="muted">Closed</span>
                           )}
                         </td>
                         <td className="num fig">
                           {loan.status === 'active' && loan.emi_paise > 0 ? (
-                            formatInr(loan.emi_paise)
+                            formatInrSummary(loan.emi_paise)
                           ) : (
                             <span className="muted">—</span>
                           )}
@@ -478,7 +480,7 @@ function LoanMobileCard({
           <div className="mobile-card-title">{loan.name}</div>
           {isActive && loan.emi_paise > 0 && (
             <div className="mobile-card-meta">
-              EMI {formatInr(loan.emi_paise)} · {Math.round(pct)}%
+              EMI {formatInrSummary(loan.emi_paise)} · {Math.round(pct)}%
             </div>
           )}
           {!isActive && (
@@ -495,7 +497,11 @@ function LoanMobileCard({
         </div>
         <div className="mobile-card-side">
           <div className="mobile-card-value fig">
-            {isActive ? formatInr(loan.remaining_total_paise) : 'Closed'}
+            {isActive ? (
+              <Money value={formatInrSummary(loan.remaining_total_paise)} />
+            ) : (
+              'Closed'
+            )}
           </div>
         </div>
         <IconChevronRight size={18} className="mobile-card-chevron" />

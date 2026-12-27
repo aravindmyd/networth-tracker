@@ -35,7 +35,7 @@ Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--text-sm` | `13px` | Secondary labels, buttons and compact metadata |
 | `--text-xs` | `12px` | Helper hints, chart labels and smallest meta text (never smaller) |
 | `--positive` | `#0F7A48` | Gains and positive change |
-| `--negative` | `#B83232` | Losses, liabilities, overdue reminders, destructive actions |
+| `--negative` | `#B83232` | Losses, negative returns, overdue reminders, destructive actions |
 | `--warning` | `#8A5A00` | Stale valuation warning text (badge and detail note) |
 | `--warning-soft` | `#FFF4E5` | Stale valuation badge/note fill |
 | `--warning-border` | `#F0D3A6` | Stale valuation badge/note border |
@@ -88,7 +88,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
 | Tables | Compact 48px rows, light header strip, right-aligned figures, overflow menus |
 | Filter chips | Rounded pills; active pill is solid blue with white text |
 | Tabs | Underlined section tabs; active tab is blue with a 2px underline |
-| Summary cards | Small blue/red/green icon tile, muted label, bold tabular figure |
+| Summary cards | Small blue/red/green/neutral icon tile, muted fixed-height two-line label, bold tabular figure that wraps only at group separators |
 | Breakpoints | 768px (mobile cards and 16px padding) and 1024px (mobile shell) |
 | Motion | 100–120ms response to interaction; respect `prefers-reduced-motion` |
 | Charts | Net-worth line charts show compact INR Y-axis ticks with aligned hairline gridlines; the scale keeps ticks near the data for tiny ranges and falls back safely for zero/single/negative/huge inputs. Visible snapshot markers use nearest-x pointer/touch selection (no overlapping hit circles), one roving tab stop with Arrow/Home/End navigation, accessible point labels and a hover/focus/touch tooltip with month + full amount; Escape dismisses the tooltip without moving focus and there is no duplicate native `<title>` tooltip. The asset-allocation donut highlights the active slice (dimming neighbours and widening its stroke) with a rich tooltip for label, full INR amount, canonical share % and an action (`View assets in <class filter>`; Cash and Other map to `View assets in Other`, while Silver / Gold Coins and Jewellery open their own filters); keyboard focus shows a distinct primary-dark/white double ring. It uses contiguous angle hit testing, one roving tab stop with Arrow/Home/End, concise slice labels plus `aria-describedby` instructions (no duplicated tooltip description), Enter/synthetic click to open the matching `/assets?category=...` filter, Escape dismissal without moving focus, hover previews that restore keyboard focus unless dismissed, a fixed viewport-clamped tooltip that flips below the sticky header and stacks above it (roomier side fallback), legend hover/focus as an accessible proxy, canonical legend/tooltip share labels, first/second touch tap with outside-tap dismissal and pointercancel reset, and reduced-motion-safe transitions. Legend rows are 40px touch targets on mobile and the mobile donut is larger (116px at 390px). |
@@ -334,10 +334,16 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
 
 - Sentence case for labels and actions; actions name the outcome.
 - Amounts use Indian grouping (`₹1,01,88,573`), with compact forms (`₹1.14 Cr`) on dense
-  screens and allocation centres.
+  screens and allocation centres. Summary cards and dashboard figures use whole rupees
+  (`formatInrSummary`: round half-up, Indian grouping, no decimals); ledgers, schedules,
+  payment rows and live form previews keep exact paise when non-zero (`formatInr` /
+  `formatInrFull`).
+- Money values and stat-card labels never clip or wrap mid-number. They use fixed-height
+  two-line label rows and may wrap only after Indian group commas (`<wbr>` / `Money`).
 - Dates in tables use `DD Mon YYYY` (for example `29 Jan 2027`); dialogs and detail metadata
   may use `DD/MM/YYYY`.
-- Green means a gain or positive change; red means a loss, liability, overdue item or
-  destructive action. Never use colour as the only signal — include an arrow, sign or label.
+- Green means a gain or positive change; red means a loss, negative return, overdue item or
+  destructive action. Normal outstanding loan balances and remaining totals are neutral text
+  (not red). Never use colour as the only signal — include an arrow, sign or label.
 - Do not wrap whole sections in shadows or gradients. Only floating layers (menus, dialogs,
   popovers, FAB) use elevation to separate them from the page.

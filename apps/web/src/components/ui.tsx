@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -96,6 +97,26 @@ export function Tabs<T extends string>({
   );
 }
 
+/** Money text with break opportunities only after Indian group commas. */
+export function Money({ value }: { value: string }) {
+  const parts = value.split(',');
+  if (parts.length === 1) return <>{value}</>;
+  return (
+    <>
+      {parts.map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 ? (
+            <>
+              ,<wbr />
+            </>
+          ) : null}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 /** Compact summary card with an icon tile, label, figure and optional hint. */
 export function StatCard({
   label,
@@ -130,7 +151,9 @@ export function StatCard({
         ) : (
           <div className="stat-card-label">{label}</div>
         )}
-        <div className="stat-card-value fig">{value}</div>
+        <div className="stat-card-value fig">
+          {typeof value === 'string' ? <Money value={value} /> : value}
+        </div>
         {hint && <div className={`stat-card-hint is-${hintTone}`}>{hint}</div>}
       </div>
     </div>
