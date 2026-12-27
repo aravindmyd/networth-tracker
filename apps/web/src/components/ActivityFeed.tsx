@@ -1,8 +1,24 @@
 import type { Activity } from '../api';
 import { formatDate } from '../format';
+import { IconAssets, IconHistory, IconInsurance, IconLoans } from './icons';
 import { EmptyState } from './ui';
 
-/** Recent activity ledger rows. Agent-written entries carry the gold marker dot. */
+function activityIcon(action: string) {
+  if (action.startsWith('loan')) return <IconLoans size={16} />;
+  if (action.startsWith('insurance') || action.startsWith('policy')) {
+    return <IconInsurance size={16} />;
+  }
+  if (
+    action.startsWith('asset') ||
+    action.startsWith('business') ||
+    action.startsWith('investment')
+  ) {
+    return <IconAssets size={16} />;
+  }
+  return <IconHistory size={16} />;
+}
+
+/** Recent activity feed rows. Agent-written entries carry the gold marker dot. */
 export function ActivityFeed({ items }: { items: Activity[] }) {
   if (items.length === 0) {
     return (
@@ -13,14 +29,24 @@ export function ActivityFeed({ items }: { items: Activity[] }) {
   }
 
   return (
-    <div className="ledger activity-list">
+    <div className="activity-feed history-activity-feed">
       {items.map((item) => (
-        <div className="row activity-row" key={item.id}>
-          <span className="fig muted activity-date">{formatDate(item.occurred_at)}</span>
-          <span className="activity-text">{item.summary}</span>
-          {item.source === 'agent' ? (
-            <span className="agent activity-agent">{item.actor || 'Agent'}</span>
-          ) : null}
+        <div className="activity-item" key={item.id}>
+          <span className="activity-icon" aria-hidden="true">
+            {activityIcon(item.action)}
+          </span>
+          <div className="activity-body">
+            <div className="activity-summary">{item.summary}</div>
+            <div className="activity-meta">
+              <span className="fig">{formatDate(item.occurred_at)}</span>
+              {item.source === 'agent' ? (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span className="agent activity-agent">{item.actor || 'Agent'}</span>
+                </>
+              ) : null}
+            </div>
+          </div>
         </div>
       ))}
     </div>

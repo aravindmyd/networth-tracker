@@ -99,9 +99,9 @@ function comparisonFor(
   };
 }
 
-const UPCOMING_DAYS = 60;
+const UPCOMING_DAYS = 30;
 
-const UPCOMING_GROUPS = ['Overdue', 'Next 7 days', 'Next 30 days', 'Later'] as const;
+const UPCOMING_GROUPS = ['Overdue', 'Next 7 days', 'Next 30 days'] as const;
 type UpcomingGroup = (typeof UPCOMING_GROUPS)[number];
 
 const UPCOMING_KIND_LABELS: Record<UpcomingItem['kind'], string> = {
@@ -111,11 +111,11 @@ const UPCOMING_KIND_LABELS: Record<UpcomingItem['kind'], string> = {
   gold_loan_maturity: 'Gold loan closing',
 };
 
-function upcomingGroup(item: UpcomingItem): UpcomingGroup {
+function upcomingGroup(item: UpcomingItem): UpcomingGroup | null {
   if (item.overdue) return 'Overdue';
   if (item.days_until <= 7) return 'Next 7 days';
   if (item.days_until <= 30) return 'Next 30 days';
-  return 'Later';
+  return null;
 }
 
 function upcomingDueLabel(item: UpcomingItem): string {
@@ -152,10 +152,11 @@ function ComingUpCard({
     [],
   );
   const activeFilter = viewingOwner ?? viewingView?.name ?? null;
-  const groups = items
+  const visibleItems = items ? items.filter((item) => upcomingGroup(item) !== null) : null;
+  const groups = visibleItems
     ? UPCOMING_GROUPS.map((label) => ({
         label,
-        items: items.filter((item) => upcomingGroup(item) === label),
+        items: visibleItems.filter((item) => upcomingGroup(item) === label),
       })).filter((group) => group.items.length > 0)
     : [];
 
@@ -169,8 +170,8 @@ function ComingUpCard({
             {activeFilter
               ? `Whole household (${activeFilter} filter not applied)`
               : 'Whole household'}
-            {items && items.length > 0
-              ? ` · ${items.length} ${items.length === 1 ? 'item' : 'items'}`
+            {visibleItems && visibleItems.length > 0
+              ? ` · ${visibleItems.length} ${visibleItems.length === 1 ? 'item' : 'items'}`
               : ''}
           </p>
         </div>
@@ -181,13 +182,13 @@ function ComingUpCard({
         </p>
       )}
       {error && <ErrorBlock message={error} onRetry={reload} />}
-      {items && items.length === 0 && (
+      {visibleItems && visibleItems.length === 0 && (
         <EmptyState title="Nothing due soon">
           No unpaid EMIs, insurance premiums or loan maturities are due in the next{' '}
           {UPCOMING_DAYS} days or overdue.
         </EmptyState>
       )}
-      {items && items.length > 0 && (
+      {visibleItems && visibleItems.length > 0 && (
         <div className="upcoming-groups">
           {groups.map((group) => (
             <div className="upcoming-group" key={group.label}>

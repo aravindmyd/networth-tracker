@@ -6363,3 +6363,54 @@ a.reminder-row:hover .reminder-title {
     justify-content: flex-start;
   }
 }
+
+/* --- History page --- */
+
+.history-page .state-note {
+  margin: 0 0 16px;
+}
+
+.history-form-card {
+  margin-bottom: 16px;
+}
+
+.history-stats {
+  margin-bottom: 16px;
+}
+
+.history-card + .history-card {
+  margin-top: 16px;
+}
+
+.history-snap-table td:first-child {
+  min-width: 170px;
+  white-space: normal;
+}
+
+.history-activity-feed .activity-summary {
+  overflow-wrap: anywhere;
+}
+
+.history-activity-feed .activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.history-mobile-figures {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+@media (max-width: 768px) {
+  .history-stats > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .history-mobile-list {
+    margin-top: 4px;
+  }
+}
