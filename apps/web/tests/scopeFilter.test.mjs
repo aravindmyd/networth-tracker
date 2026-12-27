@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeScopeBanner, isScopeFilteredPath } from '../src/scopeFilter.ts';
+import {
+  describeScopeBanner,
+  isScopeChipVisible,
+  isScopeFilteredPath,
+} from '../src/scopeFilter.ts';
 
 test('isScopeFilteredPath identifies supported top-level ledger routes', () => {
   for (const path of [
@@ -51,16 +55,24 @@ test('describeScopeBanner describes active member and custom view filters on sco
   });
 });
 
-test('describeScopeBanner marks household-only routes as ignoring active filter', () => {
-  const result = describeScopeBanner('/history', 'Priya', null);
-  assert.ok(result);
-  assert.equal(result.mode, 'inactive');
-  assert.equal(result.badge, 'Household-wide');
-  assert.match(result.message, /Priya/);
-  assert.match(result.message, /Dashboard, Assets, Loans, Insurance and Businesses/);
+test('scope chip visibility is limited to scoped routes', () => {
+  for (const path of ['/', '/assets', '/assets?category=gold', '/loans', '/insurance', '/businesses']) {
+    assert.equal(isScopeChipVisible(path), true, path);
+  }
+  for (const path of [
+    '/history',
+    '/notifications',
+    '/settings',
+    '/assets/12',
+    '/loans/4',
+    '/businesses/9',
+  ]) {
+    assert.equal(isScopeChipVisible(path), false, path);
+  }
+});
 
-  const viewResult = describeScopeBanner('/settings', null, 'Parents');
-  assert.ok(viewResult);
-  assert.equal(viewResult.mode, 'inactive');
-  assert.match(viewResult.message, /Parents/);
+test('describeScopeBanner stays hidden on household-only routes with an active filter', () => {
+  assert.equal(describeScopeBanner('/history', 'Priya', null), null);
+  assert.equal(describeScopeBanner('/settings', null, 'Parents'), null);
+  assert.equal(describeScopeBanner('/loans/4', 'Priya', null), null);
 });

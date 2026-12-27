@@ -79,8 +79,8 @@ blue/green/red fills; meaning and hue family stay unchanged.
 
 | Component | Standard |
 | --- | --- |
-| Sidebar | 220px desktop; hidden on tablet/mobile with bottom navigation |
-| Header | 56px, sticky; household selector, search (`Cmd/Ctrl+K`), notifications bell, avatar |
+| Sidebar | 220px desktop; grouped links Home (Dashboard), Wealth (Assets, Loans, Insurance, Businesses), Records (History, Activity, Notifications), Household (Members, Views, Settings); hidden on tablet/mobile with bottom navigation |
+| Header | 56px desktop, sticky; household view selector, one search control (full field desktop, icon mobile, `Cmd/Ctrl+K`), notifications bell, avatar; mobile header uses a second row for the full-width selector |
 | Content max width | 1440px |
 | Page padding | 24px desktop / 16px mobile |
 | Cards | 8px radius, 1px `--border` (`#CBD3DC`) border, white fill |
@@ -96,6 +96,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
 ## Accessibility & interaction
 
 - Normal text and controls keep at least 4.5:1 contrast in default and hover states; placeholder, `kbd`, select-chevron and logo/favicon colours use the primary/muted tokens. Form-control boundaries meet 3:1 non-text contrast in default and hover states via `--border-control`; focus states meet 3:1 via the primary border/ring and outline.
+- Navigation uses labelled groups on desktop (`role="group"` with heading ids) and one active link per view with `aria-current="page"`; `/history` and `/history?tab=activity` are tracked separately, as are Settings, Members (`/settings#members`) and Views (`/settings#views`). The mobile bottom bar has Home, Wealth, + Add, Activity (`/history?tab=activity`) and More. + Add opens a Sheet with Add asset, Add loan, Add policy, Add snapshot (`/history?new=1`) and Add business; More opens a Sheet with Wealth links (Loans, Insurance, Businesses), Records (History, Notifications), Household (Members, Views, Settings, Agent access), Search and Sign out. Both sheets share the modal stack and restore focus to their trigger. There is one search control per breakpoint (full field on desktop, icon on mobile, both open the palette; `Cmd/Ctrl+K` works everywhere). The scope selector is always in the header, while the Household-wide chip or active scope banner only appears on scoped routes (Dashboard, Assets, Loans, Insurance, Businesses) and is hidden on Settings, History, Notifications and detail routes. On mobile the household selector sits on a full-width second header row so the active household, member or view name is readable at 390px.
 - Dialogs/bottom sheets and the search palette share a modal stack: only the top dialog handles Escape/Tab, Tab is trapped inside, and focus restores to the trigger. The search palette uses combobox/listbox semantics with `aria-activedescendant` and scrolls the active option into view. Action/account menus support Arrow keys, Home/End and Escape; Tab/Shift+Tab close the menu and move to the next/previous tabbable control (not back to the trigger). Route changes move focus to main content and reset scroll; a skip link jumps to main content. Cmd/Ctrl+K is ignored while a modal or action menu is open and toggles the palette closed when it is open.
 - Form errors (`role="alert"`) and success notices (`role="status"`) are announced by their live roles; they move focus only when a disabled submit dropped focus to `<body>`, never stealing focus from fields or buttons, and effects key on the string message.
 - Create/edit forms (Add asset, Add/Edit loan, Add/Edit policy, Add business, Add snapshot) open in `FormSheet`: a 520px right-side sheet on desktop and a full-height sheet at ≤768px, sharing the modal stack (Escape closes when idle and restores focus to the trigger, Tab stays trapped, background scroll locks). The body scrolls independently above a sticky footer containing Save and Cancel, so Save is visible without scrolling at 1440×900 and 390×844. Validation returns field-keyed errors: `Field error` renders beside the control with `aria-invalid` and `aria-describedby`, a short top summary uses `role="alert"`, the first invalid field receives focus, and server errors still appear at the top. Optional Notes and property registration/brokerage fields start collapsed behind visible **Add notes** / **Add details** toggles while category-required fields stay visible.
@@ -274,8 +275,12 @@ blue/green/red fills; meaning and hue family stay unchanged.
 7. **Public auth** — `/login`, `/register` (copy points invited users to their invite link),
    `/forgot-password`, `/reset-password` and `/accept-invite` share the centered auth-card
    layout with clear validation, invalid/expired states, loading buttons and cross-links.
-8. **Mobile** — 56px top bar, 5-item bottom navigation (Home, Assets, Loans, Insurance, More),
-   floating add button on list pages, stacked cards and bottom-sheet dialogs.
+8. **Mobile**: two-row sticky header (brand and actions, then the full-width household selector),
+   5-item bottom navigation (Home, Wealth, + Add, Activity, More), floating add button on list
+   pages, stacked cards and bottom-sheet dialogs. + Add opens a sheet with Add asset, Add loan,
+   Add policy, Add snapshot and Add business entry points; More opens a sheet with Loans,
+   Insurance, Businesses, History, Notifications, Members, Views, Settings, Agent access, Search
+   and Sign out. Insurance is reachable from the More sheet rather than a fixed bottom tab.
 9. **Notifications** — header bell popover (latest 8 reminders, compact rows, loading/error/empty
    states, link to all) and `/notifications` page listing persisted daily reminder alerts with
    kind labels, due/period countdown, recorded time, amount and links to the loan, policy or

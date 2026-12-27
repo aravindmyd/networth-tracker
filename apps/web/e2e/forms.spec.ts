@@ -153,6 +153,7 @@ test('direct ?new=1 form sheet Escape restores focus to the page Add button', as
     { path: '/loans?new=1', dialog: 'Add loan', button: 'Add loan' },
     { path: '/insurance?new=1', dialog: 'Add policy', button: 'Add policy' },
     { path: '/businesses?new=1', dialog: 'Add business', button: 'Add business' },
+    { path: '/history?new=1', dialog: 'Add snapshot', button: 'Add snapshot' },
   ]) {
     await page.goto(target.path);
     const dialog = page.getByRole('dialog', { name: target.dialog });

@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ACTIVITY_GROUP_OPTIONS,
   ACTIVITY_OTHER_OPTION,
@@ -60,13 +60,28 @@ interface HistoryData {
 }
 
 export default function HistoryPage() {
-  const [showForm, setShowForm] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const { data, loading, error, reload } = useApi<HistoryData>(async () => {
     const [snapshots, activity] = await Promise.all([api.listHistory(), api.listActivity(50)]);
     return { snapshots, activity };
   }, []);
+
+  useEffect(() => {
+    if (params.get('new') === '1') {
+      setNotice(null);
+      setShowForm(true);
+    }
+  }, [params]);
+
+  function clearNewParam() {
+    if (!params.has('new')) return;
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    setParams(next, { replace: true });
+  }
 
   function openForm() {
     setNotice(null);
@@ -75,10 +90,12 @@ export default function HistoryPage() {
 
   function closeForm() {
     setShowForm(false);
+    clearNewParam();
   }
 
   function handleCreated(month: string) {
     setShowForm(false);
+    clearNewParam();
     setNotice(`Snapshot recorded for ${formatMonth(month)}.`);
     reload();
   }

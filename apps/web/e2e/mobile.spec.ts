@@ -1,10 +1,12 @@
 import {
   apiPost,
   assertNoHorizontalOverflow,
+  BASE_URL,
   E2E_EMAIL,
   E2E_NAME,
   expect,
   expectNoPageDiagnostics,
+  getCsrfToken,
   openFreshPage,
   test,
   uniqueSuffix,
@@ -24,6 +26,79 @@ test('login page has no horizontal overflow at 390px', async ({ browser }) => {
     expectNoPageDiagnostics(fresh.diagnostics, 'mobile login page');
   } finally {
     await fresh.close();
+  }
+});
+
+test('mobile header keeps household selector readable with one search control at 390px', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  const viewName = `Long Family View ${uniqueSuffix()}`;
+  const viewResponse = await apiPost(page, '/api/v1/views', {
+    name: viewName,
+    members: [E2E_NAME],
+  });
+  expect(viewResponse.ok(), await viewResponse.text()).toBeTruthy();
+  const view = (await viewResponse.json()) as { id: number };
+  try {
+    await page.reload();
+    const select = page.getByLabel('Household view');
+    await expect(select).toBeVisible();
+    await select.selectOption({ label: viewName });
+    await expect(select).toHaveValue(`view:${view.id}`);
+
+    const metrics = await select.evaluate((element) => {
+      const selectEl = element as HTMLSelectElement;
+      const style = getComputedStyle(selectEl);
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d')!;
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const label = selectEl.options[selectEl.selectedIndex]?.text ?? '';
+      const textWidth = context.measureText(label).width;
+      const rect = selectEl.getBoundingClientRect();
+      return {
+        label,
+        clientWidth: selectEl.clientWidth,
+        scrollWidth: selectEl.scrollWidth,
+        contentWidth:
+          selectEl.clientWidth -
+          parseFloat(style.paddingLeft) -
+          parseFloat(style.paddingRight),
+        textWidth,
+        width: rect.width,
+        top: rect.top,
+      };
+    });
+    expect(metrics.label).toBe(viewName);
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    expect(metrics.contentWidth).toBeGreaterThanOrEqual(metrics.textWidth - 1);
+    expect(metrics.width).toBeGreaterThanOrEqual(300);
+
+    const headerBox = await page.locator('.topbar').boundingBox();
+    const brandBox = await page.locator('.topbar-brand').boundingBox();
+    expect(headerBox?.height ?? 0).toBeGreaterThanOrEqual(88);
+    expect(metrics.top).toBeGreaterThanOrEqual((brandBox?.y ?? 0) + (brandBox?.height ?? 0));
+
+    const visibleSearchControls = await page
+      .locator('.topbar-search, .topbar-search-mobile')
+      .evaluateAll(
+        (elements) => elements.filter((element) => element.getClientRects().length > 0).length,
+      );
+    expect(visibleSearchControls).toBe(1);
+    await expect(page.getByRole('button', { name: /^Notifications/ })).toBeVisible();
+    const accountButton = page.getByRole('button', { name: 'Account menu' });
+    await expect(accountButton).toBeVisible();
+    const accountBox = await accountButton.boundingBox();
+    expect(accountBox?.width ?? 0).toBeGreaterThanOrEqual(40);
+    expect(accountBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+    await assertNoHorizontalOverflow(page, 'mobile header with active view');
+  } finally {
+    const csrf = await getCsrfToken(page);
+    const removed = await page.request.delete(`${BASE_URL}/api/v1/views/${view.id}`, {
+      headers: { 'X-CSRF-Token': csrf },
+    });
+    expect(removed.ok(), await removed.text()).toBeTruthy();
   }
 });
 
@@ -53,7 +128,12 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   const bottomNav = page.getByRole('navigation', { name: 'Primary' });
   await expect(bottomNav).toBeVisible();
-  await expect(bottomNav.getByRole('link', { name: 'Dashboard' })).toBeVisible();
+  await expect(bottomNav.getByRole('link', { name: 'Home' })).toBeVisible();
+  await expect(bottomNav.getByRole('link', { name: 'Wealth' })).toBeVisible();
+  await expect(bottomNav.getByRole('button', { name: 'Add', exact: true })).toBeVisible();
+  await expect(bottomNav.getByRole('link', { name: 'Activity' })).toBeVisible();
+  await expect(bottomNav.getByRole('button', { name: 'More' })).toBeVisible();
+  await expect(bottomNav.getByRole('link', { name: 'Insurance' })).toHaveCount(0);
   await expect(page.locator('.sidebar')).toBeHidden();
   await assertNoHorizontalOverflow(page, 'mobile dashboard');
 
@@ -68,7 +148,7 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await page.keyboard.press('Escape');
   await expect(searchDialog).toBeHidden();
 
-  await bottomNav.getByRole('link', { name: 'Assets' }).click();
+  await bottomNav.getByRole('link', { name: 'Wealth' }).click();
   await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
   await expect(
     page.locator('.assets-mobile-list .mobile-card', { hasText: cashName }),
@@ -76,7 +156,27 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(page.locator('.assets-table')).toBeHidden();
   await assertNoHorizontalOverflow(page, 'mobile assets');
 
-  await bottomNav.getByRole('link', { name: 'Loans' }).click();
+  const moreButton = bottomNav.getByRole('button', { name: 'More' });
+  await moreButton.click();
+  const moreDialog = page.getByRole('dialog', { name: 'More' });
+  await expect(moreDialog).toBeVisible();
+  for (const label of [
+    'Loans',
+    'Insurance',
+    'Businesses',
+    'History',
+    'Notifications',
+    'Members',
+    'Views',
+    'Settings',
+  ]) {
+    await expect(moreDialog.getByRole('link', { name: label, exact: true })).toBeVisible();
+  }
+  await expect(moreDialog.getByRole('link', { name: /Agent access/ })).toBeVisible();
+  await expect(moreDialog.getByRole('link', { name: 'Add asset' })).toHaveCount(0);
+  await assertNoHorizontalOverflow(page, 'mobile More dialog');
+  await moreDialog.getByRole('link', { name: 'Loans', exact: true }).click();
+  await expect(moreDialog).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
   await expect(page.locator('.loans-page .summary-cards')).toBeVisible();
   await expect(page.locator('.loans-page .summary-cards .stat-card')).toHaveCount(4);
@@ -105,21 +205,57 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(paymentDialog).toBeHidden();
   await expect(recordButton).toBeFocused();
 
-  const moreButton = bottomNav.getByRole('button', { name: 'More' });
+  const addButton = bottomNav.getByRole('button', { name: 'Add', exact: true });
+  await addButton.click();
+  const addDialog = page.getByRole('dialog', { name: 'Add new' });
+  await expect(addDialog).toBeVisible();
+  for (const label of [
+    'Add asset',
+    'Add loan',
+    'Add policy',
+    'Add snapshot',
+    'Add business',
+  ]) {
+    await expect(addDialog.getByRole('link', { name: label })).toBeVisible();
+  }
+  await assertNoHorizontalOverflow(page, 'mobile Add dialog');
+  await page.keyboard.press('Escape');
+  await expect(addDialog).toBeHidden();
+  await expect(addButton).toBeFocused();
+  await addButton.click();
+  await expect(addDialog).toBeVisible();
+  await addDialog.getByRole('link', { name: 'Add asset' }).click();
+  await expect(addDialog).toBeHidden();
+  const assetFormDialog = page.getByRole('dialog', { name: 'Add asset' });
+  await expect(assetFormDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(assetFormDialog).toBeHidden();
+  await expect(page).toHaveURL(/\/assets$/);
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+
   await moreButton.click();
-  const moreDialog = page.getByRole('dialog', { name: 'More' });
   await expect(moreDialog).toBeVisible();
   await expect(moreDialog.getByText(E2E_NAME, { exact: true })).toBeVisible();
   await expect(moreDialog.getByText(E2E_EMAIL, { exact: true })).toBeVisible();
   await expect(moreDialog.getByText('Household admin', { exact: true })).toBeVisible();
-  await expect(moreDialog.getByRole('link', { name: 'Add asset' })).toBeVisible();
-  await expect(moreDialog.getByRole('link', { name: 'Add loan' })).toBeVisible();
-  await assertNoHorizontalOverflow(page, 'mobile More dialog');
   await page.keyboard.press('Escape');
   await expect(moreDialog).toBeHidden();
   await expect(moreButton).toBeFocused();
+  await moreButton.click();
+  await moreDialog.getByRole('link', { name: 'Insurance', exact: true }).click();
+  await expect(moreDialog).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Insurance' })).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile insurance');
 
-  await bottomNav.getByRole('link', { name: 'Assets' }).click();
+  await bottomNav.getByRole('link', { name: 'Activity' }).click();
+  await expect(page).toHaveURL(/\/history\?tab=activity$/);
+  await expect(page.getByRole('heading', { name: 'History' })).toBeVisible();
+  await expect(bottomNav.getByRole('link', { name: 'Activity' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+
+  await bottomNav.getByRole('link', { name: 'Wealth' }).click();
   await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
   await page.locator('.assets-mobile-list .mobile-card', { hasText: cashName }).click();
   await expect(page.getByRole('heading', { name: cashName })).toBeVisible();

@@ -128,7 +128,7 @@ export function SearchPalette({
         previousFocus.focus({ preventScroll: true });
       } else {
         const fallback = Array.from(
-          document.querySelectorAll<HTMLElement>('.topbar-search, .mnav-more'),
+          document.querySelectorAll<HTMLElement>('.topbar-search, .mnav-add, .mnav-more'),
         ).find((element) => element.getClientRects().length > 0);
         fallback?.focus({ preventScroll: true });
       }

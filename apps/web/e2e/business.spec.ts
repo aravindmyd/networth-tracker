@@ -68,7 +68,7 @@ test('create a business and record profit, withdrawal and member statement', asy
   await page.getByRole('link', { name: businessName }).click();
   await expect(page.locator('.business-summary')).toContainText('₹1,15,000');
 
-  await page.locator('a[href$="#members"]').click();
+  await page.locator('.business-detail-page .detail-card[href$="#members"]').click();
   await expect(page).toHaveURL(/\/businesses\/\d+#members$/);
   const members = page.getByRole('region', { name: 'Family member capital accounts' });
   await expect(members).toBeVisible();

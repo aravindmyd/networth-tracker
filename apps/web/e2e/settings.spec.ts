@@ -23,6 +23,43 @@ interface NetWorthResponse {
   net_worth_paise: number;
 }
 
+test('sidebar Household links open settings panels without a scope chip on settings', async ({
+  page,
+}) => {
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('.owner-scope-tag')).toHaveCount(0);
+  await expect(page.locator('.scope-banner')).toHaveCount(0);
+
+  const nav = page.locator('.sidebar').getByRole('navigation', { name: 'Main' });
+  const household = nav.getByRole('group', { name: 'Household' });
+  await household.getByRole('link', { name: 'Views', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings#views$/);
+  await expect(page.locator('#views')).toBeVisible();
+  await expect(household.getByRole('link', { name: 'Views', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(household.getByRole('link', { name: 'Settings', exact: true })).not.toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(page.locator('.owner-scope-tag')).toHaveCount(0);
+
+  await household.getByRole('link', { name: 'Members', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings#members$/);
+  await expect(page.locator('#members')).toBeVisible();
+  await expect(household.getByRole('link', { name: 'Members', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(page.locator('.owner-scope-tag')).toHaveCount(0);
+
+  await nav.getByRole('link', { name: 'Dashboard', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.locator('.owner-scope-tag')).toHaveText('Household-wide');
+});
+
 test('manage family members, custom views, income and metal override', async ({ page }) => {
   const suffix = uniqueSuffix();
   const ownerName = `Priya ${suffix}`;
