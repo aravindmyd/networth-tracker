@@ -109,8 +109,10 @@ def _cleanup_uploads() -> int:
 def _serve(host: str, port: int, reload: bool) -> None:
     import uvicorn
 
+    from wealthtracker.observability import configure_logging
     from wealthtracker.security import install_access_log_redaction_filter
 
+    configure_logging(Settings())
     install_access_log_redaction_filter()
     uvicorn.run(
         "wealthtracker.main:app",
@@ -118,6 +120,10 @@ def _serve(host: str, port: int, reload: bool) -> None:
         port=port,
         reload=reload,
         proxy_headers=True,
+        # RequestObservabilityMiddleware emits the structured access log (with request_id);
+        # keep our configured formatters/handlers instead of uvicorn's default dictConfig.
+        log_config=None,
+        access_log=False,
     )
 
 

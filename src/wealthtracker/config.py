@@ -1,5 +1,6 @@
 """Application configuration loaded from the environment."""
 
+import ipaddress
 import re
 from email.utils import parseaddr
 from pathlib import Path
@@ -14,6 +15,144 @@ _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_EMAIL_FROM = "wealth@example.com"
 DEFAULT_EMAIL_API_URL = "https://api.resend.com/emails"
+_LOG_FORMATS = frozenset({"text", "json"})
+_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+_HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_METADATA_HOSTNAMES = frozenset(
+    {
+        "metadata",
+        "metadata.google.internal",
+        "metadata.azure.com",
+        "instance-data",
+        "instance-data.ec2.internal",
+    }
+)
+_METADATA_IPS = frozenset(
+    {
+        ipaddress.ip_address("169.254.169.254"),
+        ipaddress.ip_address("169.254.170.2"),
+        ipaddress.ip_address("100.100.100.200"),
+        ipaddress.ip_address("fd00:ec2::254"),
+    }
+)
+
+
+def _coerce_secret_url(value: Any, field_label: str) -> str:
+    """Normalise an optional SecretStr URL and reject whitespace/control characters."""
+    if value is None:
+        return ""
+    if isinstance(value, SecretStr):
+        raw = value.get_secret_value()
+    elif isinstance(value, str):
+        raw = value
+    else:
+        raise ValueError(f"{field_label} must be a URL string")
+    if not raw.strip():
+        return ""
+    if raw != raw.strip() or any(character.isspace() or ord(character) < 32 for character in raw):
+        raise ValueError(f"{field_label} must not contain whitespace or control characters")
+    if len(raw) > 2048:
+        raise ValueError(f"{field_label} must be at most 2048 characters")
+    return raw
+
+
+def _validate_hostname_destination(hostname: str, field_label: str) -> bool:
+    """Validate a hostname/IP literal; return True when it is loopback.
+
+    Rejects metadata/link-local/unspecified/multicast/reserved/private-zone IP literals,
+    malformed hostnames and known cloud-metadata hostnames. Private LAN hostnames/IPs over
+    HTTPS are permitted (operators commonly run self-hosted webhooks on a LAN), while plain
+    HTTP is restricted to loopback destinations only.
+    """
+    if not hostname or len(hostname) > 253:
+        raise ValueError(f"{field_label} has an invalid host")
+    if "%" in hostname or hostname.endswith("."):
+        raise ValueError(f"{field_label} has an invalid host")
+    lowered = hostname.lower()
+    if lowered in _METADATA_HOSTNAMES:
+        raise ValueError(f"{field_label} must not target a cloud metadata host")
+    try:
+        address = ipaddress.ip_address(lowered)
+    except ValueError:
+        labels = lowered.split(".")
+        if any(not _HOSTNAME_LABEL_RE.fullmatch(label) for label in labels):
+            raise ValueError(f"{field_label} has an invalid host") from None
+        # Reject legacy/obfuscated numeric IPv4 forms that URL resolvers may interpret as
+        # addresses (hex 0xa9fea9fe, octal 0177.0.0.1, integer 2130706433, shortened 127.1,
+        # mixed hex/octal labels). Canonical dotted-decimal IPv4 was handled by ipaddress
+        # above; any all-numeric-looking remaining host is not a valid DNS hostname.
+        if all(
+            re.fullmatch(r"(?:0[xX][0-9a-fA-F]+|[0-9]+)", label) is not None
+            for label in labels
+        ):
+            raise ValueError(f"{field_label} has an invalid host") from None
+        return lowered == "localhost"
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        raise ValueError(f"{field_label} must not target an IPv4-mapped IPv6 address")
+    if (
+        address in _METADATA_IPS
+        or address.is_unspecified
+        or address.is_link_local
+        or address.is_multicast
+    ):
+        raise ValueError(f"{field_label} must not target link-local, unspecified, multicast or reserved addresses")
+    if address.is_loopback or lowered == "localhost":
+        return True
+    if address.is_reserved or getattr(address, "is_site_local", False):
+        raise ValueError(f"{field_label} must not target link-local, unspecified, multicast or reserved addresses")
+    return False
+
+
+def _validate_http_url_target(raw: str, field_label: str, *, allow_credentials: bool) -> None:
+    if "\\" in raw:
+        raise ValueError(f"{field_label} must be a valid http(s) URL")
+    try:
+        parsed = urlsplit(raw)
+    except ValueError as exc:
+        raise ValueError(f"{field_label} must be a valid http(s) URL") from exc
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"{field_label} must use http or https")
+    if not parsed.hostname:
+        raise ValueError(f"{field_label} must include a host")
+    if not allow_credentials and ("@" in parsed.netloc or parsed.username is not None):
+        raise ValueError(f"{field_label} must not contain credentials")
+    if parsed.netloc.endswith(":"):
+        raise ValueError(f"{field_label} has an invalid port")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{field_label} has an invalid port") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"{field_label} has an invalid port")
+    loopback = _validate_hostname_destination(parsed.hostname, field_label)
+    if scheme == "http" and not loopback:
+        raise ValueError(
+            f"{field_label} must use https (http is allowed only for loopback development targets)"
+        )
+
+
+def _validate_webhook_secret(value: Any, field_label: str) -> SecretStr:
+    raw = _coerce_secret_url(value, field_label)
+    if not raw:
+        return SecretStr("")
+    _validate_http_url_target(raw, field_label, allow_credentials=False)
+    return SecretStr(raw)
+
+
+def _validate_sentry_dsn_secret(value: Any) -> SecretStr:
+    raw = _coerce_secret_url(value, "WT_ERROR_TRACKING_DSN")
+    if not raw:
+        return SecretStr("")
+    _validate_http_url_target(raw, "WT_ERROR_TRACKING_DSN", allow_credentials=True)
+    parsed = urlsplit(raw)
+    if not parsed.username:
+        raise ValueError("WT_ERROR_TRACKING_DSN must include a Sentry public key")
+    if parsed.query or parsed.fragment:
+        raise ValueError("WT_ERROR_TRACKING_DSN must not contain query parameters or a fragment")
+    if not re.fullmatch(r"/[0-9]{1,20}", parsed.path):
+        raise ValueError("WT_ERROR_TRACKING_DSN must include a numeric project id path")
+    return SecretStr(raw)
 
 
 def validate_outbound_url(
@@ -82,6 +221,25 @@ class Settings(BaseSettings):
     app_name: str = "Wealth Tracker"
     environment: str = "development"
 
+    # Observability and operations (issue #47).
+    # text = structured key=value lines, json = one JSON object per line. Blank resets to text.
+    log_format: Literal["text", "json"] = "text"
+    # DEBUG | INFO | WARNING | ERROR | CRITICAL (case-insensitive; blank resets to INFO).
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    # Optional unhandled-error tracking hook. A Sentry-compatible DSN
+    # (https://public[:secret]@host/project; http allowed only for loopback) or a generic JSON
+    # webhook (both may be set; both are attempted under one shared timeout deadline). URLs
+    # are SecretStr/masked and never logged; delivery never raises into requests.
+    error_tracking_dsn: SecretStr = Field(default=SecretStr(""), repr=False)
+    error_tracking_webhook_url: SecretStr = Field(default=SecretStr(""), repr=False)
+    error_tracking_timeout_seconds: float = Field(default=2.0, ge=0.1, le=10.0)
+    # Optional generic JSON webhook for operational alerts (scheduler job failures and
+    # scripts/backup.sh / restore.sh failures). SecretStr/masked; blank disables alerts.
+    alert_webhook_url: SecretStr = Field(default=SecretStr(""), repr=False)
+    alert_webhook_timeout_seconds: float = Field(default=2.0, ge=0.1, le=10.0)
+    # Overall deadline (seconds) for the concurrent /ready DB SELECT 1 + shared-store probes.
+    readiness_timeout_seconds: float = Field(default=3.0, ge=0.1, le=10.0)
+
     # Local dev defaults to a file-based SQLite so `just dev` works with zero setup.
     # Production: set WT_DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/db
     database_url: str = "sqlite+aiosqlite:///./wealthtracker.db"
@@ -106,6 +264,49 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("log_format", mode="before")
+    @classmethod
+    def _normalise_log_format(cls, value: Any) -> str:
+        if value is None:
+            return "text"
+        if not isinstance(value, str):
+            raise ValueError("WT_LOG_FORMAT must be 'text' or 'json'")
+        raw = value.strip().lower()
+        if not raw:
+            return "text"
+        if raw not in _LOG_FORMATS:
+            raise ValueError("WT_LOG_FORMAT must be 'text' or 'json'")
+        return raw
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _normalise_log_level(cls, value: Any) -> str:
+        if value is None:
+            return "INFO"
+        if not isinstance(value, str):
+            raise ValueError("WT_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        raw = value.strip().upper()
+        if not raw:
+            return "INFO"
+        if raw not in _LOG_LEVELS:
+            raise ValueError("WT_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        return raw
+
+    @field_validator("error_tracking_dsn", mode="before")
+    @classmethod
+    def _normalise_error_tracking_dsn(cls, value: Any) -> SecretStr:
+        return _validate_sentry_dsn_secret(value)
+
+    @field_validator("error_tracking_webhook_url", "alert_webhook_url", mode="before")
+    @classmethod
+    def _normalise_webhook_url(cls, value: Any, info: Any) -> SecretStr:
+        label = (
+            "WT_ERROR_TRACKING_WEBHOOK_URL"
+            if info.field_name == "error_tracking_webhook_url"
+            else "WT_ALERT_WEBHOOK_URL"
+        )
+        return _validate_webhook_secret(value, label)
     @field_validator("public_base_url", mode="before")
     @classmethod
     def _normalise_public_base_url(cls, value: Any) -> str:
@@ -199,6 +400,17 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment.strip().lower() in {"production", "prod"}
+
+    @property
+    def error_tracking_configured(self) -> bool:
+        return bool(
+            self.error_tracking_dsn.get_secret_value().strip()
+            or self.error_tracking_webhook_url.get_secret_value().strip()
+        )
+
+    @property
+    def alert_webhook_configured(self) -> bool:
+        return bool(self.alert_webhook_url.get_secret_value().strip())
 
     @property
     def enforce_https(self) -> bool:

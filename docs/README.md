@@ -8,7 +8,8 @@ This page indexes the detailed documentation.
 | Document | Audience | Contents |
 |---|---|---|
 | [README.md](../README.md) | everyone | Screenshots, features, quick start (installer, Docker Compose), MCP and docs index |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | self-hosters / home lab | Installer, Docker Compose, HTTPS with Caddy (localhost, public domain, LAN, external proxy), volumes, backup/restore, upgrades, troubleshooting, security checklist |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | self-hosters / home lab | Installer, Docker Compose, HTTPS with Caddy (localhost, public domain, LAN, external proxy), volumes, backup/restore, upgrades (incl. PostgreSQL major versions), troubleshooting, security checklist |
+| [OPERATIONS.md](OPERATIONS.md) | operators / on-call | Structured logs + request IDs, `/health` vs `/ready` probes, optional error tracking and alert webhooks, Compose smoke + restore validation, staging/public smoke checklist, troubleshooting |
 | [CONFIGURATION.md](CONFIGURATION.md) | operators / developers | Complete reference for every `WT_*`, Compose, container, script and build variable |
 | [MCP_SERVER.md](MCP_SERVER.md) | AI-agent users | MCP endpoint, OAuth 2.1/static-fallback auth, client configuration, tools/resources and reverse-proxy notes |
 | [IMPORT_EXPORT.md](IMPORT_EXPORT.md) | users / operators | Portable full household backup/restore ZIP (ledger + images/documents), JSON backup/restore (merge vs replace), CSV exports, CSV templates/preview/import and Settings UI |

@@ -352,7 +352,7 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   base-uri 'self'; form-action 'self'; object-src 'none'` — except `/api/v1/backup/full`,
   where only `frame-ancestors` changes to `'self'` (an existing CSP header's other directives
   are preserved). (In development the CSP is omitted so Vite HMR works.)
-- `/api/*`, `/mcp*`, `/oauth*`, `/.well-known/oauth-*` and `/health` are forced
+- `/api/*`, `/mcp*`, `/oauth*`, `/.well-known/oauth-*`, `/health` and `/ready` are forced
   `Cache-Control: no-store` so authenticated data and auth/API responses are not cached by
   browsers/proxies. Sensitive SPA shell routes (`/login`, `/register`, `/forgot-password`,
   `/reset-password` including `?token=...` and `/accept-invite` (fragment token),
@@ -366,7 +366,7 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   build time from a dist content hash) caches only allowlisted shell/static assets for offline
   UI availability. It canonicalizes app-relative paths (subpath `BASE_URL`-safe, percent-decoded/
   dot-normalized, rejecting encoded separators/control characters) and never intercepts or
-  caches `/api`, `/mcp`, `/oauth`, `/.well-known`, `/health`, OpenAPI/docs, `sw.js`, non-GET,
+  caches `/api`, `/mcp`, `/oauth`, `/.well-known`, `/health`, `/ready`, OpenAPI/docs, `sw.js`, non-GET,
   `Range`, `Authorization`, cross-origin/outside-scope or arbitrary same-origin GET requests.
   Cache-first is limited to `/assets/*`, `/icons/*`, `/manifest.webmanifest` (network-first)
   and `/offline.html`; all other same-origin GETs stay network-only. It skips responses
@@ -379,13 +379,17 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   cached offline; writes require network. Vite dev does not register the worker.
 
 ### Error responses, request IDs and logging
-- Every HTTP response carries `X-Request-ID` (including REST errors, OAuth/MCP/health,
-  redirects, static/SPA responses and successful downloads). An incoming `X-Request-ID` is
-  accepted only when it is a single value of 1–128 characters from `[A-Za-z0-9._:-]`
-  (surrounding whitespace trimmed); missing, duplicate or unsafe values are replaced with a
-  fresh server-generated `req_<32 hex>` ID. Request IDs are correlation identifiers only and
-  are never used for authentication, authorization, rate-limit keys or persistence; untrusted
-  values are never reflected unsanitized.
+- Every HTTP response carries one `X-Request-ID` header (including REST errors,
+  OAuth/MCP/health, redirects, static/SPA responses and successful downloads), owned solely by
+  `request_context.py` (`RequestContextMiddleware`: one ContextVar/scope state/header
+  injection). An incoming `X-Request-ID` is accepted only when it is a single value of 1–128
+  characters from `[A-Za-z0-9._:-]` (surrounding whitespace trimmed); missing, duplicate or
+  unsafe values are replaced with a fresh server-generated `req_<32 hex>` ID. REST error
+  envelopes repeat the same ID as `error.request_id`, and #47 access/error logs, error tracking
+  and the error hook correlate on it (cross-module tests assert
+  `error.request_id == X-Request-ID == access-log request_id`). Request IDs are correlation
+  identifiers only and are never used for authentication, authorization, rate-limit keys or
+  persistence; untrusted values are never reflected unsanitized.
 - REST `/api/v1` errors (excluding the OAuth consent flow) return the structured envelope
   `{"error": {"code", "message", "details", "request_id"}, "detail": ...}` (legacy `detail`
   retained for 0.1.x compatibility; `error.details` is typed validation issues or optional
@@ -415,9 +419,10 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   string; spaces/controls/U+2028/U+2029/quotes/`=` percent-encoded and length capped at 256
   to prevent log/line/field injection), safe `method` and, for 5xx, exception class + stack
   frame locations only. Request bodies, query strings, tokens, passwords, emails and
-  exception messages are never written by the error logger. A logging filter/log-record
-  factory attaches `request_id` to log records for future structured logging/formatters
-  (parallel observability work, issue #47, can build on `request_context.py`/`errors.py`).
+  exception messages are never written by the error logger. `request_context.py`'s
+  filter/record factory attaches `request_id` to log records; issue #47's structured logging,
+  access log line, `/ready`, error tracking and alert hooks build on this shared context
+  without a second ContextVar, middleware or header injector.
 
 ### Production configuration guardrails
 At startup, `WT_ENVIRONMENT=production` fails closed unless:
@@ -659,6 +664,117 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   archives the whole uploads tree (images + documents) and `scripts/restore.sh` validates,
   stages and swaps it safely; both the DB and uploads volume must be backed up together.
 
+### Observability, logging, probes and alert hooks (issue #47)
+- **Structured logging / request ids:** `WT_LOG_FORMAT` (`text` key=value or `json`) and
+  `WT_LOG_LEVEL` control logging. Request IDs are owned solely by `request_context.py` (#28):
+  `X-Request-ID` accepts only a single safe value of 1–128 chars `[A-Za-z0-9._:-]` (trimmed);
+  missing/duplicate/unsafe values are replaced by a generated `req_<32hex>` id, one header is
+  injected on every response (redirects/errors included), and one ContextVar/scope state feeds
+  the error envelope (`errors.py`), access logs and structured error logs.
+  `RequestObservabilityMiddleware` is a thin #47 subclass of `RequestContextMiddleware` that
+  logs only `request_id`, `method`, `path` (no query string), `status` and `duration_ms` plus
+  safe event metadata. Request bodies, headers, cookies, Authorization tokens, passwords,
+  emails and query strings are never logged by the middleware; `AccessLogRedactionFilter`
+  redacts sensitive query parameters in **all** string elements of tuple/mapping log args and
+  in every rendered/preformatted message (no early-return paths), clears args safely except
+  for uvicorn's redacted 5-tuple `AccessFormatter` shape, and HTTP-client INFO loggers are
+  quieted because their URLs can contain tokens. Unhandled exceptions use #28's safe
+  `api_error request_id=... status=500 code=internal_error path=... method=... exception=<Class> stack=...`
+  logging (no exception message/body/query/headers) and pass only metadata/class + the same
+  request ID to the optional error-tracking hook.
+- **Health/readiness:** `/health` keeps its existing liveness semantics (200/503, pings the
+  configured shared rate-limit store, `status`/`app`/`environment`); `/ready` runs DB
+  `SELECT 1` and the shared-store ping **concurrently** under one overall
+  `WT_READINESS_TIMEOUT_SECONDS` deadline (0.1–10) and returns structured `checks` using only
+  `ok`/`unavailable` and `ready`/`not_ready`. A configured-store outage fails both probes
+  503; a DB outage fails only `/ready` when the store is healthy. `/ready/` redirects 307
+  and is also `no-store`. Both probe endpoints are unauthenticated by design (standard probe
+  practice), return no credentials/connection strings/exception text, are forced
+  `Cache-Control: no-store` with the usual security headers, and follow production HTTPS
+  redirect/CSP/HSTS guardrails. **Plain-HTTP production healthchecks:** the Compose and
+  Dockerfile healthchecks call loopback `http://127.0.0.1:8000/ready` with
+  `X-Forwarded-Proto: https`; uvicorn honors forwarded proto headers only from
+  `FORWARDED_ALLOW_IPS` (loopback/Docker bridge, never `*`), so untrusted/direct plain HTTP
+  still receives 307 and public HTTPS enforcement is not weakened. Healthcheck timeouts are
+  15s with a readiness+2s urllib margin (max 12s for the 10s allowed readiness max). Because
+  `/ready` is unauthenticated and runs `SELECT 1` per call with no app cache/rate limit
+  (to keep probe semantics accurate), restrict/rate-limit it at the reverse proxy/network if
+  publicly reachable and monitor DB load. Cancelled `/ready` requests cancel and await both
+  inner probe tasks (no orphaned background tasks).
+- **Error tracking hook:** opt-in via `WT_ERROR_TRACKING_DSN` (Sentry-compatible) and/or
+  `WT_ERROR_TRACKING_WEBHOOK_URL`; URLs are `SecretStr`/masked in settings, validated at
+  startup and never logged. Plain `http://` is allowed only for explicit loopback
+  development targets; HTTPS is required otherwise. Validation rejects link-local
+  (`169.254.0.0/16`, `fe80::/10`), cloud-metadata/known metadata hostnames and IPs
+  (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`), **all IPv4-mapped IPv6 forms**
+  (including mapped metadata/link-local/loopback), unspecified, multicast,
+  reserved/site-local IP literals, legacy/obfuscated numeric IPv4 hostnames (hex
+  `0xa9fea9fe`/`0x7f000001`, leading-zero octal `0177.0.0.1`, single integer `2130706433`,
+  shortened `127.1`, mixed numeric labels), malformed/trailing-dot hosts, empty hosts,
+  webhook userinfo/whitespace/control chars and DSN query/fragment; `@` in path/query
+  (e.g. `/hooks/@team`) is allowed, userinfo is not. HTTPS private LAN targets remain
+  allowed for self-hosted receivers (operator-owned egress). Events
+  contain only app/environment/timestamp/request_id/method/path (query stripped)/status and
+  the exception class name — never request bodies, headers, cookies, query strings,
+  exception messages or tracebacks. Both configured targets share **one overall
+  `WT_ERROR_TRACKING_TIMEOUT_SECONDS` deadline** (0.1–10, default 2); the hook is awaited on
+  the 500 path (not background-queued) so the response can be delayed by at most that
+  deadline. Failures are swallowed/logged as class only; the request still returns the
+  generic 500 with security headers. Sentry endpoint construction brackets IPv6 literals
+  correctly. Operators choose the destination, so treat it as trusted outbound egress and
+  prefer HTTPS; a compromised config can direct safe error metadata to an attacker-chosen
+  endpoint (but not bodies/secrets).
+- **Operational alerts:** `WT_ALERT_WEBHOOK_URL` (masked) is opt-in with the same
+  HTTPS-except-loopback/special-target validation and receives only
+  `event/source/alert/summary/timestamp/app/environment` plus allowlisted `job`/`error_type`
+  details (no exception text, filenames, credentials or free-form request data). Scheduler
+  wrappers catch failures, never raise even if alert delivery fails, and are bounded by the
+  app timeout (0.1–10). `scripts/backup.sh` and `scripts/restore.sh` source
+  `scripts/alert.sh`: URL/timeout come from process env then `.env` (simple parser: optional
+  `export`, quotes, unquoted inline ` # comment`, CRLF; no expansion/multiline), timeout must
+  be numeric `>0` and `<=30` (invalid values warn and fall back to 5, never
+  `--max-time 0`), the URL is never printed and is passed to curl via a private mode-600
+  `--config` file (not process arguments), JSON fields are escaped, and missing `.env`,
+  early/operational failures and HUP/INT/TERM signal paths alert best-effort while
+  preserving the original exit status/cleanup (usage errors/interactive restore abort do not
+  alert). Script URL validation uses strict anchored parsing (never prefix matching): exact
+  loopback `localhost`/`127.0.0.1`/`[::1]` with optional port/path, `@` allowed only in
+  path/query, userinfo/empty-host/malformed-port/trailing-colon-empty-port rejected,
+  IPv4-mapped/metadata/link-local and legacy numeric/hex/octal/short IPv4 forms rejected;
+  it prefers Python `ipaddress` (full IPv4/IPv6 literal validation) and has a strict shell
+  fallback when Python is absent. Fallback parity: IPv4/hostnames, exact loopback
+  (`localhost`/`127.0.0.1`/`[::1]`), userinfo/port/empty-port rules and 2048-char URL /
+  253-char host / 63-char label limits match the Python branch; fallback rejects IPv6
+  literals other than `[::1]` (use Python or a hostname for private/public IPv6 receivers).
+  Treat the webhook URL (and `.env`) as secrets and use HTTPS.
+- **Tests:** `tests/unit/test_observability.py` covers request-id validation/generation/
+  context, the request-state non-dict/None middleware seam, contextvar/log filters,
+  formatters, comprehensive tuple/mapping/preformatted/JSON-pipeline redaction, idempotent
+  logging configuration, safe error reports (generic webhook + Sentry DSN endpoints incl.
+  IPv6 bracket construction, shared overall deadline across two slow targets),
+  unconfigured no-HTTP behavior, secret masking/validation and alert payload/delivery
+  failures; `tests/integration/test_observability_ops.py` covers concurrent `/ready` checks
+  under one deadline, DB/Redis/timeout failures, `/ready/` no-store redirect, production
+  HTTPS guardrails, the exact Compose/Dockerfile healthcheck commands with
+  `X-Forwarded-Proto: https` against a real production-settings uvicorn server (and plain
+  HTTP 307 still enforced), real-app request-id echo + structured access log + query-secret
+  absence, unhandled-error hook safety/failure tolerance and scheduler job alerts/
+  never-raise; `tests/integration/test_observability_scripts.py` covers backup/restore
+  alerts (pure alert library timer/JSON/URL validation including `@` path/query allowance,
+  exact-loopback/no-prefix and numeric/mapped bypass rejection with Python and shell
+  fallback, `.env` parsing, process-env precedence, no URL in args, missing `.env`,
+  signals), smoke script external validation/readiness-field checks/URL redaction, local
+  partial-`up` cleanup/KEEP/down-failure-retention and mocked local happy path asserting
+  copied `alert.sh`/`backup.sh`/`restore.sh` and backup/restore commands, plus CI workflow
+  pinning; `tests/unit/test_config.py` covers observability config defaults/validation/
+  masking including HTTPS-except-loopback, legacy numeric/hex/octal/short IPv4 and
+  IPv4-mapped/link-local/metadata/unspecified rejection and `@` path/query allowance;
+  `tests/integration/test_request_id_correlation.py` asserts REST
+  `error.request_id == X-Request-ID == access-log request_id` for valid/generated/invalid/
+  duplicate incoming IDs across REST/OAuth/MCP/health and CSRF/rate-limit/body-limit/500 paths
+  with log redaction/escaping checks. All tests use mocked transports/fake commands; no live
+  Sentry/webhook/network calls are made.
+
 ### Other
 - Tenant isolation: every REST query scopes by the authenticated user's `household_id` (except
   explicitly shared/metal-rate data); cross-household IDs return 404. View/asset/loan/insurance
@@ -670,8 +786,9 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   directly instead of falling back to `index.html`. Explicit admin/health/OAuth metadata routes
   are registered before the fallback and keep their `no-store` headers; sensitive SPA routes
   stay `no-store`.
-- `ErrorBoundary` renders a fallback instead of blank page; backend errors return `detail`
-  without stack traces.
+- `ErrorBoundary` renders a fallback instead of blank page; backend REST errors return the
+  structured envelope (with legacy `detail` for compatibility) and protocol surfaces keep
+  their documented shapes, never stack traces or secrets.
 - Change-password UI in Settings calls `POST /auth/password` (current password required,
   policy enforced, other sessions revoked).
 
@@ -777,7 +894,7 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 | `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` | 5 | reset requests per IP+email per reset window |
 | `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` | 10 | reset confirm attempts per IP per reset window |
 | `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | 900 | reset throttling window (seconds) |
-| `WT_RATE_LIMIT_REDIS_URL` | empty | optional Redis/Redis-compatible shared rate-limit store URL (`redis://`/`rediss://`, optional DB path 0–65535, no query/fragment; credentials SecretStr/masked); blank = in-process single-worker fallback; pinged at startup and by `/health` |
+| `WT_RATE_LIMIT_REDIS_URL` | empty | optional Redis/Redis-compatible shared rate-limit store URL (`redis://`/`rediss://`, optional DB path 0–65535, no query/fragment; credentials SecretStr/masked); blank = in-process single-worker fallback; pinged at startup and by `/health` + `/ready` |
 | `WT_RATE_LIMIT_REDIS_PREFIX` | `wealthtracker:ratelimit` | key namespace prefix (`[A-Za-z0-9._:-]{1,100}`) |
 | `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | 2 | Redis connect/read/script/ping timeout seconds (0.1–30) |
 | `WT_API_RATE_LIMIT_MAX_REQUESTS` | 600 | general `/api/v1` + `/mcp/` requests per window per pre-auth IP and per verified credential (`0` disables, max 10,000) |
@@ -1074,10 +1191,13 @@ and backend-path detection; packaging/CLI tests cover the example env file and m
   smoke checks when changing auth UI).
 - Per-account lockout notification (the shared rate-limit store and configurable general
   API/agent limits are built; per-account notification remains a follow-up).
-- Monitoring/error tracking (including production monitoring notes) and automated off-host
-  backup rotation/verification remain. Automated browser E2E in CI is built (Playwright suite
-  in `.github/workflows/ci.yml` `e2e` job; temporary SQLite, no live network/email) — keep it
-  passing when changing auth UI/CSRF/cookie behavior.
+- Monitoring/error tracking hooks (structured request-id logs, `/ready` DB/store probe,
+  opt-in error tracking + alert webhook, `scripts/smoke_compose.sh`/CI Compose smoke) are
+  built and documented in [`OPERATIONS.md`](OPERATIONS.md); an operator-owned receiver,
+  external monitoring, off-host backup copy/rotation/verification and any staging/public
+  deployment target remain operational responsibilities. Automated browser E2E in CI is
+  built (Playwright suite in `.github/workflows/ci.yml` `e2e` job; temporary SQLite, no live
+  network/email) — keep it passing when changing auth UI/CSRF/cookie behavior.
 - Enable Dependabot alerts/security updates and optional Code Scanning/GitHub Advanced
   Security in repository settings (config/workflow are committed; Code Scanning ingestion
   remains disabled until enabled and `ENABLE_CODE_SCANNING=true` is set).

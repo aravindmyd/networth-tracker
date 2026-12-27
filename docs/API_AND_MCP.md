@@ -49,7 +49,12 @@ Every HTTP response (REST, OAuth, MCP, health, static/SPA, downloads and redirec
 header value of 1–128 characters from `[A-Za-z0-9._:-]` (surrounding whitespace trimmed);
 missing, duplicate or unsafe values are replaced with a fresh `req_<32 hex>` ID. Request IDs are
 correlation-only (never used for authentication/authorization) and are attached to server log
-records. Malicious/oversized IDs are never reflected.
+records. Malicious/oversized IDs are never reflected. Request-ID ownership lives in
+`request_context.py` (one ContextVar, one middleware/header injection); `errors.py` repeats
+the same id in REST `error.request_id` and #47 access/error logs share it. Cross-module tests
+(`tests/integration/test_request_id_correlation.py`) assert
+`error.request_id == X-Request-ID == access-log request_id` across REST/OAuth/MCP/health and
+middleware/error paths.
 
 REST errors under `/api/v1` use this JSON envelope (including errors from middleware,
 exception handlers and body/rate-limit guards):
@@ -1236,8 +1241,7 @@ headers never select a bucket or bypass the IP limit. Configure
 `WT_API_RATE_LIMIT_WINDOW_SECONDS` (default 60); set the max to `0` to disable this general
 limiter completely (IP and verified-token buckets, with no general-limiter store calls;
 dedicated route limiters remain active). Exceeding any limit returns 429 +
-`Retry-After`; a configured shared store is pinged at startup and by `/health` and outages
-fail closed with HTTP 503 (fixed `"Internal server error"` message, `Retry-After: 1`).
+`Retry-After`; a configured shared store is pinged at startup and by `/health` and `/ready`, and outages fail closed with HTTP 503 (fixed `"Internal server error"` message, `Retry-After: 1`; OAuth/legacy protocol shapes where applicable).
 
 ### Upcoming obligations
 

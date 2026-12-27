@@ -169,3 +169,25 @@ jobs:
           tags: wealth-tracker:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  compose-smoke:
+    name: Compose smoke + backup/restore validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: Run Compose smoke test with real PostgreSQL, Caddy HTTPS and restore
+        shell: bash
+        run: |
+          set -o pipefail
+          ./scripts/smoke_compose.sh 2>&1 | tee compose-smoke.log
+      - name: Upload Compose smoke log on failure
+        if: ${{ !cancelled() && failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: compose-smoke-log
+          path: compose-smoke.log
+          if-no-files-found: ignore
+          retention-days: 14

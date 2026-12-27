@@ -40,7 +40,7 @@ just dev
 | React UI (Vite, proxies `/api` and `/mcp` to `:8000`) | <http://localhost:5173> |
 | REST API / OpenAPI | <http://localhost:8000/api/v1> · <http://localhost:8000/docs> |
 | MCP (Streamable HTTP) | <http://localhost:8000/mcp/> |
-| Health | <http://localhost:8000/health> |
+| Health/readiness | <http://localhost:8000/health> · <http://localhost:8000/ready> |
 
 Open <http://localhost:5173> and register the first household (password 12+ characters). In
 development Caddy is not involved, so plain HTTP is fine.
@@ -109,7 +109,11 @@ src/wealthtracker/     Python package (FastAPI app + CLI)
   models.py            SQLAlchemy 2.0 ORM (27 application tables)
   schemas.py           Pydantic v2 request/response models
   config.py            Settings (WT_* env vars) + production guardrails
-  security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer gate
+  security.py          HTTPS redirect, headers/CSP/no-store, rate limits/body caps, MCP bearer gate
+  request_context.py   single owner of request-ID validation/generation, ContextVar + X-Request-ID middleware
+  errors.py            structured REST error envelopes, protocol shapes and safe error logging
+  observability.py     structured log formatters/filters/redaction + access log, /ready DB probe,
+                       optional error tracking + operational alert webhooks (delegates request IDs)
   resources.py         Locate bundled SPA build and migrations
   cli.py               `wealth-tracker serve|migrate`
 apps/web/              React 19 + TypeScript + Vite SPA
@@ -135,10 +139,11 @@ migrations/            Alembic environment + 18 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
-scripts/               bootstrap.sh, backup.sh, restore.sh, docker-entrypoint.sh
+scripts/               bootstrap.sh, backup.sh, restore.sh, docker-entrypoint.sh,
+                       smoke_compose.sh (throwaway Compose stack + backup/restore validation)
 install.sh             interactive home-lab installer
 deploy/caddy/          optional Caddyfile examples (automatic + internal CA)
-docs/                  documentation (index: docs/README.md), incl. screenshots
+docs/                  documentation (index: docs/README.md), incl. screenshots and OPERATIONS.md
 .github/               CI and GHCR/Docker Hub publish workflows, issue/PR templates
 docker-compose.yml     home-lab stack (published Docker Hub image by default + Postgres + Caddy HTTPS; WT_IMAGE override)
 docker-compose.build.yml  local build override for docker-compose.yml
@@ -166,8 +171,9 @@ feature specifications are in the other docs under `docs/`.
   `status_code` 413/415/422) or `NotFoundError` (404); Pydantic handles 422. REST error
   responses use the structured envelope `{"error": {"code", "message", "details",
   "request_id"}, "detail": ...}` via `errors.py` (legacy `detail` kept for compatibility);
-  request IDs come from `request_context.py`. Do not add ad-hoc `JSONResponse` error payloads
-  for REST routes except documented OAuth/MCP protocol shapes.
+  request IDs come from `request_context.py`; error logging/access logs share that ID. Do not
+  add ad-hoc `JSONResponse` error payloads for REST routes except documented OAuth/MCP
+  protocol shapes.
 - Add an `activity_events` row for financial mutations (`services/audit.py`).
 - Uploaded binaries live under `WT_UPLOADS_DIR` (images at root, document attachments in
   `documents/`; both private UUID filenames and `0700`/`0600` permissions). Metadata is in
@@ -197,7 +203,7 @@ feature specifications are in the other docs under `docs/`.
 ### Database migrations
 
 Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
-head is `c8f2a6d4e1b9` (18 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+head is `c8f2a6d4e1b9` (18 revisions; `migrations/env.py` reads `WT_DATABASE_URL`; issues #28 and #47 add no migration).
 
 ```sh
 just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."
@@ -286,7 +292,7 @@ npm run preview      # serve dist on :4173 with proxy
   `wealth-tracker-shell-<hash>`/`wealth-tracker-assets-<hash>` cache names; do not manually
   bump a cache version. The worker canonicalizes app-relative paths (subpath `BASE_URL`
   scope, decoding/dot normalization, rejecting encoded separators) and must keep excluding
-  `/api`, `/mcp`, `/oauth`, `/.well-known`, `/health`, docs/OpenAPI, `sw.js`, non-GET/range/
+  `/api`, `/mcp`, `/oauth`, `/.well-known`, `/health`, `/ready`, docs/OpenAPI, `sw.js`, non-GET/range/
   auth/cross-origin requests and `no-store`/`private`/`Vary: *|Cookie|Authorization`
   responses; never cache authenticated data. Shell navigations/manifest are network-first
   (shell updates only for validated shell HTML, skipping sensitive routes and offline/error
@@ -412,6 +418,8 @@ just check       # lint + typecheck + test + ui-check-api + ui-test + ui-build
 just ui-check-api  # Node-only: generated API types match openapi.json
 just ui-generate-api  # regenerate openapi.json + generated API types from FastAPI
 just e2e         # Playwright browser E2E (built SPA + temp SQLite; needs Chromium)
+just smoke-compose  # ./scripts/smoke_compose.sh (Docker daemon; Compose stack + backup/restore)
+just smoke-staging  # WT_SMOKE_BASE_URL=https://... script probe (no Docker)
 just format      # uv run ruff format . (optional; check what it touches first)
 ```
 
@@ -431,6 +439,12 @@ just format      # uv run ruff format . (optional; check what it touches first)
   compile-time guard `apps/web/tests/types/apiContract.ts` is part of `npm run typecheck`.
   `npm run check:api` verifies both files locally; CI runs the Python check in the backend
   job and `npm run check:api:types` in the Node-only frontend job.
+- Observability/ops tests live in `tests/unit/test_observability.py`,
+  `tests/integration/test_observability_ops.py`, `tests/integration/test_observability_scripts.py`
+  and `tests/unit/test_config.py` (request-id validation/context/log filters/formatters,
+  `/health` + `/ready` DB/store failure paths, safe error-tracking payloads with mocked
+  transports, scheduler/backup/restore alerts with fake transports/curl/docker, no live
+  network). `/ready` is covered in Playwright's health smoke as well.
 - Security tests live in `tests/integration/test_security.py`; OAuth 2.1/MCP scope and
   household-binding tests in `tests/integration/test_oauth_mcp.py`; REST agent-token tests in
   `tests/integration/test_agent_tokens.py`; password-reset tests in
@@ -630,6 +644,15 @@ installer `.env` helpers without requiring Docker.
   `apps/web/playwright-report` and `apps/web/test-results` as `playwright-e2e-artifacts`
   (`if-no-files-found: ignore`, 14-day retention).
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
+- **compose-smoke:** runs `./scripts/smoke_compose.sh` on the GitHub Ubuntu runner (Docker
+  daemon available): builds a throwaway image, starts app+db+redis+Caddy on random loopback
+  ports, waits for `/ready`, registers/uploads, runs `scripts/backup.sh`, mutates data,
+  runs `scripts/restore.sh`, verifies restored data/uploads/login and request-id/log checks,
+  then tears everything down (25-minute timeout). Checkout is pinned to the same commit SHA
+  as the hardened jobs with `persist-credentials: false`; the total run log is uploaded as
+  the `compose-smoke-log` artifact only on failure. Sandboxes without a Docker daemon can
+  still run the script syntax/external-mode/partial-up cleanup/alert tests locally but must
+  let CI perform the real Compose run.
 
 `.github/workflows/security.yml` runs on pull requests, pushes to `main`, weekly (Monday
 02:23 UTC) and manual dispatch. Only pull-request runs cancel concurrency; audits time out
@@ -699,6 +722,8 @@ job is skipped with a notice; see Container publishing above). Run the same chec
 | `POST /api/v1/...` returns `403 CSRF` | Send the `X-CSRF-Token` header equal to the `wt_csrf` cookie; use `src/api.ts` for browser calls. |
 | Login works but immediately 401s over a LAN IP in dev | Secure cookies/https assumptions: use HTTPS (production Compose) or localhost for dev. In dev `WT_SESSION_COOKIE_SECURE=false`; check you did not set `WT_ENVIRONMENT=production` locally. |
 | `uv run` reinstalls every time / hardlink warning | Cache and project files are on different filesystems; set `UV_LINK_MODE=copy` (already set in Docker) to silence. |
+| `/ready` returns 503 in dev | Check DB URL/migrations (`db` field) and shared Redis URL/ping (`rate_limit_store` field); see [`OPERATIONS.md`](OPERATIONS.md). Leave `WT_RATE_LIMIT_REDIS_URL` blank for the single-worker in-memory fallback. |
+| Smoke test fails without Docker | `./scripts/smoke_compose.sh` local mode needs a running Docker daemon + Compose v2; use `WT_SMOKE_BASE_URL=https://staging...` for external mode or rely on CI `compose-smoke`. |
 | Python can't import `wealthtracker` | Run through `uv run` (syncs editable project) or `uv sync --extra dev`. |
 | SPA shows old build in single-port mode | Rebuild with `just ui-build` (or `just serve`), and hard-refresh the browser. |
 | Migration errors on SQLite | Some PostgreSQL-specific DDL may need SQLite handling; tests use SQLite, so run `just test` early. |

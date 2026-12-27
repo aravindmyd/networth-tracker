@@ -158,7 +158,7 @@ def test_cli_cleanup_uploads_removes_only_orphan_uuid_files(tmp_path, monkeypatc
 
 
 def test_backup_and_restore_scripts_syntax_and_safe_helpers():
-    for name in ("backup.sh", "restore.sh"):
+    for name in ("backup.sh", "restore.sh", "alert.sh"):
         script = PROJECT_ROOT / "scripts" / name
         assert os.access(script, os.X_OK)
         result = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
@@ -186,6 +186,9 @@ def test_backup_script_quiesces_app_and_archives_db_and_uploads(tmp_path):
     (root / "scripts").mkdir(parents=True)
     (root / "scripts" / "backup.sh").write_bytes(
         (PROJECT_ROOT / "scripts" / "backup.sh").read_bytes()
+    )
+    (root / "scripts" / "alert.sh").write_bytes(
+        (PROJECT_ROOT / "scripts" / "alert.sh").read_bytes()
     )
     (root / ".env").write_text("POSTGRES_PASSWORD=x\n")
     uploads = tmp_path / "uploads"
@@ -250,6 +253,9 @@ def test_restore_script_validates_before_changes_and_restores_safely(tmp_path, m
     (root / "scripts").mkdir(parents=True)
     (root / "scripts" / "restore.sh").write_bytes(
         (PROJECT_ROOT / "scripts" / "restore.sh").read_bytes()
+    )
+    (root / "scripts" / "alert.sh").write_bytes(
+        (PROJECT_ROOT / "scripts" / "alert.sh").read_bytes()
     )
     (root / ".env").write_text("POSTGRES_PASSWORD=x\n")
     uploads = tmp_path / "uploads"
