@@ -655,7 +655,11 @@ function DashboardContent({
           <div className="card-head">
             <div>
               <h2>Recent activity</h2>
-              <p className="card-sub">Latest changes across your household</p>
+              <p className="card-sub">
+                {filteredView
+                  ? `Latest changes across your household (${viewingOwner ?? viewingView?.name} filter not applied)`
+                  : 'Latest changes across your household'}
+              </p>
             </div>
             <Link to="/history" className="card-link">
               View all
