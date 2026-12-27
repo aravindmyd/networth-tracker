@@ -2847,38 +2847,141 @@ a.upcoming-row:hover .upcoming-title {
   margin-top: 18px;
 }
 
-.renewal-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  margin-top: 16px;
-  padding: 12px 14px;
-  border: 1px solid #d8e7f8;
-  border-radius: var(--radius);
-  background: var(--surface-blue);
-  color: #444444;
-  font-size: 12.5px;
-  line-height: 1.5;
+.insurance-status-select .input {
+  width: 172px;
 }
 
-.renewal-banner-icon {
+.renewal-card {
+  margin-top: 16px;
+}
+
+.renewal-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.renewal-group-count {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.renewal-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 11px;
+  min-height: 54px;
+  padding: 8px 4px;
+}
+
+.renewal-title-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.renewal-title-btn:hover {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.renewal-actions {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--primary);
+  gap: 6px;
 }
 
-.renewal-banner-list {
+.policy-name-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.policy-name-btn:hover {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.policy-detail-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 18px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.policy-detail-category {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.policy-detail-due {
+  font-size: 12px;
+}
+
+.policy-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  margin: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.policy-detail-item {
+  min-width: 0;
+}
+
+.policy-detail-item dt {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.policy-detail-item dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.policy-detail-sub {
   margin-top: 2px;
-  color: #555555;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.policy-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
 }
 
 .due-overdue {
@@ -4735,6 +4838,7 @@ a.upcoming-row:hover .upcoming-title {
   .filter-controls {
     width: 100%;
     margin-left: 0;
+    flex-wrap: wrap;
   }
 
   .search-field {
@@ -4813,8 +4917,33 @@ a.upcoming-row:hover .upcoming-title {
     grid-column: 1 / -1;
   }
 
-  .renewal-banner {
+  .renewal-card {
     margin-top: 12px;
+  }
+
+  .renewal-row {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 8px 10px;
+  }
+
+  .renewal-row .upcoming-amount,
+  .renewal-actions {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .status-select-wrap.insurance-status-select {
+    flex: 0 0 auto;
+    min-width: 148px;
+  }
+
+  .insurance-status-select .input {
+    width: 100%;
+    min-width: 148px;
+  }
+
+  .policy-detail-grid {
+    grid-template-columns: 1fr;
   }
 
   .section {
