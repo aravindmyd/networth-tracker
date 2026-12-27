@@ -43,12 +43,18 @@ read**: the route declares no `File`/`Form` parameters; it manually parses
 `request.form(max_files=1, max_fields=3)` only after the pre-parse rate-limit decision
 (consuming one attempt so password guessing is blocked before body read), rejects
 non-multipart content types without reading, and closes every uploaded `UploadFile` in
-`finally`. The request-body middleware still caps declared/streamed bodies at
-`WT_FULL_BACKUP_MAX_BYTES + 1 MiB` multipart overhead (413 before the app reads them), and the
-uploaded ZIP itself must not exceed `WT_FULL_BACKUP_MAX_BYTES` (413). Validation/confirmation/
-password mismatches after parsing return clear errors (400); malformed/missing/duplicate/
-unknown form fields return sanitized 422 responses that never echo the password. Anonymous,
-non-owner and rate-limited requests are rejected before any body read.
+`finally`. The restore route advertises the multipart schema (`file` binary, `confirmation`,
+`password`, all required) and 400/401/403/413/415/422/429 responses through `openapi_extra`
+without reintroducing FastAPI `File`/`Form` pre-parsing. The request-body middleware still
+caps declared/streamed bodies at `WT_FULL_BACKUP_MAX_BYTES + 1 MiB` multipart overhead (413
+before the app reads them), and the uploaded ZIP itself must not exceed
+`WT_FULL_BACKUP_MAX_BYTES` (413). **Status distinction:** parser-level multipart failures
+(malformed multipart body, more than one uploaded file, more than three form fields via
+Starlette `MultiPartException`/HTTP/value errors) return sanitized 400 without echoing the
+password; semantic field validation after parsing (missing required field, duplicate/unknown
+field, a field with the wrong file/text type, overlong confirmation/password) returns
+sanitized 422; wrong confirmation/password mismatches return clear 400. Anonymous, non-owner
+and rate-limited requests are rejected before any body read.
 
 Destructive restore is **replace-only** and requires:
 
@@ -63,8 +69,9 @@ successful restore resets the key best-effort. Each download appends
 `household.full_backup_downloaded`; a successful restore records
 `household.full_restore_completed` (plus the normal `import.completed`) in the restore
 transaction; failed restore attempts append a best-effort `household.full_restore_failed`
-audit after rollback. Audit summaries never include raw bytes, file contents, tokens,
-passwords or error payloads.
+audit after rollback (ambiguous unconfirmed commits record an "outcome unconfirmed; manual
+verification is needed" summary rather than "no changes were saved"). Audit summaries never
+include raw bytes, file contents, tokens, passwords or error payloads.
 
 ```bash
 # Download a full backup
@@ -174,12 +181,16 @@ Restore validates the **entire** archive and stages every media file in a privat
 directory before touching the live database or `WT_UPLOADS_DIR`:
 
 - **ZIP metadata pre-scan before opening `ZipFile`/`infolist()`:** the EOCD (and Zip64 EOCD +
-  locator when used) is parsed from a bounded tail read first. Declared entry count above
-  `WT_FULL_BACKUP_MAX_FILES`, inconsistent/out-of-bounds central-directory size/offset, a
-  central directory larger than the configured entry-bound metadata allowance, multi-disk
-  archives, or sentinel/truncated Zip64 metadata are rejected (413/400) **without
-  materializing millions of `ZipInfo` objects**. After opening, the actual infolist count must
-  equal the pre-scanned count.
+  locator when used) is parsed from a bounded tail read first. A legacy EOCD entry count of
+  `0xFFFF` without a Zip64 locator is accepted as a literal **65,535** entries (e.g. Python
+  `zipfile` writes 65,535 entries this way) and then enforced against the configured file-count
+  and central-directory bounds; `cd_size`/`cd_offset` `0xFFFFFFFF` sentinels still require
+  Zip64 metadata. Declared entry count above `WT_FULL_BACKUP_MAX_FILES`, inconsistent/
+  out-of-bounds central-directory size/offset, a central directory larger than the configured
+  entry-bound metadata allowance (`64 KiB + 2048 bytes × entries`), multi-disk archives, or
+  sentinel/truncated Zip64 metadata are rejected (413/400) **without materializing millions of
+  `ZipInfo` objects**. After opening, the actual infolist count must equal the pre-scanned
+  count.
 - ZIP structure: rejects corrupt archives, encrypted entries, unsupported compression,
   non-regular entries (directories, symlinks, devices), duplicate names, empty archives,
   path traversal (`..`), leading `/`, backslashes, drive/colon paths, control characters,
@@ -190,6 +201,9 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
 - Manifest/entries/checksums: manifest must be valid JSON within the derived manifest cap with
   format/version 1; JSON parsing pre-scans nesting depth iteratively (max 64) and catches
   `RecursionError` so deeply nested JSON returns a clear 400 instead of a 500/stack crash.
+  **The same max-64 nesting limit is enforced on the stored household ledger JSON at backup
+  build and preflight** (failing clearly/preflight issue with 400 before producing an archive)
+  so every archive created by this server can be restored; normal shallow archives round-trip.
   Backup/file entries must match the exact ZIP member set (no extra/missing/duplicate
   entries), declared sizes and SHA-256 checksums are verified while streaming/decompressing
   each entry with actual-byte caps, and `backup.json` (header-checked and read only up to
@@ -206,35 +220,50 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
   ids (preserving original name, content type, size, sort order, uploader and created time) and
   stored under new random UUID filenames; the UI shows them after reload.
 - **Threading/DB transaction boundary:** ZIP pre-scan/extraction, media validation and hashing,
-  backup ZIP writing, and media installation/cleanup run in worker threads via
-  `anyio.to_thread.run_sync(..., abandon_on_cancel=False)` without ever touching the async DB
-  session; async DB reads/writes stay on the event loop. Restore validates/stages and installs
-  validated new files before the DB transaction starts, so media copies do not hold an open
-  transaction. Concurrent backups/restores share the worker thread pool (anyio default ~40)
-  and disk/CPU; SQLite serializes writes and PostgreSQL row locks serialize imports per
-  household, but large media copies/hashes can occupy a worker and disk I/O for the duration.
+  backup ZIP writing, orphan directory scanning, and media installation/cleanup run in worker
+  threads via `anyio.to_thread.run_sync(..., abandon_on_cancel=False)` without ever touching
+  the async DB session; async DB reads/writes stay on the event loop. Auth and metadata read
+  transactions are explicitly ended (`session.rollback()`) after capturing needed primitives
+  (household id, actor, email, password hash) and before body parsing/spooling or offloaded
+  ZIP/media work, so no pooled DB connection is held idle-in-transaction during CPU/disk work
+  and no ORM attribute is lazily accessed after rollback. Build/preflight/orphan reference
+  reads happen on the event loop, then release the transaction before their worker; restore
+  validates/stages and installs validated new files **before starting a fresh DB transaction**
+  for replace/audit rows (never installing media inside the transaction), and old household
+  file deletion happens after the confirmed commit. Concurrent backups/restores share the
+  worker thread pool (anyio default ~40) and disk/CPU; SQLite serializes writes and PostgreSQL
+  row locks serialize imports per household, but large media copies/hashes can occupy a worker
+  and disk I/O for the duration.
 - **Atomicity and ambiguous commit/cancellation:** new media files are installed with
   `O_EXCL`/private `0600` permissions before the DB transaction commits. If validation, file
   installation or a definite commit failure occurs, the transaction is rolled back, newly
   installed files are unlinked and old household rows/files remain intact (old files are
   deleted only after a confirmed commit). Rollback failure does not skip file cleanup; the
   session is closed and cleanup still runs. If a commit acknowledgement fails ambiguously
-  (e.g. PostgreSQL committed but the connection dropped), a fresh DB session verifies whether
-  the new `household.full_restore_completed` row/restored media committed: if committed, newly
-  installed files are preserved (not deleted) and the restore is treated as successful; if
-  definitely not committed, rollback/cleanup proceeds; if the probe itself fails, newly
-  installed files are **preserved for reconciliation** (orphan cleanup can remove them later)
-  and a clear 400 says completion could not be confirmed, avoiding rows pointing to missing
-  files. Cancellation/`BaseException` during commit/install rolls back where possible and
-  cleans installed files; if cancellation follows an already-committed commit, committed
-  files are preserved. Cancellation during upload spooling or archive preparation removes temp
-  upload/staging files. Restore is replace-only; there is no merge mode.
+  (e.g. PostgreSQL committed but the connection dropped), a fresh DB session probes for the
+  new `household.full_restore_completed` row/restored media rows **several times with a short
+  bounded wait** so a still-executing/late commit is caught instead of trusting one immediate
+  absence: if committed (even on a later probe), newly installed files are preserved and the
+  restore succeeds; only when every probe succeeds, the failed commit left the session
+  transaction active, and the fresh DB confirms no restore rows/audit exist is it treated as
+  definitely not committed and cleanup proceeds; if probes fail, the failed commit already
+  ended the session transaction (e.g. a lost acknowledgement after server COMMIT), or the
+  outcome otherwise remains unconfirmed, newly installed files are **preserved for
+  reconciliation** (orphan cleanup can remove them later), the response is a clear 400, and
+  the failed audit summary says the outcome is unconfirmed/manual verification is needed
+  (never "no changes were saved"), avoiding rows pointing to missing files. Cancellation/
+  `BaseException` during commit/install rolls back where possible and cleans installed files;
+  if cancellation follows an already-committed commit, committed files are preserved.
+  Cancellation during upload spooling or archive preparation removes temp upload/staging
+  files. Restore is replace-only; there is no merge mode.
 - **Orphan live uploads:** files matching this app's UUID image/document naming conventions
   that are not referenced by any household metadata are counted globally (other households'
-  referenced files are not orphans). They are omitted from archives; build records a
-  count-only manifest warning (no paths/filenames), sets
-  `X-WealthTracker-Omitted-Orphan-Files` on download, and surfaces `orphan_upload_files` via
-  config/status for the UI warning. `cleanup-uploads` can remove them.
+  referenced files are not orphans); the configured uploads base is resolved like upload
+  services so `WT_UPLOADS_DIR` itself being a symlink works while counts never expose paths/
+  filenames. They are omitted from archives; build records a count-only manifest warning (no
+  paths/filenames), sets `X-WealthTracker-Omitted-Orphan-Files` on download, and surfaces
+  `orphan_upload_files` via config/status for the UI warning. `cleanup-uploads` can remove
+  them.
 - Response: `ImportResult` with `mode: "replace"`, `household_updated: true`, counts in
   `imported` (including `asset_images`/`entity_documents`), and a
   `"Full backup restored: ..."` message.
@@ -690,15 +719,17 @@ Response example:
 - **Full backup (with images & documents)** — shows the configured hard-limit explanation and
   an orphan-upload warning (count only) from `GET /api/v1/backup/full/config`. **Download full
   backup** first calls `GET /api/v1/backup/full/status` (preflight checks stored files/content/
-  limits); if ready it triggers a direct same-origin download via an `<a href="/api/v1/backup/full">`
-  click so the browser streams the ZIP to disk without a JS Blob/full-memory buffer, and shows
-  a "download started" notice (including omitted orphan count when >0). Preflight failures
-  show clear errors without starting a download. Restore selects a `.zip`, shows a
-  destructive-replace warning, requires typing exact `REPLACE` and the current account
-  password, uploads with progress, shows validation/server errors and reloads household data
-  with a summary notice on success. Only the owner can use these controls; non-owners see an
-  explanatory note with disabled actions. The card is responsive at
-  1440/1280/1024/768/390px with accessible labels, hints, focus movement to invalid fields
+  limits); if ready it triggers a direct same-origin download targeted at a hidden iframe so
+  the browser streams the ZIP to disk without a JS Blob/full-memory buffer and a post-preflight
+  error response loads in the iframe instead of navigating the main page. The iframe load
+  handler parses same-origin JSON `detail`/plain-text error bodies into a clear `role="alert"`
+  error notice; on success the UI shows a "download started" notice (including omitted orphan
+  count when >0). Preflight failures show clear errors without starting a download. Restore
+  selects a `.zip`, shows a destructive-replace warning, requires typing exact `REPLACE` and
+  the current account password, uploads with progress, shows validation/server errors and
+  reloads household data with a summary notice on success. Only the owner can use these
+  controls; non-owners see an explanatory note with disabled actions. The card is responsive
+  at 1440/1280/1024/768/390px with accessible labels, hints, focus movement to invalid fields
   and no horizontal overflow.
 - **JSON backup (no media)** — download the JSON-only ledger export (attachment metadata only).
 - **JSON import (no media)** — choose a `.json` backup, pick **Merge** or **Replace** (replace

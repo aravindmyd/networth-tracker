@@ -909,7 +909,7 @@ instance, all households, credentials and global metal rates).
 | `GET` | `/api/v1/backup/full/config` | cookie session + `owner` | Configured `full_backup_max_bytes`, `full_backup_max_uncompressed_bytes`, `full_backup_max_files`, `full_backup_max_compression_ratio` and global `orphan_upload_files` count for the Settings UI |
 | `GET` | `/api/v1/backup/full/status` | cookie session + `owner` | Preflight `{ready, issues[], orphan_upload_files}` used before the UI's direct download link |
 | `GET` | `/api/v1/backup/full` | cookie session + `owner` | Stream `application/zip` attachment `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip`; response header `X-WealthTracker-Omitted-Orphan-Files`; audit `household.full_backup_downloaded` |
-| `POST` | `/api/v1/restore/full` | cookie session + CSRF + `owner` | Multipart `file` (.zip), `confirmation` (exact `REPLACE`), `password` (current account password); atomic replace restore; audit `household.full_restore_completed` / best-effort `household.full_restore_failed` |
+| `POST` | `/api/v1/restore/full` | cookie session + CSRF + `owner` | Multipart `file` (.zip), `confirmation` (exact `REPLACE`), `password` (current account password; documented via `openapi_extra` multipart schema + error responses); atomic replace restore with no open DB transaction during worker work; audit `household.full_restore_completed` / best-effort `household.full_restore_failed` (outcome-unconfirmed summary when commit probe cannot confirm) |
 
 - Any `Authorization` header (including REST agent Bearer tokens) is rejected with 401 on
   these sensitive routes; non-owner users get 403. Restore also requires the double-submit
@@ -920,10 +920,13 @@ instance, all households, credentials and global metal rates).
 - **Auth before body read:** `POST /restore/full` takes no FastAPI `File`/`Form` parameters.
   Auth, owner and the pre-parse rate-limit decision run before any body read (blocked/401/403
   requests never consume the body); only then is `request.form(max_files=1, max_fields=3)`
-  called manually and uploads closed in `finally`. Non-multipart content types, duplicate/
-  unknown/missing fields and invalid confirmation/password return clear 400/422 errors
-  without echoing passwords; wrong confirmation/password returns 400 and consumes a limiter
-  attempt.
+  called manually and uploads closed in `finally`. Non-multipart content types and
+  parser-level multipart errors (malformed body, more than one file or more than three fields)
+  return sanitized 400; semantic field errors (duplicate/unknown/missing/wrong-type/overlong
+  fields) return sanitized 422; wrong confirmation/password returns 400 and consumes a limiter
+  attempt; passwords are never echoed. The route exposes an `openapi_extra`
+  `multipart/form-data` request schema requiring binary `file` plus `confirmation` and
+  `password`, and documents 400/401/403/413/415/422/429 responses.
 - Archive v1 contains `manifest.json` (`format: "wealthtracker.full_backup"`, `version: 1`,
   `created_at`, backup ref, entry paths/kinds/sizes/SHA-256, `media` mappings to
   `backup.json` asset/loan/policy/image/document indices and optional count-only `warnings`),
@@ -940,28 +943,41 @@ instance, all households, credentials and global metal rates).
   `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` (default 100:1). Additionally `backup.json` metadata
   is capped by `WT_IMPORT_MAX_BYTES` (default 10 MiB) and `manifest.json` by
   `min(archive/uncompressed limits, 64 KiB + 1 KiB × max files)`. Over-limit → 413 (including
-  EOCD/Zip64 declared entry-count and central-directory pre-scan before `ZipFile`/`infolist`);
-  corrupt/unsafe zip entries (traversal/absolute/drive/backslash/reserved/duplicate/
-  directory/symlink/device/encrypted/unsupported compression) and missing/extra/wrong media
-  mappings, path-named errors, checksum/size/business-validation failures → 400; unsupported
-  media content → 415; manifest/backup JSON schema failures → 422; deeply nested JSON returns
-  a clear 400 via an iterative depth pre-scan/`RecursionError` handling (no 500).
-- **Atomic replace + concurrency:** restore is replace-only (no merge). Filesystem/zip
-  validation, extraction, media content checks/hashing/install run in worker threads via
-  `anyio.to_thread.run_sync` (never passing the async DB session); DB operations remain async
-  on the event loop. The entire archive is validated/staged in a private temp directory and
-  validated new files are installed with `O_EXCL`/`0600` before the replace DB transaction
-  starts. Any validation/install/definite commit failure rolls back the transaction, removes
-  only newly installed files and leaves old household rows/files and other households intact;
-  old files are deleted only after a confirmed commit. Rollback failure still cleans installed
-  files; ambiguous commit acknowledgement is probed in a fresh DB session (committed → keep
-  files and succeed; not committed → rollback/cleanup; probe failure → preserve new files for
-  reconciliation and return clear 400 rather than rows pointing to missing files).
-  Cancellation cleans spooled uploads/staging/uncommitted or newly installed files, preserving
-  an already-committed result. Concurrent backups/restores contend for the worker thread pool
-  and disk/CPU; SQLite/Postgres write serialization still applies. Returns `ImportResult`
-  (`mode: "replace"`, counts include `asset_images`/`entity_documents`, message
-  `Full backup restored: ...`).
+  EOCD/Zip64 declared entry-count and central-directory pre-scan before `ZipFile`/`infolist`;
+  a literal EOCD `0xFFFF` = 65,535 entries without Zip64 locator is accepted and checked
+  against configured limits, and central directory is capped at `64 KiB + 2048 bytes ×
+  entries`); corrupt/unsafe zip entries (traversal/absolute/drive/backslash/reserved/
+  duplicate/directory/symlink/device/encrypted/unsupported compression) and missing/extra/
+  wrong media mappings, path-named errors, checksum/size/business-validation failures → 400;
+  unsupported media content → 415; manifest/backup JSON schema failures → 422; deeply nested
+  JSON returns a clear 400 via an iterative depth pre-scan/`RecursionError` handling (no 500),
+  and the same max-64 nesting limit is enforced on build/preflight so server-created archives
+  always restore. Orphan upload counting resolves a symlinked `WT_UPLOADS_DIR` base and never
+  exposes paths.
+- **Atomic replace + concurrency:** restore is replace-only (no merge). Auth/metadata read
+  transactions are ended (captured primitives only; no post-rollback ORM lazy access) before
+  body spooling or worker work, so no pooled DB connection is held idle-in-transaction during
+  ZIP/media work; a fresh transaction is used only for restore/audit DB work after staging and
+  file installation. Filesystem/zip validation, extraction, media content checks/hashing and
+  install run in worker threads via `anyio.to_thread.run_sync` (never passing the async DB
+  session); DB operations remain async on the event loop. The entire archive is validated/
+  staged in a private temp directory and validated new files are installed with `O_EXCL`/`0600`
+  before the replace DB transaction starts (`import_payload` requires the media plan installed
+  and never installs media inside its transaction). Any validation/install/definite commit
+  failure rolls back the transaction, removes only newly installed files and leaves old
+  household rows/files and other households intact; old files are deleted only after a
+  confirmed commit. Rollback failure still cleans installed files; ambiguous commit
+  acknowledgement is probed in fresh DB sessions several times with a short bounded wait
+  (committed, including late-visible commit → keep files and succeed; not committed only when
+  every probe succeeds, the failed commit left the session transaction active, and fresh DB
+  confirms no restore rows/audit → rollback/cleanup; probe error, a failed commit that already
+  ended the session transaction, or otherwise unconfirmed → preserve new files for
+  reconciliation, clear 400 and failed audit summary "outcome unconfirmed; manual verification
+  is needed"). Cancellation cleans spooled uploads/
+  staging/uncommitted or newly installed files, preserving an already-committed result.
+  Concurrent backups/restores contend for the worker thread pool and disk/CPU; SQLite/Postgres
+  write serialization still applies. Returns `ImportResult` (`mode: "replace"`, counts include
+  `asset_images`/`entity_documents`, message `Full backup restored: ...`).
 
 ```sh
 # Download

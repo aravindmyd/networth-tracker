@@ -6,7 +6,7 @@ import contextlib
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -39,7 +39,11 @@ from wealthtracker.services import audit as audit_service
 from wealthtracker.services import csv_import as csv_import_service
 from wealthtracker.services import export_import as transfer_service
 from wealthtracker.services import full_backup as full_backup_service
-from wealthtracker.services.errors import DomainError, NotFoundError
+from wealthtracker.services.errors import (
+    DomainError,
+    NotFoundError,
+    RestoreOutcomeUnconfirmedError,
+)
 from wealthtracker.services.full_backup import FullBackupError
 
 router = APIRouter(prefix="/api/v1", tags=["import-export"])
@@ -57,6 +61,68 @@ _CSV_IMPORT_REQUEST_BODY = {
             }
         },
     }
+}
+
+_FULL_RESTORE_REQUEST_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["file", "confirmation", "password"],
+                    "properties": {
+                        "file": {
+                            "type": "string",
+                            "format": "binary",
+                            "description": "Portable full household backup ZIP archive.",
+                        },
+                        "confirmation": {
+                            "type": "string",
+                            "enum": [FULL_RESTORE_CONFIRMATION],
+                            "description": (
+                                "Exact uppercase confirmation text "
+                                f"{FULL_RESTORE_CONFIRMATION}."
+                            ),
+                        },
+                        "password": {
+                            "type": "string",
+                            "format": "password",
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "description": "Current account password for re-verification.",
+                        },
+                    },
+                }
+            }
+        },
+    }
+}
+
+_FULL_RESTORE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {
+        "description": (
+            "Invalid restore request/form/archive, wrong confirmation or password, "
+            "unsafe/corrupt archive, unconfirmed commit outcome, or other validation error"
+        )
+    },
+    401: {"description": "Cookie session required; Authorization headers are rejected"},
+    403: {"description": "Owner role and CSRF/Origin check required"},
+    413: {
+        "description": (
+            "Configured full backup archive, uncompressed, file-count, metadata, or "
+            "compression-ratio limit exceeded"
+        )
+    },
+    415: {"description": "Unsupported stored/archived media content type"},
+    422: {
+        "description": (
+            "Semantic form field error (missing/duplicate/unknown field or wrong field type) "
+            "or invalid manifest/backup JSON schema"
+        )
+    },
+    429: {"description": "Too many full restore attempts (Retry-After)"},
 }
 
 
@@ -175,8 +241,19 @@ def _require_owner(user: User) -> None:
         )
 
 
+_FULL_RESTORE_FAILED_SUMMARY = "Full household backup restore failed; no changes were saved"
+_FULL_RESTORE_UNCONFIRMED_SUMMARY = (
+    "Full household backup restore outcome unconfirmed; manual verification is needed "
+    "before retrying"
+)
+
+
 async def _record_full_restore_failed(
-    session: AsyncSession, household_id: int, actor: str | None
+    session: AsyncSession,
+    household_id: int,
+    actor: str | None,
+    *,
+    summary: str = _FULL_RESTORE_FAILED_SUMMARY,
 ) -> None:
     """Best-effort failed-restore audit after rollback; never stores raw error details.
 
@@ -194,13 +271,24 @@ async def _record_full_restore_failed(
                 audit_session,
                 household_id=household_id,
                 action="household.full_restore_failed",
-                summary="Full household backup restore failed; no changes were saved",
+                summary=summary,
                 actor=actor,
                 source="web",
             )
             await audit_session.commit()
     except Exception:  # noqa: BLE001
         return
+
+
+async def _end_read_transaction(session: AsyncSession) -> None:
+    """Release the pooled connection/transaction opened by auth/metadata reads.
+
+    Offloaded ZIP/media work and request-body spooling must never hold a pooled DB
+    connection idle-in-transaction. Callers capture every needed User/actor primitive before
+    this rollback so no ORM attribute is lazily accessed afterwards.
+    """
+    if session.in_transaction():
+        await session.rollback()
 
 
 def _parse_full_restore_fields(
@@ -269,6 +357,7 @@ async def full_backup_config(
     user, _ = pair
     _require_owner(user)
     settings = Settings()
+    await _end_read_transaction(session)
     orphan_count = await full_backup_service.orphan_upload_file_count(
         session, uploads_dir=settings.uploads_dir
     )
@@ -289,11 +378,13 @@ async def full_backup_status(
     """Owner-only preflight status for the direct full-backup download link."""
     user, _ = pair
     _require_owner(user)
+    household_id = user.household_id
     settings = Settings()
+    await _end_read_transaction(session)
     try:
         return await full_backup_service.preflight_full_backup(
             session,
-            user.household_id,
+            household_id,
             uploads_dir=settings.uploads_dir,
             settings=settings,
         )
@@ -321,11 +412,14 @@ async def download_full_backup(
     """Download a full household backup ZIP including uploaded images and documents."""
     user, _ = pair
     _require_owner(user)
+    household_id = user.household_id
+    actor = user.name or user.email
     settings = Settings()
+    await _end_read_transaction(session)
     try:
         archive = await full_backup_service.build_full_backup(
             session,
-            user.household_id,
+            household_id,
             uploads_dir=settings.uploads_dir,
             settings=settings,
         )
@@ -334,10 +428,10 @@ async def download_full_backup(
     try:
         await audit_service.record_activity(
             session,
-            household_id=user.household_id,
+            household_id=household_id,
             action="household.full_backup_downloaded",
             summary="Full household backup downloaded",
-            actor=user.name or user.email,
+            actor=actor,
             source="web",
         )
         await session.commit()
@@ -360,7 +454,12 @@ async def download_full_backup(
     )
 
 
-@router.post("/restore/full", response_model=ImportResult)
+@router.post(
+    "/restore/full",
+    response_model=ImportResult,
+    openapi_extra=_FULL_RESTORE_REQUEST_BODY,
+    responses=_FULL_RESTORE_RESPONSES,
+)
 async def restore_full_backup(
     request: Request,
     pair: tuple[User, UserSession] = Depends(get_current_session),
@@ -378,9 +477,14 @@ async def restore_full_backup(
     household_id = user.household_id
     settings = Settings()
     actor = user.name or user.email
+    user_email = user.email.strip().lower()
+    password_hash = user.password_hash
+    # Capture primitives then end the auth read transaction before rate-limiter I/O, body
+    # parsing/spooling and worker-thread validation/install; never touch User afterwards.
+    await _end_read_transaction(session)
     limiter_key = (
         f"{normalize_client_ip(request.client.host if request.client else None)}"
-        f"|{user.email.strip().lower()}"
+        f"|{user_email}"
     )
     decision = await full_restore_rate_limiter.hit(
         limiter_key,
@@ -421,7 +525,7 @@ async def restore_full_backup(
                 raise FullBackupError(
                     f"Type {FULL_RESTORE_CONFIRMATION} exactly to confirm restoring the full backup"
                 )
-            if not verify_password(password, user.password_hash):
+            if not verify_password(password, password_hash):
                 raise FullBackupError("Current password is incorrect")
         except FullBackupError as exc:
             await _record_full_restore_failed(session, household_id, actor)
@@ -441,6 +545,14 @@ async def restore_full_backup(
         except FullBackupError as exc:
             await _record_full_restore_failed(session, household_id, actor)
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except RestoreOutcomeUnconfirmedError:
+            await _record_full_restore_failed(
+                session,
+                household_id,
+                actor,
+                summary=_FULL_RESTORE_UNCONFIRMED_SUMMARY,
+            )
+            raise
         except DomainError:
             await _record_full_restore_failed(session, household_id, actor)
             raise

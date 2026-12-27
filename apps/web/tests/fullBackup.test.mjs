@@ -6,6 +6,7 @@ import {
   formatFullBackupLimit,
   fullBackupLimitsSummary,
   orphanUploadWarning,
+  parseFullBackupDownloadError,
   validateFullRestoreForm,
 } from '../src/fullBackup.ts';
 
@@ -122,5 +123,28 @@ test('restore validation requires a .zip file and exact REPLACE confirmation', (
       maxBytes: 1024,
     }),
     null,
+  );
+});
+
+test('post-preflight download errors extract clear messages from iframe bodies', () => {
+  assert.equal(parseFullBackupDownloadError(''), null);
+  assert.equal(parseFullBackupDownloadError('   \n '), null);
+  assert.equal(
+    parseFullBackupDownloadError('{"detail":"Full backup archive exceeds the configured limit"}'),
+    'Full backup archive exceeds the configured limit',
+  );
+  assert.equal(
+    parseFullBackupDownloadError(
+      JSON.stringify({ detail: [{ msg: 'Not authenticated' }, { msg: 'Retry later' }] }),
+    ),
+    'Not authenticated Retry later',
+  );
+  assert.equal(
+    parseFullBackupDownloadError('plain failure text'),
+    'Could not download the full backup: plain failure text',
+  );
+  assert.match(
+    parseFullBackupDownloadError('<html><body><h1>Service unavailable</h1></body></html>') ?? '',
+    /^Could not download the full backup: Service unavailable$/,
   );
 });

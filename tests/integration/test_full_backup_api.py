@@ -22,8 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import hash_password
 from wealthtracker.config import Settings
+from wealthtracker.db import get_session, session_factory
 from wealthtracker.main import app
 from wealthtracker.models import (
+    Asset,
     AssetImage,
     EntityDocument,
     Household,
@@ -1511,6 +1513,27 @@ async def test_full_backup_reports_orphan_uploads_without_leaking_paths(
     assert b"orphan-document-bytes" not in joined
     assert len([name for name in entries if name.startswith("uploads/")]) == 2
 
+    # WT_UPLOADS_DIR itself being a symlink is resolved like upload services; counts stay
+    # path-private and referenced media still downloads/restores normally.
+    uploads_link = tmp_path / "uploads-link"
+    uploads_link.symlink_to(uploads, target_is_directory=True)
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads_link))
+    symlink_config = await client.get("/api/v1/backup/full/config")
+    assert symlink_config.status_code == 200
+    assert symlink_config.json()["orphan_upload_files"] == 2
+    symlink_status = await client.get("/api/v1/backup/full/status")
+    assert symlink_status.status_code == 200
+    assert symlink_status.json()["orphan_upload_files"] == 2
+    symlink_download = await client.get("/api/v1/backup/full")
+    assert symlink_download.status_code == 200
+    assert symlink_download.headers["x-wealthtracker-omitted-orphan-files"] == "2"
+    symlink_entries = zip_entries(symlink_download.content)
+    symlink_joined = b"".join(symlink_entries.values())
+    assert str(uploads_link).encode() not in symlink_joined
+    assert str(uploads).encode() not in symlink_joined
+    assert orphan_image.name.encode() not in symlink_joined
+    assert orphan_document.name.encode() not in symlink_joined
+
 
 async def test_full_restore_ambiguous_commit_preserves_committed_files(
     client, tmp_path, monkeypatch
@@ -1594,7 +1617,9 @@ async def test_full_restore_cleanup_runs_when_rollback_raises(
         return await original_commit(self)
 
     async def failing_rollback(self):
-        raise RuntimeError("simulated rollback failure")
+        if state["commit_failed"]:
+            raise RuntimeError("simulated rollback failure")
+        return await original_rollback(self)
 
     monkeypatch.setattr(AsyncSession, "commit", failing_commit)
     monkeypatch.setattr(AsyncSession, "rollback", failing_rollback)
@@ -1817,4 +1842,315 @@ async def test_full_restore_unknown_commit_state_preserves_new_files(
     assert len(current_files) == len(old_files) + 2
     for name, data in old_files.items():
         assert current_files[name] == data
-    assert "household.full_restore_failed" in await activity_actions(client)
+    failed_rows = (await client.get("/api/v1/activity?limit=100")).json()
+    failed = [row for row in failed_rows if row["action"] == "household.full_restore_failed"]
+    assert failed
+    assert failed[-1]["summary"] == (
+        "Full household backup restore outcome unconfirmed; manual verification is needed "
+        "before retrying"
+    )
+    assert "no changes were saved" not in failed[-1]["summary"]
+
+
+async def test_full_restore_retries_commit_probe_until_late_commit_is_visible(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Late Commit Original")
+    (await upload_image(client, asset["id"], "late.png"))[0]
+    await upload_document(client, "asset", asset["id"], "late.pdf", "application/pdf", PDF_BYTES)
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "Late Commit Marker")
+    old_files = set(files_snapshot(uploads))
+
+    original_commit = AsyncSession.commit
+    state = {"raised": False}
+
+    async def commit_then_drop(self):
+        if not state["raised"]:
+            state["raised"] = True
+            await original_commit(self)
+            raise RuntimeError("simulated late commit acknowledgement failure")
+        return await original_commit(self)
+
+    original_probe = export_import_service._probe_restore_commit_once
+    probe_calls = {"count": 0}
+
+    async def first_probe_misses(*args, **kwargs):
+        probe_calls["count"] += 1
+        if probe_calls["count"] == 1:
+            return False
+        return await original_probe(*args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit_then_drop)
+    monkeypatch.setattr(
+        export_import_service, "_probe_restore_commit_once", first_probe_misses
+    )
+    monkeypatch.setattr(export_import_service, "_COMMIT_PROBE_DELAY_SECONDS", 0.001)
+    try:
+        response = await restore_via_api(client, archive_bytes)
+    finally:
+        monkeypatch.setattr(AsyncSession, "commit", original_commit)
+        monkeypatch.setattr(
+            export_import_service, "_probe_restore_commit_once", original_probe
+        )
+    assert state["raised"]
+    assert response.status_code == 200, response.text
+    assert probe_calls["count"] >= 2
+    assets = (await client.get("/api/v1/assets?status=all")).json()
+    names = {row["name"] for row in assets}
+    assert "Late Commit Original" in names and "Late Commit Marker" not in names
+    restored_asset = next(row for row in assets if row["name"] == "Late Commit Original")
+    restored_images = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/images")
+    ).json()
+    assert len(restored_images) == 1
+    assert (await client.get(restored_images[0]["url"])).content == PNG_BYTES
+    new_files = set(files_snapshot(uploads))
+    assert len(new_files) == 2 and new_files.isdisjoint(old_files)
+    actions = await activity_actions(client)
+    assert "household.full_restore_completed" in actions
+    assert "household.full_restore_failed" not in actions
+
+
+async def test_full_restore_probe_never_confirms_preserves_files_with_unconfirmed_audit(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "Never Confirmed Original")
+    await upload_image(client, asset["id"], "never.png")
+    await upload_document(
+        client, "asset", asset["id"], "never.pdf", "application/pdf", PDF_BYTES
+    )
+    archive_bytes, _ = await download_full_backup(client)
+    await create_asset(client, "Never Confirmed Marker")
+    old_files = files_snapshot(uploads)
+
+    original_commit = AsyncSession.commit
+    state = {"raised": False}
+
+    async def commit_then_drop(self):
+        if not state["raised"]:
+            state["raised"] = True
+            await original_commit(self)
+            raise RuntimeError("simulated lost commit acknowledgement")
+        return await original_commit(self)
+
+    async def probe_never_visible(*args, **kwargs):
+        # A false-negative fresh-session probe must not delete files for a commit that
+        # actually persisted: the ended transaction marks the outcome unconfirmed.
+        return False
+
+    original_probe = export_import_service._probe_restore_commit_once
+    monkeypatch.setattr(AsyncSession, "commit", commit_then_drop)
+    monkeypatch.setattr(
+        export_import_service, "_probe_restore_commit_once", probe_never_visible
+    )
+    monkeypatch.setattr(export_import_service, "_COMMIT_PROBE_DELAY_SECONDS", 0.001)
+    try:
+        response = await restore_via_api(client, archive_bytes)
+    finally:
+        monkeypatch.setattr(AsyncSession, "commit", original_commit)
+        monkeypatch.setattr(
+            export_import_service, "_probe_restore_commit_once", original_probe
+        )
+    assert state["raised"]
+    assert response.status_code == 400, response.text
+    assert "outcome unconfirmed" in response.json()["detail"]
+    assert "manual verification" in response.json()["detail"]
+
+    # The commit did persist; every committed row still has its installed file (no dangling
+    # rows) and both old and new files were preserved for reconciliation.
+    assets = (await client.get("/api/v1/assets?status=all")).json()
+    names = {row["name"] for row in assets}
+    assert "Never Confirmed Original" in names and "Never Confirmed Marker" not in names
+    restored_asset = next(row for row in assets if row["name"] == "Never Confirmed Original")
+    restored_images = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/images")
+    ).json()
+    restored_docs = (
+        await client.get(f"/api/v1/assets/{restored_asset['id']}/documents")
+    ).json()
+    assert len(restored_images) == 1 and len(restored_docs) == 1
+    assert (await client.get(restored_images[0]["url"])).content == PNG_BYTES
+    assert (await client.get(restored_docs[0]["url"])).content == PDF_BYTES
+    current_files = files_snapshot(uploads)
+    assert len(current_files) == len(old_files) + 2
+    for name, data in old_files.items():
+        assert current_files[name] == data
+    failed_rows = (await client.get("/api/v1/activity?limit=100")).json()
+    failed = [row for row in failed_rows if row["action"] == "household.full_restore_failed"]
+    assert failed
+    assert failed[-1]["summary"] == (
+        "Full household backup restore outcome unconfirmed; manual verification is needed "
+        "before retrying"
+    )
+    assert "no changes were saved" not in failed[-1]["summary"]
+
+
+async def test_full_backup_workers_run_without_open_request_transaction(
+    client, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    asset = await create_asset(client, "No Open Transaction Asset")
+    await upload_image(client, asset["id"], "txn.png")
+    await upload_document(client, "asset", asset["id"], "txn.pdf", "application/pdf", PDF_BYTES)
+    archive_bytes, _ = await download_full_backup(client)
+
+    tracked_sessions: list[AsyncSession] = []
+
+    async def tracked_get_session():
+        async with session_factory()() as tracked:
+            tracked_sessions.append(tracked)
+            yield tracked
+
+    preflight_transactions: list[bool] = []
+    build_transactions: list[bool] = []
+    validate_transactions: list[bool] = []
+    install_transactions: list[bool] = []
+
+    original_preflight = full_backup_service._preflight_backup_inputs
+    original_write = full_backup_service._write_full_backup_zip
+    original_validate = full_backup_service._validate_and_stage_archive
+    original_install = MediaRestorePlan.install
+
+    def tracking_preflight(*args, **kwargs):
+        assert tracked_sessions
+        preflight_transactions.append(tracked_sessions[-1].in_transaction())
+        return original_preflight(*args, **kwargs)
+
+    def tracking_write(*args, **kwargs):
+        assert tracked_sessions
+        build_transactions.append(tracked_sessions[-1].in_transaction())
+        return original_write(*args, **kwargs)
+
+    def tracking_validate(*args, **kwargs):
+        assert tracked_sessions
+        validate_transactions.append(tracked_sessions[-1].in_transaction())
+        return original_validate(*args, **kwargs)
+
+    def tracking_install(self):
+        assert tracked_sessions
+        install_transactions.append(tracked_sessions[-1].in_transaction())
+        return original_install(self)
+
+    monkeypatch.setattr(full_backup_service, "_preflight_backup_inputs", tracking_preflight)
+    monkeypatch.setattr(full_backup_service, "_write_full_backup_zip", tracking_write)
+    monkeypatch.setattr(full_backup_service, "_validate_and_stage_archive", tracking_validate)
+    monkeypatch.setattr(MediaRestorePlan, "install", tracking_install)
+    app.dependency_overrides[get_session] = tracked_get_session
+    try:
+        status_response = await client.get("/api/v1/backup/full/status")
+        assert status_response.status_code == 200, status_response.text
+        assert status_response.json()["ready"] is True
+        download_response = await client.get("/api/v1/backup/full")
+        assert download_response.status_code == 200, download_response.text
+        assert download_response.headers["x-wealthtracker-omitted-orphan-files"] == "0"
+        restored = await restore_via_api(client, archive_bytes)
+        assert restored.status_code == 200, restored.text
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert preflight_transactions and all(value is False for value in preflight_transactions)
+    assert build_transactions and all(value is False for value in build_transactions)
+    assert validate_transactions and all(value is False for value in validate_transactions)
+    assert install_transactions and all(value is False for value in install_transactions)
+
+
+async def test_full_backup_build_and_preflight_reject_too_deeply_nested_ledger_json(
+    client, session, tmp_path, monkeypatch
+):
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(uploads))
+    await register(client)
+    await create_asset(client, "Deep Details Asset")
+    asset_row = await session.scalar(select(Asset).where(Asset.name == "Deep Details Asset"))
+    assert asset_row is not None
+    nested: dict = {}
+    current = nested
+    for _ in range(500):
+        child: dict = {}
+        current["child"] = child
+        current = child
+    asset_row.details = nested
+    await session.commit()
+
+    status_response = await client.get("/api/v1/backup/full/status")
+    assert status_response.status_code == 200
+    status_body = status_response.json()
+    assert status_body["ready"] is False
+    assert status_body["issues"]
+    assert "too deeply nested" in status_body["issues"][0]
+    assert "64" in status_body["issues"][0]
+
+    download = await client.get("/api/v1/backup/full")
+    assert download.status_code == 400, download.text
+    detail = download.json()["detail"]
+    assert "too deeply nested" in detail and "64" in detail
+
+    # Normal shallow data still builds and round-trips.
+    asset_row.details = {}
+    await session.commit()
+    archive_bytes, _ = await download_full_backup(client)
+    clear_restore_limiter()
+    restored = await restore_via_api(client, archive_bytes)
+    assert restored.status_code == 200, restored.text
+
+
+async def test_full_backup_prescan_accepts_literal_65535_eocd_entries_without_zip64(
+    client, tmp_path, monkeypatch
+):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+        for index in range(65_535):
+            archive.writestr(f"entry-{index:05d}", b"")
+    raw = buffer.getvalue()
+    eocd = raw.rfind(b"PK\x05\x06")
+    assert eocd >= 0
+    entries_disk, entries_total = struct.unpack_from("<HH", raw, eocd + 8)
+    assert (entries_disk, entries_total) == (0xFFFF, 0xFFFF)
+    assert raw[eocd - 20 : eocd - 16] != b"PK\x06\x07"
+
+    archive_file = tmp_path / "literal-65535.zip"
+    archive_file.write_bytes(raw)
+    settings = Settings(_env_file=None, full_backup_max_files=70_000)
+    assert (
+        full_backup_service._prescan_zip_central_directory(archive_file, settings) == 65_535
+    )
+    lower_settings = Settings(_env_file=None, full_backup_max_files=65_534)
+    with pytest.raises(full_backup_service.FullBackupLimitError):
+        full_backup_service._prescan_zip_central_directory(archive_file, lower_settings)
+
+    # Through the API the same Python-zipfile archive passes the EOCD/Zip64 pre-scan and is
+    # rejected only by normal entry/manifest validation (never invalid Zip64 metadata).
+    monkeypatch.setenv("WT_FULL_BACKUP_MAX_FILES", "70000")
+    await register(client)
+    clear_restore_limiter()
+    response = await restore_via_api(client, raw)
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "Zip64" not in detail
+    assert "unexpected archive entry" in detail
+
+
+async def test_restore_full_openapi_documents_multipart_schema_and_error_responses():
+    schema = app.openapi()
+    operation = schema["paths"]["/api/v1/restore/full"]["post"]
+    request_body = operation["requestBody"]
+    assert request_body["required"] is True
+    multipart = request_body["content"]["multipart/form-data"]["schema"]
+    assert multipart["required"] == ["file", "confirmation", "password"]
+    assert multipart["properties"]["file"]["type"] == "string"
+    assert multipart["properties"]["file"]["format"] == "binary"
+    assert multipart["properties"]["confirmation"]["type"] == "string"
+    assert multipart["properties"]["confirmation"]["enum"] == ["REPLACE"]
+    assert multipart["properties"]["password"]["type"] == "string"
+    assert multipart["properties"]["password"]["format"] == "password"
+    for status_code in ("400", "401", "403", "413", "415", "422", "429"):
+        assert status_code in operation["responses"]

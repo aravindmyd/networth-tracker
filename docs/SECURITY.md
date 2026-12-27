@@ -768,10 +768,15 @@ Portable full backups (`GET /api/v1/backup/full`, `GET /api/v1/backup/full/confi
   the restore limiter run before any body read; rate-limit attempts are consumed pre-parse so
   password guessing is blocked without reading bodies. Only then is
   `request.form(max_files=1, max_fields=3)` called manually; uploads are closed in `finally`,
-  duplicate/unknown/missing fields are rejected, and non-multipart content types are rejected
-  without reading the body. The body-limit middleware still caps declared/streamed sizes
-  (declared over-limit returns 413 without reading). Anonymous, non-owner and rate-limited
-  requests are verified by ASGI receive-call tests never to consume the body.
+  non-multipart content types are rejected without reading the body, parser-level multipart
+  failures (malformed body/more than one file/more than three fields) return sanitized 400,
+  and semantic field validation errors (duplicate/unknown/missing/wrong-type/overlong fields)
+  return sanitized 422 without echoing passwords. The body-limit middleware still caps
+  declared/streamed sizes (declared over-limit returns 413 without reading). The route
+  documents its required multipart fields (`file` binary, `confirmation`, `password`) and
+  400/401/403/413/415/422/429 responses via `openapi_extra` without reintroducing FastAPI
+  pre-parsed body parameters. Anonymous, non-owner and rate-limited requests are verified by
+  ASGI receive-call tests never to consume the body.
 - **Destructive restore confirmation and re-auth:** replace-only; requires typed `REPLACE`
   exactly and the current account password verified with Argon2id (`verify_password`). Failed
   attempts are throttled by the shared/in-memory limiter keyed by normalized client IP +
@@ -787,42 +792,60 @@ Portable full backups (`GET /api/v1/backup/full`, `GET /api/v1/backup/full/confi
   `household.full_restore_completed` and best-effort `household.full_restore_failed` (fresh
   session after rollback) contain no raw bytes, tokens, passwords or exception payloads.
   Orphan live upload files are reported only as a global count (config/status/manifest
-  warning/header), never by path or content, and are omitted from archives.
+  warning/header), never by path or content, and are omitted from archives; the uploads base
+  is resolved like upload services so a symlinked `WT_UPLOADS_DIR` still scans correctly
+  without exposing resolved paths.
 - **Streaming/limits/zip safety:** archive creation streams to a private temporary ZIP with
   bounded chunks and cleans it up after download; restore upload is copied in chunks to a
   private temp file and capped by middleware + exact archive byte check. Before any live DB or
   uploads mutation the entire archive is validated/staged: **EOCD/Zip64 metadata is
   pre-scanned before `ZipFile`/`infolist()`** so oversized declared entry counts/central
-  directories are rejected without materializing millions of `ZipInfo` objects;
-  corrupt/encrypted/unsupported compression rejected; zip-slip traversal, absolute/drive/
-  backslash/control/dot/reserved paths, duplicate entries, directory/symlink/device entries
-  rejected (offending paths named in errors); entry count, total uncompressed bytes (declared
-  + actual), archive bytes and per-entry/archive compression ratio enforced (zip-bomb guard)
-  with 413; manifest bytes capped by the derived file-count limit and `backup.json` metadata
-  capped by `WT_IMPORT_MAX_BYTES` before in-memory parsing; iterative JSON nesting pre-scan
-  (max 64) plus `RecursionError` handling prevents deep-JSON 500/stack crashes; manifest/
-  format/version, entry set, sizes and SHA-256 checksums verified; missing/extra/duplicate
-  media mappings rejected; media content and sizes validated with the existing image/document
-  validators (magic bytes, MIME match, allowlists, size caps, safe plain text) on both build
-  and restore before writes.
+  directories are rejected without materializing millions of `ZipInfo` objects (central
+  directory capped at `64 KiB + 2048 bytes × entries`; literal EOCD `0xFFFF` = 65,535 entries
+  without a Zip64 locator is accepted then checked against configured limits); corrupt/
+  encrypted/unsupported compression rejected; zip-slip traversal, absolute/drive/backslash/
+  control/dot/reserved paths, duplicate entries, directory/symlink/device entries rejected
+  (offending paths named in errors); entry count, total uncompressed bytes (declared + actual),
+  archive bytes and per-entry/archive compression ratio enforced (zip-bomb guard) with 413;
+  manifest bytes capped by the derived file-count limit and `backup.json` metadata capped by
+  `WT_IMPORT_MAX_BYTES` before in-memory parsing; iterative JSON nesting pre-scan (max 64)
+  plus `RecursionError` handling prevents deep-JSON 500/stack crashes, and the **same max-64
+  nesting rule is enforced on stored ledger JSON at build/preflight** (clear failure before
+  archive creation) so server-generated archives always restore; manifest/format/version,
+  entry set, sizes and SHA-256 checksums verified; missing/extra/duplicate media mappings
+  rejected; media content and sizes validated with the existing image/document validators
+  (magic bytes, MIME match, allowlists, size caps, safe plain text) on both build and restore
+  before writes.
 - **Atomic restore/rollback:** validated files are installed under new random UUID filenames
   with `O_EXCL`/`0600` before the DB transaction starts (so copies do not hold a transaction),
   while DB rows/flushes/commit run in one transaction. File-install or definite commit
   failure rolls back the DB, removes only newly installed files and leaves existing household
   rows/old files and other households' files intact; old files are removed only after a
   confirmed commit. Cleanup runs even if `session.rollback()` raises (session closed); an
-  ambiguous commit acknowledgement is probed through a fresh DB session: committed => keep
-  new files and treat as success, not committed => rollback/cleanup, probe failure => keep
-  new files for reconciliation and return a clear 400 instead of rows pointing to missing
-  files. Cancellation/`BaseException` during spooling, install or commit cleans temp/staging
-  and uncommitted files, preserving only an already-committed result. Temporary upload/staging
-  files/directories are cleaned in all paths.
-- **Worker threads/concurrency:** ZIP pre-scan/extraction, media validation/content checks,
-  hashing/ZIP writing and media installation/cleanup run via `anyio.to_thread.run_sync`; those
-  worker functions never receive or touch the async DB session. Async DB work remains on the
-  event loop. Concurrent operations contend for the bounded worker thread pool and disk/CPU,
-  and SQLite/Postgres write serialization still applies; large archives are CPU/IO intensive
-  but do not block the event loop or hold DB transactions during copies.
+  ambiguous commit acknowledgement is probed through fresh DB sessions repeatedly with a short
+  bounded wait so a late/still-executing commit is detected: committed => keep new files and
+  treat as success; only when every probe succeeds, the failed commit left the session
+  transaction active, and the fresh DB confirms no restored rows/audit exist is it treated as
+  definitely not committed (rollback/cleanup); probe failure, a failed commit that already
+  ended the session transaction (possible lost acknowledgement after server COMMIT), or
+  otherwise unconfirmed outcome => keep new files for reconciliation, return a clear 400
+  instead of rows pointing to missing files, and record a failed audit summary stating the
+  outcome is unconfirmed/manual verification is needed (not "no changes were saved"). Cancellation/
+  `BaseException` during spooling, install or commit cleans temp/staging and uncommitted
+  files, preserving only an already-committed result. Temporary upload/staging files/
+  directories are cleaned in all paths.
+- **No open DB transaction during offload / worker threads/concurrency:** auth and metadata
+  read transactions are ended (rollback after capturing user id/household/actor/email/password
+  hash primitives; no post-rollback ORM lazy loads) before body spooling or offloaded ZIP/
+  validation/staging/media-install work; fresh DB transactions start only for the later
+  restore/audit work after staging/installed files, and media files are never installed inside
+  a transaction. ZIP pre-scan/extraction, media validation/content checks, hashing/ZIP
+  writing, orphan directory scanning and media installation/cleanup run via
+  `anyio.to_thread.run_sync`; those worker functions never receive or touch the async DB
+  session. Async DB work remains on the event loop. Concurrent operations contend for the
+  bounded worker thread pool and disk/CPU, and SQLite/Postgres write serialization still
+  applies; large archives are CPU/IO intensive but do not block the event loop or hold DB
+  transactions during copies.
 - **Scope distinction:** `scripts/backup.sh` / `restore.sh` remain host-level admin backups
   (whole DB + uploads volume, all households, credentials, global settings). The UI full
   backup is per-household and excludes those global/secret scopes.
@@ -874,7 +897,7 @@ IPv4/IPv6 normalization/isolation, `max=0` disabling, dedicated-path pre-auth co
 best-effort post-success reset failure, startup/store initialization, health 503 on shared
 store loss, config URL/prefix/bounds validation and SecretStr masking, and fail-closed 503
 responses without credential/email leakage in bodies or logs.
-`tests/integration/test_full_backup_api.py` (25 tests) covers full ZIP download/restore
+`tests/integration/test_full_backup_api.py` (31 tests) covers full ZIP download/restore
 round trips (images/documents recreated with metadata including `uploaded_by`/`created_at`/
 size/order, old household files removed, other households/files untouched, global metal
 rates/auth/agent tokens unchanged, secrets/other households/global rates absent from
@@ -883,13 +906,19 @@ CSRF + missing sanitized 422, exact `REPLACE` confirmation, current-password ver
 failed-attempt rate limiting with safe failure audits, ASGI receive-counter proof that
 anonymous/member/rate-limited/non-multipart bodies are never read, corrupt/unsafe ZIP entries
 with offending extra paths, EOCD/Zip64 entry-count and central-directory pre-scan tricks,
+literal 65,535-entry legacy EOCD acceptance without Zip64 and configured file-count rejection,
 `WT_IMPORT_MAX_BYTES` metadata cap on build/restore, manifest cap/schema 422/deeply nested
-JSON recursion guards, configured archive/uncompressed/file-count/compression-ratio limits
-and middleware 413, low compression ratio `1` round trip with stored entries, missing/
-unreadable/same-size invalid-content stored media build failures with clear status/errors,
-orphan upload counts/warnings without path/content leaks, ambiguous committed commit
-preservation, rollback-failure cleanup, unverifiable commit preservation, cancellation during
-spool/install/commit temp/staging/file cleanup, worker-thread offload checks, DB commit +
+JSON recursion guards, deep stored-ledger build/preflight max-depth rejection plus normal
+round trip, configured archive/uncompressed/file-count/compression-ratio limits and middleware
+413, low compression ratio `1` round trip with stored entries, missing/unreadable/same-size
+invalid-content stored media build failures with clear status/errors, orphan upload counts/
+warnings without path/content leaks including symlinked uploads base, delayed commit-probe
+visibility success, false-negative probe after a persisted commit preserving files for
+committed rows with "outcome unconfirmed; manual verification" failed audit summary, ambiguous
+committed commit preservation, rollback-failure
+cleanup, unverifiable commit preservation, cancellation during spool/install/commit temp/
+staging/file cleanup, worker-thread offload and no-open-request-transaction assertions during
+build/validation/preflight/install, OpenAPI multipart schema/error responses, DB commit +
 file-install failure rollback, and config bounds).
 `tests/integration/test_security.py` covers: password policy validation, SecretStr masking,
 register/login/change-password policy and compatibility for existing short passwords, cookie

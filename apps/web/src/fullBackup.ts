@@ -46,6 +46,38 @@ export function fullBackupLimitsSummary(limits: FullBackupLimits): string {
   );
 }
 
+export function parseFullBackupDownloadError(bodyText: string): string | null {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && 'detail' in parsed) {
+      const detail = (parsed as { detail?: unknown }).detail;
+      if (typeof detail === 'string' && detail.trim()) return detail.trim();
+      if (Array.isArray(detail)) {
+        const messages = detail
+          .map((item) =>
+            item && typeof item === 'object' && typeof (item as { msg?: unknown }).msg === 'string'
+              ? (item as { msg: string }).msg
+              : '',
+          )
+          .filter(Boolean);
+        if (messages.length > 0) return messages.join(' ');
+      }
+    }
+  } catch {
+    // Not JSON: fall through to a plain-text/HTML error body.
+  }
+  const text = trimmed
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const bounded = text.slice(0, 240);
+  return bounded
+    ? `Could not download the full backup: ${bounded}`
+    : 'Could not download the full backup. Please try again.';
+}
+
 export function orphanUploadWarning(count: number): string | null {
   if (!Number.isFinite(count) || count <= 0) return null;
   const omitted = Math.trunc(count);

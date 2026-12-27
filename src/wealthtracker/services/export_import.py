@@ -107,7 +107,11 @@ from wealthtracker.services import asset_images as asset_images_service
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import entity_documents as entity_documents_service
 from wealthtracker.services.audit import record_activity
-from wealthtracker.services.errors import DomainError, NotFoundError
+from wealthtracker.services.errors import (
+    DomainError,
+    NotFoundError,
+    RestoreOutcomeUnconfirmedError,
+)
 
 ImportMode = Literal["merge", "replace"]
 MAX_OWNER_NAME_LENGTH = 80
@@ -181,11 +185,13 @@ class StagedMediaFile:
 
 
 class MediaRestorePlan:
-    """Validated staged media files installed atomically with a replace import.
+    """Validated staged media files installed before a replace import transaction.
 
     Files are copied into private 0700/0600 targets with O_EXCL before the DB transaction
-    commits. On any DB or filesystem error, ``cleanup_installed`` unlinks only the newly
-    installed files; existing household files are left untouched until commit succeeds.
+    starts so copies never hold a transaction open. On any DB or filesystem error,
+    ``cleanup_installed`` unlinks only the newly installed files; existing household files
+    are left untouched until commit succeeds. ``preserve_installed`` keeps new files for
+    manual reconciliation when a commit acknowledgement is ambiguous/unconfirmed.
     """
 
     def __init__(self, uploads_dir: str | Path, files: list[StagedMediaFile]) -> None:
@@ -269,18 +275,25 @@ class MediaRestorePlan:
         self._install_complete = False
 
 
+_COMMIT_PROBE_ATTEMPTS = 4
+_COMMIT_PROBE_DELAY_SECONDS = 0.05
+
+
 async def _rollback_session_best_effort(session: AsyncSession) -> bool:
-    """Roll back (or close) a request session; never masks the original error."""
+    """Roll back a request session; returns True only when rollback was confirmed.
+
+    A failed rollback still attempts ``session.close()`` to release the connection and
+    returns False; commit-failure handling also requires fresh-session probes to confirm no
+    restored rows/audit before treating a failed commit as not committed.
+    """
     with anyio.CancelScope(shield=True):
         try:
             await session.rollback()
             return True
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 await session.close()
-                return True
-            except Exception:
-                return False
+            return False
     return False
 
 
@@ -305,48 +318,69 @@ async def _rollback_and_cleanup_media(
         await _cleanup_installed_media(media_plan)
 
 
-async def _verify_restore_commit(
+async def _probe_restore_commit_once(
+    household_id: int,
+    completion_event_id: int | None,
+    media_plan: MediaRestorePlan | None,
+) -> bool:
+    """Return True when a fresh DB session sees the restored rows/audit committed."""
+    probe_factory = session_factory()
+    async with probe_factory() as probe:
+        if completion_event_id is not None:
+            found = await probe.scalar(
+                select(ActivityEvent.id).where(
+                    ActivityEvent.id == completion_event_id,
+                    ActivityEvent.household_id == household_id,
+                    ActivityEvent.action == "household.full_restore_completed",
+                )
+            )
+            return found is not None
+        if media_plan is not None and media_plan.files:
+            filenames = [item.filename for item in media_plan.files]
+            image_count = await probe.scalar(
+                select(func.count())
+                .select_from(AssetImage)
+                .where(AssetImage.filename.in_(filenames))
+            )
+            doc_count = await probe.scalar(
+                select(func.count())
+                .select_from(EntityDocument)
+                .where(EntityDocument.filename.in_(filenames))
+            )
+            return (image_count or 0) + (doc_count or 0) > 0
+        return False
+
+
+async def _confirm_restore_commit(
     household_id: int,
     completion_event_id: int | None,
     media_plan: MediaRestorePlan | None,
 ) -> Literal["committed", "not_committed", "unknown"]:
-    """Check whether a commit whose acknowledgement failed actually persisted.
+    """Retry a fresh-session commit probe with a short bounded wait.
 
-    Uses a fresh DB session so an ambiguous connection drop is not treated as rollback. If
-    the probe itself fails, returns ``unknown`` so callers preserve newly installed files
-    instead of deleting files that committed rows may reference.
+    A single immediate absence is not proof of rollback because a commit can still land
+    just after the acknowledgement error. Retry several times with a short sleep and only
+    return ``not_committed`` when every probe succeeded and a fresh DB session confirmed no
+    restored rows/audit exist. Any probe error / unconfirmed outcome returns ``unknown`` so
+    callers preserve newly installed files for reconciliation instead of risking deletion of
+    files referenced by a committed transaction.
     """
-    try:
-        with anyio.CancelScope(shield=True):
-            probe_factory = session_factory()
-            async with probe_factory() as probe:
-                if completion_event_id is not None:
-                    found = await probe.scalar(
-                        select(ActivityEvent.id).where(
-                            ActivityEvent.id == completion_event_id,
-                            ActivityEvent.household_id == household_id,
-                            ActivityEvent.action == "household.full_restore_completed",
-                        )
-                    )
-                    return "committed" if found is not None else "not_committed"
-                if media_plan is not None and media_plan.files:
-                    filenames = [item.filename for item in media_plan.files]
-                    image_count = await probe.scalar(
-                        select(func.count())
-                        .select_from(AssetImage)
-                        .where(AssetImage.filename.in_(filenames))
-                    )
-                    doc_count = await probe.scalar(
-                        select(func.count())
-                        .select_from(EntityDocument)
-                        .where(EntityDocument.filename.in_(filenames))
-                    )
-                    if (image_count or 0) + (doc_count or 0) > 0:
-                        return "committed"
-                return "not_committed"
-    except BaseException:
+    probe_failed = False
+    for attempt in range(_COMMIT_PROBE_ATTEMPTS):
+        try:
+            with anyio.CancelScope(shield=True):
+                if await _probe_restore_commit_once(
+                    household_id, completion_event_id, media_plan
+                ):
+                    return "committed"
+        except Exception:
+            probe_failed = True
+        if attempt < _COMMIT_PROBE_ATTEMPTS - 1:
+            with anyio.CancelScope(shield=True):
+                await anyio.sleep(_COMMIT_PROBE_DELAY_SECONDS)
+    if probe_failed:
         return "unknown"
-    return "unknown"
+    return "not_committed"
 
 
 def _has_real_estate_rate_details(details: object) -> bool:
@@ -1885,14 +1919,17 @@ async def import_payload(
     """Validate and import an export into the current household.
 
     All validation happens before any writes; the import then runs in one transaction and
-    rolls back completely on error. ``media_plan`` is used by the full backup/restore flow
-    to install validated staged image/document files atomically with a replace import;
-    normal JSON imports keep skipping metadata-only attachments.
+    rolls back completely on error. ``media_plan`` is used by the full backup/restore flow:
+    its validated staged image/document files must already have been installed (outside the
+    DB transaction) by ``restore_full_backup`` before this function opens the replace/audit
+    transaction; normal JSON imports keep skipping metadata-only attachments.
     """
     if mode not in ("merge", "replace"):
         raise DomainError("mode must be 'merge' or 'replace'")
     if media_plan is not None and mode != "replace":
         raise DomainError("media restore requires replace mode")
+    if media_plan is not None and not media_plan.is_installed:
+        raise DomainError("media restore files must be installed before the import transaction")
     if payload.format != EXPORT_FORMAT:
         raise DomainError(f"unsupported export format: expected {EXPORT_FORMAT}")
     if payload.version != EXPORT_VERSION:
@@ -2473,27 +2510,27 @@ async def import_payload(
                 },
             )
         await session.flush()
-        if media_plan is not None and not media_plan.is_installed:
-            try:
-                await anyio.to_thread.run_sync(media_plan.install, abandon_on_cancel=False)
-            except OSError as exc:
-                raise DomainError(
-                    "could not store restored upload files; no changes were saved"
-                ) from exc
+        # Capture primitive values before commit/rollback so no ORM attribute is lazily loaded
+        # after an ambiguous rollback (which would raise MissingGreenlet under asyncio).
+        completion_event_id = completion_event.id if completion_event is not None else None
         committed = False
         pending_commit_exception: BaseException | None = None
         try:
             await session.commit()
             committed = True
         except BaseException as commit_exc:
-            rolled_back = await _rollback_session_best_effort(session)
-            if rolled_back:
-                outcome = await _verify_restore_commit(
-                    household_id,
-                    completion_event.id if completion_event is not None else None,
-                    media_plan,
-                )
-            else:
+            # If the failed commit ended the session transaction (for example an
+            # acknowledgement was lost after the server processed COMMIT), even a batch of
+            # no-row probes is not definitive proof of non-commit: treat the outcome as
+            # unconfirmed and preserve installed files rather than risk dangling DB rows.
+            commit_session_ended = not session.in_transaction()
+            await _rollback_session_best_effort(session)
+            outcome = await _confirm_restore_commit(
+                household_id,
+                completion_event_id,
+                media_plan,
+            )
+            if outcome == "not_committed" and commit_session_ended:
                 outcome = "unknown"
             if outcome == "committed":
                 committed = True
@@ -2506,9 +2543,10 @@ async def import_payload(
             else:
                 if media_plan is not None:
                     media_plan.preserve_installed()
-                raise DomainError(
-                    "restore completion could not be confirmed; newly copied files were preserved "
-                    "for reconciliation (run cleanup-uploads if needed)"
+                raise RestoreOutcomeUnconfirmedError(
+                    "Full backup restore completion could not be confirmed; outcome unconfirmed "
+                    "and manual verification is needed before retrying (newly copied files "
+                    "were preserved for reconciliation)"
                 ) from commit_exc
         if not committed:  # pragma: no cover - defensive; commit path raises otherwise
             raise DomainError("import failed; no changes were saved")

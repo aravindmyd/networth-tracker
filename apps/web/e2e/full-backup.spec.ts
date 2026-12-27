@@ -106,6 +106,29 @@ test('download and restore a full backup with images and documents', async ({
   await download.saveAs(zipPath);
   await expect(section.locator('.notice')).toContainText('Full backup download started');
 
+  // A post-preflight download failure is reported in the page (via the hidden iframe)
+  // without navigating the main page to a raw JSON error document.
+  let failedDownloadRequested = false;
+  await page.route(
+    (url) => url.pathname === '/api/v1/backup/full',
+    async (route) => {
+      failedDownloadRequested = true;
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Simulated full backup download failure' }),
+      });
+    },
+    { times: 1 },
+  );
+  await section.getByRole('button', { name: 'Download full backup' }).click();
+  await expect(section.getByRole('alert')).toContainText(
+    'Simulated full backup download failure',
+  );
+  await expect(section.locator('.notice')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/settings(?:#.*)?$/);
+  expect(failedDownloadRequested).toBeTruthy();
+
   // Choose the downloaded archive, then exercise destructive confirmation validation.
   await page.locator('#full-restore-file').setInputFiles(zipPath);
   await section.getByRole('button', { name: 'Restore full backup' }).click();

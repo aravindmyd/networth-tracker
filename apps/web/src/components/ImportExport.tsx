@@ -13,6 +13,7 @@ import {
   FULL_RESTORE_CONFIRMATION,
   fullBackupLimitsSummary,
   orphanUploadWarning,
+  parseFullBackupDownloadError,
   validateFullRestoreForm,
   type FullRestoreField,
 } from '../fullBackup';
@@ -80,6 +81,7 @@ const CSV_IMPORT_MODULES = [
 type CsvImportModule = (typeof CSV_IMPORT_MODULES)[number]['value'];
 
 const IMPORT_NOTICE_KEY = 'wt.importNotice';
+const FULL_DOWNLOAD_FRAME_NAME = 'wt-full-backup-download';
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -222,6 +224,7 @@ export function ImportExportSection() {
   const fullFileInputRef = useRef<HTMLInputElement>(null);
   const fullConfirmRef = useRef<HTMLInputElement>(null);
   const fullPasswordRef = useRef<HTMLInputElement>(null);
+  const fullDownloadFrameRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
     try {
@@ -305,11 +308,18 @@ export function ImportExportSection() {
         );
         return;
       }
-      // Direct same-origin download: the browser writes the ZIP to disk without buffering
-      // it in JS memory; Content-Disposition supplies the filename and the page stays open.
+      // Direct same-origin download into a hidden iframe: the browser streams the ZIP to
+      // disk without JS Blob memory buffering and a post-preflight error response stays out
+      // of the main page (the iframe onLoad handler surfaces its JSON/text detail as an alert).
+      try {
+        // Clear any previous iframe error document so a stale body can never re-surface.
+        fullDownloadFrameRef.current?.contentDocument?.body?.replaceChildren();
+      } catch {
+        // Ignore inaccessible iframe documents; same-origin navigation handles errors.
+      }
       const link = document.createElement('a');
       link.href = api.fullBackupDownloadUrl();
-      link.download = '';
+      link.target = FULL_DOWNLOAD_FRAME_NAME;
       link.rel = 'noopener';
       link.style.display = 'none';
       document.body.appendChild(link);
@@ -326,6 +336,22 @@ export function ImportExportSection() {
     } finally {
       setBusy(null);
     }
+  }
+
+  function handleFullDownloadFrameLoad() {
+    const frame = fullDownloadFrameRef.current;
+    if (!frame) return;
+    let bodyText = '';
+    try {
+      bodyText = frame.contentDocument?.body?.textContent ?? '';
+    } catch {
+      return;
+    }
+    const message = parseFullBackupDownloadError(bodyText);
+    if (!message) return;
+    setBusy(null);
+    setNotice(null);
+    setError(message);
   }
 
   function handleFullFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -608,8 +634,9 @@ export function ImportExportSection() {
               <h4 className="form-subhead">Download full backup</h4>
               <p className="hint transfer-hint">
                 Preflights stored files and limits, then opens a direct same-origin download so
-                your browser streams the ZIP to disk. The server spools a private temporary file
-                and removes it when the download finishes.
+                your browser streams the ZIP to disk. Any post-preflight error is shown here
+                without navigating away. The server spools a private temporary file and removes
+                it when the download finishes.
               </p>
               <div className="form-actions">
                 <button
@@ -1079,6 +1106,15 @@ export function ImportExportSection() {
           </div>
         </div>
       </div>
+      <iframe
+        ref={fullDownloadFrameRef}
+        name={FULL_DOWNLOAD_FRAME_NAME}
+        title="Full backup download"
+        aria-hidden="true"
+        tabIndex={-1}
+        style={{ display: 'none' }}
+        onLoad={handleFullDownloadFrameLoad}
+      />
     </section>
   );
 }

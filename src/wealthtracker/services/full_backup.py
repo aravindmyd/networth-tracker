@@ -12,8 +12,11 @@ Creation and validation stream files with bounded chunks and hard archive/uncomp
 count/compression-ratio limits. Only the authenticated household's metadata/files are
 included; credentials, password hashes, sessions, agent/OAuth tokens and global metal rates
 are never part of the archive. Restore validates and stages everything before touching the
-live database or uploads tree, then installs validated new files with the replace
-transaction and rolls back both on any failure.
+live database or uploads tree, installs validated new files before starting the replace DB
+transaction and rolls back both on any failure. Request/metadata read transactions are ended
+before offloading ZIP/media work to worker threads so no pooled DB connection is held idle in
+a transaction during CPU/disk work; a fresh DB transaction is opened only for the later
+replace/audit commit.
 """
 
 from __future__ import annotations
@@ -85,6 +88,7 @@ _MANIFEST_BYTES_PER_FILE = 1024
 _MAX_CENTRAL_DIR_ENTRY_BYTES = 2048
 _CENTRAL_DIR_OVERHEAD_BYTES = 65536
 _MAX_ARCHIVE_PATH_LENGTH = 500
+_MAX_JSON_NESTING = 64
 _MAX_ZIP_COMMENT = 65535
 _ZIP_EOCD_SIG = b"PK\x05\x06"
 _ZIP64_LOCATOR_SIG = b"PK\x06\x07"
@@ -141,6 +145,24 @@ class _PreparedBackup:
     backup_bytes: bytes
     media: list[_MediaToPack]
     media_entries: list[FullBackupImageMedia | FullBackupDocumentMedia]
+
+
+def _structure_exceeds_depth(value: Any, max_depth: int = _MAX_JSON_NESTING) -> bool:
+    """Iterative dict/list nesting check for in-memory export data before serialization."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                return True
+            stack.extend((child, next_depth) for child in node.values())
+        elif isinstance(node, (list, tuple)):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                return True
+            stack.extend((child, next_depth) for child in node)
+    return False
 
 
 def _format_limit(limit: int) -> str:
@@ -295,9 +317,11 @@ def _count_orphan_upload_files(
     referenced_documents: set[str],
 ) -> int:
     """Count app-named UUID files in storage not referenced by any household metadata."""
-    base = Path(uploads_dir).expanduser()
+    # Resolve the uploads base like upload services so WT_UPLOADS_DIR itself being a symlink
+    # still scans the real storage directory; never expose/resolve paths in the returned count.
+    base = Path(uploads_dir).expanduser().resolve()
     try:
-        if base.is_symlink() or not base.is_dir():
+        if not base.is_dir():
             return 0
         root_entries = list(base.iterdir())
     except OSError:
@@ -564,8 +588,14 @@ async def _referenced_upload_filenames(session: AsyncSession) -> tuple[set[str],
 async def orphan_upload_file_count(
     session: AsyncSession, *, uploads_dir: str | Path
 ) -> int:
-    """Count app-named live upload files not referenced by any household metadata."""
+    """Count app-named live upload files not referenced by any household metadata.
+
+    The reference lookup ends its read transaction before scanning the uploads directory in
+    a worker thread, so no pooled DB connection is held idle during disk I/O.
+    """
     referenced_images, referenced_documents = await _referenced_upload_filenames(session)
+    if session.in_transaction():
+        await session.rollback()
     return await anyio.to_thread.run_sync(
         functools.partial(
             _count_orphan_upload_files,
@@ -775,7 +805,23 @@ async def _collect_full_backup_inputs(
         raise FullBackupError(
             "document metadata is inconsistent; cannot create a complete full backup"
         )
-    backup_bytes = payload.model_dump_json().encode("utf-8")
+    if _structure_exceeds_depth(payload.model_dump(mode="python"), _MAX_JSON_NESTING):
+        raise FullBackupError(
+            "household ledger JSON is too deeply nested to safely create or restore a full "
+            f"backup (maximum JSON nesting depth is {_MAX_JSON_NESTING})"
+        )
+    try:
+        backup_bytes = payload.model_dump_json().encode("utf-8")
+    except ValueError as exc:
+        raise FullBackupError(
+            "household ledger JSON is too deeply nested to safely create or restore a full "
+            f"backup (maximum JSON nesting depth is {_MAX_JSON_NESTING})"
+        ) from exc
+    if _json_exceeds_depth(backup_bytes.decode("utf-8"), _MAX_JSON_NESTING):
+        raise FullBackupError(
+            "household ledger JSON is too deeply nested to safely create or restore a full "
+            f"backup (maximum JSON nesting depth is {_MAX_JSON_NESTING})"
+        )
     return _PreparedBackup(
         backup_bytes=backup_bytes, media=media, media_entries=media_entries
     )
@@ -817,12 +863,16 @@ async def build_full_backup(
 ) -> BuiltFullBackup:
     """Create a streaming-friendly temporary full backup ZIP for one household.
 
-    Async DB reads happen on the event loop; path checks, media content validation, hashing
-    and ZIP writing run together in a worker thread without touching the DB session.
+    Async metadata/reference reads happen on the event loop and their read transaction is
+    ended before offloading path checks, media content validation, hashing and ZIP writing to
+    a worker thread. No DB connection is checked out idle-in-transaction during that work,
+    and worker functions never receive or touch the AsyncSession.
     """
     prepared = await _collect_full_backup_inputs(session, household_id)
     _check_backup_limits_before_write(prepared, settings)
     orphan_count = await orphan_upload_file_count(session, uploads_dir=uploads_dir)
+    if session.in_transaction():
+        await session.rollback()
     fd, temp_name = tempfile.mkstemp(prefix="wt-full-backup-", suffix=".zip")
     os.close(fd)
     temp_path = Path(temp_name)
@@ -858,6 +908,8 @@ async def preflight_full_backup(
         return FullBackupStatusOut(
             ready=False, issues=[str(exc)], orphan_upload_files=orphan_count
         )
+    if session.in_transaction():
+        await session.rollback()
     worker = functools.partial(
         _preflight_backup_inputs,
         prepared,
@@ -968,19 +1020,20 @@ def _prescan_zip_central_directory(archive_file: Path, settings: Settings) -> in
             )
             if disk_no != 0 or cd_disk != 0 or entries_disk != entries_total:
                 raise FullBackupError("multi-disk ZIP archives are not supported")
-            zip64_used = (
-                entries_disk == 0xFFFF
-                or entries_total == 0xFFFF
-                or cd_size == 0xFFFFFFFF
-                or cd_offset == 0xFFFFFFFF
-            )
             locator_offset = eocd_offset - 20
             has_locator = False
             if locator_offset >= 0:
                 locator = _read_at(handle, locator_offset, 20)
                 if locator[:4] == _ZIP64_LOCATOR_SIG:
                     has_locator = True
-            if zip64_used and not has_locator:
+            # EOCD 0xFFFF/0xFFFFFFFF values can be literal legacy values without a Zip64
+            # locator (e.g. Python zipfile writes 65,535 entries using EOCD 0xFFFF and no
+            # Zip64 record). Accept literal 0xFFFF entry counts when no locator exists, then
+            # enforce configured file-count/central-directory bounds below. Only 64-bit
+            # size/offset sentinels require Zip64.
+            if not has_locator and (
+                cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF
+            ):
                 raise FullBackupError("invalid Zip64 end-of-central-directory metadata")
             cd_end_limit = eocd_offset
             if has_locator:
@@ -1151,7 +1204,7 @@ def _extract_zip_entry(
         )
 
 
-def _json_exceeds_depth(text: str, max_depth: int = 64) -> bool:
+def _json_exceeds_depth(text: str, max_depth: int = _MAX_JSON_NESTING) -> bool:
     """Iterative nesting pre-scan so deeply nested JSON never reaches the C parser stack."""
     depth = 0
     in_string = False
@@ -1711,11 +1764,15 @@ async def restore_full_backup(
 ) -> ImportResult:
     """Validate/stage a full backup ZIP, then atomically replace this household's data.
 
-    Filesystem/ZIP validation, extraction, media validation, hashing and installation run in
-    worker threads; no AsyncSession is ever touched from those threads. Validated files are
-    installed before the DB transaction starts so the transaction is not held open during
-    media copies, then rolled back/cleaned on any failure or cancellation.
+    Any pending request/auth read transaction is ended first. Filesystem/ZIP validation,
+    extraction, media validation, hashing and installation run in worker threads; no
+    AsyncSession is ever touched from those threads and no pooled connection is checked out
+    idle-in-transaction during that work. Validated files are installed before a fresh DB
+    transaction starts for the replace/audit commit, then rolled back/cleaned on any failure
+    or cancellation (preserving files only when commit outcome is ambiguous/unconfirmed).
     """
+    if session.in_transaction():
+        await session.rollback()
     staging_dir = Path(tempfile.mkdtemp(prefix="wt-full-restore-"))
     try:
         os.chmod(staging_dir, 0o700)
