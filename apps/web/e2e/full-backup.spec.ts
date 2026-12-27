@@ -182,24 +182,25 @@ test('download and restore a full backup with images and documents', async ({
   });
   expect(markerResponse.ok(), await markerResponse.text()).toBeTruthy();
 
+  let restoreStatus = 0;
+  let restoreBody: unknown = null;
+  await page.route(
+    (url) => url.pathname === '/api/v1/restore/full',
+    async (route) => {
+      const response = await route.fetch();
+      const text = await response.text();
+      restoreStatus = response.status();
+      try {
+        restoreBody = JSON.parse(text);
+      } catch {
+        restoreBody = text;
+      }
+      await route.fulfill({ response, body: text });
+    },
+  );
   await page.locator('#full-restore-confirm').fill('REPLACE');
   await page.locator('#full-restore-password').fill(password);
-  const restoreResponsePromise = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/api/v1/restore/full') &&
-      response.request().method() === 'POST',
-  );
   await section.getByRole('button', { name: 'Restore full backup' }).click();
-  const restoreResponse = await restoreResponsePromise;
-  const restoreBody = (await restoreResponse.json()) as {
-    mode: string;
-    imported: Record<string, number>;
-  };
-  expect(restoreResponse.status(), JSON.stringify(restoreBody)).toBe(200);
-  expect(restoreBody).toMatchObject({
-    mode: 'replace',
-    imported: { asset_images: 1, entity_documents: 1 },
-  });
 
   // The page reloads household data and shows the restore summary notice.
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible({
@@ -208,6 +209,11 @@ test('download and restore a full backup with images and documents', async ({
   await expect(page.locator('#import-export .notice')).toContainText(
     'Full backup restored:',
   );
+  expect(restoreStatus, JSON.stringify(restoreBody)).toBe(200);
+  expect(restoreBody).toMatchObject({
+    mode: 'replace',
+    imported: { asset_images: 1, entity_documents: 1 },
+  });
 
   const assetsAfter = await apiGetJson<AssetRow[]>(page, '/api/v1/assets?status=all');
   expect(assetsAfter.some((row) => row.name === markerName)).toBeFalsy();
