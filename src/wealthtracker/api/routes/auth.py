@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
@@ -19,16 +19,17 @@ from wealthtracker.auth.passwords import (
     verify_password,
 )
 from wealthtracker.auth.rate_limit import (
+    invite_accept_limiter,
     login_rate_limiter,
     normalize_client_ip,
     password_reset_confirm_limiter,
     password_reset_request_limiter,
 )
-from wealthtracker.auth.tokens import generate_token, hash_token
 from wealthtracker.config import Settings
 from wealthtracker.models import Household, Owner, User, UserSession
 from wealthtracker.schemas import (
     AuthOut,
+    InviteAcceptRequest,
     LoginRequest,
     PasswordChange,
     PasswordResetConfirm,
@@ -39,6 +40,7 @@ from wealthtracker.schemas import (
     UserOut,
 )
 from wealthtracker.services import accounts as accounts_service
+from wealthtracker.services import invites as invites_service
 from wealthtracker.services import password_reset as password_reset_service
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -54,20 +56,13 @@ def _login_limiter_key(request: Request, email: str) -> str:
 def _issue_session(
     session: AsyncSession, user: User, request: Request
 ) -> tuple[str, str, int]:
-    token = generate_token()
-    csrf = generate_token()
-    ttl_seconds = settings.session_ttl_days * 24 * 3600
-    session.add(
-        UserSession(
-            user_id=user.id,
-            token_hash=hash_token(token),
-            csrf_token=csrf,
-            expires_at=datetime.now(UTC) + timedelta(seconds=ttl_seconds),
-            ip=request.client.host if request.client else None,
-            user_agent=(request.headers.get("user-agent") or "")[:255] or None,
-        )
+    return accounts_service.issue_user_session(
+        session,
+        user,
+        settings=settings,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
     )
-    return token, csrf, ttl_seconds
 
 
 def _auth_response(response: Response, user: User, csrf: str, token: str, ttl: int) -> AuthOut:
@@ -192,6 +187,38 @@ async def confirm_password_reset(
     return PasswordResetOut(message=password_reset_service.RESET_CONFIRM_MESSAGE)
 
 
+@router.post("/accept-invite", response_model=AuthOut)
+async def accept_invite(
+    payload: InviteAcceptRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> AuthOut:
+    limiter_key = normalize_client_ip(request.client.host if request.client else None)
+    decision = await invite_accept_limiter.hit(
+        limiter_key,
+        max_requests=settings.invite_accept_max_attempts,
+        window_seconds=settings.invite_rate_limit_window_seconds,
+    )
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many invite attempts. Try again later.",
+            headers={"Retry-After": str(decision.retry_after or 1)},
+        )
+    user, token, csrf, ttl = await invites_service.accept_invite(
+        session,
+        settings,
+        payload.token,
+        payload.name,
+        payload.password.get_secret_value(),
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    await invite_accept_limiter.reset_best_effort(limiter_key)
+    return _auth_response(response, user, csrf, token, ttl)
+
+
 @router.post("/login", response_model=AuthOut)
 async def login(
     payload: LoginRequest,
@@ -213,7 +240,7 @@ async def login(
             headers={"Retry-After": str(decision.retry_after or 1)},
         )
     password = payload.password.get_secret_value()
-    user = await session.scalar(select(User).where(User.email == email))
+    user = await accounts_service.lock_user_by_email_for_update(session, email)
     candidate_hash = user.password_hash if user is not None else DUMMY_PASSWORD_HASH
     password_ok = verify_password(password, candidate_hash)
     if user is None or not user.active or not password_ok:

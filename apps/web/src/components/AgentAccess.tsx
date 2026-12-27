@@ -122,11 +122,18 @@ function RevokeConfirmPanel({
   );
 }
 
-export function AgentAccessSection() {
+export function AgentAccessSection({
+  isOwner = true,
+}: {
+  isOwner?: boolean;
+} = {}) {
   const { data: oauthTokens, loading: oauthLoading, error: oauthError, reload: reloadOAuth } =
     useApi<OAuthToken[]>(() => api.listOAuthTokens(), []);
   const { data: agentTokens, loading: agentLoading, error: agentError, reload: reloadAgent } =
-    useApi<AgentToken[]>(() => api.listAgentTokens(), []);
+    useApi<AgentToken[]>(
+      () => (isOwner ? api.listAgentTokens() : Promise.resolve([])),
+      [isOwner],
+    );
 
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -334,9 +341,9 @@ export function AgentAccessSection() {
     <section className="section" id="agent">
       <h2 className="serif">Agent access</h2>
       <p className="section-intro muted">
-        Connect AI agents to this household through the Model Context Protocol (MCP) or the
-        REST API. Review and revoke MCP OAuth grants, and create scoped REST agent tokens that
-        are shown in full only once.
+        {isOwner
+          ? 'Connect AI agents to this household through the Model Context Protocol (MCP) or the REST API. Review and revoke MCP OAuth grants, and create scoped REST agent tokens that are shown in full only once.'
+          : 'Review and revoke the MCP OAuth grants approved for your account.'}
       </p>
 
       <dl className="kv settings-kv agent-endpoints">
@@ -547,7 +554,8 @@ export function AgentAccessSection() {
         )}
       </div>
 
-      <div className="agent-block" aria-labelledby="agent-tokens-heading">
+      {isOwner ? (
+        <div className="agent-block" aria-labelledby="agent-tokens-heading">
         <div className="agent-block-head">
           <div>
             <h3 className="serif form-subhead" id="agent-tokens-heading">
@@ -752,6 +760,12 @@ export function AgentAccessSection() {
           </RevokeConfirmPanel>
         )}
       </div>
+      ) : (
+        <p className="hint agent-note">
+          REST agent tokens can be created and managed by household owners only.
+        </p>
+      )}
+
     </section>
   );
 }

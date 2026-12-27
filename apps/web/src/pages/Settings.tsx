@@ -21,6 +21,7 @@ import {
 import { useAuth } from '../auth';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
+import { MembersAccessSection } from '../components/MembersAccess';
 import {
   ErrorBlock,
   ErrorNote,
@@ -39,6 +40,7 @@ import {
   paiseToRupeesInput,
   rupeesToPaise,
 } from '../format';
+import { isOwnerRole } from '../invite';
 import { roleLabel } from '../labels';
 import { useApi } from '../useApi';
 
@@ -54,6 +56,7 @@ type MetalValues = Record<MetalRateKey, string>;
 
 const SETTINGS_SECTIONS = [
   { id: 'household', label: 'Household' },
+  { id: 'members', label: 'Members & access' },
   { id: 'owners', label: 'Family members' },
   { id: 'views', label: 'Custom views' },
   { id: 'income', label: 'Monthly income' },
@@ -82,6 +85,7 @@ export default function SettingsPage() {
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const isOwner = isOwnerRole(user?.role);
   const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id);
   const navRef = useRef<HTMLElement>(null);
   const activeNavRef = useRef<HTMLAnchorElement | null>(null);
@@ -223,11 +227,22 @@ export default function SettingsPage() {
         </dl>
       </section>
 
-      <OwnersSection />
-      <CustomViewsSection />
+      <MembersAccessSection isOwner={isOwner} />
+      <OwnersSection isOwner={isOwner} />
+      <CustomViewsSection isOwner={isOwner} />
       <IncomeSection />
-      <MetalRatesSection />
-      <ImportExportSection />
+      <MetalRatesSection isOwner={isOwner} />
+      {isOwner ? (
+        <ImportExportSection />
+      ) : (
+        <section className="section" id="import-export">
+          <h2 className="serif">Import &amp; export</h2>
+          <p className="section-intro muted">
+            Only household owners can export backups or import data. CSV import templates remain
+            available from the API for authenticated members.
+          </p>
+        </section>
+      )}
       <SessionsSection
         onSignOut={handleLogout}
         loggingOut={loggingOut}
@@ -235,7 +250,7 @@ export default function SettingsPage() {
       />
       <ChangePasswordSection />
 
-      <AgentAccessSection />
+      <AgentAccessSection isOwner={isOwner} />
     </div>
   );
 }
@@ -597,7 +612,7 @@ function SessionsSection({
   );
 }
 
-function OwnersSection() {
+function OwnersSection({ isOwner }: { isOwner: boolean }) {
   const { data: owners, loading, error, reload } = useApi(() => api.listOwners(), []);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -659,7 +674,7 @@ function OwnersSection() {
         Owners are the people (or “Joint”) you can assign assets, loans, insurance policies and
         income to. Active owners appear in the global Household / member selector shown above
         every page; group a few members in Custom views below for a combined view. Separate
-        sign-in accounts for family members are not available yet.
+        sign-in accounts are managed in Members &amp; access above.
       </p>
       {loading ? (
         <Loading label="Loading family members…" />
@@ -676,51 +691,57 @@ function OwnersSection() {
               >
                 <span>{owner.name}</span>
                 <span className="tag">{owner.active ? 'Active' : 'Inactive'}</span>
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  onClick={() => void toggle(owner)}
-                  disabled={rowBusy === owner.id || (owner.active && activeCount <= 1)}
-                  title={
-                    owner.active && activeCount <= 1 ? 'At least one active owner is needed' : undefined
-                  }
-                >
-                  {rowBusy === owner.id ? 'Saving…' : owner.active ? 'Deactivate' : 'Reactivate'}
-                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() => void toggle(owner)}
+                    disabled={rowBusy === owner.id || (owner.active && activeCount <= 1)}
+                    title={
+                      owner.active && activeCount <= 1 ? 'At least one active owner is needed' : undefined
+                    }
+                  >
+                    {rowBusy === owner.id ? 'Saving…' : owner.active ? 'Deactivate' : 'Reactivate'}
+                  </button>
+                )}
               </div>
             ))}
           </div>
-          <form className="form settings-form" onSubmit={handleAdd} noValidate>
-            <Field
-              label="Add family member"
-              htmlFor="owner-name"
-              hint="For example a spouse, parent, or Joint for shared ownership."
-            >
-              <input
-                id="owner-name"
-                className="input"
-                type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="e.g. Family member"
-                autoComplete="off"
-              />
-            </Field>
-            {formError && <ErrorNote message={formError} />}
-            {notice && <Notice>{notice}</Notice>}
-            <div className="form-actions">
-              <button type="submit" className="btn" disabled={busy}>
-                {busy ? 'Adding…' : 'Add family member'}
-              </button>
-            </div>
-          </form>
+          {isOwner ? (
+            <form className="form settings-form" onSubmit={handleAdd} noValidate>
+              <Field
+                label="Add family member"
+                htmlFor="owner-name"
+                hint="For example a spouse, parent, or Joint for shared ownership."
+              >
+                <input
+                  id="owner-name"
+                  className="input"
+                  type="text"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="e.g. Family member"
+                  autoComplete="off"
+                />
+              </Field>
+              {formError && <ErrorNote message={formError} />}
+              {notice && <Notice>{notice}</Notice>}
+              <div className="form-actions">
+                <button type="submit" className="btn" disabled={busy}>
+                  {busy ? 'Adding…' : 'Add family member'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="hint">Only household owners can add or change family member labels.</p>
+          )}
         </>
       )}
     </section>
   );
 }
 
-function CustomViewsSection() {
+function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
   const { data, loading, error, reload } = useApi<{ owners: Owner[]; views: CustomView[] }>(
     async () => {
       const [owners, views] = await Promise.all([api.listOwners(), api.listViews()]);
@@ -863,29 +884,31 @@ function CustomViewsSection() {
                     <div className="row-title">{view.name}</div>
                     <div className="row-meta muted">{view.members.join(' + ')}</div>
                   </div>
-                  <span style={{ display: 'flex', gap: 14, whiteSpace: 'nowrap' }}>
-                    <button type="button" className="lnk-btn" onClick={() => startEdit(view)}>
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="lnk-btn"
-                      onClick={() => {
-                        setNotice(null);
-                        setRowError(null);
-                        setConfirmId(view.id);
-                        setEditingId(null);
-                      }}
-                    >
-                      Remove
-                    </button>
-                  </span>
+                  {isOwner && (
+                    <span style={{ display: 'flex', gap: 14, whiteSpace: 'nowrap' }}>
+                      <button type="button" className="lnk-btn" onClick={() => startEdit(view)}>
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="lnk-btn"
+                        onClick={() => {
+                          setNotice(null);
+                          setRowError(null);
+                          setConfirmId(view.id);
+                          setEditingId(null);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
           )}
 
-          {confirmView && (
+          {isOwner && confirmView && (
             <section className="panel">
               <h3 className="serif form-subhead">Remove view &ldquo;{confirmView.name}&rdquo;?</h3>
               <p className="panel-intro">
@@ -916,6 +939,7 @@ function CustomViewsSection() {
             </section>
           )}
 
+          {isOwner ? (
           <form className="form settings-form views-form" onSubmit={handleSubmit} noValidate>
             <h3 className="serif form-subhead">
               {editingId !== null ? 'Edit view' : 'Add a view'}
@@ -972,6 +996,9 @@ function CustomViewsSection() {
               )}
             </div>
           </form>
+          ) : (
+            <p className="hint">Only household owners can create or edit custom views.</p>
+          )}
         </>
       )}
     </section>
@@ -1135,7 +1162,7 @@ function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] })
   );
 }
 
-function MetalRatesSection() {
+function MetalRatesSection({ isOwner }: { isOwner: boolean }) {
   const [latest, setLatest] = useState<MetalRates | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1264,25 +1291,28 @@ function MetalRatesSection() {
               </>
             ) : (
               <p className="muted metal-empty">
-                No metal rates recorded yet. Refresh live rates or save a manual override below.
+                No metal rates recorded yet.{' '}
+                {isOwner ? 'Refresh live rates or save a manual override below.' : 'An owner can refresh rates.'}
               </p>
             )}
           </div>
 
-          <div className="form-actions" style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => void refreshLive()}
-              disabled={refreshing}
-            >
-              {refreshing ? 'Refreshing…' : 'Refresh live rates now'}
-            </button>
-          </div>
-          {refreshError && <ErrorNote message={refreshError} />}
-          {refreshNotice && <Notice>{refreshNotice}</Notice>}
+          {isOwner ? (
+            <>
+              <div className="form-actions" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => void refreshLive()}
+                  disabled={refreshing}
+                >
+                  {refreshing ? 'Refreshing…' : 'Refresh live rates now'}
+                </button>
+              </div>
+              {refreshError && <ErrorNote message={refreshError} />}
+              {refreshNotice && <Notice>{refreshNotice}</Notice>}
 
-          <form className="form metal-form" onSubmit={handleSubmit} noValidate>
+              <form className="form metal-form" onSubmit={handleSubmit} noValidate>
             <h3 className="serif form-subhead">Manual override</h3>
             <p className="hint form-hint">
               Enter rates in rupees per gram. Leave a field blank to clear that rate. At least one
@@ -1312,12 +1342,16 @@ function MetalRatesSection() {
             </div>
             {formError && <ErrorNote message={formError} />}
             {notice && <Notice>{notice}</Notice>}
-            <div className="form-actions">
-              <button type="submit" className="btn-quiet" disabled={busy}>
-                {busy ? 'Saving rates…' : 'Save metal rates'}
-              </button>
-            </div>
-          </form>
+                <div className="form-actions">
+                  <button type="submit" className="btn-quiet" disabled={busy}>
+                    {busy ? 'Saving rates…' : 'Save metal rates'}
+                  </button>
+                </div>
+              </form>
+            </>
+          ) : (
+            <p className="hint">Only household owners can refresh or override metal rates.</p>
+          )}
         </>
       )}
     </section>

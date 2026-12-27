@@ -6175,3 +6175,74 @@ a.reminder-row:hover .reminder-title {
     align-items: flex-start;
   }
 }
+
+
+/* --- Household members & invites --- */
+
+.members-invite-form {
+  max-width: 820px;
+  margin-top: 18px;
+}
+
+.members-invite-form .form-subhead {
+  margin: 0;
+}
+
+.members-invite-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 280px);
+  align-items: start;
+}
+
+.members-block {
+  margin-top: 28px;
+}
+
+.members-block .form-subhead {
+  margin: 0 0 10px;
+}
+
+.members-list,
+.invites-list {
+  max-width: 900px;
+  margin-top: 12px;
+}
+
+.member-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+}
+
+.member-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.member-title-row .row-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 14px;
+}
+
+@media (max-width: 640px) {
+  .members-invite-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .member-row {
+    grid-template-columns: 1fr;
+    row-gap: 10px;
+  }
+
+  .member-actions {
+    justify-content: flex-start;
+  }
+}

@@ -4,6 +4,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { OfflineNotice } from './components/OfflineNotice';
 import { OwnerFilterProvider } from './ownerFilter';
+import AcceptInvitePage from './pages/AcceptInvite';
 import AssetDetailPage from './pages/AssetDetail';
 import AssetsPage from './pages/Assets';
 import BusinessDetailPage from './pages/BusinessDetail';
@@ -50,6 +51,7 @@ export default function App() {
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/accept-invite" element={<AcceptInvitePage />} />
             <Route element={<RequireAuth />}>
               <Route path="/oauth/consent" element={<OAuthConsentPage />} />
               <Route

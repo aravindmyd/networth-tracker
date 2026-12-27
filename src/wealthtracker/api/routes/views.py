@@ -5,8 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.api.deps import get_current_household, get_session
-from wealthtracker.models import CustomView
+from wealthtracker.api.deps import get_current_household, get_current_owner, get_session
+from wealthtracker.models import CustomView, User
 from wealthtracker.schemas import CustomViewCreate, CustomViewOut, CustomViewUpdate
 from wealthtracker.services import views as views_service
 
@@ -24,27 +24,27 @@ async def list_views(
 @router.post("", response_model=CustomViewOut)
 async def create_view(
     payload: CustomViewCreate,
-    household_id: int = Depends(get_current_household),
+    owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> CustomView:
-    return await views_service.create_view(session, household_id, payload)
+    return await views_service.create_view(session, owner.household_id, payload, actor=owner.email)
 
 
 @router.patch("/{view_id}", response_model=CustomViewOut)
 async def update_view(
     view_id: int,
     payload: CustomViewUpdate,
-    household_id: int = Depends(get_current_household),
+    owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> CustomView:
-    return await views_service.update_view(session, view_id, household_id, payload)
+    return await views_service.update_view(session, view_id, owner.household_id, payload, actor=owner.email)
 
 
 @router.delete("/{view_id}")
 async def delete_view(
     view_id: int,
-    household_id: int = Depends(get_current_household),
+    owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, str]:
-    await views_service.remove_view(session, view_id, household_id)
+    await views_service.remove_view(session, view_id, owner.household_id, actor=owner.email)
     return {"status": "removed"}

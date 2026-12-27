@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "3c9f2a7b1d4e"
-HEAD = "d2e8f4a1c6b9"  # latest head (adds entity documents)
+HEAD = "f4b1c9d2e7a3"  # latest head (adds household invites)
 
 
 def _config() -> Config:

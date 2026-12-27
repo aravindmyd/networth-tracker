@@ -64,7 +64,11 @@ async def _validated_members(
 
 
 async def create_view(
-    session: AsyncSession, household_id: int, payload: CustomViewCreate
+    session: AsyncSession,
+    household_id: int,
+    payload: CustomViewCreate,
+    *,
+    actor: str | None = None,
 ) -> CustomView:
     name = await _validated_name(session, household_id, payload.name)
     members = await _validated_members(session, household_id, payload.members)
@@ -78,13 +82,19 @@ async def create_view(
         summary=f"Custom view {view.name} added ({', '.join(members)})",
         entity_type="custom_view",
         entity_id=view.id,
+        actor=actor,
     )
     await session.commit()
     return view
 
 
 async def update_view(
-    session: AsyncSession, view_id: int, household_id: int, payload: CustomViewUpdate
+    session: AsyncSession,
+    view_id: int,
+    household_id: int,
+    payload: CustomViewUpdate,
+    *,
+    actor: str | None = None,
 ) -> CustomView:
     view = await get_view(session, view_id, household_id)
     data = payload.model_dump(exclude_unset=True)
@@ -100,12 +110,19 @@ async def update_view(
         summary=f"Custom view {view.name} updated",
         entity_type="custom_view",
         entity_id=view.id,
+        actor=actor,
     )
     await session.commit()
     return view
 
 
-async def remove_view(session: AsyncSession, view_id: int, household_id: int) -> None:
+async def remove_view(
+    session: AsyncSession,
+    view_id: int,
+    household_id: int,
+    *,
+    actor: str | None = None,
+) -> None:
     view = await get_view(session, view_id, household_id)
     name = view.name
     await session.delete(view)
@@ -116,6 +133,7 @@ async def remove_view(session: AsyncSession, view_id: int, household_id: int) ->
         summary=f"Custom view {name} removed",
         entity_type="custom_view",
         entity_id=view_id,
+        actor=actor,
     )
     await session.commit()
 

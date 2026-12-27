@@ -661,6 +661,8 @@ LoginRateLimiter = RateLimiter
 login_rate_limiter = RateLimiter("login")
 password_reset_request_limiter = RateLimiter("password-reset-request")
 password_reset_confirm_limiter = RateLimiter("password-reset-confirm")
+invite_create_limiter = RateLimiter("invite-create")
+invite_accept_limiter = RateLimiter("invite-accept")
 api_rate_limiter = RateLimiter("api")
 api_token_rate_limiter = RateLimiter("api-token")
 
@@ -679,6 +681,8 @@ __all__ = [
     "close_rate_limit_store",
     "get_rate_limit_store",
     "initialize_rate_limit_store",
+    "invite_accept_limiter",
+    "invite_create_limiter",
     "login_rate_limiter",
     "normalize_client_ip",
     "password_reset_confirm_limiter",

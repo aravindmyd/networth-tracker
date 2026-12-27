@@ -110,6 +110,22 @@ async def get_current_user(pair: tuple[User, UserSession] = Depends(get_current_
     return pair[0]
 
 
+def require_owner(user: User) -> User:
+    """Return ``user`` when it is an active household owner, else raise 403."""
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    return user
+
+
+async def get_current_owner(user: User = Depends(get_current_user)) -> User:
+    """Session-cookie owner dependency for household administration routes.
+
+    Cookie-only (bearer agent tokens cannot manage household administration) and active
+    (``get_current_session`` rejects inactive users before this dependency runs).
+    """
+    return require_owner(user)
+
+
 async def get_current_household(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -196,5 +212,7 @@ __all__ = [
     "get_current_session",
     "resolve_session_user",
     "get_current_user",
+    "require_owner",
+    "get_current_owner",
     "get_current_household",
 ]

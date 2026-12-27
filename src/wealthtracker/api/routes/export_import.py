@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.api.deps import get_current_user, get_session
+from wealthtracker.api.deps import get_current_owner, get_current_user, get_session
 from wealthtracker.models import User
 from wealthtracker.schemas import CsvImportResult, ExportPayload, ImportResult
 from wealthtracker.services import csv_import as csv_import_service
@@ -36,7 +36,7 @@ _CSV_IMPORT_REQUEST_BODY = {
 @router.get("/export", response_model=ExportPayload)
 async def export_household(
     response: Response,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> ExportPayload:
     """Download a full, versioned JSON backup of the current household."""
@@ -51,7 +51,7 @@ async def export_household(
 @router.get("/export/{module}.csv")
 async def export_module(
     module: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Download one module as a UTF-8 CSV (amounts are integer paise)."""
@@ -91,7 +91,7 @@ async def import_module_csv(
     module: str,
     request: Request,
     dry_run: bool = True,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> CsvImportResult:
     """Validate (dry-run, default) or atomically import one module CSV.
@@ -120,7 +120,7 @@ async def import_household(
     payload: ExportPayload,
     mode: Literal["merge", "replace"] = "merge",
     confirm: str | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> ImportResult:
     """Import a previously exported JSON backup.

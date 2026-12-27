@@ -34,6 +34,7 @@ npm run generate:api  # export openapi.json from FastAPI + regenerate src/genera
 npm run check:api     # verify snapshot vs FastAPI app AND generated TS (needs backend Python)
 npm run check:api:types  # verify generated TS vs committed openapi.json (Node-only)
 npm run test:api      # snapshot/generated-contract/alias guard tests (Node)
+npm run test:invite   # household invite helper tests (role/email/link/status/accept-form)
 npm run test:navigation  # safe next-route navigation tests
 npm run test:sw     # service-worker cache/offline policy tests (Node)
 npm run test:chart  # net-worth chart scale + nearest-point tests (Node)
@@ -62,9 +63,11 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 - `src/useApi.ts` — small loading/error/reload hook
 - `src/components/` — shell (`Layout`), chart, activity feed, `ErrorBoundary`, `OfflineNotice`,
   metal/deposit fields, shared UI primitives
-- `src/pages/` — Login, Register, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
-  Insurance, Businesses, BusinessDetail, History, Settings (owners, views, income, metal
-  override, change password)
+- `src/invite.ts` — pure invite-link/token/email-summary/accept-form helpers
+- `src/components/MembersAccess.tsx` — Settings → Members & access owner invite/user/role/session UI (read-only note for members)
+- `src/pages/` — Login, Register, ForgotPassword, ResetPassword, AcceptInvite, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
+  Insurance, Businesses, BusinessDetail, History, Notifications, Settings (members & access, owners, views, income, metal
+  override, sessions, change password, agent access), OAuthConsent
 - `src/styles.css` + `src/theme.css` — base primitives and the active clean theme (see
   [`docs/DESIGN_GUIDE.md`](../../docs/DESIGN_GUIDE.md))
 - `public/` — PWA manifest, icons, `offline.html` and plain-JS `sw.js` template (copied to `dist/`)
@@ -72,7 +75,7 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 - `scripts/run-e2e.mjs` — builds the SPA, starts FastAPI on a free loopback port with temp SQLite/uploads and runs Playwright, then cleans up
 - `scripts/generate-api.mjs` — regenerates/checks `openapi.json`-derived contracts with `swagger-typescript-api`
 - `playwright.config.ts` + `e2e/` — Playwright config/fixtures and specs (`setup`, desktop `chromium`, `mobile-chromium`); auth state/reports/traces are gitignored
-- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary, deposit and API-contract tests (`npm test` runs all); `tests/types/apiContract.ts` is a compile-time policy-enum/dictionary guard included by `tsconfig.json`
+- `tests/` — Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary, deposit, API-contract and invite tests (`npm test` runs all); `tests/types/apiContract.ts` is a compile-time enum/nullability/dictionary guard included by `tsconfig.json`
 
 ## Browser E2E
 

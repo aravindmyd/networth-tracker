@@ -411,7 +411,14 @@ class GlobalBodyLimitMiddleware(_BodyLimitMiddleware):
 
 
 _SENSITIVE_SPA_PATHS = frozenset(
-    {"/login", "/register", "/forgot-password", "/reset-password", "/oauth/consent"}
+    {
+        "/login",
+        "/register",
+        "/forgot-password",
+        "/reset-password",
+        "/accept-invite",
+        "/oauth/consent",
+    }
 )
 
 
@@ -449,7 +456,7 @@ def _apply_security_headers(settings: Settings, request, response):
     headers.setdefault("X-Frame-Options", "DENY")
     referrer_policy = (
         "no-referrer"
-        if request.url.path.rstrip("/") == "/reset-password"
+        if request.url.path.rstrip("/") in {"/reset-password", "/accept-invite"}
         else "strict-origin-when-cross-origin"
     )
     headers.setdefault("Referrer-Policy", referrer_policy)

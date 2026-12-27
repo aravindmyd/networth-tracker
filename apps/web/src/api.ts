@@ -308,6 +308,30 @@ export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;
 export type Session = RequiredFields<OpenApi.SessionOut>;
 export type Owner = RequiredFields<OpenApi.OwnerOut>;
+export type HouseholdRole = 'owner' | 'member';
+export type HouseholdUser = ReplaceField<
+  RequiredFields<OpenApi.HouseholdUserOut>,
+  'role',
+  HouseholdRole
+>;
+type HouseholdUserUpdateContract = RequiredFields<OpenApi.HouseholdUserUpdate>;
+export type HouseholdUserUpdate = Partial<{
+  role: Exclude<HouseholdUserUpdateContract['role'], null>;
+  active: Exclude<HouseholdUserUpdateContract['active'], null>;
+}>;
+export type HouseholdInvite = ReplaceField<
+  RequiredFields<OpenApi.InviteOut>,
+  'role',
+  HouseholdRole
+>;
+export type HouseholdInviteCreated = ReplaceField<
+  RequiredFields<OpenApi.InviteCreatedOut>,
+  'role',
+  HouseholdRole
+>;
+export type HouseholdInviteInput = OpenApi.InviteCreate;
+export type InviteAcceptInput = OpenApi.InviteAcceptRequest;
+export type SessionRevokeResult = RequiredFields<OpenApi.SessionRevokeOut>;
 
 /** OAuth management endpoint returns dicts rather than a Pydantic model; keep explicit. */
 export interface OAuthToken {
@@ -543,6 +567,12 @@ export const api = {
       body,
       handle401: false,
     }),
+  acceptInvite: (body: InviteAcceptInput) =>
+    request<AuthOut>('/auth/accept-invite', {
+      method: 'POST',
+      body,
+      handle401: false,
+    }),
   listSessions: () => request<Session[]>('/auth/sessions'),
   revokeSession: (id: number) =>
     request<{ status: string }>(`/auth/sessions/${id}`, { method: 'DELETE' }),
@@ -582,6 +612,20 @@ export const api = {
     request<Owner>('/owners', { method: 'POST', body: { name } satisfies OpenApi.OwnerCreate }),
   updateOwner: (id: number, body: OpenApi.OwnerUpdate) =>
     request<Owner>(`/owners/${id}`, { method: 'PATCH', body }),
+
+  // Household users & invites (owner administration)
+  listHouseholdUsers: () => request<HouseholdUser[]>('/household/users'),
+  updateHouseholdUser: (id: number, body: HouseholdUserUpdate) =>
+    request<HouseholdUser>(`/household/users/${id}`, { method: 'PATCH', body }),
+  revokeHouseholdUserSessions: (id: number) =>
+    request<SessionRevokeResult>(`/household/users/${id}/revoke-sessions`, {
+      method: 'POST',
+    }),
+  listHouseholdInvites: () => request<HouseholdInvite[]>('/household/invites'),
+  createHouseholdInvite: (body: HouseholdInviteInput) =>
+    request<HouseholdInviteCreated>('/household/invites', { method: 'POST', body }),
+  revokeHouseholdInvite: (id: number) =>
+    request<{ status: string }>(`/household/invites/${id}`, { method: 'DELETE' }),
 
   // Custom views (saved groups of family members)
   listViews: () => request<CustomView[]>('/views'),

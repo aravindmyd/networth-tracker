@@ -40,7 +40,7 @@ from wealthtracker.security import (
     rate_limit_middleware,
     security_middleware,
 )
-from wealthtracker.services.errors import DomainError, NotFoundError
+from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
 
 settings = Settings()
 _SPA_DIST: Path | None = resolve_static_dir(settings)
@@ -127,6 +127,11 @@ async def request_validation_handler(_: Request, exc: RequestValidationError) ->
 @app.exception_handler(NotFoundError)
 async def not_found_handler(_: Request, exc: NotFoundError) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(ConflictError)
+async def conflict_error_handler(_: Request, exc: ConflictError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.exception_handler(DomainError)

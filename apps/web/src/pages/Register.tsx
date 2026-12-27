@@ -150,6 +150,10 @@ export default function RegisterPage() {
             Sign in
           </Link>
         </p>
+        <p className="auth-alt">
+          Invited to an existing household? Open the invite link an owner shared with you
+          instead of creating a new household.
+        </p>
       </div>
     </main>
   );

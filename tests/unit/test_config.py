@@ -19,6 +19,10 @@ def _clear_stale_setting(monkeypatch):
         "WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS",
         "WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS",
         "WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS",
+        "WT_INVITE_TTL_HOURS",
+        "WT_INVITE_CREATE_MAX_REQUESTS",
+        "WT_INVITE_ACCEPT_MAX_ATTEMPTS",
+        "WT_INVITE_RATE_LIMIT_WINDOW_SECONDS",
         "WT_RATE_LIMIT_REDIS_URL",
         "WT_RATE_LIMIT_REDIS_PREFIX",
         "WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS",
@@ -285,3 +289,34 @@ def test_rate_limit_numeric_bounds(field, values):
     for value in values:
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **{field: value})
+
+
+def test_invite_settings_defaults_bounds_and_environment(monkeypatch):
+    settings = Settings(_env_file=None)
+    assert settings.invite_ttl_hours == 168
+    assert settings.invite_create_max_requests == 30
+    assert settings.invite_accept_max_attempts == 10
+    assert settings.invite_rate_limit_window_seconds == 900
+
+    monkeypatch.setenv("WT_INVITE_TTL_HOURS", "48")
+    monkeypatch.setenv("WT_INVITE_CREATE_MAX_REQUESTS", "12")
+    monkeypatch.setenv("WT_INVITE_ACCEPT_MAX_ATTEMPTS", "7")
+    monkeypatch.setenv("WT_INVITE_RATE_LIMIT_WINDOW_SECONDS", "600")
+    from_env = Settings(_env_file=None)
+    assert from_env.invite_ttl_hours == 48
+    assert from_env.invite_create_max_requests == 12
+    assert from_env.invite_accept_max_attempts == 7
+    assert from_env.invite_rate_limit_window_seconds == 600
+
+    for value in (1, 720):
+        assert Settings(_env_file=None, invite_ttl_hours=value).invite_ttl_hours == value
+    for value in (0, -1, 721, "abc", ""):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, invite_ttl_hours=value)
+    for field in (
+        "invite_create_max_requests",
+        "invite_accept_max_attempts",
+        "invite_rate_limit_window_seconds",
+    ):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{field: 0})

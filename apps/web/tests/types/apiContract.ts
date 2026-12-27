@@ -4,6 +4,10 @@ import type {
   Asset,
   AssetCreateInput,
   AssetUpdateInput,
+  HouseholdInviteInput,
+  HouseholdRole,
+  HouseholdUserUpdate,
+  InviteAcceptInput,
   Loan,
   LoanCreateInput,
   LoanUpdateInput,
@@ -99,3 +103,32 @@ export const validLoanUpdate: LoanUpdateInput = { collateral: unknownRecord };
 export const nullAssetUpdateDetails: AssetUpdateInput = { details: null };
 // @ts-expect-error collateral is not nullable on update (prior contract)
 export const nullLoanUpdateCollateral: LoanUpdateInput = { collateral: null };
+
+
+// Household invites/member administration contracts (issue #30) must stay strict:
+// role unions reject arbitrary roles/null and invite acceptance requires all fields.
+export const validHouseholdRole: HouseholdRole = 'owner';
+export const validInviteCreate: HouseholdInviteInput = {
+  email: 'member@example.com',
+  role: 'member',
+};
+export const validInviteCreateDefault: HouseholdInviteInput = { email: 'member@example.com' };
+export const validHouseholdUserUpdate: HouseholdUserUpdate = {
+  role: 'owner',
+  active: true,
+};
+// @ts-expect-error arbitrary invite role is not allowed
+export const inviteCreateBadRole: HouseholdInviteInput = { email: 'a@b.co', role: 'admin' };
+// @ts-expect-error invite email is required
+export const inviteCreateMissingEmail: HouseholdInviteInput = { role: 'member' };
+// @ts-expect-error arbitrary user role is not allowed
+export const householdUserBadRole: HouseholdUserUpdate = { role: 'admin' };
+// @ts-expect-error role is not nullable on household user updates
+export const householdUserNullRole: HouseholdUserUpdate = { role: null };
+// @ts-expect-error active is not nullable on household user updates
+export const householdUserNullActive: HouseholdUserUpdate = { active: null };
+// @ts-expect-error invite acceptance requires token
+export const inviteAcceptMissingToken: InviteAcceptInput = {
+  name: 'Member',
+  password: 'LedgerVault#2026',
+};

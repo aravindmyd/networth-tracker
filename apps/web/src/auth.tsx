@@ -16,6 +16,7 @@ import {
   hasSessionHint,
   rememberSession,
   setUnauthorizedHandler,
+  type InviteAcceptInput,
   type RegisterInput,
   type User,
 } from './api';
@@ -26,6 +27,7 @@ interface AuthContextValue {
   bootError: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
+  acceptInvite: (input: InviteAcceptInput) => Promise<void>;
   logout: () => Promise<void>;
   clearUser: () => void;
   refresh: () => Promise<void>;
@@ -108,6 +110,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setBootError(null);
   }, []);
 
+  const acceptInvite = useCallback(async (input: InviteAcceptInput) => {
+    const result = await api.acceptInvite(input);
+    rememberSession(result.csrf_token);
+    setUser(result.user);
+    setBootError(null);
+  }, []);
+
   const logout = useCallback(async () => {
     await api.logout();
     forgetSession();
@@ -120,8 +129,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, bootError, login, register, logout, clearUser, refresh }),
-    [user, loading, bootError, login, register, logout, clearUser, refresh],
+    () => ({
+      user,
+      loading,
+      bootError,
+      login,
+      register,
+      acceptInvite,
+      logout,
+      clearUser,
+      refresh,
+    }),
+    [user, loading, bootError, login, register, acceptInvite, logout, clearUser, refresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

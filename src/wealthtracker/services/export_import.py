@@ -71,6 +71,7 @@ from wealthtracker.models import (
     MonthlySnapshot,
     Owner,
     PremiumPayment,
+    User,
 )
 from wealthtracker.schemas import (
     EXPORT_FORMAT,
@@ -636,6 +637,17 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         .scalars()
         .all()
     )
+    # Redact only actual household login-email actors from portable backups; token/agent
+    # names (even ones containing "@") and other households' actors are preserved.
+    login_email_actors = {
+        str(email).strip().lower()
+        for email in (
+            await session.execute(
+                select(User.email).where(User.household_id == household_id)
+            )
+        ).scalars()
+        if email
+    }
     return ExportPayload(
         format=EXPORT_FORMAT,
         version=EXPORT_VERSION,
@@ -673,7 +685,14 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         activity=[
             ExportActivity(
                 occurred_at=_ensure_utc(row.occurred_at),
-                actor=row.actor,
+                # Only exact household login-email actors are omitted (existing privacy
+                # contract); token/agent names, including names containing "@", stay.
+                actor=(
+                    None
+                    if row.actor is not None
+                    and row.actor.strip().lower() in login_email_actors
+                    else row.actor
+                ),
                 source=row.source,
                 action=row.action,
                 summary=row.summary,

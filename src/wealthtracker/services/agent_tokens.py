@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.tokens import generate_agent_token, hash_token
 from wealthtracker.config import Settings
-from wealthtracker.models import AgentToken
+from wealthtracker.models import AgentToken, User
 from wealthtracker.schemas import AgentTokenCreate
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
@@ -127,7 +127,22 @@ async def create_agent_token(
     settings: Settings | None = None,
     actor: str | None = None,
     source: str = "web",
+    created_by_user_id: int | None = None,
 ) -> tuple[AgentToken, str]:
+    if created_by_user_id is not None:
+        creator = await session.scalar(
+            select(User)
+            .where(User.id == created_by_user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            creator is None
+            or not creator.active
+            or creator.role != "owner"
+            or creator.household_id != household_id
+        ):
+            raise DomainError("Only an active household owner can create agent tokens")
     name = validate_name(payload.name)
     raw_scopes: list[str] | str | None = payload.scopes
     if raw_scopes is None and payload.scope is not None:
@@ -153,6 +168,7 @@ async def create_agent_token(
         token_hash=digest,
         scopes=" ".join(scopes),
         revoked=False,
+        created_by_user_id=created_by_user_id,
     )
     session.add(token)
     await session.flush()
@@ -211,6 +227,10 @@ async def find_active_agent_token(
         return None
     if not hmac.compare_digest(token.token_hash, digest):
         return None
+    if token.created_by_user_id is not None:
+        creator = await session.get(User, token.created_by_user_id)
+        if creator is None or not creator.active or creator.role != "owner":
+            return None
     return token
 
 

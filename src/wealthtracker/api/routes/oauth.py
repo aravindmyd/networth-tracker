@@ -66,6 +66,7 @@ from wealthtracker.oauth import (
     validate_redirect_uri,
     verify_pkce,
 )
+from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services.audit import record_activity
 
 router = APIRouter(tags=["oauth"])
@@ -603,6 +604,10 @@ async def consent_decision(
         )
         return {"redirect_to": location}
 
+    locked_user = await accounts_service.lock_user_for_update(session, user.id)
+    if locked_user is None or not locked_user.active:
+        raise HTTPException(status_code=401, detail="User inactive")
+    user = locked_user
     raw_code = new_authorization_code()
     session.add(
         OAuthAuthCode(
@@ -736,7 +741,7 @@ async def token_endpoint(
             return _oauth_error(400, "invalid_grant", "PKCE verification failed")
         if normalized_resource != code_row.audience:
             return _oauth_error(400, "invalid_target", "resource does not match grant")
-        user = await session.get(User, code_row.user_id)
+        user = await accounts_service.lock_user_for_update(session, code_row.user_id)
         if (
             user is None
             or not user.active
@@ -808,7 +813,7 @@ async def token_endpoint(
                 )
         else:
             scopes = list(token.scopes or [])
-        user = await session.get(User, token.user_id)
+        user = await accounts_service.lock_user_for_update(session, token.user_id)
         if (
             user is None
             or not user.active

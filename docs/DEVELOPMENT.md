@@ -106,7 +106,7 @@ src/wealthtracker/     Python package (FastAPI app + CLI)
   oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
   jobs/                APScheduler (metal-rate refresh, month-end snapshots, reminders,
                        monthly investments)
-  models.py            SQLAlchemy 2.0 ORM (26 application tables)
+  models.py            SQLAlchemy 2.0 ORM (27 application tables)
   schemas.py           Pydantic v2 request/response models
   config.py            Settings (WT_* env vars) + production guardrails
   security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer gate
@@ -119,10 +119,10 @@ apps/web/              React 19 + TypeScript + Vite SPA
   src/auth.tsx         AuthContext + RequireAuth
   src/ownerFilter.tsx  global household/member/custom-view selector
   src/components/      Layout, Chart/charts, SearchPalette, ActivityFeed, ErrorBoundary,
-                       MetalFields, AgentAccess, icons, ui primitives
-  src/pages/           Login, Register, ForgotPassword, ResetPassword, Dashboard, Assets,
-                       AssetDetail, Loans, LoanDetail, Insurance, Businesses, BusinessDetail,
-                       History, Notifications, Settings, OAuthConsent
+                       MetalFields, AgentAccess, MembersAccess, ImportExport, icons, ui primitives
+  src/pages/           Login, Register, ForgotPassword, ResetPassword, AcceptInvite, Dashboard,
+                       Assets, AssetDetail, Loans, LoanDetail, Insurance, Businesses,
+                       BusinessDetail, History, Notifications, Settings, OAuthConsent
   src/styles.css       base primitives (legacy reference)
   src/theme.css        active clean blue Inter design system tokens/components
   e2e/                 Playwright specs, auth setup and shared fixtures/support
@@ -131,7 +131,7 @@ apps/web/              React 19 + TypeScript + Vite SPA
   scripts/run-e2e.mjs  builds SPA, starts single-port FastAPI on temp SQLite, runs E2E, cleans up
   scripts/generate-api.mjs  regenerates/checks snapshot-derived TypeScript contracts
 scripts/export_openapi.py  exports/checks apps/web/openapi.json from FastAPI app.openapi()
-migrations/            Alembic environment + 15 revisions (PostgreSQL/SQLite)
+migrations/            Alembic environment + 16 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
@@ -193,7 +193,7 @@ feature specifications are in the other docs under `docs/`.
 ### Database migrations
 
 Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
-head is `d2e8f4a1c6b9` (15 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+head is `f4b1c9d2e7a3` (16 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
 
 ```sh
 just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."
@@ -238,6 +238,7 @@ npm run test:classes  # asset class labels, defaults, group mappings, prototype-
 npm run test:ledger  # member investment sub-ledger helper tests (selection, ownership notices, XIRR coverage) (Node)
 npm run test:summary  # Assets summary filter/search, signed gain/loss (incl. no-buy-price jewellery) and XIRR card helpers (Node)
 npm run test:deposits  # FD/RD deposit formulas/preview BigInt tests (Node)
+npm run test:invite  # household invite helpers: role/email/link/email-status/accept-form validation (Node)
 npm run test:e2e    # Playwright browser E2E against built single-port app (temp SQLite)
 npm run preview      # serve dist on :4173 with proxy
 ```
@@ -603,8 +604,9 @@ installer `.env` helpers without requiring Docker.
   sdist so the build hook can stamp the SW when building from sdist. `index.html` uses Vite
   `%BASE_URL%` for manifest/icon paths; the service worker is registered only in production
   builds and uses the Vite base as its scope. Backend static serving keeps sensitive SPA
-  routes (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/oauth/consent`)
-  `no-store`; `/mcp` 307 redirects also receive security headers and `no-store`.
+  routes (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/accept-invite`,
+  `/oauth/consent`) `no-store`; `/mcp` 307 redirects also receive security headers and
+  `no-store`.
 
 ## CI
 
@@ -614,7 +616,7 @@ installer `.env` helpers without requiring Docker.
   `pytest -q` (includes the `app.openapi()`-vs-snapshot test), then
   `uv run python scripts/export_openapi.py --check`.
 - **frontend:** Node 22, `npm ci`, `npm run check:api:types` (generated TS vs committed
-  `openapi.json`; no Python needed), `npm run typecheck` (`tsc --noEmit` for `src` + `tsc -p tsconfig.e2e.json`), `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run test:api`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
+  `openapi.json`; no Python needed), `npm run typecheck` (`tsc --noEmit` for `src` + `tsc -p tsconfig.e2e.json`), `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run test:api`, `npm run test:invite`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
   Together with the backend snapshot check, CI fails when a backend OpenAPI change is not
   reflected in the committed snapshot or when generated TypeScript drifts from the snapshot.
 - **package:** `uv build` and verifies the wheel bundles the SPA (including stamped `sw.js`, manifest, offline page and SVG/PNG/maskable/apple-touch/favicon icons), migrations and CLI.
