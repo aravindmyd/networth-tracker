@@ -95,6 +95,7 @@ import {
   parseUnitsNavInputs,
   paiseBigToRupeesInput,
 } from '../investmentUnits';
+import { assetAddCopy } from '../editCopy';
 import { useApi } from '../useApi';
 
 const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
@@ -1046,386 +1047,512 @@ function AddAssetForm({
     }
   }
 
+  const copy = assetAddCopy(category);
+
   return (
-    <section className="panel">
+    <section className="panel edit-panel">
       <h2 className="serif">Add asset</h2>
-      <p className="panel-intro">
-        Record something the household owns. For gold and silver, enter grams and purity and the
-        ledger values it from the latest metal rates. For jewellery, choose the metal, quality and
-        net weight and the item is valued from live rates (photos can be added after saving). For
-        real estate, add registration charges and brokerage and the total cost is worked out for
-        you; adding an area and a current rate per sq.ft. values the property as area × rate and
-        starts rate history. For a business, the opening investment is the first ledger entry —
-        add more capital, profit and withdrawals from its capital account. For NPS, EPF, stocks
-        and mutual funds, the opening amount starts an investment account where you can log
-        monthly investments, redemptions and value updates; stocks and mutual funds can also
-        optionally be tracked by units and NAV per unit, with current value calculated as units
-        × NAV (rounded half-up to paise). For FD and RD, enter the
-        deposit/installment amount, rate, start date and tenure to preview the maturity date,
-        maturity value and today's accrued value; uncheck Calculate from deposit terms to keep
-        a manual value instead.
-      </p>
-      <form className="form" onSubmit={handleSubmit} noValidate>
-        <div className="form-grid">
-          <Field label="Category" htmlFor="asset-category">
-            <select
-              id="asset-category"
-              className="input"
-              value={category}
-              onChange={(event) => {
-                const next = event.target.value as AssetCategory;
-                setCategory(next);
-                if (next === 'fd' || next === 'rd') {
-                  setUseDepositTerms(true);
-                  if (next === 'rd') setDepositPayout('cumulative');
-                }
-              }}
-            >
-              {ASSET_CATEGORIES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field
-            label="Asset class (for charts)"
-            htmlFor="asset-class"
-            hint="Used in allocation charts. Auto follows the category; override it when needed."
-          >
-            <select
-              id="asset-class"
-              className="input"
-              value={assetClassOverride}
-              onChange={(event) =>
-                setAssetClassOverride(event.target.value as '' | AssetClass)
-              }
-            >
-              <option value="">Auto · {assetClassLabel(defaultAssetClass(category))}</option>
-              {ASSET_CLASSES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Name" htmlFor="asset-name">
-            <input
-              id="asset-name"
-              className="input"
-              type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. Family home"
-              autoComplete="off"
-            />
-          </Field>
-          <Field
-            label="Owner"
-            htmlFor="asset-owner"
-            hint="Who owns this asset. Add family members in Settings."
-          >
-            <select
-              id="asset-owner"
-              className="input"
-              value={owner}
-              onChange={(event) => setOwner(event.target.value)}
-            >
-              <option value="">Unassigned</option>
-              {(owners ?? [])
-                .filter((option) => option.active)
-                .map((option) => (
-                  <option key={option.id} value={option.name}>
-                    {option.name}
+      <p className="panel-intro edit-panel-intro">{copy.intro}</p>
+      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
+        <section className="edit-form-section" aria-labelledby="add-asset-basics-title">
+          <div className="edit-form-section-head">
+            <h3 id="add-asset-basics-title" className="serif form-subhead">
+              Basic details
+            </h3>
+            <p className="hint">Choose what you are adding and how it is grouped.</p>
+          </div>
+          <div className="form-grid">
+            <Field label="Category" htmlFor="asset-category">
+              <select
+                id="asset-category"
+                className="input"
+                value={category}
+                onChange={(event) => {
+                  const next = event.target.value as AssetCategory;
+                  setCategory(next);
+                  if (next === 'fd' || next === 'rd') {
+                    setUseDepositTerms(true);
+                    if (next === 'rd') setDepositPayout('cumulative');
+                  }
+                }}
+              >
+                {ASSET_CATEGORIES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
                   </option>
                 ))}
-            </select>
-          </Field>
-          {isJewellery && (
-            <JewelleryFields
-              metalType={metalType}
-              onMetalTypeChange={setMetalType}
-              quality={quality}
-              onQualityChange={setQuality}
-              weight={weight}
-              onWeightChange={setWeight}
-              idPrefix="asset-jewellery"
-            />
-          )}
-          {isMetal && (
-            <MetalFields
-              category={category}
-              grams={grams}
-              onGramsChange={setGrams}
-              purity={purity}
-              onPurityChange={setPurity}
-              idPrefix="asset-metal"
-            />
-          )}
-          {isDeposit && (
-            <DepositFields
-              category={depositCategory}
-              useTerms={useDepositTerms}
-              onUseTermsChange={(value) => {
-                setUseDepositTerms(value);
-                setError(null);
-                if (!value && depositPreview) {
-                  setInvested(paiseToRupeesInput(depositPreview.invested_paise));
-                  setCurrent(paiseToRupeesInput(depositPreview.current_value_paise));
-                  if (depositStartOn) setAcquiredOn(depositStartOn);
-                }
-              }}
-              amount={depositAmount}
-              onAmountChange={setDepositAmount}
-              rate={depositRate}
-              onRateChange={setDepositRate}
-              startOn={depositStartOn}
-              onStartOnChange={setDepositStartOn}
-              tenureMonths={depositTenure}
-              onTenureMonthsChange={setDepositTenure}
-              compounding={depositCompounding}
-              onCompoundingChange={setDepositCompounding}
-              payout={depositCategory === 'rd' ? 'cumulative' : depositPayout}
-              onPayoutChange={(value) => {
-                setDepositPayout(value);
-                if (value === 'periodic') setDepositCompounding('simple');
-              }}
-              summary={depositPreview}
-              maturityOnPreview={depositMaturityPreview}
-              idPrefix="asset-deposit"
-              disabled={busy}
-            />
-          )}
-          {!isDepositTerms && (
-          <Field
-            label={
-              isRealEstate
-                ? 'Property price (₹)'
-                : isJewellery
-                  ? 'Buy price (₹)'
-                  : isMetal
-                    ? 'Purchase price (₹)'
-                    : isBusiness
-                      ? 'Opening investment (₹)'
-                      : isInvestment
-                        ? 'Opening contribution (₹)'
-                        : isCash
-                          ? 'Cash balance (₹)'
-                          : 'Invested amount (₹)'
-            }
-            htmlFor="asset-invested"
-            hint={
-              isRealEstate
-                ? 'Base purchase price, before registration and brokerage.'
-                : isJewellery
-                  ? 'Optional total paid including making charges and GST.'
-                  : isMetal
-                    ? 'What you paid for this gold or silver.'
-                    : isBusiness
-                      ? 'First capital you put into this business. Add more later on the business page.'
-                      : isInvestment
-                        ? 'First amount put in. Add monthly investments, redemptions and value updates on its investment page.'
-                        : isCash
-                          ? 'Cash on hand right now. Update it by editing the asset.'
-                          : 'What it cost, including purchase costs.'
-            }
-          >
-            <input
-              id="asset-invested"
-              className="input fig"
-              type="text"
-              inputMode="decimal"
-              value={invested}
-              onChange={(event) => setInvested(event.target.value)}
-              placeholder="e.g. 500000"
-              autoComplete="off"
-            />
-          </Field>
-          )}
-          {isUnitsNav && (
-            <>
-              <Field
-                label="Units (optional)"
-                htmlFor="asset-units"
-                hint="Positive quantity with up to 6 decimals. Enter both units and NAV per unit, or leave both blank to use the rupee ledger only."
-              >
-                <input
-                  id="asset-units"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={units}
-                  onChange={(event) => setUnits(event.target.value)}
-                  placeholder="e.g. 10.5"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field
-                label="NAV per unit (₹, optional)"
-                htmlFor="asset-nav"
-                hint="Price per unit in rupees with up to 6 decimals; stored as decimal paise per unit."
-              >
-                <input
-                  id="asset-nav"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={navInput}
-                  onChange={(event) => setNavInput(event.target.value)}
-                  placeholder="e.g. 123.4567"
-                  autoComplete="off"
-                />
-              </Field>
-            </>
-          )}
-          {!isMetal && !isJewellery && !isBusiness && !isCash && !isDepositTerms && (
+              </select>
+            </Field>
             <Field
-              label="Current value (₹)"
-              htmlFor="asset-current"
-              hint={
-                isRealEstate && rateEntered
-                  ? 'Calculated as area × current rate.'
-                  : isRealEstate
-                    ? 'Leave blank to use the total cost.'
-                    : unitsNavReady
-                      ? 'Calculated as units × NAV per unit.'
-                      : isInvestment
-                        ? 'Optional. Leave blank to equal the opening amount; a different amount is recorded as an opening value update.'
-                        : 'Leave blank to use the invested amount.'
-              }
+              label="Asset class (for charts)"
+              htmlFor="asset-class"
+              hint="Used in allocation charts. Auto follows the category."
             >
+              <select
+                id="asset-class"
+                className="input"
+                value={assetClassOverride}
+                onChange={(event) =>
+                  setAssetClassOverride(event.target.value as '' | AssetClass)
+                }
+              >
+                <option value="">Auto · {assetClassLabel(defaultAssetClass(category))}</option>
+                {ASSET_CLASSES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Name" htmlFor="asset-name">
               <input
-                id="asset-current"
-                className="input fig"
+                id="asset-name"
+                className="input"
                 type="text"
-                inputMode="decimal"
-                value={
-                  isRealEstate && rateEntered
-                    ? computedRateValue !== null
-                      ? paiseToRupeesInput(computedRateValue)
-                      : ''
-                    : unitsNavParsed.status === 'ok'
-                      ? paiseBigToRupeesInput(unitsNavParsed.preview.valuePaise)
-                      : current
-                }
-                onChange={(event) => setCurrent(event.target.value)}
-                readOnly={(isRealEstate && rateEntered) || unitsNavReady}
-                aria-readonly={
-                  (isRealEstate && rateEntered) || unitsNavReady ? true : undefined
-                }
-                placeholder={
-                  isRealEstate && rateEntered
-                    ? 'Calculated'
-                    : unitsNavReady
-                      ? 'Calculated'
-                      : 'e.g. 650000'
-                }
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="e.g. Family home"
                 autoComplete="off"
               />
             </Field>
+          </div>
+        </section>
+
+        <section className="edit-form-section" aria-labelledby="add-asset-ownership-title">
+          <div className="edit-form-section-head">
+            <h3 id="add-asset-ownership-title" className="serif form-subhead">
+              Ownership
+            </h3>
+            <p className="hint">
+              Assign who owns this asset. Add family members in Settings or split ownership after
+              saving.
+            </p>
+          </div>
+          <div className="form-grid">
+            <Field label="Owner" htmlFor="asset-owner">
+              <select
+                id="asset-owner"
+                className="input"
+                value={owner}
+                onChange={(event) => setOwner(event.target.value)}
+              >
+                <option value="">Unassigned</option>
+                {(owners ?? [])
+                  .filter((option) => option.active)
+                  .map((option) => (
+                    <option key={option.id} value={option.name}>
+                      {option.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          </div>
+        </section>
+
+        <section className="edit-form-section" aria-labelledby="add-asset-details-title">
+          <div className="edit-form-section-head">
+            <h3 id="add-asset-details-title" className="serif form-subhead">
+              {copy.detailsHeading}
+            </h3>
+            <p className="hint">{copy.detailsHint}</p>
+          </div>
+          <div className="form-grid">
+            {isJewellery && (
+              <JewelleryFields
+                metalType={metalType}
+                onMetalTypeChange={setMetalType}
+                quality={quality}
+                onQualityChange={setQuality}
+                weight={weight}
+                onWeightChange={setWeight}
+                idPrefix="asset-jewellery"
+              />
+            )}
+            {isMetal && (
+              <MetalFields
+                category={category}
+                grams={grams}
+                onGramsChange={setGrams}
+                purity={purity}
+                onPurityChange={setPurity}
+                idPrefix="asset-metal"
+              />
+            )}
+            {isDeposit && (
+              <DepositFields
+                category={depositCategory}
+                useTerms={useDepositTerms}
+                onUseTermsChange={(value) => {
+                  setUseDepositTerms(value);
+                  setError(null);
+                  if (!value && depositPreview) {
+                    setInvested(paiseToRupeesInput(depositPreview.invested_paise));
+                    setCurrent(paiseToRupeesInput(depositPreview.current_value_paise));
+                    if (depositStartOn) setAcquiredOn(depositStartOn);
+                  }
+                }}
+                amount={depositAmount}
+                onAmountChange={setDepositAmount}
+                rate={depositRate}
+                onRateChange={setDepositRate}
+                startOn={depositStartOn}
+                onStartOnChange={setDepositStartOn}
+                tenureMonths={depositTenure}
+                onTenureMonthsChange={setDepositTenure}
+                compounding={depositCompounding}
+                onCompoundingChange={setDepositCompounding}
+                payout={depositCategory === 'rd' ? 'cumulative' : depositPayout}
+                onPayoutChange={(value) => {
+                  setDepositPayout(value);
+                  if (value === 'periodic') setDepositCompounding('simple');
+                }}
+                summary={depositPreview}
+                maturityOnPreview={depositMaturityPreview}
+                idPrefix="asset-deposit"
+                disabled={busy}
+              />
+            )}
+            {!isDepositTerms && (
+              <Field
+                label={
+                  isRealEstate
+                    ? 'Property price (₹)'
+                    : isJewellery
+                      ? 'Buy price (₹)'
+                      : isMetal
+                        ? 'Purchase price (₹)'
+                        : isBusiness
+                          ? 'Opening investment (₹)'
+                          : isInvestment
+                            ? 'Opening contribution (₹)'
+                            : isCash
+                              ? 'Cash balance (₹)'
+                              : 'Invested amount (₹)'
+                }
+                htmlFor="asset-invested"
+                hint={
+                  isRealEstate
+                    ? 'Base purchase price, before registration and brokerage.'
+                    : isJewellery
+                      ? 'Optional total paid including making charges and GST.'
+                      : isMetal
+                        ? 'What you paid for this gold or silver.'
+                        : isBusiness
+                          ? 'First capital you put into this business.'
+                          : isInvestment
+                            ? 'First amount put in.'
+                            : isCash
+                              ? 'Cash on hand right now.'
+                              : 'What it cost, including purchase costs.'
+                }
+              >
+                <input
+                  id="asset-invested"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={invested}
+                  onChange={(event) => setInvested(event.target.value)}
+                  placeholder="e.g. 500000"
+                  autoComplete="off"
+                />
+              </Field>
+            )}
+            {isUnitsNav && (
+              <>
+                <Field
+                  label="Units (optional)"
+                  htmlFor="asset-units"
+                  hint="Positive number, up to 6 decimals. Fill both units and NAV or leave both blank."
+                >
+                  <input
+                    id="asset-units"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={units}
+                    onChange={(event) => setUnits(event.target.value)}
+                    placeholder="e.g. 10.5"
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label="NAV per unit (₹, optional)"
+                  htmlFor="asset-nav"
+                  hint="Price per unit in rupees, up to 6 decimals."
+                >
+                  <input
+                    id="asset-nav"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={navInput}
+                    onChange={(event) => setNavInput(event.target.value)}
+                    placeholder="e.g. 123.4567"
+                    autoComplete="off"
+                  />
+                </Field>
+              </>
+            )}
+            {!isMetal && !isJewellery && !isBusiness && !isCash && !isDepositTerms && (
+              <Field
+                label="Current value (₹)"
+                htmlFor="asset-current"
+                hint={
+                  isRealEstate && rateEntered
+                    ? 'Calculated as area × current rate.'
+                    : isRealEstate
+                      ? 'Leave blank to use the total cost.'
+                      : unitsNavReady
+                        ? 'Calculated as units × NAV per unit.'
+                        : isInvestment
+                          ? 'Optional; leave blank to match opening contribution.'
+                          : 'Leave blank to use the invested amount.'
+                }
+              >
+                <input
+                  id="asset-current"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={
+                    isRealEstate && rateEntered
+                      ? computedRateValue !== null
+                        ? paiseToRupeesInput(computedRateValue)
+                        : ''
+                      : unitsNavParsed.status === 'ok'
+                        ? paiseBigToRupeesInput(unitsNavParsed.preview.valuePaise)
+                        : current
+                  }
+                  onChange={(event) => setCurrent(event.target.value)}
+                  readOnly={(isRealEstate && rateEntered) || unitsNavReady}
+                  aria-readonly={
+                    (isRealEstate && rateEntered) || unitsNavReady ? true : undefined
+                  }
+                  placeholder={
+                    isRealEstate && rateEntered
+                      ? 'Calculated'
+                      : unitsNavReady
+                        ? 'Calculated'
+                        : 'e.g. 650000'
+                  }
+                  autoComplete="off"
+                />
+              </Field>
+            )}
+            {isRealEstate && (
+              <>
+                <Field
+                  label="Area (sq.ft)"
+                  htmlFor="asset-area-sqft"
+                  hint="Optional. Positive number, up to 6 decimals."
+                >
+                  <input
+                    id="asset-area-sqft"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={area}
+                    onChange={(event) => setArea(event.target.value)}
+                    placeholder="e.g. 1200"
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label="Current rate (₹ per sq.ft)"
+                  htmlFor="asset-rate"
+                  hint="Optional. Needs an area; records a dated rate entry."
+                >
+                  <input
+                    id="asset-rate"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={rate}
+                    onChange={(event) => setRate(event.target.value)}
+                    placeholder="e.g. 5000"
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label="Registration charges (₹)"
+                  htmlFor="asset-registration"
+                  hint="Optional. Added to the total cost."
+                >
+                  <input
+                    id="asset-registration"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={registration}
+                    onChange={(event) => setRegistration(event.target.value)}
+                    placeholder="e.g. 150000"
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label="Brokerage (₹)"
+                  htmlFor="asset-brokerage"
+                  hint="Optional. Added to the total cost."
+                >
+                  <input
+                    id="asset-brokerage"
+                    className="input fig"
+                    type="text"
+                    inputMode="decimal"
+                    value={brokerage}
+                    onChange={(event) => setBrokerage(event.target.value)}
+                    placeholder="e.g. 50000"
+                    autoComplete="off"
+                  />
+                </Field>
+              </>
+            )}
+            {!isCash && !isDepositTerms && (
+              <Field
+                label={
+                  isBusiness
+                    ? 'Business start date'
+                    : isInvestment
+                      ? 'First contribution date'
+                      : isJewellery
+                        ? 'Purchase date'
+                        : 'Acquired on'
+                }
+                htmlFor="asset-acquired"
+                hint={
+                  isInvestment
+                    ? 'Required for XIRR.'
+                    : isBusiness
+                      ? 'Optional. Defaults to today.'
+                      : isJewellery
+                        ? 'Optional. Used for XIRR when a buy price is also entered.'
+                        : needsAcquiredDate
+                          ? 'Required for XIRR. Enter the original purchase date.'
+                          : 'Optional.'
+                }
+              >
+                <input
+                  id="asset-acquired"
+                  className="input"
+                  type="date"
+                  value={acquiredOn}
+                  onChange={(event) => setAcquiredOn(event.target.value)}
+                />
+                {copy.acquiredHelp && (
+                  <details className="form-help-details">
+                    <summary>{copy.acquiredHelp.summary}</summary>
+                    <p>{copy.acquiredHelp.body}</p>
+                  </details>
+                )}
+              </Field>
+            )}
+          </div>
+
+          {isUnitsNav && unitsNavParsed.status === 'ok' && (
+            <p className="edit-preview" id="asset-units-nav-preview" role="status" aria-live="polite">
+              <strong>Current value: {formatInrBig(unitsNavParsed.preview.valuePaise)}</strong> (
+              {unitsNavParsed.preview.units} units ×{' '}
+              {formatNavPaiseRupees(unitsNavParsed.preview.navPaise)}/unit). Rounded half-up to
+              paise; recorded as an opening value update.
+            </p>
+          )}
+          {isUnitsNav && unitsNavParsed.status === 'error' && (
+            <p className="edit-preview" role="status" aria-live="polite">
+              Units and NAV: {unitsNavParsed.error}
+            </p>
+          )}
+          {isJewellery && (
+            <p className="edit-preview" role="status">
+              {metalPreviewPaise !== null && selectedRate !== null ? (
+                <>
+                  <strong>Current value: {formatInr(metalPreviewPaise)}</strong> (
+                  {weightValue} g × {formatRateValue(selectedRate)}/g,{' '}
+                  {jewelleryMetalLabel(metalType)} {jewelleryQualityLabel(metalType, quality)}).
+                  Updates automatically with live metal rates.
+                  {jewelleryBuyPaise !== null && jewelleryBuyPaise > 0 ? (
+                    <>
+                      {' '}
+                      {metalPreviewPaise >= jewelleryBuyPaise
+                        ? `Gain ${formatInr(metalPreviewPaise - jewelleryBuyPaise)} vs buy price.`
+                        : `Loss ${formatInr(jewelleryBuyPaise - metalPreviewPaise)} vs buy price.`}
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <strong>Current value unavailable.</strong>{' '}
+                  {jewelleryMetalLabel(metalType)} {quality} rate is not set. Refresh live metal
+                  rates or save a manual override in Settings; this item will not count towards net
+                  worth until a rate is available.
+                </>
+              )}
+            </p>
+          )}
+          {isMetal && (
+            <p className="edit-preview" role="status">
+              {metalPreviewPaise !== null && selectedRate !== null ? (
+                <>
+                  <strong>Current value: {formatInr(metalPreviewPaise)}</strong> ({grams} g ×{' '}
+                  {formatRateValue(selectedRate)}/g, {purityLabel(category, purity)}). Updates
+                  automatically with the daily metal rates.
+                </>
+              ) : (
+                <>
+                  Set metal rates in Settings (or refresh them) to value this holding automatically.
+                  The purchase price is used until a rate is available.
+                </>
+              )}
+            </p>
           )}
           {isRealEstate && (
-            <>
-              <Field
-                label="Area (sq.ft)"
-                htmlFor="asset-area-sqft"
-                hint="Optional. Positive number, up to 6 decimals."
-              >
-                <input
-                  id="asset-area-sqft"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={area}
-                  onChange={(event) => setArea(event.target.value)}
-                  placeholder="e.g. 1200"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field
-                label="Current rate (₹ per sq.ft)"
-                htmlFor="asset-rate"
-                hint="Optional. Needs an area; current value becomes area × rate and a dated rate entry is added."
-              >
-                <input
-                  id="asset-rate"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={rate}
-                  onChange={(event) => setRate(event.target.value)}
-                  placeholder="e.g. 5000"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field
-                label="Registration charges (₹)"
-                htmlFor="asset-registration"
-                hint="Optional. Added to the total cost."
-              >
-                <input
-                  id="asset-registration"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={registration}
-                  onChange={(event) => setRegistration(event.target.value)}
-                  placeholder="e.g. 150000"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field
-                label="Brokerage (₹)"
-                htmlFor="asset-brokerage"
-                hint="Optional. Added to the total cost."
-              >
-                <input
-                  id="asset-brokerage"
-                  className="input fig"
-                  type="text"
-                  inputMode="decimal"
-                  value={brokerage}
-                  onChange={(event) => setBrokerage(event.target.value)}
-                  placeholder="e.g. 50000"
-                  autoComplete="off"
-                />
-              </Field>
-            </>
+            <p className="edit-preview" role="status">
+              <strong>
+                Total cost: {totalCostPaise !== null ? formatInr(totalCostPaise) : '—'}
+              </strong>{' '}
+              (property price + registration charges + brokerage)
+              {rateEntered && computedRateValue !== null && parsedRatePaise !== null && (
+                <>
+                  {' · '}
+                  <strong>Current value: {formatInr(computedRateValue)}</strong> ({area.trim()}{' '}
+                  sq.ft × {formatInr(parsedRatePaise)}/sq.ft)
+                </>
+              )}
+              {rateEntered && computedRateValue === null && (
+                <> · Enter a valid area and rate to calculate the current value.</>
+              )}
+            </p>
           )}
-          {!isCash && !isDepositTerms && (
-            <Field
-              label={
-                isBusiness
-                  ? 'Business start date'
-                  : isInvestment
-                    ? 'First contribution date'
-                    : isJewellery
-                      ? 'Purchase date'
-                      : 'Acquired on'
-              }
-              htmlFor="asset-acquired"
-              hint={
-                isInvestment
-                  ? 'Used for XIRR. Tracking from today? Pick today, enter the current balance as both opening contribution and current value, then add monthly contributions on the asset page. For older EPF/NPS, enter the first contribution date and total contributed instead.'
-                  : isBusiness
-                    ? 'Optional. Defaults to today.'
-                    : isJewellery
-                      ? 'Optional. Used for XIRR when a buy price is also entered.'
-                      : needsAcquiredDate
-                        ? 'Required for XIRR. Enter the original purchase date.'
-                        : 'Optional.'
-              }
-            >
-              <input
-                id="asset-acquired"
-                className="input"
-                type="date"
-                value={acquiredOn}
-                onChange={(event) => setAcquiredOn(event.target.value)}
-              />
-            </Field>
+          {isDepositTerms && (
+            <p className="edit-preview" role="status">
+              {depositPreview ? (
+                <>
+                  <strong>Current value: {formatInr(depositPreview.current_value_paise)}</strong> as
+                  of today ·{' '}
+                  <strong>Maturity value: {formatInr(depositPreview.maturity_value_paise)}</strong>{' '}
+                  on {formatShortDate(depositPreview.maturity_on)} · Invested{' '}
+                  {formatInr(depositPreview.invested_paise)}
+                  {depositPreview.kind === 'rd' &&
+                    ` (${depositPreview.installments_paid} of ${depositPreview.installments_total} installments paid)`}
+                  {depositPreview.payout_frequency === 'periodic' &&
+                    ` · Interest paid out over term ${formatInr(depositPreview.total_interest_paise)}; excluded from current value`}
+                  .
+                </>
+              ) : (
+                'Enter valid deposit terms to preview the maturity date, current accrued value and maturity value.'
+              )}
+            </p>
           )}
-          <Field label="Notes" htmlFor="asset-notes" className="span-2">
+        </section>
+
+        <section className="edit-form-section" aria-labelledby="add-asset-notes-title">
+          <div className="edit-form-section-head">
+            <h3 id="add-asset-notes-title" className="serif form-subhead">
+              Notes
+            </h3>
+            <p className="hint">Optional context you want to remember about this asset.</p>
+          </div>
+          <Field label="Notes" htmlFor="asset-notes">
             <textarea
               id="asset-notes"
               className="input textarea"
@@ -1435,101 +1562,10 @@ function AddAssetForm({
               placeholder="Optional"
             />
           </Field>
-        </div>
-        {isUnitsNav && unitsNavParsed.status === 'ok' && (
-          <p className="hint form-hint" id="asset-units-nav-preview" aria-live="polite">
-            <strong>Current value: {formatInrBig(unitsNavParsed.preview.valuePaise)}</strong> (
-            {unitsNavParsed.preview.units} units ×{' '}
-            {formatNavPaiseRupees(unitsNavParsed.preview.navPaise)}/unit). Rounded half-up to
-            paise; recorded as an opening value update.
-          </p>
-        )}
-        {isUnitsNav && unitsNavParsed.status === 'error' && (
-          <p className="hint form-hint" aria-live="polite">
-            Units and NAV: {unitsNavParsed.error}
-          </p>
-        )}
-        {isJewellery && (
-          <p className="hint form-hint">
-            {metalPreviewPaise !== null && selectedRate !== null ? (
-              <>
-                <strong>Current value: {formatInr(metalPreviewPaise)}</strong> (
-                {weightValue} g × {formatRateValue(selectedRate)}/g,{' '}
-                {jewelleryMetalLabel(metalType)} {jewelleryQualityLabel(metalType, quality)}).
-                Updates automatically with live metal rates.
-                {jewelleryBuyPaise !== null && jewelleryBuyPaise > 0 ? (
-                  <>
-                    {' '}
-                    {metalPreviewPaise >= jewelleryBuyPaise
-                      ? `Gain ${formatInr(metalPreviewPaise - jewelleryBuyPaise)} vs buy price.`
-                      : `Loss ${formatInr(jewelleryBuyPaise - metalPreviewPaise)} vs buy price.`}
-                  </>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <strong>Current value unavailable.</strong>{' '}
-                {jewelleryMetalLabel(metalType)} {quality} rate is not set. Refresh live metal rates
-                or save a manual override in Settings; this item will not count towards net worth
-                until a rate is available.
-              </>
-            )}
-          </p>
-        )}
-        {isMetal && (
-          <p className="hint form-hint">
-            {metalPreviewPaise !== null && selectedRate !== null ? (
-              <>
-                <strong>Current value: {formatInr(metalPreviewPaise)}</strong> ({grams} g ×{' '}
-                {formatRateValue(selectedRate)}/g, {purityLabel(category, purity)}). Updates
-                automatically with the daily metal rates.
-              </>
-            ) : (
-              <>
-                Set metal rates in Settings (or refresh them) to value this holding automatically.
-                The purchase price is used until a rate is available.
-              </>
-            )}
-          </p>
-        )}
-        {isRealEstate && (
-          <p className="hint form-hint">
-            <strong>Total cost: {totalCostPaise !== null ? formatInr(totalCostPaise) : '—'}</strong>{' '}
-            (property price + registration charges + brokerage)
-            {rateEntered && computedRateValue !== null && parsedRatePaise !== null && (
-              <>
-                {' · '}
-                <strong>Current value: {formatInr(computedRateValue)}</strong> ({area.trim()}{' '}
-                sq.ft × {formatInr(parsedRatePaise)}/sq.ft)
-              </>
-            )}
-            {rateEntered && computedRateValue === null && (
-              <> · Enter a valid area and rate to calculate the current value.</>
-            )}
-          </p>
-        )}
-        {isDepositTerms && (
-          <p className="hint form-hint">
-            {depositPreview ? (
-              <>
-                <strong>Current value: {formatInr(depositPreview.current_value_paise)}</strong> as
-                of today ·{' '}
-                <strong>Maturity value: {formatInr(depositPreview.maturity_value_paise)}</strong>{' '}
-                on {formatShortDate(depositPreview.maturity_on)} · Invested{' '}
-                {formatInr(depositPreview.invested_paise)}
-                {depositPreview.kind === 'rd' &&
-                  ` (${depositPreview.installments_paid} of ${depositPreview.installments_total} installments paid)`}
-                {depositPreview.payout_frequency === 'periodic' &&
-                  ` · Interest paid out over term ${formatInr(depositPreview.total_interest_paise)}; excluded from current value`}
-                .
-              </>
-            ) : (
-              'Enter valid deposit terms to preview the maturity date, current accrued value and maturity value.'
-            )}
-          </p>
-        )}
+        </section>
+
         {error && <ErrorNote message={error} />}
-        <div className="form-actions">
+        <div className="form-actions edit-form-actions">
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Adding asset…' : 'Add asset'}
           </button>

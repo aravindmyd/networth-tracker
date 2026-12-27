@@ -7031,6 +7031,23 @@ a.reminder-row:hover .reminder-title {
   font-weight: 600;
 }
 
+.form-help-details {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.form-help-details summary {
+  cursor: pointer;
+  color: var(--link, var(--text));
+  font-weight: 500;
+}
+
+.form-help-details p {
+  margin: 6px 0 0;
+}
+
 .edit-form-actions {
   margin-top: 4px;
   padding-top: 16px;
