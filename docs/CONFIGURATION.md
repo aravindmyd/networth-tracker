@@ -211,7 +211,8 @@ automatically). They are not needed by a bare Python process.
 
 `docker-compose.yml` hard-codes the secure production environment for the app service
 (`WT_ENVIRONMENT=production`, `WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`,
-`WT_SESSION_COOKIE_SECURE=true`, `WT_RUN_MIGRATIONS=true`, `FORWARDED_ALLOW_IPS=*`) while
+`WT_SESSION_COOKIE_SECURE=true`, `WT_RUN_MIGRATIONS=true`) while defaulting
+`FORWARDED_ALLOW_IPS` to `127.0.0.1,172.16.0.0/12` (overridable via `.env`) and
 passing through the settings listed in the file (`WT_APP_NAME`, `WT_SECRET_KEY`,
 `WT_MCP_*`, metal-rate settings, email reminder settings, auth throttle settings,
 `WT_ALLOWED_ORIGINS`, etc.).
@@ -232,7 +233,7 @@ to build from source. The local development database lives in `docker-compose.de
 | Variable | Default | Used by | Description |
 |---|---|---|---|
 | `WT_RUN_MIGRATIONS` | `false` in image, `true` in Compose | `scripts/docker-entrypoint.sh` | Run `wealth-tracker migrate` before starting the container command. |
-| `FORWARDED_ALLOW_IPS` | uvicorn default (`127.0.0.1`) | uvicorn inside container | Comma-separated proxy IPs trusted for `X-Forwarded-*`. Compose sets `*` because only the Docker network reaches the app. |
+| `FORWARDED_ALLOW_IPS` | uvicorn default (`127.0.0.1`); Compose defaults to `127.0.0.1,172.16.0.0/12` | uvicorn inside container | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-*`. Never use `*`: a non-wildcard value makes uvicorn walk `X-Forwarded-For` right-to-left instead of trusting client-supplied leftmost entries. Override in `.env` if your Docker network uses another subnet or to pin a single proxy IP. |
 | `WT_BACKUP_KEEP_DAYS` | `30` | `scripts/backup.sh` | Delete `backups/wealthtracker-*.sql.gz` older than this many days (`0` disables pruning). |
 | `WT_RESTORE_YES` | unset | `scripts/restore.sh` | Set `1` to skip the interactive restore confirmation (for automation). |
 | `ENV_FILE` | `<repo>/.env` | `scripts/bootstrap.sh` | Alternate target path when generating an env file (useful for testing). |
