@@ -49,7 +49,6 @@ import {
   addMonthsIso,
   formatDate,
   formatInr,
-  formatInrSummary,
   formatRateNumber,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -849,12 +848,12 @@ export default function LoanDetailPage() {
     <div className="detail-figure">
       <p className="label muted">Remaining total</p>
       <p className="detail-big serif fig">
-        <Money value={formatInrSummary(loan.remaining_total_paise)} />
+        <Money value={formatInr(loan.remaining_total_paise)} />
       </p>
       <p className="muted detail-sub">
         Outstanding principal{' '}
         <span className="fig">
-          <Money value={formatInrSummary(loan.outstanding_principal_paise)} />
+          <Money value={formatInr(loan.outstanding_principal_paise)} />
         </span>
       </p>
       {loan.type === 'gold' && (
@@ -871,11 +870,7 @@ export default function LoanDetailPage() {
               <div className="kv-row">
                 <dt className="muted">Monthly EMI</dt>
                 <dd className="fig num">
-                  {loan.emi_paise > 0 ? (
-                    formatInrSummary(loan.emi_paise)
-                  ) : (
-                    <span className="muted">None</span>
-                  )}
+                  {loan.emi_paise > 0 ? formatInr(loan.emi_paise) : <span className="muted">None</span>}
                 </dd>
               </div>
               <div className="kv-row">

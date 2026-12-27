@@ -32,9 +32,7 @@ export function FirstSnapshotState({
           </div>
           <div className="first-snapshot-metric">
             <dt>Liabilities</dt>
-            <dd className={`fig${snapshot.liabilities_paise > 0 ? ' debit' : ''}`}>
-              {formatInrSummary(snapshot.liabilities_paise)}
-            </dd>
+            <dd className="fig">{formatInrSummary(snapshot.liabilities_paise)}</dd>
           </div>
         </dl>
       </div>

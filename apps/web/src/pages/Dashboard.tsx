@@ -349,7 +349,7 @@ function DashboardContent({
           }
           hintTone={liabilitiesChange.hintTone}
           icon={<IconCreditCard size={20} />}
-          tone={nw.liabilities_paise > 0 ? 'red' : 'neutral'}
+          tone="neutral"
         />
         <StatCard
           label="Total invested"

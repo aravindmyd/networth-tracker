@@ -5086,7 +5086,7 @@ a.upcoming-row:hover .upcoming-title {
   }
 
   .detail-big {
-    font-size: clamp(24px, 6.4vw, 29px);
+    font-size: clamp(26px, 7.7vw, 30px);
   }
 
   .detail-forms,

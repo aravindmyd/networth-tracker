@@ -267,10 +267,12 @@ export async function assertNoHorizontalOverflow(page: Page, label: string): Pro
   ).toBeLessThanOrEqual(dimensions.innerWidth + 1);
 }
 
-/** Assert visible summary values and labels are not clipped or overflowing horizontally. */
+/** Assert visible summary values and labels are not clipped or overlapping. */
 export async function assertNoStatCardOverflow(page: Page, label: string): Promise<void> {
-  const clipped = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>('.stat-card-value, .stat-card-label, .detail-big')]
+  const issues = await page.evaluate(() => {
+    const horizontal = [
+      ...document.querySelectorAll<HTMLElement>('.stat-card-value, .stat-card-label, .detail-big'),
+    ]
       .filter((element) => element.getClientRects().length > 0)
       .map((element) => ({
         selector: element.className,
@@ -278,7 +280,44 @@ export async function assertNoStatCardOverflow(page: Page, label: string): Promi
         scrollWidth: element.scrollWidth,
         clientWidth: element.clientWidth,
       }))
-      .filter((item) => item.scrollWidth > item.clientWidth + 1),
-  );
-  expect(clipped, `${label} clipped summary values or labels`).toEqual([]);
+      .filter((item) => item.scrollWidth > item.clientWidth + 1);
+
+    const labels = [...document.querySelectorAll<HTMLElement>('.stat-card')]
+      .map((card) => {
+        const labelEl = card.querySelector<HTMLElement>('.stat-card-label');
+        const valueEl = card.querySelector<HTMLElement>('.stat-card-value');
+        if (
+          !labelEl ||
+          !valueEl ||
+          labelEl.getClientRects().length === 0 ||
+          valueEl.getClientRects().length === 0
+        ) {
+          return null;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(labelEl);
+        const textRects = [...range.getClientRects()];
+        const textBottom = textRects.length
+          ? Math.max(...textRects.map((rect) => rect.bottom))
+          : labelEl.getBoundingClientRect().bottom;
+        const valueTop = valueEl.getBoundingClientRect().top;
+        const verticalClip = labelEl.scrollHeight > labelEl.clientHeight + 1;
+        const overlapsValue =
+          textBottom > valueTop + 0.5 ||
+          labelEl.getBoundingClientRect().bottom > valueTop + 0.5;
+        if (!verticalClip && !overlapsValue) return null;
+        return {
+          selector: 'stat-card-label',
+          text: labelEl.textContent?.trim() ?? '',
+          verticalClip,
+          overlapsValue,
+          textBottom,
+          valueTop,
+        };
+      })
+      .filter(Boolean);
+
+    return [...horizontal, ...labels];
+  });
+  expect(issues, `${label} clipped or overlapping summary values or labels`).toEqual([]);
 }

@@ -22,6 +22,7 @@ import {
   ErrorNote,
   Field,
   Loading,
+  Money,
   Notice,
   PageHead,
   StaleValuationBadge,
@@ -863,7 +864,11 @@ export default function AssetDetailPage() {
         {isBusinessAsset ? 'Capital balance' : 'Current value'}
       </p>
       <p className="detail-big serif fig">
-        {asset.current_value_available ? formatInr(asset.current_value_paise) : 'Unavailable'}
+        {asset.current_value_available ? (
+          <Money value={formatInr(asset.current_value_paise)} />
+        ) : (
+          'Unavailable'
+        )}
       </p>
       {asset.status === 'active' &&
         (isJewelleryAsset && !asset.current_value_available ? (

@@ -152,14 +152,16 @@ export function gainLossCard(assets: Asset[], status: AssetStatusFilter): GainLo
     return { label, value: '—', valueClass: 'muted', tone: 'neutral', hint, hintTone: 'muted' };
   }
   const gain = summary.gainLossPaise;
-  const value =
-    gain > 0
-      ? `+${formatInrSummary(gain)}`
-      : gain < 0
-        ? `−${formatInrSummary(Math.abs(gain))}`
-        : formatInrSummary(0);
-  const valueClass = gain > 0 ? 'gain' : gain < 0 ? 'loss' : 'flat';
-  const tone = gain > 0 ? 'green' : gain < 0 ? 'red' : 'neutral';
+  const roundedRupees = Math.floor((Math.abs(gain) + 50) / 100);
+  const positive = gain > 0 && roundedRupees > 0;
+  const negative = gain < 0 && roundedRupees > 0;
+  const value = positive
+    ? `+${formatInrSummary(gain)}`
+    : negative
+      ? `−${formatInrSummary(Math.abs(gain))}`
+      : formatInrSummary(0);
+  const valueClass = positive ? 'gain' : negative ? 'loss' : 'flat';
+  const tone = positive ? 'green' : negative ? 'red' : 'neutral';
   return { label, value, valueClass, tone, hint, hintTone: 'muted' };
 }
 

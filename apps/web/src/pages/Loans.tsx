@@ -349,14 +349,14 @@ export default function LoansPage() {
                         </td>
                         <td className="num fig strong">
                           {loan.status === 'active' ? (
-                            formatInrSummary(loan.remaining_total_paise)
+                            formatInr(loan.remaining_total_paise)
                           ) : (
                             <span className="muted">Closed</span>
                           )}
                         </td>
                         <td className="num fig">
                           {loan.status === 'active' && loan.emi_paise > 0 ? (
-                            formatInrSummary(loan.emi_paise)
+                            formatInr(loan.emi_paise)
                           ) : (
                             <span className="muted">—</span>
                           )}
@@ -480,7 +480,7 @@ function LoanMobileCard({
           <div className="mobile-card-title">{loan.name}</div>
           {isActive && loan.emi_paise > 0 && (
             <div className="mobile-card-meta">
-              EMI {formatInrSummary(loan.emi_paise)} · {Math.round(pct)}%
+              EMI {formatInr(loan.emi_paise)} · {Math.round(pct)}%
             </div>
           )}
           {!isActive && (
@@ -498,7 +498,7 @@ function LoanMobileCard({
         <div className="mobile-card-side">
           <div className="mobile-card-value fig">
             {isActive ? (
-              <Money value={formatInrSummary(loan.remaining_total_paise)} />
+              <Money value={formatInr(loan.remaining_total_paise)} />
             ) : (
               'Closed'
             )}

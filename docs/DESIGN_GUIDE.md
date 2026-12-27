@@ -336,14 +336,14 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
 - Amounts use Indian grouping (`₹1,01,88,573`), with compact forms (`₹1.14 Cr`) on dense
   screens and allocation centres. Summary cards and dashboard figures use whole rupees
   (`formatInrSummary`: round half-up, Indian grouping, no decimals); ledgers, schedules,
-  payment rows and live form previews keep exact paise when non-zero (`formatInr` /
-  `formatInrFull`).
+  payment rows, loan detail fields and live form previews keep exact paise when non-zero
+  (`formatInr` / `formatInrFull`).
 - Money values and stat-card labels never clip or wrap mid-number. They use fixed-height
   two-line label rows and may wrap only after Indian group commas (`<wbr>` / `Money`).
 - Dates in tables use `DD Mon YYYY` (for example `29 Jan 2027`); dialogs and detail metadata
   may use `DD/MM/YYYY`.
 - Green means a gain or positive change; red means a loss, negative return, overdue item or
-  destructive action. Normal outstanding loan balances and remaining totals are neutral text
-  (not red). Never use colour as the only signal — include an arrow, sign or label.
+  destructive action. Normal liabilities, outstanding loan balances and remaining totals are
+  neutral text (not red). Never use colour as the only signal; include an arrow, sign or label.
 - Do not wrap whole sections in shadows or gradients. Only floating layers (menus, dialogs,
   popovers, FAB) use elevation to separate them from the page.
