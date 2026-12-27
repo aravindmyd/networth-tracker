@@ -38,6 +38,21 @@
   --sidebar-width: 220px;
   --header-height: 56px;
 
+  /* Layout scale: every page shares one inset, spacing step and card/table padding. */
+  --page-inset: 24px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --card-pad-x: 20px;
+  --card-pad-y: 18px;
+  --cell-pad-x: 14px;
+  --cell-pad-y: 9px;
+  --grid-gap: 16px;
+
   /* Legacy token aliases so older rules pick up the new palette. */
   --paper: #ffffff;
   --paper-deep: #f2f7fd;
@@ -591,19 +606,19 @@ input[type='search']::-webkit-search-cancel-button {
 .form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 20px;
-  row-gap: 16px;
+  column-gap: var(--space-5);
+  row-gap: var(--grid-gap);
 }
 
 .form-grid-2 {
-  column-gap: 14px;
-  row-gap: 14px;
+  column-gap: var(--grid-gap);
+  row-gap: var(--grid-gap);
 }
 
 .span-2 {
@@ -858,7 +873,7 @@ input[type='search']::-webkit-search-cancel-button {
   align-items: center;
   gap: 16px;
   height: var(--header-height);
-  padding: 0 24px;
+  padding: 0 var(--page-inset);
   border-bottom: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.97);
   backdrop-filter: blur(6px);
@@ -1322,7 +1337,7 @@ kbd {
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 24px;
+  padding: var(--page-inset);
 }
 
 .mobile-top,
@@ -1481,7 +1496,7 @@ kbd {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 14px 24px;
+  gap: 14px var(--space-6);
   margin-bottom: 22px;
 }
 
@@ -1493,8 +1508,8 @@ kbd {
   display: inline-flex;
   align-items: center;
   min-height: 36px;
-  gap: 4px;
-  margin-bottom: 4px;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
@@ -1568,7 +1583,7 @@ kbd {
 
 .card {
   min-width: 0;
-  padding: 18px 20px;
+  padding: var(--card-pad-y) var(--card-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -2547,7 +2562,7 @@ a.upcoming-row:hover .upcoming-title {
 
 .data-table th {
   height: 40px;
-  padding: 9px 14px;
+  padding: var(--cell-pad-y) var(--cell-pad-x);
   border-bottom: 1px solid var(--border);
   background: #f8f9fb;
   color: var(--muted);
@@ -2559,7 +2574,7 @@ a.upcoming-row:hover .upcoming-title {
 
 .data-table td {
   height: 48px;
-  padding: 9px 14px;
+  padding: var(--cell-pad-y) var(--cell-pad-x);
   border-bottom: 1px solid var(--border-soft);
   vertical-align: middle;
   white-space: nowrap;
@@ -2584,12 +2599,12 @@ a.upcoming-row:hover .upcoming-title {
 
 .data-table th:first-child,
 .data-table td:first-child {
-  padding-left: 18px;
+  padding-left: var(--space-5);
 }
 
 .data-table th:last-child,
 .data-table td:last-child {
-  padding-right: 12px;
+  padding-right: var(--space-3);
 }
 
 .table-scroll {
@@ -3452,7 +3467,7 @@ a.upcoming-row:hover .upcoming-title {
 .panel {
   min-width: 0;
   margin-top: 18px;
-  padding: 18px 20px 20px;
+  padding: var(--card-pad-y) var(--card-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -3830,11 +3845,11 @@ a.upcoming-row:hover .upcoming-title {
 .detail-summary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: 32px;
+  column-gap: var(--space-7);
   row-gap: 22px;
   align-items: start;
   margin-top: 0;
-  padding: 18px 20px;
+  padding: var(--card-pad-y) var(--card-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -3877,10 +3892,10 @@ a.upcoming-row:hover .upcoming-title {
 .detail-forms {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 16px;
-  row-gap: 16px;
+  column-gap: var(--grid-gap);
+  row-gap: var(--grid-gap);
   align-items: start;
-  padding-top: 20px;
+  padding-top: var(--space-5);
 }
 
 .detail-forms > *,
@@ -3907,7 +3922,7 @@ a.upcoming-row:hover .upcoming-title {
 }
 
 .schedule-note {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.5;
@@ -3916,10 +3931,10 @@ a.upcoming-row:hover .upcoming-title {
 .loan-forms {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  column-gap: 16px;
-  row-gap: 16px;
+  column-gap: var(--grid-gap);
+  row-gap: var(--grid-gap);
   align-items: start;
-  padding-top: 20px;
+  padding-top: var(--space-5);
 }
 
 .loan-forms .panel {
@@ -3958,7 +3973,6 @@ a.upcoming-row:hover .upcoming-title {
 }
 
 .settings-page {
-  max-width: 1120px;
   padding-bottom: 56px;
 }
 
@@ -4537,10 +4551,6 @@ a.upcoming-row:hover .upcoming-title {
     padding-bottom: 136px;
   }
 
-  .topbar {
-    padding: 0 16px;
-  }
-
   .topbar-brand {
     display: inline-flex;
   }
@@ -4656,14 +4666,20 @@ a.upcoming-row:hover .upcoming-title {
 /* --- Responsive: mobile (<=768px) --- */
 
 @media (max-width: 768px) {
-  .page {
-    padding: 16px;
+  :root {
+    --page-inset: 16px;
+    --card-pad-x: 14px;
+    --card-pad-y: 16px;
+  }
+
+  .empty-card {
+    padding: var(--card-pad-y) var(--card-pad-x);
   }
 
   .pagehead {
     align-items: flex-start;
-    gap: 12px;
-    margin-bottom: 16px;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
   }
 
   .pagehead h1 {
@@ -4677,7 +4693,6 @@ a.upcoming-row:hover .upcoming-title {
   .topbar {
     height: 54px;
     gap: 8px;
-    padding: 0 12px;
   }
 
   .topbar-left {
@@ -4841,10 +4856,6 @@ a.upcoming-row:hover .upcoming-title {
   .dash-grid {
     margin-top: 12px;
     gap: 12px;
-  }
-
-  .card {
-    padding: 15px 14px;
   }
 
   .allocation-body {
@@ -5035,10 +5046,6 @@ a.upcoming-row:hover .upcoming-title {
     padding-top: 20px;
   }
 
-  .panel {
-    padding: 16px 14px;
-  }
-
   .form-grid,
   .form-grid-2 {
     grid-template-columns: 1fr;
@@ -5068,8 +5075,8 @@ a.upcoming-row:hover .upcoming-title {
 
   .detail-summary {
     grid-template-columns: 1fr;
-    padding: 16px 14px;
-    row-gap: 16px;
+    padding: var(--card-pad-y) var(--card-pad-x);
+    row-gap: var(--grid-gap);
   }
 
   .detail-big {
@@ -5080,7 +5087,7 @@ a.upcoming-row:hover .upcoming-title {
   .loan-forms {
     grid-template-columns: 1fr;
     row-gap: 14px;
-    padding-top: 16px;
+    padding-top: var(--space-4);
   }
 
   .detail-summary .kv-row {
@@ -5157,7 +5164,7 @@ a.upcoming-row:hover .upcoming-title {
 
   .settings-panel > .section,
   .settings-panel > #import-export {
-    padding: 18px 16px;
+    padding: var(--card-pad-y) var(--card-pad-x);
   }
 
   .settings-page .settings-form {
@@ -7430,7 +7437,6 @@ a.reminder-row:hover .reminder-title {
 /* --- Asset and loan detail overviews --- */
 
 .detail-page {
-  max-width: 1120px;
   padding-bottom: 56px;
 }
 
@@ -7441,16 +7447,16 @@ a.reminder-row:hover .reminder-title {
 .detail-overview {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  margin-top: 20px;
+  gap: var(--space-6);
+  margin-top: var(--space-5);
 }
 
 .detail-group {
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .detail-panel {
-  margin-top: 20px;
+  margin-top: var(--space-5);
   min-width: 0;
 }
 
@@ -7528,12 +7534,12 @@ a.reminder-row:hover .reminder-title {
 
   .detail-panel > .panel,
   .detail-panel > .section {
-    padding: 18px 16px;
+    padding: var(--card-pad-y) var(--card-pad-x);
   }
 
   .detail-overview {
-    gap: 20px;
-    margin-top: 16px;
+    gap: var(--space-5);
+    margin-top: var(--space-4);
   }
 }
 
