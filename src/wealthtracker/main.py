@@ -19,7 +19,6 @@ from wealthtracker import models  # noqa: F401  (register tables on Base.metadat
 from wealthtracker.api.routes import router as api_router
 from wealthtracker.auth.csrf import csrf_middleware
 from wealthtracker.auth.rate_limit import (
-    RATE_LIMIT_UNAVAILABLE_DETAIL,
     RateLimitUnavailableError,
     close_rate_limit_store,
     initialize_rate_limit_store,
@@ -28,6 +27,7 @@ from wealthtracker.auth.rate_limit import (
 from wealthtracker.config import Settings
 from wealthtracker.db import Base, get_engine, init_db
 from wealthtracker.errors import (
+    SERVER_ERROR_MESSAGE,
     code_for_status,
     error_response,
     sanitize_validation_errors,
@@ -39,7 +39,7 @@ from wealthtracker.request_context import (
     install_request_context_logging,
 )
 from wealthtracker.resources import resolve_static_dir
-from wealthtracker.schemas import ErrorEnvelopeOut, ErrorInfoOut
+from wealthtracker.schemas import ErrorEnvelopeOut, ErrorInfoOut, ValidationIssueOut
 from wealthtracker.security import (
     DocumentUploadBodyLimitMiddleware,
     FullBackupBodyLimitMiddleware,
@@ -126,7 +126,8 @@ async def rate_limit_unavailable_handler(
     return error_response(
         status_code=503,
         code=code_for_status(503),
-        message=RATE_LIMIT_UNAVAILABLE_DETAIL,
+        message=SERVER_ERROR_MESSAGE,
+        legacy_detail=SERVER_ERROR_MESSAGE,
         request=request,
         headers={"Retry-After": "1"},
         exception=exc,
@@ -157,11 +158,22 @@ async def request_validation_handler(
 async def http_exception_handler(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    """Map FastAPI/Starlette HTTPException details into the REST error envelope."""
+    """Map FastAPI/Starlette HTTPException details into the path-aware error shape."""
+    status_code = int(exc.status_code)
+    if status_code >= 500:
+        return error_response(
+            status_code=status_code,
+            code=code_for_status(status_code),
+            message=SERVER_ERROR_MESSAGE,
+            details=None,
+            legacy_detail=SERVER_ERROR_MESSAGE,
+            request=request,
+            headers=exc.headers,
+            exception=exc,
+        )
     detail = exc.detail
     message = detail if isinstance(detail, str) and detail else "Request failed"
     details = None if isinstance(detail, str) else detail
-    status_code = int(exc.status_code)
     return error_response(
         status_code=status_code,
         code=code_for_status(status_code),
@@ -170,7 +182,6 @@ async def http_exception_handler(
         legacy_detail=detail,
         request=request,
         headers=exc.headers,
-        exception=exc if status_code >= 500 else None,
     )
 
 
@@ -198,13 +209,21 @@ async def conflict_error_handler(request: Request, exc: ConflictError) -> JSONRe
 async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
     """Map domain/upload/backup errors using their status_code (default 400)."""
     status_code = int(getattr(exc, "status_code", 400))
-    message = str(exc)
+    if status_code >= 500:
+        return error_response(
+            status_code=status_code,
+            code=code_for_status(status_code, domain=True),
+            message=SERVER_ERROR_MESSAGE,
+            details=None,
+            legacy_detail=SERVER_ERROR_MESSAGE,
+            request=request,
+            exception=exc,
+        )
     return error_response(
         status_code=status_code,
         code=code_for_status(status_code, domain=True),
-        message=message,
+        message=str(exc),
         request=request,
-        exception=exc if status_code >= 500 else None,
     )
 
 
@@ -257,8 +276,17 @@ def register_spa_routes(application: FastAPI, static_dir: Path) -> None:
 
     @application.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str) -> FileResponse:
-        if full_path.startswith(("api/", "mcp/")) or full_path in {"api", "mcp"}:
-            raise HTTPException(status_code=404, detail="Not found")
+        normalized = full_path.rstrip("/")
+        is_oauth_spa = normalized == "oauth/consent"
+        is_protocol_path = (
+            full_path.startswith(("api/", "mcp/", ".well-known/"))
+            or full_path in {"api", "mcp", ".well-known"}
+            or (
+                full_path.startswith("oauth/") or full_path == "oauth"
+            ) and not is_oauth_spa
+        )
+        if is_protocol_path:
+            raise HTTPException(status_code=404, detail="Not Found")
         candidate = (spa_dir / full_path).resolve()
         if full_path and candidate.is_file() and spa_dir in candidate.parents:
             return _spa_file_response(candidate)
@@ -277,7 +305,7 @@ def _install_error_openapi_schema(application: FastAPI) -> None:
     def custom_openapi() -> dict:
         schema = base_openapi()
         components = schema.setdefault("components", {}).setdefault("schemas", {})
-        for model in (ErrorInfoOut, ErrorEnvelopeOut):
+        for model in (ValidationIssueOut, ErrorInfoOut, ErrorEnvelopeOut):
             component = model.model_json_schema(ref_template="#/components/schemas/{model}")
             nested = component.pop("$defs", {})
             for name, definition in nested.items():

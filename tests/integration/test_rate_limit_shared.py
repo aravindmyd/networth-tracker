@@ -565,7 +565,10 @@ async def test_general_limits_cover_mcp_dedicated_paths_and_disable(
         assert login_first.status_code == 401, login_first.text
         dedicated_limited = await client.post("/api/v1/oauth/consent/")
         assert dedicated_limited.status_code == 429
-        assert "Too many requests" in dedicated_limited.json()["detail"]
+        limited_body = dedicated_limited.json()
+        assert limited_body["error"] == "temporarily_unavailable"
+        assert "Too many requests" in limited_body["error_description"]
+        assert "detail" not in limited_body
 
         # max_requests=0 disables the general limiter entirely.
         monkeypatch.setattr(main_module.settings, "api_rate_limit_max_requests", 0)
@@ -688,7 +691,8 @@ async def test_failure_fails_closed_including_health_reset_confirm_and_no_secret
             # General API middleware fails closed pre-auth.
             api = await client.get("/api/v1/networth")
             assert api.status_code == 503
-            assert api.json()["detail"] == RATE_LIMIT_UNAVAILABLE_DETAIL
+            assert api.json()["error"]["message"] == "Internal server error"
+            assert api.json()["detail"] == "Internal server error"
             assert api.headers["retry-after"] == "1"
             assert api.headers["cache-control"] == "no-store"
             assert api.headers["x-content-type-options"] == "nosniff"
@@ -708,7 +712,8 @@ async def test_failure_fails_closed_including_health_reset_confirm_and_no_secret
                 json={"email": "a@example.com", "password": PASSWORD},
             )
             assert login.status_code == 503
-            assert login.json()["detail"] == RATE_LIMIT_UNAVAILABLE_DETAIL
+            assert login.json()["error"]["message"] == "Internal server error"
+            assert login.json()["detail"] == "Internal server error"
             assert login.headers["retry-after"] == "1"
 
             reset_request = await client.post(
@@ -716,14 +721,16 @@ async def test_failure_fails_closed_including_health_reset_confirm_and_no_secret
                 json={"email": "a@example.com"},
             )
             assert reset_request.status_code == 503
-            assert reset_request.json()["detail"] == RATE_LIMIT_UNAVAILABLE_DETAIL
+            assert reset_request.json()["error"]["message"] == "Internal server error"
+            assert reset_request.json()["detail"] == "Internal server error"
 
             reset_confirm = await client.post(
                 "/api/v1/auth/password-reset/confirm",
                 json={"token": "wrong-token", "new_password": PASSWORD},
             )
             assert reset_confirm.status_code == 503
-            assert reset_confirm.json()["detail"] == RATE_LIMIT_UNAVAILABLE_DETAIL
+            assert reset_confirm.json()["error"]["message"] == "Internal server error"
+            assert reset_confirm.json()["detail"] == "Internal server error"
 
             oauth = await client.post(
                 "/oauth/register",
@@ -950,7 +957,7 @@ async def test_mcp_oauth_last_used_not_stamped_when_token_bucket_rejects(
                 json={},
             )
         assert unavailable.status_code == 503, unavailable.text
-        assert RATE_LIMIT_UNAVAILABLE_DETAIL in unavailable.text
+        assert unavailable.json() == {"detail": "Internal server error"}
         async with session_factory()() as fresh:
             row = await fresh.get(OAuthToken, token_id)
             assert row is not None

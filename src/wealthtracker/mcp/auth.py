@@ -19,7 +19,6 @@ from fastapi.responses import JSONResponse
 from mcp.server.mcpserver.exceptions import ToolError
 
 from wealthtracker.auth.rate_limit import (
-    RATE_LIMIT_UNAVAILABLE_DETAIL,
     RateLimitUnavailableError,
     api_token_rate_limiter,
 )
@@ -242,7 +241,7 @@ async def _enforce_mcp_token_rate_limit(
             receive,
             send,
             503,
-            {"detail": RATE_LIMIT_UNAVAILABLE_DETAIL},
+            {"detail": "Internal server error"},
             headers={"Retry-After": "1", "Cache-Control": "no-store"},
         )
         return False

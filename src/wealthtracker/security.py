@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from urllib.parse import unquote, unquote_plus
@@ -17,14 +16,9 @@ from wealthtracker.auth.rate_limit import (
     normalize_client_ip,
 )
 from wealthtracker.config import Settings
-from wealthtracker.errors import (
-    build_error_payload,
-    error_response,
-    internal_error_response,
-    log_api_error,
-)
+from wealthtracker.errors import error_response, internal_error_response
 from wealthtracker.mcp.auth import mcp_auth_app
-from wealthtracker.request_context import REQUEST_ID_HEADER, resolve_request_id
+from wealthtracker.request_context import resolve_request_id
 
 __all__ = [
     "AccessLogRedactionFilter",
@@ -267,40 +261,28 @@ class _BodyLimitMiddleware:
                 return
             await self._reject(send, scope)
 
-    def _reject_payload(self, path: str, request_id: str, method: str = "") -> bytes:
-        """Return the 413 body; REST API paths use the structured error envelope."""
-        if path == "/api/v1" or path.startswith("/api/v1/"):
-            payload = build_error_payload(
-                code="payload_too_large",
-                message="Request body too large",
-                details=None,
-                request_id=request_id,
-            )
-            log_api_error(
-                request_id=request_id,
-                status_code=413,
-                code="payload_too_large",
-                path=path,
-                method=method or None,
-            )
-            return json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        return self.payload
-
     async def _reject(self, send, scope: dict[str, object] | None = None) -> None:
         scope = scope or {}
         path = _request_path(scope)
-        request_id = resolve_request_id()
         method = str(scope.get("method") or "")
-        body = self._reject_payload(path, request_id, method)
+        request_id = resolve_request_id()
+        response = error_response(
+            status_code=413,
+            message="Request body too large",
+            path=path or None,
+            method=method or None,
+            request_id=request_id,
+        )
+        body = bytes(response.body)
+        headers = [
+            (key.lower().encode("latin-1"), value.encode("latin-1"))
+            for key, value in response.headers.items()
+        ]
         await send(
             {
                 "type": "http.response.start",
                 "status": 413,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(body)).encode("ascii")),
-                    (REQUEST_ID_HEADER.lower().encode("ascii"), request_id.encode("latin-1")),
-                ],
+                "headers": headers,
             }
         )
         await send({"type": "http.response.body", "body": body})
@@ -326,11 +308,6 @@ class OAuthBodyLimitMiddleware(_BodyLimitMiddleware):
     def _matches(self, method: str, path: str) -> bool:
         return method == "POST" and path in self._paths
 
-    def _reject_payload(self, path: str, request_id: str, method: str = "") -> bytes:
-        # OAuth clients expect the RFC-style error shape on every OAuth flow endpoint,
-        # including the consent API under /api/v1/oauth/consent.
-        del path, request_id
-        return self.payload
 
 
 class UploadBodyLimitMiddleware(_BodyLimitMiddleware):

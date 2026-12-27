@@ -77,12 +77,15 @@ exception handlers and body/rate-limit guards):
   list as before). New clients should read `error.message`/`error.details`; the bundled SPA
   reads the envelope first and falls back to `detail`, OAuth string errors and HTML/network
   fallbacks.
-- **500 responses never expose internals:** they return `code: "internal_error"`,
-  `message: "Internal server error"`, `details: null` and the request ID; exception text,
-  tracebacks, SQL, request bodies and secrets are never sent to clients. Server-side error
-  logging records `request_id`, `status`, `code`, `path` (no query string), `method` and, for
-  5xx, the exception class and stack frame locations only — never request bodies, query
-  strings, tokens, passwords or exception text.
+- **5xx responses never expose internals:** every status `>= 500` (500 `internal_error`,
+  502 `bad_gateway`, 503 `service_unavailable`, etc.) returns the fixed message
+  `"Internal server error"` (and legacy `detail: "Internal server error"`),
+  `details: null` and the request ID; exception/domain detail, tracebacks, SQL, request
+  bodies and secrets are never sent to clients. Server-side error logging records
+  `request_id`, `status`, `code`, percent-encoded `path` (no query string, control chars /
+  spaces / U+2028 / U+2029 escaped, length capped at 256), `method` and, for 5xx, the
+  exception class and stack frame locations only — never request bodies, query strings,
+  tokens, passwords or exception text.
 - **422 sanitization:** every validation error detail is reduced to `type`, `loc`, `msg`
   (never `input`, `ctx`, `url` or submitted secret values).
 
@@ -100,8 +103,8 @@ exception handlers and body/rate-limit guards):
 | 422 | `validation_error` | Pydantic/FastAPI request validation or semantic full-restore/backup schema error |
 | 429 | `rate_limited` | Login/reset/API rate limit (with `Retry-After`) |
 | 500 | `internal_error` | Unhandled exception; generic message + request ID only |
-| 502 | `bad_gateway` | Upstream metal-rate provider failure |
-| 503 | `service_unavailable` | Shared rate-limit store unavailable (fail closed, with `Retry-After: 1`) |
+| 502 | `bad_gateway` | Upstream metal-rate provider failure (generic message only) |
+| 503 | `service_unavailable` | Shared rate-limit store unavailable (generic message, fail closed with `Retry-After: 1`) |
 
 Other 4xx statuses use a standard snake_case code (`not_acceptable`, `request_timeout`,
 `gone`, `uri_too_long`, etc.); unknown statuses fall back to `http_error` (4xx) or
@@ -109,18 +112,38 @@ Other 4xx statuses use a standard snake_case code (`not_acceptable`, `request_ti
 that status (for example upload too large → 413 `payload_too_large`, unsupported image type →
 415 `unsupported_media_type`, full-backup limit → 413 `payload_too_large`).
 
-**Protocol-specific and non-REST responses are not wrapped:**
+**Path-aware protocol and non-REST responses are never wrapped in the REST envelope.** The
+error shape is selected from the normalized request path for middleware, body caps, CSRF,
+rate limits, validation and exception handlers alike:
 
-- **OAuth 2.1 flow endpoints** (`/oauth/register`, `/oauth/authorize`, `/oauth/token`,
-  `/oauth/revoke`, metadata endpoints, and the `/api/v1/oauth/consent` flow/body cap) retain
-  the OAuth JSON shape `{"error": "invalid_request", "error_description": "..."}` (or
-  redirect error query parameters) and RFC-style statuses; they still carry `X-Request-ID`.
-  `/api/v1/oauth/tokens` management and other REST handlers use the REST envelope.
-- **MCP** (`/mcp/`) keeps JSON-RPC/tool errors, auth-wrapper responses and `WWW-Authenticate`
-  challenges unchanged; no REST envelope is injected into MCP payloads (the response still
-  carries `X-Request-ID`).
+- **REST surface:** `/api/v1` and everything beneath it except `/api/v1/oauth/consent`
+  (and its subpaths/trailing slash). All REST operations in OpenAPI include a `default`
+  response referencing `ErrorEnvelopeOut`.
+- **OAuth surface:** `/oauth`, `/oauth/*`, `/.well-known/oauth-*`,
+  `/.well-known/openid-configuration`, and the entire `/api/v1/oauth/consent` flow
+  (including trailing slash/subpaths). Every OAuth error — route handlers, body cap, CSRF/
+  Origin, auth dependencies, validation, pre-auth and route rate limits, 404/405 and
+  unhandled 5xx — returns `{"error": "...", "error_description": "..."}` (or an error
+  redirect query for `/oauth/authorize`) with `Cache-Control: no-store` and preserved
+  headers such as `Allow`/`Retry-After`/`WWW-Authenticate`; it never returns the REST
+  envelope. Generic OAuth status mapping: 400/403/405/413/415/422 `invalid_request`, 401
+  `unauthorized`, 404 `not_found`, 429 and 503 `temporarily_unavailable` (503 takes
+  precedence over the generic 5xx `server_error` code mapping), other 5xx `server_error`
+  with fixed description `"Internal server error"`. Route-specific OAuth codes
+  (`invalid_client`, `invalid_grant`, `invalid_scope`, `invalid_target`,
+  `access_denied`, ...) are preserved. `/api/v1/oauth/tokens` management endpoints are REST
+  and use the REST envelope. Unknown non-SPA `/oauth/*` paths return a JSON OAuth 404 (the
+  SPA fallback serves only `/oauth/consent`).
+- **MCP surface:** `/mcp`, `/mcp/*` keep JSON-RPC/tool errors, auth-wrapper responses,
+  `WWW-Authenticate` challenges and legacy `{"detail": "..."}` middleware/auth/body/rate-
+  limit/404/405/500 shapes; no REST envelope is injected into MCP payloads. Pre-auth 429
+  returns `{"detail":"Too many requests. Try again later."}` with `Retry-After`, pre-auth
+  503 returns `{"detail":"Internal server error"}` with `Retry-After: 1`, and every response
+  still carries `X-Request-ID`/`Cache-Control: no-store` as applicable.
 - **Health** (`/health`) keeps its `{status, app, environment}` shape (including the
-  `status: "unavailable"` 503 body) and still carries `X-Request-ID`.
+  `status: "unavailable"` 503 body + `Retry-After: 1`), and still carries `X-Request-ID`;
+  other non-API middleware errors use legacy `{"detail": "..."}` rather than wrapping the
+  REST envelope.
 - **Static/SPA/HTML, CSV, ZIP and streaming/file downloads** keep their native response
   bodies on success; errors generated before a stream/file response are normal REST
   envelope/HTTP errors. Full backup/restore errors use the REST envelope (the iframe download
@@ -185,6 +208,11 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
   OAuth token and consent-details responses: `OAuthToken`, `OAuthConsentScopeDetail`,
   `OAuthConsentDetails`) and for UI-only unions/filters (`DocumentEntityKind`,
   `LoanStatusFilter`, `PolicyCategory`, `PremiumFrequency`, `PrepaymentMode`).
+- **Error contract:** all REST operations carry a `default` response referencing
+  `ErrorEnvelopeOut`; `ErrorInfoOut.details` is typed as
+  `list[ValidationIssueOut] | dict[str, Any] | null` (no bare `any`) and `ValidationIssueOut`
+  defines `type`, `loc` (`string | integer` components) and `msg`. OAuth operations are not
+  assigned the REST envelope response.
 - **Divergence caught at compile time:** a generated field/type rename or removal breaks
   `npm run typecheck`/`npm run build` where `api.ts` aliases the generated contract; the
   Python snapshot test catches backend schema edits that were never exported. The generated
@@ -1209,7 +1237,7 @@ headers never select a bucket or bypass the IP limit. Configure
 limiter completely (IP and verified-token buckets, with no general-limiter store calls;
 dedicated route limiters remain active). Exceeding any limit returns 429 +
 `Retry-After`; a configured shared store is pinged at startup and by `/health` and outages
-fail closed with HTTP 503 (generic detail, `Retry-After: 1`).
+fail closed with HTTP 503 (fixed `"Internal server error"` message, `Retry-After: 1`).
 
 ### Upcoming obligations
 

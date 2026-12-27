@@ -68,6 +68,7 @@ test('committed OpenAPI snapshot covers core API paths and schemas', () => {
     'CsvImportResult',
     'ErrorInfoOut',
     'ErrorEnvelopeOut',
+    'ValidationIssueOut',
   ]) {
     assert.ok(schema.components.schemas[name], `OpenAPI snapshot should include schema ${name}`);
   }
@@ -141,6 +142,26 @@ test('generated TypeScript contracts cover core API shapes', () => {
   assertHasFields('FullBackupStatusOut', ['ready', 'issues', 'orphan_upload_files']);
   assertHasFields('ErrorEnvelopeOut', ['error', 'detail']);
   assertHasFields('ErrorInfoOut', ['code', 'message', 'details', 'request_id']);
+  assertHasFields('ValidationIssueOut', ['type', 'loc', 'msg']);
+  assert.doesNotMatch(
+    interfaceBody('ErrorInfoOut'),
+    /\bdetails\??:\s*any\s*;/,
+    'ErrorInfoOut.details must be typed (validation issue list or object/null), not bare any',
+  );
+  const networthDefault =
+    schema.paths['/api/v1/networth'].get.responses.default?.content?.['application/json']
+      ?.schema?.$ref;
+  assert.equal(networthDefault, '#/components/schemas/ErrorEnvelopeOut');
+  const tokensDefault =
+    schema.paths['/api/v1/oauth/tokens'].get.responses.default?.content?.[
+      'application/json'
+    ]?.schema?.$ref;
+  assert.equal(tokensDefault, '#/components/schemas/ErrorEnvelopeOut');
+  const oauthDefault =
+    schema.paths['/oauth/register'].post.responses.default?.content?.[
+      'application/json'
+    ]?.schema?.$ref;
+  assert.notEqual(oauthDefault, '#/components/schemas/ErrorEnvelopeOut');
   const restoreOperation = schema.paths['/api/v1/restore/full'].post;
   assert.ok(restoreOperation.requestBody, 'restore/full should document its request body');
   const multipart = restoreOperation.requestBody.content['multipart/form-data'];
@@ -186,6 +207,7 @@ test('api.ts consumes generated contracts instead of duplicating core types', ()
     );
   }
   assert.match(apiSource, /export type ApiErrorEnvelope = OpenApi\.ErrorEnvelopeOut;/);
+  assert.match(apiSource, /export type ApiValidationIssue = OpenApi\.ValidationIssueOut;/);
   assert.match(apiSource, /export interface OAuthToken \{/);
   assert.match(apiSource, /export interface OAuthConsentDetails \{/);
   for (const method of [

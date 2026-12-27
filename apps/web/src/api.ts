@@ -285,6 +285,7 @@ type OptionalField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = O
 };
 
 export type ApiErrorEnvelope = OpenApi.ErrorEnvelopeOut;
+export type ApiValidationIssue = OpenApi.ValidationIssueOut;
 
 export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;

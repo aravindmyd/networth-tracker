@@ -1308,13 +1308,26 @@ class CsvImportResult(BaseModel):
     message: str
 
 
+class ValidationIssueOut(BaseModel):
+    """Sanitized Pydantic/FastAPI validation issue (never includes input or ctx)."""
+
+    type: str = Field(description="Machine-readable validation error type.")
+    loc: list[str | int] = Field(
+        description="Location path of the invalid field (body/query/path components)."
+    )
+    msg: str = Field(description="Human-readable validation message.")
+
+
 class ErrorInfoOut(BaseModel):
     """Structured error details in the REST error envelope."""
 
     code: str = Field(description="Stable machine-readable error code (for example domain_error).")
     message: str = Field(description="Human-readable, client-safe error message.")
-    details: Any = Field(
-        description="Sanitized structured details (validation issues list for 422; otherwise null).",
+    details: list[ValidationIssueOut] | dict[str, Any] | None = Field(
+        description=(
+            "Sanitized structured details: validation issue list for 422; optional object "
+            "extensions for other details; otherwise null."
+        ),
     )
     request_id: str = Field(description="Request correlation ID (also returned in X-Request-ID).")
 
@@ -1323,7 +1336,7 @@ class ErrorEnvelopeOut(BaseModel):
     """REST error response: primary structured envelope plus deprecated detail fallback."""
 
     error: ErrorInfoOut
-    detail: str | list[dict[str, Any]] | None = Field(
+    detail: str | list[ValidationIssueOut] | None = Field(
         deprecated=True,
         description="Deprecated backwards-compatible detail field; prefer error.message/details.",
     )

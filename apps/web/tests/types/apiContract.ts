@@ -1,6 +1,8 @@
 // Compile-time guards for request enums, nullability and dictionary strictness.
 // This file is included by tsconfig.json (npm run typecheck/build); it is not bundled.
 import type {
+  ApiErrorEnvelope,
+  ApiValidationIssue,
   Asset,
   AssetCreateInput,
   AssetUpdateInput,
@@ -105,6 +107,42 @@ export const validLoanUpdate: LoanUpdateInput = { collateral: unknownRecord };
 export const nullAssetUpdateDetails: AssetUpdateInput = { details: null };
 // @ts-expect-error collateral is not nullable on update (prior contract)
 export const nullLoanUpdateCollateral: LoanUpdateInput = { collateral: null };
+
+// Error-envelope contracts: typed validation issues, no bare any details.
+export const validApiValidationIssue: ApiValidationIssue = {
+  type: 'missing',
+  loc: ['body', 'email'],
+  msg: 'Field required',
+};
+export const invalidApiValidationIssueLoc: ApiValidationIssue = {
+  type: 'missing',
+  // @ts-expect-error loc entries must be strings or numbers
+  loc: [{ bad: true }],
+  msg: 'Field required',
+};
+// @ts-expect-error msg is required on validation issues
+export const missingApiValidationIssueMsg: ApiValidationIssue = { type: 'missing', loc: ['body'] };
+export const validApiErrorEnvelope: ApiErrorEnvelope = {
+  error: {
+    code: 'validation_error',
+    message: 'Request validation failed',
+    details: [validApiValidationIssue],
+    request_id: 'req_test',
+  },
+  detail: [validApiValidationIssue],
+};
+export const validApiErrorEnvelopeExtension: ApiErrorEnvelope = {
+  error: {
+    code: 'domain_error',
+    message: 'Rule failed',
+    details: { field: 'amount' },
+    request_id: 'req_test',
+  },
+  detail: 'Rule failed',
+};
+export type ErrorDetailsNotAny = Expect<
+  IsAny<ApiErrorEnvelope['error']['details']> extends false ? true : false
+>;
 
 // Full-backup response contracts are generated aliases; required fields must not be optional.
 export const validFullBackupConfig: FullBackupConfig = {

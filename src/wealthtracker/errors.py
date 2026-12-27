@@ -1,31 +1,57 @@
-"""Structured REST error envelope and request-correlated error logging.
+"""Structured REST errors, protocol-aware error shapes and request-correlated logging.
 
-REST errors use ``{"error": {"code", "message", "details", "request_id"}}`` and keep a
-deprecated top-level ``detail`` field for backwards compatibility with existing 0.1.x
-clients/UI. Protocol-specific endpoints (OAuth 2.1 ``/oauth/*``, MCP ``/mcp/``, health and
-static/download success responses) are deliberately not wrapped here.
+Surfaces are selected from the request path so pre-route middleware and exception handlers
+never wrap protocol-specific responses incorrectly:
 
-Error log lines contain only request_id/status/code/path/method (plus exception class and
-stack locations for 5xx) and never request bodies, query strings, tokens or exception text.
+- REST (``/api/v1`` except the OAuth consent flow): structured envelope
+  ``{"error": {"code", "message", "details", "request_id"}, "detail": ...}``.
+- OAuth (``/oauth``, ``/oauth/*``, OAuth metadata, and ``/api/v1/oauth/consent`` including
+  trailing/subpaths): ``{"error": "...", "error_description": "..."}``.
+- MCP (``/mcp``, ``/mcp/*``): legacy ``{"detail": "..."}`` shape.
+- Other paths (health, static/SPA, downloads): legacy ``{"detail": "..."}`` rather than
+  wrapping them in the REST envelope.
+
+Every HTTP status >= 500 is rendered with the fixed generic message ``"Internal server
+error"`` and logging only the request ID/status/code/safe path/method plus exception class
+and stack frame locations (never exception text, bodies, queries or tokens). Logged paths
+are percent-encoded and length-capped to prevent control-character/newline/field forging.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import traceback
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
 from wealthtracker.request_context import REQUEST_ID_HEADER, resolve_request_id
+from wealthtracker.schemas import ErrorEnvelopeOut
 
 logger = logging.getLogger("wealthtracker.errors")
 
 UNSET = object()
+
+REST_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    "default": {
+        "model": ErrorEnvelopeOut,
+        "description": (
+            "Structured REST error envelope (also see specific status responses and "
+            "X-Request-ID correlation header)."
+        ),
+    },
+}
+SERVER_ERROR_MESSAGE = "Internal server error"
+OAUTH_CONSENT_PATH = "/api/v1/oauth/consent"
+_MAX_LOG_PATH_LENGTH = 256
+_SAFE_LOG_PATH_CHARS = "/-._~:@"
+_SAFE_METHOD_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
 
 ERROR_CODES_BY_STATUS: dict[int, str] = {
     400: "bad_request",
@@ -60,6 +86,72 @@ def code_for_status(status_code: int, *, domain: bool = False) -> str:
     return "http_error" if status_code < 500 else "server_error"
 
 
+def oauth_code_for_status(status_code: int) -> str:
+    """Map an HTTP error status to an OAuth-style error code for non-OAuth routes."""
+    if status_code in {429, 503}:
+        return "temporarily_unavailable"
+    if status_code == 401:
+        return "unauthorized"
+    if status_code == 404:
+        return "not_found"
+    if status_code >= 500:
+        return "server_error"
+    return "invalid_request"
+
+
+def normalize_error_path(path: str | None) -> str:
+    """Decode/normalize a request path for protocol classification only (no logging)."""
+    if not path:
+        return "/"
+    value = str(path).split("?", 1)[0].split("#", 1)[0]
+    for _ in range(2):
+        decoded = unquote(value)
+        if decoded == value:
+            break
+        value = decoded
+    stripped = value.rstrip("/")
+    return stripped or "/"
+
+
+def error_surface_for_path(path: str | None) -> str:
+    """Return ``rest``, ``oauth``, ``mcp`` or ``legacy`` for a request path."""
+    normalized = normalize_error_path(path)
+    if (
+        normalized == "/oauth"
+        or normalized.startswith("/oauth/")
+        or normalized == "/.well-known/openid-configuration"
+        or normalized.startswith("/.well-known/oauth-")
+        or normalized == OAUTH_CONSENT_PATH
+        or normalized.startswith(f"{OAUTH_CONSENT_PATH}/")
+    ):
+        return "oauth"
+    if normalized == "/mcp" or normalized.startswith("/mcp/"):
+        return "mcp"
+    if normalized == "/api/v1" or normalized.startswith("/api/v1/"):
+        return "rest"
+    return "legacy"
+
+
+def sanitize_log_path(path: str | None) -> str:
+    """Return a single-line, bounded, percent-encoded path safe for key=value logs."""
+    if not path:
+        return "-"
+    encoded = quote(str(path), safe=_SAFE_LOG_PATH_CHARS)
+    if len(encoded) > _MAX_LOG_PATH_LENGTH:
+        encoded = f"{encoded[: _MAX_LOG_PATH_LENGTH - 3]}..."
+    return encoded or "-"
+
+
+def sanitize_log_method(method: str | None) -> str:
+    """Return a safe bounded method token for logs."""
+    if not method:
+        return "-"
+    value = str(method)
+    if _SAFE_METHOD_RE.fullmatch(value):
+        return value
+    return quote(value, safe="")[:16] or "-"
+
+
 def sanitize_validation_errors(exc: RequestValidationError) -> list[dict[str, Any]]:
     """Return only safe ``type``/``loc``/``msg`` fields (never input/ctx/url)."""
     sanitized: list[dict[str, Any]] = []
@@ -84,7 +176,7 @@ def build_error_payload(
     request_id: str,
     legacy_detail: Any = UNSET,
 ) -> dict[str, Any]:
-    """Build the primary envelope plus the deprecated top-level detail compatibility field."""
+    """Build the primary REST envelope plus the deprecated top-level detail field."""
     return {
         "error": {
             "code": code,
@@ -98,10 +190,11 @@ def build_error_payload(
 
 def _stack_summary(exception: BaseException) -> str:
     frames = traceback.extract_tb(exception.__traceback__)
-    parts = [
-        f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
-        for frame in frames[-12:]
-    ]
+    parts = []
+    for frame in frames[-12:]:
+        filename = quote(Path(frame.filename).name, safe=".-_")
+        name = quote(frame.name, safe="._")
+        parts.append(f"{filename}:{frame.lineno}:{name}")
     return " <- ".join(parts) if parts else "-"
 
 
@@ -110,21 +203,19 @@ def log_api_error(
     request_id: str,
     status_code: int,
     code: str,
-    path: str,
+    path: str | None,
     method: str | None = None,
     exception: BaseException | None = None,
 ) -> None:
-    """Emit one structured, secret-free error log line (server-side exception type/stack)."""
+    """Emit one structured, secret-free error log line (safe path/method, no exception text)."""
     log = logger.error if status_code >= 500 else logger.warning
-    base = (
-        "api_error request_id=%s status=%d code=%s path=%s method=%s"
-    )
+    base = "api_error request_id=%s status=%d code=%s path=%s method=%s"
     args: list[Any] = [
         request_id,
         status_code,
         code,
-        path or "-",
-        method or "-",
+        sanitize_log_path(path),
+        sanitize_log_method(method),
     ]
     if exception is not None and status_code >= 500:
         message = f"{base} exception=%s stack=%s"
@@ -136,7 +227,7 @@ def log_api_error(
 
 def _path_and_method(
     request: Request | None, path: str | None, method: str | None
-) -> tuple[str, str | None]:
+) -> tuple[str | None, str | None]:
     if request is not None:
         if path is None:
             try:
@@ -145,14 +236,56 @@ def _path_and_method(
                 path = None
         if method is None:
             method = request.method
-    return path or "-", method
+    return path, method
+
+
+def _finalize_error_fields(
+    *,
+    surface: str,
+    status_code: int,
+    message: str,
+    code: str | None,
+    details: Any,
+    legacy_detail: Any,
+    oauth_code: str | None,
+    request_id: str,
+) -> tuple[dict[str, Any], str]:
+    if status_code >= 500:
+        final_message = SERVER_ERROR_MESSAGE
+        final_details = None
+        final_legacy: Any = SERVER_ERROR_MESSAGE
+    else:
+        final_message = message
+        final_details = details
+        final_legacy = message if legacy_detail is UNSET else legacy_detail
+
+    if surface == "oauth":
+        final_code = oauth_code or oauth_code_for_status(status_code)
+        payload: dict[str, Any] = {
+            "error": final_code,
+            "error_description": final_message,
+        }
+    elif surface == "rest":
+        final_code = code or code_for_status(status_code)
+        payload = build_error_payload(
+            code=final_code,
+            message=final_message,
+            details=final_details,
+            request_id=request_id,
+            legacy_detail=final_legacy,
+        )
+    else:
+        final_code = code or code_for_status(status_code)
+        detail_value = final_legacy if isinstance(final_legacy, str) else final_message
+        payload = {"detail": detail_value}
+    return payload, final_code
 
 
 def error_response(
     *,
     status_code: int,
-    code: str,
     message: str,
+    code: str | None = None,
     request: Request | None = None,
     path: str | None = None,
     method: str | None = None,
@@ -162,30 +295,42 @@ def error_response(
     headers: Mapping[str, str] | None = None,
     exception: BaseException | None = None,
     log: bool = True,
+    oauth_code: str | None = None,
+    surface: str | None = None,
 ) -> JSONResponse:
-    """Create a REST JSON error response with request ID header/body and safe logging."""
+    """Create a path-aware JSON error response with request ID header and safe logging."""
     rid = request_id or resolve_request_id(request)
-    payload = build_error_payload(
-        code=code,
+    raw_path, raw_method = _path_and_method(request, path, method)
+    selected_surface = surface or error_surface_for_path(raw_path)
+    payload, final_code = _finalize_error_fields(
+        surface=selected_surface,
+        status_code=status_code,
         message=message,
+        code=code,
         details=details,
-        request_id=rid,
         legacy_detail=legacy_detail,
+        oauth_code=oauth_code,
+        request_id=rid,
     )
+    merged_headers = dict(headers) if headers else {}
+    if selected_surface == "oauth":
+        merged_headers["Cache-Control"] = "no-store"
+        merged_headers["Pragma"] = "no-cache"
+    elif selected_surface == "mcp":
+        merged_headers.setdefault("Cache-Control", "no-store")
     response = JSONResponse(
         status_code=status_code,
         content=payload,
-        headers=dict(headers) if headers else None,
+        headers=merged_headers or None,
     )
     response.headers[REQUEST_ID_HEADER] = rid
     if log:
-        log_path, log_method = _path_and_method(request, path, method)
         log_api_error(
             request_id=rid,
             status_code=status_code,
-            code=code,
-            path=log_path,
-            method=log_method,
+            code=final_code,
+            path=raw_path,
+            method=raw_method,
             exception=exception,
         )
     return response
@@ -197,15 +342,18 @@ def internal_error_response(
     *,
     path: str | None = None,
     method: str | None = None,
+    status_code: int = 500,
+    surface: str | None = None,
 ) -> JSONResponse:
-    """Return the generic 500 envelope (never includes exception details/traceback)."""
+    """Return the generic path-aware 5xx error (never includes exception details/traceback)."""
     return error_response(
-        status_code=500,
-        code="internal_error",
-        message="Internal server error",
-        legacy_detail="Internal server error",
+        status_code=status_code,
+        code=code_for_status(status_code),
+        message=SERVER_ERROR_MESSAGE,
+        legacy_detail=SERVER_ERROR_MESSAGE,
         request=request,
         path=path,
         method=method,
         exception=exception,
+        surface=surface,
     )

@@ -30,13 +30,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_user, get_session, resolve_session_user
 from wealthtracker.auth.rate_limit import (
-    RATE_LIMIT_UNAVAILABLE_DETAIL,
     LoginRateLimiter,
     RateLimitUnavailableError,
     normalize_client_ip,
 )
 from wealthtracker.auth.tokens import hash_token
 from wealthtracker.config import Settings
+from wealthtracker.errors import REST_ERROR_RESPONSES, SERVER_ERROR_MESSAGE, error_response
 from wealthtracker.models import OAuthAuthCode, OAuthClient, OAuthToken, User
 from wealthtracker.oauth import (
     AUTH_CODE_TTL_SECONDS,
@@ -150,8 +150,9 @@ def _oauth_error(
     *,
     headers: dict[str, str] | None = None,
 ) -> JSONResponse:
+    safe_description = SERVER_ERROR_MESSAGE if status_code >= 500 else description
     return JSONResponse(
-        {"error": error, "error_description": description},
+        {"error": error, "error_description": safe_description},
         status_code=status_code,
         headers=_no_store_headers(headers),
     )
@@ -321,18 +322,21 @@ async def _check_oauth_rate_limit(
         decision = await limiter.hit(
             key, max_requests=max_requests, window_seconds=window
         )
-    except RateLimitUnavailableError:
-        return _oauth_error(
-            503,
-            "temporarily_unavailable",
-            RATE_LIMIT_UNAVAILABLE_DETAIL,
+    except RateLimitUnavailableError as exc:
+        return error_response(
+            status_code=503,
+            code="service_unavailable",
+            message=SERVER_ERROR_MESSAGE,
+            request=request,
             headers={"Retry-After": "1"},
+            exception=exc,
         )
     if not decision.allowed:
-        return _oauth_error(
-            429,
-            "temporarily_unavailable",
-            "Too many requests. Try again later.",
+        return error_response(
+            status_code=429,
+            code="rate_limited",
+            message="Too many requests. Try again later.",
+            request=request,
             headers={"Retry-After": str(decision.retry_after or 1)},
         )
     return None
@@ -937,7 +941,7 @@ async def revoke_token(
 # --- Token management API for the signed-in user ---
 
 
-@router.get("/api/v1/oauth/tokens")
+@router.get("/api/v1/oauth/tokens", responses=REST_ERROR_RESPONSES)
 async def list_oauth_tokens(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
@@ -993,7 +997,7 @@ async def list_oauth_tokens(
     return entries
 
 
-@router.delete("/api/v1/oauth/tokens/{token_id}")
+@router.delete("/api/v1/oauth/tokens/{token_id}", responses=REST_ERROR_RESPONSES)
 async def revoke_oauth_token(
     token_id: int,
     user: User = Depends(get_current_user),
@@ -1023,7 +1027,9 @@ async def revoke_oauth_token(
     return {"status": "ok"}
 
 
-@router.delete("/api/v1/oauth/clients/{client_id}/tokens")
+@router.delete(
+    "/api/v1/oauth/clients/{client_id}/tokens", responses=REST_ERROR_RESPONSES
+)
 async def revoke_oauth_client_tokens(
     client_id: str,
     user: User = Depends(get_current_user),

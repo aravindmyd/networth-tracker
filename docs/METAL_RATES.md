@@ -80,7 +80,8 @@ exclude GST, TCS and other levies/making charges; the app applies the per-gram r
   change the label. The Settings screen shows the latest stored source.
 - Uses a 20 s timeout, follows redirects and sends `User-Agent: WealthTracker/0.1` (the site
   returns 200 for this). Non-200 or unparseable pages raise, which the refresh endpoint returns
-  as 502 with a clear message; the scheduler logs the failure and the **last known rate is kept**
+  as a 502 `bad_gateway` REST error with the fixed generic client message (request ID/header
+  correlate server logs; no provider detail leaks); the scheduler logs the failure and the **last known rate is kept**
   (it does not silently fall back to spot).
 
 **Upgrade note for existing `.env` files:** deployments created from the previous

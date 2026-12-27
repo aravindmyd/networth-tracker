@@ -615,7 +615,7 @@ export interface ErrorEnvelopeOut {
    * Deprecated backwards-compatible detail field; prefer error.message/details.
    * @deprecated
    */
-  detail: string | Record<string, any>[] | null;
+  detail: string | ValidationIssueOut[] | null;
   /** Structured error details in the REST error envelope. */
   error: ErrorInfoOut;
 }
@@ -632,9 +632,9 @@ export interface ErrorInfoOut {
   code: string;
   /**
    * Details
-   * Sanitized structured details (validation issues list for 422; otherwise null).
+   * Sanitized structured details: validation issue list for 422; optional object extensions for other details; otherwise null.
    */
-  details: any;
+  details: ValidationIssueOut[] | Record<string, any> | null;
   /**
    * Message
    * Human-readable, client-safe error message.
@@ -2586,6 +2586,28 @@ export interface ValidationError {
   /** Message */
   msg: string;
   /** Error Type */
+  type: string;
+}
+
+/**
+ * ValidationIssueOut
+ * Sanitized Pydantic/FastAPI validation issue (never includes input or ctx).
+ */
+export interface ValidationIssueOut {
+  /**
+   * Loc
+   * Location path of the invalid field (body/query/path components).
+   */
+  loc: (string | number)[];
+  /**
+   * Msg
+   * Human-readable validation message.
+   */
+  msg: string;
+  /**
+   * Type
+   * Machine-readable validation error type.
+   */
   type: string;
 }
 

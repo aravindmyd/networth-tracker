@@ -875,7 +875,11 @@ async def test_csrf_rejects_non_ascii_header_with_403(client):
         json={"name": "Test", "category": "bank"},
     )
     assert response.status_code == 403
-    assert response.json() == {"detail": "CSRF token missing or invalid"}
+    body = response.json()
+    assert body["detail"] == "CSRF token missing or invalid"
+    assert body["error"]["code"] == "forbidden"
+    assert body["error"]["message"] == "CSRF token missing or invalid"
+    assert body["error"]["request_id"] == response.headers["x-request-id"]
 
 
 async def test_csrf_does_not_treat_duplicate_authorization_headers_as_bearer(client):
@@ -889,4 +893,8 @@ async def test_csrf_does_not_treat_duplicate_authorization_headers_as_bearer(cli
         json={"name": "Test", "category": "bank"},
     )
     assert response.status_code == 403
-    assert response.json() == {"detail": "CSRF token missing or invalid"}
+    body = response.json()
+    assert body["detail"] == "CSRF token missing or invalid"
+    assert body["error"]["code"] == "forbidden"
+    assert body["error"]["message"] == "CSRF token missing or invalid"
+    assert body["error"]["request_id"] == response.headers["x-request-id"]
