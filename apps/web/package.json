@@ -24,7 +24,7 @@
     "test:units": "node --experimental-strip-types --test tests/investmentUnits.test.mjs",
     "test:summary": "node --experimental-strip-types --test tests/assetSummary.test.mjs",
     "test:deposits": "node --experimental-strip-types --test tests/deposits.test.mjs",
-    "test:api": "node --test tests/apiClient.test.mjs",
+    "test:api": "node --experimental-strip-types --test tests/apiClient.test.mjs tests/apiError.test.mjs",
     "test:fullbackup": "node --experimental-strip-types --test tests/fullBackup.test.mjs",
     "test": "npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:units && npm run test:summary && npm run test:deposits && npm run test:api && npm run test:invite && npm run test:fullbackup",
     "test:e2e": "node scripts/run-e2e.mjs",

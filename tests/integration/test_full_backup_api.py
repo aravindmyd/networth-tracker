@@ -2274,7 +2274,12 @@ async def test_full_backup_download_path_has_same_origin_frame_headers_for_succe
     monkeypatch.setattr(full_backup_service, "build_full_backup", boom)
     failed = await client.get("/api/v1/backup/full")
     assert failed.status_code == 500
-    assert failed.json() == {"detail": "Internal Server Error"}
+    error_body = failed.json()
+    assert error_body["error"]["code"] == "internal_error"
+    assert error_body["error"]["message"] == "Internal server error"
+    assert error_body["detail"] == "Internal server error"
+    assert error_body["error"]["request_id"] == failed.headers["x-request-id"]
+    assert "RuntimeError" not in failed.text and "simulated" not in failed.text
     assert failed.headers["x-frame-options"] == "SAMEORIGIN"
     assert failed.headers["cache-control"] == "no-store"
 

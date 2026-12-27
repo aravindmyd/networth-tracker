@@ -1684,6 +1684,72 @@
         "title": "EmiPaidRequest",
         "type": "object"
       },
+      "ErrorEnvelopeOut": {
+        "description": "REST error response: primary structured envelope plus deprecated detail fallback.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "description": "Deprecated backwards-compatible detail field; prefer error.message/details.",
+            "title": "Detail"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ErrorInfoOut"
+          }
+        },
+        "required": [
+          "error",
+          "detail"
+        ],
+        "title": "ErrorEnvelopeOut",
+        "type": "object"
+      },
+      "ErrorInfoOut": {
+        "description": "Structured error details in the REST error envelope.",
+        "properties": {
+          "code": {
+            "description": "Stable machine-readable error code (for example domain_error).",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "description": "Sanitized structured details (validation issues list for 422; otherwise null).",
+            "title": "Details"
+          },
+          "message": {
+            "description": "Human-readable, client-safe error message.",
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Request correlation ID (also returned in X-Request-ID).",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "details",
+          "request_id"
+        ],
+        "title": "ErrorInfoOut",
+        "type": "object"
+      },
       "ExportActivity": {
         "additionalProperties": false,
         "properties": {

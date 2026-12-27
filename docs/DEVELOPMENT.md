@@ -162,8 +162,12 @@ feature specifications are in the other docs under `docs/`.
   delegate.
 - Every household-scoped query must filter by `household_id` from the authenticated user;
   never trust client-supplied household/owner IDs for isolation.
-- Service functions raise `DomainError` (400) or `NotFoundError` (404); Pydantic handles 422.
-  Error responses use `{"detail": "..."}`.
+- Service functions raise `DomainError` (400; upload/full-backup subclasses may carry
+  `status_code` 413/415/422) or `NotFoundError` (404); Pydantic handles 422. REST error
+  responses use the structured envelope `{"error": {"code", "message", "details",
+  "request_id"}, "detail": ...}` via `errors.py` (legacy `detail` kept for compatibility);
+  request IDs come from `request_context.py`. Do not add ad-hoc `JSONResponse` error payloads
+  for REST routes except documented OAuth/MCP protocol shapes.
 - Add an `activity_events` row for financial mutations (`services/audit.py`).
 - Uploaded binaries live under `WT_UPLOADS_DIR` (images at root, document attachments in
   `documents/`; both private UUID filenames and `0700`/`0600` permissions). Metadata is in

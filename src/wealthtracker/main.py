@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from wealthtracker import models  # noqa: F401  (register tables on Base.metadata)
 from wealthtracker.api.routes import router as api_router
@@ -26,9 +27,19 @@ from wealthtracker.auth.rate_limit import (
 )
 from wealthtracker.config import Settings
 from wealthtracker.db import Base, get_engine, init_db
+from wealthtracker.errors import (
+    code_for_status,
+    error_response,
+    sanitize_validation_errors,
+)
 from wealthtracker.jobs.scheduler import create_scheduler
 from wealthtracker.mcp.server import server as mcp_server
+from wealthtracker.request_context import (
+    RequestContextMiddleware,
+    install_request_context_logging,
+)
 from wealthtracker.resources import resolve_static_dir
+from wealthtracker.schemas import ErrorEnvelopeOut, ErrorInfoOut
 from wealthtracker.security import (
     DocumentUploadBodyLimitMiddleware,
     FullBackupBodyLimitMiddleware,
@@ -47,8 +58,10 @@ settings = Settings()
 _SPA_DIST: Path | None = resolve_static_dir(settings)
 
 # Ensure uvicorn access logs redact sensitive query params (e.g. password-reset tokens)
-# regardless of whether the server is started via `wealth-tracker serve` or `uvicorn`.
+# regardless of whether the server is started via `wealth-tracker serve` or `uvicorn`, and
+# attach the current request ID to log records for structured logging/observability.
 install_access_log_redaction_filter()
+install_request_context_logging()
 
 # MCP Streamable HTTP app. Path "/" inside the app because it is mounted at /mcp; host
 # "0.0.0.0" disables localhost-only DNS rebinding protection (OAuth/static auth and the
@@ -59,6 +72,7 @@ _mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     install_access_log_redaction_filter()
+    install_request_context_logging()
     settings.validate_production_security()
     settings.validate_uploads_dir()
     scheduler = None
@@ -93,6 +107,10 @@ app.add_middleware(GlobalBodyLimitMiddleware)
 app.middleware("http")(rate_limit_middleware(settings))
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).
 app.middleware("http")(security_middleware(settings))
+# Request ID middleware is added last so it is outermost: every response (including
+# redirects, CSRF/rate-limit/body-limit errors, OAuth/MCP/static responses and 500s) gets
+# X-Request-ID and downstream handlers/logs can read the context ID.
+app.add_middleware(RequestContextMiddleware)
 
 app.include_router(api_router)
 
@@ -102,43 +120,92 @@ app.mount("/mcp", mcp_auth_app(_mcp_app, settings))
 
 @app.exception_handler(RateLimitUnavailableError)
 async def rate_limit_unavailable_handler(
-    _: Request, __: RateLimitUnavailableError
+    request: Request, exc: RateLimitUnavailableError
 ) -> JSONResponse:
     """Fail closed when the configured shared rate-limit store is unavailable."""
-    return JSONResponse(
+    return error_response(
         status_code=503,
-        content={"detail": RATE_LIMIT_UNAVAILABLE_DETAIL},
+        code=code_for_status(503),
+        message=RATE_LIMIT_UNAVAILABLE_DETAIL,
+        request=request,
         headers={"Retry-After": "1"},
+        exception=exc,
     )
 
 
 @app.exception_handler(RequestValidationError)
-async def request_validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-    """Return validation errors without echoing request input or context values.
+async def request_validation_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Return sanitized validation errors without echoing input or context values.
 
-    Pydantic/FastAPI's default handler includes ``input`` and ``ctx``, which can expose
+    Pydantic/FastAPI's default payload includes ``input`` and ``ctx``, which can expose
     plaintext passwords, reset tokens or other submitted secrets in 422 responses.
     """
-    detail = [
-        {key: error[key] for key in ("type", "loc", "msg") if key in error}
-        for error in exc.errors()
-    ]
-    return JSONResponse(status_code=422, content={"detail": detail})
+    details = sanitize_validation_errors(exc)
+    return error_response(
+        status_code=422,
+        code="validation_error",
+        message="Request validation failed",
+        details=details,
+        legacy_detail=details,
+        request=request,
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> JSONResponse:
+    """Map FastAPI/Starlette HTTPException details into the REST error envelope."""
+    detail = exc.detail
+    message = detail if isinstance(detail, str) and detail else "Request failed"
+    details = None if isinstance(detail, str) else detail
+    status_code = int(exc.status_code)
+    return error_response(
+        status_code=status_code,
+        code=code_for_status(status_code),
+        message=message,
+        details=details,
+        legacy_detail=detail,
+        request=request,
+        headers=exc.headers,
+        exception=exc if status_code >= 500 else None,
+    )
 
 
 @app.exception_handler(NotFoundError)
-async def not_found_handler(_: Request, exc: NotFoundError) -> JSONResponse:
-    return JSONResponse(status_code=404, content={"detail": str(exc)})
+async def not_found_handler(request: Request, exc: NotFoundError) -> JSONResponse:
+    return error_response(
+        status_code=404,
+        code="not_found",
+        message=str(exc),
+        request=request,
+    )
 
 
 @app.exception_handler(ConflictError)
-async def conflict_error_handler(_: Request, exc: ConflictError) -> JSONResponse:
-    return JSONResponse(status_code=409, content={"detail": str(exc)})
+async def conflict_error_handler(request: Request, exc: ConflictError) -> JSONResponse:
+    return error_response(
+        status_code=409,
+        code="conflict",
+        message=str(exc),
+        request=request,
+    )
 
 
 @app.exception_handler(DomainError)
-async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
-    return JSONResponse(status_code=400, content={"detail": str(exc)})
+async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+    """Map domain/upload/backup errors using their status_code (default 400)."""
+    status_code = int(getattr(exc, "status_code", 400))
+    message = str(exc)
+    return error_response(
+        status_code=status_code,
+        code=code_for_status(status_code, domain=True),
+        message=message,
+        request=request,
+        exception=exc if status_code >= 500 else None,
+    )
 
 
 @app.get("/health", response_model=None)
@@ -202,3 +269,23 @@ def register_spa_routes(application: FastAPI, static_dir: Path) -> None:
 # (wealthtracker/static), WT_STATIC_DIR, or apps/web/dist in a checkout.
 if _SPA_DIST is not None:
     register_spa_routes(app, _SPA_DIST)
+
+def _install_error_openapi_schema(application: FastAPI) -> None:
+    """Publish the error envelope component schemas in the OpenAPI document."""
+    base_openapi = application.openapi
+
+    def custom_openapi() -> dict:
+        schema = base_openapi()
+        components = schema.setdefault("components", {}).setdefault("schemas", {})
+        for model in (ErrorInfoOut, ErrorEnvelopeOut):
+            component = model.model_json_schema(ref_template="#/components/schemas/{model}")
+            nested = component.pop("$defs", {})
+            for name, definition in nested.items():
+                components.setdefault(name, definition)
+            components.setdefault(model.__name__, component)
+        return schema
+
+    application.openapi = custom_openapi  # type: ignore[method-assign]
+
+
+_install_error_openapi_schema(app)

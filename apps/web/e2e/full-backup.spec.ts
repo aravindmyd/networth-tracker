@@ -129,7 +129,15 @@ test('download and restore a full backup with images and documents', async ({
       await route.fulfill({
         status: 400,
         contentType: 'application/json',
-        body: JSON.stringify({ detail: 'Simulated full backup download failure' }),
+        body: JSON.stringify({
+          error: {
+            code: 'domain_error',
+            message: 'Simulated full backup download failure',
+            details: null,
+            request_id: 'req_e2e_full_backup',
+          },
+          detail: 'Simulated full backup download failure',
+        }),
       });
     },
     { times: 1 },

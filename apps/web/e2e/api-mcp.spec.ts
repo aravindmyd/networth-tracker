@@ -57,8 +57,23 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
     expect(auth.user.email).toBe(E2E_EMAIL);
     const networth = await api.get('/api/v1/networth');
     expect(networth.status()).toBe(200);
+    expect(networth.headers()['x-request-id']).toBeTruthy();
     const networthBody = (await networth.json()) as { net_worth_paise: number };
     expect(typeof networthBody.net_worth_paise).toBe('number');
+
+    const probeId = `e2e-probe-${uniqueSuffix()}`;
+    const missing = await api.get('/api/v1/assets/999999', {
+      headers: { 'X-Request-ID': probeId },
+    });
+    expect(missing.status()).toBe(404);
+    expect(missing.headers()['x-request-id']).toBe(probeId);
+    const missingBody = (await missing.json()) as {
+      error: { code: string; request_id: string; message: string };
+      detail: string;
+    };
+    expect(missingBody.error.code).toBe('not_found');
+    expect(missingBody.error.request_id).toBe(probeId);
+    expect(missingBody.detail).toBe(missingBody.error.message);
   } finally {
     await api.dispose();
   }
@@ -91,7 +106,13 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
       data: { category: 'cash', name: 'Denied by read token' },
     });
     expect(deniedWrite.status()).toBe(403);
-    expect(((await deniedWrite.json()) as { detail: string }).detail).toContain('wealth:write');
+    const deniedBody = (await deniedWrite.json()) as {
+      detail: string;
+      error: { code: string; request_id: string };
+    };
+    expect(deniedBody.detail).toContain('wealth:write');
+    expect(deniedBody.error.code).toBe('forbidden');
+    expect(deniedWrite.headers()['x-request-id']).toBe(deniedBody.error.request_id);
 
     const revokeButton = page.getByRole('button', {
       name: `Revoke agent token ${tokenName}`,
@@ -134,6 +155,7 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
     });
     expect(unauthenticated.status()).toBe(401);
     expect(unauthenticated.headers()['www-authenticate']).toContain('Bearer');
+    expect(unauthenticated.headers()['x-request-id']).toBeTruthy();
 
     const authHeaders = {
       ...baseHeaders,

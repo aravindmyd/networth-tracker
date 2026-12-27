@@ -66,6 +66,8 @@ test('committed OpenAPI snapshot covers core API paths and schemas', () => {
     'FullBackupConfigOut',
     'FullBackupStatusOut',
     'CsvImportResult',
+    'ErrorInfoOut',
+    'ErrorEnvelopeOut',
   ]) {
     assert.ok(schema.components.schemas[name], `OpenAPI snapshot should include schema ${name}`);
   }
@@ -137,6 +139,8 @@ test('generated TypeScript contracts cover core API shapes', () => {
     'orphan_upload_files',
   ]);
   assertHasFields('FullBackupStatusOut', ['ready', 'issues', 'orphan_upload_files']);
+  assertHasFields('ErrorEnvelopeOut', ['error', 'detail']);
+  assertHasFields('ErrorInfoOut', ['code', 'message', 'details', 'request_id']);
   const restoreOperation = schema.paths['/api/v1/restore/full'].post;
   assert.ok(restoreOperation.requestBody, 'restore/full should document its request body');
   const multipart = restoreOperation.requestBody.content['multipart/form-data'];
@@ -181,6 +185,7 @@ test('api.ts consumes generated contracts instead of duplicating core types', ()
       `${name} should not be hand-maintained`,
     );
   }
+  assert.match(apiSource, /export type ApiErrorEnvelope = OpenApi\.ErrorEnvelopeOut;/);
   assert.match(apiSource, /export interface OAuthToken \{/);
   assert.match(apiSource, /export interface OAuthConsentDetails \{/);
   for (const method of [

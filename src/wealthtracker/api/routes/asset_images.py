@@ -13,7 +13,7 @@ from wealthtracker.config import Settings
 from wealthtracker.models import AssetImage
 from wealthtracker.schemas import AssetImageOut, UploadConfigOut
 from wealthtracker.services import asset_images as image_service
-from wealthtracker.services.asset_images import ImageTooLargeError, ImageUploadError
+from wealthtracker.services.asset_images import ImageTooLargeError
 
 router = APIRouter(prefix="/api/v1", tags=["asset-images"])
 
@@ -77,16 +77,15 @@ async def upload_asset_images(
     settings = Settings()
     uploads: list[StarletteUploadFile] = []
     try:
-        try:
-            # Ownership + capacity check BEFORE Starlette parses multipart data.
-            remaining = await image_service.preflight_image_upload(
-                session,
-                asset_id,
-                household_id,
-                max_images=settings.upload_max_images_per_asset,
-            )
-        except ImageUploadError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        # Ownership + capacity check BEFORE Starlette parses multipart data.
+        # ImageUploadError is a DomainError carrying status_code; the central handler
+        # maps it to the structured error envelope.
+        remaining = await image_service.preflight_image_upload(
+            session,
+            asset_id,
+            household_id,
+            max_images=settings.upload_max_images_per_asset,
+        )
         try:
             form = await request.form(
                 max_files=remaining,
@@ -108,22 +107,19 @@ async def upload_asset_images(
                 status_code=400,
                 detail=f"each asset can have up to {settings.upload_max_images_per_asset} images",
             )
-        try:
-            payloads: list[tuple[str | None, str | None, bytes]] = []
-            for upload in uploads:
-                data = await _read_limited(upload, settings.upload_max_image_bytes)
-                payloads.append((upload.filename, upload.content_type, data))
-            rows = await image_service.upload_asset_images(
-                session,
-                asset_id,
-                household_id,
-                payloads,
-                uploads_dir=settings.uploads_dir,
-                max_images=settings.upload_max_images_per_asset,
-                max_bytes=settings.upload_max_image_bytes,
-            )
-        except ImageUploadError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        payloads: list[tuple[str | None, str | None, bytes]] = []
+        for upload in uploads:
+            data = await _read_limited(upload, settings.upload_max_image_bytes)
+            payloads.append((upload.filename, upload.content_type, data))
+        rows = await image_service.upload_asset_images(
+            session,
+            asset_id,
+            household_id,
+            payloads,
+            uploads_dir=settings.uploads_dir,
+            max_images=settings.upload_max_images_per_asset,
+            max_bytes=settings.upload_max_image_bytes,
+        )
     finally:
         for upload in uploads:
             await upload.close()

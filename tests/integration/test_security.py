@@ -849,7 +849,12 @@ async def test_full_backup_download_path_frame_exemption_and_csp_in_production()
 
         boom = await http_client.put("/api/v1/backup/full")
         assert boom.status_code == 500
-        assert boom.json() == {"detail": "Internal Server Error"}
+        body = boom.json()
+        assert body["error"]["code"] == "internal_error"
+        assert body["error"]["message"] == "Internal server error"
+        assert body["detail"] == "Internal server error"
+        assert body["error"]["request_id"] == boom.headers["x-request-id"]
+        assert "RuntimeError" not in boom.text and "simulated" not in boom.text
         assert boom.headers["x-frame-options"] == "SAMEORIGIN"
         assert "frame-ancestors 'self'" in boom.headers["content-security-policy"]
 

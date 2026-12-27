@@ -25,7 +25,6 @@ from wealthtracker.schemas import DocumentConfigOut, DocumentOut
 from wealthtracker.services import entity_documents as document_service
 from wealthtracker.services.entity_documents import (
     DocumentTooLargeError,
-    DocumentUploadError,
     EntityType,
     StagedDocumentUpload,
 )
@@ -106,17 +105,16 @@ async def _upload_documents(
     staging_dir: Path | None = None
     rows: list[EntityDocument] = []
     try:
-        try:
-            # Ownership + capacity check BEFORE Starlette parses multipart data.
-            remaining = await document_service.preflight_document_upload(
-                session,
-                entity_type,
-                entity_id,
-                household_id,
-                max_documents=settings.upload_max_documents_per_entity,
-            )
-        except DocumentUploadError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        # Ownership + capacity check BEFORE Starlette parses multipart data.
+        # DocumentUploadError is a DomainError carrying status_code; the central handler
+        # maps it to the structured error envelope.
+        remaining = await document_service.preflight_document_upload(
+            session,
+            entity_type,
+            entity_id,
+            household_id,
+            max_documents=settings.upload_max_documents_per_entity,
+        )
         try:
             form = await request.form(max_files=remaining, max_fields=4)
         except MultiPartException as exc:
@@ -149,39 +147,36 @@ async def _upload_documents(
             * settings.upload_max_document_bytes,
             settings.upload_max_document_batch_bytes,
         )
-        try:
-            staging_dir = document_service.create_staging_dir(settings.uploads_dir)
-            staged: list[StagedDocumentUpload] = []
-            staged_total = 0
-            for index, upload in enumerate(uploads):
-                if staged_total >= aggregate_limit:
-                    limit_mb = aggregate_limit / (1024 * 1024)
-                    raise DocumentTooLargeError(
-                        f"documents in one upload must total at most {limit_mb:g} MB"
-                    )
-                item = await _stage_upload(
-                    upload,
-                    staging_dir,
-                    index,
-                    max_bytes=settings.upload_max_document_bytes,
-                    max_batch_bytes=aggregate_limit,
-                    aggregate_remaining=aggregate_limit - staged_total,
+        staging_dir = document_service.create_staging_dir(settings.uploads_dir)
+        staged: list[StagedDocumentUpload] = []
+        staged_total = 0
+        for index, upload in enumerate(uploads):
+            if staged_total >= aggregate_limit:
+                limit_mb = aggregate_limit / (1024 * 1024)
+                raise DocumentTooLargeError(
+                    f"documents in one upload must total at most {limit_mb:g} MB"
                 )
-                staged_total += item.size_bytes
-                staged.append(item)
-            rows = await document_service.upload_entity_documents_staged(
-                session,
-                entity_type,
-                entity_id,
-                household_id,
-                staged,
-                uploads_dir=settings.uploads_dir,
-                max_documents=settings.upload_max_documents_per_entity,
+            item = await _stage_upload(
+                upload,
+                staging_dir,
+                index,
                 max_bytes=settings.upload_max_document_bytes,
                 max_batch_bytes=aggregate_limit,
+                aggregate_remaining=aggregate_limit - staged_total,
             )
-        except DocumentUploadError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            staged_total += item.size_bytes
+            staged.append(item)
+        rows = await document_service.upload_entity_documents_staged(
+            session,
+            entity_type,
+            entity_id,
+            household_id,
+            staged,
+            uploads_dir=settings.uploads_dir,
+            max_documents=settings.upload_max_documents_per_entity,
+            max_bytes=settings.upload_max_document_bytes,
+            max_batch_bytes=aggregate_limit,
+        )
     finally:
         for upload in uploads:
             await upload.close()

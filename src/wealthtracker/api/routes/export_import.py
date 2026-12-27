@@ -365,15 +365,12 @@ async def full_backup_status(
     household_id = user.household_id
     settings = Settings()
     await _end_read_transaction(session)
-    try:
-        return await full_backup_service.preflight_full_backup(
-            session,
-            household_id,
-            uploads_dir=settings.uploads_dir,
-            settings=settings,
-        )
-    except FullBackupError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return await full_backup_service.preflight_full_backup(
+        session,
+        household_id,
+        uploads_dir=settings.uploads_dir,
+        settings=settings,
+    )
 
 
 @router.get(
@@ -398,15 +395,12 @@ async def download_full_backup(
     actor = user.name or user.email
     settings = Settings()
     await _end_read_transaction(session)
-    try:
-        archive = await full_backup_service.build_full_backup(
-            session,
-            household_id,
-            uploads_dir=settings.uploads_dir,
-            settings=settings,
-        )
-    except FullBackupError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    archive = await full_backup_service.build_full_backup(
+        session,
+        household_id,
+        uploads_dir=settings.uploads_dir,
+        settings=settings,
+    )
     try:
         await audit_service.record_activity(
             session,
@@ -507,9 +501,9 @@ async def restore_full_backup(
                 )
             if not verify_password(password, password_hash):
                 raise FullBackupError("Current password is incorrect")
-        except FullBackupError as exc:
+        except FullBackupError:
             await _record_full_restore_failed(session, household_id, actor)
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            raise
         try:
             archive_path = await full_backup_service.spool_upload_to_temp(
                 file_upload, max_bytes=settings.full_backup_max_bytes
@@ -522,9 +516,9 @@ async def restore_full_backup(
                 settings=settings,
                 actor=actor,
             )
-        except FullBackupError as exc:
+        except FullBackupError:
             await _record_full_restore_failed(session, household_id, actor)
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            raise
         except RestoreOutcomeUnconfirmedError:
             await _record_full_restore_failed(
                 session,

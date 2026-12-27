@@ -605,6 +605,48 @@ export interface EmiPaidRequest {
   on?: string | null;
 }
 
+/**
+ * ErrorEnvelopeOut
+ * REST error response: primary structured envelope plus deprecated detail fallback.
+ */
+export interface ErrorEnvelopeOut {
+  /**
+   * Detail
+   * Deprecated backwards-compatible detail field; prefer error.message/details.
+   * @deprecated
+   */
+  detail: string | Record<string, any>[] | null;
+  /** Structured error details in the REST error envelope. */
+  error: ErrorInfoOut;
+}
+
+/**
+ * ErrorInfoOut
+ * Structured error details in the REST error envelope.
+ */
+export interface ErrorInfoOut {
+  /**
+   * Code
+   * Stable machine-readable error code (for example domain_error).
+   */
+  code: string;
+  /**
+   * Details
+   * Sanitized structured details (validation issues list for 422; otherwise null).
+   */
+  details: any;
+  /**
+   * Message
+   * Human-readable, client-safe error message.
+   */
+  message: string;
+  /**
+   * Request Id
+   * Request correlation ID (also returned in X-Request-ID).
+   */
+  request_id: string;
+}
+
 /** ExportActivity */
 export interface ExportActivity {
   /** Action */

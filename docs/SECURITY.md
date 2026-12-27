@@ -28,9 +28,10 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   Passwords are never written to the audit/activity log or responses. Password-reset tokens are
   sent in JSON bodies/link query strings over TLS and stored only as SHA-256 hashes.
 - **Validation errors never echo secrets:** the app replaces FastAPI's default 422 handler
-  with one that strips `input` and `ctx` from every validation error and returns only
-  `type`, `loc` and `msg`. Plaintext passwords, reset tokens and other submitted values
-  therefore cannot be reflected in 422 response bodies on any endpoint.
+  with one that strips `input`, `ctx` and `url` from every validation error and returns only
+  `type`, `loc` and `msg` in both `error.details` and the legacy `detail` compatibility field.
+  Plaintext passwords, reset tokens and other submitted values therefore cannot be reflected
+  in 422 response bodies on any endpoint.
 - **Limits:** password fields cap at 128 characters to avoid hashing-cost abuse; email caps at
   254; names at 120.
 - Local `just dev` is HTTP on localhost; do not expose it on an untrusted network without TLS.
@@ -376,6 +377,36 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   install activates immediately; updates precache new versioned caches but wait for old
   clients to close before activation/old-cache deletion. Authenticated ledger data is never
   cached offline; writes require network. Vite dev does not register the worker.
+
+### Error responses, request IDs and logging
+- Every HTTP response carries `X-Request-ID` (including REST errors, OAuth/MCP/health,
+  redirects, static/SPA responses and successful downloads). An incoming `X-Request-ID` is
+  accepted only when it is a single value of 1–128 characters from `[A-Za-z0-9._:-]`
+  (surrounding whitespace trimmed); missing, duplicate or unsafe values are replaced with a
+  fresh server-generated `req_<32 hex>` ID. Request IDs are correlation identifiers only and
+  are never used for authentication, authorization, rate-limit keys or persistence; untrusted
+  values are never reflected unsanitized.
+- REST `/api/v1` errors return the structured envelope
+  `{"error": {"code", "message", "details", "request_id"}, "detail": ...}` (legacy `detail`
+  retained for 0.1.x compatibility; `error.details` is `null` unless structured details
+  apply). Stable status/code mappings cover 400 (`domain_error`/`bad_request`), 401
+  (`unauthorized`), 403 (`forbidden`), 404 (`not_found`), 409 (`conflict`), 413
+  (`payload_too_large`), 415 (`unsupported_media_type`), 422 (`validation_error`), 429
+  (`rate_limited` with `Retry-After`), 500 (`internal_error`), 502 (`bad_gateway`) and 503
+  (`service_unavailable`); details are sanitized validation issues only (`type`/`loc`/`msg`).
+  OAuth 2.1 flow endpoints (`/oauth/*`, OAuth consent flow/body cap) retain OAuth
+  `{error, error_description}`/redirect shapes, MCP `/mcp/` retains JSON-RPC/auth
+  `WWW-Authenticate` shapes, `/health` retains its status body, and successful static/SPA/
+  CSV/zip/streaming responses are not wrapped. All still include `X-Request-ID`.
+- **500 responses never expose internals:** unhandled exceptions return only
+  `code: "internal_error"`, `message: "Internal server error"`, `details: null` and the
+  request ID — never exception text, tracebacks, SQL, request bodies, query strings or
+  secrets. Error logs are structured and server-side: `request_id`, `status`, `code`, `path`
+  (without query string), `method` and, for 5xx, exception class + stack frame locations
+  only. Request bodies, query strings, tokens, passwords, emails and exception messages are
+  never written by the error logger. A logging filter/log-record factory attaches
+  `request_id` to log records for future structured logging/formatters (parallel
+  observability work, issue #47, can build on `request_context.py`/`errors.py`).
 
 ### Production configuration guardrails
 At startup, `WT_ENVIRONMENT=production` fails closed unless:
@@ -946,6 +977,13 @@ commit preservation, cancellation during spool/install/commit temp/staging/file 
 worker-thread offload and no-open-request-transaction assertions during build/validation/
 preflight/install, OpenAPI multipart schema/error responses, pre-commit file-install failure
 cleanup, and config bounds).
+`tests/integration/test_error_envelope.py` covers the structured REST error envelope for
+400 domain vs bad_request, 401, 403 CSRF/Origin/agent scope, 404, 409, 413 body-limit and
+upload/FullBackupError, 415, 422 validation details/sanitization (no secret echo), 429
+`Retry-After`, 503 fail-closed rate-limit outage, 500 generic no-internals/secret-leak and
+server-side structured logging, request-ID generation/propagation/sanitization/duplicates,
+protocol-specific OAuth/MCP/health/CSV/HTML shapes, legacy `detail` compatibility and
+OpenAPI `ErrorEnvelopeOut`/`ErrorInfoOut` schemas.
 `tests/integration/test_security.py` covers: password policy validation, SecretStr masking,
 register/login/change-password policy and compatibility for existing short passwords, cookie
 flags (`HttpOnly`, `SameSite=Lax`, Secure option, non-HttpOnly CSRF), login rate limiting (429 +

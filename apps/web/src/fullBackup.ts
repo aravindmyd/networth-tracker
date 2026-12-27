@@ -1,5 +1,7 @@
 // Pure helpers for the Settings full backup (ZIP with images/documents) UI.
 
+import { extractApiErrorText } from './apiError.ts';
+
 export const FULL_RESTORE_CONFIRMATION = 'REPLACE';
 
 export interface FullBackupLimits {
@@ -51,20 +53,8 @@ export function parseFullBackupDownloadError(bodyText: string): string | null {
   if (!trimmed) return null;
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    if (parsed && typeof parsed === 'object' && 'detail' in parsed) {
-      const detail = (parsed as { detail?: unknown }).detail;
-      if (typeof detail === 'string' && detail.trim()) return detail.trim();
-      if (Array.isArray(detail)) {
-        const messages = detail
-          .map((item) =>
-            item && typeof item === 'object' && typeof (item as { msg?: unknown }).msg === 'string'
-              ? (item as { msg: string }).msg
-              : '',
-          )
-          .filter(Boolean);
-        if (messages.length > 0) return messages.join(' ');
-      }
-    }
+    const extracted = extractApiErrorText(parsed, '');
+    if (extracted) return extracted;
   } catch {
     // Not JSON: fall through to a plain-text/HTML error body.
   }

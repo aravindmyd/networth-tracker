@@ -1306,3 +1306,24 @@ class CsvImportResult(BaseModel):
     warnings: list[CsvImportIssue] = Field(default_factory=list)
     errors: list[CsvImportIssue] = Field(default_factory=list)
     message: str
+
+
+class ErrorInfoOut(BaseModel):
+    """Structured error details in the REST error envelope."""
+
+    code: str = Field(description="Stable machine-readable error code (for example domain_error).")
+    message: str = Field(description="Human-readable, client-safe error message.")
+    details: Any = Field(
+        description="Sanitized structured details (validation issues list for 422; otherwise null).",
+    )
+    request_id: str = Field(description="Request correlation ID (also returned in X-Request-ID).")
+
+
+class ErrorEnvelopeOut(BaseModel):
+    """REST error response: primary structured envelope plus deprecated detail fallback."""
+
+    error: ErrorInfoOut
+    detail: str | list[dict[str, Any]] | None = Field(
+        deprecated=True,
+        description="Deprecated backwards-compatible detail field; prefer error.message/details.",
+    )

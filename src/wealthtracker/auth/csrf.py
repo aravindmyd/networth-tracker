@@ -6,10 +6,10 @@ import hmac
 from urllib.parse import urlparse
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
 
 from wealthtracker.auth.cookies import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE
 from wealthtracker.config import Settings
+from wealthtracker.errors import error_response
 
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 _EXEMPT = {
@@ -58,7 +58,12 @@ async def csrf_middleware(request: Request, call_next):
     path = request.url.path
     if request.method in _UNSAFE and path.startswith("/api/v1/"):
         if not _origin_allowed(request):
-            return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
+            return error_response(
+                status_code=403,
+                code="forbidden",
+                message="Origin not allowed",
+                request=request,
+            )
         auth_headers = request.headers.getlist("authorization")
         uses_bearer = (
             len(auth_headers) == 1
@@ -74,5 +79,10 @@ async def csrf_middleware(request: Request, call_next):
                     str(header).encode("utf-8"), str(csrf_cookie).encode("utf-8")
                 )
             ):
-                return JSONResponse({"detail": "CSRF token missing or invalid"}, status_code=403)
+                return error_response(
+                    status_code=403,
+                    code="forbidden",
+                    message="CSRF token missing or invalid",
+                    request=request,
+                )
     return await call_next(request)

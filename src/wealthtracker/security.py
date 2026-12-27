@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from urllib.parse import unquote, unquote_plus
 
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 
 from wealthtracker.auth.rate_limit import (
     RATE_LIMIT_UNAVAILABLE_DETAIL,
@@ -16,7 +17,14 @@ from wealthtracker.auth.rate_limit import (
     normalize_client_ip,
 )
 from wealthtracker.config import Settings
+from wealthtracker.errors import (
+    build_error_payload,
+    error_response,
+    internal_error_response,
+    log_api_error,
+)
 from wealthtracker.mcp.auth import mcp_auth_app
+from wealthtracker.request_context import REQUEST_ID_HEADER, resolve_request_id
 
 __all__ = [
     "AccessLogRedactionFilter",
@@ -213,7 +221,7 @@ class _BodyLimitMiddleware:
         if declared:
             try:
                 if int(declared) > limit:
-                    await self._reject(send)
+                    await self._reject(send, scope)
                     return
             except ValueError:
                 pass
@@ -240,7 +248,7 @@ class _BodyLimitMiddleware:
                 if not started and not rejected:
                     rejected = True
                     started = True
-                    await self._reject(send)
+                    await self._reject(send, scope)
                 return
             if message.get("type") == "http.response.start":
                 started = True
@@ -251,26 +259,51 @@ class _BodyLimitMiddleware:
         except _BodyTooLargeError:
             if started or rejected:
                 return
-            await self._reject(send)
+            await self._reject(send, scope)
         except BaseExceptionGroup as exc:
             if not _contains_body_too_large(exc):
                 raise
             if started or rejected:
                 return
-            await self._reject(send)
+            await self._reject(send, scope)
 
-    async def _reject(self, send) -> None:
+    def _reject_payload(self, path: str, request_id: str, method: str = "") -> bytes:
+        """Return the 413 body; REST API paths use the structured error envelope."""
+        if path == "/api/v1" or path.startswith("/api/v1/"):
+            payload = build_error_payload(
+                code="payload_too_large",
+                message="Request body too large",
+                details=None,
+                request_id=request_id,
+            )
+            log_api_error(
+                request_id=request_id,
+                status_code=413,
+                code="payload_too_large",
+                path=path,
+                method=method or None,
+            )
+            return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        return self.payload
+
+    async def _reject(self, send, scope: dict[str, object] | None = None) -> None:
+        scope = scope or {}
+        path = _request_path(scope)
+        request_id = resolve_request_id()
+        method = str(scope.get("method") or "")
+        body = self._reject_payload(path, request_id, method)
         await send(
             {
                 "type": "http.response.start",
                 "status": 413,
                 "headers": [
                     (b"content-type", b"application/json"),
-                    (b"content-length", str(len(self.payload)).encode("ascii")),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (REQUEST_ID_HEADER.lower().encode("ascii"), request_id.encode("latin-1")),
                 ],
             }
         )
-        await send({"type": "http.response.body", "body": self.payload})
+        await send({"type": "http.response.body", "body": body})
 
 
 class ImportBodyLimitMiddleware(_BodyLimitMiddleware):
@@ -292,6 +325,12 @@ class OAuthBodyLimitMiddleware(_BodyLimitMiddleware):
 
     def _matches(self, method: str, path: str) -> bool:
         return method == "POST" and path in self._paths
+
+    def _reject_payload(self, path: str, request_id: str, method: str = "") -> bytes:
+        # OAuth clients expect the RFC-style error shape on every OAuth flow endpoint,
+        # including the consent API under /api/v1/oauth/consent.
+        del path, request_id
+        return self.payload
 
 
 class UploadBodyLimitMiddleware(_BodyLimitMiddleware):
@@ -358,16 +397,21 @@ def rate_limit_middleware(settings: Settings, *, limiter: RateLimiter | None = N
                     max_requests=settings.api_rate_limit_max_requests,
                     window_seconds=settings.api_rate_limit_window_seconds,
                 )
-            except RateLimitUnavailableError:
-                return JSONResponse(
-                    {"detail": RATE_LIMIT_UNAVAILABLE_DETAIL},
+            except RateLimitUnavailableError as exc:
+                return error_response(
                     status_code=503,
+                    code="service_unavailable",
+                    message=RATE_LIMIT_UNAVAILABLE_DETAIL,
+                    request=request,
                     headers={"Retry-After": "1"},
+                    exception=exc,
                 )
             if not decision.allowed:
-                return JSONResponse(
-                    {"detail": "Too many requests. Try again later."},
+                return error_response(
                     status_code=429,
+                    code="rate_limited",
+                    message="Too many requests. Try again later.",
+                    request=request,
                     headers={"Retry-After": str(decision.retry_after or 1)},
                 )
         return await call_next(request)
@@ -568,12 +612,13 @@ def security_middleware(settings: Settings):
 
         try:
             response = await call_next(request)
-        except Exception:
+        except Exception as exc:
             # Keep the outermost security middleware authoritative for error responses too:
             # unhandled route/middleware errors must still receive framing/CSP/no-store
-            # headers instead of bypassing them via ServerErrorMiddleware's bare 500.
-            logger.exception("Unhandled application error")
-            response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+            # headers instead of bypassing them via ServerErrorMiddleware's bare 500. The
+            # client sees only a generic message + request ID; the exception type/stack
+            # are logged server-side without request bodies, tokens or exception text.
+            response = internal_error_response(request, exc)
         return _apply_security_headers(settings, request, response)
 
     return middleware

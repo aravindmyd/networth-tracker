@@ -3,6 +3,7 @@
 // the wt_csrf cookie in the X-CSRF-Token header. Every request includes credentials.
 
 import type * as OpenApi from './generated/api';
+import { extractApiErrorText } from './apiError.ts';
 
 export const API_BASE = '/api/v1';
 
@@ -150,33 +151,12 @@ export function hasSessionHint(): boolean {
 }
 
 function extractDetailPayload(body: unknown, fallback: string): string {
-  if (body && typeof body === 'object' && 'detail' in body) {
-    const detail = (body as { detail: unknown }).detail;
-    if (typeof detail === 'string' && detail.trim()) return detail;
-    if (Array.isArray(detail)) {
-      const parts = detail.map((item) => {
-        if (item && typeof item === 'object') {
-          const record = item as { loc?: unknown; msg?: unknown };
-          const loc = Array.isArray(record.loc)
-            ? record.loc
-                .filter((part) => part !== 'body')
-                .map(String)
-                .join('.')
-            : '';
-          const msg = typeof record.msg === 'string' ? record.msg : 'Invalid value';
-          return loc ? `${loc}: ${msg}` : msg;
-        }
-        return String(item);
-      });
-      if (parts.length > 0) return parts.join('. ');
-    }
-  }
-  return fallback;
+  return extractApiErrorText(body, fallback);
 }
 
 async function extractError(response: Response, fallback: string): Promise<string> {
   try {
-    return extractDetailPayload(await response.json(), fallback);
+    return extractApiErrorText(await response.json(), fallback);
   } catch {
     return fallback;
   }
@@ -303,6 +283,8 @@ type ReplaceField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = Om
 type OptionalField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = Omit<T, K> & {
   [P in K]?: V;
 };
+
+export type ApiErrorEnvelope = OpenApi.ErrorEnvelopeOut;
 
 export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;
