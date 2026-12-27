@@ -146,6 +146,9 @@ export default function LoginPage() {
             Create your household account
           </Link>
         </p>
+        <p className="auth-alt">
+          Joining someone&apos;s household? Use the invite link they shared with you.
+        </p>
       </div>
     </main>
   );

@@ -7,3 +7,7 @@ class DomainError(Exception):
 
 class NotFoundError(DomainError):
     """Requested entity does not exist in this household."""
+
+
+class ConflictError(DomainError):
+    """Request conflicts with existing state (maps to HTTP 409)."""

@@ -394,6 +394,35 @@ class PasswordResetToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
 
 
+class HouseholdInvite(Base):
+    """Single-use household invite; only the SHA-256 token hash is stored.
+
+    The plaintext token appears in the generated accept link returned to the inviting owner
+    (and, when configured, emailed) and is never persisted, logged or written to audit rows.
+    """
+
+    __tablename__ = "household_invites"
+    __table_args__ = (
+        CheckConstraint("role IN ('owner', 'member')", name="ck_household_invites_role"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="member")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    invited_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+    accepted_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, index=True
+    )
+
+
 class OAuthClient(Base):
     """Dynamically registered public OAuth 2.1 client (PKCE, no client secret)."""
 

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import (
@@ -13,9 +13,16 @@ from wealthtracker.auth.passwords import (
     validate_password_strength,
     verify_password,
 )
+from wealthtracker.auth.tokens import generate_token, hash_token
+from wealthtracker.config import Settings
 from wealthtracker.models import Household, Owner, User, UserSession
 from wealthtracker.oauth import revoke_user_oauth_grants
-from wealthtracker.schemas import HouseholdUpdate, OwnerCreate, OwnerUpdate
+from wealthtracker.schemas import (
+    HouseholdUpdate,
+    HouseholdUserUpdate,
+    OwnerCreate,
+    OwnerUpdate,
+)
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -28,7 +35,11 @@ async def get_household(session: AsyncSession, household_id: int) -> Household:
 
 
 async def update_household(
-    session: AsyncSession, household_id: int, payload: HouseholdUpdate
+    session: AsyncSession,
+    household_id: int,
+    payload: HouseholdUpdate,
+    *,
+    actor: str | None = None,
 ) -> Household:
     household = await get_household(session, household_id)
     for key, value in payload.model_dump(exclude_unset=True).items():
@@ -39,6 +50,7 @@ async def update_household(
         household_id=household_id,
         action="household.updated",
         summary="Household settings updated",
+        actor=actor,
     )
     await session.commit()
     return household
@@ -82,6 +94,7 @@ async def create_owner(
     active: bool = True,
     commit: bool = True,
     audit: bool = True,
+    actor: str | None = None,
 ) -> Owner:
     name = payload.name.strip()
     if not name:
@@ -99,6 +112,7 @@ async def create_owner(
             summary=f"Owner {owner.name} added",
             entity_type="owner",
             entity_id=owner.id,
+            actor=actor,
         )
     if commit:
         await session.commit()
@@ -108,7 +122,12 @@ async def create_owner(
 
 
 async def update_owner(
-    session: AsyncSession, household_id: int, owner_id: int, payload: OwnerUpdate
+    session: AsyncSession,
+    household_id: int,
+    owner_id: int,
+    payload: OwnerUpdate,
+    *,
+    actor: str | None = None,
 ) -> Owner:
     owner = await session.get(Owner, owner_id)
     if owner is None or owner.household_id != household_id:
@@ -124,6 +143,15 @@ async def update_owner(
     for key, value in data.items():
         if value is not None:
             setattr(owner, key, value)
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="owner.updated",
+        summary=f"Owner {owner.name} updated",
+        entity_type="owner",
+        entity_id=owner.id,
+        actor=actor,
+    )
     await session.commit()
     return owner
 
@@ -269,3 +297,185 @@ async def revoke_session(session: AsyncSession, user_id: int, session_id: int) -
         raise NotFoundError("session not found")
     row.revoked_at = datetime.now(UTC)
     await session.commit()
+
+
+def issue_user_session(
+    session: AsyncSession,
+    user: User,
+    *,
+    settings: Settings,
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> tuple[str, str, int]:
+    """Create a hashed session row and return (opaque token, csrf token, max_age seconds).
+
+    Callers commit the surrounding transaction so session creation is atomic with the
+    action that authorises it (login, registration, invite acceptance).
+    """
+    token = generate_token()
+    csrf = generate_token()
+    ttl_seconds = settings.session_ttl_days * 24 * 3600
+    session.add(
+        UserSession(
+            user_id=user.id,
+            token_hash=hash_token(token),
+            csrf_token=csrf,
+            expires_at=datetime.now(UTC) + timedelta(seconds=ttl_seconds),
+            ip=ip,
+            user_agent=(user_agent or "")[:255] or None,
+        )
+    )
+    return token, csrf, ttl_seconds
+
+
+async def list_household_users(session: AsyncSession, household_id: int) -> list[User]:
+    query = select(User).where(User.household_id == household_id).order_by(User.id)
+    return list((await session.execute(query)).scalars().all())
+
+
+async def _get_household_user(
+    session: AsyncSession, household_id: int, user_id: int
+) -> User:
+    user = await session.get(User, user_id)
+    if user is None or user.household_id != household_id:
+        raise NotFoundError("user not found")
+    return user
+
+
+async def _revoke_user_credentials(
+    session: AsyncSession, user_id: int, now: datetime
+) -> tuple[int, int, int]:
+    """Revoke every active web session plus OAuth grants/pending codes for one user."""
+    sessions = (
+        (
+            await session.execute(
+                select(UserSession).where(
+                    UserSession.user_id == user_id,
+                    UserSession.revoked_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in sessions:
+        row.revoked_at = now
+    oauth_tokens, oauth_codes = await revoke_user_oauth_grants(session, user_id, now)
+    return len(sessions), oauth_tokens, oauth_codes
+
+
+async def update_household_user(
+    session: AsyncSession,
+    household_id: int,
+    user_id: int,
+    payload: HouseholdUserUpdate,
+    *,
+    actor: str | None = None,
+) -> User:
+    """Owner-only role/active administration with last-active-owner protection."""
+    target = await _get_household_user(session, household_id, user_id)
+    data = payload.model_dump(exclude_unset=True)
+    new_role = data.get("role")
+    new_active = data.get("active")
+    if new_role is None and new_active is None:
+        raise DomainError("no changes supplied")
+    if new_role is not None and new_role not in {"owner", "member"}:
+        raise DomainError("role must be owner or member")
+
+    old_role = target.role
+    old_active = target.active
+    resolved_role = new_role if new_role is not None else old_role
+    resolved_active = new_active if new_active is not None else old_active
+    if old_role == "owner" and old_active and (
+        resolved_role != "owner" or not resolved_active
+    ):
+        other_owners = await session.scalar(
+            select(func.count())
+            .select_from(User)
+            .where(
+                User.household_id == household_id,
+                User.id != target.id,
+                User.role == "owner",
+                User.active.is_(True),
+            )
+        )
+        if not other_owners:
+            raise DomainError("At least one active owner is required")
+
+    now = datetime.now(UTC)
+    if new_role is not None and resolved_role != old_role:
+        target.role = resolved_role
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="user.role_changed",
+            summary="Household member role changed",
+            entity_type="user",
+            entity_id=target.id,
+            actor=actor,
+            before={"role": old_role},
+            after={"role": resolved_role},
+        )
+    if new_active is not None and resolved_active != old_active:
+        target.active = resolved_active
+        if resolved_active:
+            await record_activity(
+                session,
+                household_id=household_id,
+                action="user.reactivated",
+                summary="Household member reactivated",
+                entity_type="user",
+                entity_id=target.id,
+                actor=actor,
+            )
+        else:
+            sessions_revoked, oauth_tokens, oauth_codes = await _revoke_user_credentials(
+                session, target.id, now
+            )
+            await record_activity(
+                session,
+                household_id=household_id,
+                action="user.deactivated",
+                summary="Household member deactivated and signed out",
+                entity_type="user",
+                entity_id=target.id,
+                actor=actor,
+                after={
+                    "sessions_revoked": sessions_revoked,
+                    "oauth_tokens_revoked": oauth_tokens,
+                    "oauth_codes_invalidated": oauth_codes,
+                },
+            )
+    await session.commit()
+    return target
+
+
+async def revoke_user_sessions(
+    session: AsyncSession,
+    household_id: int,
+    user_id: int,
+    *,
+    actor: str | None = None,
+) -> tuple[int, int, int]:
+    """Revoke a household member's web sessions and OAuth grants (owner-only)."""
+    target = await _get_household_user(session, household_id, user_id)
+    now = datetime.now(UTC)
+    sessions_revoked, oauth_tokens, oauth_codes = await _revoke_user_credentials(
+        session, target.id, now
+    )
+    await record_activity(
+        session,
+        household_id=household_id,
+        action="user.sessions_revoked",
+        summary="Household member sessions revoked",
+        entity_type="user",
+        entity_id=target.id,
+        actor=actor,
+        after={
+            "sessions_revoked": sessions_revoked,
+            "oauth_tokens_revoked": oauth_tokens,
+            "oauth_codes_invalidated": oauth_codes,
+        },
+    )
+    await session.commit()
+    return sessions_revoked, oauth_tokens, oauth_codes

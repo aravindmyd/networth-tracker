@@ -10,26 +10,37 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
 - **Content type:** JSON for normal endpoints; CSV import endpoints take raw CSV with
   `Content-Type: text/csv; charset=utf-8`. Money is integer **paise**; dates are ISO
   `YYYY-MM-DD`; months are `YYYY-MM`.
-- **Auth:** browser session cookie `wt_session` (`HttpOnly`) set by register/login. Every
-  unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a cookie-authenticated client must
-  also send `X-CSRF-Token` equal to the readable `wt_csrf` cookie. Login, register and the
-  public password-reset request/confirm endpoints do not require a CSRF token (but still
-  reject cross-site `Origin` headers). Domain `/api/v1` endpoints also accept a scoped
-  **REST agent token** as `Authorization: Bearer wt_agent_...`; see
-  [REST agent tokens](#rest-agent-tokens).
+- **Auth:** browser session cookie `wt_session` (`HttpOnly`) set by register/login (and
+  invite acceptance). Every unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a
+  cookie-authenticated client must also send `X-CSRF-Token` equal to the readable `wt_csrf`
+  cookie. Login, register, `POST /api/v1/auth/accept-invite` and the public password-reset
+  request/confirm endpoints do not require a CSRF token (but still reject cross-site
+  `Origin` headers). Domain `/api/v1` endpoints also accept a scoped **REST agent token** as
+  `Authorization: Bearer wt_agent_...`; see [REST agent tokens](#rest-agent-tokens).
+- **Roles:** every user has role `owner` or `member` in one household. Members share the
+  household ledger and day-to-day financial endpoints and manage their own password,
+  sessions and MCP OAuth grants; owners additionally manage household settings, family-member
+  labels, custom views, metal-rate overrides/refresh, REST agent tokens, JSON/CSV exports
+  and imports (CSV templates remain available to members), and users/invites. Member
+  requests to owner-only routes return 403; bearer agent tokens remain valid on domain
+  endpoints but are rejected (401) on cookie-only admin routes such as users/invites,
+  agent-token management and export/import. See [Household members, roles and
+  invites](#household-members-roles-and-invites).
 - **Errors:** non-2xx responses have `{"detail": "..."}` (or a validation list in `detail`
   for 422 containing only `type`, `loc` and `msg`; `input`/`ctx` are stripped so submitted
   passwords, tokens or other secrets are never echoed). Common codes: 400 domain
   rule/invalid reset token, 401 not signed in, 403 CSRF/Origin, 404 not found or other
-  household, 409 conflict (e.g. registration closed), 422 validation, 429 too many
+  household, 409 conflict (e.g. registration closed, duplicate pending invite or existing
+  account email), 422 validation, 429 too many
   login/reset/OAuth/API requests (with `Retry-After`), 503 rate-limiting store unavailable
   (fail closed with `Retry-After`).
 - **Tenant isolation:** the household is derived from the signed-in user; IDs from another
   household return 404.
 - **REST API** accepts session cookies + CSRF (browser/UI) or scoped hashed REST agent tokens
-  (`Authorization: Bearer wt_agent_...`) on domain endpoints. Management routes (auth/sessions,
-  OAuth consent/token management, agent-token management, import/export) stay cookie + CSRF
-  only. MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
+  (`Authorization: Bearer wt_agent_...`) on domain endpoints. Cookie-only routes
+  (auth/sessions, OAuth consent/token management, agent-token management, export/import,
+  household users/invites) reject bearer headers; owner-only routes among them also require
+  an owner session (members get 403). MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
   `WT_MCP_AUTH_TOKEN` fallback documented below); agent tokens are not valid at `/mcp/`.
 
 ### OpenAPI schema and generated TypeScript contracts
@@ -621,11 +632,82 @@ curl -sS -X POST "$BASE/api/v1/auth/password-reset/confirm" \
   responses use `Referrer-Policy: no-referrer`. `next` is preserved through Login → Forgot
   password → back to sign in with the existing same-origin `safeNextPath` validation.
 
+### Household members, roles and invites
+
+Owners can invite additional family members into the same household so each person has their
+own login and session. Invite tokens are single-use, short-lived (`WT_INVITE_TTL_HOURS`,
+default 168 hours) and stored only as SHA-256 hashes. Because home-lab installs may not have
+email configured, the create response includes a one-time `accept_path`/`accept_url` for the
+owner to copy; when `WT_EMAIL_API_KEY` is configured the same link is also emailed. Plaintext
+tokens and passwords are never logged, persisted or written to audit rows. See
+[`SECURITY.md`](SECURITY.md#household-invites-roles-and-member-administration) for the token,
+CSRF/Origin and revocation details.
+
+**Permission matrix (session cookies; bearer tokens continue on domain endpoints):**
+
+| Capability | Owner | Member |
+|---|---|---|
+| Shared household ledger + day-to-day financial modules (net worth, assets/valuations, loans/payments/prepayments, insurance/premiums, income, business/investment ledgers, documents/images, history/activity/notifications/upcoming) | Yes | Yes |
+| Own password, sessions, MCP OAuth consent/grants; read CSV import templates | Yes | Yes |
+| `GET /household`, `GET /owners`, `GET /views`, `GET /metal-rates/latest` | Yes | Yes |
+| `PATCH /household`; `POST/PATCH /owners`; `POST/PATCH/DELETE /views`; `PUT /metal-rates/override`; `POST /metal-rates/refresh` | Yes | 403 |
+| REST agent token management (`/agent-tokens`) | Yes | 403 |
+| JSON/CSV exports and imports (`/export*`, `POST /import*`) | Yes | 403 |
+| Household users & invites (`/household/users*`, `/household/invites*`) | Yes | 403 |
+
+All admin routes below require an owner session cookie + `X-CSRF-Token` (bearer rejected 401).
+
+```sh
+# Owner creates an invite (role defaults to member; allowed: member or owner)
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/household/invites" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"email": "member@example.com", "role": "member"}'
+# -> 200 includes:
+#   {"id": 1, "email": "member@example.com", "role": "member", "status": "pending",
+#    "expires_at": "...", "accept_path": "/accept-invite?token=...",
+#    "accept_url": "https://your-host/accept-invite?token=...",
+#    "email_status": "sent|skipped|failed", "email_detail": null}
+# Duplicate pending invite / existing account email -> 409. Invalid email -> 400.
+
+# List pending invites and revoke one
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/household/invites"
+curl -sS -b /tmp/wt.cookies -X DELETE "$BASE/api/v1/household/invites/1" \
+  -H "X-CSRF-Token: $CSRF"
+
+# Invitee accepts the link on a new browser/client (public; Origin-checked; CSRF-exempt;
+# rate-limited per IP). The response sets normal wt_session/wt_csrf cookies (auto-login).
+curl -sS -c /tmp/member.cookies -X POST "$BASE/api/v1/auth/accept-invite" \
+  -H 'Content-Type: application/json' \
+  -d '{"token": "<token from accept_path>", "name": "Priya", "password": "LedgerVault#2026"}'
+
+# The new user has their own login/session and shares the household ledger.
+curl -sS -b /tmp/member.cookies "$BASE/api/v1/networth"
+# Weak/invalid passwords return 400 without consuming the invite; policy 422s never echo
+# the password/token. Unknown/expired/revoked/already-used tokens all return the same 400
+# "This invite link is invalid or has expired." An account created before acceptance returns
+# 409 without consuming the invite.
+
+# Owner lists users, changes role, deactivates/reactivates, or revokes all sessions
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/household/users"
+curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/household/users/2" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"role": "owner"}'
+curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/household/users/2" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"active": false}'
+curl -sS -b /tmp/wt.cookies -X POST \
+  "$BASE/api/v1/household/users/2/revoke-sessions" \
+  -H "X-CSRF-Token: $CSRF"
+# Deactivation immediately signs the user out on every device and revokes their OAuth
+# tokens/pending codes; reactivation lets them log in again. Demoting/deactivating the last
+# active owner returns 400. Cross-household user/invite IDs return 404.
+
 ### REST agent tokens
 
-Signed-in users can create scoped bearer tokens for scripts and CLI/HTTP agents. Management is
-cookie + CSRF protected (`GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}`)
-and lives in **Settings → Agent access**. Tokens are bound to the signed-in user's household,
+Owners can create scoped bearer tokens for scripts and CLI/HTTP agents. Management is
+cookie + CSRF + owner-role protected (`GET/POST /api/v1/agent-tokens`, `DELETE
+/api/v1/agent-tokens/{id}`; members get 403 and bearer headers 401) and lives in **Settings →
+Agent access**. Members can still review/revoke their own MCP OAuth grants. Tokens are bound to the signed-in user's household,
 stored only as SHA-256 hashes, and the plaintext `token` is returned **once** from the create
 call (never from list or later responses).
 
@@ -681,9 +763,11 @@ curl -sS -b /tmp/wt.cookies -X DELETE "$BASE/api/v1/agent-tokens/1" \
   `agent.token_created` / `agent.token_revoked` audit events with the user's email as actor;
   no plaintext or hash is logged or audited.
 - **Boundaries:** agent tokens cannot call auth/session routes, OAuth consent or token
-  management, agent-token management, or JSON/CSV import/export; those stay cookie-only and
-  reject bearer headers. MCP `/mcp/` keeps OAuth 2.1/static auth and does not accept agent
-  tokens.
+  management, agent-token management, household users/invites, or JSON/CSV import/export;
+  those stay cookie-only and reject bearer headers. Owner-only admin routes also reject
+  member sessions with 403. Domain financial endpoints remain available to scoped bearer
+  tokens and both owner/member cookie sessions. MCP `/mcp/` keeps OAuth 2.1/static auth and
+  does not accept agent tokens.
 
 ### Agent access UI (Settings)
 

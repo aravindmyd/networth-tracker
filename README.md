@@ -3,8 +3,8 @@
 **Wealth Tracker** is a free, open-source, self-hosted household net-worth ledger for Indian families. Track assets, loans, insurance, gold & silver, business capital and investments in one private place you control — with a REST API and an MCP server for AI assistants.
 
 [![CI](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml)
-[![Docker Pulls](https://img.shields.io/docker/pulls/aravindmdy/wealth-tracker?logo=docker&logoColor=white)](https://hub.docker.com/r/aravindmdy/wealth-tracker)
-[![Docker Image Version](https://img.shields.io/docker/v/aravindmdy/wealth-tracker?sort=semver&logo=docker&logoColor=white)](https://hub.docker.com/r/aravindmdy/wealth-tracker/tags)
+[![Docker Pulls](https://img.shields.io/docker/pulls/aravindmyd/wealth-tracker?logo=docker&logoColor=white)](https://hub.docker.com/r/aravindmyd/wealth-tracker)
+[![Docker Image Version](https://img.shields.io/docker/v/aravindmyd/wealth-tracker?sort=semver&logo=docker&logoColor=white)](https://hub.docker.com/r/aravindmyd/wealth-tracker/tags)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![React 19 + Vite](https://img.shields.io/badge/UI-React%2019%20%2B%20Vite-61DAFB.svg?logo=react&logoColor=white)](apps/web/package.json)
@@ -46,38 +46,26 @@
 - 🛡️ **Insurance & income** — policies by owner with premiums, renewal reminders and next-due countdowns; monthly take-home income per family member
 - 🔔 **Reminders & notifications** — daily in-app reminders for EMIs, premiums, maturities, monthly valuations and stale valuations, Dashboard "Coming up" obligations, header bell + `/notifications` page, and an optional Resend-compatible email digest
 - 🔑 **Password reset & Agent access** — self-service email password reset, session review/revocation in Settings → Sessions, and OAuth grant review/revocation plus scoped REST agent tokens in Settings → Agent access
+- 👪 **Multiple family logins & invites** — household owners invite members by email (single-use expiring link shown once + optional email), each person gets their own login/session and role (owner/member) sharing the same ledger; Settings → Members & access manages invites, roles, deactivation/reactivation and session revocation, while members see a read-only view and keep day-to-day financial tools
 - 📦 **Import & export** — full versioned JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, and template-based CSV import for assets, valuations, loans, loan payments, insurance, premiums, income and family members from Settings or the REST API
 - 👥 **Family members & custom views** — split assets/loans/policies between family members, edit multi-owner asset percentages later with validation, filter every screen by member, or save combined views such as "Me + Spouse"
 - 🤖 **AI assistant integration** — built-in [MCP server](docs/MCP_SERVER.md) for Claude, Cursor and other MCP clients with OAuth 2.1 (PKCE consent, scoped household-bound tokens) or an optional legacy static token
 - 📱 **Responsive design** — desktop sidebar, tablet/mobile bottom navigation, compact cards and bottom-sheet dialogs; no separate app required
 - 📲 **Installable PWA shell** — web app manifest, icons and a production-only, build-stamped service worker cache only the app shell, manifest/icons/offline page and hashed static assets for offline launch; API/MCP/auth/health and arbitrary responses are never cached, shell updates replace the cache network-first, and changes still need a network connection
-- 🧪 **Browser E2E in CI** — Playwright + headless Chromium smoke suite (desktop 1440px + 390px mobile) runs against the built single-port app with temporary SQLite: register/login/change password, assets, loans, insurance, income, business/investment ledgers, custom views, REST agent tokens + MCP Streamable HTTP, keyboard basics and failure trace/screenshot uploads
-- 📐 **Synced API types** — committed FastAPI OpenAPI snapshot + generated TypeScript contracts (`swagger-typescript-api`) for the SPA, with deterministic regenerate/check commands and CI checks that fail on backend schema drift or stale generated types
+- 🧪 **Browser E2E in CI** — Playwright + headless Chromium smoke suite (desktop 1440px + 390px mobile) runs against the built single-port app with temporary SQLite: register/login/change password, owner invite/member accept/member read-only access/deactivation, assets, loans, insurance, income, business/investment ledgers, custom views, REST agent tokens + MCP Streamable HTTP, keyboard basics and failure trace/screenshot uploads
 - 🔐 **Security-focused** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF and Origin checks, login throttling, strict security headers/CSP, production guardrails and HTTPS-first deployment
 
 ## Quick Start
 
 ### Pull from Docker Hub
 
-Pull the public image:
+Once the maintainer setup below is complete and `.github/workflows/publish.yml` has completed its first successful Docker Hub push, pull the public image:
 
 ```bash
-docker pull aravindmdy/wealth-tracker:latest
+docker pull aravindmyd/wealth-tracker:latest
 ```
 
-> **Release tags:** `latest` is updated by stable release tags. Until the first stable `vX.Y.Z` tag is pushed, the existing `latest` image is the last default-branch build; pushes to `main` after that publish `main` + `sha-*` only.
-
-The image is published at [hub.docker.com/r/aravindmdy/wealth-tracker](https://hub.docker.com/r/aravindmdy/wealth-tracker) and mirrored to GHCR at `ghcr.io/aravindmyd/networth-tracker`. Tags follow release-oriented best practice:
-
-| Tag | Meaning |
-|---|---|
-| `latest` | **Latest stable release** — updated by stable, non-prerelease `vX.Y.Z` git tags (re-running an older release workflow can move it back; avoid rerunning old tags) |
-| `X.Y.Z` | Exact release version (e.g. `0.1.0`, no leading `v`) |
-| `X.Y` | Latest stable patch in that minor line (e.g. `0.1`) |
-| `main` | Latest development build from the `main` branch (`main` tracks the default branch; may be unstable) |
-| `sha-<short>` | Commit-pinned image for rollback/reproducibility |
-
-Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sha-*` and never move `latest` or `X.Y`. The Docker Compose stack defaults to Docker Hub (`aravindmdy/wealth-tracker:latest`). To follow unreleased commits set `WT_VERSION=main`; if the registry is unavailable set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, use `docker-compose.build.yml`, or use the installer (which falls back to GHCR and then a local source build). The pull-count and version badges above are live dynamic shields.io metrics; no pull or popularity numbers are claimed here.
+The image is published at [hub.docker.com/r/aravindmyd/wealth-tracker](https://hub.docker.com/r/aravindmyd/wealth-tracker) (`latest` tracks `main`; `v*` git tags add image tags `X.Y.Z`, `X.Y` and `sha-*` and never overwrite `latest`) and is mirrored to GHCR at `ghcr.io/aravindmyd/networth-tracker`. Until the Docker Hub repository/image exists, use the GHCR mirror or build locally. The Docker Compose stack below defaults to Docker Hub (`aravindmyd/wealth-tracker`); if that image is not yet pullable, set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, use `docker-compose.build.yml`, or use the installer (which falls back to GHCR and then a local source build). The pull-count and version badges above are live dynamic shields.io metrics that populate only after the first publish; no pull or popularity numbers are claimed here.
 
 ### Option 1 — Automated installer (recommended)
 
@@ -111,7 +99,7 @@ docker compose up -d
 
 Open **https://localhost:8443** (accept the local Caddy certificate once) and create your first household and owner account.
 
-`docker compose up -d` pulls `aravindmdy/wealth-tracker:latest` from Docker Hub by default once that image has been published (see the maintainer setup below). If it is not available yet, add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to `.env` to pull the GHCR mirror, or use the source build below. Set `WT_VERSION` to pin an image tag such as `0.1.0` (no leading `v`; a git tag `v0.1.0` publishes image tag `0.1.0`).
+`docker compose up -d` pulls `aravindmyd/wealth-tracker:latest` from Docker Hub by default once that image has been published (see the maintainer setup below). If it is not available yet, add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to `.env` to pull the GHCR mirror, or use the source build below. Set `WT_VERSION` to pin an image tag such as `0.1.0` (no leading `v`; a git tag `v0.1.0` publishes image tag `0.1.0`).
 
 ```bash
 docker compose logs -f                        # follow logs
@@ -155,14 +143,14 @@ Database migrations run automatically on app startup. Data lives in Docker volum
 
 ## Container image publishing (maintainers)
 
-`.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` to GHCR and mirrors the same tags to Docker Hub as `aravindmdy/wealth-tracker`. Pushes to `main` publish `main` + `sha-*` only; stable `vX.Y.Z` tags publish `X.Y.Z`, `X.Y`, `sha-*` and move `latest`; prerelease `vX.Y.Z-*` tags publish their exact semver version plus `sha-*` and never move `latest`/`X.Y`. Tag generation is per-workflow, so avoid re-running an older release workflow (it would republish that version's `latest`/`X.Y` aliases). Both metadata steps set `flavor: latest=false` so metadata-action never auto-adds `latest`, and `latest` comes only from an explicit stable-tag rule. Images are built for `linux/amd64` only; arm64 hosts (for example a 64-bit Raspberry Pi) must use the local source build (`docker-compose.build.yml`) until multi-arch publishing is tested. The GHCR job only uses the built-in `GITHUB_TOKEN` and stays independent. The Docker Hub job checks credentials in a gate step and is skipped (with a summary notice) when credentials are missing; when enabled it also syncs the Docker Hub short/full description from `docs/DOCKERHUB_SHORT_DESCRIPTION.txt` and `docs/DOCKERHUB.md` after pushing the image.
+`.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` to GHCR on pushes to `main` (`latest`, `sha-*`) and `v*` tags (semver tags, `sha-*`), and — once the setup below is complete — mirrors the same image to Docker Hub as `aravindmyd/wealth-tracker`. Both metadata steps set `flavor: latest=false`, so `latest` is only pushed by default-branch builds and a `v*` tag never moves `latest` backwards. Images are built for `linux/amd64` only; arm64 hosts (for example a 64-bit Raspberry Pi) must use the local source build (`docker-compose.build.yml`) until multi-arch publishing is tested. The GHCR job only uses the built-in `GITHUB_TOKEN` and stays independent. The Docker Hub job checks credentials in a gate step and is skipped (with a summary notice) when secrets are missing, so main builds do not fail before setup. Until the Docker Hub repository exists and the first push succeeds, the Compose default Docker Hub image is not yet pullable; use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` or a source build in the meantime.
 
-Docker Hub setup and release flow (maintainer):
+One-time Docker Hub setup (maintainer action outside the repository):
 
-1. Create or confirm the **public** Docker Hub repository `aravindmdy/wealth-tracker` (the first successful push can auto-create it; verify visibility is public).
-2. Create a Docker Hub personal access token with **Read & Write** access to that repository; no account/admin scope is required.
-3. Add `DOCKERHUB_USERNAME` (`aravindmdy`) under GitHub **Settings → Secrets and variables → Actions** as a repository secret or variable, and add `DOCKERHUB_TOKEN` (the token) as a repository **secret**. Never commit tokens or echo them in workflow logs.
-4. Push/merge to `main`, then cut releases with annotated git tags (`git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0`, plus a GitHub Release). Verify both image jobs, the Docker Hub tags (`latest`, `X.Y.Z`, `X.Y`, `main`, `sha-*`) and the synced repository description; pull-count/version badges populate from live shield metrics.
+1. Create the **public** Docker Hub repository `aravindmyd/wealth-tracker` (pushes do not create repositories automatically).
+2. Create a Docker Hub personal access token with push access to that repository: **Read & Write** (or `Read, Write, Delete` where scopes are split so `latest`/existing tags can be replaced); no account/admin scope is required.
+3. Add repository secrets `DOCKERHUB_USERNAME` (`aravindmyd`) and `DOCKERHUB_TOKEN` (the token) under GitHub **Settings → Secrets and variables → Actions**. Never commit tokens or echo them in workflow logs.
+4. Push to `main` or a `v*` tag and verify both jobs; the Docker Hub pull-count/version badges only show live data after the image is publicly available.
 
 See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#container-publishing-ghcr--docker-hub) for workflow details and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for registry/image overrides.
 
@@ -186,7 +174,7 @@ Also see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CO
 - 🔐 **Security vulnerabilities** — report privately, see [`SECURITY.md`](SECURITY.md)
 - 🤝 **Contributing** — read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md); good first issues are labeled
 
-> **Project status:** early (0.1.x) but actively used. Built features include OAuth 2.1 MCP + Settings Agent access/REST agent tokens, self-service password reset, Settings sessions/UX, JSON backup/restore + CSV exports/import for eight modules, reminders/in-app notifications, stale valuations, recurring monthly investments and an installable PWA/offline shell (app shell/static assets only; authenticated data is never cached and writes require network). Jewellery inventory with live metal valuation, multi-image asset uploads and platinum rates (issue #64), private document attachments on assets/loans/insurance (issue #38), shared rate limiting for multi-worker deployments (issue #31), automated browser E2E in CI (Playwright + headless Chromium, desktop + 390px mobile, issue #46), and generated OpenAPI TypeScript contract sync (committed FastAPI snapshot + CI drift checks, issue #44) are also built. Remaining roadmap items include user invites/multiple logins per family member, TOTP 2FA, the original Excel workbook importer, and CSV import for remaining ledger/history modules — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
+> **Project status:** early (0.1.x) but actively used. Built features include OAuth 2.1 MCP + Settings Agent access/REST agent tokens, self-service password reset, Settings sessions/UX, JSON backup/restore + CSV exports/import for eight modules, reminders/in-app notifications, stale valuations, recurring monthly investments and an installable PWA/offline shell (app shell/static assets only; authenticated data is never cached and writes require network). Jewellery inventory with live metal valuation, multi-image asset uploads and platinum rates (issue #64), private document attachments on assets/loans/insurance (issue #38), shared rate limiting for multi-worker deployments (issue #31), household invites with separate logins and owner/member roles (issue #30) and automated browser E2E in CI (Playwright + headless Chromium, desktop + 390px mobile, issue #46) are also built. Remaining roadmap items include TOTP 2FA, the original Excel workbook importer, and CSV import for remaining ledger/history modules — see [`docs/LLD.md` §15](docs/LLD.md#15-build-status--roadmap).
 
 ## License
 

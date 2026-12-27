@@ -62,6 +62,10 @@ See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
 | `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` | `5` | Reset-request attempts allowed per client IP + email within the reset window before HTTP 429 + `Retry-After` (uniform for known/unknown/inactive emails). |
 | `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` | `10` | Reset-confirm attempts allowed per client IP within the reset window before HTTP 429 + `Retry-After`. |
 | `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | `900` | Sliding window (seconds) for password-reset request/confirm throttling. Uses the shared Redis store when configured; otherwise bounded in-process single-worker fallback. |
+| `WT_INVITE_TTL_HOURS` | `168` | Household invite token lifetime in hours (1–720; default 7 days). Invite tokens are single-use, stored only as SHA-256 hashes, and returned once to the inviting owner as an accept path/URL (plus emailed when configured). |
+| `WT_INVITE_CREATE_MAX_REQUESTS` | `30` | Invite-creation attempts allowed per owner user within the invite window before HTTP 429 + `Retry-After` (1–10,000). |
+| `WT_INVITE_ACCEPT_MAX_ATTEMPTS` | `10` | Invite-accept attempts allowed per client IP within the invite window before HTTP 429 + `Retry-After` (1–10,000). |
+| `WT_INVITE_RATE_LIMIT_WINDOW_SECONDS` | `900` | Sliding window (seconds) for invite create/accept throttling. Uses the shared Redis store when configured; otherwise bounded in-process single-worker fallback. |
 | `WT_RATE_LIMIT_REDIS_URL` | empty | Shared rate-limit store URL (`redis://` or `rediss://`, e.g. `redis://:password@redis.internal:6379/0`; optional numeric DB path 0–65535; query parameters and fragments rejected). Blank uses the bounded in-process single-worker fallback (limits reset on restart and are not shared). URL credentials are stored as a `SecretStr`/masked and never logged; invalid schemes/hosts/ports/paths/whitespace/query/fragments fail startup validation. The store is built/pinged at startup and by `/health` (fail-closed 503 if down). Docker Compose defaults to `redis://redis:6379/0` for its private Redis service unless `WT_RATE_LIMIT_REDIS_URL` is set (explicitly blank selects fallback). |
 | `WT_RATE_LIMIT_REDIS_PREFIX` | `wealthtracker:ratelimit` | Key namespace prefix for shared-store keys (1–100 chars of letters, digits, `.`, `_`, `:`, `-`; trailing `:` stripped). Keys are prefixed by limiter name + SHA-256 digest of the client identity and expire via TTL. Lua operations use one key (Cluster safe); namespace-wide clear uses SCAN + multi-key DELETE (tests/admin only, not Cluster safe). |
 | `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | `2` | Connect/read/script/ping timeout seconds for the shared store (0.1–30). |
@@ -86,6 +90,32 @@ background task after the response (a crash may leave the event `pending`). Conf
 revoke every active session, other outstanding reset tokens, all OAuth/MCP tokens and
 pending OAuth authorization codes for the user; normal password change also revokes OAuth
 grants. Validation 422 errors strip `input`/`ctx` so secrets are never echoed.
+
+### Household members & invites
+
+Each household can have multiple users with roles `owner` or `member`. Owners retain all
+capabilities; members share the household ledger and day-to-day financial modules but cannot
+manage household settings, family-member labels, custom views, metal-rate overrides/refresh,
+agent tokens, imports/exports or other users/invites. Self-service password, sessions and
+personal MCP OAuth grants remain available to every user.
+
+Owners create invites via `POST /api/v1/household/invites` (email + `role` default
+`member`, allowed `owner`/`member`). The response returns a one-time `accept_path` (and
+`accept_url` when a trusted public/loopback origin is available) so home-lab deployments
+without email can copy the link; only the SHA-256 token hash is stored. When
+`WT_EMAIL_API_KEY` and a trusted base origin are configured, the same link is emailed via the
+existing Resend-compatible client (`email_status` reports `sent`/`skipped`/`failed`; all
+failures are graceful). Invite accept (`POST /api/v1/auth/accept-invite`) is public,
+Origin-checked and CSRF-token exempt (like login/register), rate-limited per client IP,
+enforces the password policy, creates an active user in the inviting household with the
+invited email/role and auto-signs them in with normal cookies/CSRF. Used, revoked, expired or
+unknown tokens return the same generic 400 error; duplicate pending invites or existing
+account emails return 409. Owners can list/revoke pending invites and manage users
+(`GET /api/v1/household/users`, `PATCH .../{id}` for role/active, `POST
+.../{id}/revoke-sessions`). The last active owner cannot be demoted or deactivated;
+deactivation revokes all sessions and OAuth grants/tokens immediately. Audit events never
+include plaintext invite tokens or passwords. See [`SECURITY.md`](SECURITY.md) for the full
+permission matrix and threat notes.
 
 ### Metal rates
 

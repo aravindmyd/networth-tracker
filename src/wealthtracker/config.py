@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     password_reset_request_max_requests: int = Field(default=5, ge=1, le=10000)
     password_reset_confirm_max_attempts: int = Field(default=10, ge=1, le=10000)
     password_reset_rate_limit_window_seconds: int = Field(default=900, ge=1, le=86400)
+    # Household invites: hashed single-use tokens, default 7 days (1-720 hours). The accept
+    # link is also returned once to the inviting owner so email-less home labs can share it.
+    invite_ttl_hours: int = Field(default=168, ge=1, le=720)
+    invite_create_max_requests: int = Field(default=30, ge=1, le=10000)
+    invite_accept_max_attempts: int = Field(default=10, ge=1, le=10000)
+    invite_rate_limit_window_seconds: int = Field(default=900, ge=1, le=86400)
     # Shared rate-limit store. Blank uses the in-process single-worker fallback. Production
     # multi-worker deployments should set WT_RATE_LIMIT_REDIS_URL to a Redis/Redis-compatible
     # server (redis:// or rediss://); URL credentials are stored as a SecretStr. If a shared

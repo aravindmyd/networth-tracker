@@ -5,8 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wealthtracker.api.deps import get_current_household, get_session
-from wealthtracker.models import MetalRate
+from wealthtracker.api.deps import get_current_household, get_current_owner, get_session
+from wealthtracker.models import MetalRate, User
 from wealthtracker.schemas import MetalRateOut, MetalRateOverride
 from wealthtracker.services import metal_rates as metal_rates_service
 
@@ -27,17 +27,20 @@ async def latest_rate(
 @router.put("/override", response_model=MetalRateOut)
 async def set_override(
     payload: MetalRateOverride,
-    household_id: int = Depends(get_current_household),
+    owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> MetalRate:
-    return await metal_rates_service.set_override(session, payload)
+    return await metal_rates_service.set_override(
+        session, payload, household_id=owner.household_id
+    )
 
 
 @router.post("/refresh", response_model=MetalRateOut)
 async def refresh_rates(
-    household_id: int = Depends(get_current_household),
+    owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> MetalRate:
+    del owner
     """Fetch live gold/silver rates now and revalue all gold/silver holdings."""
     try:
         return await metal_rates_service.refresh_metal_rates(session)

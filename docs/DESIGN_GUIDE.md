@@ -61,6 +61,8 @@ blue/green/red fills; meaning and hue family stay unchanged.
 - Form errors (`role="alert"`) and success notices (`role="status"`) are announced by their live roles; they move focus only when a disabled submit dropped focus to `<body>`, never stealing focus from fields or buttons, and effects key on the string message.
 - Image upload/gallery: visible labels for file inputs, `aria-label` on preview/delete buttons, `role="progressbar"` with `aria-valuenow` during upload, error/limit messages in `role="alert"`, image preview in the shared `Sheet` modal (Escape/focus restore), responsive thumbnail grid (1440/1280/1024/768/390), and `alt` text from the original filename. Limits/copy come from `GET /api/v1/uploads/config` (defaults 5 images / 5 MB if unavailable) so env overrides are reflected. Never colour-only: unavailable rates show text, not just a missing ₹0. Jewellery with no buy price shows a note that a buy price is needed before recording a sale.
 - Document attachments: reusable `DocumentsPanel` on Asset detail, Loan detail and the Insurance policy **Documents** sheet/actions menu. Shows a visible file-picker label (hidden input, multiple files, accepted types), dynamic limits from `GET /api/v1/documents/config` (defaults 10 documents / 10 MB each / 100 MB batch), remaining count, upload `role="progressbar"` with `aria-valuenow`, `role="alert"` errors and `role="status"` notices, and a semantic document list with type/size/date/uploader metadata. Each row has a labelled Download button (fetch → blob with filename fallback) and Delete opens an inline confirmation group (`role="group"`) before removing; cancel restores focus to the row delete trigger, successful removal restores focus to the Documents heading, and stale list responses are ignored when the entity changes. Loading (including Try again retries), retryable error, empty and limit-reached states are explicit. Labels include the original filename; the picker/progress/rows wrap at 1440/1280/1024/768/390 with 40px mobile touch targets and no horizontal overflow. The panel never embeds document content inline and keeps the existing image gallery/panels unchanged.
+- Household members & invites (Settings → **Members & access**): owners see a single invite form (email + role select, default Member), a one-time link card after creation (read-only monospace field, Copy link with Copied/fallback error state, “I have saved it” dismiss), a household-users ledger (role/active tags, last sign-in/added metadata, role change, deactivate/reactivate, revoke sessions, “You” marker) and a pending-invites ledger with Revoke invite. Destructive/role actions use an inline accessible confirmation panel (`aria-labelledby`, focus moves to Cancel, errors in `role="alert"`), busy buttons disable during requests, and success notices are `role="status"`. The last active owner cannot be demoted/deactivated and own deactivation is disabled client-side with a title explanation; backend enforces the same rules. Members see a read-only “Members & access” note with no admin controls, and admin-only sections hide or replace forms/actions (Family members labels read-only, Custom views read-only, Metal rates read-only, Import & export note, Agent access shows only the member's own MCP OAuth grants). The invite link card follows the same one-time secret pattern as the agent-token card. The section stacks cleanly at 390px (invite grid becomes one column, member rows stack actions under metadata) with 40px+ touch targets and no horizontal overflow.
+- **Accept invitation** (`/accept-invite?token=…`): public auth page matching Login/Reset with name, new password and confirm password (policy hint), client validation, loading/error states (weak/mismatch/409 duplicate/invalid-expired link), and auto-login redirect to Dashboard; the one-time token is captured into state and scrubbed from the URL/history via `history.replaceState`, responses send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and the page adds a `no-referrer` meta tag.
 - Wide tables scroll inside labelled, keyboard-focusable regions. On mobile, inputs/selects/textarea, the search palette field and owner selector use 16px text; key touch targets (icon/topbar buttons, sheet close, pills, settings-nav links, small buttons, back/card links and `lnk-btn`) are at least 40px, and action-menu items are at least 44px. Inline text links follow their text size.
 
 ## Page coverage
@@ -199,14 +201,19 @@ blue/green/red fills; meaning and hue family stay unchanged.
 5. **Businesses** — business list with capital, invested, profit and XIRR; business detail
    with Overview (capital contributions + monthly profit chart), Transactions, Profit History
    and Members tabs.
-6. **Settings** — content constrained to 1120px with section cards (Import & export uses nested
-   transfer cards; Agent access groups OAuth grants in client cards and REST agent tokens in a
-   compact ledger with one-time copy panel); single-row sticky active section navigator on
-   desktop (scrollable chip row on mobile), 40px inputs/buttons with 42px file-picker rows, and
-   clear primary/secondary actions.
-7. **Mobile** — 56px top bar, 5-item bottom navigation (Home, Assets, Loans, Insurance, More),
+6. **Settings** — content constrained to 1120px with section cards (Members & access uses a
+   one-time invite-link card + user/pending-invite ledgers for owners and a read-only note for
+   members; Import & export uses nested transfer cards; Agent access groups OAuth grants in
+   client cards and owner-only REST agent tokens in a compact ledger with one-time copy
+   panel); single-row sticky active section navigator on desktop (scrollable chip row on
+   mobile), 40px inputs/buttons with 42px file-picker rows, and clear primary/secondary
+   actions.
+7. **Public auth** — `/login`, `/register` (copy points invited users to their invite link),
+   `/forgot-password`, `/reset-password` and `/accept-invite` share the centered auth-card
+   layout with clear validation, invalid/expired states, loading buttons and cross-links.
+8. **Mobile** — 56px top bar, 5-item bottom navigation (Home, Assets, Loans, Insurance, More),
    floating add button on list pages, stacked cards and bottom-sheet dialogs.
-8. **Notifications** — header bell popover (latest 8 reminders, compact rows, loading/error/empty
+9. **Notifications** — header bell popover (latest 8 reminders, compact rows, loading/error/empty
    states, link to all) and `/notifications` page listing persisted daily reminder alerts with
    kind labels, due/period countdown, recorded time, amount and links to the loan, policy or
    asset. Empty state points to Dashboard **Coming up** for live upcoming obligations.

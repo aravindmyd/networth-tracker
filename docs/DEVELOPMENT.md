@@ -106,32 +106,28 @@ src/wealthtracker/     Python package (FastAPI app + CLI)
   oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
   jobs/                APScheduler (metal-rate refresh, month-end snapshots, reminders,
                        monthly investments)
-  models.py            SQLAlchemy 2.0 ORM (26 application tables)
+  models.py            SQLAlchemy 2.0 ORM (27 application tables)
   schemas.py           Pydantic v2 request/response models
   config.py            Settings (WT_* env vars) + production guardrails
   security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer gate
   resources.py         Locate bundled SPA build and migrations
   cli.py               `wealth-tracker serve|migrate`
 apps/web/              React 19 + TypeScript + Vite SPA
-  openapi.json         committed FastAPI OpenAPI schema snapshot
-  src/api.ts           typed fetch wrapper (cookies, CSRF, 401 hook) + schema aliases
-  src/generated/api.ts generated TypeScript data contracts (do not edit)
+  src/api.ts           typed fetch wrapper (cookies, CSRF, 401 hook)
   src/auth.tsx         AuthContext + RequireAuth
   src/ownerFilter.tsx  global household/member/custom-view selector
   src/components/      Layout, Chart/charts, SearchPalette, ActivityFeed, ErrorBoundary,
-                       MetalFields, AgentAccess, icons, ui primitives
-  src/pages/           Login, Register, ForgotPassword, ResetPassword, Dashboard, Assets,
-                       AssetDetail, Loans, LoanDetail, Insurance, Businesses, BusinessDetail,
-                       History, Notifications, Settings, OAuthConsent
+                       MetalFields, AgentAccess, MembersAccess, ImportExport, icons, ui primitives
+  src/pages/           Login, Register, ForgotPassword, ResetPassword, AcceptInvite, Dashboard,
+                       Assets, AssetDetail, Loans, LoanDetail, Insurance, Businesses,
+                       BusinessDetail, History, Notifications, Settings, OAuthConsent
   src/styles.css       base primitives (legacy reference)
   src/theme.css        active clean blue Inter design system tokens/components
   e2e/                 Playwright specs, auth setup and shared fixtures/support
   playwright.config.ts Playwright projects: setup, desktop chromium, 390px mobile-chromium
   tsconfig.e2e.json    TypeScript config for Playwright config/specs (`npm run typecheck:e2e`)
   scripts/run-e2e.mjs  builds SPA, starts single-port FastAPI on temp SQLite, runs E2E, cleans up
-  scripts/generate-api.mjs  regenerates/checks snapshot-derived TypeScript contracts
-scripts/export_openapi.py  exports/checks apps/web/openapi.json from FastAPI app.openapi()
-migrations/            Alembic environment + 15 revisions (PostgreSQL/SQLite)
+migrations/            Alembic environment + 16 revisions (PostgreSQL/SQLite)
 tests/
   unit/domain/         pure math tests (money, amortization, net worth, disposal, returns…)
   integration/         API, service, MCP, security and packaging tests (SQLite)
@@ -182,18 +178,12 @@ feature specifications are in the other docs under `docs/`.
    automatically covered by CSRF/Origin middleware.
 4. Add tests in `tests/integration/test_*_api.py` (household isolation, validation errors,
    happy path) and domain tests in `tests/unit/domain/` where relevant.
-5. If the schema changed, regenerate the committed OpenAPI snapshot and TypeScript contracts:
-   `npm --prefix apps/web run generate:api` (or `cd apps/web && npm run generate:api`).
-   The exporter imports `wealthtracker.main:app` in isolation; it needs the backend
-   environment (`.venv/bin/python` or `WT_PYTHON`), not a running server/DB/Redis.
-6. Update the relevant form/detail page and, if the endpoint returns a plain dict/list or
-   changes a UI-only union, the explicit type in `apps/web/src/api.ts`; then update the
-   endpoint catalogue in [`LLD.md`](LLD.md) and feature docs as needed.
+5. Update the endpoint catalogue in [`LLD.md`](LLD.md) and feature docs as needed.
 
 ### Database migrations
 
 Models are in `src/wealthtracker/models.py`; revisions in `migrations/versions/`. The current
-head is `d2e8f4a1c6b9` (15 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
+head is `f4b1c9d2e7a3` (16 revisions; `migrations/env.py` reads `WT_DATABASE_URL`).
 
 ```sh
 just revision "add quantity to assets"   # uv run alembic revision --autogenerate -m "..."
@@ -225,10 +215,6 @@ npm run dev          # Vite dev server, proxies /api and /mcp to localhost:8000
 npm run build        # tsc --noEmit && vite build && stamp dist/sw.js -> apps/web/dist
 npm run typecheck    # tsc --noEmit for src + tsc -p tsconfig.e2e.json (Playwright config/e2e)
 npm run typecheck:e2e  # E2E TypeScript only
-npm run generate:api  # export FastAPI OpenAPI snapshot + regenerate src/generated/api.ts
-npm run check:api     # verify snapshot vs FastAPI app AND generated TS (needs backend Python deps)
-npm run check:api:types  # verify only generated TS vs committed openapi.json (Node-only)
-npm run test:api      # snapshot/generated-contract/alias guard tests (Node)
 npm run test:navigation  # safe next-route navigation tests
 npm run test:sw      # service-worker cache/offline policy tests (Node)
 npm run test:chart   # net-worth chart scale/nearest-point tests (Node)
@@ -238,6 +224,7 @@ npm run test:classes  # asset class labels, defaults, group mappings, prototype-
 npm run test:ledger  # member investment sub-ledger helper tests (selection, ownership notices, XIRR coverage) (Node)
 npm run test:summary  # Assets summary filter/search, signed gain/loss (incl. no-buy-price jewellery) and XIRR card helpers (Node)
 npm run test:deposits  # FD/RD deposit formulas/preview BigInt tests (Node)
+npm run test:invite  # household invite helpers: role/email/link/email-status/accept-form validation (Node)
 npm run test:e2e    # Playwright browser E2E against built single-port app (temp SQLite)
 npm run preview      # serve dist on :4173 with proxy
 ```
@@ -246,32 +233,15 @@ npm run preview      # serve dist on :4173 with proxy
   readable `wt_csrf` cookie and handles 401 via the auth hook. In development Vite proxies
   `/api` and `/mcp` to FastAPI on port 8000; `changeOrigin` is allowed by the backend's
   development Origin allowlist.
-- API types are generated from the FastAPI schema: `scripts/export_openapi.py` writes the
-  canonical committed snapshot `apps/web/openapi.json`, and `apps/web/scripts/generate-api.mjs`
-  runs `swagger-typescript-api` (data contracts only, union enums, sorted types) from that
-  snapshot to produce `apps/web/src/generated/api.ts`. `src/api.ts` keeps the runtime
-  fetch/CSRF/401/download/XHR helpers and aliases the generated contracts; response aliases
-  use `RequiredFields` because FastAPI marks defaulted fields optional in OpenAPI even
-  though responses always include them, and `ReplaceField`/`OptionalField` preserve strict
-  request contracts (required `PolicyCategory` on create, optional enum policy updates
-  without null, and `Record<string, unknown>` for `details`/`collateral`). Explicit types
-  remain only for dict-returning OAuth endpoints (`OAuthToken`, `OAuthConsentDetails`) and
-  UI-only unions/filters (`DocumentEntityKind`, `LoanStatusFilter`, `PolicyCategory`,
-  `PremiumFrequency`, `PrepaymentMode`). `apps/web/tests/types/apiContract.ts` is included
-  by `tsconfig.json` as a compile-time guard for request enum/nullability and dictionary
-  strictness.
-- Keep pages keyboard-accessible and mobile-first; the shell switches at 1024px and cards/
-  page padding switch at 768px, with a 390px mobile layout smoke-tested.
 - Auth state is `src/auth.tsx`; global owner/custom-view state is `src/ownerFilter.tsx`.
   Money formatting helpers are in `src/format.ts`; real-estate area × rate parsing/preview
   helpers (exact BigInt half-up) are in `src/realEstate.ts`; Assets summary filter/search,
-  signed gain/loss and XIRR-card label/hint helpers are in `src/assetSummary.ts`.
-- When adding API fields, run `npm run generate:api` from `apps/web` (or
-  `npm --prefix apps/web run generate:api` from the repo root), then update the relevant
-  form/detail page. The pytest snapshot test catches backend schema changes that were not
-  committed; `npm run check:api`/`check:api:types` catches stale or manually edited generated
-  TypeScript. Do not hand-edit `openapi.json` or `src/generated/api.ts`, and never commit
-  manual changes to `apps/web/dist`.
+  signed gain/loss and XIRR-card label/hint helpers are in `src/assetSummary.ts`; API types
+  mirror schemas in `api.ts`.
+- Keep pages keyboard-accessible and mobile-first; the shell switches at 1024px and cards/
+  page padding switch at 768px, with a 390px mobile layout smoke-tested.
+- When adding API fields, update `src/api.ts` types and the relevant form/detail page. Manual
+  changes to `apps/web/dist` are never committed.
 - PWA/offline changes live in `apps/web/public/` (`manifest.webmanifest`, `sw.js`,
   `offline.html`, `icons/`), `scripts/stamp-service-worker.mjs` and
   `src/components/OfflineNotice.tsx`. `npm run build` stamps the `__WT_BUILD_VERSION__`
@@ -289,49 +259,6 @@ npm run preview      # serve dist on :4173 with proxy
   `skipWaiting()` + activate cleanup/`clients.claim()`; updates wait for old clients to
   close before activating/deleting old caches. `Set-Cookie` checks are defense-in-depth only
   (browsers hide it from SW responses); backend `no-store`/`private` headers are authoritative.
-
-### OpenAPI snapshot and generated TypeScript types
-
-```sh
-# from the repo root (omit --prefix inside apps/web)
-uv run python scripts/export_openapi.py --check   # snapshot-only check
-npm --prefix apps/web run generate:api            # regenerate snapshot + generated TS
-npm --prefix apps/web run check:api               # full sync check (Python + Node)
-npm --prefix apps/web run check:api:types         # Node-only generated-TS check
-npm --prefix apps/web run test:api                # snapshot/core-shape/alias guard tests
-```
-
-- `scripts/export_openapi.py` adds `src/` to `sys.path`, clears `WT_*` environment variables,
-  changes to an empty temp cwd, and disables bytecode writes before importing
-  `wealthtracker.main:app` and calling `app.openapi()`. It never starts uvicorn, opens a
-  database connection, or requires PostgreSQL/Redis; JSON is emitted with `indent=2`,
-  `sort_keys=True`, and a trailing LF newline. Snapshot reads use `newline=""` and writes
-  use `newline="\n"` so CRLF drift is detected rather than normalized. The Python test
-  `tests/unit/test_openapi_schema.py` runs the exporter in an isolated subprocess (including
-  ambient `WT_*`/`.env` overrides) and verifies temp stale/CRLF/backend-mutation copies fail.
-- `scripts/generate-api.mjs` invokes that exporter for write/check modes (Python interpreter
-  selection: `WT_PYTHON`, then `.venv/bin/python`, then `python3`), then calls
-  `swagger-typescript-api` 13.15.0 programmatically with fixed options
-  (`generateClient: false`, `generateRouteTypes: false`, `enumStyle: 'union'`,
-  `sortTypes: true`) and compares/writes `apps/web/src/generated/api.ts`. It prepends only
-  the auto-generated header (no `@ts-nocheck`/`eslint-disable`); two runs are byte-identical
-  (verified with repeated hashes and stale-file failure checks). Optional `--schema <path>`
-  and `--output <path>` flags support temp-copy checks. `openapi-typescript` 7.13.0 was
-  evaluated first but its TypeScript compiler API dependency fails under this project's
-  TypeScript 7.1.2. `swagger-typescript-api` 13.15.0 has no `peerDependencies`; it pins
-  `typescript` `^6.0.3` as a regular nested dependency used for generation while the app
-  keeps TypeScript 7.1.2.
-- `apps/web/src/generated/api.ts` is type-only and erased by the build, so runtime request
-  behavior (cookies, CSRF, 401 hook, error extraction, downloads, XHR uploads) stays in
-  `apps/web/src/api.ts`. `npm run test:api` (`apps/web/tests/apiClient.test.mjs`, 5 tests)
-  asserts core paths/schemas/fields, that `api.ts` consumes generated aliases rather than
-  duplicating those interfaces, and that temp-copy generated-TS/snapshot drift makes the
-  check exit nonzero. `apps/web/tests/types/apiContract.ts` (included in `npm run typecheck`
-  and `npm run build`) guards policy request enums/requiredness and dictionary fields at
-  compile time. Limitations: wrapper path/method strings are not compile-time checked
-  against OpenAPI operations, and endpoints whose handlers return plain dicts/lists rather
-  than Pydantic models are not in `components.schemas` (the OAuth token/consent-details
-  interfaces stay explicit).
 
 ### Browser E2E
 
@@ -402,9 +329,7 @@ just test        # uv run pytest -q (full unit + integration suite)
 just test-cov    # coverage report (pytest-cov)
 just lint        # uv run ruff check . (line length 120, py312 rules)
 just typecheck   # uv run mypy src (strict checks on domain)
-just check       # lint + typecheck + test + ui-check-api + ui-test + ui-build
-just ui-check-api  # Node-only: generated API types match openapi.json
-just ui-generate-api  # regenerate openapi.json + generated API types from FastAPI
+just check       # lint + typecheck + test + ui-build (= tsc + vite build)
 just e2e         # Playwright browser E2E (built SPA + temp SQLite; needs Chromium)
 just format      # uv run ruff format . (optional; check what it touches first)
 ```
@@ -417,14 +342,6 @@ just format      # uv run ruff format . (optional; check what it touches first)
   `tests/unit/test_rate_limit.py` and `tests/integration/test_rate_limit_shared.py`.
   `WT_RATE_LIMIT_REDIS_URL` is scrubbed from the test environment by `tests/conftest.py` so
   the default remains the in-memory fallback.
-- OpenAPI/client contract tests: `tests/unit/test_openapi_schema.py` (3 tests) runs the
-  exporter in an isolated subprocess under custom `WT_*`/`.env`, and verifies temp stale,
-  CRLF and backend-mutation snapshots fail; `apps/web/tests/apiClient.test.mjs`
-  (`npm run test:api`, 5 tests) verifies core OpenAPI paths/schemas, generated TypeScript
-  fields, `api.ts` aliases and temp generated-TS/snapshot drift failure modes. The
-  compile-time guard `apps/web/tests/types/apiContract.ts` is part of `npm run typecheck`.
-  `npm run check:api` verifies both files locally; CI runs the Python check in the backend
-  job and `npm run check:api:types` in the Node-only frontend job.
 - Security tests live in `tests/integration/test_security.py`; OAuth 2.1/MCP scope and
   household-binding tests in `tests/integration/test_oauth_mcp.py`; REST agent-token tests in
   `tests/integration/test_agent_tokens.py`; password-reset tests in
@@ -494,8 +411,8 @@ The app ships in two forms:
    - `migrations/` → `wealthtracker/migrations/`;
    - the `wealth-tracker` console script (`wealthtracker.cli:main`).
    Set `WT_SKIP_WEB_BUILD=1` to skip the npm build when `apps/web/dist` is already built.
-   The sdist includes the frontend sources, OpenAPI snapshot, scripts, `public/` PWA assets
-   and docs, and excludes `node_modules`/build caches. The wheel contains the stamped `sw.js` (no
+   The sdist includes the frontend sources, tests, scripts, `public/` PWA assets and docs,
+   and excludes `node_modules`/build caches. The wheel contains the stamped `sw.js` (no
    `__WT_BUILD_VERSION__` placeholder), manifest, offline page and all icons. Install the wheel in a clean venv and check
    `wealth-tracker migrate`, `wealth-tracker serve`, `/` and `/health` before releasing.
 
@@ -511,67 +428,49 @@ and both jobs have `timeout-minutes: 30`. The workflow default permission is `co
 and it has two independent jobs:
 
 - **`publish-ghcr`** logs in with the built-in `GITHUB_TOKEN`, extracts metadata for
-  `ghcr.io/${{ github.repository }}` (job permission `packages: write`) and pushes the same
-  tag set as Docker Hub.
-- **`publish-dockerhub`** pushes `aravindmdy/wealth-tracker`, adds OCI labels (`title`,
-  `description`, `source`, `url`, `documentation`, `licenses`) and manifest annotations
-  (`version`, `source`, `url`, `documentation`, `revision`), and syncs the Docker Hub
-  short/full repository description from `docs/DOCKERHUB_SHORT_DESCRIPTION.txt` and
-  `docs/DOCKERHUB.md` after a successful push (`publish.yml` syncs via
-  `scripts/update_dockerhub_metadata.py` using the same gated credentials; the token is
-  never printed).
+  `ghcr.io/${{ github.repository }}` (job permission `packages: write`) and pushes `latest`
+  from default-branch builds plus semver/`sha-*` tags.
+- **`publish-dockerhub`** pushes `aravindmyd/wealth-tracker` with `latest` on the default
+  branch, semver tags (`X.Y.Z`, `X.Y`) and `sha-*` on `v*` tags, OCI labels (`title`,
+  `description`, `source`, `url`, `licenses`) and manifest annotations including
+  `org.opencontainers.image.version`.
 
-Both metadata-action steps set `flavor: latest=false` and use the same release-oriented tag
-rules: stable non-prerelease semver `vX.Y.Z` tags move `latest` (semver-gated rule, so
-non-semver `v*` tags do not match); prereleases such as `vX.Y.Z-rc1` publish their exact
-semver version plus `sha-*` and never move `latest` or `X.Y`; `X.Y.Z` exact versions; `X.Y`
-stable minor line; `main` tracks the default branch; `sha-*` is a commit-pinned tag on every
-build. Both jobs build `linux/amd64` images. Docker metadata-action otherwise defaults to
-`latest=auto`, so `flavor: latest=false` plus explicit semver/enable expressions keep
-prerelease and non-semver tags from touching `latest`/`X.Y`. Tag evaluation is per-workflow:
-re-running an older stable `vX.Y.Z` workflow would republish that tag's `latest`/`X.Y`
-aliases, so avoid re-running old release tags (prefer pinning exact `X.Y.Z` tags or marking
-released tags immutable in GitHub/Docker Hub settings).
+Both metadata-action steps set `flavor: latest=false`. Docker metadata-action otherwise
+defaults to `latest=auto` and would add `latest` to non-prerelease semver tags, which could
+move `latest` backwards on an older release tag; with `latest=false`, `latest` comes only
+from each job's explicit `type=raw,value=latest,enable={{is_default_branch}}` rule. Both jobs
+build `linux/amd64` images.
 
-Docker Hub credentials are mapped with step-level `env` only on the first gate step (which
-checks that both are non-empty and writes `enabled=true|false` to `$GITHUB_OUTPUT`), the
-`docker/login-action` step and the metadata-sync step (`DOCKERHUB_USERNAME`,
-`DOCKERHUB_TOKEN`). `DOCKERHUB_USERNAME` may be a repository secret or variable
-(`secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME`); `DOCKERHUB_TOKEN` must be a
-repository secret. There is no job-level credential env, no hard-coded value and no
-credential reference in any `if:` expression. All subsequent
-checkout/setup-buildx/login/metadata/push/metadata-sync steps are guarded by
-`if: steps.gate.outputs.enabled == 'true'`. When either credential is missing, the gate writes a
+Docker Hub secrets are mapped with step-level `env` only on the first gate step (which
+checks that both are non-empty and writes `enabled=true|false` to `$GITHUB_OUTPUT`) and on
+the `docker/login-action` step (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`); there is no
+job-level credential env, no hard-coded value and no secret in any `if:` expression. All
+subsequent checkout/setup-buildx/login/metadata/push steps are guarded by
+`if: steps.gate.outputs.enabled == 'true'`. When either secret is missing, the gate writes a
 skip notice to the log and `$GITHUB_STEP_SUMMARY`, the remaining steps skip and the job
 stays green, so main builds and the GHCR job are unaffected. Actions follow the publish/CI
 convention of release-tag pins (Dependabot updates them) and checkouts disable persisted
-credentials. Live image publishing has not been verified in the development sandbox (no
-Docker daemon/credentials); metadata files are validated locally and by tests.
-
-**Releases:** update the version in `pyproject.toml`, `apps/web/package.json` and FastAPI,
-update `CHANGELOG.md`, commit, then create and push an annotated tag (`vX.Y.Z`). The release
-tag publishes `X.Y.Z`, `X.Y`, `sha-*` and moves `latest` (stable tags only). `main` pushes
-publish only `main` + `sha-*`; use `WT_VERSION=main` to opt into unreleased builds.
+credentials. Live publishing has not been verified in the development sandbox (no Docker
+daemon/credentials).
 
 **One-time maintainer setup (outside the repository):**
 
-1. Create or confirm the **public** Docker Hub repository `aravindmdy/wealth-tracker`
-   (the first successful push can auto-create it; verify it is public).
+1. Create the **public** Docker Hub repository `aravindmyd/wealth-tracker`. Docker Hub push
+   does not create repositories automatically, so this must exist before the first publish.
 2. Create a Docker Hub personal access token for that repository with push permission:
    **Read & Write** (or `Read, Write, Delete` where scopes are split, so existing `latest`/tag
-   references can be overwritten). Metadata sync uses the same API permission. No
-   account/admin scope is required.
-3. In GitHub **Settings → Secrets and variables → Actions**, add `DOCKERHUB_USERNAME`
-   (`aravindmdy`) as a repository secret or variable and `DOCKERHUB_TOKEN` (the token) as a
-   repository secret. Never commit these values, echo them, or put them in `if:` expressions.
-4. Push/merge to `main` and verify both jobs (`main`, `sha-*`, synced Docker Hub metadata),
-   then push an annotated release tag (`git tag -a v0.1.0 -m "v0.1.0" && git push origin
-   v0.1.0`) and verify `0.1.0`, `0.1`, `sha-*` and `latest` on Docker Hub plus the pull-count
-   and version badges. If Docker Hub credentials are missing, publishing and metadata sync
-   are skipped cleanly; use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` (GHCR mirror) or
-   the `docker-compose.build.yml` source build. `install.sh` falls back automatically and
-   updates `WT_IMAGE` in `.env` only when the GHCR fallback succeeds, logging how to switch
-   back.
+   references can be overwritten). No account/admin scope is required.
+3. In GitHub **Settings → Secrets and variables → Actions → New repository secret**, add
+   `DOCKERHUB_USERNAME` (`aravindmyd`) and `DOCKERHUB_TOKEN` (the token). Never commit these
+   values, echo them, or put them in `if:` expressions.
+4. Push/merge to `main` or push a `v*` tag and verify both jobs. Until the repository exists,
+   the secrets are set and the first publish succeeds, the Compose default Docker Hub image
+   is not pullable, Docker Hub publishing is skipped, and the README pull-count/version
+   badges have no live data (they are dynamic shields.io metrics and do not claim any
+   pull/popularity figures). Until then use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker`
+   (GHCR mirror) or the `docker-compose.build.yml` source build; `install.sh` falls back
+   automatically and updates `WT_IMAGE` in `.env` only when the GHCR fallback succeeds,
+   logging the change and how to switch back.
 
 **Platforms:** images are built for `linux/amd64` only. `linux/arm64` via QEMU/buildx is
 intentionally deferred for now: the multi-stage Node + Python build is slow under QEMU and
@@ -579,14 +478,12 @@ cannot be validated in the Docker-less development sandbox; until a native arm64
 tested QEMU job is added, arm64 hosts (e.g. 64-bit Raspberry Pi) should build from source
 with `docker-compose.build.yml` (see [`DEPLOYMENT.md`](DEPLOYMENT.md)).
 
-Local users pull the Docker Hub image by default in `docker-compose.yml`
-(`WT_IMAGE=aravindmdy/wealth-tracker`, `WT_VERSION=latest` = latest stable release; set
-`WT_VERSION=main` for development builds, override with
-`WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for GHCR, or use
+Local users pull the Docker Hub image by default in `docker-compose.yml` once published
+(`WT_IMAGE=aravindmyd/wealth-tracker`; override with
+`WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for GHCR now, or use
 `docker-compose.build.yml` for local/arm64 source builds). Validation tests parse the
-workflow and Compose YAML, check `flavor: latest=false`, tag rules, metadata-sync/credential
-step isolation, Docker Hub metadata files/script and installer fallbacks, and unit-test the
-installer `.env` helpers without requiring Docker.
+workflow and Compose YAML, check `flavor: latest=false`, tags, step-level secret gating and
+installer fallbacks, and unit-test the installer `.env` helpers without requiring Docker.
 
 ### Resources and static files
 
@@ -603,20 +500,17 @@ installer `.env` helpers without requiring Docker.
   sdist so the build hook can stamp the SW when building from sdist. `index.html` uses Vite
   `%BASE_URL%` for manifest/icon paths; the service worker is registered only in production
   builds and uses the Vite base as its scope. Backend static serving keeps sensitive SPA
-  routes (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/oauth/consent`)
-  `no-store`; `/mcp` 307 redirects also receive security headers and `no-store`.
+  routes (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/accept-invite`,
+  `/oauth/consent`) `no-store`; `/mcp` 307 redirects also receive security headers and
+  `no-store`.
 
 ## CI
 
 `.github/workflows/ci.yml` runs on pushes to `main` and pull requests:
 
 - **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
-  `pytest -q` (includes the `app.openapi()`-vs-snapshot test), then
-  `uv run python scripts/export_openapi.py --check`.
-- **frontend:** Node 22, `npm ci`, `npm run check:api:types` (generated TS vs committed
-  `openapi.json`; no Python needed), `npm run typecheck` (`tsc --noEmit` for `src` + `tsc -p tsconfig.e2e.json`), `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run test:api`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
-  Together with the backend snapshot check, CI fails when a backend OpenAPI change is not
-  reflected in the committed snapshot or when generated TypeScript drifts from the snapshot.
+  `pytest -q`.
+- **frontend:** Node 22, `npm ci`, `npm run typecheck` (`tsc --noEmit` for `src` + `tsc -p tsconfig.e2e.json`), `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run test:invite`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
 - **package:** `uv build` and verifies the wheel bundles the SPA (including stamped `sw.js`, manifest, offline page and SVG/PNG/maskable/apple-touch/favicon icons), migrations and CLI.
 - **e2e:** Python 3.12 + Node 22, `uv sync --frozen --extra dev`, `npm ci`, `npm run build`,
   `npx playwright install --with-deps chromium`, then `WT_E2E_SKIP_BUILD=1 npm run test:e2e`
@@ -680,7 +574,7 @@ uvx pip-audit==2.10.1 --requirement "$AUDIT_REQ" \
 
 `.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` (using
 `GITHUB_TOKEN`, no extra secrets) and, when `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository
-secrets are configured, `aravindmdy/wealth-tracker` on Docker Hub (otherwise that independent
+secrets are configured, `aravindmyd/wealth-tracker` on Docker Hub (otherwise that independent
 job is skipped with a notice; see Container publishing above). Run the same checks locally with
 `just check` (plus `just docker-build` if Docker is available).
 

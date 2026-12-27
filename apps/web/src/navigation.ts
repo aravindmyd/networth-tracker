@@ -14,7 +14,8 @@ export function safeNextPath(raw: string | null | undefined): string | null {
     path === '/login' ||
     path === '/register' ||
     path === '/forgot-password' ||
-    path === '/reset-password'
+    path === '/reset-password' ||
+    path === '/accept-invite'
   ) {
     return null;
   }
@@ -22,7 +23,8 @@ export function safeNextPath(raw: string | null | undefined): string | null {
     path.startsWith('/login/') ||
     path.startsWith('/register/') ||
     path.startsWith('/forgot-password/') ||
-    path.startsWith('/reset-password/')
+    path.startsWith('/reset-password/') ||
+    path.startsWith('/accept-invite/')
   ) {
     return null;
   }

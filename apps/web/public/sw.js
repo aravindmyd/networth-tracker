@@ -55,6 +55,7 @@ const SENSITIVE_SHELL_PATHS = new Set([
   '/register',
   '/forgot-password',
   '/reset-password',
+  '/accept-invite',
   '/oauth/consent',
 ]);
 

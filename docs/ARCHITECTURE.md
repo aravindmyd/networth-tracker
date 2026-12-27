@@ -25,19 +25,17 @@ flowchart LR
 - **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
   Caddy terminates TLS and reverse-proxies to it. PostgreSQL and an ephemeral Redis
   (shared rate-limit counters) run in separate containers.
-  The Compose stack defaults to the Docker Hub image (`aravindmdy/wealth-tracker:latest`,
-  the latest stable release); `WT_VERSION=main` follows default-branch development builds.
-  The GHCR mirror (`ghcr.io/aravindmyd/networth-tracker`) mirrors the same tags and is
-  selectable via `WT_IMAGE`; `docker-compose.build.yml` builds locally (required on arm64
-  since published images are `linux/amd64` only). The maintainer repository/secrets setup in
-  GitHub Actions enables Docker Hub publishing and metadata sync.
+  The Compose stack defaults to the Docker Hub image (`aravindmyd/wealth-tracker`), which is
+  pullable once the maintainer repository/secrets setup and first publish complete; the GHCR
+  mirror (`ghcr.io/aravindmyd/networth-tracker`) is selectable via `WT_IMAGE`, and
+  `docker-compose.build.yml` builds locally (required on arm64 since published images are
+  `linux/amd64` only).
 - **In development**, Vite serves the SPA on port 5173 and proxies `/api` and `/mcp` to
   FastAPI on port 8000. PostgreSQL is started by `docker-compose.development.yml` (or use SQLite).
 - **Packaging**, the React build is bundled into the Python wheel at `wealthtracker/static`
   and Alembic migrations at `wealthtracker/migrations`, so the wheel is self-contained.
-  Container images are published to GHCR by `.github/workflows/publish.yml` and, when
-  maintainer Docker Hub credentials exist, also to Docker Hub (the Compose default) with
-  stable `latest`/semver tags, `main` development tags and synced repository metadata.
+  Container images are published to GHCR by `.github/workflows/publish.yml` and, once
+  maintainer Docker Hub setup/secrets exist, also to Docker Hub (the Compose default).
 
 ## Request lifecycle
 
@@ -55,8 +53,9 @@ flowchart LR
 4. **ORM models** (`models.py`) persist data with SQLAlchemy 2.0 async. All household data
    is scoped by `household_id`; cross-household IDs look like 404s.
 5. **Errors** are translated centrally: domain rule violations → 400 `{ "detail": ... }`,
-   missing records → 404, validation → 422, auth → 401/403, throttling → 429, unavailable
-   shared rate-limit store → fail-closed 503.
+   missing records → 404, conflicts → 409, validation → 422, auth → 401/403 (member on
+   owner-only route → 403), throttling → 429, unavailable shared rate-limit store →
+   fail-closed 503.
 
 ## Backend layout
 
@@ -68,19 +67,21 @@ src/wealthtracker/
 ├── config.py            Pydantic settings (WT_* env vars), production guardrails
 ├── security.py          HTTPS redirect, headers/CSP/no-store, API/agent rate limit, MCP bearer-token gate
 ├── db.py                Async engine/session setup
-├── models.py            SQLAlchemy ORM models (26 application tables)
+├── models.py            SQLAlchemy ORM models (27 application tables)
 ├── schemas.py           Pydantic request/response schemas (SecretStr password fields)
 ├── domain/              Pure, I/O-free logic: money, amortization, net worth, disposal,
 │                        returns/XIRR, business + investment ledgers, metals, dates
 ├── services/            Transactional orchestration: networth, assets, loans, insurance,
-│                        income, accounts, views, history, metal_rates, investments, audit,
-│                        export_import, csv_import, password_reset, reminders, agent_tokens,
-│                        asset_images, entity_documents
+│                        income, accounts (incl. household users/roles/session revocation),
+│                        views, history, metal_rates, investments, audit, export_import,
+│                        csv_import, password_reset, invites (hashed single-use invites +
+│                        accept), reminders, agent_tokens, asset_images, entity_documents
 ├── api/
-│   ├── deps.py          Session/user/household/agent-token dependencies
-│   └── routes/          auth, oauth, account, agent_tokens, views, core (assets/loans),
-│                        asset_images, documents, insurance, income, history, metal_rates,
-│                        upcoming, notifications, export_import
+│   ├── deps.py          Session/user/owner/household/agent-token dependencies (get_current_owner/require_owner)
+│   └── routes/          auth (login/register/reset/accept-invite), oauth, account (household/owners/
+│                        users/invites), agent_tokens, views, core (assets/loans), asset_images,
+│                        documents, insurance, income, history, metal_rates, upcoming,
+│                        notifications, export_import
 ├── auth/                Argon2id passwords, cookies, CSRF, session tokens, shared/in-memory rate limiting
 ├── oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
 ├── mcp/server.py        MCP tools + resources
@@ -98,16 +99,22 @@ src/wealthtracker/
 - **Audit everything**: every financial mutation writes an `activity_events` row with
   actor, source (`web` / `agent` / `import`) and before/after context where useful.
 - **One transaction per service call**: validation errors do not leave partial writes.
-- **Single-household beta**: the current auth model has one household with one owner login;
-  OAuth MCP tokens and REST agent tokens are bound to that household (explicit mismatched
-  `household_id` values are rejected, cross-household assets/loans denied) while the static
-  MCP fallback keeps legacy parameters. Invites and per-member logins are planned.
+- **Households and roles**: one household can have multiple users with their own logins,
+  sessions and roles (`owner`/`member`). Owners manage household administration, users,
+  invites, custom views, metal overrides, agent tokens and backups/imports; members share
+  the ledger and day-to-day financial modules and manage their own credentials/sessions/OAuth
+  grants. Invites are single-use SHA-256-hashed tokens with one-time accept links + optional
+  email; deactivation/session revocation immediately invalidates sessions and OAuth grants.
+  OAuth MCP tokens and REST agent tokens are bound to a household (explicit mismatched
+  `household_id` values rejected, cross-household records denied); bearer tokens work on
+  domain endpoints while cookie-only admin routes stay owner-session-only. The static MCP
+  fallback keeps legacy parameters.
 
 ## Data model at a glance
 
 | Area | Tables |
 |---|---|
-| Household & access | `households`, `owners`, `custom_views`, `users`, `user_sessions`, `password_reset_tokens`, `oauth_clients`, `oauth_auth_codes`, `oauth_tokens`, `agent_tokens` |
+| Household & access | `households`, `owners`, `custom_views`, `users`, `user_sessions`, `password_reset_tokens`, `household_invites`, `oauth_clients`, `oauth_auth_codes`, `oauth_tokens`, `agent_tokens` |
 | Assets & ledgers | `assets`, `asset_valuations`, `disposals`, `business_transactions`, `investment_transactions` |
 | Loans | `loans`, `loan_schedule_items`, `loan_payments` |
 | Insurance & income | `insurance_policies`, `premium_payments`, `income_records` |
@@ -119,14 +126,15 @@ Exact columns and relationships are in [`LLD.md` §5](LLD.md#5-data-model).
 
 ```text
 apps/web/src/
-├── api.ts               Typed fetch wrapper, CSRF header, 401 handling, generated type aliases
-├── generated/api.ts     Generated TypeScript API contracts from openapi.json (do not edit)
-├── auth.tsx             AuthContext + RequireAuth route guard
+├── api.ts               Typed fetch wrapper, CSRF header, 401 handling, API types
+├── auth.tsx             AuthContext + RequireAuth route guard (login/register/acceptInvite)
 ├── ownerFilter.tsx      Global household/member/custom-view selection (persisted)
+├── invite.ts            Pure invite-link/email-summary/accept-form/role helpers
 ├── format.ts / labels.ts / metals.ts
 ├── styles.css           Ledger design system (tokens + components)
-├── components/          Layout, Chart, ActivityFeed, ErrorBoundary, OfflineNotice, MetalFields, ui
-└── pages/               Login, Register, ForgotPassword, ResetPassword, Dashboard,
+├── components/          Layout, Chart, ActivityFeed, ErrorBoundary, OfflineNotice, MetalFields,
+│                        AgentAccess, MembersAccess, ImportExport, ui
+└── pages/               Login, Register, ForgotPassword, ResetPassword, AcceptInvite, Dashboard,
                          Assets, AssetDetail, Loans, LoanDetail, Insurance, Businesses,
                          BusinessDetail, History, Notifications, Settings, OAuthConsent
 apps/web/public/
@@ -135,14 +143,12 @@ apps/web/public/
 ├── offline.html         Precached offline navigation fallback page
 └── icons/               Branded SVG + PNG icons (192/512/maskable, apple-touch, favicon)
 apps/web/scripts/
-├── stamp-service-worker.mjs  Replaces SW build-version placeholder with a dist content hash
-└── generate-api.mjs          Regenerates/checks openapi.json-derived TypeScript contracts
-apps/web/openapi.json    Committed snapshot of FastAPI app.openapi() (root scripts/export_openapi.py)
+└── stamp-service-worker.mjs  Replaces SW build-version placeholder with a dist content hash
 ```
 
 Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/businesses`,
 `/businesses/:id`, `/history`, `/notifications`, `/settings`, `/login`, `/register`,
-`/forgot-password`, `/reset-password`, `/oauth/consent`. The SPA is same-origin in
+`/forgot-password`, `/reset-password`, `/accept-invite`, `/oauth/consent`. The SPA is same-origin in
 production; there is no CORS middleware by design. The design tokens and component rules
 live in [`DESIGN_GUIDE.md`](DESIGN_GUIDE.md).
 

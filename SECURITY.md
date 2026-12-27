@@ -50,10 +50,14 @@ Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
   manages hashed, scoped, household-bound REST agent tokens (`Authorization: Bearer` on
   domain `/api/v1` endpoints). Keep MCP behind TLS/network controls until reviewed, or set
   `WT_MCP_ENABLED=false`.
-- **Single owner login per household.** User invites, separate family member logins and
-  TOTP 2FA are not implemented yet. Self-service password reset via email is built (requires
-  `WT_EMAIL_API_KEY` and `WT_PUBLIC_BASE_URL` in production); forced rotation for legacy weak
-  passwords remains planned.
+- **Multiple household logins with owner/member roles.** Owners can invite additional family
+  members, who each get a separate login and share the household ledger; owners manage
+  members, roles, invites, backups and agent access while members can use day-to-day
+  financial modules and manage their own password/sessions/OAuth grants. Invite links are
+  single-use, hashed at rest and returned once to the inviting owner (plus emailed when
+  configured). TOTP 2FA is not implemented yet. Self-service password reset via email is built
+  (requires `WT_EMAIL_API_KEY` and `WT_PUBLIC_BASE_URL` in production); forced rotation for
+  legacy weak passwords remains planned.
 - **Run behind HTTPS.** Production mode forces `Secure` cookies and HTTPS redirect; do not
   expose plain HTTP or the raw app port to untrusted networks.
 - **Rate limiting is shared when configured:** `WT_RATE_LIMIT_REDIS_URL` selects a

@@ -27,6 +27,7 @@ from wealthtracker.domain.metals import rates_from_spot
 from wealthtracker.models import MetalRate
 from wealthtracker.schemas import MetalRateOverride
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError
 
 RatesFetcher = Callable[[Settings], Awaitable[dict[str, Decimal]]]
@@ -324,7 +325,13 @@ async def latest_rate(session: AsyncSession) -> MetalRate | None:
     return await session.scalar(select(MetalRate).order_by(MetalRate.id.desc()).limit(1))
 
 
-async def set_override(session: AsyncSession, payload: MetalRateOverride) -> MetalRate:
+async def set_override(
+    session: AsyncSession,
+    payload: MetalRateOverride,
+    *,
+    household_id: int | None = None,
+    actor: str | None = None,
+) -> MetalRate:
     rate = MetalRate(
         gold24k_per_gram=_parse_override_rate(payload.gold24k_per_gram, "gold24k_per_gram"),
         gold22k_per_gram=_parse_override_rate(payload.gold22k_per_gram, "gold22k_per_gram"),
@@ -339,6 +346,16 @@ async def set_override(session: AsyncSession, payload: MetalRateOverride) -> Met
     session.add(rate)
     await session.flush()
     await assets_service.revalue_metal_assets(session, rate)
+    if household_id is not None:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="metal_rate.override",
+            summary="Metal rates overridden manually",
+            entity_type="metal_rate",
+            entity_id=rate.id,
+            actor=actor,
+        )
     await session.commit()
     return rate
 
@@ -347,6 +364,9 @@ async def refresh_metal_rates(
     session: AsyncSession,
     settings: Settings | None = None,
     fetcher: RatesFetcher | None = None,
+    *,
+    household_id: int | None = None,
+    actor: str | None = None,
 ) -> MetalRate:
     """Fetch live rates, store them as a new non-override entry and revalue metal assets."""
     settings = settings or Settings()
@@ -363,5 +383,15 @@ async def refresh_metal_rates(
     session.add(rate)
     await session.flush()
     await assets_service.revalue_metal_assets(session, rate)
+    if household_id is not None:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="metal_rate.refreshed",
+            summary="Live metal rates refreshed",
+            entity_type="metal_rate",
+            entity_id=rate.id,
+            actor=actor,
+        )
     await session.commit()
     return rate

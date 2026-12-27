@@ -428,6 +428,67 @@ class AuthOut(BaseModel):
     csrf_token: str
 
 
+class InviteAcceptRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+    name: str = Field(min_length=1, max_length=120)
+    password: SecretStr = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
+
+
+# --- Household members & invites (owner administration) ---
+
+
+class HouseholdUserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    name: str
+    role: str
+    active: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+
+class HouseholdUserUpdate(BaseModel):
+    role: Literal["owner", "member"] | None = None
+    active: bool | None = None
+
+
+class InviteCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    role: Literal["owner", "member"] = "member"
+
+
+class InviteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    household_id: int
+    email: str
+    role: str
+    invited_by_user_id: int
+    expires_at: datetime
+    accepted_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+    accepted_user_id: int | None
+    status: str
+
+
+class InviteCreatedOut(InviteOut):
+    accept_path: str
+    accept_url: str
+    email_status: str
+    email_detail: str | None = None
+
+
+class SessionRevokeOut(BaseModel):
+    status: str = "ok"
+    sessions_revoked: int = 0
+    oauth_tokens_revoked: int = 0
+    oauth_codes_invalidated: int = 0
+
+
 # --- Agent access ---
 
 
