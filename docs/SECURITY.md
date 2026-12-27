@@ -251,8 +251,9 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   legacy `?token=` query only for pre-fix unmerged links, and strips both from the URL/history
   (fragment links remain the generated format), uses
   `Referrer-Policy: no-referrer`, and responses for `/accept-invite` are
-  `Cache-Control: no-store` like other sensitive auth pages, so the token is never sent to the
-  server or written to access logs.
+  `Cache-Control: no-store` like other sensitive auth pages; fragment links never reach the
+  server or access logs, while legacy query links inherit the same server/proxy log caveat as
+  password-reset query links.
 - **Revocation and administration:** owners list pending (unaccepted, unrevoked, unexpired)
   invites, revoke pending invites (household-scoped; cross-household 404; already accepted
   400; repeated revoke idempotent), list household users without password hashes, change a
