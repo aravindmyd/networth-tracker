@@ -216,10 +216,18 @@ async def upload_asset_images(
         for index, (content_type, ext, original_name) in enumerate(validated):
             filename = f"{uuid.uuid4().hex}.{ext}"
             path = _safe_storage_path(base, filename)
-            written.append(path)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(uploads[index][2])
+            written.append(path)
+            handle = None
+            try:
+                handle = os.fdopen(fd, "wb")
+                with handle as out_handle:
+                    out_handle.write(uploads[index][2])
+            except Exception:
+                if handle is None:
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                raise
             with contextlib.suppress(OSError):
                 os.chmod(path, 0o600)
             row = AssetImage(

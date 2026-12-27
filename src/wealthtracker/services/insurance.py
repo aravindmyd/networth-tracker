@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.config import Settings
 from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.formatting import format_inr
 from wealthtracker.domain.money import paise
 from wealthtracker.domain.upcoming import next_premium_due_on
 from wealthtracker.models import InsurancePolicy, PremiumPayment
 from wealthtracker.schemas import PolicyCreate, PolicyUpdate, PremiumCreate
+from wealthtracker.services import entity_documents as entity_documents_service
 from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
@@ -163,9 +166,42 @@ async def list_premiums(
     return list((await session.execute(query)).scalars().all())
 
 
-async def remove_policy(session: AsyncSession, policy_id: int, household_id: int) -> None:
-    """Permanently remove a policy and its premium payment history."""
-    policy = await get_policy(session, policy_id, household_id)
+def _policy_lock_statement(policy_id: int, household_id: int):
+    return (
+        select(InsurancePolicy)
+        .where(
+            InsurancePolicy.id == policy_id,
+            InsurancePolicy.household_id == household_id,
+        )
+        .with_for_update()
+    )
+
+
+async def _lock_policy(
+    session: AsyncSession, policy_id: int, household_id: int
+) -> InsurancePolicy:
+    policy = await session.scalar(_policy_lock_statement(policy_id, household_id))
+    if policy is None:
+        raise NotFoundError("policy not found")
+    return policy
+
+
+async def remove_policy(
+    session: AsyncSession,
+    policy_id: int,
+    household_id: int,
+    *,
+    uploads_dir: str | Path | None = None,
+) -> None:
+    """Permanently remove a policy, its premium history and attached documents."""
+    policy = await _lock_policy(session, policy_id, household_id)
+    removed_document_files = await entity_documents_service.stage_delete_entity_documents(
+        session,
+        "insurance_policy",
+        policy.id,
+        household_id,
+        uploads_dir=uploads_dir or Settings().uploads_dir,
+    )
     await session.execute(delete(PremiumPayment).where(PremiumPayment.policy_id == policy.id))
     await record_activity(
         session,
@@ -177,3 +213,4 @@ async def remove_policy(session: AsyncSession, policy_id: int, household_id: int
     )
     await session.delete(policy)
     await session.commit()
+    entity_documents_service.remove_files(removed_document_files)

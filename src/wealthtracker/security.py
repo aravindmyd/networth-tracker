@@ -17,6 +17,7 @@ from wealthtracker.config import Settings
 from wealthtracker.mcp.auth import mcp_auth_app
 
 __all__ = [
+    "DocumentUploadBodyLimitMiddleware",
     "ImportBodyLimitMiddleware",
     "OAuthBodyLimitMiddleware",
     "UploadBodyLimitMiddleware",
@@ -27,6 +28,10 @@ __all__ = [
 
 _BODY_TOO_LARGE = b'{"detail":"Request body too large"}'
 _UPLOAD_PATH_RE = re.compile(r"^/api/v1/assets/[0-9]+/images/?$")
+_DOCUMENT_UPLOAD_PATH_RE = re.compile(
+    r"^/api/v1/(?:assets|loans)/[0-9]+/documents/?$|"
+    r"^/api/v1/insurance-policies/[0-9]+/documents/?$"
+)
 _UPLOAD_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _OAUTH_BODY_TOO_LARGE = b'{"error":"invalid_request","error_description":"Request body too large"}'
 
@@ -223,6 +228,24 @@ def rate_limit_middleware(settings: Settings, *, limiter: RateLimiter | None = N
         return await call_next(request)
 
     return middleware
+
+
+class DocumentUploadBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Cap multipart document upload bodies before Starlette parses them."""
+
+    payload = _BODY_TOO_LARGE
+
+    def _matches(self, method: str, path: str) -> bool:
+        return method == "POST" and bool(_DOCUMENT_UPLOAD_PATH_RE.fullmatch(path))
+
+    def _current_limit(self) -> int:
+        settings = Settings()
+        aggregate = min(
+            settings.upload_max_documents_per_entity
+            * settings.upload_max_document_bytes,
+            settings.upload_max_document_batch_bytes,
+        )
+        return aggregate + _UPLOAD_MULTIPART_OVERHEAD_BYTES
 
 
 _SENSITIVE_SPA_PATHS = frozenset(

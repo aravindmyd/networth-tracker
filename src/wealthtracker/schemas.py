@@ -174,6 +174,22 @@ class UploadConfigOut(BaseModel):
     upload_max_image_bytes: int
 
 
+class DocumentOut(BaseModel):
+    id: int
+    original_name: str
+    content_type: str
+    size_bytes: int
+    uploaded_by: str | None = None
+    created_at: datetime
+    url: str
+
+
+class DocumentConfigOut(BaseModel):
+    upload_max_documents_per_entity: int
+    upload_max_document_bytes: int
+    upload_max_document_batch_bytes: int
+
+
 class ValuationCreate(BaseModel):
     value_paise: int
     on: date | None = None
@@ -950,6 +966,14 @@ class ExportAssetImage(TransferModel):
     created_at: datetime | None = None
 
 
+class ExportDocument(TransferModel):
+    original_name: str = "document"
+    content_type: str
+    size_bytes: int = 0
+    uploaded_by: str | None = None
+    created_at: datetime | None = None
+
+
 class ExportAsset(TransferModel):
     category: str
     name: str
@@ -963,6 +987,7 @@ class ExportAsset(TransferModel):
     notes: str | None = None
     details: dict = Field(default_factory=dict)
     images: list[ExportAssetImage] = Field(default_factory=list)
+    documents: list[ExportDocument] = Field(default_factory=list)
     valuations: list[ExportValuation] = Field(default_factory=list)
     disposals: list[ExportDisposal] = Field(default_factory=list)
     business_transactions: list[ExportBusinessTransaction] = Field(default_factory=list)
@@ -1014,6 +1039,7 @@ class ExportLoan(TransferModel):
     collateral: dict = Field(default_factory=dict)
     schedule: list[ExportScheduleItem] = Field(default_factory=list)
     payments: list[ExportLoanPayment] = Field(default_factory=list)
+    documents: list[ExportDocument] = Field(default_factory=list)
 
 
 class ExportPremiumPayment(TransferModel):
@@ -1037,6 +1063,7 @@ class ExportPolicy(TransferModel):
     next_due_on: date | None = None
     status: str = "active"
     premiums: list[ExportPremiumPayment] = Field(default_factory=list)
+    documents: list[ExportDocument] = Field(default_factory=list)
 
 
 class ExportIncome(TransferModel):

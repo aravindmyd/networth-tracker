@@ -203,6 +203,19 @@ class Settings(BaseSettings):
     uploads_dir: str = "data/uploads"
     upload_max_images_per_asset: int = Field(default=5, ge=1, le=50)
     upload_max_image_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    # Document attachments for assets, loans and insurance policies share WT_UPLOADS_DIR
+    # (stored under its private documents/ subdirectory with UUID names). Defaults: up to 10
+    # PDF/JPEG/PNG/WebP/UTF-8 text documents per entity, max 10 MiB each.
+    upload_max_documents_per_entity: int = Field(default=10, ge=1, le=100)
+    upload_max_document_bytes: int = Field(
+        default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024
+    )
+    # Aggregate raw-file byte cap for one document upload batch (default 100 MiB, max 256 MiB).
+    # Effective cap is min(max_documents * max_document_bytes, this); the request-body cap is
+    # effective batch + 1 MiB multipart overhead.
+    upload_max_document_batch_bytes: int = Field(
+        default=100 * 1024 * 1024, ge=1024, le=256 * 1024 * 1024
+    )
 
     # Resend-compatible email delivery (optional). Blank WT_EMAIL_API_KEY disables outbound
     # email; in-app reminder notifications are still recorded by the daily reminders job.

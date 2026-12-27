@@ -67,9 +67,10 @@ Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
   deployments should configure Redis (the bundled Compose stack does). Per-account lockout
   notification remains planned.
 - **Backups:** application-level JSON backup/restore and CSV exports/import for eight
-  modules are available in **Settings → Import & export**; PostgreSQL dumps via
-  `scripts/backup.sh` remain recommended for full-instance backups. Store both securely
-  because they contain all financial data.
+  modules are available in **Settings → Import & export**; PostgreSQL dumps plus the
+  `wealthtracker_uploads` volume (asset images and entity documents) via `scripts/backup.sh`
+  remain recommended for full-instance backups. JSON backups contain attachment metadata only,
+  not binaries. Store both securely because they contain all financial data.
 - **Default Compose setup uses Caddy** with either `localhost` (internal CA) or a configured
   domain. Verify the certificate and hostname before entering real data.
 

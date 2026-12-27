@@ -1,5 +1,5 @@
 #!/bin/sh
-# Restore a database backup (and optionally the matching uploads archive) created by
+# Restore a database backup (and optionally the matching uploads archive: images + documents) created by
 # scripts/backup.sh.
 # Usage: scripts/restore.sh backups/wealthtracker-YYYYmmdd-HHMMSS.sql.gz [uploads.tar.gz]
 # If the uploads archive is omitted, a sibling wealthtracker-uploads-<same stamp>.tar.gz
@@ -38,9 +38,9 @@ fi
 
 if [ "${WT_RESTORE_YES:-}" != "1" ]; then
     if [ -n "$uploads_file" ]; then
-        printf "This will REPLACE the current Wealth Tracker database AND uploaded images from %s. Type 'restore' to continue: " "$uploads_file"
+        printf "This will REPLACE the current Wealth Tracker database AND uploaded files (images and documents) from %s. Type 'restore' to continue: " "$uploads_file"
     else
-        printf "This will REPLACE the current Wealth Tracker database (no uploads archive found; images will be left unchanged). Type 'restore' to continue: "
+        printf "This will REPLACE the current Wealth Tracker database (no uploads archive found; uploaded files will be left unchanged). Type 'restore' to continue: "
     fi
     read -r answer
     if [ "$answer" != "restore" ]; then
@@ -78,7 +78,7 @@ if ! docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER
 fi
 
 if [ -n "$uploads_file" ]; then
-    echo "Restoring uploaded images from $uploads_file..."
+    echo "Restoring uploaded files (images and documents) from $uploads_file..."
     # Safe extraction to a staging directory + swap; existing uploads are preserved on failure.
     if ! docker compose run --rm --no-deps -T --entrypoint wealth-tracker app \
         uploads-restore --uploads-dir /data/uploads - < "$uploads_file"; then
@@ -86,7 +86,7 @@ if [ -n "$uploads_file" ]; then
         exit 1
     fi
 else
-    echo "No uploads archive supplied or found next to the database backup; uploaded images were not changed." >&2
+    echo "No uploads archive supplied or found next to the database backup; uploaded files were not changed." >&2
 fi
 
 echo "Starting app container..."

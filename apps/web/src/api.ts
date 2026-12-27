@@ -240,7 +240,23 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return (await response.json()) as T;
 }
 
-async function downloadFile(path: string): Promise<{ blob: Blob; filename: string }> {
+function dispositionFilename(disposition: string, fallback: string): string {
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim());
+    } catch {
+      // Fall through to the ASCII filename or fallback.
+    }
+  }
+  const quoted = /filename="([^"]+)"/i.exec(disposition);
+  return quoted?.[1] ?? fallback;
+}
+
+async function downloadFile(
+  path: string,
+  fallbackFilename = 'wealth-tracker-export',
+): Promise<{ blob: Blob; filename: string }> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -264,10 +280,9 @@ async function downloadFile(path: string): Promise<{ blob: Blob; filename: strin
     throw new ApiError(response.status, detail, retryAfterSeconds);
   }
   const disposition = response.headers.get('content-disposition') ?? '';
-  const match = /filename="([^"]+)"/.exec(disposition);
   return {
     blob: await response.blob(),
-    filename: match?.[1] ?? 'wealth-tracker-export',
+    filename: dispositionFilename(disposition, fallbackFilename),
   };
 }
 
@@ -444,6 +459,30 @@ export interface AssetImage {
 export interface UploadConfig {
   upload_max_images_per_asset: number;
   upload_max_image_bytes: number;
+}
+
+export type DocumentEntityKind = 'asset' | 'loan' | 'insurance_policy';
+
+export interface EntityDocument {
+  id: number;
+  original_name: string;
+  content_type: string;
+  size_bytes: number;
+  uploaded_by: string | null;
+  created_at: string;
+  url: string;
+}
+
+export interface DocumentConfig {
+  upload_max_documents_per_entity: number;
+  upload_max_document_bytes: number;
+  upload_max_document_batch_bytes: number;
+}
+
+function documentBasePath(kind: DocumentEntityKind, entityId: number): string {
+  if (kind === 'asset') return `/assets/${entityId}`;
+  if (kind === 'loan') return `/loans/${entityId}`;
+  return `/insurance-policies/${entityId}`;
 }
 
 export interface AssetUpdateInput {
@@ -1134,6 +1173,66 @@ export const api = {
   },
   deleteAssetImage: (assetId: number, imageId: number) =>
     request<{ status: string }>(`/assets/${assetId}/images/${imageId}`, { method: 'DELETE' }),
+  documentConfig: () => request<DocumentConfig>('/documents/config'),
+  listEntityDocuments: (kind: DocumentEntityKind, entityId: number) =>
+    request<EntityDocument[]>(`${documentBasePath(kind, entityId)}/documents`),
+  uploadEntityDocuments: (
+    kind: DocumentEntityKind,
+    entityId: number,
+    files: File[],
+    onProgress?: (percent: number) => void,
+  ): Promise<EntityDocument[]> => {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}${documentBasePath(kind, entityId)}/documents`);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Accept', 'application/json');
+      const csrf = readCookie('wt_csrf');
+      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+      xhr.onerror = () => {
+        notifyNetworkFailure();
+        reject(new ApiError(0, 'Could not reach the server. Check your connection and try again.'));
+      };
+      xhr.onload = () => {
+        notifyNetworkSuccess();
+        let payload: unknown = null;
+        try {
+          payload = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch {
+          payload = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve((payload as EntityDocument[]) ?? []);
+          return;
+        }
+        if (xhr.status === 401) unauthorizedHandler?.();
+        const detail = extractDetailPayload(payload, `Upload failed (${xhr.status}).`);
+        reject(new ApiError(xhr.status, detail));
+      };
+      const form = new FormData();
+      for (const file of files) form.append('files', file, file.name);
+      xhr.send(form);
+    });
+  },
+  downloadEntityDocument: (document: EntityDocument) =>
+    downloadFile(
+      document.url.startsWith(API_BASE) ? document.url.slice(API_BASE.length) : document.url,
+      document.original_name,
+    ),
+  deleteEntityDocument: (
+    kind: DocumentEntityKind,
+    entityId: number,
+    documentId: number,
+  ) =>
+    request<{ status: string }>(
+      `${documentBasePath(kind, entityId)}/documents/${documentId}`,
+      { method: 'DELETE' },
+    ),
   getBusinessSummary: (id: number) => request<BusinessSummary>(`/assets/${id}/business`),
   addBusinessTransaction: (id: number, body: BusinessTransactionInput) =>
     request<BusinessTransaction>(`/assets/${id}/business-transactions`, { method: 'POST', body }),

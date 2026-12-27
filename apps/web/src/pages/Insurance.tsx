@@ -18,6 +18,7 @@ import {
   Loading,
   Notice,
   PageHead,
+  Sheet,
   StatCard,
   Tabs,
   type MenuAction,
@@ -27,6 +28,7 @@ import {
   IconBell,
   IconCheck,
   IconEdit,
+  IconFileText,
   IconInsurance,
   IconPlus,
   IconTrash,
@@ -46,6 +48,7 @@ import {
   policyCategoryLabel,
   statusLabel,
 } from '../labels';
+import { DocumentsPanel } from '../components/DocumentsPanel';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
@@ -90,6 +93,7 @@ export default function InsurancePage() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [editingPolicy, setEditingPolicy] = useState<Policy | null>(null);
   const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
+  const [documentsPolicy, setDocumentsPolicy] = useState<Policy | null>(null);
   const { data: policies, loading, error, reload } = useApi(
     () => api.listPolicies('all', ownerParam, viewParam),
     [ownerParam, viewParam, viewKey],
@@ -170,6 +174,7 @@ export default function InsurancePage() {
       await api.removePolicy(policy.id);
       setConfirmPolicyId(null);
       if (editingPolicy?.id === policy.id) setEditingPolicy(null);
+      if (documentsPolicy?.id === policy.id) setDocumentsPolicy(null);
       setNotice(`${policy.name} removed.`);
       reload();
     } catch (err) {
@@ -207,6 +212,18 @@ export default function InsurancePage() {
         label: 'Edit policy',
         icon: <IconEdit size={16} />,
         onSelect: () => startEdit(policy),
+      },
+      {
+        label: 'Documents',
+        icon: <IconFileText size={16} />,
+        onSelect: () => {
+          setShowForm(false);
+          setEditingPolicy(null);
+          setConfirmPolicyId(null);
+          setNotice(null);
+          setActionError(null);
+          setDocumentsPolicy(policy);
+        },
       },
       {
         label: 'Remove policy',
@@ -325,6 +342,21 @@ export default function InsurancePage() {
           onCancel={() => setEditingPolicy(null)}
         />
       )}
+
+      <Sheet
+        open={Boolean(documentsPolicy)}
+        title={documentsPolicy ? `${documentsPolicy.name} documents` : 'Documents'}
+        onClose={() => setDocumentsPolicy(null)}
+        size="wide"
+      >
+        {documentsPolicy && (
+          <DocumentsPanel
+            kind="insurance_policy"
+            entityId={documentsPolicy.id}
+            embedded
+          />
+        )}
+      </Sheet>
 
       {showForm && (
         <AddPolicyForm

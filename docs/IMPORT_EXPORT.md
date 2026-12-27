@@ -15,19 +15,23 @@ login credentials, password hashes, sessions or agent tokens.
 
 ## JSON export
 
-> **Uploaded images:** JSON backups include asset image **metadata only** (original name,
-> content type, size, sort order, created time under each asset's `images` array) — never the
-> binary files. The image files live in `WT_UPLOADS_DIR` (Docker Compose volume
-> `wealthtracker_uploads` at `/data/uploads`). Back up that directory/volume separately
-> (`scripts/backup.sh` writes `backups/wealthtracker-uploads-<stamp>.tar.gz` alongside the
-> SQL dump; `scripts/restore.sh` restores it automatically when present or when passed as the
-> second argument; restore validates the archive before touching Postgres and swaps through a
-> staging directory with rollback, so a corrupt/tar-slip archive leaves current uploads
-> untouched). JSON import validates `images` metadata then **skips** it (counted in
-> `skipped.asset_images`) because binaries are not in the JSON; existing images on merge are
-> untouched, and replace import deletes the household's old image rows/files before restoring
-> assets (so uploads must be restored from the uploads archive). CSV exports do not include
-> images.
+> **Uploaded images and documents:** JSON backups include attachment **metadata only** —
+> asset images under each asset's `images` array (original name, content type, size, sort
+> order, created time) and entity documents under each asset's, loan's and insurance
+> policy's `documents` array (original name, content type, size, optional `uploaded_by`,
+> created time) — never the binary files. Files live in `WT_UPLOADS_DIR` (images at the root,
+> documents under `documents/`; Docker Compose volume `wealthtracker_uploads` at
+> `/data/uploads`). Back up that directory/volume separately (`scripts/backup.sh` writes
+> `backups/wealthtracker-uploads-<stamp>.tar.gz` including `documents/` alongside the SQL
+> dump; `scripts/restore.sh` restores it automatically when present or when passed as the
+> second argument; restore validates the archive before touching Postgres and swaps through
+> a staging directory with rollback, so a corrupt/tar-slip archive leaves current uploads
+> untouched). JSON import validates `images` and `documents` metadata then **skips** them
+> (counted in `skipped.asset_images` and `skipped.entity_documents`) because binaries are not
+> in the JSON; existing attachments on merge are untouched, and replace import deletes the
+> household's old image/document rows and stored files after the import transaction commits
+> (so uploads must be restored from the uploads archive). CSV exports do not include images
+> or documents.
 
 
 `GET /api/v1/export` returns a downloadable, versioned JSON document with
@@ -40,9 +44,9 @@ Top-level shape (`format: "wealthtracker.export"`, `version: 1`):
 | `household` | `name`, `timezone`, `financial_year_start_month` |
 | `owners` | Family members (`name`, `active`) |
 | `custom_views` | Saved views (`name`, `members`) |
-| `assets` | Assets, each with nested `valuations`, `disposals`, `business_transactions` and `investment_transactions` (gold/silver purchase lots live in `details.metal_purchases`; real-estate area/rate/rate-history live in `details.area_sqft`/`details.rate_paise_per_sqft`/`details.rate_history`; FD/RD deposit terms live in `details` and export uses the effective accrued `current_value_paise`/`invested_paise` as of export; sold rate-driven and sold term-deposit assets export with `current_value_paise: 0` and restore as 0) |
-| `loans` | Loans, each with nested `schedule` items and `payments` |
-| `insurance_policies` | Policies, each with nested `premiums` |
+| `assets` | Assets, each with nested `images`, `documents` (metadata only), `valuations`, `disposals`, `business_transactions` and `investment_transactions` (gold/silver purchase lots live in `details.metal_purchases`; real-estate area/rate/rate-history live in `details.area_sqft`/`details.rate_paise_per_sqft`/`details.rate_history`; FD/RD deposit terms live in `details` and export uses the effective accrued `current_value_paise`/`invested_paise` as of export; sold rate-driven and sold term-deposit assets export with `current_value_paise: 0` and restore as 0) |
+| `loans` | Loans, each with nested `schedule` items, `payments` and `documents` (metadata only) |
+| `insurance_policies` | Policies, each with nested `premiums` and `documents` (metadata only) |
 | `income` | Monthly take-home records (`month`, `owner`, `take_home_paise`) |
 | `snapshots` | Monthly net-worth snapshots (`month`, `source`, balances, `locked`, `note`) |
 | `activity` | Reduced activity trail (`occurred_at`, `actor`, `source`, `action`, `summary`); entity references and `before_json`/`after_json` are not exported |
@@ -328,8 +332,9 @@ and active/archived values are recomputed from the terms as of the import date (
 backup's accrued value updates without blocking restore; stored invested/acquired start are
 derived); sold term deposits must have `current_value_paise = 0` and stay at 0 with summary
 status sold; legacy manual FD/RD rows without term keys keep their supplied manual values and
-details. Invalid `images` metadata is rejected, valid metadata is skipped with
-`skipped.asset_images` as described above.
+details. Invalid `images` or `documents` metadata (unsupported content type, empty/bad name or
+size) is rejected, valid metadata is skipped with `skipped.asset_images`/`skipped.entity_documents`
+as described above. Older backups without the `documents` field import normally (empty).
 
 
 `POST /api/v1/import` accepts a JSON export document as the request body. It requires the
@@ -445,8 +450,9 @@ Response example:
 - Size limits: request body ≤ 10 MiB (`WT_IMPORT_MAX_BYTES`), total imported rows ≤ 100,000
   (including distinct referenced owner names), and per-list caps (owners/views 1,000; assets
   20,000; loans/policies 10,000; income 20,000; snapshots 5,000; activity 50,000; per-asset
-  owner allocations 100, valuations 10,000, disposals 2,000, ledger entries 50,000; per-loan
-  schedule 5,000, payments 50,000; per-policy premiums 50,000).
+  owner allocations 100, images 50, documents 100, valuations 10,000, disposals 2,000,
+  ledger entries 50,000; per-loan schedule 5,000, payments 50,000, documents 100; per-policy
+  premiums 50,000, documents 100).
 - An `import.completed` audit event is written with the merged/replaced counts. Activity
   imported in replace mode contains only the summary fields listed above (entity references
   and diff payloads are not restored).

@@ -12,11 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.config import Settings
 from wealthtracker.domain.amortization import (
     MAX_LOAN_TENURE_MONTHS,
     ScheduleLine,
@@ -39,6 +41,7 @@ from wealthtracker.schemas import (
     PaymentUpdate,
     PrepaymentCreate,
 )
+from wealthtracker.services import entity_documents as entity_documents_service
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -1676,11 +1679,24 @@ async def list_payments(
     return list((await session.execute(query)).scalars().all())
 
 
-async def remove_loan(session: AsyncSession, loan_id: int, household_id: int) -> None:
-    """Permanently remove a loan along with its schedule and payment history."""
+async def remove_loan(
+    session: AsyncSession,
+    loan_id: int,
+    household_id: int,
+    *,
+    uploads_dir: str | Path | None = None,
+) -> None:
+    """Permanently remove a loan along with its schedule, payments and documents."""
     loan = await _lock_loan(session, loan_id)
     if loan is None or loan.household_id != household_id:
         raise NotFoundError("loan not found")
+    removed_document_files = await entity_documents_service.stage_delete_entity_documents(
+        session,
+        "loan",
+        loan.id,
+        household_id,
+        uploads_dir=uploads_dir or Settings().uploads_dir,
+    )
     await session.execute(delete(LoanPayment).where(LoanPayment.loan_id == loan.id))
     await session.execute(delete(LoanScheduleItem).where(LoanScheduleItem.loan_id == loan.id))
     await record_activity(
@@ -1693,3 +1709,4 @@ async def remove_loan(session: AsyncSession, loan_id: int, household_id: int) ->
     )
     await session.delete(loan)
     await session.commit()
+    entity_documents_service.remove_files(removed_document_files)

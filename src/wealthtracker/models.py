@@ -13,6 +13,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -96,6 +97,51 @@ class AssetImage(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     sort_order: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class EntityDocument(Base):
+    """Metadata for a private document attached to an asset, loan or insurance policy.
+
+    Exactly one of ``asset_id``/``loan_id``/``insurance_policy_id`` is set. Another row is
+    always scoped by ``household_id``; binaries live under ``WT_UPLOADS_DIR/documents`` with
+    random UUID names and are never embedded in JSON exports.
+    """
+
+    __tablename__ = "entity_documents"
+    __table_args__ = (
+        CheckConstraint(
+            "(CASE WHEN asset_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN loan_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN insurance_policy_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
+            name="ck_entity_documents_one_entity",
+        ),
+        CheckConstraint(
+            "content_type IN ('application/pdf', 'image/jpeg', 'image/png', "
+            "'image/webp', 'text/plain')",
+            name="ck_entity_documents_content_type",
+        ),
+        CheckConstraint("size_bytes > 0", name="ck_entity_documents_size_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id"), nullable=True, index=True
+    )
+    loan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("loans.id"), nullable=True, index=True
+    )
+    insurance_policy_id: Mapped[int | None] = mapped_column(
+        ForeignKey("insurance_policies.id"), nullable=True, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(120), unique=True)
+    original_name: Mapped[str] = mapped_column(String(255), default="document")
+    content_type: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    uploaded_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
 
 
 class AssetValuation(Base):

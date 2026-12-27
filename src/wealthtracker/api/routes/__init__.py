@@ -8,6 +8,7 @@ from wealthtracker.api.routes import (
     asset_images,
     auth,
     core,
+    documents,
     export_import,
     history,
     income,
@@ -26,6 +27,7 @@ router.include_router(oauth.router)
 router.include_router(account.router)
 router.include_router(core.router)
 router.include_router(asset_images.router)
+router.include_router(documents.router)
 router.include_router(insurance.router)
 router.include_router(income.router)
 router.include_router(history.router)

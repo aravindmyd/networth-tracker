@@ -189,6 +189,10 @@ def test_backup_script_quiesces_app_and_archives_db_and_uploads(tmp_path):
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     (uploads / ("a" * 32 + ".png")).write_bytes(b"img")
+    docs_dir = uploads / "documents"
+    docs_dir.mkdir()
+    doc_name = "c" * 32 + ".pdf"
+    (docs_dir / doc_name).write_bytes(b"%PDF-1.4\n%%EOF\n")
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     log = tmp_path / "docker.log"
@@ -227,6 +231,7 @@ def test_backup_script_quiesces_app_and_archives_db_and_uploads(tmp_path):
     with tarfile.open(upload_files[0], "r:gz") as archive:
         names = archive.getnames()
     assert any(name.endswith("a" * 32 + ".png") for name in names)
+    assert any(name.endswith(doc_name) for name in names)
     lines = log.read_text().splitlines()
     stop_index = next(i for i, line in enumerate(lines) if "compose stop app" in line)
     dump_index = next(i for i, line in enumerate(lines) if "compose exec -T db" in line)
@@ -321,3 +326,26 @@ def test_restore_script_validates_before_changes_and_restores_safely(tmp_path, m
     assert "--verify-only" in failed_log
     assert "compose stop app" not in failed_log
     assert "compose exec -T db" not in failed_log
+
+
+def test_uploads_restore_includes_document_subdirectory_with_images(tmp_path):
+    archive = tmp_path / "uploads-with-documents.tar.gz"
+    doc_name = "d" * 32 + ".pdf"
+    _make_archive(
+        archive,
+        {
+            "a.png": b"image",
+            f"documents/{doc_name}": b"%PDF-1.4\n%%EOF\n",
+        },
+    )
+    assert verify_uploads_archive(archive) == 2
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "old.txt").write_text("old")
+    count = restore_uploads_archive(archive, uploads)
+    assert count == 2
+    assert (uploads / "a.png").read_bytes() == b"image"
+    assert (uploads / "documents" / doc_name).read_bytes() == b"%PDF-1.4\n%%EOF\n"
+    assert not (uploads / "old.txt").exists()
+    assert stat.S_IMODE((uploads / "documents").stat().st_mode) == 0o700
+    assert stat.S_IMODE((uploads / "documents" / doc_name).stat().st_mode) == 0o600
