@@ -25,7 +25,7 @@ flowchart LR
 - **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
   Caddy terminates TLS and reverse-proxies to it. PostgreSQL and an ephemeral Redis
   (shared rate-limit counters) run in separate containers.
-  The Compose stack defaults to the Docker Hub image (`aravindmyd/wealth-tracker`), which is
+  The Compose stack defaults to the Docker Hub image (`aravindmdy/wealth-tracker`), which is
   pullable once the maintainer repository/secrets setup and first publish complete; the GHCR
   mirror (`ghcr.io/aravindmyd/networth-tracker`) is selectable via `WT_IMAGE`, and
   `docker-compose.build.yml` builds locally (required on arm64 since published images are
@@ -126,7 +126,8 @@ Exact columns and relationships are in [`LLD.md` §5](LLD.md#5-data-model).
 
 ```text
 apps/web/src/
-├── api.ts               Typed fetch wrapper, CSRF header, 401 handling, API types
+├── api.ts               Typed fetch wrapper, CSRF header, 401 handling, generated type aliases
+├── generated/api.ts     Generated TypeScript API contracts from openapi.json (do not edit)
 ├── auth.tsx             AuthContext + RequireAuth route guard (login/register/acceptInvite)
 ├── ownerFilter.tsx      Global household/member/custom-view selection (persisted)
 ├── invite.ts            Pure invite-link/email-summary/accept-form/role helpers
@@ -143,7 +144,9 @@ apps/web/public/
 ├── offline.html         Precached offline navigation fallback page
 └── icons/               Branded SVG + PNG icons (192/512/maskable, apple-touch, favicon)
 apps/web/scripts/
-└── stamp-service-worker.mjs  Replaces SW build-version placeholder with a dist content hash
+├── stamp-service-worker.mjs  Replaces SW build-version placeholder with a dist content hash
+└── generate-api.mjs          Regenerates/checks openapi.json-derived TypeScript contracts
+apps/web/openapi.json    Committed snapshot of FastAPI app.openapi() (root scripts/export_openapi.py)
 ```
 
 Routes: `/`, `/assets`, `/assets/:id`, `/loans`, `/loans/:id`, `/insurance`, `/businesses`,

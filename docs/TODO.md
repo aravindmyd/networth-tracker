@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-27 (issue #30 household invites and multiple logins per household; issue #38 document attachments for assets, loans and insurance, issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
+**Last updated:** 2026-12-27 (issue #44 generated OpenAPI TypeScript contracts + CI sync check, issue #30 household invites and multiple logins per household, issue #38 document attachments for assets, loans and insurance, issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -61,8 +61,9 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **690 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/invite Node tests) and the Playwright suite now defines **16 browser E2E tests** (2 new invite-flow/mobile specs added and E2E TypeScript typecheck passes; the browser run was not executed in this environment because no Chromium executable is available, while the previous 14-test baseline passed and CI `e2e` runs the full suite against temp SQLite with failure traces/screenshots). Latest migration head: `f4b1c9d2e7a3` (16 revisions, 27 application tables; OAuth clients/auth codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents + household_invites). REST agent tokens use existing `agent_tokens` table plus nullable `created_by_user_id` FK/backfill added in `f4b1c9d2e7a3`; per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
+- Verification baseline: **693 tests pass**, `ruff check .`/`ruff check src tests` and `mypy src` clean (82 source files), SPA
+  build/typecheck clean, OpenAPI snapshot/generated-TS checks + compile-time API contract
+  guards clean, and navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/API-contract/invite Node tests pass (111 Node tests); the Playwright suite defines **16 browser E2E specs** (14-test baseline last run under issue #46, 2 new invite-flow/mobile specs typechecked but not run in this environment because no Chromium executable is available; CI `e2e` runs the full suite against temp SQLite with failure traces/screenshots). Latest migration head: `f4b1c9d2e7a3` (16 revisions, 27 application tables; OAuth clients/auth codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents + household_invites; same revision also adds `agent_tokens.created_by_user_id` FK/index/backfill). REST agent tokens use existing `agent_tokens` table plus nullable `created_by_user_id` FK/backfill; per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
 
 ---
 
@@ -583,8 +584,12 @@ designed).
   in-process store; dedicated login/reset/OAuth limits stay stricter. Agent bearer auth has
   scope enforcement and atomic last-used stamping; per-account lockout notifications remain
   planned.
-- [ ] OpenAPI-generated TypeScript client (`openapi-typescript`/`orval`) or equivalent CI
-  sync check (currently `apps/web/src/api.ts` is hand-maintained).
+- [x] OpenAPI-generated TypeScript contracts + CI sync check (issue #44, no migration):
+  committed `apps/web/openapi.json` snapshot + `apps/web/src/generated/api.ts`
+  (`swagger-typescript-api` 13.15.0 data contracts; `npm run generate:api` / `check:api` /
+  `check:api:types`), pytest snapshot check, Node contract/alias tests, frontend CI
+  generated-TS drift check + backend CI snapshot check; `api.ts` keeps runtime wrapper,
+  explicit dict-returning OAuth types/UI unions only.
 - [ ] Typed MCP output schemas + structured content/error contract for every tool, with
   `isError: true` actionable errors and audit events (`source=agent`, `actor=client_name`).
 
@@ -731,9 +736,10 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   test (e.g. spin up app+db+Caddy or app+db with healthcheck) where feasible; verify
   restore-from-backup procedure; document PostgreSQL major-upgrade path.
 - [ ] **Docker Hub publishing setup** (maintainer action outside code; issue #58, follow-up
-  to GHCR workflow #48): create the public Docker Hub repository `aravindmyd/wealth-tracker`,
+  to GHCR workflow #48): create the public Docker Hub repository `aravindmdy/wealth-tracker`,
   create a push-scoped personal access token (**Read & Write**, or `Read, Write, Delete`
-  where split) and add repository secrets `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`; then verify
+  where split) and add `DOCKERHUB_USERNAME` (repository secret or variable) plus
+  `DOCKERHUB_TOKEN` (repository secret); then verify
   the first `publish.yml` Docker Hub run/tags and that the README pull-count/version badges
   populate. The workflow skips Docker Hub cleanly while secrets are absent; live publish,
   secrets and badge data were not verified in the development sandbox.

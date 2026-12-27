@@ -308,10 +308,27 @@ export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;
 export type Session = RequiredFields<OpenApi.SessionOut>;
 export type Owner = RequiredFields<OpenApi.OwnerOut>;
-export type HouseholdUser = RequiredFields<OpenApi.HouseholdUserOut>;
-export type HouseholdUserUpdate = OpenApi.HouseholdUserUpdate;
-export type HouseholdInvite = RequiredFields<OpenApi.InviteOut>;
-export type HouseholdInviteCreated = RequiredFields<OpenApi.InviteCreatedOut>;
+export type HouseholdRole = 'owner' | 'member';
+export type HouseholdUser = ReplaceField<
+  RequiredFields<OpenApi.HouseholdUserOut>,
+  'role',
+  HouseholdRole
+>;
+type HouseholdUserUpdateContract = RequiredFields<OpenApi.HouseholdUserUpdate>;
+export type HouseholdUserUpdate = Partial<{
+  role: Exclude<HouseholdUserUpdateContract['role'], null>;
+  active: Exclude<HouseholdUserUpdateContract['active'], null>;
+}>;
+export type HouseholdInvite = ReplaceField<
+  RequiredFields<OpenApi.InviteOut>,
+  'role',
+  HouseholdRole
+>;
+export type HouseholdInviteCreated = ReplaceField<
+  RequiredFields<OpenApi.InviteCreatedOut>,
+  'role',
+  HouseholdRole
+>;
 export type HouseholdInviteInput = OpenApi.InviteCreate;
 export type InviteAcceptInput = OpenApi.InviteAcceptRequest;
 export type SessionRevokeResult = RequiredFields<OpenApi.SessionRevokeOut>;

@@ -1269,6 +1269,35 @@ export interface HouseholdUpdate {
   timezone?: string | null;
 }
 
+/** HouseholdUserOut */
+export interface HouseholdUserOut {
+  /** Active */
+  active: boolean;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Email */
+  email: string;
+  /** Id */
+  id: number;
+  /** Last Login At */
+  last_login_at: string | null;
+  /** Name */
+  name: string;
+  /** Role */
+  role: string;
+}
+
+/** HouseholdUserUpdate */
+export interface HouseholdUserUpdate {
+  /** Active */
+  active?: boolean | null;
+  /** Role */
+  role?: "owner" | "member" | null;
+}
+
 /** ImportResult */
 export interface ImportResult {
   /** Household Updated */
@@ -1469,6 +1498,116 @@ export interface InvestmentTransactionOut {
   realised_gain_paise: number;
   /** Value After Paise */
   value_after_paise: number;
+}
+
+/** InviteAcceptRequest */
+export interface InviteAcceptRequest {
+  /**
+   * Name
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+  /**
+   * Password
+   * @format password
+   * @minLength 12
+   * @maxLength 128
+   */
+  password: string;
+  /**
+   * Token
+   * @minLength 1
+   * @maxLength 512
+   */
+  token: string;
+}
+
+/** InviteCreate */
+export interface InviteCreate {
+  /**
+   * Email
+   * @minLength 3
+   * @maxLength 254
+   */
+  email: string;
+  /**
+   * Role
+   * @default "member"
+   */
+  role?: "owner" | "member";
+}
+
+/** InviteCreatedOut */
+export interface InviteCreatedOut {
+  /** Accept Path */
+  accept_path: string;
+  /** Accept Url */
+  accept_url: string;
+  /** Accepted At */
+  accepted_at: string | null;
+  /** Accepted User Id */
+  accepted_user_id: number | null;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Email */
+  email: string;
+  /** Email Detail */
+  email_detail?: string | null;
+  /** Email Status */
+  email_status: string;
+  /**
+   * Expires At
+   * @format date-time
+   */
+  expires_at: string;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Invited By User Id */
+  invited_by_user_id: number;
+  /** Revoked At */
+  revoked_at: string | null;
+  /** Role */
+  role: string;
+  /** Status */
+  status: string;
+}
+
+/** InviteOut */
+export interface InviteOut {
+  /** Accepted At */
+  accepted_at: string | null;
+  /** Accepted User Id */
+  accepted_user_id: number | null;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Email */
+  email: string;
+  /**
+   * Expires At
+   * @format date-time
+   */
+  expires_at: string;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Invited By User Id */
+  invited_by_user_id: number;
+  /** Revoked At */
+  revoked_at: string | null;
+  /** Role */
+  role: string;
+  /** Status */
+  status: string;
 }
 
 /** LoanCreate */
@@ -2159,6 +2298,35 @@ export interface SessionOut {
   revoked_at: string | null;
   /** User Agent */
   user_agent: string | null;
+}
+
+/** SessionRevokeOut */
+export interface SessionRevokeOut {
+  /**
+   * Oauth Codes Invalidated
+   * @default 0
+   */
+  oauth_codes_invalidated?: number;
+  /**
+   * Oauth Tokens Revoked
+   * @default 0
+   */
+  oauth_tokens_revoked?: number;
+  /**
+   * Password Reset Tokens Revoked
+   * @default 0
+   */
+  password_reset_tokens_revoked?: number;
+  /**
+   * Sessions Revoked
+   * @default 0
+   */
+  sessions_revoked?: number;
+  /**
+   * Status
+   * @default "ok"
+   */
+  status?: string;
 }
 
 /** SnapshotCreate */
