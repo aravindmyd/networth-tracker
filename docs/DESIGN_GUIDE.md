@@ -119,7 +119,9 @@ blue/green/red fills; meaning and hue family stay unchanged.
    EMIs, insurance premiums and loan/gold-loan maturities due in the next 30 days or
    overdue (deduplicated, overdue first, linking to loan/insurance, with **View all** to
    `/notifications`); four stat cards for Total assets, Total liabilities, Total invested
-   and Annualised return (XIRR), each compared with the previous month-end snapshot; and a
+   and Annualised return (XIRR), where the first three compare with the previous month-end
+   snapshot and XIRR shows its weighted-asset coverage hint (or a prompt to add purchase
+   dates or contribution history); and a
    shared equal-height row with the interactive high-level asset allocation donut
    (Business, Equity, Real Estate, Debt, Silver / Gold Coins, Jewellery, Cash, Other) with
    hover/focus/touch highlight, focus-visible ring, breakdown tooltip (label, INR amount,
