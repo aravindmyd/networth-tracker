@@ -9,12 +9,16 @@ import {
   test,
 } from './support';
 
-async function openSignedInContext(browser: Browser): Promise<BrowserContext> {
+async function openSignedInContext(
+  browser: Browser,
+  viewport?: { width: number; height: number },
+): Promise<BrowserContext> {
   const context = await browser.newContext({
     baseURL: BASE_URL,
     serviceWorkers: 'allow',
     storageState: AUTH_STATE_PATH,
     timezoneId: 'Asia/Kolkata',
+    ...(viewport ? { viewport } : {}),
   });
   await blockExternalRequests(context);
   return context;
@@ -173,6 +177,116 @@ test('network failure while online shows the offline notice', async ({ browser }
     await expect(notice).toBeVisible();
   } finally {
     await context.close();
+  }
+});
+
+test('notice stack stays above the topbar without covering it at rest and while scrolling', async ({
+  browser,
+}) => {
+  for (const viewport of [
+    { width: 1440, height: 1000 },
+    { width: 390, height: 844 },
+  ]) {
+    const context = await openSignedInContext(browser, viewport);
+    try {
+      const page = await context.newPage();
+      await page.goto('/');
+      await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+      await waitForServiceWorkerControl(page);
+      await page.waitForLoadState('networkidle');
+
+      await context.setOffline(true);
+      await page.evaluate(() => {
+        navigator.serviceWorker.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'SW_UPDATE_AVAILABLE', version: `layout-${window.innerWidth}` },
+          }),
+        );
+      });
+      await expect(page.locator('.offline-banner')).toBeVisible();
+      await expect(page.locator('.update-banner')).toBeVisible();
+      await page.waitForFunction(() => {
+        const notices = document.querySelector<HTMLElement>('.app-notices');
+        if (!notices) return false;
+        return (
+          document.documentElement.style.getPropertyValue('--app-notices-height') ===
+          `${Math.ceil(notices.getBoundingClientRect().height)}px`
+        );
+      });
+
+      const measure = () =>
+        page.evaluate(() => {
+          const rect = (selector: string) => {
+            const element = document.querySelector<HTMLElement>(selector);
+            if (!element) return null;
+            const bounds = element.getBoundingClientRect();
+            return {
+              top: bounds.top,
+              bottom: bounds.bottom,
+              left: bounds.left,
+              right: bounds.right,
+              width: bounds.width,
+              height: bounds.height,
+            };
+          };
+          const button = document.querySelector<HTMLElement>('.topbar-actions button');
+          let covered: boolean | null = null;
+          if (button) {
+            const bounds = button.getBoundingClientRect();
+            const top = document.elementFromPoint(
+              bounds.left + bounds.width / 2,
+              bounds.top + bounds.height / 2,
+            );
+            covered = !(top === button || button.contains(top));
+          }
+          return {
+            offline: rect('.offline-banner'),
+            update: rect('.update-banner'),
+            topbar: rect('.topbar'),
+            covered,
+            scrollY: window.scrollY,
+            viewportHeight: window.innerHeight,
+          };
+        });
+
+      const assertGeometry = async (label: string) => {
+        const geometry = await measure();
+        expect(geometry.offline, `${label}: offline banner`).not.toBeNull();
+        expect(geometry.update, `${label}: update banner`).not.toBeNull();
+        expect(geometry.topbar, `${label}: topbar`).not.toBeNull();
+        const offline = geometry.offline!;
+        const update = geometry.update!;
+        const topbar = geometry.topbar!;
+        expect(offline.top, `${label}: offline top`).toBeGreaterThanOrEqual(-1);
+        expect(offline.bottom, `${label}: offline/update overlap`).toBeLessThanOrEqual(
+          update.top + 1,
+        );
+        expect(update.bottom, `${label}: update/topbar overlap`).toBeLessThanOrEqual(
+          topbar.top + 1,
+        );
+        expect(topbar.top, `${label}: topbar within viewport`).toBeGreaterThanOrEqual(-1);
+        expect(topbar.top, `${label}: topbar visible`).toBeLessThan(geometry.viewportHeight);
+        expect(topbar.height, `${label}: topbar height`).toBeGreaterThan(40);
+        expect(geometry.covered, `${label}: topbar button covered`).toBe(false);
+        expect(update.bottom, `${label}: update banner visible`).toBeLessThanOrEqual(
+          geometry.viewportHeight,
+        );
+      };
+
+      await assertGeometry(`${viewport.width}px top`);
+
+      await page.evaluate(() => {
+        const spacer = document.createElement('div');
+        spacer.style.height = '1600px';
+        document.querySelector('main')?.appendChild(spacer);
+        window.scrollTo(0, 700);
+      });
+      await page.waitForFunction(() => window.scrollY > 500);
+      await page.waitForTimeout(100);
+      await assertGeometry(`${viewport.width}px scrolled`);
+    } finally {
+      await context.close();
+    }
   }
 });
 
