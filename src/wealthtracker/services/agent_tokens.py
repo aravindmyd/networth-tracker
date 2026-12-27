@@ -295,6 +295,7 @@ async def touch_agent_token(
         )
         .values(last_used_at=now)
         .returning(AgentToken.id)
+        .execution_options(synchronize_session=False)
     )
     return updated is not None
 

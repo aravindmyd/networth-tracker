@@ -65,7 +65,7 @@ def test_entity_documents_migration_fresh_upgrade_downgrade_and_reupgrade(tmp_pa
     db_path = tmp_path / "fresh.db"
     monkeypatch.setenv("WT_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = _config()
-    command.upgrade(config, "head")
+    command.upgrade(config, HEAD)
 
     with sqlite3.connect(db_path) as connection:
         tables = _tables(connection)
@@ -198,7 +198,7 @@ def test_entity_documents_migration_fresh_upgrade_downgrade_and_reupgrade(tmp_pa
         "policies": ("Existing policy",),
     }
 
-    command.upgrade(config, "head")
+    command.upgrade(config, HEAD)
     with sqlite3.connect(db_path) as connection:
         assert "entity_documents" in _tables(connection)
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
