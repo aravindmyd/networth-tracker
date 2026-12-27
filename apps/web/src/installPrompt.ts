@@ -137,6 +137,7 @@ export function createInstallPromptController(
   win: PromptWindowLike | null = defaultWindow(),
 ): InstallPromptController {
   let deferred: BeforeInstallPromptEvent | null = null;
+  let prompting = false;
   let initialized = false;
   const listeners = new Set<() => void>();
 
@@ -178,17 +179,23 @@ export function createInstallPromptController(
 
   async function promptInstall(): Promise<InstallPromptResult> {
     const event = deferred;
-    if (!event) return { outcome: 'unavailable' };
-    deferred = null;
-    notify();
+    if (!event || prompting) return { outcome: 'unavailable' };
+    prompting = true;
     try {
       await event.prompt();
       const choice = await event.userChoice;
+      if (deferred === event) {
+        deferred = null;
+        notify();
+      }
       const outcome: InstallOutcome =
         choice?.outcome === 'accepted' ? 'accepted' : 'dismissed';
       return { outcome, platform: choice?.platform };
     } catch {
+      // Keep the captured event while the card shows the failure so the user can retry.
       return { outcome: 'unavailable' };
+    } finally {
+      prompting = false;
     }
   }
 

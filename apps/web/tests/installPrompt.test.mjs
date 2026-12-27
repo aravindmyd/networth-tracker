@@ -198,7 +198,9 @@ test('beforeinstallprompt is captured and promptInstall returns the user choice'
   assert.equal(controller.canInstall(), true);
   assert.deepEqual(notifications, [true]);
 
-  const result = await controller.promptInstall();
+  const pending = controller.promptInstall();
+  assert.equal(controller.canInstall(), true);
+  const result = await pending;
   assert.deepEqual(result, { outcome: 'accepted', platform: 'web' });
   assert.equal(event.promptCalls, 1);
   assert.equal(controller.canInstall(), false);
@@ -236,9 +238,17 @@ test('controller handles appinstalled, failed prompts and malformed events', asy
 
   win.dispatch('beforeinstallprompt', fakePromptEvent('accepted', { promptError: true }));
   assert.equal((await controller.promptInstall()).outcome, 'unavailable');
+  assert.equal(controller.canInstall(), true);
 
   win.dispatch('beforeinstallprompt', fakePromptEvent('accepted', { choiceError: true }));
   assert.equal((await controller.promptInstall()).outcome, 'unavailable');
+  assert.equal(controller.canInstall(), true);
+
+  win.dispatch('beforeinstallprompt', fakePromptEvent('accepted'));
+  const first = controller.promptInstall();
+  assert.equal((await controller.promptInstall()).outcome, 'unavailable');
+  assert.equal((await first).outcome, 'accepted');
+  assert.equal(controller.canInstall(), false);
 
   detach();
   assert.equal(createInstallPromptController(null).init()(), undefined);

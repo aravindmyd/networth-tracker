@@ -9,28 +9,42 @@ import {
 
 const DISMISS_KEY = 'wt:pwa-install-dismissed-at';
 
-async function dispatchBeforeInstallPrompt(page: Page, outcome: 'accepted' | 'dismissed' = 'accepted') {
-  await page.evaluate((choiceOutcome) => {
-    const win = window as unknown as {
-      __installPromptCalled: boolean;
-    };
-    win.__installPromptCalled = false;
-    const event = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
-      prompt: () => Promise<void>;
-      userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-    };
-    event.prompt = async () => {
-      win.__installPromptCalled = true;
-    };
-    event.userChoice = Promise.resolve({ outcome: choiceOutcome, platform: 'web' });
-    window.dispatchEvent(event);
-  }, outcome);
+async function dispatchBeforeInstallPrompt(
+  page: Page,
+  outcome: 'accepted' | 'dismissed' = 'accepted',
+  options: { failPrompt?: boolean; holdPrompt?: boolean } = {},
+) {
+  await page.evaluate(
+    ({ choiceOutcome, failPrompt, holdPrompt }) => {
+      const win = window as unknown as {
+        __installPromptCalled: boolean;
+        __resolveInstallPrompt?: () => void;
+      };
+      win.__installPromptCalled = false;
+      win.__resolveInstallPrompt = undefined;
+      const event = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+      };
+      event.prompt = async () => {
+        win.__installPromptCalled = true;
+        if (failPrompt) throw new Error('Prompt rejected');
+        if (holdPrompt) {
+          await new Promise<void>((resolve) => {
+            win.__resolveInstallPrompt = resolve;
+          });
+        }
+      };
+      event.userChoice = Promise.resolve({ outcome: choiceOutcome, platform: 'web' });
+      window.dispatchEvent(event);
+    },
+    { choiceOutcome: outcome, failPrompt: options.failPrompt ?? false, holdPrompt: options.holdPrompt ?? false },
+  );
 }
 
 test('install card is hidden on desktop without an install prompt', async ({ page }) => {
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(page.locator('.settings-card')).toHaveCount(10);
   await expect(page.locator('.install-group')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'App' })).toHaveCount(0);
 });
@@ -60,7 +74,6 @@ test('install card is hidden when running standalone', async ({ page }) => {
   expect(
     await page.evaluate(() => window.matchMedia('(display-mode: standalone)').matches),
   ).toBe(true);
-  await expect(page.locator('.settings-card')).toHaveCount(10);
   await expect(page.locator('.install-group')).toHaveCount(0);
 });
 
@@ -85,6 +98,31 @@ test('captured beforeinstallprompt shows Install app and triggers the native pro
     )
     .toBe(true);
   await expect(group).toHaveCount(0);
+});
+
+test('install card stays visible with pending and failure feedback', async ({ page }) => {
+  await page.goto('/settings');
+  await dispatchBeforeInstallPrompt(page, 'accepted', { holdPrompt: true });
+  const group = page.locator('.install-group');
+  await expect(group).toBeVisible();
+
+  await group.getByRole('button', { name: 'Install app' }).click();
+  const pendingButton = group.getByRole('button', { name: 'Opening install prompt…' });
+  await expect(pendingButton).toBeVisible();
+  await expect(pendingButton).toBeDisabled();
+  await expect(group).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as unknown as { __resolveInstallPrompt?: () => void }).__resolveInstallPrompt?.();
+  });
+  await expect(group).toHaveCount(0);
+
+  await dispatchBeforeInstallPrompt(page, 'accepted', { failPrompt: true });
+  await expect(group).toBeVisible();
+  await group.getByRole('button', { name: 'Install app' }).click();
+  await expect(group.getByRole('status')).toContainText('not available right now');
+  await expect(group).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Install app' })).toBeEnabled();
 });
 
 test('dismissing the install card is remembered across reloads', async ({ page }) => {

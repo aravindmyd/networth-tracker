@@ -35,10 +35,7 @@ export function InstallAppCard() {
     setNotice(null);
     try {
       const result = await promptInstall();
-      if (result.outcome === 'dismissed') {
-        dismissInstall();
-        setDismissed(true);
-      } else if (result.outcome === 'unavailable') {
+      if (result.outcome === 'unavailable') {
         setNotice('Install prompt is not available right now. Use your browser menu to install.');
       }
     } finally {
@@ -72,7 +69,7 @@ export function InstallAppCard() {
             </span>
             <span className="settings-card-summary">
               {mode === 'ios'
-                ? 'Add Wealth Tracker to your Home Screen for quick, full-screen access from Safari.'
+                ? 'Add Wealth Tracker to your Home Screen for quick, full-screen access from your browser.'
                 : 'Add Wealth Tracker to this device for quick, full-screen access.'}
             </span>
             <div className="install-card-actions">
@@ -103,10 +100,10 @@ export function InstallAppCard() {
       {mode === 'ios' && (
         <Sheet open={sheetOpen} title="Install Wealth Tracker" onClose={() => setSheetOpen(false)}>
           <p className="install-sheet-intro">
-            Safari cannot install from a button. Add the app to your Home Screen:
+            Your browser cannot install from a button. Add the app to your Home Screen:
           </p>
           <ol className="install-steps">
-            <li>Tap the Share button in the Safari toolbar.</li>
+            <li>Tap the Share button in your browser toolbar.</li>
             <li>
               Scroll down and tap <strong>Add to Home Screen</strong>.
             </li>
