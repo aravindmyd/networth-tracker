@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from httpx import ASGITransport
@@ -580,4 +580,102 @@ async def test_bearer_malformed_headers_and_cookie_only_endpoint_families(client
 
     # Normal cookie + CSRF management still works after rejection checks.
     assert (await client.get("/api/v1/agent-tokens")).status_code == 200
+
+
+async def test_agent_token_default_expiry_and_expired_token_rejection(client):
+    await register(client)
+    before = datetime.now(UTC)
+    created = await create_token(client, {"name": "Expiring Agent"})
+    after = datetime.now(UTC)
+
+    assert created["expires_at"] is not None
+    expires_at = datetime.fromisoformat(created["expires_at"].replace("Z", "+00:00"))
+    assert before + timedelta(days=89) < expires_at < after + timedelta(days=91)
+    assert created["active"] is True
+
+    # Valid before expiry.
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as bearer:
+        ok = await bearer.get("/api/v1/networth", headers=bearer_headers(created["token"]))
+        assert ok.status_code == 200, ok.text
+
+    # Force expiry and reset last_used_at to a sentinel to prove rejected attempts don't touch it.
+    sentinel = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
+    async with session_factory()() as fresh:
+        row = await fresh.get(AgentToken, created["id"])
+        assert row is not None
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        row.last_used_at = sentinel
+        await fresh.commit()
+
+    # Listing marks the expired token as inactive without marking it revoked.
+    listed = (await client.get("/api/v1/agent-tokens")).json()
+    entry = next(item for item in listed if item["id"] == created["id"])
+    assert entry["revoked"] is False
+    assert entry["active"] is False
+
+    # Bearer auth rejects the expired token and leaves last_used_at untouched.
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as bearer:
+        expired = await bearer.get(
+            "/api/v1/networth", headers=bearer_headers(created["token"])
+        )
+        assert expired.status_code == 401
+        assert "invalid_token" in expired.headers["www-authenticate"]
+
+    async with session_factory()() as fresh:
+        row = await fresh.get(AgentToken, created["id"])
+        assert row is not None
+        assert row.last_used_at is not None
+        assert as_utc(row.last_used_at) == sentinel
+
+
+async def test_password_change_revokes_household_agent_tokens_only(client, session):
+    await register(client, email="owner-change@example.com")
+    token_a = await create_token(client, {"name": "Token A"})
+    token_b = await create_token(client, {"name": "Token B", "scopes": ["wealth:write"]})
+
+    # Another household's agent token must remain unaffected.
+    other_household = Household(name="Other household")
+    session.add(other_household)
+    await session.flush()
+    other_raw = "wt_agent_other_household_keep"
+    other_token = AgentToken(
+        household_id=other_household.id,
+        name="Other Agent",
+        token_hash=hash_token(other_raw),
+        scopes="wealth:read",
+        revoked=False,
+    )
+    session.add(other_token)
+    await session.commit()
+
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as bearer:
+        assert (
+            await bearer.get("/api/v1/networth", headers=bearer_headers(token_a["token"]))
+        ).status_code == 200
+
+    changed = await client.post(
+        "/api/v1/auth/password",
+        json={"current_password": PASSWORD, "new_password": "NewWealthLedger#2026"},
+        headers=csrf(client),
+    )
+    assert changed.status_code == 200, changed.text
+
+    async with session_factory()() as fresh:
+        row_a = await fresh.get(AgentToken, token_a["id"])
+        row_b = await fresh.get(AgentToken, token_b["id"])
+        row_other = await fresh.get(AgentToken, other_token.id)
+        assert row_a is not None and row_a.revoked is True
+        assert row_b is not None and row_b.revoked is True
+        assert row_other is not None and row_other.revoked is False
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as bearer:
+        assert (
+            await bearer.get("/api/v1/networth", headers=bearer_headers(token_a["token"]))
+        ).status_code == 401
+        assert (
+            await bearer.get("/api/v1/networth", headers=bearer_headers(other_raw))
+        ).status_code == 200
+
 

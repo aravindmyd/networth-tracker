@@ -11,9 +11,10 @@ When delivery is impossible (email unconfigured or no trusted link origin), no t
 created and the audit event records the skipped reason.
 
 A successful confirmation sets the new password, marks the token used, revokes every
-active session, revokes the user's OAuth/MCP tokens and pending authorization codes, and
-invalidates the user's other unused reset tokens. Plaintext tokens appear only in the
-emailed link and are never stored, logged or written to the audit trail.
+active session, revokes the user's OAuth/MCP tokens and pending authorization codes,
+revokes all active household agent tokens, and invalidates the user's other unused reset
+tokens. Plaintext tokens appear only in the emailed link and are never stored, logged or
+written to the audit trail.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from wealthtracker.models import (
 from wealthtracker.oauth import revoke_user_oauth_grants
 from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import email as email_service
+from wealthtracker.services.agent_tokens import revoke_household_agent_tokens
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.email import EmailResult
 from wealthtracker.services.errors import DomainError
@@ -388,6 +390,9 @@ async def confirm_password_reset(
     oauth_tokens_revoked, oauth_codes_invalidated = await revoke_user_oauth_grants(
         session, user.id, now
     )
+    agent_tokens_revoked = await revoke_household_agent_tokens(
+        session, user.household_id
+    )
 
     await record_activity(
         session,
@@ -401,6 +406,7 @@ async def confirm_password_reset(
             "reset_tokens_revoked": len(other_tokens),
             "oauth_tokens_revoked": oauth_tokens_revoked,
             "oauth_codes_invalidated": oauth_codes_invalidated,
+            "agent_tokens_revoked": agent_tokens_revoked,
         },
     )
     await session.commit()

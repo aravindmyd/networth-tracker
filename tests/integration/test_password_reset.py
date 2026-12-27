@@ -22,6 +22,7 @@ from wealthtracker.db import session_factory
 from wealthtracker.main import app
 from wealthtracker.models import (
     ActivityEvent,
+    AgentToken,
     Household,
     OAuthAuthCode,
     OAuthClient,
@@ -778,6 +779,73 @@ async def test_reset_revokes_oauth_tokens_and_pending_authorization_codes(
     completed = next(e for e in events if e.action == "auth.password_reset_completed")
     assert completed.after_json["oauth_tokens_revoked"] == 2
     assert completed.after_json["oauth_codes_invalidated"] == 1
+
+
+async def test_password_reset_revokes_household_agent_tokens_only(client, monkeypatch, session):
+    await register(client)
+
+    created_1 = await client.post(
+        "/api/v1/agent-tokens",
+        json={"name": "Reset Agent 1"},
+        headers=csrf(client),
+    )
+    created_2 = await client.post(
+        "/api/v1/agent-tokens",
+        json={"name": "Reset Agent 2", "scopes": ["wealth:write"]},
+        headers=csrf(client),
+    )
+    assert created_1.status_code == 200, created_1.text
+    assert created_2.status_code == 200, created_2.text
+    token_1 = created_1.json()
+    token_2 = created_2.json()
+
+    other_household = Household(name="Separate household")
+    session.add(other_household)
+    await session.flush()
+    other_raw = "wt_agent_other_reset_keep"
+    other_token = AgentToken(
+        household_id=other_household.id,
+        name="Other Household Agent",
+        token_hash=hash_token(other_raw),
+        scopes="wealth:read",
+        revoked=False,
+    )
+    session.add(other_token)
+    await session.commit()
+
+    reset_token, _link = await request_token(client, monkeypatch)
+    confirmed = await client.post(
+        "/api/v1/auth/password-reset/confirm",
+        json={"token": reset_token, "new_password": NEW_PASSWORD},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+
+    async with session_factory()() as fresh:
+        row_1 = await fresh.get(AgentToken, token_1["id"])
+        row_2 = await fresh.get(AgentToken, token_2["id"])
+        row_other = await fresh.get(AgentToken, other_token.id)
+        assert row_1 is not None and row_1.revoked is True
+        assert row_2 is not None and row_2.revoked is True
+        assert row_other is not None and row_other.revoked is False
+
+    _tokens, events, _users, _sessions = await load_rows()
+    completed = next(e for e in events if e.action == "auth.password_reset_completed")
+    assert completed.after_json["agent_tokens_revoked"] == 2
+
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as bearer:
+        assert (
+            await bearer.get(
+                "/api/v1/networth",
+                headers={"Authorization": f"Bearer {token_1['token']}"},
+            )
+        ).status_code == 401
+        assert (
+            await bearer.get(
+                "/api/v1/networth",
+                headers={"Authorization": f"Bearer {other_raw}"},
+            )
+        ).status_code == 200
 
 
 async def test_change_password_also_revokes_oauth_tokens_and_codes(client):

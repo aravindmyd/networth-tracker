@@ -505,6 +505,7 @@ class AgentTokenOut(BaseModel):
     name: str
     scopes: list[str]
     last_used_at: datetime | None
+    expires_at: datetime | None = None
     revoked: bool
     active: bool
 

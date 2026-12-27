@@ -238,6 +238,7 @@ class Settings(BaseSettings):
     public_base_url: str = ""
     access_token_ttl_min: int = Field(default=30, ge=1, le=1440)
     refresh_token_ttl_days: int = Field(default=30, ge=1, le=3650)
+    agent_token_ttl_days: int = Field(default=90, ge=1, le=3650)
     oauth_max_body_bytes: int = Field(default=64 * 1024, ge=256, le=1024 * 1024)
     oauth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     oauth_register_max_requests: int = Field(default=60, ge=1, le=10000)

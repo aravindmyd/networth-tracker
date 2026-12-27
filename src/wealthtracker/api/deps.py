@@ -44,7 +44,7 @@ def _malformed_auth() -> HTTPException:
 def _invalid_token() -> HTTPException:
     return HTTPException(
         status_code=401,
-        detail="Invalid or revoked agent token",
+        detail="Invalid, expired or revoked agent token",
         headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
     )
 
