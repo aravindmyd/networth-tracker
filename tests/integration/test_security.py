@@ -351,11 +351,28 @@ async def test_security_middleware_https_redirect_hsts_and_csp():
     async def ping() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
         redirected = await http_client.get("/ping?x=1")
         assert redirected.status_code == 307
         assert redirected.headers["location"] == "https://test/ping?x=1"
+
+        health = await http_client.get("/health")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok"}
+        assert health.headers["x-content-type-options"] == "nosniff"
+        assert health.headers["x-frame-options"] == "DENY"
+        assert health.headers["cache-control"] == "no-store"
+        assert "default-src 'self'" in health.headers["content-security-policy"]
+        assert "strict-transport-security" not in health.headers
+
+        health_extra = await http_client.get("/health/extra")
+        assert health_extra.status_code == 307
+        assert health_extra.headers["location"] == "https://test/health/extra"
 
     async with httpx.AsyncClient(transport=transport, base_url="https://test") as https_client:
         secure = await https_client.get("/ping")

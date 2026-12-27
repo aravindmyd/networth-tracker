@@ -551,7 +551,11 @@ def security_middleware(settings: Settings):
     """Build the HTTP middleware applying HTTPS redirect + security headers + no-store."""
 
     async def middleware(request, call_next):
-        if settings.enforce_https and request.url.scheme != "https":
+        if (
+            settings.enforce_https
+            and request.url.scheme != "https"
+            and request.url.path != "/health"
+        ):
             https_url = request.url.replace(scheme="https")
             return _apply_security_headers(
                 settings, request, RedirectResponse(str(https_url), status_code=307)
