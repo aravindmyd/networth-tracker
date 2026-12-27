@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { restoreFocus } from '../focus';
 
 export interface FormPanelProps {
   title: string;
@@ -66,9 +67,7 @@ export function FormPanel({
       restoreFrameRef.current = window.requestAnimationFrame(() => {
         restoreFrameRef.current = undefined;
         const target = returnFocusRefLatest.current?.current ?? previousFocusRef.current;
-        if (target && target.isConnected && target !== document.body) {
-          target.focus();
-        }
+        restoreFocus(target);
       });
     };
   }, []);

@@ -9,7 +9,9 @@ import {
   type PolicyUpdateInput,
   type PremiumFrequency,
 } from '../api';
+import { ConfirmPanel } from '../components/ConfirmPanel';
 import { FormPanel } from '../components/FormPanel';
+import { scrollToTop } from '../focus';
 import {
   ActionMenu,
   EmptyState,
@@ -92,16 +94,8 @@ export default function InsurancePage() {
   const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
   const [documentsPolicy, setDocumentsPolicy] = useState<Policy | null>(null);
   const [selectedPolicyId, setSelectedPolicyId] = useState<number | null>(null);
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (confirmPolicyId === null) return;
-    const frame = window.requestAnimationFrame(() => {
-      cancelDeleteRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [confirmPolicyId]);
+  const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const { data: policies, loading, error, reload } = useApi(
     () => api.listPolicies('all', ownerParam, viewParam),
     [ownerParam, viewParam, viewKey],
@@ -141,7 +135,7 @@ export default function InsurancePage() {
     setConfirmPolicyId(null);
     setSelectedPolicyId(null);
     setShowForm(true);
-    window.scrollTo(0, 0);
+    scrollToTop();
   }
 
   function closeForm() {
@@ -182,7 +176,7 @@ export default function InsurancePage() {
     setNotice(null);
     setActionError(null);
     setEditingPolicy(policy);
-    window.scrollTo(0, 0);
+    scrollToTop();
   }
 
   function openDocuments(policy: Policy) {
@@ -196,6 +190,8 @@ export default function InsurancePage() {
   }
 
   function requestDelete(policy: Policy) {
+    deleteTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setShowForm(false);
     setEditingPolicy(null);
     setSelectedPolicyId(null);
@@ -351,12 +347,13 @@ export default function InsurancePage() {
       {actionError && <ErrorNote message={actionError} />}
 
       {confirmPolicy && (
-        <section
-          className="panel confirm-panel confirm-panel-danger"
-          role="group"
-          aria-labelledby="delete-policy-heading"
+        <ConfirmPanel
+          title={`Delete ${confirmPolicy.name} permanently?`}
+          headingId="delete-policy-heading"
+          onCancel={() => setConfirmPolicyId(null)}
+          busy={busyId !== null}
+          returnFocusRef={deleteTriggerRef}
         >
-          <h2 id="delete-policy-heading">Delete {confirmPolicy.name} permanently?</h2>
           <p className="panel-intro">
             This permanently deletes the policy and any premium payments recorded for it. This
             cannot be undone.
@@ -371,7 +368,6 @@ export default function InsurancePage() {
               {busyId === confirmPolicy.id ? 'Deleting…' : 'Delete policy permanently'}
             </button>
             <button
-              ref={cancelDeleteRef}
               type="button"
               className="btn-quiet"
               onClick={() => setConfirmPolicyId(null)}
@@ -380,7 +376,7 @@ export default function InsurancePage() {
               Cancel
             </button>
           </div>
-        </section>
+        </ConfirmPanel>
       )}
 
       {editingPolicy ? (

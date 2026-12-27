@@ -27,7 +27,14 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
   const before = await apiGetJson<NetWorthResponse>(page, '/api/v1/networth');
 
-  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const addAssetButton = page.getByRole('button', { name: 'Add asset' }).first();
+  await addAssetButton.click();
+  await expect(page.getByRole('heading', { name: 'Add asset', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#asset-name')).toHaveCount(0);
+  await expect(addAssetButton).toBeFocused();
+  await addAssetButton.click();
+  await expect(page.getByRole('heading', { name: 'Add asset', exact: true })).toBeFocused();
   await expect(page.locator('#asset-name')).toBeVisible();
   await page.locator('#asset-category').selectOption('real_estate');
   await expect(page.getByRole('heading', { name: 'Basic details' })).toBeVisible();
@@ -89,8 +96,18 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
     .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
     .toBe(before.net_worth_paise + 25_000_000);
 
-  await page.locator('.pagehead-actions').getByRole('button', { name: 'Archive' }).click();
-  await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeVisible();
+  const archiveButton = page.locator('.pagehead-actions').getByRole('button', { name: 'Archive' });
+  await archiveButton.click();
+  await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toHaveCount(0);
+  await expect(archiveButton).toBeFocused();
+  await archiveButton.click();
+  await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeFocused();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(archiveButton).toBeFocused();
+  await archiveButton.click();
+  await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeFocused();
   await page.getByRole('button', { name: 'Archive asset' }).click();
   await expect(page.locator('.notice')).toContainText(`${updatedName} archived. It is now in Archived`);
   await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();

@@ -11,7 +11,14 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   const loanName = `E2E Loan ${uniqueSuffix()}`;
   await page.goto('/loans');
   await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
-  await page.getByRole('button', { name: 'Add loan' }).first().click();
+  const addLoanButton = page.getByRole('button', { name: 'Add loan' }).first();
+  await addLoanButton.click();
+  await expect(page.getByRole('heading', { name: 'Add loan', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#loan-name')).toHaveCount(0);
+  await expect(addLoanButton).toBeFocused();
+  await addLoanButton.click();
+  await expect(page.getByRole('heading', { name: 'Add loan', exact: true })).toBeFocused();
   await expect(page.locator('#loan-name')).toBeVisible();
   await expect(page.locator('#loan-owner option', { hasText: E2E_NAME })).toHaveCount(1);
   await page.locator('#loan-type').selectOption('personal');
@@ -29,6 +36,17 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();
   await expect(page.locator('.detail-big')).toBeVisible();
   await expect(page.locator('.detail-card')).toHaveCount(7);
+
+  const deleteLoanButton = page.getByRole('button', { name: 'Delete loan' });
+  await deleteLoanButton.click();
+  await expect(
+    page.getByRole('heading', { name: `Delete ${loanName} permanently?` }),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('heading', { name: `Delete ${loanName} permanently?` }),
+  ).toHaveCount(0);
+  await expect(deleteLoanButton).toBeFocused();
 
   // Edit loan is grouped into identity and terms with no ambiguous header Close edit.
   await page.getByRole('button', { name: 'Edit loan' }).click();

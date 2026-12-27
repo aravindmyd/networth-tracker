@@ -16,6 +16,7 @@ import {
   type InvestmentTransactionKind,
   type MetalRates,
 } from '../api';
+import { ConfirmPanel } from '../components/ConfirmPanel';
 import {
   EmptyState,
   ErrorBlock,
@@ -175,19 +176,11 @@ export default function AssetDetailPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [editFocusOwnership, setEditFocusOwnership] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
-  const cancelArchiveRef = useRef<HTMLButtonElement>(null);
+  const archiveButtonRef = useRef<HTMLButtonElement>(null);
   const detailPanelRef = useRef<HTMLDivElement>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busyArchive, setBusyArchive] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!confirmRemove) return;
-    const frame = window.requestAnimationFrame(() => {
-      cancelArchiveRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [confirmRemove]);
 
   function handleDone(message: string) {
     setNotice(message);
@@ -781,6 +774,7 @@ export default function AssetDetailPage() {
               )}
               {asset.status === 'active' && (
                 <button
+                  ref={archiveButtonRef}
                   type="button"
                   className="btn-quiet"
                   onClick={() => {
@@ -812,14 +806,14 @@ export default function AssetDetailPage() {
       {actionError && <ErrorNote message={actionError} />}
 
       {confirmRemove && asset && (
-        <section
+        <ConfirmPanel
+          title={`Archive ${asset.name}?`}
+          headingId="archive-asset-heading"
           className="panel confirm-panel"
-          role="group"
-          aria-labelledby="archive-asset-heading"
+          onCancel={() => setConfirmRemove(false)}
+          busy={busyArchive}
+          returnFocusRef={archiveButtonRef}
         >
-          <h2 id="archive-asset-heading" className="serif">
-            Archive {asset.name}?
-          </h2>
           <p className="panel-intro">
             This moves the asset to Archived and stops counting it towards net worth. Its details,
             valuation history and documents are preserved, and you can restore it any time from the
@@ -835,7 +829,6 @@ export default function AssetDetailPage() {
               {busyArchive ? 'Archiving…' : 'Archive asset'}
             </button>
             <button
-              ref={cancelArchiveRef}
               type="button"
               className="btn-quiet"
               onClick={() => setConfirmRemove(false)}
@@ -844,7 +837,7 @@ export default function AssetDetailPage() {
               Cancel
             </button>
           </div>
-        </section>
+        </ConfirmPanel>
       )}
 
       {loading && !asset && !error && <Loading label="Loading asset…" />}

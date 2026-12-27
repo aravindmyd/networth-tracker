@@ -20,6 +20,7 @@ import {
   type Session,
 } from '../api';
 import { useAuth } from '../auth';
+import { ConfirmPanel } from '../components/ConfirmPanel';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
 import { MembersAccessSection } from '../components/MembersAccess';
@@ -797,6 +798,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<number | null>(null);
+  const removeViewTriggerRef = useRef<HTMLElement | null>(null);
 
   const owners = data?.owners ?? [];
   const views = data?.views ?? [];
@@ -931,7 +933,8 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
                       <button
                         type="button"
                         className="lnk-btn"
-                        onClick={() => {
+                        onClick={(event) => {
+                          removeViewTriggerRef.current = event.currentTarget;
                           setNotice(null);
                           setRowError(null);
                           setConfirmId(view.id);
@@ -948,8 +951,17 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
           )}
 
           {isOwner && confirmView && (
-            <section className="panel">
-              <h3 className="serif form-subhead">Remove view &ldquo;{confirmView.name}&rdquo;?</h3>
+            <ConfirmPanel
+              title={`Remove view “${confirmView.name}”?`}
+              headingLevel={3}
+              className="panel"
+              onCancel={() => {
+                setConfirmId(null);
+                setRowError(null);
+              }}
+              busy={rowBusy !== null}
+              returnFocusRef={removeViewTriggerRef}
+            >
               <p className="panel-intro">
                 This removes the saved view only. Family members and their records are unchanged.
               </p>
@@ -975,7 +987,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
                   Cancel
                 </button>
               </div>
-            </section>
+            </ConfirmPanel>
           )}
 
           {isOwner ? (
