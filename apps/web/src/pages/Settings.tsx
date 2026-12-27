@@ -23,6 +23,7 @@ import { useAuth } from '../auth';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
+import { InstallAppCard } from '../components/InstallAppCard';
 import { MembersAccessSection } from '../components/MembersAccess';
 import {
   IconChevronRight,
@@ -288,6 +289,7 @@ export default function SettingsPage() {
               </div>
             </section>
           ))}
+          <InstallAppCard />
         </div>
       )}
     </div>

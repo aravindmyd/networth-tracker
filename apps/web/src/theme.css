@@ -4384,6 +4384,53 @@ textarea.input[aria-invalid='true'] {
   font-weight: 600;
 }
 
+.install-card:hover {
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.install-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.install-card-button {
+  min-height: 40px;
+}
+
+.install-card-actions .lnk-btn {
+  min-height: 40px;
+}
+
+.install-card-notice {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.install-sheet-intro {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.install-steps {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.install-steps li + li {
+  margin-top: 6px;
+}
+
 @media (max-width: 1024px) {
   .settings-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
