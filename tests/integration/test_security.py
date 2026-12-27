@@ -12,7 +12,7 @@ from wealthtracker.auth.rate_limit import login_rate_limiter
 from wealthtracker.config import Settings
 from wealthtracker.models import Household, User
 from wealthtracker.schemas import LoginRequest, PasswordChange, RegisterRequest
-from wealthtracker.security import mcp_auth_app, security_middleware
+from wealthtracker.security import GlobalBodyLimitMiddleware, mcp_auth_app, security_middleware
 
 STRONG_PASSWORD = "WealthLedger#2026"
 
@@ -419,3 +419,143 @@ async def test_actual_mcp_endpoint_requires_configured_token(client, monkeypatch
     assert unauthenticated.status_code == 401
     wrong = await client.post("/mcp/", json={}, headers={"Authorization": "Bearer wrong"})
     assert wrong.status_code == 401
+
+
+async def test_global_body_limit_middleware_tiers_and_exclusions():
+    async def inner(scope, receive, send):
+        while True:
+            message = await receive()
+            if not message.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = GlobalBodyLimitMiddleware(
+        inner, max_bytes=20, auth_max_bytes=5, mcp_max_bytes=10
+    )
+
+    async def call(method: str, path: str, chunks: list[bytes], content_length: int | None = None):
+        headers = []
+        if content_length is not None:
+            headers.append((b"content-length", str(content_length).encode("ascii")))
+        scope = {"type": "http", "method": method, "path": path, "headers": headers}
+        messages = iter(
+            [
+                {"type": "http.request", "body": chunk, "more_body": i < len(chunks) - 1}
+                for i, chunk in enumerate(chunks)
+            ]
+        )
+        sent = []
+
+        async def receive():
+            return next(messages)
+
+        async def send(message):
+            sent.append(message)
+
+        await middleware(scope, receive, send)
+        return sent[0]["status"]
+
+    # Auth tier (5 bytes).
+    assert await call("POST", "/api/v1/auth/login", [b"12345"], 5) == 200
+    assert await call("POST", "/api/v1/auth/login", [b"123456"], 6) == 413
+    assert await call("POST", "/api/v1/auth/register", [b"123", b"456"]) == 413
+
+    # MCP tier (10 bytes).
+    assert await call("POST", "/mcp/", [b"x" * 10], 10) == 200
+    assert await call("POST", "/mcp/", [b"x" * 11], 11) == 413
+    assert await call("POST", "/mcp/", [b"x" * 6, b"y" * 5]) == 413
+
+    # General tier (20 bytes).
+    assert await call("POST", "/api/v1/assets", [b"x" * 20], 20) == 200
+    assert await call("POST", "/api/v1/assets", [b"x" * 21], 21) == 413
+    assert await call("POST", "/api/v1/assets", [b"x" * 12, b"y" * 9]) == 413
+
+    # Specialized POST endpoints are skipped so their own middlewares remain authoritative.
+    for excluded_path in (
+        "/api/v1/import",
+        "/api/v1/import/assets.csv",
+        "/oauth/register",
+        "/oauth/token",
+        "/oauth/revoke",
+        "/api/v1/oauth/consent",
+        "/api/v1/assets/1/images",
+        "/api/v1/assets/1/documents",
+        "/api/v1/loans/2/documents",
+        "/api/v1/insurance-policies/3/documents",
+    ):
+        assert await call("POST", excluded_path, [b"x" * 50], 50) == 200
+
+
+async def test_app_global_body_size_limits(client):
+    async def chunked(size_bytes: int, chunk_size: int = 16 * 1024):
+        remaining = size_bytes
+        while remaining > 0:
+            step = min(chunk_size, remaining)
+            yield b"x" * step
+            remaining -= step
+
+    # Auth endpoints reject > 64 KiB (declared and chunked) with 413 + security headers.
+    auth_oversized = b'{"email":"a@example.com","password":"' + b"x" * (65 * 1024) + b'"}'
+    auth_declared = await client.post(
+        "/api/v1/auth/login",
+        content=auth_oversized,
+        headers={"Content-Type": "application/json"},
+    )
+    assert auth_declared.status_code == 413
+    assert auth_declared.json()["detail"] == "Request body too large"
+    assert auth_declared.headers["x-content-type-options"] == "nosniff"
+    assert auth_declared.headers["cache-control"] == "no-store"
+
+    auth_streamed = await client.post(
+        "/api/v1/auth/register",
+        content=chunked(65 * 1024),
+        headers={"Content-Type": "application/json"},
+    )
+    assert auth_streamed.status_code == 413
+
+    # MCP endpoint rejects > 1 MiB (declared and chunked) with 413.
+    mcp_declared = await client.post(
+        "/mcp/",
+        content=b"x" * (1024 * 1024 + 1),
+        headers={"Content-Type": "application/json"},
+    )
+    assert mcp_declared.status_code == 413
+    assert mcp_declared.json()["detail"] == "Request body too large"
+
+    mcp_streamed = await client.post(
+        "/mcp/",
+        content=chunked(1024 * 1024 + 1024, chunk_size=256 * 1024),
+        headers={"Content-Type": "application/json"},
+    )
+    assert mcp_streamed.status_code == 413
+
+    # General API route rejects > 2 MiB with 413.
+    api_oversized = await client.post(
+        "/api/v1/assets",
+        content=b"x" * (2 * 1024 * 1024 + 1),
+        headers={"Content-Type": "application/json"},
+    )
+    assert api_oversized.status_code == 413
+    assert api_oversized.json()["detail"] == "Request body too large"
+
+    # Normal auth/API request still succeeds.
+    assert (await register(client, email="bodylimit@example.com")).status_code == 200
+    headers = csrf(client)
+
+    # Import endpoint still allows > 2 MiB (within its 10 MiB cap) rather than hitting the global cap.
+    import_resp = await client.post(
+        "/api/v1/import",
+        content=b" " * (2 * 1024 * 1024 + 1024) + b"{}",
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert import_resp.status_code != 413
+
+    # OAuth endpoint still uses its own RFC-style 413 body.
+    oauth_resp = await client.post(
+        "/oauth/register",
+        content=b"x" * (65 * 1024),
+        headers={"Content-Type": "application/json"},
+    )
+    assert oauth_resp.status_code == 413
+    assert oauth_resp.json()["error"] == "invalid_request"

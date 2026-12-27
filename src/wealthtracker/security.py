@@ -18,6 +18,7 @@ from wealthtracker.mcp.auth import mcp_auth_app
 
 __all__ = [
     "DocumentUploadBodyLimitMiddleware",
+    "GlobalBodyLimitMiddleware",
     "ImportBodyLimitMiddleware",
     "OAuthBodyLimitMiddleware",
     "UploadBodyLimitMiddleware",
@@ -67,16 +68,16 @@ class _BodyLimitMiddleware:
     def _current_limit(self) -> int:
         return self.max_bytes
 
+    def _limit_for(self, method: str, path: str) -> int:
+        return self._current_limit()
+
     async def __call__(self, scope, receive, send) -> None:
-        if (
-            scope.get("type") != "http"
-            or not self._matches(
-                str(scope.get("method") or ""), str(scope.get("path") or "")
-            )
-        ):
+        method = str(scope.get("method") or "")
+        path = str(scope.get("path") or "")
+        if scope.get("type") != "http" or not self._matches(method, path):
             await self.app(scope, receive, send)
             return
-        limit = self._current_limit()
+        limit = self._limit_for(method, path)
         headers = {
             key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in (scope.get("headers") or [])
@@ -246,6 +247,47 @@ class DocumentUploadBodyLimitMiddleware(_BodyLimitMiddleware):
             settings.upload_max_document_batch_bytes,
         )
         return aggregate + _UPLOAD_MULTIPART_OVERHEAD_BYTES
+
+
+class GlobalBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Enforce streaming request-body-size limits across all HTTP routes.
+
+    Applies tighter caps to auth and MCP endpoints, a conservative default cap elsewhere,
+    and defers to the specialized upload, import, and OAuth body-limit middlewares so their
+    configured limits and error payloads remain authoritative.
+    """
+
+    payload = _BODY_TOO_LARGE
+
+    def __init__(
+        self,
+        app,
+        max_bytes: int = 2 * 1024 * 1024,
+        *,
+        auth_max_bytes: int = 64 * 1024,
+        mcp_max_bytes: int = 1 * 1024 * 1024,
+    ) -> None:
+        super().__init__(app, max_bytes=max_bytes)
+        self.auth_max_bytes = auth_max_bytes
+        self.mcp_max_bytes = mcp_max_bytes
+
+    def _matches(self, method: str, path: str) -> bool:
+        return not (
+            method == "POST"
+            and (
+                _is_limited_import_path(path)
+                or path in OAuthBodyLimitMiddleware._paths
+                or bool(_UPLOAD_PATH_RE.fullmatch(path))
+                or bool(_DOCUMENT_UPLOAD_PATH_RE.fullmatch(path))
+            )
+        )
+
+    def _limit_for(self, method: str, path: str) -> int:
+        if path == "/api/v1/auth" or path.startswith("/api/v1/auth/"):
+            return self.auth_max_bytes
+        if path == "/mcp" or path.startswith("/mcp/"):
+            return self.mcp_max_bytes
+        return self.max_bytes
 
 
 _SENSITIVE_SPA_PATHS = frozenset(
