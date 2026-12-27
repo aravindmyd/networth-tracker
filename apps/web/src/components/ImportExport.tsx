@@ -590,10 +590,8 @@ export function ImportExportSection() {
     <section className="section" id="import-export">
       <h2 className="serif">Import &amp; export</h2>
       <p className="section-intro muted">
-        Download a portable <strong>full backup</strong> ZIP (household ledger plus every
-        uploaded image and document), or use the separate JSON-only backup/import and CSV
-        templates below. Backup and format details are in <code>docs/IMPORT_EXPORT.md</code>;
-        whole-instance database backup scripts are described in <code>docs/DEPLOYMENT.md</code>.
+        Choose a backup format, or import data from a previous backup. JSON is compact and
+        excludes uploaded files; the full ZIP includes images and documents.
       </p>
 
       {notice && <Notice>{notice}</Notice>}
@@ -614,12 +612,9 @@ export function ImportExportSection() {
             </div>
           </div>
           <p className="transfer-copy">
-            Downloads one versioned <code>.zip</code> containing <code>backup.json</code> (the
-            same household ledger JSON as the JSON backup below, with metadata only),{' '}
-            <code>manifest.json</code> (paths, sizes, SHA-256 checksums and media mappings) and
-            every referenced binary under <code>uploads/</code>. Only this household&apos;s files
-            are included; login credentials, sessions, agent/OAuth tokens and global metal rates
-            are never included. <span className="full-backup-limits">{fullBackupLimitsSummary(fullConfig)}</span>
+            Includes this household&apos;s ledger, uploaded images, and attached documents.
+            Login credentials and sessions are never included.{' '}
+            <span className="full-backup-limits">{fullBackupLimitsSummary(fullConfig)}</span>
           </p>
           {orphanWarning && (
             <p className="transfer-warning transfer-orphan-warning" role="status">
@@ -634,12 +629,7 @@ export function ImportExportSection() {
           <div className="full-backup-grid">
             <div className="full-backup-panel">
               <h4 className="form-subhead">Download full backup</h4>
-              <p className="hint transfer-hint">
-                Preflights stored files and limits, then opens a direct same-origin download so
-                your browser streams the ZIP to disk. Any post-preflight error is shown here
-                without navigating away. The server spools a private temporary file and removes
-                it when the download finishes.
-              </p>
+              <p className="hint transfer-hint">Best for moving to a new instance or keeping a complete backup.</p>
               <div className="form-actions">
                 <button
                   type="button"
@@ -785,13 +775,7 @@ export function ImportExportSection() {
               <p className="card-sub">Ledger JSON only — images and documents stay metadata-only</p>
             </div>
           </div>
-          <p className="transfer-copy">
-            A JSON backup includes household settings, family members, custom views, assets with
-            valuations, disposals and ledgers, loans with schedules and payments, insurance
-            policies and premiums, income, monthly snapshots and activity history. Attachment
-            entries are metadata only and binary image/document files are not included. Login
-            credentials, sessions, agent tokens and instance-wide metal rates are never included.
-          </p>
+          <p className="transfer-copy">A compact household ledger backup. Uploaded images and documents are not included.</p>
           <div className="form-actions">
             <button
               type="button"

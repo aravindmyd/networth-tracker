@@ -186,6 +186,10 @@ export default function SettingsPage() {
   return (
     <div className="page settings-page">
       <PageHead title="Settings" />
+      <p className="settings-intro muted">
+        Manage your household, data, and account security. Choose a section below to jump to its
+        controls.
+      </p>
 
       <nav ref={navRef} className="settings-nav" aria-label="Settings sections">
         {SETTINGS_SECTIONS.map((section) => {
