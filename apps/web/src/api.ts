@@ -378,6 +378,28 @@ export type AssetCategory =
 
 export type AssetStatusFilter = 'active' | 'sold' | 'archived' | 'all';
 
+export interface DepositSummary {
+  kind: 'fd' | 'rd';
+  principal_paise: number | null;
+  monthly_installment_paise: number | null;
+  annual_rate_pct: string;
+  start_on: string;
+  maturity_on: string;
+  tenure_months: number;
+  compounding_frequency: string;
+  payout_frequency: string;
+  maturity_value_paise: number;
+  current_value_paise: number;
+  invested_paise: number;
+  total_committed_paise: number;
+  accrued_interest_paise: number;
+  total_interest_paise: number;
+  installments_paid: number | null;
+  installments_total: number | null;
+  progress_pct: string;
+  status: string;
+}
+
 export interface Asset {
   id: number;
   category: string;
@@ -395,6 +417,7 @@ export interface Asset {
   valuation_message: string | null;
   notes: string | null;
   details: Record<string, unknown>;
+  deposit_summary?: DepositSummary | null;
   xirr_pct: string | null;
 }
 

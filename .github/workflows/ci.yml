@@ -51,6 +51,7 @@ jobs:
       - run: npm run test:classes
       - run: npm run test:ledger
       - run: npm run test:summary
+      - run: npm run test:deposits
       - run: npm run build
 
   package:

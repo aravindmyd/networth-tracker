@@ -798,6 +798,69 @@ async def test_upcoming_query_failure_rolls_back_savepoint_and_keeps_assets(
     assert [item.title for item in notifications] == ["Valuation stale: Stale asset"]
 
 
+
+async def test_term_driven_deposits_skip_valuation_reminders_and_resolve_existing(session):
+    household = await add_household(session, email="deposit-reminders@example.com")
+    term_details = {
+        "principal_paise": 1_000_000,
+        "annual_rate_pct": "7",
+        "start_on": "2025-01-01",
+        "tenure_months": 12,
+    }
+    term_fd = await add_asset(session, household.id, "Term FD", None, category="fd")
+    term_fd.details = dict(term_details)
+    legacy_fd = await add_asset(session, household.id, "Legacy FD", None, category="fd")
+    legacy_rd = await add_asset(
+        session, household.id, "Legacy RD", None, category="rd"
+    )
+    converted_fd = await add_asset(
+        session, household.id, "Converted FD", None, category="fd"
+    )
+    await session.commit()
+
+    first = await reminders_service.run_daily_reminders(
+        session, settings(), today=TODAY
+    )
+    assert first.reminders_created == 3
+    notifications = await reminders_service.list_notifications(
+        session, household.id, today=TODAY
+    )
+    titles = {item.title for item in notifications}
+    assert "Valuation due: Term FD" not in titles
+    assert "Valuation due: Legacy FD" in titles
+    assert "Valuation due: Legacy RD" in titles
+    assert "Valuation due: Converted FD" in titles
+    assert all(item.kind.value == "valuation" for item in notifications)
+    assert {item.asset_id for item in notifications} == {
+        legacy_fd.id,
+        legacy_rd.id,
+        converted_fd.id,
+    }
+
+    # Converting an asset to term-driven mode resolves a previously persisted valuation
+    # reminder in GET /notifications and stops future monthly reminders.
+    converted_fd.details = dict(term_details)
+    await session.commit()
+    reconciled = await reminders_service.list_notifications(
+        session, household.id, today=TODAY
+    )
+    assert {item.title for item in reconciled} == {
+        "Valuation due: Legacy FD",
+        "Valuation due: Legacy RD",
+    }
+    rerun = await reminders_service.run_daily_reminders(
+        session, settings(), today=TODAY
+    )
+    assert rerun.reminders_created == 0
+    after_rerun = await reminders_service.list_notifications(
+        session, household.id, today=TODAY
+    )
+    assert {item.title for item in after_rerun} == {
+        "Valuation due: Legacy FD",
+        "Valuation due: Legacy RD",
+    }
+
+
 def test_household_lock_uses_select_for_update_on_postgres():
     statement = reminders_service._household_lock_statement(42)
     sql = str(statement.compile(dialect=postgresql.dialect()))

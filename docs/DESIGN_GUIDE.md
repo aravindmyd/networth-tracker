@@ -102,8 +102,22 @@ blue/green/red fills; meaning and hue family stay unchanged.
    is missing (never a silent buy-price fallback). Detail shows a gallery with up to 5
    JPEG/PNG/WebP images (5 MB each), upload progress, preview sheet, delete, and accessible
    labels; edit/add copy explains the live valuation and optional image upload after saving. Gain/Loss is shown in rupees and XIRR as an
-   annualised percentage; each asset also shows its high-level class. FD and RD categories
-   are available, and any asset can override its chart class. Allocation classes without a
+   annualised percentage; each asset also shows its high-level class. **FD and RD** assets
+   support category-specific Add/Edit forms with a **Calculate from FD/RD terms** toggle:
+   deposit amount (or monthly installment for RD), annual rate, start date, tenure months,
+   compounding, payout (RD fixed cumulative), read-only computed maturity date, current
+   accrued value and maturity value, plus a live preview line (installment progress for RD;
+   paid-out interest note for periodic FD). Unchecking the toggle reveals the manual
+   invested/current fields (legacy mode); existing manual FD/RD keep manual editing and
+   valuations, and Edit can convert between term and manual modes. Switching category away
+   from FD/RD preserves the stored deposit terms and manual value (Edit prefills terms and
+   recomputes when switching back), matching the API merge/retain behaviour. Asset detail shows a
+   **Fixed/Recurring deposit summary** panel with status tag, term progress bar
+   (`role="progressbar"`), deposit principal/installment, rate, start/maturity dates, tenure,
+   compounding, payout, maturity value, current accrued value, interest earned/paid out, and
+   RD installments paid/total committed, while manual legacy deposits omit the panel and keep
+   the valuation form. Term deposits value as of today and never show stale warnings. Any
+   asset can override its chart class. Allocation classes without a
    dedicated pill (Cash, Other) drill into the **Other** group (`?category=other`), and the
    donut/legend action text says "View assets in Other" for them. Gold and silver coin/bar
    assets use the **Silver / Gold Coins** chart class and filter (`?category=coins`),

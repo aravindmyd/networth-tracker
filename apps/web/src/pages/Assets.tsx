@@ -39,7 +39,28 @@ import {
 } from '../components/icons';
 import { MetalFields } from '../components/MetalFields';
 import { JewelleryFields } from '../components/JewelleryFields';
-import { formatInr, formatRateValue, formatShortDate, paiseToRupeesInput, rupeesToPaise } from '../format';
+import { DepositFields } from '../components/DepositFields';
+import {
+  addDepositMonths,
+  computeDepositSummary,
+  DEFAULT_COMPOUNDING_FREQUENCY,
+  DEFAULT_PAYOUT_FREQUENCY,
+  MAX_DEPOSIT_AMOUNT_PAISE,
+  parseDepositRatePct,
+  parseIsoDate,
+  parseTenureMonths,
+  type CompoundingFrequency,
+  type DepositCategory,
+  type PayoutFrequency,
+} from '../deposits';
+import {
+  formatInr,
+  formatRateValue,
+  formatShortDate,
+  paiseToRupeesInput,
+  rupeesToPaise,
+  todayKolkata,
+} from '../format';
 import {
   ASSET_CATEGORIES,
   ASSET_CLASSES,
@@ -667,6 +688,15 @@ function AddAssetForm({
   const [quality, setQuality] = useState('22K');
   const [weight, setWeight] = useState('');
   const [acquiredOn, setAcquiredOn] = useState('');
+  const [useDepositTerms, setUseDepositTerms] = useState(true);
+  const [depositAmount, setDepositAmount] = useState('');
+  const [depositRate, setDepositRate] = useState('');
+  const [depositStartOn, setDepositStartOn] = useState('');
+  const [depositTenure, setDepositTenure] = useState('');
+  const [depositCompounding, setDepositCompounding] = useState<CompoundingFrequency>(
+    DEFAULT_COMPOUNDING_FREQUENCY,
+  );
+  const [depositPayout, setDepositPayout] = useState<PayoutFrequency>(DEFAULT_PAYOUT_FREQUENCY);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -683,6 +713,9 @@ function AddAssetForm({
   const isBusiness = category === 'business';
   const isMetal = category === 'gold' || category === 'silver';
   const isJewellery = category === 'jewellery';
+  const isDeposit = category === 'fd' || category === 'rd';
+  const depositCategory = category as DepositCategory;
+  const isDepositTerms = isDeposit && useDepositTerms;
   const isInvestment = isInvestmentLedgerCategory(category);
   const isCash = category === 'cash';
   const needsAcquiredDate = [
@@ -744,12 +777,107 @@ function AddAssetForm({
       ? realEstateValuePaise(area, parsedRatePaise)
       : null;
 
+  const today = todayKolkata();
+  const depositAmountPaise =
+    isDepositTerms && depositAmount.trim() !== '' ? rupeesToPaise(depositAmount) : null;
+  const depositTenureValue = isDepositTerms ? parseTenureMonths(depositTenure) : null;
+  const depositStartValid = isDepositTerms ? parseIsoDate(depositStartOn) : null;
+  const depositMaturityPreview =
+    depositStartValid !== null && depositTenureValue !== null
+      ? addDepositMonths(depositStartValid, depositTenureValue)
+      : null;
+  const depositPreviewDetails: Record<string, unknown> = {
+    [depositCategory === 'rd' ? 'monthly_installment_paise' : 'principal_paise']:
+      depositAmountPaise,
+    annual_rate_pct: depositRate.trim(),
+    start_on: depositStartOn,
+    tenure_months: depositTenure.trim(),
+    compounding_frequency: depositCompounding,
+    payout_frequency: depositCategory === 'rd' ? 'cumulative' : depositPayout,
+  };
+  const depositPreview = isDepositTerms
+    ? computeDepositSummary(depositPreviewDetails, depositCategory, today)
+    : null;
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
       setError('Enter a name for the asset.');
+      return;
+    }
+    if (isDepositTerms) {
+      if (
+        depositAmountPaise === null ||
+        depositAmountPaise <= 0 ||
+        depositAmountPaise > MAX_DEPOSIT_AMOUNT_PAISE
+      ) {
+        setError(
+          depositCategory === 'fd'
+            ? 'Enter the deposit amount in rupees, for example 100000.'
+            : 'Enter the monthly installment in rupees, for example 5000.',
+        );
+        return;
+      }
+      const rateValue = parseDepositRatePct(depositRate);
+      if (rateValue === null) {
+        setError('Enter an annual interest rate between 0 and 100, up to 4 decimals, e.g. 7.25.');
+        return;
+      }
+      const startValue = parseIsoDate(depositStartOn);
+      if (startValue === null) {
+        setError('Enter the deposit start date.');
+        return;
+      }
+      if (startValue > today) {
+        setError('Start date cannot be in the future.');
+        return;
+      }
+      const tenureValue = parseTenureMonths(depositTenure);
+      if (tenureValue === null) {
+        setError('Enter the tenure as a whole number of months from 1 to 600.');
+        return;
+      }
+      const payoutValue: PayoutFrequency =
+        depositCategory === 'rd' ? 'cumulative' : depositPayout;
+      const compoundingValue: CompoundingFrequency =
+        payoutValue === 'periodic' ? 'simple' : depositCompounding;
+      const details: Record<string, unknown> = {
+        ...(assetClassOverride ? { asset_class: assetClassOverride } : {}),
+        [depositCategory === 'rd' ? 'monthly_installment_paise' : 'principal_paise']:
+          depositAmountPaise,
+        annual_rate_pct: rateValue,
+        start_on: startValue,
+        tenure_months: tenureValue,
+        compounding_frequency: compoundingValue,
+        payout_frequency: payoutValue,
+      };
+      const summary = computeDepositSummary(details, depositCategory, today);
+      if (summary === null) {
+        setError(
+          'Check the deposit terms: the maturity value is too large or the terms are invalid.',
+        );
+        return;
+      }
+      const body: AssetCreateInput = {
+        category,
+        name: trimmedName,
+        invested_paise: summary.invested_paise,
+        acquired_on: startValue,
+        details,
+      };
+      if (owner) body.owner_allocations = { [owner]: 100 };
+      if (notes.trim()) body.notes = notes.trim();
+      setBusy(true);
+      setError(null);
+      try {
+        const created = await api.createAsset(body);
+        onCreated(created);
+      } catch (err) {
+        setError(errorMessage(err));
+        setBusy(false);
+      }
       return;
     }
     const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
@@ -902,7 +1030,10 @@ function AddAssetForm({
         starts rate history. For a business, the opening investment is the first ledger entry —
         add more capital, profit and withdrawals from its capital account. For NPS, EPF, stocks
         and mutual funds, the opening amount starts an investment account where you can log
-        monthly investments, redemptions and value updates.
+        monthly investments, redemptions and value updates. For FD and RD, enter the
+        deposit/installment amount, rate, start date and tenure to preview the maturity date,
+        maturity value and today's accrued value; uncheck Calculate from deposit terms to keep
+        a manual value instead.
       </p>
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
@@ -911,7 +1042,14 @@ function AddAssetForm({
               id="asset-category"
               className="input"
               value={category}
-              onChange={(event) => setCategory(event.target.value as AssetCategory)}
+              onChange={(event) => {
+                const next = event.target.value as AssetCategory;
+                setCategory(next);
+                if (next === 'fd' || next === 'rd') {
+                  setUseDepositTerms(true);
+                  if (next === 'rd') setDepositPayout('cumulative');
+                }
+              }}
             >
               {ASSET_CATEGORIES.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -994,6 +1132,41 @@ function AddAssetForm({
               idPrefix="asset-metal"
             />
           )}
+          {isDeposit && (
+            <DepositFields
+              category={depositCategory}
+              useTerms={useDepositTerms}
+              onUseTermsChange={(value) => {
+                setUseDepositTerms(value);
+                setError(null);
+                if (!value && depositPreview) {
+                  setInvested(paiseToRupeesInput(depositPreview.invested_paise));
+                  setCurrent(paiseToRupeesInput(depositPreview.current_value_paise));
+                  if (depositStartOn) setAcquiredOn(depositStartOn);
+                }
+              }}
+              amount={depositAmount}
+              onAmountChange={setDepositAmount}
+              rate={depositRate}
+              onRateChange={setDepositRate}
+              startOn={depositStartOn}
+              onStartOnChange={setDepositStartOn}
+              tenureMonths={depositTenure}
+              onTenureMonthsChange={setDepositTenure}
+              compounding={depositCompounding}
+              onCompoundingChange={setDepositCompounding}
+              payout={depositCategory === 'rd' ? 'cumulative' : depositPayout}
+              onPayoutChange={(value) => {
+                setDepositPayout(value);
+                if (value === 'periodic') setDepositCompounding('simple');
+              }}
+              summary={depositPreview}
+              maturityOnPreview={depositMaturityPreview}
+              idPrefix="asset-deposit"
+              disabled={busy}
+            />
+          )}
+          {!isDepositTerms && (
           <Field
             label={
               isRealEstate
@@ -1038,7 +1211,8 @@ function AddAssetForm({
               autoComplete="off"
             />
           </Field>
-          {!isMetal && !isJewellery && !isBusiness && !isCash && (
+          )}
+          {!isMetal && !isJewellery && !isBusiness && !isCash && !isDepositTerms && (
             <Field
               label="Current value (₹)"
               htmlFor="asset-current"
@@ -1140,7 +1314,7 @@ function AddAssetForm({
               </Field>
             </>
           )}
-          {!isCash && (
+          {!isCash && !isDepositTerms && (
             <Field
               label={
                 isBusiness
@@ -1240,6 +1414,26 @@ function AddAssetForm({
             )}
             {rateEntered && computedRateValue === null && (
               <> · Enter a valid area and rate to calculate the current value.</>
+            )}
+          </p>
+        )}
+        {isDepositTerms && (
+          <p className="hint form-hint">
+            {depositPreview ? (
+              <>
+                <strong>Current value: {formatInr(depositPreview.current_value_paise)}</strong> as
+                of today ·{' '}
+                <strong>Maturity value: {formatInr(depositPreview.maturity_value_paise)}</strong>{' '}
+                on {formatShortDate(depositPreview.maturity_on)} · Invested{' '}
+                {formatInr(depositPreview.invested_paise)}
+                {depositPreview.kind === 'rd' &&
+                  ` (${depositPreview.installments_paid} of ${depositPreview.installments_total} installments paid)`}
+                {depositPreview.payout_frequency === 'periodic' &&
+                  ` · Interest paid out over term ${formatInr(depositPreview.total_interest_paise)}; excluded from current value`}
+                .
+              </>
+            ) : (
+              'Enter valid deposit terms to preview the maturity date, current accrued value and maturity value.'
             )}
           </p>
         )}

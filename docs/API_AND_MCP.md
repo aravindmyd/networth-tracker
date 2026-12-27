@@ -280,6 +280,97 @@ validation. The SPA Add/Edit forms and Asset detail Property rate panel expose t
 inputs, computed value preview, validation, same-date note preservation and newest-first
 rate history.
 
+
+### FD and RD term deposits
+
+Fixed deposits (`category: "fd"`) and recurring deposits (`category: "rd"`) support
+server-computed maturity and accrued values from optional `details` terms (no schema migration):
+
+```sh
+# Cumulative FD: principal, annual rate, start date, tenure months, optional frequencies
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{
+    "category": "fd",
+    "name": "SBI FD",
+    "details": {
+      "principal_paise": 10000000,
+      "annual_rate_pct": "7.25",
+      "start_on": "2026-01-01",
+      "tenure_months": 12,
+      "compounding_frequency": "quarterly",
+      "payout_frequency": "cumulative"
+    }
+  }'
+# -> current_value_paise/invested_paise are server-calculated as of business today;
+#    deposit_summary carries maturity_on, maturity_value_paise, accrued interest, progress/status.
+
+# RD: monthly installment; first installment due on start_on, standard quarterly compounding
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{
+    "category": "rd",
+    "name": "Post Office RD",
+    "details": {
+      "monthly_installment_paise": 500000,
+      "annual_rate_pct": "7",
+      "start_on": "2026-06-01",
+      "tenure_months": 12
+    }
+  }'
+```
+
+- **Details fields**: `principal_paise` (FD) or `monthly_installment_paise` (RD) positive integer
+  paise (≤9×10^15); `annual_rate_pct` 0–100 with up to 4 decimals (canonical string returned);
+  `start_on` ISO date not in the future; `tenure_months` 1–600 and derived `maturity_on` via
+  calendar month-end clamping (`add_months`), or `maturity_on` supplied if it matches a
+  whole-month offset from `start_on`; `compounding_frequency`
+  `simple|annual|half_yearly|quarterly` (default) `|monthly`; `payout_frequency`
+  `cumulative` (default) or `periodic` (non-cumulative FD only, requires simple compounding;
+  RD must be cumulative). Other details keys are preserved. Omit all term keys for legacy
+  manual mode.
+- **Formulas** (ACT/365, Decimal half-up paise, capped at maturity after maturity):
+  FD cumulative/simple `maturity = principal × factor(days(start,maturity))`,
+  `current = min(principal × factor(days(start,today)), maturity)` where compound factor =
+  `(1 + r/(100×n))^(n×days/365)` and simple = `1 + r/100 × days/365`. Periodic payout FD
+  keeps `current = maturity payout = principal` (paid-out interest excluded) and reports
+  `total_interest_paise` (simple interest over term). RD `maturity = Σ installment ×
+  factor(days(due,maturity))`, `current = Σ_paid installment × factor(days(due,today))`
+  capped at maturity; `installments_paid` counts due dates ≤ today (first on start date);
+  `invested_paise = installments_paid × installment`, `total_committed_paise = installment ×
+  tenure_months`; RD `progress_pct` = elapsed/total days.
+- **Server-authoritative output**: `current_value_paise` omitted/`0` or exact computed value
+  accepted on create/update; a divergent manual value returns `400`; `invested_paise` and
+  `acquired_on` (mirroring `start_on`) are derived server-side; `valuation_on` is `null` (the
+  asset values as of today and never appears stale). `AssetOut.deposit_summary` is returned on
+  detail/create/update and lists (scaled to member share in owner/custom-view rows for
+  non-business assets); `current_value_paise`, `invested_paise`, net worth, snapshots, XIRR
+  (including archived deposits), disposal cost basis and JSON/CSV exports all use the
+  effective accrued values computed on read (no GET side effects; create/update persist
+  refreshed values). Manual `POST /assets/{id}/valuations` is rejected for term deposits, and
+  term-driven FD/RD are excluded from monthly valuation/stale reminders (legacy manual FD/RD
+  still receive them; persisted valuation reminders resolve when an asset becomes term-driven).
+- **Update/legacy rules**: `PATCH details` merges supplied keys and explicit `null` clears
+  them (switching FD↔RD auto-drops the other amount key; changing start/tenure recomputes
+  maturity); partial clearing that leaves incomplete terms returns `400`; clearing all term
+  keys returns to manual FD/RD mode and freezes today's effective accrued current/invested
+  values unless the caller supplies explicit manual replacements (`valuation_on=today`).
+  Far-future start/tenure calendar overflow returns `400` (never 500) on create/PATCH/JSON/
+  CSV import; valid years 0001–0099 are accepted. Category switches into `fd`/`rd` validate
+  stored details (malformed terms `400`) and recompute, rejecting divergent manual values;
+  switching out retains terms/manual value (the Edit UI preserves them too). Archived edits
+  recompute accrued values; sold term deposits keep `current_value_paise=0`, summary
+  `status="sold"`, reject `details`/`current_value_paise`/`valuation_on` PATCH keys
+  (including explicit `null`) and reject category changes while metadata edits remain
+  allowed; RD disposal cost basis uses effective invested as of the disposal `on` date.
+  Legacy FD/RD without terms keep manual values, `deposit_summary=null` and manual
+  valuations unchanged. JSON import validates/normalizes terms, recomputes active/archived
+  values (so older backups with stale values restore at today's accrual), requires 0 for sold
+  term deposits, and preserves legacy manual rows; CSV import uses the asset service (row/
+  column errors for invalid `details` or divergent `current_value_paise`). MCP `get_asset`/
+  `list_assets` include effective values and `deposit_summary`; `list_assets` sorts by
+  effective current value.
+
 More examples (business/investment ledgers, loans, insurance, income, metal rates) are in
 [`VALIDATION.md`](VALIDATION.md#manual-api-smoke-test). Note that the example password there
 is `WealthLedger#2026`; the old short demo password is no longer accepted for new accounts.
@@ -885,10 +976,10 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=jothi
 - **Tools and resources:** see [`LLD.md` §8](LLD.md#8-mcp-server-mcp). Read tools:
   `get_net_worth`, `list_assets`, `get_asset`, `list_loans`, `get_loan`,
   `list_transactions`. Write tools: `create_asset` (accepts optional `details`; category
-  includes `jewellery`), `record_valuation`, `dispose_asset`, `create_loan`,
+  includes `jewellery`, `fd`, `rd`), `record_valuation`, `dispose_asset`, `create_loan`,
   `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
   `wealth://household/summary`; templates `wealth://assets/{asset_id}` and
-  `wealth://loans/{loan_id}`. Asset serializers include `details`. Asset images are REST-only.
+  `wealth://loans/{loan_id}`. Asset serializers include `details`, effective FD/RD values and `deposit_summary`. Asset images are REST-only.
 - **Current limitations:** newer features (investment and business ledgers, insurance,
   income, views) are not all exposed through MCP. Settings → Agent access manages MCP OAuth
   grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at

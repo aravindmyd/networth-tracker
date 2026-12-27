@@ -106,7 +106,7 @@ async def list_assets(
             .scalars()
             .all()
         )
-        return [_asset_dict(a) for a in rows]
+        return _present_assets(rows)
 
 
 @server.tool()
@@ -197,10 +197,13 @@ async def create_asset(
 ) -> dict:
     """Add an asset.
 
-    category: business, real_estate, nps, epf, gold, silver, jewellery, stocks, mutual_funds, bank, cash, other.
+    category: business, real_estate, nps, epf, fd, rd, gold, silver, jewellery, stocks, mutual_funds, bank, cash, other.
     Jewellery requires details with metal_type (gold/silver/platinum), quality, weight_gms;
     invested_paise is the optional buy price and acquired_on the optional purchase date.
     Its current value is computed from live metal rates.
+    FD/RD accepts deposit terms in details (principal_paise or monthly_installment_paise,
+    annual_rate_pct, start_on, tenure_months/maturity_on, optional compounding_frequency and
+    payout_frequency); current value, invested_paise and maturity value are server-computed.
     For OAuth tokens household_id is optional and bound to the token household.
     """
     auth = require_tool_scope(ctx, "create_asset")
@@ -397,6 +400,13 @@ async def loan_resource(loan_id: int, ctx: Context) -> str:
 # --- Serializers ---
 
 
+def _present_assets(rows: list[Asset]) -> list[dict]:
+    """Serialize assets and sort by effective current value (FD/RD accrue on read)."""
+    payloads = [_asset_dict(asset) for asset in rows]
+    payloads.sort(key=lambda row: (-int(row["current_value_paise"]), int(row["id"])))
+    return payloads
+
+
 def _asset_dict(asset: Asset) -> dict:
     presented = assets_service.present_asset(asset)
     return {
@@ -405,8 +415,8 @@ def _asset_dict(asset: Asset) -> dict:
         "name": asset.name,
         "owner_allocations": asset.owner_allocations,
         "acquired_on": asset.acquired_on.isoformat() if asset.acquired_on else None,
-        "invested_paise": asset.invested_paise,
-        "current_value_paise": asset.current_value_paise,
+        "invested_paise": presented.invested_paise,
+        "current_value_paise": presented.current_value_paise,
         "current_value_available": presented.current_value_available,
         "valuation_message": presented.valuation_message,
         "monthly_investment_paise": asset.monthly_investment_paise,
@@ -416,6 +426,11 @@ def _asset_dict(asset: Asset) -> dict:
         "valuation_stale": presented.valuation_stale,
         "notes": asset.notes,
         "details": asset.details or {},
+        "deposit_summary": (
+            presented.deposit_summary.model_dump(mode="json")
+            if presented.deposit_summary is not None
+            else None
+        ),
     }
 
 

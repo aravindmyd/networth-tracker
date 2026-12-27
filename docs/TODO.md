@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (issue #71 Assets filtered XIRR and signed gain/loss summary; earlier: docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
+**Last updated:** 2026-12-26 (issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; earlier: docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -14,7 +14,7 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   TypeScript + Vite SPA, MCP Streamable HTTP server at `/mcp/`.
 - Domain + REST features: net worth, assets (including real estate cost fields plus area ×
   current rate per sq.ft. valuation and dated rate history, gold/silver
-  by grams + purity, Bank/Cash split), loans (EMI schedules, payments, prepayments, closing,
+  by grams + purity, Bank/Cash split, FD/RD term deposits with server-computed maturity/accrued values and legacy manual fallback), loans (EMI schedules, payments, prepayments, closing,
   gold loans with dates/rate, edit, quick "Mark EMI paid", safe removal of the latest
   recorded payment with balance recalculation, progress, filters), insurance,
   income, history/snapshots/activity, owners, global owner filter, custom views, business
@@ -56,8 +56,10 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **550 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary Node tests). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
+- Verification baseline: **597 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit Node tests). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
+  codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
+  existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON (no migration).
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
   existing `agent_tokens` table (no migration); per-member investment sub-ledgers are derived on read (no migration); filtered Assets XIRR endpoint is derived on read (no migration).
 
@@ -99,9 +101,10 @@ Remaining priority:
 3. **Auth/security follow-ups** (user invites/multiple logins per household; TOTP 2FA
    deferred; forced rotation for legacy weak passwords; shared rate-limit store; repository
    settings for Dependabot alerts/security updates and optional Code Scanning)
-4. **Asset-depth & loan gaps** (units/NAV, RD/FD fields, bank/cash ledgers, per-sq.ft. rate is
-   built, partial disposals, attachments; owner-split editing and derived per-member investment
-   sub-ledgers are built; per-entry historical owner attribution remains unbuilt)
+4. **Asset-depth & loan gaps** (units/NAV, bank/cash ledgers, partial disposals, attachments;
+   owner-split editing, real-estate rate valuation, FD/RD term fields/maturity calculations and
+   derived per-member investment sub-ledgers are built; per-entry historical owner attribution
+   remains unbuilt)
 5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
    `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
@@ -349,8 +352,7 @@ These are acknowledged gaps in the current model/UI (see `docs/LLD.md` roadmap a
 - [ ] **Stocks & mutual funds: units + NAV** (currently only rupee ledger; no quantity/NAV
   tracking). Add quantity/unit fields and transactions or valuation inputs; compute value as
   units × NAV where appropriate while keeping the existing rupee ledger working/backfilled.
-- [ ] **RD/FD fields** (categories exist; add principal, rate, start/maturity dates, interest
-  compounding/payout and maturity value fields) and category-specific forms/calculations.
+- [x] **FD/RD fields and maturity calculations** (issue #33, no migration): details JSON stores principal (FD) or monthly installment (RD), annual rate, start/tenure/maturity date, compounding and payout frequencies; pure `domain/deposits.py` validates terms (Decimal half-up, ACT/365, calendar add_months) and computes maturity value, today's accrued/current value and invested amount (FD principal; RD paid installments), with RD annuity-style installment accrual, FD cumulative/simple/periodic payout rules, legacy manual fallback, merge PATCH + explicit-null clearing/return to manual (freezes today's effective values), server-authoritative create/update (divergent current 400), sold/archived handling (sold locks category, disposal on-date cost basis), read-time accrual in net worth/owner+custom views/snapshots/XIRR (active+archived)/JSON+CSV exports, reminder exemption for term deposits while legacy gets reminders, far-future calendar overflow validation, JSON/CSV import validation/recompute, MCP serializer/list ordering, shared Python-generated vectors consumed by Node, Add/Edit conditional fields with shared BigInt preview (periodic overflow cap) + category-switch retention + Asset detail summary panel/progress, 38 domain + 8 integration + 1 reminder + 10 Node tests and headless Chromium 73/73 checks (axe 0).
 - [ ] **Bank account transaction tracking / cash ledger** (opening balance, transactions,
   reconciliation; current Bank/Cash assets are balances only).
 - [x] **Real estate current rate per sq.ft.** (built without a migration in `assets.details` JSON): optional `area_sqft` + `rate_paise_per_sqft` (positive integer paise) make `current_value_paise = round_half_up(area × rate)` authoritative server-side on create/update; `current_value_paise` omitted/0 or exact match is accepted on both create/PATCH, divergent values and manual valuations are rejected while rate-driven, future `valuation_on` is rejected for rate-driven create/update (including switching from another category with a stored future date), and legacy assets without a rate keep manual current values/valuations. Real-estate `PATCH details` merges supplied keys with explicit `null` clearing (area-only edits preserve rate/cost fields; clearing rate returns to manual with history retained); category switches into real estate re-validate stored details (malformed rate fields reject) and recompute from stored details. Optional dated `rate_history` (`{on, rate_paise_per_sqft, note?}`) is validated/normalized (≤500 entries, unique non-future dates sorted by server, notes ≤200 chars, area ≤10,000,000 with ≤6 decimals, rate 1–1,000,000,000 paise, computed value ≤9e15 paise) and automatically seeded/upserted on create/rate/date change; same-date replaces and preserves notes, area/metadata edits preserve history, and the 500-entry cap rejects over-cap explicit payloads or automatic appends without partial writes (UI stops trimming). Rate/area/date changes append `asset_valuations` (`source="rate"`) and audit `asset.updated` + `asset.valued` for active **and archived** assets; sold rate-driven assets stay `current_value_paise = 0`, reject `details`/`current_value_paise`/`valuation_on` PATCH keys including explicit null (metadata-only edits allowed via API and SPA sold Edit form), and export/import preserves/requires 0. Asset PATCH uses PostgreSQL `SELECT ... FOR UPDATE` (compiled lock test only; no live PG). UI: Add/Edit rate input with read-only exact computed current value/live hint and explicit-null clearing; Asset detail shows area/current rate/rate valuation plus a Property rate panel (rate/date/note, live preview, validation/busy states, same-date note preservation, date reset after save, cap error) and newest-first Rate history; sold assets have metadata-only Edit with locked fields hidden/explained; legacy assets keep the manual valuation form and area-less properties show guidance. JSON/CSV export/import/templates carry rate/history details with sold/legacy compatibility (older backups with no rate fields preserve raw details/manual values; CSV rows stay strictly validated through the asset service). Covered by 33 domain unit tests + 19 integration tests + 10 `npm run test:realestate` Node tests and headless Chromium 60/60 checks at 1440/390px (axe 0). Follow-ups still open: automatic market-rate lookup/benchmarking, per-rate historical asset snapshots beyond the valuation rows appended on change, deleting/editing arbitrary older rate-history rows in the UI (the detail panel adds/corrects a dated entry; removal at cap requires API/import replacement).

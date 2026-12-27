@@ -211,6 +211,7 @@ npm run test:realestate  # real-estate area × rate BigInt/limits/note/history t
 npm run test:classes  # asset class labels, defaults, group mappings, prototype-key and shared-fixture parity tests (Node)
 npm run test:ledger  # member investment sub-ledger helper tests (selection, ownership notices, XIRR coverage) (Node)
 npm run test:summary  # Assets summary filter/search, signed gain/loss (incl. no-buy-price jewellery) and XIRR card helpers (Node)
+npm run test:deposits  # FD/RD deposit formulas/preview BigInt tests (Node)
 npm run preview      # serve dist on :4173 with proxy
 ```
 
@@ -416,7 +417,7 @@ installer fallbacks, and unit-test the installer `.env` helpers without requirin
 
 - **backend:** Python 3.12, `uv sync --extra dev`, `ruff check .`, `mypy src`,
   `pytest -q`.
-- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
+- **frontend:** Node 22, `npm ci`, `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
 - **package:** `uv build` and verifies the wheel bundles the SPA (including stamped `sw.js`, manifest, offline page and SVG/PNG/maskable/apple-touch/favicon icons), migrations and CLI.
 - **docker:** builds the Docker image (no push) to catch Dockerfile/Compose regressions.
 
