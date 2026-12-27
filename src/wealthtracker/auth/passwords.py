@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from argon2 import PasswordHasher, Type
 
-PASSWORD_MIN_LENGTH = 12
-PASSWORD_MAX_LENGTH = 128
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_LENGTH = 20
 
 # Explicit Argon2id baseline (64 MiB, 3 passes, 4 lanes, 16-byte salt, 32-byte hash).
 _hasher = PasswordHasher(
@@ -41,7 +41,7 @@ def validate_password_strength(
 ) -> None:
     """Raise ValueError when a new password does not meet the policy.
 
-    Policy favours length: 12–128 characters, not blank/padded, at least 5 distinct characters,
+    Policy favours length: 8–20 characters, not blank/padded, at least 5 distinct characters,
     not in a small common-password list, and not containing the user's email local part or name.
     Existing users with older shorter passwords can still sign in; the policy applies to new
     registrations and password changes.

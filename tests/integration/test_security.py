@@ -44,10 +44,10 @@ def csrf(client) -> dict[str, str]:
 
 def test_password_policy_validator():
     validate_password_strength(STRONG_PASSWORD, email="a@example.com", name="Aravindh")
-    with pytest.raises(ValueError, match="at least 12"):
-        validate_password_strength("Short#2026")
-    with pytest.raises(ValueError, match="at most 128"):
-        validate_password_strength("A#1" + "x" * 130)
+    with pytest.raises(ValueError, match="at least 8"):
+        validate_password_strength("Short#1")
+    with pytest.raises(ValueError, match="at most 20"):
+        validate_password_strength("A#1" + "x" * 18)
     with pytest.raises(ValueError, match="stronger"):
         validate_password_strength("password1234")
     with pytest.raises(ValueError, match="more variety"):
@@ -76,9 +76,9 @@ def test_password_fields_are_masked_in_models():
 
 
 async def test_register_password_policy_and_existing_short_password_login(client, session: AsyncSession):
-    short = await register(client, password="Short#2026")
+    short = await register(client, password="Short#1")
     assert short.status_code == 422
-    too_long = await register(client, password="A#1" + "x" * 130)
+    too_long = await register(client, password="A#1" + "x" * 18)
     assert too_long.status_code == 422
     common = await register(client, email="common@example.com", password="password1234")
     assert common.status_code == 400

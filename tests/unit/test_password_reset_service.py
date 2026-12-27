@@ -153,7 +153,7 @@ def test_password_reset_payload_masks_new_password():
     assert payload.token == RAW_TOKEN
 
 
-@pytest.mark.parametrize("password", ["Short#2026", "A#1" + "x" * 130])
+@pytest.mark.parametrize("password", ["Short#1", "A#1" + "x" * 18])
 def test_password_reset_confirm_schema_enforces_length(password):
     from pydantic import ValidationError
 

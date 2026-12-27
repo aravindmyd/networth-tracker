@@ -657,8 +657,8 @@ Not exposed: hard delete, import/export, settings, user/token management.
 
 **Full security documentation: `docs/SECURITY.md`.** The web-session baseline is built:
 - Email + password; **Argon2id** (time=3, memory=64 MiB, parallel=4); secrets masked via Pydantic
-  `SecretStr`; password fields 12–128 chars for new registrations/changes (existing short
-  passwords can still log in); common/name/email containment checks; rehash on login if needed;
+  `SecretStr`; password fields 8–20 chars for new registrations/changes (existing shorter or
+  longer passwords can still log in up to 128 chars); common/name/email containment checks; rehash on login if needed;
   dummy-hash verify for unknown users; login failed-attempt throttling per IP+email
   (sliding window; shared Redis store when `WT_RATE_LIMIT_REDIS_URL` is set, otherwise
   bounded in-process LRU/timestamp-cap fallback; atomic Lua using Redis `TIME` + TTL cleanup
@@ -871,7 +871,7 @@ async def send_password_reset_email(settings, *, to, link, ttl_minutes, transpor
 # (response does not await the provider; crash may leave audit pending). Unconfigured email or
 # no trusted base URL creates no token and records a skipped audit. Reset links use
 # WT_PUBLIC_BASE_URL (mandatory in prod) or a loopback-only dev fallback. Confirm validates
-# expiry/single-use under a row lock, enforces the 12–128 password policy, revokes all sessions,
+# expiry/single-use under a row lock, enforces the 8–20 password policy, revokes all sessions,
 # other unused reset tokens, OAuth/MCP tokens and pending OAuth codes, and audits
 # auth.password_reset_completed (no actor/email/token data). Normal change_password aligns by
 # revoking OAuth grants/pending codes too.

@@ -78,11 +78,11 @@ See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
 | `WT_API_RATE_LIMIT_MAX_REQUESTS` | `600` | General `/api/v1` + `/mcp/` request limit per window (0–10,000; `0` disables this general limiter; dedicated login/reset/OAuth limits still apply). Always enforced pre-auth per normalized client IP (IPv4/IPv6) for all API/MCP paths including dedicated/trailing-slash variants, plus a per-verified-credential bucket after authentication (arbitrary Authorization headers never create a bucket). Returns 429 + `Retry-After`. |
 | `WT_API_RATE_LIMIT_WINDOW_SECONDS` | `60` | General API/agent rate-limit window seconds (1–3600). |
 
-Password policy (fixed in code): new/changed passwords must be 12–128 characters, not
+Password policy (fixed in code): new/changed passwords must be 8–20 characters, not
 padded with whitespace, have at least 5 distinct characters, not be common, and not contain
-the user's name or email local part. Existing shorter passwords can still sign in until they
-are changed or reset. The same policy applies to passwords set through the password-reset
-confirm endpoint.
+the user's name or email local part. Existing shorter or longer passwords can still sign in
+until they are changed or reset. The same policy applies to passwords set through the
+password-reset confirm endpoint.
 
 Password reset is public on the API (`POST /api/v1/auth/password-reset/request` and
 `/confirm`); cross-site `Origin` headers are still rejected, while the double-submit CSRF

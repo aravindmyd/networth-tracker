@@ -272,12 +272,12 @@ function ChangePasswordSection() {
       setError('Enter your current password.');
       return;
     }
-    if (newPassword.length < 12) {
-      setError('Use at least 12 characters for the new password.');
+    if (newPassword.length < 8) {
+      setError('Use at least 8 characters for the new password.');
       return;
     }
-    if (newPassword.length > 128) {
-      setError('Use at most 128 characters for the new password.');
+    if (newPassword.length > 20) {
+      setError('Use at most 20 characters for the new password.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -310,7 +310,7 @@ function ChangePasswordSection() {
     <section className="section" id="change-password">
       <h2 className="serif">Change password</h2>
       <p className="section-intro muted">
-        Use 12–128 characters and avoid your name, email, or common passwords. Changing your
+        Use 8–20 characters and avoid your name, email, or common passwords. Changing your
         password signs out all other sessions; this device stays signed in.
       </p>
       <form className="form settings-form" onSubmit={handleSubmit} noValidate>
@@ -328,14 +328,14 @@ function ChangePasswordSection() {
         <Field
           label="New password"
           htmlFor="new-password"
-          hint="12–128 characters. Avoid your name, email, or common passwords."
+          hint="8–20 characters. Avoid your name, email, or common passwords."
         >
           <input
             id="new-password"
             className="input"
             type="password"
             autoComplete="new-password"
-            maxLength={128}
+            maxLength={20}
             value={newPassword}
             onChange={(event) => setNewPassword(event.target.value)}
           />
@@ -346,7 +346,7 @@ function ChangePasswordSection() {
             className="input"
             type="password"
             autoComplete="new-password"
-            maxLength={128}
+            maxLength={20}
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
           />

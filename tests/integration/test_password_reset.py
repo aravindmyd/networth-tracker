@@ -356,12 +356,12 @@ async def test_confirm_rejects_expired_invalid_and_weak_passwords(client, monkey
     assert "stronger" in weak.json()["detail"]
     short = await client.post(
         "/api/v1/auth/password-reset/confirm",
-        json={"token": token, "new_password": "Short#2026"},
+        json={"token": token, "new_password": "Short#1"},
     )
     assert short.status_code == 422
     too_long = await client.post(
         "/api/v1/auth/password-reset/confirm",
-        json={"token": token, "new_password": "A#1" + "x" * 130},
+        json={"token": token, "new_password": "A#1" + "x" * 18},
     )
     assert too_long.status_code == 422
     contains_name = await client.post(
@@ -508,7 +508,7 @@ async def test_reset_endpoints_origin_checked_and_csrf_exempt(client, monkeypatc
     assert confirm_same_origin.json()["detail"] == INVALID_DETAIL
 
 
-@pytest.mark.parametrize("password", ["", "Short#2026", "A#1" + "x" * 130])
+@pytest.mark.parametrize("password", ["", "Short#1", "A#1" + "x" * 18])
 async def test_confirm_password_schema_validation(client, monkeypatch, password):
     await register(client)
     token, _link = await request_token(client, monkeypatch)

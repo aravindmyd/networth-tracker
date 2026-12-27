@@ -120,14 +120,14 @@ export default function AcceptInvitePage() {
               <Field
                 label="Password"
                 htmlFor="accept-password"
-                hint="12–128 characters. Avoid your name, email, or common passwords."
+                hint="8–20 characters. Avoid your name, email, or common passwords."
               >
                 <input
                   id="accept-password"
                   className="input"
                   type="password"
                   autoComplete="new-password"
-                  maxLength={128}
+                  maxLength={20}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                 />
@@ -138,7 +138,7 @@ export default function AcceptInvitePage() {
                   className="input"
                   type="password"
                   autoComplete="new-password"
-                  maxLength={128}
+                  maxLength={20}
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
                 />

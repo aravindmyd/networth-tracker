@@ -394,7 +394,8 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
-    password: SecretStr = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+    # Kept tolerant of legacy >20-char passwords (up to previous 128 cap) so existing users aren't locked out.
+    password: SecretStr = Field(min_length=1, max_length=128)
 
 
 class PasswordResetRequest(BaseModel):
@@ -686,7 +687,8 @@ class CustomViewOut(BaseModel):
 
 
 class PasswordChange(BaseModel):
-    current_password: SecretStr = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+    # Kept tolerant of legacy >20-char passwords (up to previous 128 cap) so existing users can still change them.
+    current_password: SecretStr = Field(min_length=1, max_length=128)
     new_password: SecretStr = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
 
 

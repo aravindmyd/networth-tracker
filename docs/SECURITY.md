@@ -40,12 +40,13 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 ### Password storage and policy
 - Argon2id via `argon2-cffi`, explicit parameters: time_cost=3, memory_cost=65536 (64 MiB),
   parallelism=4, hash_len=32, salt_len=16 (`auth/passwords.py`).
-- New registrations and password changes require: 12–128 characters, no leading/trailing
+- New registrations and password changes require: 8–20 characters, no leading/trailing
   whitespace, at least 5 distinct characters, not in a small common-password list, and not
   containing the user's name or email local part (4+ chars). Pydantic enforces length limits
   (422); policy failures return 400 with a user-facing message.
-- **Existing accounts with older shorter passwords can still sign in** (login has only a
-  1–128 length check); new policy applies to new registrations and password changes.
+- **Existing accounts with older shorter or longer passwords can still sign in** (login and
+  current-password fields keep a 1–128 length check); new policy applies to new registrations,
+  password changes, resets and invites.
 - Hashes are transparently re-hashed with current parameters on successful login when
   `needs_rehash` is true.
 - Unknown-user login verifies against a dummy Argon2id hash so failed-login timing does not
@@ -140,7 +141,7 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   user row and revoke pending reset tokens, so issuance/confirmation serializes with
   revocation on PostgreSQL; SQLite ignores `FOR UPDATE` and serializes writes (verified by
   SQL compile/behavior tests, not a live multi-worker PG race test).
-- **Confirmation and credential revocation:** new passwords follow the full 12–128 char
+- **Confirmation and credential revocation:** new passwords follow the full 8–20 char
   policy plus common/name/email checks; policy errors happen before the token is consumed.
   Success hashes the new password with Argon2id, marks the token used in the same
   transaction as revoking **all** active sessions (forcing re-login), all unrevoked OAuth/MCP
