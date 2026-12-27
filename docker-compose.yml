@@ -9,7 +9,7 @@
 #   # create .env with WT_DOMAIN, WT_HTTPS_PORT, WT_SECRET_KEY, POSTGRES_PASSWORD ...
 #   docker compose up -d
 #
-# The app image is pulled from Docker Hub by default (aravindmyd/wealth-tracker).
+# The app image is pulled from Docker Hub by default (aravindmdy/wealth-tracker).
 # Use the GHCR mirror instead by setting WT_IMAGE=ghcr.io/aravindmyd/networth-tracker in .env.
 # Build from source (cloned repository):
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
@@ -72,7 +72,7 @@ x-app-env: &app-env
 services:
   app:
     # Docker Hub by default; set WT_IMAGE=ghcr.io/aravindmyd/networth-tracker for the GHCR mirror.
-    image: ${WT_IMAGE:-aravindmyd/wealth-tracker}:${WT_VERSION:-latest}
+    image: ${WT_IMAGE:-aravindmdy/wealth-tracker}:${WT_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       db:

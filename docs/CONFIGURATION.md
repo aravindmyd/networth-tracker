@@ -206,7 +206,7 @@ automatically). They are not needed by a bare Python process.
 | `WT_HTTPS_PORT` | `8443` | Host port mapped to Caddy HTTPS (use `443` for public ACME domains). |
 | `WT_APP_PORT` | `8000` | Loopback-only raw app port (`127.0.0.1:$WT_APP_PORT`). Useful for debugging or an external reverse proxy; not for browser login over plain HTTP. |
 | `WT_TLS_INTERNAL` | empty | Set `1` to force Caddy's internal CA for private/LAN hostnames (auto for localhost and IPs). |
-| `WT_IMAGE` | `aravindmyd/wealth-tracker` | Container image repository (without tag) pulled by `docker-compose.yml`. Defaults to Docker Hub, which is pullable only after the maintainer creates the public repo/adds secrets and `.github/workflows/publish.yml` completes a publish; until then override with `ghcr.io/aravindmyd/networth-tracker` or build from source. `docker-compose.build.yml` overrides it with a local build. |
+| `WT_IMAGE` | `aravindmdy/wealth-tracker` | Container image repository (without tag) pulled by `docker-compose.yml`. Defaults to Docker Hub, which is pullable only after the maintainer creates the public repo/adds secrets and `.github/workflows/publish.yml` completes a publish; until then override with `ghcr.io/aravindmyd/networth-tracker` or build from source. `docker-compose.build.yml` overrides it with a local build. |
 | `WT_VERSION` | `latest` | Image tag appended to `WT_IMAGE` (published by `.github/workflows/publish.yml`: `latest` only on `main`; a git tag `vX.Y.Z` publishes image tag `X.Y.Z` plus `X.Y` and `sha-*` tags). Pin `WT_VERSION=0.1.0` with no leading `v`. `flavor: latest=false` on both metadata steps prevents `v*` tags from moving `latest`. |
 
 `docker-compose.yml` hard-codes the secure production environment for the app service
@@ -215,7 +215,7 @@ automatically). They are not needed by a bare Python process.
 passing through the settings listed in the file (`WT_APP_NAME`, `WT_SECRET_KEY`,
 `WT_MCP_*`, metal-rate settings, email reminder settings, auth throttle settings,
 `WT_ALLOWED_ORIGINS`, etc.).
-The app image reference is `${WT_IMAGE:-aravindmyd/wealth-tracker}:${WT_VERSION:-latest}`.
+The app image reference is `${WT_IMAGE:-aravindmdy/wealth-tracker}:${WT_VERSION:-latest}`.
 Existing `.env` files that only set `WT_VERSION` now pull from Docker Hub; set
 `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to keep using GHCR. `.github/workflows/publish.yml`
 publishes both registries; Docker Hub publishing is skipped with a notice until the

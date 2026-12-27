@@ -13,7 +13,7 @@ DEFAULT_INSTALL_DIR="/opt/wealth-tracker"
 DEFAULT_DOMAIN="localhost"
 DEFAULT_HTTPS_PORT="8443"
 DEFAULT_APP_PORT="8000"
-DEFAULT_IMAGE="aravindmyd/wealth-tracker"
+DEFAULT_IMAGE="aravindmdy/wealth-tracker"
 GHCR_IMAGE="ghcr.io/aravindmyd/networth-tracker"
 
 # Interactive prompts read from /dev/tty (see ask/confirm), so the script

@@ -429,7 +429,7 @@ and it has two independent jobs:
 - **`publish-ghcr`** logs in with the built-in `GITHUB_TOKEN`, extracts metadata for
   `ghcr.io/${{ github.repository }}` (job permission `packages: write`) and pushes `latest`
   from default-branch builds plus semver/`sha-*` tags.
-- **`publish-dockerhub`** pushes `aravindmyd/wealth-tracker` with `latest` on the default
+- **`publish-dockerhub`** pushes `aravindmdy/wealth-tracker` with `latest` on the default
   branch, semver tags (`X.Y.Z`, `X.Y`) and `sha-*` on `v*` tags, OCI labels (`title`,
   `description`, `source`, `url`, `licenses`) and manifest annotations including
   `org.opencontainers.image.version`.
@@ -440,12 +440,14 @@ move `latest` backwards on an older release tag; with `latest=false`, `latest` c
 from each job's explicit `type=raw,value=latest,enable={{is_default_branch}}` rule. Both jobs
 build `linux/amd64` images.
 
-Docker Hub secrets are mapped with step-level `env` only on the first gate step (which
+Docker Hub credentials are mapped with step-level `env` only on the first gate step (which
 checks that both are non-empty and writes `enabled=true|false` to `$GITHUB_OUTPUT`) and on
-the `docker/login-action` step (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`); there is no
-job-level credential env, no hard-coded value and no secret in any `if:` expression. All
-subsequent checkout/setup-buildx/login/metadata/push steps are guarded by
-`if: steps.gate.outputs.enabled == 'true'`. When either secret is missing, the gate writes a
+the `docker/login-action` step (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`). `DOCKERHUB_USERNAME`
+may be a repository secret or variable (`secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME`);
+`DOCKERHUB_TOKEN` must be a repository secret. There is no job-level credential env, no
+hard-coded value and no credential reference in any `if:` expression. All subsequent
+checkout/setup-buildx/login/metadata/push steps are guarded by
+`if: steps.gate.outputs.enabled == 'true'`. When either credential is missing, the gate writes a
 skip notice to the log and `$GITHUB_STEP_SUMMARY`, the remaining steps skip and the job
 stays green, so main builds and the GHCR job are unaffected. Actions follow the publish/CI
 convention of release-tag pins (Dependabot updates them) and checkouts disable persisted
@@ -454,7 +456,7 @@ daemon/credentials).
 
 **One-time maintainer setup (outside the repository):**
 
-1. Create the **public** Docker Hub repository `aravindmyd/wealth-tracker`. Docker Hub push
+1. Create the **public** Docker Hub repository `aravindmdy/wealth-tracker`. Docker Hub push
    does not create repositories automatically, so this must exist before the first publish.
 2. Create a Docker Hub personal access token for that repository with push permission:
    **Read & Write** (or `Read, Write, Delete` where scopes are split, so existing `latest`/tag
@@ -463,7 +465,7 @@ daemon/credentials).
    `DOCKERHUB_USERNAME` (`aravindmyd`) and `DOCKERHUB_TOKEN` (the token). Never commit these
    values, echo them, or put them in `if:` expressions.
 4. Push/merge to `main` or push a `v*` tag and verify both jobs. Until the repository exists,
-   the secrets are set and the first publish succeeds, the Compose default Docker Hub image
+   the credentials are set and the first publish succeeds, the Compose default Docker Hub image
    is not pullable, Docker Hub publishing is skipped, and the README pull-count/version
    badges have no live data (they are dynamic shields.io metrics and do not claim any
    pull/popularity figures). Until then use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker`
@@ -478,7 +480,7 @@ tested QEMU job is added, arm64 hosts (e.g. 64-bit Raspberry Pi) should build fr
 with `docker-compose.build.yml` (see [`DEPLOYMENT.md`](DEPLOYMENT.md)).
 
 Local users pull the Docker Hub image by default in `docker-compose.yml` once published
-(`WT_IMAGE=aravindmyd/wealth-tracker`; override with
+(`WT_IMAGE=aravindmdy/wealth-tracker`; override with
 `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for GHCR now, or use
 `docker-compose.build.yml` for local/arm64 source builds). Validation tests parse the
 workflow and Compose YAML, check `flavor: latest=false`, tags, step-level secret gating and
@@ -572,7 +574,7 @@ uvx pip-audit==2.10.1 --requirement "$AUDIT_REQ" \
 
 `.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` (using
 `GITHUB_TOKEN`, no extra secrets) and, when `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository
-secrets are configured, `aravindmyd/wealth-tracker` on Docker Hub (otherwise that independent
+secrets are configured, `aravindmdy/wealth-tracker` on Docker Hub (otherwise that independent
 job is skipped with a notice; see Container publishing above). Run the same checks locally with
 `just check` (plus `just docker-build` if Docker is available).
 
