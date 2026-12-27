@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   inviteEmailSummary,
+  inviteTokenFromHash,
   isOwnerRole,
   isValidEmail,
   resolveInviteLink,
+  stripInviteToken,
   validateAcceptInviteForm,
 } from '../src/invite.ts';
 
@@ -24,24 +26,24 @@ test('email validation', () => {
 test('invite link uses trusted absolute url when present and origin fallback otherwise', () => {
   assert.equal(
     resolveInviteLink('http://localhost:5173', {
-      accept_path: '/accept-invite?token=abc',
-      accept_url: 'https://wealth.example.com/accept-invite?token=abc',
+      accept_path: '/accept-invite#token=abc',
+      accept_url: 'https://wealth.example.com/accept-invite#token=abc',
     }),
-    'https://wealth.example.com/accept-invite?token=abc',
+    'https://wealth.example.com/accept-invite#token=abc',
   );
   assert.equal(
     resolveInviteLink('http://localhost:5173/', {
-      accept_path: '/accept-invite?token=abc',
-      accept_url: '/accept-invite?token=abc',
+      accept_path: '/accept-invite#token=abc',
+      accept_url: '/accept-invite#token=abc',
     }),
-    'http://localhost:5173/accept-invite?token=abc',
+    'http://localhost:5173/accept-invite#token=abc',
   );
   assert.equal(
     resolveInviteLink('http://localhost:5173', {
-      accept_path: 'accept-invite?token=abc',
+      accept_path: 'accept-invite#token=abc',
       accept_url: '',
     }),
-    'http://localhost:5173/accept-invite?token=abc',
+    'http://localhost:5173/accept-invite#token=abc',
   );
 });
 
@@ -64,7 +66,16 @@ test('invite email summaries describe sent, failed and skipped states without le
     email_detail: 'not_configured',
   });
   assert.match(skipped, /not configured/);
-  for (const text of [sent, failed, skipped]) assert.ok(!text.includes('token'));
+  const noBaseUrl = inviteEmailSummary({
+    email: 'a@example.com',
+    email_status: 'skipped',
+    email_detail: 'no_public_base_url',
+  });
+  assert.match(noBaseUrl, /public base URL/);
+  assert.doesNotMatch(noBaseUrl, /is not configured/);
+  for (const text of [sent, failed, skipped, noBaseUrl]) {
+    assert.ok(!text.includes('token'));
+  }
 });
 
 test('accept invite form validation', () => {
@@ -105,5 +116,29 @@ test('accept invite form validation', () => {
       confirmPassword: 'A#1' + 'x'.repeat(130),
     }) ?? '',
     /at most 128/,
+  );
+});
+
+
+test('invite token is read from the URL fragment and scrubbed safely', () => {
+  assert.equal(inviteTokenFromHash('#token=secret-token-value'), 'secret-token-value');
+  assert.equal(inviteTokenFromHash('token=encoded%2Btoken'), 'encoded+token');
+  assert.equal(inviteTokenFromHash('#'), '');
+  assert.equal(inviteTokenFromHash(''), '');
+  assert.equal(
+    stripInviteToken('http://localhost:5173/accept-invite#token=secret-token-value'),
+    '/accept-invite',
+  );
+  assert.equal(
+    stripInviteToken('http://localhost:5173/accept-invite?next=%2Fassets#token=secret&keep=1'),
+    '/accept-invite?next=%2Fassets#keep=1',
+  );
+  assert.equal(
+    stripInviteToken('http://localhost:5173/accept-invite?token=legacy&next=%2Fassets'),
+    '/accept-invite?next=%2Fassets',
+  );
+  assert.equal(
+    stripInviteToken('http://localhost:5173/accept-invite?next=%2Fassets#section'),
+    'http://localhost:5173/accept-invite?next=%2Fassets#section',
   );
 });

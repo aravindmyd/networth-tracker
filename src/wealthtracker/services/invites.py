@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 INVITE_PATH = "/accept-invite"
 INVALID_INVITE_DETAIL = "This invite link is invalid or has expired."
 INVITE_EMAIL_SUBJECT = "You're invited to a Wealth Tracker household"
+INVITE_CONFLICT_DETAIL = "An account or pending invite already exists for this email"
 VALID_ROLES = frozenset({"owner", "member"})
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -58,7 +59,9 @@ def invite_status(row: HouseholdInvite, now: datetime | None = None) -> str:
 
 
 def build_invite_path(raw_token: str) -> str:
-    return f"{INVITE_PATH}?token={quote(raw_token, safe='')}"
+    # Fragment keeps the one-time token out of HTTP request lines, proxy/server access logs
+    # and Referer headers; the SPA captures and scrubs it client-side.
+    return f"{INVITE_PATH}#token={quote(raw_token, safe='')}"
 
 
 def build_invite_link(base_url: str, raw_token: str) -> str:
@@ -130,15 +133,15 @@ async def create_invite(
         raise DomainError("A valid email is required")
     if role not in VALID_ROLES:
         raise DomainError("role must be owner or member")
-    household = await session.get(Household, household_id)
-    if household is None:
-        raise NotFoundError("household not found")
+    # Serialize same-household invite creation (and owner-set mutations) on the household row
+    # before duplicate checks so concurrent creates cannot both pass.
+    household = await accounts_service.lock_household_for_update(session, household_id)
 
     existing = await session.scalar(select(User).where(User.email == normalized))
     if existing is not None:
-        if existing.household_id == household_id:
-            raise ConflictError("A user with this email is already in this household")
-        raise ConflictError("An account with this email already exists")
+        # Uniform conflict detail avoids revealing whether the email belongs to another
+        # household or merely has a pending invite.
+        raise ConflictError(INVITE_CONFLICT_DETAIL)
 
     now = datetime.now(UTC)
     pending = await session.scalar(
@@ -151,7 +154,7 @@ async def create_invite(
         )
     )
     if pending is not None:
-        raise ConflictError("A pending invite already exists for this email")
+        raise ConflictError(INVITE_CONFLICT_DETAIL)
 
     raw_token = generate_token()
     expires_at = now + timedelta(hours=settings.invite_ttl_hours)
@@ -256,6 +259,24 @@ async def list_pending_invites(
     return list((await session.execute(query)).scalars().all())
 
 
+def revoke_invite_statement(
+    invite_id: int, household_id: int, revoked_at: datetime
+):
+    """Conditional pending-only revoke statement; a returned id means one row was revoked."""
+    return (
+        update(HouseholdInvite)
+        .where(
+            HouseholdInvite.id == invite_id,
+            HouseholdInvite.household_id == household_id,
+            HouseholdInvite.accepted_at.is_(None),
+            HouseholdInvite.revoked_at.is_(None),
+        )
+        .values(revoked_at=revoked_at)
+        .returning(HouseholdInvite.id)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def revoke_invite(
     session: AsyncSession,
     household_id: int,
@@ -263,26 +284,42 @@ async def revoke_invite(
     *,
     actor: str | None = None,
 ) -> HouseholdInvite:
-    row = await session.get(HouseholdInvite, invite_id)
-    if row is None or row.household_id != household_id:
+    now = datetime.now(UTC)
+    # Conditional UPDATE prevents an accept and revoke from both committing: only a still-
+    # pending, unaccepted invite can be revoked, and a returned rowid distinguishes an
+    # idempotent revoke from an already-accepted invite.
+    updated_id = (
+        await session.execute(revoke_invite_statement(invite_id, household_id, now))
+    ).scalar_one_or_none()
+    row = await session.scalar(
+        select(HouseholdInvite)
+        .where(
+            HouseholdInvite.id == invite_id,
+            HouseholdInvite.household_id == household_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        await session.rollback()
         raise NotFoundError("invite not found")
+    if updated_id is not None:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="invite.revoked",
+            summary="Household invite revoked",
+            entity_type="invite",
+            entity_id=row.id,
+            actor=actor,
+            after={"role": row.role},
+        )
+        await session.commit()
+        return row
     if row.accepted_at is not None:
         raise DomainError("Invite has already been accepted")
     if row.revoked_at is not None:
         return row
-    row.revoked_at = datetime.now(UTC)
-    await record_activity(
-        session,
-        household_id=household_id,
-        action="invite.revoked",
-        summary="Household invite revoked",
-        entity_type="invite",
-        entity_id=row.id,
-        actor=actor,
-        after={"role": row.role},
-    )
-    await session.commit()
-    return row
+    raise DomainError("Invite could not be revoked")
 
 
 async def accept_invite(

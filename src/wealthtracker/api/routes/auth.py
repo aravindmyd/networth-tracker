@@ -240,7 +240,7 @@ async def login(
             headers={"Retry-After": str(decision.retry_after or 1)},
         )
     password = payload.password.get_secret_value()
-    user = await session.scalar(select(User).where(User.email == email))
+    user = await accounts_service.lock_user_by_email_for_update(session, email)
     candidate_hash = user.password_hash if user is not None else DUMMY_PASSWORD_HASH
     password_ok = verify_password(password, candidate_hash)
     if user is None or not user.active or not password_ok:

@@ -32,7 +32,8 @@ test('owner invites a member, member gets separate login, owner deactivates them
   const inviteLink = await members
     .getByLabel(`One-time invite link for ${inviteeEmail}`)
     .inputValue();
-  expect(inviteLink).toContain('/accept-invite?token=');
+  expect(inviteLink).toContain('/accept-invite#token=');
+  expect(inviteLink).not.toContain('?token=');
   await expect(members.locator('.invites-list')).toContainText(inviteeEmail);
 
   const fresh = await openFreshPage(browser);

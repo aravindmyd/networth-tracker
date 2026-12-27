@@ -15,7 +15,14 @@ from wealthtracker.auth.passwords import (
 )
 from wealthtracker.auth.tokens import generate_token, hash_token
 from wealthtracker.config import Settings
-from wealthtracker.models import Household, Owner, User, UserSession
+from wealthtracker.models import (
+    AgentToken,
+    Household,
+    Owner,
+    PasswordResetToken,
+    User,
+    UserSession,
+)
 from wealthtracker.oauth import revoke_user_oauth_grants
 from wealthtracker.schemas import (
     HouseholdUpdate,
@@ -251,6 +258,9 @@ async def change_password(
     new_password: str,
     keep_session_id: int,
 ) -> None:
+    locked_user = await lock_user_for_update(session, user.id)
+    if locked_user is not None:
+        user = locked_user
     if not verify_password(current_password, user.password_hash):
         raise DomainError("current password is incorrect")
     if new_password == current_password:
@@ -273,11 +283,27 @@ async def change_password(
     for row in others:
         row.revoked_at = now
     await revoke_user_oauth_grants(session, user.id, now)
+    reset_tokens = (
+        (
+            await session.execute(
+                select(PasswordResetToken).where(
+                    PasswordResetToken.user_id == user.id,
+                    PasswordResetToken.used_at.is_(None),
+                    PasswordResetToken.revoked_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for token in reset_tokens:
+        token.revoked_at = now
     await record_activity(
         session,
         household_id=user.household_id,
         action="user.password_changed",
         summary="Password changed",
+        after={"password_reset_tokens_revoked": len(reset_tokens)},
     )
     await session.commit()
 
@@ -333,6 +359,57 @@ async def list_household_users(session: AsyncSession, household_id: int) -> list
     return list((await session.execute(query)).scalars().all())
 
 
+def household_lock_statement(household_id: int):
+    """PostgreSQL row-lock query serializing owner-set / invite mutations per household."""
+    return (
+        select(Household)
+        .where(Household.id == household_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def user_lock_statement(user_id: int):
+    """PostgreSQL row-lock query serializing credential issuance and revocation per user."""
+    return (
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def user_email_lock_statement(email: str):
+    """PostgreSQL row-lock query used by login before issuing a session."""
+    return (
+        select(User)
+        .where(User.email == email)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def lock_household_for_update(
+    session: AsyncSession, household_id: int
+) -> Household:
+    household = await session.scalar(household_lock_statement(household_id))
+    if household is None:
+        raise NotFoundError("household not found")
+    return household
+
+
+async def lock_user_for_update(
+    session: AsyncSession, user_id: int
+) -> User | None:
+    return await session.scalar(user_lock_statement(user_id))
+
+
+async def lock_user_by_email_for_update(
+    session: AsyncSession, email: str
+) -> User | None:
+    return await session.scalar(user_email_lock_statement(email))
+
+
 async def _get_household_user(
     session: AsyncSession, household_id: int, user_id: int
 ) -> User:
@@ -342,10 +419,19 @@ async def _get_household_user(
     return user
 
 
+async def _locked_household_user(
+    session: AsyncSession, household_id: int, user_id: int
+) -> User:
+    user = await lock_user_for_update(session, user_id)
+    if user is None or user.household_id != household_id:
+        raise NotFoundError("user not found")
+    return user
+
+
 async def _revoke_user_credentials(
     session: AsyncSession, user_id: int, now: datetime
-) -> tuple[int, int, int]:
-    """Revoke every active web session plus OAuth grants/pending codes for one user."""
+) -> tuple[int, int, int, int]:
+    """Revoke active sessions, OAuth grants/codes and pending password-reset tokens."""
     sessions = (
         (
             await session.execute(
@@ -361,7 +447,59 @@ async def _revoke_user_credentials(
     for row in sessions:
         row.revoked_at = now
     oauth_tokens, oauth_codes = await revoke_user_oauth_grants(session, user_id, now)
-    return len(sessions), oauth_tokens, oauth_codes
+    reset_tokens = (
+        (
+            await session.execute(
+                select(PasswordResetToken).where(
+                    PasswordResetToken.user_id == user_id,
+                    PasswordResetToken.used_at.is_(None),
+                    PasswordResetToken.revoked_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for token in reset_tokens:
+        token.revoked_at = now
+    return len(sessions), oauth_tokens, oauth_codes, len(reset_tokens)
+
+
+async def _revoke_created_agent_tokens(
+    session: AsyncSession,
+    household_id: int,
+    user_id: int,
+    *,
+    reason: str,
+    actor: str | None = None,
+) -> int:
+    """Revoke REST agent tokens created by a user who was deactivated or demoted."""
+    tokens = (
+        (
+            await session.execute(
+                select(AgentToken).where(
+                    AgentToken.household_id == household_id,
+                    AgentToken.created_by_user_id == user_id,
+                    AgentToken.revoked.is_(False),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for token in tokens:
+        token.revoked = True
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="agent.token_revoked",
+            summary="Agent token revoked because its creator lost owner access",
+            entity_type="agent_token",
+            entity_id=token.id,
+            actor=actor,
+            after={"reason": reason},
+        )
+    return len(tokens)
 
 
 async def update_household_user(
@@ -371,9 +509,16 @@ async def update_household_user(
     payload: HouseholdUserUpdate,
     *,
     actor: str | None = None,
+    acting_user_id: int | None = None,
 ) -> User:
-    """Owner-only role/active administration with last-active-owner protection."""
-    target = await _get_household_user(session, household_id, user_id)
+    """Owner-only role/active administration with last-active-owner protection.
+
+    The household row is locked first (PostgreSQL ``FOR UPDATE``) so concurrent owner-set
+    mutations serialize before counting remaining active owners; the target user row is also
+    locked so concurrent login/OAuth issuance serializes with deactivation/role changes.
+    """
+    await lock_household_for_update(session, household_id)
+    target = await _locked_household_user(session, household_id, user_id)
     data = payload.model_dump(exclude_unset=True)
     new_role = data.get("role")
     new_active = data.get("active")
@@ -401,10 +546,27 @@ async def update_household_user(
         )
         if not other_owners:
             raise DomainError("At least one active owner is required")
+    if (
+        resolved_active is False
+        and old_active
+        and acting_user_id is not None
+        and target.id == acting_user_id
+    ):
+        raise DomainError("You cannot deactivate your own account")
 
     now = datetime.now(UTC)
     if new_role is not None and resolved_role != old_role:
         target.role = resolved_role
+        role_after: dict[str, object] = {"role": resolved_role}
+        if old_role == "owner" and resolved_role == "member":
+            revoked_tokens = await _revoke_created_agent_tokens(
+                session,
+                household_id,
+                target.id,
+                reason="demoted",
+                actor=actor,
+            )
+            role_after["agent_tokens_revoked"] = revoked_tokens
         await record_activity(
             session,
             household_id=household_id,
@@ -414,7 +576,7 @@ async def update_household_user(
             entity_id=target.id,
             actor=actor,
             before={"role": old_role},
-            after={"role": resolved_role},
+            after=role_after,
         )
     if new_active is not None and resolved_active != old_active:
         target.active = resolved_active
@@ -429,8 +591,18 @@ async def update_household_user(
                 actor=actor,
             )
         else:
-            sessions_revoked, oauth_tokens, oauth_codes = await _revoke_user_credentials(
-                session, target.id, now
+            (
+                sessions_revoked,
+                oauth_tokens,
+                oauth_codes,
+                reset_tokens,
+            ) = await _revoke_user_credentials(session, target.id, now)
+            revoked_tokens = await _revoke_created_agent_tokens(
+                session,
+                household_id,
+                target.id,
+                reason="deactivated",
+                actor=actor,
             )
             await record_activity(
                 session,
@@ -444,6 +616,8 @@ async def update_household_user(
                     "sessions_revoked": sessions_revoked,
                     "oauth_tokens_revoked": oauth_tokens,
                     "oauth_codes_invalidated": oauth_codes,
+                    "password_reset_tokens_revoked": reset_tokens,
+                    "agent_tokens_revoked": revoked_tokens,
                 },
             )
     await session.commit()
@@ -456,12 +630,12 @@ async def revoke_user_sessions(
     user_id: int,
     *,
     actor: str | None = None,
-) -> tuple[int, int, int]:
-    """Revoke a household member's web sessions and OAuth grants (owner-only)."""
-    target = await _get_household_user(session, household_id, user_id)
+) -> tuple[int, int, int, int]:
+    """Revoke a household member's web sessions, OAuth grants and pending reset tokens."""
+    target = await _locked_household_user(session, household_id, user_id)
     now = datetime.now(UTC)
-    sessions_revoked, oauth_tokens, oauth_codes = await _revoke_user_credentials(
-        session, target.id, now
+    sessions_revoked, oauth_tokens, oauth_codes, reset_tokens = (
+        await _revoke_user_credentials(session, target.id, now)
     )
     await record_activity(
         session,
@@ -475,7 +649,8 @@ async def revoke_user_sessions(
             "sessions_revoked": sessions_revoked,
             "oauth_tokens_revoked": oauth_tokens,
             "oauth_codes_invalidated": oauth_codes,
+            "password_reset_tokens_revoked": reset_tokens,
         },
     )
     await session.commit()
-    return sessions_revoked, oauth_tokens, oauth_codes
+    return sessions_revoked, oauth_tokens, oauth_codes, reset_tokens

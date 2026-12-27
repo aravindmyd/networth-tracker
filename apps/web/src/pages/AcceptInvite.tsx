@@ -3,8 +3,12 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field, Notice } from '../components/ui';
-import { validateAcceptInviteForm } from '../invite';
-import { stripQueryParam } from '../navigation';
+import {
+  inviteTokenFromHash,
+  stripInviteToken,
+  validateAcceptInviteForm,
+} from '../invite';
+
 
 const INVALID_LINK_MESSAGE = 'This invite link is invalid or has expired.';
 
@@ -12,10 +16,9 @@ export default function AcceptInvitePage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, acceptInvite } = useAuth();
-  // Capture the one-time token before scrubbing it from the address bar/history.
-  const [token] = useState(
-    () => new URLSearchParams(location.search).get('token') ?? '',
-  );
+  // Capture the one-time token from the URL fragment before scrubbing it from the address
+  // bar/history. Fragments are never sent to the server or proxy access logs.
+  const [token] = useState(() => inviteTokenFromHash(location.hash));
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -24,9 +27,10 @@ export default function AcceptInvitePage() {
   const [busy, setBusy] = useState(false);
 
   function scrubTokenFromUrl() {
-    if (typeof window === 'undefined' || !window.location.search) return;
-    const cleaned = stripQueryParam(window.location.href, 'token');
+    if (typeof window === 'undefined') return;
+    if (!window.location.search && !window.location.hash) return;
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const cleaned = stripInviteToken(window.location.href);
     if (cleaned !== current) {
       window.history.replaceState(window.history.state, '', cleaned);
     }

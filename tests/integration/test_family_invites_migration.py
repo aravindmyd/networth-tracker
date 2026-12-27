@@ -76,6 +76,17 @@ def test_family_invites_migration_fresh_upgrade_downgrade_and_reupgrade(
             "SELECT sql FROM sqlite_master "
             "WHERE type = 'table' AND name = 'household_invites'"
         ).fetchone()[0]
+        agent_columns = {
+            row[1]: row
+            for row in connection.execute("PRAGMA table_info(agent_tokens)")
+        }
+        agent_indexes = {
+            row[1]: row[2]
+            for row in connection.execute("PRAGMA index_list(agent_tokens)")
+        }
+        agent_fks = {
+            row[2] for row in connection.execute("PRAGMA foreign_key_list(agent_tokens)")
+        }
         _seed_existing_user(connection)
         connection.execute(
             "INSERT INTO household_invites "
@@ -155,6 +166,10 @@ def test_family_invites_migration_fresh_upgrade_downgrade_and_reupgrade(
     assert indexes["ix_household_invites_token_hash"] == 1
     assert fks == {"households", "users"}
     assert "ck_household_invites_role" in ddl
+    assert "created_by_user_id" in agent_columns
+    assert agent_columns["created_by_user_id"][3] == 0
+    assert "ix_agent_tokens_created_by_user_id" in agent_indexes
+    assert agent_fks == {"households", "users"}
 
     command.downgrade(config, PREVIOUS_HEAD)
     with sqlite3.connect(db_path) as connection:
@@ -166,14 +181,25 @@ def test_family_invites_migration_fresh_upgrade_downgrade_and_reupgrade(
             "SELECT name FROM households WHERE id = 1"
         ).fetchone()
         user = connection.execute("SELECT email FROM users WHERE id = 1").fetchone()
+        downgraded_agent_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(agent_tokens)")
+        }
+        downgraded_agent_indexes = {
+            row[1] for row in connection.execute("PRAGMA index_list(agent_tokens)")
+        }
     assert "household_invites" not in downgraded_tables
     assert downgraded_revision == (PREVIOUS_HEAD,)
     assert household == ("Existing household",)
     assert user == ("existing@example.com",)
+    assert "created_by_user_id" not in downgraded_agent_columns
+    assert "ix_agent_tokens_created_by_user_id" not in downgraded_agent_indexes
 
     command.upgrade(config, "head")
     with sqlite3.connect(db_path) as connection:
         assert "household_invites" in _tables(connection)
+        assert "created_by_user_id" in {
+            row[1] for row in connection.execute("PRAGMA table_info(agent_tokens)")
+        }
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
             HEAD,
         )
@@ -188,6 +214,36 @@ def test_family_invites_migration_upgrades_existing_data_without_loss(
     command.upgrade(config, PREVIOUS_HEAD)
     with sqlite3.connect(db_path) as connection:
         _seed_existing_user(connection)
+        connection.execute(
+            "INSERT INTO users "
+            "(id, household_id, email, name, password_hash, role, active, created_at) "
+            "VALUES (2, 1, ?, ?, ?, 'owner', 0, ?)",
+            (
+                "inactive@example.com",
+                "Inactive Owner",
+                "hash2",
+                "2026-01-01 00:00:00",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO households "
+            "(id, name, timezone, financial_year_start_month, created_at) "
+            "VALUES (2, ?, ?, 4, ?)",
+            ("No owner household", "Asia/Kolkata", "2026-01-01 00:00:00"),
+        )
+        connection.execute(
+            "INSERT INTO agent_tokens "
+            "(id, household_id, name, token_hash, scopes, revoked) "
+            "VALUES (1, 1, 'Existing token', ?, 'wealth:read', 0)",
+            ("x" * 64,),
+        )
+        connection.execute(
+            "INSERT INTO agent_tokens "
+            "(id, household_id, name, token_hash, scopes, revoked) "
+            "VALUES (2, 2, 'Orphan token', ?, 'wealth:read', 0)",
+            ("y" * 64,),
+        )
+        connection.commit()
         assert "household_invites" not in _tables(connection)
 
     command.upgrade(config, "head")
@@ -200,12 +256,27 @@ def test_family_invites_migration_upgrades_existing_data_without_loss(
             "existing@example.com",
             "owner",
         )
+        tokens = connection.execute(
+            "SELECT id, created_by_user_id FROM agent_tokens ORDER BY id"
+        ).fetchall()
+    # Backfill attributes existing tokens to the first active owner; households with no
+    # active owner keep legacy NULL creator (tokens remain valid legacy tokens).
+    assert tokens == [(1, 1), (2, None)]
 
     command.downgrade(config, PREVIOUS_HEAD)
+    with sqlite3.connect(db_path) as connection:
+        assert "created_by_user_id" not in {
+            row[1] for row in connection.execute("PRAGMA table_info(agent_tokens)")
+        }
+        assert connection.execute("SELECT COUNT(*) FROM agent_tokens").fetchone() == (2,)
     command.upgrade(config, "head")
     with sqlite3.connect(db_path) as connection:
-        assert connection.execute("SELECT COUNT(*) FROM users").fetchone() == (1,)
+        assert connection.execute("SELECT COUNT(*) FROM users").fetchone() == (2,)
         assert "household_invites" in _tables(connection)
+        tokens = connection.execute(
+            "SELECT id, created_by_user_id FROM agent_tokens ORDER BY id"
+        ).fetchall()
+    assert tokens == [(1, 1), (2, None)]
 
 
 def test_family_invites_models_compile_for_postgres_and_sqlite():
@@ -238,6 +309,17 @@ def test_family_invites_models_compile_for_postgres_and_sqlite():
         assert "CREATE INDEX" in index_ddl[name]
     assert "ix_household_invites_token_hash" in index_ddl
     assert "CREATE UNIQUE INDEX" in index_ddl["ix_household_invites_token_hash"]
+    agent_table = Base.metadata.tables["agent_tokens"]
+    for dialect in (postgresql.dialect(), sqlite.dialect()):
+        agent_ddl = str(CreateTable(agent_table).compile(dialect=dialect))
+        assert "created_by_user_id" in agent_ddl
+        assert "FOREIGN KEY" in agent_ddl or "FOREIGN KEY(" in agent_ddl
+    agent_indexes = {
+        index.name: str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+        for index in agent_table.indexes
+    }
+    assert "ix_agent_tokens_created_by_user_id" in agent_indexes
+    assert "CREATE INDEX" in agent_indexes["ix_agent_tokens_created_by_user_id"]
 
 
 def test_family_invites_migration_compiles_postgres_offline_sql(monkeypatch):
@@ -256,11 +338,15 @@ def test_family_invites_migration_compiles_postgres_offline_sql(monkeypatch):
     assert "FOREIGN KEY" in sql
     assert "CREATE INDEX ix_household_invites_household_id" in sql
     assert "CREATE UNIQUE INDEX ix_household_invites_token_hash" in sql
+    assert "created_by_user_id" in sql
+    assert "ix_agent_tokens_created_by_user_id" in sql
+    assert "UPDATE agent_tokens" in sql
     downgrade_output = io.StringIO()
     with contextlib.redirect_stdout(downgrade_output):
         command.downgrade(config, f"{HEAD}:{PREVIOUS_HEAD}", sql=True)
     downgrade_sql = downgrade_output.getvalue()
     assert "DROP TABLE household_invites" in downgrade_sql
+    assert "created_by_user_id" in downgrade_sql
 
 
 def test_accept_invite_token_lock_compiles_for_postgres():

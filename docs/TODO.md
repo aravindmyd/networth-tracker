@@ -61,8 +61,8 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **682 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/invite Node tests) and the Playwright suite now defines **16 browser E2E tests** (2 new invite-flow/mobile specs added and E2E TypeScript typecheck passes; the browser run was not executed in this environment because no Chromium executable is available, while the previous 14-test baseline passed and CI `e2e` runs the full suite against temp SQLite with failure traces/screenshots). Latest migration head: `f4b1c9d2e7a3` (16 revisions, 27 application tables; OAuth clients/auth codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents + household_invites). REST agent tokens use existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
+- Verification baseline: **688 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit/invite Node tests) and the Playwright suite now defines **16 browser E2E tests** (2 new invite-flow/mobile specs added and E2E TypeScript typecheck passes; the browser run was not executed in this environment because no Chromium executable is available, while the previous 14-test baseline passed and CI `e2e` runs the full suite against temp SQLite with failure traces/screenshots). Latest migration head: `f4b1c9d2e7a3` (16 revisions, 27 application tables; OAuth clients/auth codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images + entity_documents + household_invites). REST agent tokens use existing `agent_tokens` table plus nullable `created_by_user_id` FK/backfill added in `f4b1c9d2e7a3`; per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback; documents store metadata with files on the uploads volume.
 
 ---
 
@@ -266,7 +266,7 @@ business/investment transactions, snapshots and custom views remain.
     rotation/reuse, revocation, scopes, challenges, cross-household denial, static fallback,
     migration upgrade/downgrade/create); docs updated (`SECURITY.md`, `API_AND_MCP.md`,
     `LLD.md`, `CONFIGURATION.md`, `VALIDATION.md`, `CHANGELOG.md`).
-- [x] **REST agent tokens** (`agent_tokens` table already exists; no migration):
+- [x] **REST agent tokens** (`agent_tokens` table already existed; `created_by_user_id` creator FK/backfill was later added in `f4b1c9d2e7a3` for deactivation/demotion revocation and bearer creator checks):
   - [x] `GET/POST /api/v1/agent-tokens`, `DELETE /api/v1/agent-tokens/{id}` (cookie + CSRF,
     household-scoped): trimmed/validated names, trimmed/deduped `wealth:read`/`wealth:write`
     scopes defaulting to least-privilege read, SHA-256-only storage with `wt_agent_`
@@ -283,21 +283,30 @@ business/investment transactions, snapshots and custom views remain.
     management/import-export reject bearer. MCP keeps OAuth/static only. Settings UI +
     tests/docs cover lifecycle, scopes, tenant isolation, CSRF and audit.
 - [x] **User invites / multiple logins per household** (issue #30, migration
-  `f4b1c9d2e7a3`, 16 revisions / 27 tables): owner-created single-use hashed invites
-  (`WT_INVITE_TTL_HOURS`, default 168 h) returned once as a copyable accept path/URL and
-  optionally emailed with graceful skipped/failed status; public `POST /auth/accept-invite`
+  `f4b1c9d2e7a3`, 16 revisions / 27 tables; review fixes included): owner-created
+  single-use hashed invites (`WT_INVITE_TTL_HOURS`, default 168 h) returned once as a
+  fragment accept link (`/accept-invite#token=…`, never in request lines/logs/Referer) and
+  optionally emailed with graceful skipped/failed status; uniform 409 conflict detail for
+  existing accounts (any household) or pending invites; public `POST /auth/accept-invite`
   (Origin-checked, CSRF-exempt, IP rate-limited) creates an active user in the inviting
   household with the invited email/role, marks the invite accepted under a row lock and
-  auto-signs in with normal cookies/CSRF; list/revoke pending invites; owner user admin
-  (list, role owner/member, deactivate/reactivate with session + OAuth grant/code revocation,
-  revoke sessions, last-active-owner protection); owner-only enforcement for household PATCH,
-  owners create/update, custom views writes, metal override/refresh, agent-token management,
-  JSON/CSV export/import and users/invites (members keep ledger modules, templates,
-  self-service password/sessions/OAuth; GET household/owners/views/latest rates remain);
-  audit events without tokens/passwords; Settings → Members & access owner UI + read-only
-  member note + `/accept-invite` page with token URL scrubbing/no-referrer/no-store; tests
-  cover roles/tenant boundaries/CSRF/bearer policy/last-owner/deactivation/invite lifecycle/
-  rate limits/migration + DDL/offline SQL; docs updated.
+  auto-signs in with normal cookies/CSRF; list/conditional-revoke pending invites under
+  household lock; owner user admin (list, role owner/member, deactivate/reactivate with
+  session + OAuth grant/code + pending reset-token + creator-owned agent-token revocation,
+  revoke sessions, last-active-owner and self-deactivation guards) serialized with household
+  and user `FOR UPDATE` locks; REST agent tokens record `created_by_user_id` (backfilled,
+  legacy NULL accepted) and bearer auth re-checks creator active/owner; login/OAuth issuance
+  lock user rows against revocation; owner-email audit actors for household/owner/view/metal/
+  invite/user actions; owner-only enforcement for household PATCH, owners create/update,
+  custom views writes, metal override/refresh, agent-token management, JSON/CSV export/import
+  and users/invites (members keep ledger modules, templates, self-service
+  password/sessions/OAuth; GET household/owners/views/latest rates remain); audit events
+  without tokens/passwords, JSON export redacts email actors; Settings → Members & access
+  owner UI (auth refresh after self-demotion) + read-only member note + `/accept-invite`
+  page with fragment token scrubbing/no-referrer/no-store; tests cover locks/compile,
+  roles/tenant boundaries/CSRF/bearer policy/last-owner/self-deactivation/deactivation/
+  reset-token/agent-token revocation/invite lifecycle/email fragment/rate limits/migration +
+  DDL/offline SQL; docs updated.
 - [x] **Password reset / forgot password** using the email settings: migration
   `9f4c2a7b1e5d` adds hashed single-use `password_reset_tokens` with expiry/used/revoked
   timestamps (stale rows purged opportunistically); `POST /api/v1/auth/password-reset/request`

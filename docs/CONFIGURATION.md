@@ -100,22 +100,26 @@ agent tokens, imports/exports or other users/invites. Self-service password, ses
 personal MCP OAuth grants remain available to every user.
 
 Owners create invites via `POST /api/v1/household/invites` (email + `role` default
-`member`, allowed `owner`/`member`). The response returns a one-time `accept_path` (and
-`accept_url` when a trusted public/loopback origin is available) so home-lab deployments
-without email can copy the link; only the SHA-256 token hash is stored. When
+`member`, allowed `owner`/`member`). The response returns a one-time fragment link
+`accept_path`/`accept_url` (`/accept-invite#token=…`, using a trusted public/loopback origin
+when available) so home-lab deployments without email can copy the link without sending the
+token in HTTP request lines or proxy logs; only the SHA-256 token hash is stored. When
 `WT_EMAIL_API_KEY` and a trusted base origin are configured, the same link is emailed via the
 existing Resend-compatible client (`email_status` reports `sent`/`skipped`/`failed`; all
 failures are graceful). Invite accept (`POST /api/v1/auth/accept-invite`) is public,
 Origin-checked and CSRF-token exempt (like login/register), rate-limited per client IP,
 enforces the password policy, creates an active user in the inviting household with the
 invited email/role and auto-signs them in with normal cookies/CSRF. Used, revoked, expired or
-unknown tokens return the same generic 400 error; duplicate pending invites or existing
-account emails return 409. Owners can list/revoke pending invites and manage users
-(`GET /api/v1/household/users`, `PATCH .../{id}` for role/active, `POST
-.../{id}/revoke-sessions`). The last active owner cannot be demoted or deactivated;
-deactivation revokes all sessions and OAuth grants/tokens immediately. Audit events never
-include plaintext invite tokens or passwords. See [`SECURITY.md`](SECURITY.md) for the full
-permission matrix and threat notes.
+unknown tokens return the same generic 400 error; existing account emails (any household) and
+duplicate pending invites return the same 409 detail. Owners can list/revoke pending invites
+(conditional pending-only revoke) and manage users (`GET /api/v1/household/users`, `PATCH
+.../{id}` for role/active, `POST .../{id}/revoke-sessions`). The last active owner cannot be
+demoted or deactivated and an owner cannot deactivate their own account; deactivation revokes
+all sessions, OAuth grants/tokens, pending password-reset tokens and REST agent tokens
+created by that user. Invite/user/household/owner/view/metal admin mutations carry the owner
+email as audit actor; scheduled/global metal refresh has no household actor/audit, and JSON
+backups redact email actors. See [`SECURITY.md`](SECURITY.md) for the full permission matrix
+and locking/threat notes.
 
 ### Metal rates
 

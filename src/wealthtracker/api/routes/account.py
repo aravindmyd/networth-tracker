@@ -43,7 +43,9 @@ async def update_household(
     owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> Household:
-    return await accounts_service.update_household(session, owner.household_id, payload)
+    return await accounts_service.update_household(
+        session, owner.household_id, payload, actor=owner.email
+    )
 
 
 @router.get("/owners", response_model=list[OwnerOut])
@@ -60,7 +62,9 @@ async def create_owner(
     owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> Owner:
-    return await accounts_service.create_owner(session, owner.household_id, payload)
+    return await accounts_service.create_owner(
+        session, owner.household_id, payload, actor=owner.email
+    )
 
 
 @router.patch("/owners/{owner_id}", response_model=OwnerOut)
@@ -70,7 +74,9 @@ async def update_owner(
     owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> Owner:
-    return await accounts_service.update_owner(session, owner.household_id, owner_id, payload)
+    return await accounts_service.update_owner(
+        session, owner.household_id, owner_id, payload, actor=owner.email
+    )
 
 
 @router.get("/household/users", response_model=list[HouseholdUserOut])
@@ -94,6 +100,7 @@ async def update_household_user(
         user_id,
         payload,
         actor=owner.email,
+        acting_user_id=owner.id,
     )
 
 
@@ -105,7 +112,7 @@ async def revoke_household_user_sessions(
     owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> SessionRevokeOut:
-    sessions_revoked, oauth_tokens, oauth_codes = (
+    sessions_revoked, oauth_tokens, oauth_codes, reset_tokens = (
         await accounts_service.revoke_user_sessions(
             session, owner.household_id, user_id, actor=owner.email
         )
@@ -114,6 +121,7 @@ async def revoke_household_user_sessions(
         sessions_revoked=sessions_revoked,
         oauth_tokens_revoked=oauth_tokens,
         oauth_codes_invalidated=oauth_codes,
+        password_reset_tokens_revoked=reset_tokens,
     )
 
 

@@ -79,9 +79,45 @@ def upgrade() -> None:
         ["token_hash"],
         unique=True,
     )
+    # Track which user created each REST agent token so deactivation/demotion can revoke
+    # tokens and bearer auth can verify the creator is still an active owner.
+    with op.batch_alter_table("agent_tokens") as batch_op:
+        batch_op.add_column(
+            sa.Column("created_by_user_id", sa.Integer(), nullable=True)
+        )
+        batch_op.create_foreign_key(
+            "fk_agent_tokens_created_by_user_id_users",
+            "users",
+            ["created_by_user_id"],
+            ["id"],
+        )
+        batch_op.create_index(
+            op.f("ix_agent_tokens_created_by_user_id"),
+            ["created_by_user_id"],
+            unique=False,
+        )
+    # Best-effort backfill for existing tokens: attribute them to the household's first
+    # active owner in id order. Households without an active owner keep legacy NULL creator.
+    op.execute(
+        sa.text(
+            "UPDATE agent_tokens "
+            "SET created_by_user_id = ("
+            "SELECT u.id FROM users u "
+            "WHERE u.household_id = agent_tokens.household_id "
+            "AND u.role = 'owner' AND u.active "
+            "ORDER BY u.id LIMIT 1"
+            ") WHERE created_by_user_id IS NULL"
+        )
+    )
 
 
 def downgrade() -> None:
+    with op.batch_alter_table("agent_tokens") as batch_op:
+        batch_op.drop_index(op.f("ix_agent_tokens_created_by_user_id"))
+        batch_op.drop_constraint(
+            "fk_agent_tokens_created_by_user_id_users", type_="foreignkey"
+        )
+        batch_op.drop_column("created_by_user_id")
     op.drop_index(
         op.f("ix_household_invites_token_hash"), table_name="household_invites"
     )

@@ -191,23 +191,33 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   tokens, household configuration or backups. Enforcement uses the shared `get_current_owner` /
   `require_owner` dependency in `api/deps.py`.
 - **Invite lifecycle:** owners create invites with an email and `role` (`member` default,
-  `owner`/`member` allowed). The service normalizes email, rejects an existing account or
-  another pending invite for the same household/email with 409, generates a 256-bit
-  `secrets.token_urlsafe(32)` token, stores only its SHA-256 hash in `household_invites` with
-  household/inviter/email/role/expiry (`WT_INVITE_TTL_HOURS`, default 168 h, 1–720),
-  accepted/revoked timestamps and nullable accepted user, and records an `invite.created`
-  audit event with only `role` and safe `email_status`/error codes. Plaintext tokens and
-  passwords are never stored in logs, audit rows or (for tokens) the database. Migration
-  `f4b1c9d2e7a3` adds the table with foreign keys, indexes, unique token hash and a CHECK
-  role constraint (SQLite/PostgreSQL compatible).
+  `owner`/`member` allowed). The service locks the household row (`SELECT … FOR UPDATE`), then
+  normalizes email, rejects an existing account (any household) or another pending invite with
+  the same uniform 409 detail (`"An account or pending invite already exists for this email"`),
+  generates a 256-bit `secrets.token_urlsafe(32)` token, stores only its SHA-256 hash in
+  `household_invites` with household/inviter/email/role/expiry (`WT_INVITE_TTL_HOURS`, default
+  168 h, 1–720), accepted/revoked timestamps and nullable accepted user, and records an
+  `invite.created` audit event with only `role` and safe `email_status`/error codes. Plaintext
+  tokens and passwords are never stored in logs, audit rows or (for tokens) the database.
+  Migration `f4b1c9d2e7a3` adds the table with foreign keys, indexes, unique token hash and a
+  CHECK role constraint (SQLite/PostgreSQL compatible). Revocation uses a conditional
+  `UPDATE … WHERE accepted_at IS NULL AND revoked_at IS NULL RETURNING id` (plus a fresh
+  read) so a concurrent accept and revoke cannot both succeed and an accepted invite can
+  never also be marked revoked.
 - **One-time link response tradeoff:** because self-hosted home-lab deployments may have no
-  email provider, the create-invite response returns the plaintext `accept_path` (and an
-  `accept_url` built from the trusted `WT_PUBLIC_BASE_URL` or loopback development origin when
-  available) so the owner can copy it once. The link is shown only in that response and in
-  the optional email; list endpoints return no token/hash. This means a browser/user with
-  access to the owner's create response can read the invite token (same trust boundary as the
-  owner session), and owners should share the link only with the invitee; a lost link is
-  recovered by revoking the pending invite and creating a new one. Only a hash is persisted.
+  email provider, the create-invite response returns the plaintext `accept_path`/`accept_url`
+  (`/accept-invite#token=…`, built from the trusted `WT_PUBLIC_BASE_URL` or loopback
+  development origin when available) so the owner can copy it once. The token is carried in
+  the **URL fragment**, which browsers never send in HTTP request lines, server/proxy access
+  logs or `Referer` headers; the SPA reads it client-side and scrubs it from the address bar
+  and history. The link is shown only in that response and in the optional email; list
+  endpoints return no token/hash. This means a browser/user with access to the owner's create
+  response can read the invite token (same trust boundary as the owner session), and owners
+  should share the link only with the invitee; a lost link is recovered by revoking the
+  pending invite and creating a new one. Only a hash is persisted. (Password-reset links
+  remain `/reset-password?token=…` for compatibility; they are protected by single-use
+  hashing, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and frontend URL
+  scrubbing, but may still appear in proxy request logs.)
 - **Email delivery:** when `WT_EMAIL_API_KEY` is configured and a trusted base origin exists,
   the same accept link is sent via the Resend-compatible `services/email.py` client with a
   10 s timeout; skipped/failed deliveries are caught gracefully and recorded as safe audit
@@ -223,22 +233,44 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   normal session/CSRF cookie pair, and commits atomically (auto-login). Duplicate account
   races (or an account created after the invite) return 409 without consuming the invite;
   password-policy errors do not consume the invite. `invite.accepted` audit stores user id/role
-  only. The `/accept-invite?token=…` SPA page captures the token into state and strips it from
-  the URL/history, uses `Referrer-Policy: no-referrer`, and responses for `/accept-invite` are
-  `Cache-Control: no-store` like other sensitive auth pages.
+  only. The `/accept-invite#token=…` SPA page captures the fragment token into state and strips
+  it from the URL/history (both fragment and any legacy query token are scrubbed), uses
+  `Referrer-Policy: no-referrer`, and responses for `/accept-invite` are
+  `Cache-Control: no-store` like other sensitive auth pages, so the token is never sent to the
+  server or written to access logs.
 - **Revocation and administration:** owners list pending (unaccepted, unrevoked, unexpired)
   invites, revoke pending invites (household-scoped; cross-household 404; already accepted
   400; repeated revoke idempotent), list household users without password hashes, change a
   member's role, deactivate/reactivate, and revoke all sessions/OAuth grants for a member.
   Role changes and deactivation are guarded so the last active owner cannot be demoted or
-  deactivated (400). Deactivation immediately invalidates existing sessions via the active
-  check and explicitly revokes all active `user_sessions` plus OAuth access/refresh tokens and
-  pending authorization codes; reactivation allows new logins while old revoked sessions stay
-  invalid. `POST /api/v1/household/users/{id}/revoke-sessions` revokes all active web sessions
-  and OAuth grants/pending codes for that household user. All admin/invite mutations record
-  audit events (`user.role_changed`, `user.deactivated`, `user.reactivated`,
-  `user.sessions_revoked`, `invite.created`, `invite.revoked`, `invite.accepted`, plus existing
-  owner/household/view/metal/agent-token audits) with safe metadata and no secrets.
+  deactivated (400), and an actor cannot deactivate their own account (400; UI disables the
+  control). Owner-set mutations lock the household row (`SELECT … FOR UPDATE` on PostgreSQL)
+  before counting other active owners and hold the lock through commit, preventing concurrent
+  demote/deactivate requests from leaving zero active owners. Deactivation immediately
+  invalidates existing sessions via the active check and explicitly revokes all active
+  `user_sessions`, OAuth access/refresh tokens, pending authorization codes, pending
+  `password_reset_tokens`, and REST agent tokens created by that user; reactivation allows new
+  logins while old revoked sessions/tokens stay invalid. Demoting an owner to member revokes
+  REST agent tokens created by them. `POST /api/v1/household/users/{id}/revoke-sessions`
+  revokes all active web sessions, OAuth grants/pending codes and pending password-reset tokens
+  for that household user (returning counts, including `password_reset_tokens_revoked`).
+  Normal password change also revokes the user's pending reset tokens. All admin/invite
+  mutations record audit events (`user.role_changed`, `user.deactivated`, `user.reactivated`,
+  `user.sessions_revoked`, `invite.created`, `invite.revoked`, `invite.accepted`; household/
+  owner/view/metal events carry the owner email as actor, including owner-triggered
+  `metal_rate.override`/`metal_rate.refreshed`; scheduled/global metal refresh has no
+  household/actor and writes no household audit event) with safe metadata and no secrets.
+  JSON exports redact login-email activity actors so backups do not leak user email addresses.
+- **Credential issuance and revocation concurrency:** login locks the user row (`SELECT …
+  FOR UPDATE` by email), OAuth consent/authorization-code exchange/refresh lock the user row
+  before issuing codes/tokens, and deactivation/revoke-sessions/password-change lock the same
+  user row before revoking credentials. This serializes issuance with revocation on
+  PostgreSQL: a session/token/code cannot commit “after” a revocation without being revoked,
+  and an issuance that waits behind deactivation sees the fresh inactive/revoked state.
+  OAuth code consumption and refresh rotation remain conditional updates. SQLite ignores
+  `FOR UPDATE` and serializes writes at the database lock level; the lock guarantees are
+  verified by compiled PostgreSQL `FOR UPDATE` statements and behavior tests, not by a live
+  multi-worker PostgreSQL race test.
 - **Rate limiting:** invite creation is throttled per owner user
   (`WT_INVITE_CREATE_MAX_REQUESTS`, 429 + `Retry-After`), acceptance per client IP
   (`WT_INVITE_ACCEPT_MAX_ATTEMPTS`), both over `WT_INVITE_RATE_LIMIT_WINDOW_SECONDS` and
@@ -252,13 +284,15 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   `cookies_secure` when `WT_ENVIRONMENT=production` or `WT_SESSION_COOKIE_SECURE=true`), TTL
   `WT_SESSION_TTL_DAYS` (14). `wt_csrf` is readable by JS for the double-submit header.
 - Logout revokes the server-side session and clears both cookies with matching attributes.
-- Changing password revokes all other active sessions, all of the user's OAuth/MCP tokens
-  and pending OAuth authorization codes, and keeps the current web device signed in.
+- Changing password revokes all other active sessions, all of the user's OAuth/MCP tokens,
+  pending OAuth authorization codes and pending password-reset tokens, and keeps the current
+  web device signed in.
 - Sessions expire server-side; revoked/expired sessions → 401. `/auth/me` returns CSRF token;
   `/auth/sessions` lists and revokes sessions; `DELETE /auth/sessions/{id}` is ownership-checked.
   Multiple users in one household each have their own sessions; deactivating a user or revoking
   their sessions via owner administration invalidates their cookies immediately and revokes
-  their OAuth grants/pending codes.
+  their OAuth grants/pending codes, pending password-reset tokens, and (on deactivation)
+  REST agent tokens created by that user.
 - First-run registration closes after the first user (409 thereafter). Additional household
   members join only through owner-issued single-use invites (or are promoted by an owner).
 
@@ -294,7 +328,8 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 - `/api/*`, `/mcp*`, `/oauth*`, `/.well-known/oauth-*` and `/health` are forced
   `Cache-Control: no-store` so authenticated data and auth/API responses are not cached by
   browsers/proxies. Sensitive SPA shell routes (`/login`, `/register`, `/forgot-password`,
-  `/reset-password` and `/accept-invite` including `?token=...`, `/oauth/consent`) are also
+  `/reset-password` including `?token=...` and `/accept-invite` (fragment token),
+  `/oauth/consent`) are also
   forced `no-store` even
   though the static shell file otherwise uses `Cache-Control: no-cache` (revalidate on every
   use; `sw.js` also sends `Service-Worker-Allowed: /`, manifest is
@@ -412,7 +447,12 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   when running multiple workers.
 
 ### REST agent tokens (Settings → Agent access)
-- `agent_tokens` (existing table; no new migration) stores SHA-256 hashes only. Tokens are
+- `agent_tokens` stores SHA-256 hashes plus a nullable `created_by_user_id` FK added by
+  migration `f4b1c9d2e7a3` (existing rows backfilled to the household's first active owner
+  where available; legacy rows with no active owner stay NULL and remain accepted for
+  compatibility). Token creation records the current owner as creator; deactivation or
+  demotion to member revokes tokens created by that user, and bearer auth additionally rejects
+  any token whose recorded creator exists but is inactive or no longer an owner. Tokens are
   generated with `secrets` (`wt_agent_` + 256-bit random suffix); the plaintext appears only in
   the `POST /api/v1/agent-tokens` response and is never stored, listed, logged or written to
   audit/before/after JSON. Name is trimmed/validated (1–120 chars, no control characters).

@@ -673,7 +673,9 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         activity=[
             ExportActivity(
                 occurred_at=_ensure_utc(row.occurred_at),
-                actor=row.actor,
+                # Login-email actors are omitted from portable backups (matches the
+                # existing no-user-email export privacy contract); token/agent names stay.
+                actor=None if row.actor and "@" in row.actor else row.actor,
                 source=row.source,
                 action=row.action,
                 summary=row.summary,

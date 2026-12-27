@@ -349,6 +349,11 @@ class AgentToken(Base):
     scopes: Mapped[str] = mapped_column(String(200), default="wealth:read")
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Creator is tracked so deactivation/demotion can revoke REST tokens created by that user
+    # and bearer auth can re-check the creator's active/owner status (legacy rows may be null).
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, index=True
+    )
 
 
 class User(Base):

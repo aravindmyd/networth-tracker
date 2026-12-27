@@ -10,6 +10,35 @@ export function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
+/** Extract the one-time invite token from the URL fragment (#token=...). */
+export function inviteTokenFromHash(hash: string): string {
+  const cleaned = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!cleaned) return '';
+  return (new URLSearchParams(cleaned).get('token') ?? '').trim();
+}
+
+/** Remove a token from both query and fragment while preserving other URL parts. */
+export function stripInviteToken(href: string): string {
+  const url = new URL(href);
+  let changed = false;
+  if (url.searchParams.has('token')) {
+    url.searchParams.delete('token');
+    changed = true;
+  }
+  const rawHash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+  if (rawHash) {
+    const hashParams = new URLSearchParams(rawHash);
+    if (hashParams.has('token')) {
+      hashParams.delete('token');
+      changed = true;
+      const remaining = hashParams.toString();
+      url.hash = remaining ? `#${remaining}` : '';
+    }
+  }
+  if (!changed) return href;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /** Build a copyable absolute invite link from the current page origin + API accept_path. */
 export function resolveInviteLink(
   origin: string,
@@ -32,6 +61,9 @@ export function inviteEmailSummary(
   }
   if (invite.email_status === 'failed') {
     return `Email delivery failed${invite.email_detail ? ` (${invite.email_detail})` : ''}. Share the one-time link below instead.`;
+  }
+  if (invite.email_detail === 'no_public_base_url') {
+    return 'Email was not sent because no trusted public base URL is configured. Share the one-time link below instead.';
   }
   return 'Email is not configured, so no email was sent. Share the one-time link below instead.';
 }

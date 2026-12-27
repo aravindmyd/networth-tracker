@@ -11,7 +11,8 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   `Content-Type: text/csv; charset=utf-8`. Money is integer **paise**; dates are ISO
   `YYYY-MM-DD`; months are `YYYY-MM`.
 - **Auth:** browser session cookie `wt_session` (`HttpOnly`) set by register/login (and
-  invite acceptance). Every unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a
+  invite acceptance; invite links use the URL fragment `/accept-invite#token=…` so the token
+  is never sent in HTTP requests or proxy access logs). Every unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a
   cookie-authenticated client must also send `X-CSRF-Token` equal to the readable `wt_csrf`
   cookie. Login, register, `POST /api/v1/auth/accept-invite` and the public password-reset
   request/confirm endpoints do not require a CSRF token (but still reject cross-site
@@ -553,6 +554,7 @@ curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1/owners" \
   audit before/after stays current (SQLite last-writer-wins). CSRF applies to cookie PATCHes;
   bearer tokens need `wealth:write` for PATCH and `wealth:read` for GET (403
   `insufficient_scope` otherwise); cross-household IDs return 404.
+- **JSON backup privacy:** portable backups redact login-email activity actors (token/agent names stay) alongside existing exclusion of users, sessions and credential hashes.
 - **CSV and JSON:** the CSV `assets` import template keeps its `owner_allocations` JSON object
   column and applies the same rules (whole-number positive shares totaling 100 when non-empty;
   `{}`/blank = Unassigned; existing active or inactive household owners canonicalized; duplicate
@@ -664,12 +666,16 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/household/invites" \
   -d '{"email": "member@example.com", "role": "member"}'
 # -> 200 includes:
 #   {"id": 1, "email": "member@example.com", "role": "member", "status": "pending",
-#    "expires_at": "...", "accept_path": "/accept-invite?token=...",
-#    "accept_url": "https://your-host/accept-invite?token=...",
+#    "expires_at": "...", "accept_path": "/accept-invite#token=...",
+#    "accept_url": "https://your-host/accept-invite#token=...",
 #    "email_status": "sent|skipped|failed", "email_detail": null}
-# Duplicate pending invite / existing account email -> 409. Invalid email -> 400.
+# The token is in the URL fragment (never sent to the server/access logs); the accept page
+# reads and scrubs it client-side.
+# Duplicate pending invite OR existing account email (any household) -> uniform 409 detail.
+# Invalid email -> 400; invalid role -> 422. Invite creation locks the household row.
 
-# List pending invites and revoke one
+# List pending invites and revoke one (conditional pending-only UPDATE; an already-accepted
+# invite returns 400 and cannot also be marked revoked; repeated pending revoke is idempotent)
 curl -sS -b /tmp/wt.cookies "$BASE/api/v1/household/invites"
 curl -sS -b /tmp/wt.cookies -X DELETE "$BASE/api/v1/household/invites/1" \
   -H "X-CSRF-Token: $CSRF"
@@ -699,8 +705,13 @@ curl -sS -b /tmp/wt.cookies -X POST \
   "$BASE/api/v1/household/users/2/revoke-sessions" \
   -H "X-CSRF-Token: $CSRF"
 # Deactivation immediately signs the user out on every device and revokes their OAuth
-# tokens/pending codes; reactivation lets them log in again. Demoting/deactivating the last
-# active owner returns 400. Cross-household user/invite IDs return 404.
+# tokens/pending codes, pending password-reset tokens and REST agent tokens they created;
+# reactivation lets them log in again. Demoting an owner to member revokes REST agent tokens
+# they created. Demoting/deactivating the last active owner returns 400, and an owner cannot
+# deactivate their own account (400). revoke-sessions also revokes pending reset tokens and
+# returns password_reset_tokens_revoked. Owner-set mutations lock the household row and
+# credential revocation/issuance lock the user row on PostgreSQL (SQLite serializes writes).
+# Cross-household user/invite IDs return 404.
 
 ### REST agent tokens
 
@@ -708,8 +719,12 @@ Owners can create scoped bearer tokens for scripts and CLI/HTTP agents. Manageme
 cookie + CSRF + owner-role protected (`GET/POST /api/v1/agent-tokens`, `DELETE
 /api/v1/agent-tokens/{id}`; members get 403 and bearer headers 401) and lives in **Settings →
 Agent access**. Members can still review/revoke their own MCP OAuth grants. Tokens are bound to the signed-in user's household,
-stored only as SHA-256 hashes, and the plaintext `token` is returned **once** from the create
-call (never from list or later responses).
+stored only as SHA-256 hashes with a nullable `created_by_user_id` creator FK (migration
+`f4b1c9d2e7a3`; legacy rows backfilled to an active owner where possible, NULL-creator legacy
+tokens remain valid), and the plaintext `token` is returned **once** from the create call
+(never from list or later responses). Deactivation/demotion revokes tokens created by that
+owner and bearer auth rejects tokens whose recorded creator is inactive or no longer an
+owner.
 
 ```sh
 # Create a token (defaults to read-only wealth:read if scopes is omitted)

@@ -487,6 +487,7 @@ class SessionRevokeOut(BaseModel):
     sessions_revoked: int = 0
     oauth_tokens_revoked: int = 0
     oauth_codes_invalidated: int = 0
+    password_reset_tokens_revoked: int = 0
 
 
 # --- Agent access ---

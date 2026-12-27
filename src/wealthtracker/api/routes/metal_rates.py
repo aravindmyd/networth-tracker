@@ -31,7 +31,7 @@ async def set_override(
     session: AsyncSession = Depends(get_session),
 ) -> MetalRate:
     return await metal_rates_service.set_override(
-        session, payload, household_id=owner.household_id
+        session, payload, household_id=owner.household_id, actor=owner.email
     )
 
 
@@ -40,10 +40,11 @@ async def refresh_rates(
     owner: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> MetalRate:
-    del owner
     """Fetch live gold/silver rates now and revalue all gold/silver holdings."""
     try:
-        return await metal_rates_service.refresh_metal_rates(session)
+        return await metal_rates_service.refresh_metal_rates(
+            session, household_id=owner.household_id, actor=owner.email
+        )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status_code=502,

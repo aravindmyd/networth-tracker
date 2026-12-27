@@ -47,6 +47,7 @@ async def create_agent_token(
         payload,
         settings=settings,
         actor=user.email,
+        created_by_user_id=user.id,
     )
     present = agent_tokens_service.present_agent_token(token)
     return AgentTokenCreatedOut(

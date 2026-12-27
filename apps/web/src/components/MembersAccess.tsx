@@ -99,7 +99,7 @@ export function MembersAccessSection({ isOwner }: { isOwner: boolean }) {
 }
 
 function OwnerMembersAccess() {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, refresh } = useAuth();
   const {
     data: users,
     loading: usersLoading,
@@ -212,6 +212,10 @@ function OwnerMembersAccess() {
       if (target.kind === 'role') {
         const updated = await api.updateHouseholdUser(target.user.id, { role: target.role });
         setNotice(`${updated.email} is now ${roleLabel(updated.role).toLowerCase()}.`);
+        if (target.user.id === currentUser?.id) {
+          // Refresh AuthContext so owner-only UI hides immediately after self-demotion.
+          await refresh();
+        }
         reloadUsers();
       } else if (target.kind === 'deactivate') {
         const updated = await api.updateHouseholdUser(target.user.id, { active: false });
