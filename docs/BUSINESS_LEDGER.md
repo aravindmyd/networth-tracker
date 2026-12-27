@@ -3,7 +3,7 @@
 This document describes the business/shop model in Wealth Tracker: how investments, profit and
 capital withdrawals are recorded, how business value and returns are calculated, how the API
 behaves and how the UI presents the statement. It is the reference for anyone changing business
-features; `docs/LLD.md` §6.6 and `docs/VALIDATION.md` summarise the same feature.
+features; `docs/LLD.md` §6.6 summarises the same feature.
 
 ## 1. Decisions locked with the owner
 

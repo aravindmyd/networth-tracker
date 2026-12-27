@@ -1,33 +1,31 @@
 # Wealth Tracker documentation
 
-Start with the [project README](../README.md) for screenshots, features and the quick-start
-installer. This page indexes the detailed docs.
+Start with the [project README](../README.md) for screenshots, features and quick start.
+This page indexes the detailed documentation.
 
 ## Getting started & operating
 
 | Document | Audience | Contents |
 |---|---|---|
-| [README.md](../README.md) | everyone | Screenshots, features, quick start (installer, Docker Compose, custom domain), MCP and docs index |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | self-hosters / home lab | Installer, Docker Compose, HTTPS with Caddy (localhost, public domain, LAN, external proxy), configuration, volumes, backup/restore, upgrades, operations, troubleshooting, security checklist |
+| [README.md](../README.md) | everyone | Screenshots, features, quick start (installer, Docker Compose), MCP and docs index |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | self-hosters / home lab | Installer, Docker Compose, HTTPS with Caddy (localhost, public domain, LAN, external proxy), volumes, backup/restore, upgrades, troubleshooting, security checklist |
 | [CONFIGURATION.md](CONFIGURATION.md) | operators / developers | Complete reference for every `WT_*`, Compose, container, script and build variable |
 | [MCP_SERVER.md](MCP_SERVER.md) | AI-agent users | MCP endpoint, OAuth 2.1/static-fallback auth, client configuration, tools/resources and reverse-proxy notes |
-| [IMPORT_EXPORT.md](IMPORT_EXPORT.md) | users / operators | Portable full household backup/restore ZIP (ledger + images/documents, checksums, limits, rollback, owner password confirmation), JSON backup/restore (merge vs replace), CSV exports, CSV templates/preview/atomic import for eight modules, validation rules and Settings UI |
-| [API_AND_MCP.md](API_AND_MCP.md) | integrators / AI-agent users | REST authentication with curl, CSRF/Origin/rate-limit rules, password reset/agent tokens, OpenAPI snapshot/generated TypeScript sync, OAuth 2.1/MCP details and smoke test |
-| [SECURITY.md](SECURITY.md) | operators / reviewers | Password transport explanation, implemented controls, production guardrails, remaining security work |
+| [IMPORT_EXPORT.md](IMPORT_EXPORT.md) | users / operators | Portable full household backup/restore ZIP (ledger + images/documents), JSON backup/restore (merge vs replace), CSV exports, CSV templates/preview/import and Settings UI |
+| [API_AND_MCP.md](API_AND_MCP.md) | integrators / AI-agent users | REST authentication, CSRF/Origin/rate-limit rules, password reset/agent tokens, OpenAPI snapshot/generated TypeScript sync and OAuth 2.1/MCP details |
+| [SECURITY.md](SECURITY.md) | operators / reviewers | Security architecture, implemented controls, production guardrails and supply-chain scanning |
 | [SECURITY.md (policy)](../SECURITY.md) | reporters | How to report a vulnerability privately |
 
 ## Contributing & internals
 
 | Document | Contents |
 |---|---|
-| [CONTRIBUTING.md](../CONTRIBUTING.md) | Development workflow, coding standards, PR process, docs, release steps |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | Development workflow, coding standards, PR process, docs and release steps |
 | [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | Community expectations |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Local setup, manual commands, repository layout, backend/frontend workflow, migrations, tests, packaging, CI, troubleshooting |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | High-level architecture, request lifecycle, data model map, frontend, deployment topology |
-| [TECH_STACK.md](TECH_STACK.md) | Chosen technologies, current implementation notes and layout |
-| [LLD.md](LLD.md) | Detailed low-level design: domain rules, data model, endpoint and MCP catalogues, jobs, error handling, roadmap |
-| [VALIDATION.md](VALIDATION.md) | Automated checks, manual API smoke script, frontend/UI verification history and test map |
-| [TODO.md](TODO.md) | Prioritised backlog/handoff: planned-but-unimplemented features, MCP tools/resources/prompts, endpoints, jobs, constraints and gotchas |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Local setup, repository layout, backend/frontend workflow, migrations, tests, browser E2E, packaging and CI |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | High-level architecture, request lifecycle, data model map, frontend and deployment topology |
+| [TECH_STACK.md](TECH_STACK.md) | Chosen technologies, implementation notes and repository layout |
+| [LLD.md](LLD.md) | Detailed low-level design: domain rules, data model, endpoint and MCP catalogues, jobs, error handling and roadmap |
 | [DESIGN_GUIDE.md](DESIGN_GUIDE.md) | Clean blue Inter design system (type, colour, spacing, components) |
 | [CHANGELOG.md](../CHANGELOG.md) | Release history |
 
@@ -37,13 +35,20 @@ installer. This page indexes the detailed docs.
 |---|---|
 | [OWNER_FILTER.md](OWNER_FILTER.md) | Global household/member filter and per-owner values |
 | [CUSTOM_VIEWS.md](CUSTOM_VIEWS.md) | Saved groups of family members and combined calculations |
-| [BUSINESS_LEDGER.md](BUSINESS_LEDGER.md) | Business capital-account ledger, profit splits, withdrawals, XIRR, statements |
+| [BUSINESS_LEDGER.md](BUSINESS_LEDGER.md) | Business capital-account ledger, profit splits, withdrawals, XIRR and statements |
 | [INVESTMENT_LEDGER.md](INVESTMENT_LEDGER.md) | NPS/EPF/stocks/mutual-fund contribution, redemption, value updates, monthly plan and derived per-member sub-ledgers |
-| [METAL_RATES.md](METAL_RATES.md) | Gold/silver valuation, GoodReturns city retail rates (Chennai default, configurable), spot fallback, overrides, scheduler |
+| [METAL_RATES.md](METAL_RATES.md) | Gold/silver/platinum valuation, GoodReturns city retail rates (Chennai default, configurable), spot fallback, overrides and scheduler |
 | [apps/web/README.md](../apps/web/README.md) | Frontend-specific quick reference |
+
+## Container metadata
+
+| Document | Contents |
+|---|---|
+| [DOCKERHUB.md](DOCKERHUB.md) | Full Docker Hub repository description synced by `publish.yml` |
+| [DOCKERHUB_SHORT_DESCRIPTION.txt](DOCKERHUB_SHORT_DESCRIPTION.txt) | Short single-line Docker Hub description synced by `publish.yml` |
 
 ## Screenshots
 
 Curated UI screenshots live in [`images/screenshots/`](images/screenshots/): desktop
 dashboard, assets, loans, business and insurance; mobile dashboard, assets, loans and business.
-They are the images shown in the [project README](../README.md#screenshots).
+They are shown in the [project README](../README.md#screenshots).

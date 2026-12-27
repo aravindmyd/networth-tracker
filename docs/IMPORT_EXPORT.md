@@ -586,7 +586,7 @@ Example response (`dry_run=true` with one bad row):
 
 The original Excel-spreadsheet importer (sheet-specific mapping) and CSV import for
 `business_transactions`, `investment_transactions`, `snapshots` and `custom_views` remain
-planned; see [`TODO.md`](TODO.md#2-import-export--backup). Loan schedules are generated or
+planned; see [`LLD.md`](LLD.md#15-build-status--roadmap). Loan schedules are generated or
 recast by the loan service rather than imported directly. Use JSON import for full-fidelity
 restore of all history, and CSV exports for analysis.
 
