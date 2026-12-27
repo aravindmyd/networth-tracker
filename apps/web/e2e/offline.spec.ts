@@ -242,7 +242,10 @@ test('notice stack stays above the topbar without covering it at rest and while 
           return {
             offline: rect('.offline-banner'),
             update: rect('.update-banner'),
+            notices: rect('.app-notices'),
             topbar: rect('.topbar'),
+            sidebar: rect('.sidebar'),
+            sidebarFoot: rect('.sidebar-foot'),
             covered,
             scrollY: window.scrollY,
             viewportHeight: window.innerHeight,
@@ -271,6 +274,31 @@ test('notice stack stays above the topbar without covering it at rest and while 
         expect(update.bottom, `${label}: update banner visible`).toBeLessThanOrEqual(
           geometry.viewportHeight,
         );
+        if (viewport.width === 1440) {
+          expect(geometry.notices, `${label}: notices`).not.toBeNull();
+          expect(geometry.sidebar, `${label}: sidebar`).not.toBeNull();
+          expect(geometry.sidebarFoot, `${label}: sidebar foot`).not.toBeNull();
+          const notices = geometry.notices!;
+          const sidebar = geometry.sidebar!;
+          const sidebarFoot = geometry.sidebarFoot!;
+          expect(sidebar.top, `${label}: sidebar below notices`).toBeGreaterThanOrEqual(
+            notices.bottom - 1,
+          );
+          expect(sidebar.bottom, `${label}: sidebar bottom within viewport`).toBeLessThanOrEqual(
+            geometry.viewportHeight + 1,
+          );
+          expect(
+            sidebar.height,
+            `${label}: sidebar height fits remaining viewport`,
+          ).toBeLessThanOrEqual(geometry.viewportHeight - notices.height + 1);
+          expect(sidebarFoot.top, `${label}: sidebar foot visible top`).toBeGreaterThanOrEqual(
+            sidebar.top - 1,
+          );
+          expect(
+            sidebarFoot.bottom,
+            `${label}: sidebar foot within viewport`,
+          ).toBeLessThanOrEqual(geometry.viewportHeight + 1);
+        }
       };
 
       await assertGeometry(`${viewport.width}px top`);
