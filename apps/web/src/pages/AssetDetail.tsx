@@ -175,10 +175,19 @@ export default function AssetDetailPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [editFocusOwnership, setEditFocusOwnership] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelArchiveRef = useRef<HTMLButtonElement>(null);
   const detailPanelRef = useRef<HTMLDivElement>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busyArchive, setBusyArchive] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmRemove) return;
+    const frame = window.requestAnimationFrame(() => {
+      cancelArchiveRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [confirmRemove]);
 
   function handleDone(message: string) {
     setNotice(message);
@@ -220,7 +229,7 @@ export default function AssetDetailPage() {
       setConfirmRemove(false);
       setNotice(
         next === 'archived'
-          ? `${updated.name} removed. It is now in Archived and no longer counts towards net worth.`
+          ? `${updated.name} archived. It is now in Archived and no longer counts towards net worth.`
           : `${updated.name} restored to active assets.`,
       );
       reload();
@@ -781,7 +790,7 @@ export default function AssetDetailPage() {
                     setConfirmRemove(true);
                   }}
                 >
-                  Remove
+                  Archive
                 </button>
               )}
               {asset.status === 'archived' && (
@@ -803,22 +812,30 @@ export default function AssetDetailPage() {
       {actionError && <ErrorNote message={actionError} />}
 
       {confirmRemove && asset && (
-        <section className="panel">
-          <h2 className="serif">Remove {asset.name}?</h2>
+        <section
+          className="panel confirm-panel"
+          role="group"
+          aria-labelledby="archive-asset-heading"
+        >
+          <h2 id="archive-asset-heading" className="serif">
+            Archive {asset.name}?
+          </h2>
           <p className="panel-intro">
-            It will move to Archived and stop counting towards net worth. You can restore it any
-            time from the Archived tab. To record a sale instead, use “Record sale”.
+            This moves the asset to Archived and stops counting it towards net worth. Its details,
+            valuation history and documents are preserved, and you can restore it any time from the
+            Archived tab. To record a sale instead, use “Record sale”.
           </p>
           <div className="form-actions">
             <button
               type="button"
-              className="btn"
+              className="btn-outline"
               onClick={() => void changeStatus('archived')}
               disabled={busyArchive}
             >
-              {busyArchive ? 'Removing…' : 'Remove asset'}
+              {busyArchive ? 'Archiving…' : 'Archive asset'}
             </button>
             <button
+              ref={cancelArchiveRef}
               type="button"
               className="btn-quiet"
               onClick={() => setConfirmRemove(false)}

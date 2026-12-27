@@ -83,10 +83,10 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
     .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
     .toBe(before.net_worth_paise + 25_000_000);
 
-  await page.locator('.pagehead-actions').getByRole('button', { name: 'Remove' }).click();
-  await expect(page.getByRole('heading', { name: `Remove ${updatedName}?` })).toBeVisible();
-  await page.getByRole('button', { name: 'Remove asset' }).click();
-  await expect(page.locator('.notice')).toContainText(`${updatedName} removed. It is now in Archived`);
+  await page.locator('.pagehead-actions').getByRole('button', { name: 'Archive' }).click();
+  await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeVisible();
+  await page.getByRole('button', { name: 'Archive asset' }).click();
+  await expect(page.locator('.notice')).toContainText(`${updatedName} archived. It is now in Archived`);
   await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();
   await expect
     .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
