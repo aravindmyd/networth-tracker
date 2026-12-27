@@ -24,6 +24,10 @@ PLATINUM_INTRO = (
     '<section id="gr_top_intro_content"><p>Today platinum stands at '
     "₹2,700 per gram for 999 platinum.</p></section>"
 )
+PLATINUM_LIVE_CITY_INTRO = (
+    '<section id="gr_top_intro_content"><p>The price of platinum in Chennai today is '
+    "&#8377; 4,117 per gram and &#8377; 41,170 per 10 grams.</p></section>"
+)
 PLATINUM_TABLE = """
 <html><body><h2>Today Platinum Price Per Gram in Chennai (INR)</h2>
 <table>
@@ -35,6 +39,9 @@ PLATINUM_TABLE = """
 
 def test_parse_goodreturns_platinum_intro_table_and_error():
     assert metal_rates_service.parse_goodreturns_platinum_html(PLATINUM_INTRO) == Decimal("2700.00")
+    assert metal_rates_service.parse_goodreturns_platinum_html(PLATINUM_LIVE_CITY_INTRO) == (
+        Decimal("4117.00")
+    )
     assert metal_rates_service.parse_goodreturns_platinum_html(PLATINUM_TABLE) == Decimal("2700.00")
     with pytest.raises(ValueError, match="could not parse 999 platinum"):
         metal_rates_service.parse_goodreturns_platinum_html("<html><body>no rate</body></html>")
@@ -43,25 +50,25 @@ def test_parse_goodreturns_platinum_intro_table_and_error():
 def test_platinum_url_derivation_and_override(monkeypatch):
     default = Settings(_env_file=None)
     assert default.metal_goodreturns_platinum_url == (
-        "https://www.goodreturns.in/platinum-rates/chennai.html"
+        "https://www.goodreturns.in/platinum-rate-in-chennai.html"
     )
     mumbai = Settings(_env_file=None, metal_goodreturns_city="Mumbai")
     assert mumbai.metal_goodreturns_platinum_url == (
-        "https://www.goodreturns.in/platinum-rates/mumbai.html"
+        "https://www.goodreturns.in/platinum-rate-in-mumbai.html"
     )
     custom = Settings(
         _env_file=None,
         metal_goodreturns_city="pune",
-        metal_goodreturns_platinum_url="https://www.goodreturns.in/platinum-rates/delhi.html",
+        metal_goodreturns_platinum_url="https://www.goodreturns.in/platinum-rate-in-delhi.html",
     )
     assert custom.metal_goodreturns_platinum_url == (
-        "https://www.goodreturns.in/platinum-rates/delhi.html"
+        "https://www.goodreturns.in/platinum-rate-in-delhi.html"
     )
     monkeypatch.setenv("WT_METAL_GOODRETURNS_PLATINUM_URL", "  ")
     monkeypatch.setenv("WT_METAL_GOODRETURNS_CITY", "pune")
     blank = Settings(_env_file=None)
     assert blank.metal_goodreturns_platinum_url == (
-        "https://www.goodreturns.in/platinum-rates/pune.html"
+        "https://www.goodreturns.in/platinum-rate-in-pune.html"
     )
 
 
