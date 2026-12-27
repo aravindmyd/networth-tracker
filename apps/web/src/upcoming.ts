@@ -90,6 +90,55 @@ export function groupUpcomingItems<T extends UpcomingItemLike>(
   })).filter((group) => group.items.length > 0);
 }
 
+/** Stable identity for one scheduled due item (same source, kind and due date). */
+export function upcomingItemId(
+  item: Pick<UpcomingItemLike, 'kind' | 'source_id' | 'due_date'>,
+): string {
+  return `${item.kind}:${item.source_id}:${item.due_date}`;
+}
+
+/** Drop duplicate upcoming rows while preserving the first occurrence order. */
+export function uniqueUpcomingItems<T extends UpcomingItemLike>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const item of items) {
+    const id = upcomingItemId(item);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    unique.push(item);
+  }
+  return unique;
+}
+
+const UPCOMING_GROUP_RANK: Record<UpcomingGroupLabel, number> = {
+  Overdue: 0,
+  'Next 7 days': 1,
+  'Next 30 days': 2,
+};
+
+/**
+ * Top attention items across the coming window: deduplicated, overdue first then
+ * due soonest, limited to `limit` (default five).
+ */
+export function selectUpcomingAttention<T extends UpcomingItemLike>(
+  items: readonly T[],
+  limit = 5,
+): T[] {
+  const max = Math.max(0, limit);
+  if (max === 0) return [];
+  return uniqueUpcomingItems(items)
+    .filter((item) => upcomingGroup(item) !== null)
+    .sort((a, b) => {
+      const groupA = upcomingGroup(a) as UpcomingGroupLabel;
+      const groupB = upcomingGroup(b) as UpcomingGroupLabel;
+      const byGroup = UPCOMING_GROUP_RANK[groupA] - UPCOMING_GROUP_RANK[groupB];
+      if (byGroup !== 0) return byGroup;
+      if (a.days_until !== b.days_until) return a.days_until - b.days_until;
+      return a.due_date.localeCompare(b.due_date);
+    })
+    .slice(0, max);
+}
+
 export function countUpcomingAttention(
   items: readonly Pick<UpcomingItemLike, 'overdue' | 'days_until'>[],
 ): UpcomingAttentionCounts {
