@@ -309,7 +309,7 @@ async def test_payment_removal_service_is_household_scoped(session):
             opening_paid_instalments=0,
         ),
     )
-    payment = await loans_service.mark_next_emi_paid(session, loan.id)
+    payment = await loans_service.mark_next_emi_paid(session, loan.id, household_id=1)
     with pytest.raises(NotFoundError):
         await loans_service.remove_loan_payment(session, loan.id, payment.id, 2)
     # Still present for the rightful household.

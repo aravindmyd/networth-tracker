@@ -399,7 +399,9 @@ async def record_valuation(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     await _get_asset(session, asset_id, household_id)
-    valuation = await assets_service.record_valuation(session, asset_id, payload)
+    valuation = await assets_service.record_valuation(
+        session, asset_id, payload, household_id=household_id
+    )
     return {"id": valuation.id, "value_paise": valuation.value_paise}
 
 
@@ -411,7 +413,9 @@ async def dispose_asset(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     await _get_asset(session, asset_id, household_id)
-    disposal = await assets_service.dispose_asset(session, asset_id, payload)
+    disposal = await assets_service.dispose_asset(
+        session, asset_id, payload, household_id=household_id
+    )
     return {"id": disposal.id, "cost_basis_paise": disposal.cost_basis_paise}
 
 
@@ -575,7 +579,9 @@ async def record_payment(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     await _get_loan(session, loan_id, household_id)
-    payment = await loans_service.record_payment(session, loan_id, payload)
+    payment = await loans_service.record_payment(
+        session, loan_id, payload, household_id=household_id
+    )
     return {"id": payment.id, "amount_paise": payment.amount_paise}
 
 
@@ -589,7 +595,10 @@ async def mark_emi_paid(
     """Record the next unpaid scheduled EMI (quick "Mark EMI paid" action)."""
     await _get_loan(session, loan_id, household_id)
     payment = await loans_service.mark_next_emi_paid(
-        session, loan_id, on=payload.on if payload else None
+        session,
+        loan_id,
+        on=payload.on if payload else None,
+        household_id=household_id,
     )
     return {
         "id": payment.id,
@@ -608,7 +617,9 @@ async def record_prepayment(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     await _get_loan(session, loan_id, household_id)
-    payment = await loans_service.record_prepayment(session, loan_id, payload)
+    payment = await loans_service.record_prepayment(
+        session, loan_id, payload, household_id=household_id
+    )
     return {"id": payment.id, "amount_paise": payment.amount_paise}
 
 
@@ -620,7 +631,9 @@ async def close_loan(
     session: AsyncSession = Depends(get_session),
 ) -> LoanOut:
     await _get_loan(session, loan_id, household_id)
-    loan = await loans_service.close_loan(session, loan_id, payload)
+    loan = await loans_service.close_loan(
+        session, loan_id, payload, household_id=household_id
+    )
     return await loans_service.present_loan(session, loan)
 
 

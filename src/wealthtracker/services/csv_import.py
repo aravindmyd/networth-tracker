@@ -1048,6 +1048,7 @@ async def _apply_loan_payment(
                     mode=recast_mode,
                     note=note,
                 ),
+                household_id=household_id,
                 commit=False,
                 audit=False,
             )
@@ -1068,6 +1069,7 @@ async def _apply_loan_payment(
                 mode=mode,
                 note=note,
             ),
+            household_id=household_id,
             commit=False,
             audit=False,
         )
@@ -1147,7 +1149,12 @@ async def _apply_row(
             )
             try:
                 await assets_service.record_valuation(
-                    session, asset.id, valuation_payload, commit=False, audit=False
+                    session,
+                    asset.id,
+                    valuation_payload,
+                    household_id=household_id,
+                    commit=False,
+                    audit=False,
                 )
             except DomainError as exc:
                 raise _RowFailure("asset_name", str(exc)) from exc
