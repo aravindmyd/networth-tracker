@@ -35,7 +35,7 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   await expect(row).toBeVisible();
 
   // Open focused policy details sheet and verify key fields + actions.
-  await row.getByRole('button', { name: policyName }).click();
+  await row.getByRole('button', { name: policyName, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: policyName });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('E2E Insurance');
