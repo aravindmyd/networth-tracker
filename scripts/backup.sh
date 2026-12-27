@@ -6,6 +6,7 @@
 # The app container is briefly stopped (if running) for a consistent DB + uploads snapshot
 # and restarted automatically afterwards.
 set -eu
+umask 077
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
@@ -16,6 +17,7 @@ if [ ! -f .env ]; then
 fi
 
 mkdir -p backups
+chmod 700 backups
 stamp=$(date -u +%Y%m%d-%H%M%S)
 out="backups/wealthtracker-$stamp.sql.gz"
 uploads_out="backups/wealthtracker-uploads-$stamp.tar.gz"
@@ -59,6 +61,7 @@ if ! docker compose run --rm --no-deps -T --entrypoint sh app -c 'mkdir -p /data
     exit 1
 fi
 
+chmod 600 "$tmp_gz" "$tmp_uploads"
 mv "$tmp_gz" "$out"
 mv "$tmp_uploads" "$uploads_out"
 rm -f "$tmp_sql"

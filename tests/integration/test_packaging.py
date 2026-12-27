@@ -121,6 +121,7 @@ def test_bootstrap_script_generates_secrets_and_preserves_existing(tmp_path):
     env_file = tmp_path / ".env"
     env = {**os.environ, "ENV_FILE": str(env_file)}
     script = PROJECT_ROOT / "scripts" / "bootstrap.sh"
+    assert "umask 077" in script.read_text(encoding="utf-8")
 
     first = subprocess.run(
         ["sh", str(script)], env=env, capture_output=True, text=True, check=True

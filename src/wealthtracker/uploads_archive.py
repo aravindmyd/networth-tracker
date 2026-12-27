@@ -15,19 +15,34 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
+MAX_ARCHIVE_MEMBERS = 10_000
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+
 
 class UploadArchiveError(Exception):
     """Invalid or unreadable uploads archive."""
 
 
-def _validated_members(archive_path: str | Path) -> tuple[tarfile.TarFile, list[tarfile.TarInfo]]:
+def _validated_members(
+    archive_path: str | Path,
+    *,
+    max_members: int | None = None,
+    max_total_bytes: int | None = None,
+) -> tuple[tarfile.TarFile, list[tarfile.TarInfo]]:
+    member_limit = MAX_ARCHIVE_MEMBERS if max_members is None else max_members
+    byte_limit = MAX_ARCHIVE_UNCOMPRESSED_BYTES if max_total_bytes is None else max_total_bytes
     try:
         archive = tarfile.open(archive_path, "r:gz")  # noqa: SIM115 (closed in finally)
     except (OSError, tarfile.TarError) as exc:
         raise UploadArchiveError(f"could not open uploads archive: {exc}") from exc
     try:
-        members = archive.getmembers()
-        for member in members:
+        members: list[tarfile.TarInfo] = []
+        total_bytes = 0
+        while (member := archive.next()) is not None:
+            if len(members) >= member_limit:
+                raise UploadArchiveError(
+                    f"uploads archive exceeds maximum member count ({member_limit})"
+                )
             name = member.name
             if not name or "\\" in name or name.startswith("/"):
                 raise UploadArchiveError(f"unsafe archive member path: {name!r}")
@@ -42,15 +57,33 @@ def _validated_members(archive_path: str | Path) -> tuple[tarfile.TarFile, list[
                 raise UploadArchiveError(
                     f"archive member must be a regular file or directory: {name!r}"
                 )
+            if member.isreg():
+                if member.size < 0:
+                    raise UploadArchiveError(f"invalid archive member size: {name!r}")
+                total_bytes += member.size
+                if total_bytes > byte_limit:
+                    raise UploadArchiveError(
+                        f"uploads archive exceeds maximum uncompressed size ({byte_limit} bytes)"
+                    )
+            members.append(member)
         return archive, members
     except Exception:
         archive.close()
         raise
 
 
-def verify_uploads_archive(archive_path: str | Path) -> int:
+def verify_uploads_archive(
+    archive_path: str | Path,
+    *,
+    max_members: int | None = None,
+    max_total_bytes: int | None = None,
+) -> int:
     """Validate archive structure and return the number of regular files it contains."""
-    archive, members = _validated_members(archive_path)
+    archive, members = _validated_members(
+        archive_path,
+        max_members=max_members,
+        max_total_bytes=max_total_bytes,
+    )
     try:
         return sum(1 for member in members if member.isreg())
     finally:
@@ -70,9 +103,19 @@ def _apply_private_permissions(root: Path) -> None:
                 os.chmod(current_path / filename, 0o600)
 
 
-def restore_uploads_archive(archive_path: str | Path, uploads_dir: str | Path) -> int:
+def restore_uploads_archive(
+    archive_path: str | Path,
+    uploads_dir: str | Path,
+    *,
+    max_members: int | None = None,
+    max_total_bytes: int | None = None,
+) -> int:
     """Validate, extract to staging, then swap uploads safely; returns restored file count."""
-    archive, members = _validated_members(archive_path)
+    archive, members = _validated_members(
+        archive_path,
+        max_members=max_members,
+        max_total_bytes=max_total_bytes,
+    )
     base = Path(uploads_dir).expanduser()
     if base.exists() and not base.is_dir():
         archive.close()
