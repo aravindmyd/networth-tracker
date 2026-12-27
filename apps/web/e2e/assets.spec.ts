@@ -30,6 +30,12 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await page.getByRole('button', { name: 'Add asset' }).first().click();
   await expect(page.locator('#asset-name')).toBeVisible();
   await page.locator('#asset-category').selectOption('real_estate');
+  await expect(page.getByRole('heading', { name: 'Basic details' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Ownership' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Property cost & valuation' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Notes', exact: true })).toBeVisible();
+  await expect(page.locator('.edit-panel-intro')).toContainText('area × rate');
+  await expect(page.locator('.edit-panel-intro')).not.toContainText('For FD and RD');
   await expect(page.locator('#asset-owner option', { hasText: E2E_NAME })).toHaveCount(1);
   await page.locator('#asset-name').fill(homeName);
   await page.locator('#asset-owner').selectOption(E2E_NAME);
