@@ -1842,3 +1842,91 @@ async def test_revoke_all_client_invalidates_pending_codes_and_isolates_users(cl
         other_token_row = await fresh.get(OAuthToken, other_token_id)
         assert other_token_row is not None and other_token_row.revoked_at is None
     assert signup["user"]["household_id"] != other_household.id
+
+
+async def test_oauth_routes_return_404_when_mcp_disabled(client, monkeypatch):
+    # Ensure OAuth routes respond normally while MCP is enabled.
+    assert oauth_routes.settings.mcp_enabled is True
+    assert (await client.get("/.well-known/oauth-protected-resource")).status_code == 200
+    assert (await client.get("/.well-known/oauth-authorization-server")).status_code == 200
+    assert (await client.get("/.well-known/openid-configuration")).status_code == 200
+
+    registration = await register_client(client, client_name="Disable Test Agent")
+    assert registration.status_code == 201, registration.text
+    client_id = registration.json()["client_id"]
+    verifier, challenge = pkce_pair()
+    params = authorization_params(
+        client_id, challenge=challenge, state="disable-state", scope="wealth:read"
+    )
+
+    await register_user(client, email="oauth-disabled@example.com")
+    assert (await client.get("/oauth/authorize", params=params, follow_redirects=False)).status_code == 303
+    assert (await client.get("/api/v1/oauth/consent", params=params)).status_code == 200
+
+    consent_payload = {**params, "decision": "approve"}
+    monkeypatch.setattr(oauth_routes.settings, "mcp_enabled", False)
+
+    for path in (
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-protected-resource/mcp/",
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/openid-configuration",
+    ):
+        resp = await client.get(path)
+        assert resp.status_code == 404, f"{path}: {resp.status_code} {resp.text}"
+        assert resp.json() == {"detail": "MCP is disabled"}
+        assert "no-store" in resp.headers.get("cache-control", "")
+
+    register_resp = await client.post(
+        "/oauth/register",
+        json={"client_name": "Should Fail", "redirect_uris": [REDIRECT_URI]},
+    )
+    assert register_resp.status_code == 404
+    assert register_resp.json() == {"detail": "MCP is disabled"}
+
+    authorize_resp = await client.get(
+        "/oauth/authorize", params=params, follow_redirects=False
+    )
+    assert authorize_resp.status_code == 404
+    assert authorize_resp.json() == {"detail": "MCP is disabled"}
+
+    token_resp = await client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "code": "unused-code",
+            "redirect_uri": REDIRECT_URI,
+            "code_verifier": verifier,
+        },
+    )
+    assert token_resp.status_code == 404
+    assert token_resp.json() == {"detail": "MCP is disabled"}
+
+    revoke_resp = await client.post("/oauth/revoke", data={"token": "unused-token"})
+    assert revoke_resp.status_code == 404
+    assert revoke_resp.json() == {"detail": "MCP is disabled"}
+
+    consent_get_resp = await client.get("/api/v1/oauth/consent", params=params)
+    assert consent_get_resp.status_code == 404
+    assert consent_get_resp.json() == {"detail": "MCP is disabled"}
+
+    consent_post_resp = await client.post(
+        "/api/v1/oauth/consent",
+        json=consent_payload,
+        headers=csrf_headers(client),
+    )
+    assert consent_post_resp.status_code == 404
+    assert consent_post_resp.json() == {"detail": "MCP is disabled"}
+
+    # Token management remains accessible so users can inspect/revoke prior grants.
+    tokens_resp = await client.get("/api/v1/oauth/tokens")
+    assert tokens_resp.status_code == 200
+
+    # Also verify unauthenticated consent requests return 404 (not 401/422) when disabled.
+    client.cookies.clear()
+    unauth_get = await client.get("/api/v1/oauth/consent")
+    assert unauth_get.status_code == 404
+    unauth_post = await client.post("/api/v1/oauth/consent", json={})
+    assert unauth_post.status_code == 404
