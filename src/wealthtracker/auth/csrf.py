@@ -59,8 +59,10 @@ async def csrf_middleware(request: Request, call_next):
     if request.method in _UNSAFE and path.startswith("/api/v1/"):
         if not _origin_allowed(request):
             return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
-        uses_bearer = request.headers.get("authorization", "").strip().lower().startswith(
-            "bearer "
+        auth_headers = request.headers.getlist("authorization")
+        uses_bearer = (
+            len(auth_headers) == 1
+            and auth_headers[0].strip().lower().startswith("bearer ")
         )
         if path not in _EXEMPT and request.cookies.get(SESSION_COOKIE) and not uses_bearer:
             csrf_cookie = request.cookies.get(CSRF_COOKIE)
@@ -68,7 +70,9 @@ async def csrf_middleware(request: Request, call_next):
             if (
                 not csrf_cookie
                 or not header
-                or not hmac.compare_digest(str(header), str(csrf_cookie))
+                or not hmac.compare_digest(
+                    str(header).encode("utf-8"), str(csrf_cookie).encode("utf-8")
+                )
             ):
                 return JSONResponse({"detail": "CSRF token missing or invalid"}, status_code=403)
     return await call_next(request)

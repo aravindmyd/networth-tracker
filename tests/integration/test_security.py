@@ -860,3 +860,28 @@ async def test_full_backup_download_path_frame_exemption_and_csp_in_production()
             other_csp = response.headers["content-security-policy"]
             assert "frame-ancestors 'none'" in other_csp, path
             assert "frame-ancestors 'self'" not in other_csp, path
+
+
+async def test_csrf_rejects_non_ascii_header_with_403(client):
+    assert (await register(client)).status_code == 200
+    response = await client.post(
+        "/api/v1/assets",
+        headers=[(b"X-CSRF-Token", "\u00e9\u00e0\u00fc".encode("latin-1"))],
+        json={"name": "Test", "category": "bank"},
+    )
+    assert response.status_code == 403
+    assert response.json() == {"detail": "CSRF token missing or invalid"}
+
+
+async def test_csrf_does_not_treat_duplicate_authorization_headers_as_bearer(client):
+    assert (await register(client)).status_code == 200
+    response = await client.post(
+        "/api/v1/assets",
+        headers=[
+            ("Authorization", "Bearer fake-token"),
+            ("Authorization", "Basic invalid"),
+        ],
+        json={"name": "Test", "category": "bank"},
+    )
+    assert response.status_code == 403
+    assert response.json() == {"detail": "CSRF token missing or invalid"}

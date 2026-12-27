@@ -395,11 +395,31 @@ def mcp_auth_app(inner: Any, settings: Settings):
         base_url = scope_base_url(scope, settings)
         audience = canonical_resource(base_url)
         all_scopes = _all_scopes(settings)
-        raw_headers = {
-            key.decode("latin-1").lower(): value.decode("latin-1")
+        auth_headers = [
+            value.decode("latin-1").strip()
             for key, value in (scope.get("headers") or [])
-        }
-        auth_header = raw_headers.get("authorization", "").strip()
+            if key.decode("latin-1").lower() == "authorization"
+        ]
+        if len(auth_headers) > 1:
+            await _send_json(
+                scope,
+                receive,
+                send,
+                401,
+                {"detail": "Multiple Authorization headers are not allowed"},
+                headers={
+                    "WWW-Authenticate": _www_authenticate(
+                        settings,
+                        base_url,
+                        error="invalid_request",
+                        description="Multiple Authorization headers are not allowed",
+                        scopes=all_scopes,
+                    ),
+                    "Cache-Control": "no-store",
+                },
+            )
+            return
+        auth_header = auth_headers[0] if auth_headers else ""
         static_token = settings.mcp_auth_token.strip()
         auth_ctx: MCPAuthContext | None = None
         invalid_description: str | None = None
