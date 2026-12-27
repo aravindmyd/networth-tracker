@@ -13,6 +13,17 @@ _GOODRETURNS_CITY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 DEFAULT_EMAIL_FROM = "wealth@example.com"
 DEFAULT_EMAIL_API_URL = "https://api.resend.com/emails"
+_PLACEHOLDER_SECRET_KEYS = frozenset(
+    {
+        "change-me",
+        "change-me-to-a-long-random-string",
+        "change-this-to-a-long-random-string",
+        "change-me-in-production",
+        "changeme",
+        "replace-me-with-a-long-random-string",
+        "your-secret-key-here-change-in-production",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -157,9 +168,17 @@ class Settings(BaseSettings):
         """Fail closed on insecure production configuration (called at startup)."""
         if not self.is_production:
             return
-        if self.secret_key in {"", "change-me"} or len(self.secret_key) < 32:
+        secret_key = self.secret_key.strip()
+        secret_key_lower = secret_key.lower()
+        if (
+            not secret_key
+            or len(secret_key) < 32
+            or secret_key_lower in _PLACEHOLDER_SECRET_KEYS
+            or secret_key_lower.startswith("change-me")
+        ):
             raise RuntimeError(
-                "In production WT_SECRET_KEY must be set to a random value of at least 32 characters"
+                "In production WT_SECRET_KEY must be set to a random value of at least "
+                "32 characters (not a placeholder value)"
             )
         if self.auto_create_tables:
             raise RuntimeError(
