@@ -18,6 +18,17 @@ SECRET_ENV = {
     "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}",
     "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
 }
+# Tag matrix: main push -> main + sha-*; stable vX.Y.Z tag -> latest, X.Y.Z, X.Y, sha-*;
+# prerelease vX.Y.Z-rc1 tag -> X.Y.Z-rc1 + sha-* (never latest/X.Y); non-semver vfoo -> sha-*.
+IMAGE_TAG_RULES = [
+    # {{version}} must stay first so metadata-action's outputs.version/labels keep X.Y.Z
+    # on release images (pattern=latest later only adds the moving latest alias).
+    "type=semver,pattern={{version}}",
+    "type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}",
+    "type=semver,pattern=latest,enable=${{ !contains(github.ref_name, '-') }}",
+    "type=raw,value=main,enable={{is_default_branch}}",
+    "type=sha",
+]
 
 
 def _yaml(path: Path) -> dict:
@@ -104,22 +115,18 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert ghcr_meta["with"]["images"] == "ghcr.io/${{ github.repository }}"
     ghcr_flavor, ghcr_tags = _metadata_rules(ghcr_meta)
     assert ghcr_flavor == ["latest=false"]
-    assert ghcr_tags == [
-        "type=raw,value=latest,enable={{is_default_branch}}",
-        "type=semver,pattern={{version}}",
-        "type=sha",
-    ]
+    assert ghcr_tags == IMAGE_TAG_RULES
     ghcr_build = _action(ghcr_steps, "docker/build-push-action")
     assert ghcr_build["with"]["push"] is True
     assert ghcr_build["with"]["platforms"] == "linux/amd64"
     assert ghcr_build["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
     assert ghcr_build["with"]["labels"] == "${{ steps.meta.outputs.labels }}"
 
-    # Docker Hub has no job-level credential env; only the gate and login steps see secrets.
+    # Docker Hub has no job-level credential env; only dedicated steps see credentials.
     assert "env" not in dockerhub
     assert "if" not in dockerhub
     dockerhub_steps = _steps(dockerhub)
-    assert len(dockerhub_steps) == 6
+    assert len(dockerhub_steps) == 7
     gate = dockerhub_steps[0]
     assert gate["name"] == "Check Docker Hub credentials"
     assert gate["id"] == "gate"
@@ -137,14 +144,15 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert [step["name"] for step in env_steps] == [
         "Check Docker Hub credentials",
         "Log in to Docker Hub",
+        "Sync Docker Hub repository metadata",
     ]
     for step in env_steps:
         assert step["env"] == SECRET_ENV
     # Username may come from a secret or variable; the token must be a secret.
-    # Each reference appears only in the gate and login step env.
-    assert raw.count("secrets.DOCKERHUB_USERNAME") == 2
-    assert raw.count("vars.DOCKERHUB_USERNAME") == 2
-    assert raw.count("secrets.DOCKERHUB_TOKEN") == 2
+    # Each reference appears only in the gate, login and metadata-sync step env.
+    assert raw.count("secrets.DOCKERHUB_USERNAME") == 3
+    assert raw.count("vars.DOCKERHUB_USERNAME") == 3
+    assert raw.count("secrets.DOCKERHUB_TOKEN") == 3
 
     # Secrets are not allowed in `if:` expressions and action pins use release tags.
     for job in jobs.values():
@@ -171,16 +179,12 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert meta["with"]["images"] == DOCKER_HUB_IMAGE
     meta_flavor, meta_tags = _metadata_rules(meta)
     assert meta_flavor == ["latest=false"]
-    assert meta_tags == [
-        "type=raw,value=latest,enable={{is_default_branch}}",
-        "type=semver,pattern={{version}}",
-        "type=semver,pattern={{major}}.{{minor}}",
-        "type=sha",
-    ]
+    assert meta_tags == IMAGE_TAG_RULES
     for label in (
         "org.opencontainers.image.title=Wealth Tracker",
         "org.opencontainers.image.source=https://github.com/aravindmyd/networth-tracker",
         "org.opencontainers.image.url=https://hub.docker.com/r/aravindmdy/wealth-tracker",
+        "org.opencontainers.image.documentation=https://github.com/aravindmyd/networth-tracker#readme",
         "org.opencontainers.image.licenses=MIT",
     ):
         assert label in meta["with"]["labels"]
@@ -192,9 +196,28 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert build["with"]["push"] is True
     assert build["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
     assert build["with"]["labels"] == "${{ steps.meta.outputs.labels }}"
-    assert "org.opencontainers.image.version=${{ steps.meta.outputs.version }}" in build["with"]["annotations"]
+    annotations = build["with"]["annotations"]
+    assert "org.opencontainers.image.version=${{ steps.meta.outputs.version }}" in annotations
+    assert "org.opencontainers.image.documentation=https://github.com/aravindmyd/networth-tracker#readme" in annotations
+    assert "org.opencontainers.image.revision=${{ github.sha }}" in annotations
     assert "scope=publish-dockerhub" in build["with"]["cache-from"]
     assert "scope=publish-dockerhub" in build["with"]["cache-to"]
+
+    metadata_index = next(
+        index
+        for index, step in enumerate(dockerhub_steps)
+        if step["name"] == "Sync Docker Hub repository metadata"
+    )
+    build_index = dockerhub_steps.index(build)
+    assert metadata_index > build_index
+    metadata_step = dockerhub_steps[metadata_index]
+    assert metadata_step["if"] == GATE_GUARD
+    assert metadata_step["env"] == SECRET_ENV
+    assert metadata_step["run"] == (
+        "python3 scripts/update_dockerhub_metadata.py "
+        "--namespace aravindmdy --repository wealth-tracker"
+    )
+    assert "secrets." not in metadata_step["run"]
 
 
 def test_compose_defaults_to_docker_hub_and_supports_ghcr_override():
@@ -220,7 +243,7 @@ def test_compose_defaults_to_docker_hub_and_supports_ghcr_override():
     assert example["WT_VERSION"] == "latest"
     example_text = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
     assert "no leading `v`" in example_text
-    assert "only pullable after" in example_text
+    assert "Docker Hub is pullable after" in example_text
 
 
 def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
@@ -256,7 +279,13 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         "flavor: latest=false",
         "steps.gate.outputs.enabled == 'true'",
         "cancel-in-progress: false",
-        "not pullable",
+        "skipped cleanly",
+        "DOCKERHUB.md",
+        "DOCKERHUB_SHORT_DESCRIPTION.txt",
+        "publish.yml` syncs",
+        "stable non-prerelease semver `vX.Y.Z` tags move `latest`",
+        "vX.Y.Z-rc1",
+        "avoid re-running old release tags",
     ):
         assert needle in docs, needle
     deployment = (PROJECT_ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
@@ -270,10 +299,19 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         "no leading `v`",
         "preserved on re-runs",
         "WT_IMAGE=aravindmdy/wealth-tracker",
+        "latest stable release",
+        "WT_VERSION=main",
     ):
         assert needle in deployment, needle
     configuration = (PROJECT_ROOT / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")
-    for needle in ("WT_IMAGE", "WT_VERSION=0.1.0", "no leading `v`", "flavor: latest=false"):
+    for needle in (
+        "WT_IMAGE",
+        "WT_VERSION=0.1.0",
+        "no leading `v`",
+        "flavor: latest=false",
+        "latest stable release",
+        "`main`",
+    ):
         assert needle in configuration, needle
     for path, needles in (
         (
@@ -303,8 +341,10 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         f"https://img.shields.io/docker/v/{DOCKER_HUB_IMAGE}",
         f"https://hub.docker.com/r/{DOCKER_HUB_IMAGE}",
         f"docker pull {DOCKER_HUB_IMAGE}:latest",
-        "Once the maintainer setup below is complete",
-        "Until the Docker Hub repository/image exists",
+        "**public** Docker Hub repository",
+        "Latest stable release",
+        "`main` tracks the default branch",
+        "vX.Y.Z-rc1",
         "flavor: latest=false",
         "linux/amd64",
         "arm64",
@@ -312,6 +352,7 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         "DOCKERHUB_TOKEN",
         f"WT_IMAGE={GHCR_IMAGE}",
         "updates `WT_IMAGE` in `.env`",
+        "docs/DOCKERHUB.md",
     ):
         assert needle in readme, needle
 

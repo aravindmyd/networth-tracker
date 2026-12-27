@@ -511,51 +511,67 @@ and both jobs have `timeout-minutes: 30`. The workflow default permission is `co
 and it has two independent jobs:
 
 - **`publish-ghcr`** logs in with the built-in `GITHUB_TOKEN`, extracts metadata for
-  `ghcr.io/${{ github.repository }}` (job permission `packages: write`) and pushes `latest`
-  from default-branch builds plus semver/`sha-*` tags.
-- **`publish-dockerhub`** pushes `aravindmdy/wealth-tracker` with `latest` on the default
-  branch, semver tags (`X.Y.Z`, `X.Y`) and `sha-*` on `v*` tags, OCI labels (`title`,
-  `description`, `source`, `url`, `licenses`) and manifest annotations including
-  `org.opencontainers.image.version`.
+  `ghcr.io/${{ github.repository }}` (job permission `packages: write`) and pushes the same
+  tag set as Docker Hub.
+- **`publish-dockerhub`** pushes `aravindmdy/wealth-tracker`, adds OCI labels (`title`,
+  `description`, `source`, `url`, `documentation`, `licenses`) and manifest annotations
+  (`version`, `source`, `url`, `documentation`, `revision`), and syncs the Docker Hub
+  short/full repository description from `docs/DOCKERHUB_SHORT_DESCRIPTION.txt` and
+  `docs/DOCKERHUB.md` after a successful push (`publish.yml` syncs via
+  `scripts/update_dockerhub_metadata.py` using the same gated credentials; the token is
+  never printed).
 
-Both metadata-action steps set `flavor: latest=false`. Docker metadata-action otherwise
-defaults to `latest=auto` and would add `latest` to non-prerelease semver tags, which could
-move `latest` backwards on an older release tag; with `latest=false`, `latest` comes only
-from each job's explicit `type=raw,value=latest,enable={{is_default_branch}}` rule. Both jobs
-build `linux/amd64` images.
+Both metadata-action steps set `flavor: latest=false` and use the same release-oriented tag
+rules: stable non-prerelease semver `vX.Y.Z` tags move `latest` (semver-gated rule, so
+non-semver `v*` tags do not match); prereleases such as `vX.Y.Z-rc1` publish their exact
+semver version plus `sha-*` and never move `latest` or `X.Y`; `X.Y.Z` exact versions; `X.Y`
+stable minor line; `main` tracks the default branch; `sha-*` is a commit-pinned tag on every
+build. Both jobs build `linux/amd64` images. Docker metadata-action otherwise defaults to
+`latest=auto`, so `flavor: latest=false` plus explicit semver/enable expressions keep
+prerelease and non-semver tags from touching `latest`/`X.Y`. Tag evaluation is per-workflow:
+re-running an older stable `vX.Y.Z` workflow would republish that tag's `latest`/`X.Y`
+aliases, so avoid re-running old release tags (prefer pinning exact `X.Y.Z` tags or marking
+released tags immutable in GitHub/Docker Hub settings).
 
 Docker Hub credentials are mapped with step-level `env` only on the first gate step (which
-checks that both are non-empty and writes `enabled=true|false` to `$GITHUB_OUTPUT`) and on
-the `docker/login-action` step (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`). `DOCKERHUB_USERNAME`
-may be a repository secret or variable (`secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME`);
-`DOCKERHUB_TOKEN` must be a repository secret. There is no job-level credential env, no
-hard-coded value and no credential reference in any `if:` expression. All subsequent
-checkout/setup-buildx/login/metadata/push steps are guarded by
+checks that both are non-empty and writes `enabled=true|false` to `$GITHUB_OUTPUT`), the
+`docker/login-action` step and the metadata-sync step (`DOCKERHUB_USERNAME`,
+`DOCKERHUB_TOKEN`). `DOCKERHUB_USERNAME` may be a repository secret or variable
+(`secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME`); `DOCKERHUB_TOKEN` must be a
+repository secret. There is no job-level credential env, no hard-coded value and no
+credential reference in any `if:` expression. All subsequent
+checkout/setup-buildx/login/metadata/push/metadata-sync steps are guarded by
 `if: steps.gate.outputs.enabled == 'true'`. When either credential is missing, the gate writes a
 skip notice to the log and `$GITHUB_STEP_SUMMARY`, the remaining steps skip and the job
 stays green, so main builds and the GHCR job are unaffected. Actions follow the publish/CI
 convention of release-tag pins (Dependabot updates them) and checkouts disable persisted
-credentials. Live publishing has not been verified in the development sandbox (no Docker
-daemon/credentials).
+credentials. Live image publishing has not been verified in the development sandbox (no
+Docker daemon/credentials); metadata files are validated locally and by tests.
+
+**Releases:** update the version in `pyproject.toml`, `apps/web/package.json` and FastAPI,
+update `CHANGELOG.md`, commit, then create and push an annotated tag (`vX.Y.Z`). The release
+tag publishes `X.Y.Z`, `X.Y`, `sha-*` and moves `latest` (stable tags only). `main` pushes
+publish only `main` + `sha-*`; use `WT_VERSION=main` to opt into unreleased builds.
 
 **One-time maintainer setup (outside the repository):**
 
-1. Create the **public** Docker Hub repository `aravindmdy/wealth-tracker`. Docker Hub push
-   does not create repositories automatically, so this must exist before the first publish.
+1. Create or confirm the **public** Docker Hub repository `aravindmdy/wealth-tracker`
+   (the first successful push can auto-create it; verify it is public).
 2. Create a Docker Hub personal access token for that repository with push permission:
    **Read & Write** (or `Read, Write, Delete` where scopes are split, so existing `latest`/tag
-   references can be overwritten). No account/admin scope is required.
-3. In GitHub **Settings → Secrets and variables → Actions → New repository secret**, add
-   `DOCKERHUB_USERNAME` (`aravindmyd`) and `DOCKERHUB_TOKEN` (the token). Never commit these
-   values, echo them, or put them in `if:` expressions.
-4. Push/merge to `main` or push a `v*` tag and verify both jobs. Until the repository exists,
-   the credentials are set and the first publish succeeds, the Compose default Docker Hub image
-   is not pullable, Docker Hub publishing is skipped, and the README pull-count/version
-   badges have no live data (they are dynamic shields.io metrics and do not claim any
-   pull/popularity figures). Until then use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker`
-   (GHCR mirror) or the `docker-compose.build.yml` source build; `install.sh` falls back
-   automatically and updates `WT_IMAGE` in `.env` only when the GHCR fallback succeeds,
-   logging the change and how to switch back.
+   references can be overwritten). Metadata sync uses the same API permission. No
+   account/admin scope is required.
+3. In GitHub **Settings → Secrets and variables → Actions**, add `DOCKERHUB_USERNAME`
+   (`aravindmdy`) as a repository secret or variable and `DOCKERHUB_TOKEN` (the token) as a
+   repository secret. Never commit these values, echo them, or put them in `if:` expressions.
+4. Push/merge to `main` and verify both jobs (`main`, `sha-*`, synced Docker Hub metadata),
+   then push an annotated release tag (`git tag -a v0.1.0 -m "v0.1.0" && git push origin
+   v0.1.0`) and verify `0.1.0`, `0.1`, `sha-*` and `latest` on Docker Hub plus the pull-count
+   and version badges. If Docker Hub credentials are missing, publishing and metadata sync
+   are skipped cleanly; use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` (GHCR mirror) or
+   the `docker-compose.build.yml` source build. `install.sh` falls back automatically and
+   updates `WT_IMAGE` in `.env` only when the GHCR fallback succeeds, logging how to switch
+   back.
 
 **Platforms:** images are built for `linux/amd64` only. `linux/arm64` via QEMU/buildx is
 intentionally deferred for now: the multi-stage Node + Python build is slow under QEMU and
@@ -563,12 +579,14 @@ cannot be validated in the Docker-less development sandbox; until a native arm64
 tested QEMU job is added, arm64 hosts (e.g. 64-bit Raspberry Pi) should build from source
 with `docker-compose.build.yml` (see [`DEPLOYMENT.md`](DEPLOYMENT.md)).
 
-Local users pull the Docker Hub image by default in `docker-compose.yml` once published
-(`WT_IMAGE=aravindmdy/wealth-tracker`; override with
-`WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for GHCR now, or use
+Local users pull the Docker Hub image by default in `docker-compose.yml`
+(`WT_IMAGE=aravindmdy/wealth-tracker`, `WT_VERSION=latest` = latest stable release; set
+`WT_VERSION=main` for development builds, override with
+`WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for GHCR, or use
 `docker-compose.build.yml` for local/arm64 source builds). Validation tests parse the
-workflow and Compose YAML, check `flavor: latest=false`, tags, step-level secret gating and
-installer fallbacks, and unit-test the installer `.env` helpers without requiring Docker.
+workflow and Compose YAML, check `flavor: latest=false`, tag rules, metadata-sync/credential
+step isolation, Docker Hub metadata files/script and installer fallbacks, and unit-test the
+installer `.env` helpers without requiring Docker.
 
 ### Resources and static files
 
