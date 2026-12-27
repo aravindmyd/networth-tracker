@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
 
 from fastapi.responses import JSONResponse, RedirectResponse
 
@@ -33,10 +33,10 @@ __all__ = [
 ]
 
 _BODY_TOO_LARGE = b'{"detail":"Request body too large"}'
-_UPLOAD_PATH_RE = re.compile(r"^/api/v1/assets/[0-9]+/images/?$")
+_UPLOAD_PATH_RE = re.compile(r"^/api/v1/assets/[^/]+/images/?$")
 _DOCUMENT_UPLOAD_PATH_RE = re.compile(
-    r"^/api/v1/(?:assets|loans)/[0-9]+/documents/?$|"
-    r"^/api/v1/insurance-policies/[0-9]+/documents/?$"
+    r"^/api/v1/(?:assets|loans)/[^/]+/documents/?$|"
+    r"^/api/v1/insurance-policies/[^/]+/documents/?$"
 )
 _UPLOAD_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _OAUTH_BODY_TOO_LARGE = b'{"error":"invalid_request","error_description":"Request body too large"}'
@@ -153,6 +153,20 @@ def _contains_body_too_large(exc: BaseException) -> bool:
     return False
 
 
+def _request_path(scope) -> str:
+    path = scope.get("path")
+    if path:
+        return str(path)
+    raw_path = scope.get("raw_path")
+    if isinstance(raw_path, (bytes, bytearray)):
+        return raw_path.decode("latin-1")
+    return ""
+
+
+def _matches_path_pattern(pattern: re.Pattern[str], path: str) -> bool:
+    return bool(pattern.fullmatch(path) or pattern.fullmatch(unquote(path)))
+
+
 def _is_limited_import_path(path: str) -> bool:
     return path == "/api/v1/import" or (
         path.startswith("/api/v1/import/") and path.endswith(".csv")
@@ -177,7 +191,7 @@ class _BodyLimitMiddleware:
 
     async def __call__(self, scope, receive, send) -> None:
         method = str(scope.get("method") or "")
-        path = str(scope.get("path") or "")
+        path = _request_path(scope)
         if scope.get("type") != "http" or not self._matches(method, path):
             await self.app(scope, receive, send)
             return
@@ -277,7 +291,7 @@ class UploadBodyLimitMiddleware(_BodyLimitMiddleware):
     payload = _BODY_TOO_LARGE
 
     def _matches(self, method: str, path: str) -> bool:
-        return method == "POST" and bool(_UPLOAD_PATH_RE.fullmatch(path))
+        return method == "POST" and _matches_path_pattern(_UPLOAD_PATH_RE, path)
 
     def _current_limit(self) -> int:
         settings = Settings()
@@ -341,7 +355,9 @@ class DocumentUploadBodyLimitMiddleware(_BodyLimitMiddleware):
     payload = _BODY_TOO_LARGE
 
     def _matches(self, method: str, path: str) -> bool:
-        return method == "POST" and bool(_DOCUMENT_UPLOAD_PATH_RE.fullmatch(path))
+        return method == "POST" and _matches_path_pattern(
+            _DOCUMENT_UPLOAD_PATH_RE, path
+        )
 
     def _current_limit(self) -> int:
         settings = Settings()
@@ -381,8 +397,8 @@ class GlobalBodyLimitMiddleware(_BodyLimitMiddleware):
             and (
                 _is_limited_import_path(path)
                 or path in OAuthBodyLimitMiddleware._paths
-                or bool(_UPLOAD_PATH_RE.fullmatch(path))
-                or bool(_DOCUMENT_UPLOAD_PATH_RE.fullmatch(path))
+                or _matches_path_pattern(_UPLOAD_PATH_RE, path)
+                or _matches_path_pattern(_DOCUMENT_UPLOAD_PATH_RE, path)
             )
         )
 

@@ -12,7 +12,13 @@ from wealthtracker.auth.rate_limit import login_rate_limiter
 from wealthtracker.config import Settings
 from wealthtracker.models import Household, User
 from wealthtracker.schemas import LoginRequest, PasswordChange, RegisterRequest
-from wealthtracker.security import GlobalBodyLimitMiddleware, mcp_auth_app, security_middleware
+from wealthtracker.security import (
+    DocumentUploadBodyLimitMiddleware,
+    GlobalBodyLimitMiddleware,
+    UploadBodyLimitMiddleware,
+    mcp_auth_app,
+    security_middleware,
+)
 
 STRONG_PASSWORD = "WealthLedger#2026"
 
@@ -559,3 +565,180 @@ async def test_app_global_body_size_limits(client):
     )
     assert oauth_resp.status_code == 413
     assert oauth_resp.json()["error"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    ("middleware_cls", "path"),
+    [
+        (UploadBodyLimitMiddleware, "/api/v1/assets/+1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/%2B1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/%2b1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/-1/images"),
+        (UploadBodyLimitMiddleware, "/api/v1/assets/001/images"),
+        (DocumentUploadBodyLimitMiddleware, "/api/v1/assets/+1/documents"),
+        (DocumentUploadBodyLimitMiddleware, "/api/v1/loans/+1/documents"),
+        (DocumentUploadBodyLimitMiddleware, "/api/v1/insurance-policies/%2B1/documents"),
+    ],
+)
+async def test_upload_body_limit_blocks_non_canonical_paths_before_form_parse(
+    middleware_cls, path, monkeypatch
+):
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGES_PER_ASSET", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGE_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES", "1024")
+
+    reached_app = False
+
+    async def downstream_app(scope, receive, send):
+        nonlocal reached_app
+        reached_app = True
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", b"0")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
+    guarded = middleware_cls(downstream_app)
+    oversized = b"x" * (1024 * 1024 + 4096)
+
+    # Declared Content-Length over limit is rejected before the downstream app runs.
+    messages_declared = []
+
+    async def receive_declared():
+        return {"type": "http.request", "body": oversized, "more_body": False}
+
+    async def send_declared(message):
+        messages_declared.append(message)
+
+    await guarded(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": path,
+            "headers": [
+                (b"content-type", b"multipart/form-data; boundary=test"),
+                (b"content-length", str(len(oversized)).encode("ascii")),
+            ],
+        },
+        receive_declared,
+        send_declared,
+    )
+    assert not reached_app
+    assert messages_declared[0]["status"] == 413
+
+    # Empty path with raw_path fallback also enforces the limit.
+    messages_raw = []
+
+    async def send_raw(message):
+        messages_raw.append(message)
+
+    await guarded(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "",
+            "raw_path": path.encode("ascii"),
+            "headers": [
+                (b"content-type", b"multipart/form-data; boundary=test"),
+                (b"content-length", str(len(oversized)).encode("ascii")),
+            ],
+        },
+        receive_declared,
+        send_raw,
+    )
+    assert not reached_app
+    assert messages_raw[0]["status"] == 413
+
+    # Chunked/streaming body (no Content-Length) is rejected once bytes exceed the limit.
+    stream_chunks = [b"x" * (64 * 1024) for _ in range(40)]
+    stream_index = 0
+    messages_stream = []
+
+    async def receive_stream():
+        nonlocal stream_index
+        if stream_index >= len(stream_chunks):
+            return {"type": "http.request", "body": b"", "more_body": False}
+        body = stream_chunks[stream_index]
+        stream_index += 1
+        return {
+            "type": "http.request",
+            "body": body,
+            "more_body": stream_index < len(stream_chunks),
+        }
+
+    async def consuming_app(scope, receive, send):
+        while True:
+            message = await receive()
+            if not message.get("more_body", False):
+                break
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", b"0")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
+    async def send_stream(message):
+        messages_stream.append(message)
+
+    stream_guarded = middleware_cls(consuming_app)
+    await stream_guarded(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": path,
+            "headers": [(b"content-type", b"multipart/form-data; boundary=streamed")],
+        },
+        receive_stream,
+        send_stream,
+    )
+    assert messages_stream[0]["status"] == 413
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/assets/+1/images",
+        "/api/v1/assets/%2B1/images",
+        "/api/v1/assets/+1/documents",
+        "/api/v1/loans/+1/documents",
+        "/api/v1/insurance-policies/%2B1/documents",
+    ],
+)
+async def test_upload_body_limit_non_canonical_paths_return_413_end_to_end(
+    client, monkeypatch, path
+):
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGES_PER_ASSET", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_IMAGE_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY", "1")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BYTES", "1024")
+    monkeypatch.setenv("WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES", "1024")
+
+    oversized = b"x" * (1024 * 1024 + 4096)
+    response = await client.post(
+        path,
+        content=oversized,
+        headers={
+            "Content-Type": "multipart/form-data; boundary=declared",
+            "Content-Length": str(len(oversized)),
+        },
+    )
+    assert response.status_code == 413
+
+
+def test_upload_body_limit_does_not_match_unrelated_paths():
+    img_mw = UploadBodyLimitMiddleware(None)
+    doc_mw = DocumentUploadBodyLimitMiddleware(None)
+    assert not img_mw._matches("GET", "/api/v1/assets/+1/images")
+    assert not img_mw._matches("POST", "/api/v1/assets/images")
+    assert not img_mw._matches("POST", "/api/v1/assets/+1/images/extra")
+    assert not doc_mw._matches("GET", "/api/v1/assets/+1/documents")
+    assert not doc_mw._matches("POST", "/api/v1/loans/documents")
+    assert not doc_mw._matches("POST", "/api/v1/insurance-policies/%2B1/documents/1")
