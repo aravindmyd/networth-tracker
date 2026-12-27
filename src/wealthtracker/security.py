@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import re
 
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
+from wealthtracker.auth.rate_limit import (
+    RATE_LIMIT_UNAVAILABLE_DETAIL,
+    RateLimiter,
+    RateLimitUnavailableError,
+    api_rate_limiter,
+    normalize_client_ip,
+)
 from wealthtracker.config import Settings
 from wealthtracker.mcp.auth import mcp_auth_app
 
@@ -14,6 +21,7 @@ __all__ = [
     "OAuthBodyLimitMiddleware",
     "UploadBodyLimitMiddleware",
     "mcp_auth_app",
+    "rate_limit_middleware",
     "security_middleware",
 ]
 
@@ -167,6 +175,54 @@ class UploadBodyLimitMiddleware(_BodyLimitMiddleware):
             settings.upload_max_images_per_asset * settings.upload_max_image_bytes
             + _UPLOAD_MULTIPART_OVERHEAD_BYTES
         )
+
+
+def _is_general_rate_limited_path(path: str) -> bool:
+    """All API/MCP paths (including dedicated auth/OAuth routes) get the pre-auth IP bucket."""
+    return path.startswith("/api/") or path.startswith("/mcp/")
+
+
+def _rate_limit_identity(request) -> str:
+    """Pre-auth limiter identity is always the client IP (never untrusted headers)."""
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) if client is not None else None
+    return f"ip:{normalize_client_ip(host)}"
+
+
+def rate_limit_middleware(settings: Settings, *, limiter: RateLimiter | None = None):
+    """Apply a conservative pre-auth IP bucket to all API/MCP requests.
+
+    Per-verified-token buckets are applied after authentication (REST dependency / MCP auth)
+    so arbitrary Authorization headers cannot select a fresh bucket or create unbounded keys.
+    """
+    selected_limiter = limiter or api_rate_limiter
+
+    async def middleware(request, call_next):
+        if (
+            settings.api_rate_limit_max_requests > 0
+            and _is_general_rate_limited_path(request.url.path)
+        ):
+            try:
+                decision = await selected_limiter.hit(
+                    _rate_limit_identity(request),
+                    max_requests=settings.api_rate_limit_max_requests,
+                    window_seconds=settings.api_rate_limit_window_seconds,
+                )
+            except RateLimitUnavailableError:
+                return JSONResponse(
+                    {"detail": RATE_LIMIT_UNAVAILABLE_DETAIL},
+                    status_code=503,
+                    headers={"Retry-After": "1"},
+                )
+            if not decision.allowed:
+                return JSONResponse(
+                    {"detail": "Too many requests. Try again later."},
+                    status_code=429,
+                    headers={"Retry-After": str(decision.retry_after or 1)},
+                )
+        return await call_next(request)
+
+    return middleware
 
 
 _SENSITIVE_SPA_PATHS = frozenset(

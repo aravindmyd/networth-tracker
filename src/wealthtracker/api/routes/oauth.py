@@ -29,7 +29,12 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_user, get_session, resolve_session_user
-from wealthtracker.auth.rate_limit import LoginRateLimiter
+from wealthtracker.auth.rate_limit import (
+    RATE_LIMIT_UNAVAILABLE_DETAIL,
+    LoginRateLimiter,
+    RateLimitUnavailableError,
+    normalize_client_ip,
+)
 from wealthtracker.auth.tokens import hash_token
 from wealthtracker.config import Settings
 from wealthtracker.models import OAuthAuthCode, OAuthClient, OAuthToken, User
@@ -66,9 +71,9 @@ from wealthtracker.services.audit import record_activity
 router = APIRouter(tags=["oauth"])
 settings = Settings()
 
-oauth_register_limiter = LoginRateLimiter()
-oauth_token_limiter = LoginRateLimiter()
-oauth_consent_limiter = LoginRateLimiter()
+oauth_register_limiter = LoginRateLimiter("oauth-register")
+oauth_token_limiter = LoginRateLimiter("oauth-token")
+oauth_consent_limiter = LoginRateLimiter("oauth-consent")
 
 SCOPE_LABELS = {
     "wealth:read": (
@@ -300,10 +305,10 @@ async def _read_json_body(request: Request) -> Any:
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return normalize_client_ip(request.client.host if request.client else None)
 
 
-def _check_oauth_rate_limit(
+async def _check_oauth_rate_limit(
     request: Request,
     limiter: LoginRateLimiter,
     prefix: str,
@@ -311,17 +316,24 @@ def _check_oauth_rate_limit(
 ) -> JSONResponse | None:
     window = settings.oauth_rate_limit_window_seconds
     key = f"{prefix}|{_client_ip(request)}"
-    retry_after = limiter.retry_after(
-        key, max_attempts=max_requests, window_seconds=window
-    )
-    if retry_after is not None:
+    try:
+        decision = await limiter.hit(
+            key, max_requests=max_requests, window_seconds=window
+        )
+    except RateLimitUnavailableError:
+        return _oauth_error(
+            503,
+            "temporarily_unavailable",
+            RATE_LIMIT_UNAVAILABLE_DETAIL,
+            headers={"Retry-After": "1"},
+        )
+    if not decision.allowed:
         return _oauth_error(
             429,
             "temporarily_unavailable",
             "Too many requests. Try again later.",
-            headers={"Retry-After": str(retry_after)},
+            headers={"Retry-After": str(decision.retry_after or 1)},
         )
-    limiter.record_failure(key, window_seconds=window)
     return None
 
 
@@ -361,7 +373,7 @@ async def authorization_server_metadata_route(request: Request) -> JSONResponse:
 async def register_client(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> JSONResponse:
-    limited = _check_oauth_rate_limit(
+    limited = await _check_oauth_rate_limit(
         request,
         oauth_register_limiter,
         "oauth-register",
@@ -553,7 +565,7 @@ async def consent_decision(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, str] | JSONResponse:
-    limited = _check_oauth_rate_limit(
+    limited = await _check_oauth_rate_limit(
         request,
         oauth_consent_limiter,
         "oauth-consent",
@@ -660,7 +672,7 @@ def _token_response(issued: Any) -> JSONResponse:
 async def token_endpoint(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> JSONResponse:
-    limited = _check_oauth_rate_limit(
+    limited = await _check_oauth_rate_limit(
         request,
         oauth_token_limiter,
         "oauth-token",
@@ -839,7 +851,7 @@ async def token_endpoint(
 async def revoke_token(
     request: Request, session: AsyncSession = Depends(get_session)
 ) -> JSONResponse:
-    limited = _check_oauth_rate_limit(
+    limited = await _check_oauth_rate_limit(
         request,
         oauth_token_limiter,
         "oauth-revoke",

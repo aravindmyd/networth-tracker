@@ -1,4 +1,6 @@
-# Local development infrastructure only (Postgres on localhost:5432).
+# Local development infrastructure only (Postgres on localhost:5432, Redis on localhost:6379).
+# Leave WT_RATE_LIMIT_REDIS_URL blank in .env to use the in-process fallback, or set
+# WT_RATE_LIMIT_REDIS_URL=redis://localhost:6379/0 to exercise the shared store locally.
 # Started by `just infra` / `just dev`; the home-lab stack is docker-compose.yml.
 name: wealth-tracker-dev
 
@@ -19,6 +21,30 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "64mb",
+        "--maxmemory-policy",
+        "allkeys-lru",
+      ]
+    ports:
+      # Loopback only: unauthenticated local dev Redis must not be exposed to the LAN.
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
 
 volumes:
   wealthtracker_dev_pgdata:

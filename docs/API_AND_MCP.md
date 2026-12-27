@@ -22,7 +22,8 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   passwords, tokens or other secrets are never echoed). Common codes: 400 domain
   rule/invalid reset token, 401 not signed in, 403 CSRF/Origin, 404 not found or other
   household, 409 conflict (e.g. registration closed), 422 validation, 429 too many
-  login/reset attempts (with `Retry-After`).
+  login/reset/OAuth/API requests (with `Retry-After`), 503 rate-limiting store unavailable
+  (fail closed with `Retry-After`).
 - **Tenant isolation:** the household is derived from the signed-in user; IDs from another
   household return 404.
 - **REST API** accepts session cookies + CSRF (browser/UI) or scoped hashed REST agent tokens
@@ -692,12 +693,27 @@ send an `Origin` header must match the Host or be explicitly allowed via
 normally omit `Origin`, so they are governed by the session cookie + CSRF token. MCP clients
 use the bearer token described below.
 
-### Login throttling
+### Login throttling and general API rate limits
 
 After 5 failed sign-in attempts for the same client IP + email within 5 minutes (configurable
 via `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS`), further attempts receive
 HTTP **429** with a `Retry-After` header until the window passes. Successful login clears the
-counter. The limiter is in-process (single worker).
+counter. Password-reset and OAuth endpoints have their own limits/windows.
+
+All limiter types use the shared Redis-compatible store when `WT_RATE_LIMIT_REDIS_URL` is
+set (atomic sliding windows using Redis server `TIME` shared across workers/instances so
+worker clock skew cannot affect limits; leave blank for the bounded in-process single-worker
+development fallback). Separately, every `/api/v1/*` and `/mcp/*` request (including
+dedicated login/reset/OAuth paths and trailing-slash variants) is limited pre-auth by
+normalized client IP (IPv4/IPv6), and valid agent/OAuth/static credentials also get a
+per-verified-credential bucket after authentication; arbitrary/rotating `Authorization`
+headers never select a bucket or bypass the IP limit. Configure
+`WT_API_RATE_LIMIT_MAX_REQUESTS` (default 600, max 10,000) per
+`WT_API_RATE_LIMIT_WINDOW_SECONDS` (default 60); set the max to `0` to disable this general
+limiter completely (IP and verified-token buckets, with no general-limiter store calls;
+dedicated route limiters remain active). Exceeding any limit returns 429 +
+`Retry-After`; a configured shared store is pinged at startup and by `/health` and outages
+fail closed with HTTP 503 (generic detail, `Retry-After: 1`).
 
 ### Upcoming obligations
 
@@ -1042,9 +1058,9 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=jothi
    `DELETE /api/v1/oauth/clients/{client_id}/tokens` (cookie + CSRF, audit
    `oauth.client_tokens_revoked`; succeeds even when only pending codes exist and returns
    `{status, revoked_grants, revoked_codes}`). Settings → Agent access exposes these actions.
-   The per-IP
-   OAuth rate limiter is in-process (single worker); dynamic registration remains public per
-   RFC 7591, so review network exposure/rate limits.
+   OAuth rate limits use the configured shared store (or the in-process single-worker
+   fallback); dynamic registration remains public per RFC 7591, so review network exposure
+   and rate limits.
 
 ### OAuth discovery and registration example
 

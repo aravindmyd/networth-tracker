@@ -18,6 +18,11 @@ from typing import Any
 from fastapi.responses import JSONResponse
 from mcp.server.mcpserver.exceptions import ToolError
 
+from wealthtracker.auth.rate_limit import (
+    RATE_LIMIT_UNAVAILABLE_DETAIL,
+    RateLimitUnavailableError,
+    api_token_rate_limiter,
+)
 from wealthtracker.config import Settings
 from wealthtracker.db import session_factory
 from wealthtracker.oauth import (
@@ -209,6 +214,53 @@ def _www_authenticate(
     return "Bearer " + ", ".join(parts)
 
 
+async def _enforce_mcp_token_rate_limit(
+    scope: dict[str, Any],
+    receive: Any,
+    send: Any,
+    settings: Settings,
+    auth_ctx: MCPAuthContext,
+) -> bool:
+    """Apply the verified-credential bucket; disabled when max_requests is 0."""
+    if settings.api_rate_limit_max_requests <= 0:
+        return True
+    if auth_ctx.mode not in {"oauth", "static"}:
+        return True
+    token_bucket_key = (
+        f"oauth:{auth_ctx.token_id}" if auth_ctx.mode == "oauth" else "static"
+    )
+    try:
+        token_decision = await api_token_rate_limiter.hit(
+            token_bucket_key,
+            max_requests=settings.api_rate_limit_max_requests,
+            window_seconds=settings.api_rate_limit_window_seconds,
+        )
+    except RateLimitUnavailableError:
+        await _send_json(
+            scope,
+            receive,
+            send,
+            503,
+            {"detail": RATE_LIMIT_UNAVAILABLE_DETAIL},
+            headers={"Retry-After": "1", "Cache-Control": "no-store"},
+        )
+        return False
+    if not token_decision.allowed:
+        await _send_json(
+            scope,
+            receive,
+            send,
+            429,
+            {"detail": "Too many requests. Try again later."},
+            headers={
+                "Retry-After": str(token_decision.retry_after or 1),
+                "Cache-Control": "no-store",
+            },
+        )
+        return False
+    return True
+
+
 def _all_scopes(settings: Settings) -> list[str]:
     scopes: list[str] = []
     for raw in (settings.mcp_read_scope, settings.mcp_write_scope):
@@ -351,6 +403,7 @@ def mcp_auth_app(inner: Any, settings: Settings):
         static_token = settings.mcp_auth_token.strip()
         auth_ctx: MCPAuthContext | None = None
         invalid_description: str | None = None
+        token_rate_limit_checked = False
 
         if not auth_header:
             if static_token or settings.is_production:
@@ -385,8 +438,6 @@ def mcp_auth_app(inner: Any, settings: Settings):
                             session, raw_token, audience
                         )
                         if principal is not None:
-                            principal.token.last_used_at = utcnow()
-                            await session.commit()
                             auth_ctx = MCPAuthContext(
                                 mode="oauth",
                                 scopes=frozenset(principal.token.scopes or []),
@@ -398,6 +449,15 @@ def mcp_auth_app(inner: Any, settings: Settings):
                                 client_name=principal.client.client_name,
                                 token_id=principal.token.id,
                             )
+                            # Check the per-token bucket before stamping last_used_at/commit
+                            # so rejected 429/503 requests do not mutate the token row.
+                            if not await _enforce_mcp_token_rate_limit(
+                                scope, receive, send, settings, auth_ctx
+                            ):
+                                return
+                            token_rate_limit_checked = True
+                            principal.token.last_used_at = utcnow()
+                            await session.commit()
                 if auth_ctx is None and invalid_description is None:
                     invalid_description = "The access token is invalid or expired"
 
@@ -420,6 +480,13 @@ def mcp_auth_app(inner: Any, settings: Settings):
                     },
                 )
                 return
+
+        # Apply the per-token bucket only after OAuth/static credential verification; the
+        # pre-auth IP bucket is enforced by the general middleware for every /mcp/ request.
+        if not token_rate_limit_checked and not await _enforce_mcp_token_rate_limit(
+            scope, receive, send, settings, auth_ctx
+        ):
+            return
 
         state = scope.get("state")
         if not isinstance(state, dict):

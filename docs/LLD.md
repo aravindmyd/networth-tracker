@@ -86,7 +86,7 @@ src/wealthtracker/
 │                            # insurance, income, history, metal_rates, upcoming, notifications, export_import
 ├── mcp/server.py            # MCPServer v2, mount at /mcp/ (tools + resources, scope/household checks) [built]
 ├── mcp/auth.py              # OAuth/static bearer auth wrapper, scopes, request auth context [built]
-├── auth/                    # passwords, cookies, csrf, tokens, rate_limit [built]
+├── auth/                    # passwords, cookies, csrf, tokens, rate_limit (shared Redis + in-memory fallback) [built]
 ├── jobs/scheduler.py        # APScheduler: metal-rate refresh, snapshots, reminders, monthly investments [built]
 └── oauth.py                 # OAuth 2.1 metadata helpers, PKCE, redirect validation, hashed tokens [built]
 ```
@@ -116,8 +116,10 @@ complete reference, including Compose/container/script variables, is
 | `WT_SESSION_TTL_DAYS` | 14 `[built]` | web session lifetime |
 | `WT_FORCE_HTTPS` | unset | blank = true in production, false otherwise; HTTPS redirect + HSTS |
 | `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins allowed for unsafe API requests |
-| `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` | 5 / 300 `[built]` | failed-login throttle per IP+email (in-process) |
-| `WT_PASSWORD_RESET_TTL_MIN` / `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` / `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` / `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | 30 / 5 / 10 / 900 `[built]` | password-reset token lifetime (1–1440 min) and per-IP(+email) in-process throttles |
+| `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` | 5 / 300 `[built]` | failed-login throttle per IP+email (bounds 1–10,000 / 1–86,400; shared Redis when configured; bounded in-process fallback) |
+| `WT_PASSWORD_RESET_TTL_MIN` / `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` / `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` / `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | 30 / 5 / 10 / 900 `[built]` | password-reset token lifetime (1–1440 min) and per-IP(+email) throttles (shared store when configured) |
+| `WT_RATE_LIMIT_REDIS_URL` / `WT_RATE_LIMIT_REDIS_PREFIX` / `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | empty / `wealthtracker:ratelimit` / `2` `[built]` | Redis/Redis-compatible shared sliding-window store (`SecretStr` URL validated: no query/fragment, optional numeric DB path; atomic Lua using Redis `TIME`; hashed namespaced keys; TTL; startup ping + `/health` 503; fail-closed 503 on outage; Compose 64 MiB allkeys-lru) or bounded in-process single-worker fallback when blank (per-key cap 100,000 covering max config, global 100,000 timestamps/50,000 keys + LRU) |
+| `WT_API_RATE_LIMIT_MAX_REQUESTS` / `WT_API_RATE_LIMIT_WINDOW_SECONDS` | 600 / 60 `[built]` | general `/api/v1` + `/mcp/` limit per window: always pre-auth per normalized client IP for all API/MCP paths, plus per verified credential after auth; arbitrary Authorization headers never create buckets; `0` disables both buckets and skips general-limiter store calls (max 10,000); dedicated login/reset/OAuth limits remain stricter |
 | `WT_MCP_ENABLED` / `WT_MCP_AUTH_TOKEN` | true / empty `[built]` | MCP disable switch + optional static bearer fallback accepted alongside OAuth access tokens; production allows OAuth-only with empty token; if set in production it must be ≥32 chars |
 | `WT_METAL_PROVIDER` / `_GOODRETURNS_CITY` / `_GOODRETURNS_*_URL` / `_RATE_*` / `_SCHEDULER_ENABLED` | goodreturns / chennai / derived city pages / 10 / true | Gold/silver provider and APScheduler master switch (daily rate refresh, month-end snapshots, 08:00 IST reminders, 09:00 IST monthly investments); see `CONFIGURATION.md` |
 | `WT_EMAIL_FROM` / `_API_URL` / `_API_KEY` | `wealth@example.com` / `https://api.resend.com/emails` / empty `[built]` | Resend-compatible email for reminder digests and password-reset links; blank/whitespace sender/URL reset to defaults, invalid values rejected, blank key disables outbound email (in-app notifications still recorded; reset requests return generic success without sending); API key is `SecretStr` (masked in repr/model_dump/logs) |
@@ -125,7 +127,7 @@ complete reference, including Compose/container/script variables, is
 | `WT_PUBLIC_BASE_URL` | empty `[built]` | canonical public origin for OAuth issuer/resource metadata, token audience and password-reset email links; **required https origin in production** (prevents Host-header poisoning); blank derives OAuth URLs from request origin in development, while password-reset links accept only loopback dev fallback origins (`localhost`, `127.0.0.1`, `::1` with valid port) |
 | `WT_ACCESS_TOKEN_TTL_MIN` | 30 `[built]` | OAuth access token lifetime in minutes (1–1440) |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | 30 `[built]` | OAuth refresh token lifetime in days (1–3650) |
-| `WT_OAUTH_MAX_BODY_BYTES` / `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` / `WT_OAUTH_*_MAX_REQUESTS` | 65536 / 60 / 60-300 `[built]` | OAuth/consent body cap and per-IP in-process rate limits for register/token/consent/revoke |
+| `WT_OAUTH_MAX_BODY_BYTES` / `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` / `WT_OAUTH_*_MAX_REQUESTS` | 65536 / 60 / 60-300 `[built]` | OAuth/consent body cap and per-IP rate limits for register/token/consent/revoke (shared store when configured) |
 | `WT_STALE_VALUATION_DAYS` | 45 `[built]` | stale-valuation threshold in days (1–3650); computed on read |
 
 ---
@@ -504,7 +506,13 @@ Not exposed: hard delete, import/export, settings, user/token management.
   `SecretStr`; password fields 12–128 chars for new registrations/changes (existing short
   passwords can still log in); common/name/email containment checks; rehash on login if needed;
   dummy-hash verify for unknown users; login failed-attempt throttling per IP+email
-  (in-process sliding window, 429 + `Retry-After`).
+  (sliding window; shared Redis store when `WT_RATE_LIMIT_REDIS_URL` is set, otherwise
+  bounded in-process LRU/timestamp-cap fallback; atomic Lua using Redis `TIME` + TTL cleanup
+  + hashed key namespace; 429 + `Retry-After`; configured-store outage fails closed 503;
+  post-success reset is best-effort so a reset-store failure does not fail the login; all
+  API/MCP paths get a pre-auth normalized-IP general bucket plus verified-credential buckets
+  after auth; `0` disables both with no store calls; MCP OAuth `last_used_at` updates only
+  after the verified-token bucket allows the request).
 - Session token (256-bit random) stored hashed in `user_sessions`; cookie `HttpOnly`,
   `SameSite=Lax`, `Secure` in production (forced), TTL 14 days, revocable. Logout revokes and
   clears cookies; password change revokes other sessions. Change-password UI in Settings.
@@ -571,9 +579,13 @@ Not exposed: hard delete, import/export, settings, user/token management.
   `WT_REFRESH_TOKEN_TTL_DAYS=30`) and never log plaintext. Expired codes/tokens are purged
   opportunistically on consent/token/revocation operations. `GET /api/v1/oauth/tokens`
   lists the signed-in user OAuth grants (no hashes) and `DELETE /api/v1/oauth/tokens/{id}`
-  revokes a family. OAuth register/token/consent/revoke endpoints enforce per-IP in-process
-  rate limits and request body caps; dynamic registration remains unauthenticated per RFC
-  7591 and needs TLS/network exposure review. Settings → Agent access lists/revokes OAuth
+  revokes a family. OAuth register/token/consent/revoke endpoints enforce per-IP rate
+  limits (shared store using Redis `TIME` when configured, bounded in-process fallback
+  otherwise) and request body caps; all `/api/*`/`/mcp/*` paths also get the pre-auth IP
+  general bucket and verified OAuth/static tokens a per-token bucket. Configured-store
+  startup ping and `/health` probing fail closed; reset/health store outages return 503.
+  Dynamic registration remains unauthenticated per RFC 7591 and needs TLS/network exposure
+  review. Settings → Agent access lists/revokes OAuth
   tokens and all tokens for a client, and manages REST agent tokens.
 - Scopes `wealth:read`/`wealth:write` filter `tools/list` and are enforced per tool/resource
   call; MCP tools bind to the OAuth token household and reject mismatched `household_id`.
@@ -748,7 +760,7 @@ the reminder job adds monthly stale notifications using the same valuation rule.
 |---|---|---|
 | Unit (domain) | pytest | money, formatting, amortization/recast, net worth, disposal, returns/XIRR, business + investment ledgers |
 | Service integration | pytest-asyncio + SQLite (aiosqlite) | net worth aggregation, loans create/pay/prepay/close/edit/gold, metals parsing + refresh |
-| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting, tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import for eight modules, upcoming obligations, stale valuations, notifications, password reset (async email, OAuth revocation, 422 sanitization, loopback fallback); reminder windows/dedupe/email mocks; monthly investment job/idempotency/API state; REST agent-token lifecycle/bearer auth/scopes/audit; PWA static serving/headers/fallback/no-store/sensitive routes/explicit route order/MCP redirect headers, shell/manifest/SW/offline files, sdist/public/scripts assets; Docker Hub/GHCR workflow YAML + Compose/installer checks; loan payment editing/recast replay/explicit splits/migration + import validation; jewellery live valuation/missing-rate net-worth exclusion/platinum provider/archive-restore revaluation/partial-details merge/sold-import + override validation + asset image body-cap/preflight/permissions/safe-archive validation/limits/tenant/serve/delete/export metadata + MCP serializer parity; asset owner-split editing/validation/audit/net-worth/bearer/CSV/JSON rules + PostgreSQL row-lock compile; real-estate rate valuation/precision/history/sold-archive/category-switch/merge-PATCH/import-export/CSV + PostgreSQL lock compile; per-member investment sub-ledger derivation/reconciliation/XIRR/legacy partial scaling + PostgreSQL row-lock compile; FD/RD deposit validation/formulas/precision/leap-year bounds/far-future overflow/accrual/net-worth/owner+custom views/snapshots/archive/sold/merge-clear/category-switch/import-export/CSV/MCP/reminders/XIRR/shared fixture; **built, 597 tests total** |
+| API contract | httpx ASGITransport | endpoints, validation, auth, CSRF/Origin, security headers, rate limiting (shared Redis/in-memory store, general API/agent limits, fail-closed 503), tenant isolation, ledgers, views, convenience actions, import/export, CSV templates/preview/import for eight modules, upcoming obligations, stale valuations, notifications, password reset (async email, OAuth revocation, 422 sanitization, loopback fallback); reminder windows/dedupe/email mocks; monthly investment job/idempotency/API state; REST agent-token lifecycle/bearer auth/scopes/audit; PWA static serving/headers/fallback/no-store/sensitive routes/explicit route order/MCP redirect headers, shell/manifest/SW/offline files, sdist/public/scripts assets; Docker Hub/GHCR workflow YAML + Compose/installer checks; loan payment editing/recast replay/explicit splits/migration + import validation; jewellery live valuation/missing-rate net-worth exclusion/platinum provider/archive-restore revaluation/partial-details merge/sold-import + override validation + asset image body-cap/preflight/permissions/safe-archive validation/limits/tenant/serve/delete/export metadata + MCP serializer parity; asset owner-split editing/validation/audit/net-worth/bearer/CSV/JSON rules + PostgreSQL row-lock compile; real-estate rate valuation/precision/history/sold-archive/category-switch/merge-PATCH/import-export/CSV + PostgreSQL lock compile; per-member investment sub-ledger derivation/reconciliation/XIRR/legacy partial scaling + PostgreSQL row-lock compile; FD/RD deposit validation/formulas/precision/leap-year bounds/far-future overflow/accrual/net-worth/owner+custom views/snapshots/archive/sold/merge-clear/category-switch/import-export/CSV/MCP/reminders/XIRR/shared fixture; **built, 650 tests total** |
 | MCP contract | ASGI wrapper + endpoint tests | OAuth/static bearer auth (401/404, no 503 production anonymous), `/mcp/` redirect, scope-filtered `tools/list`, per-call 403 `insufficient_scope`, unknown-tool write fallback, fail-closed missing context, household binding/cross-household denial, resources, static fallback, agent audit actor/source; OAuth MCP + agent tokens covered in `tests/integration/test_oauth_mcp.py` and `tests/integration/test_agent_tokens.py` `[built]` |
 | Browser E2E | Playwright + headless Chromium (CI `e2e` job) | `apps/web/e2e/` against built single-port FastAPI + temp SQLite: registration/login/wrong-password/logout/change-password, assets/loans/insurance/income, business/investment ledgers + member sub-ledger, custom views/owner filter/metal override, REST health/OpenAPI/login/agent-token lifecycle, MCP initialize/tools/list/call with temporary static token, keyboard skip-link/search Escape, 390px mobile cards/nav/dialogs/no-overflow (14 tests) `[built]` |
 | Packaging | pytest + CI | `.env.example` validation, static/migrations resolution, CLI migrate to SQLite, wheel contents, Docker build, Docker Hub/GHCR workflow YAML + Compose/installer checks |
@@ -761,11 +773,11 @@ Browser E2E runs via `npm run test:e2e` / `just e2e` and the CI `e2e` job (failu
 
 ## 14. Non-functional requirements
 
-- **Security:** TLS only in prod; secrets via env; parameterised ORM queries; household scoping; token hashing; login/agent rate limits; audit log.
+- **Security:** TLS only in prod; secrets via env; parameterised ORM queries; household scoping; token hashing; shared Redis/in-process-fallback rate limits for login/reset/OAuth plus configurable general API/agent limits (pre-auth normalized IP always + verified-token bucket after auth; Redis server-time Lua; bounded fallback; startup/health probing; fail closed 503 on shared-store outage); audit log.
 - **Performance:** p95 < 300 ms for summary/list endpoints on a household dataset; indexed FKs; DB aggregation for net worth; cursor pagination.
 - **Observability:** structured logs with request id; audit log; health endpoint; error tracking hook (Sentry-compatible) `[planned]`.
 - **Backups:** `scripts/backup.sh` / `restore.sh` (gzipped `pg_dump` with retention), application JSON export/import + CSV exports and CSV imports for eight modules (templates, preview, atomic commit) in Settings `[built]`; managed Postgres PITR and the original spreadsheet importer `[planned]`.
-- **Deployment:** multi-stage non-root Docker image + `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS; Compose defaults to Docker Hub `aravindmyd/wealth-tracker` once the maintainer repo/secrets setup and first publish complete, with `WT_IMAGE` override for the GHCR mirror `ghcr.io/aravindmyd/networth-tracker` and a local source-build overlay for arm64, issues #58/#48; images are `linux/amd64` only) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
+- **Deployment:** multi-stage non-root Docker image + `docker-compose.yml` (app + PostgreSQL 16 + Redis 7 ephemeral rate-limit store + Caddy HTTPS; Compose defaults to Docker Hub `aravindmyd/wealth-tracker` once the maintainer repo/secrets setup and first publish complete, with `WT_IMAGE` override for the GHCR mirror `ghcr.io/aravindmyd/networth-tracker` and a local source-build overlay for arm64, issues #58/#48; images are `linux/amd64` only) `[built]`; entrypoint runs migrations when `WT_RUN_MIGRATIONS=true`; SPA served as static build; `/health` for liveness; Python wheel/sdist bundles SPA + migrations + CLI `[built]`. Guide: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ---
 
@@ -779,12 +791,12 @@ owners, change password, session list/revoke); self-service password reset (hash
 enumeration-safe request, throttling, email delivery with mocked tests, all-session revocation, SPA forgot/reset
 pages); PATCH + list endpoints for assets/loans/insurance (owner filters on
 assets/loans/insurance); **insurance (per-owner), income (per family member), history/activity and metal-rate** services
-+ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **597 backend tests**;
-security baseline (Argon2id policy + SecretStr masking + login throttling, secure cookies, CSRF +
++ REST; MCP server (13 tools + resources); SQLite/Postgres config; Docker/Compose/Just/Alembic; **650 backend tests**;
+security baseline (Argon2id policy + SecretStr masking + shared/in-memory sliding-window rate limiting with general API/agent limits, secure cookies, CSRF +
 Origin checks, HTTPS redirect/HSTS/CSP/security headers/no-store, production config guardrails,
 interim MCP bearer gate; `docs/SECURITY.md`); open-source packaging and home-lab deployment (MIT license,
 wheel/sdist bundling SPA + migrations + `wealth-tracker` CLI, multi-stage non-root Dockerfile,
-`docker-compose.yml` app + Postgres + Caddy HTTPS (Docker Hub default once published via maintainer setup, GHCR mirror via `WT_IMAGE`, amd64 only), `docker-compose.build.yml` (source/arm64 build), interactive `install.sh`, bootstrap/backup/restore scripts, GHCR + conditional Docker Hub image workflows (Docker Hub skipped with summary notice when secrets are absent; `flavor: latest=false` on both), README Docker Hub pull-count/version badges (dynamic; populated after first publish), CI and
+`docker-compose.yml` app + Postgres + Redis (ephemeral shared rate-limit store) + Caddy HTTPS (Docker Hub default once published via maintainer setup, GHCR mirror via `WT_IMAGE`, amd64 only), `docker-compose.build.yml` (source/arm64 build), interactive `install.sh`, bootstrap/backup/restore scripts, GHCR + conditional Docker Hub image workflows (Docker Hub skipped with summary notice when secrets are absent; `flavor: latest=false` on both), README Docker Hub pull-count/version badges (dynamic; populated after first publish), CI and
 community docs — `README.md`, `CONTRIBUTING.md`, `docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`,
 `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`);
 React SPA in `apps/web` (see §16) with family-member (owner) management, a **global Household/member/custom-view
@@ -812,9 +824,9 @@ from GoodReturns for the configured city (Chennai default via `WT_METAL_GOODRETU
 10:00 IST, and **monthly income per family member**; **PWA/offline shell** (web manifest, icons, production service worker caching shell/static assets only, `offline.html` fallback, offline notice; see §16).
 
 **Next / known gaps (in order):**
-1. User invites (separate logins per family member); TOTP 2FA (deferred); forced rotation for legacy weak passwords; shared rate-limit store.
+1. User invites (separate logins per family member); TOTP 2FA (deferred); forced rotation for legacy weak passwords; per-account lockout notifications (shared rate-limit store is built).
 2. Remaining automation: optional retail metal markup/duty calculation and additional providers; optional persistent stale-flag storage; planned `get_upcoming_obligations` MCP tool.
-3. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas, general API/agent rate limiting (REST agent bearer auth/OAuth token lifecycle are built).
+3. Harden API: consistent error envelope, `Idempotency-Key`, cursor pagination, search/date filters, typed MCP output schemas (REST agent bearer auth/OAuth token lifecycle and shared-store general API/agent rate limits are built).
 4. Category-specific asset forms & valuation for the rest: stocks/MF units + NAV (the rupee ledger is built; no quantity/NAV tracking yet); bank account transaction tracking / cash ledger. (RD/FD fields/maturity accrual, derived per-member investment sub-ledgers, owner-split editing and real-estate rate valuation are built.)
 5. Partial disposals (quantity-aware); document attachments.
 6. Remaining import: sheet-specific Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`; JSON backup/restore, CSV exports and eight-module CSV imports + Settings UI are `[built]`.

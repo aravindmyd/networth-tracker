@@ -19,6 +19,11 @@ def _clear_stale_setting(monkeypatch):
         "WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS",
         "WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS",
         "WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS",
+        "WT_RATE_LIMIT_REDIS_URL",
+        "WT_RATE_LIMIT_REDIS_PREFIX",
+        "WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS",
+        "WT_API_RATE_LIMIT_MAX_REQUESTS",
+        "WT_API_RATE_LIMIT_WINDOW_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -187,3 +192,96 @@ def test_oauth_token_ttls_are_bounded():
     for value in (0, -1, 3651):
         with pytest.raises(ValidationError):
             Settings(_env_file=None, refresh_token_ttl_days=value)
+
+
+def test_rate_limit_settings_defaults_masking_and_env(monkeypatch):
+    settings = Settings(_env_file=None)
+    assert isinstance(settings.rate_limit_redis_url, SecretStr)
+    assert settings.rate_limit_redis_url.get_secret_value() == ""
+    assert settings.rate_limit_redis_configured is False
+    assert settings.rate_limit_redis_prefix == "wealthtracker:ratelimit"
+    assert settings.rate_limit_redis_timeout_seconds == 2.0
+    assert settings.api_rate_limit_max_requests == 600
+    assert settings.api_rate_limit_window_seconds == 60
+
+    secret = "redis-super-secret"
+    monkeypatch.setenv("WT_RATE_LIMIT_REDIS_URL", f"redis://:{secret}@redis.example:6380/2")
+    monkeypatch.setenv("WT_RATE_LIMIT_REDIS_PREFIX", " my:app: ")
+    monkeypatch.setenv("WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS", "1.5")
+    monkeypatch.setenv("WT_API_RATE_LIMIT_MAX_REQUESTS", "0")
+    monkeypatch.setenv("WT_API_RATE_LIMIT_WINDOW_SECONDS", "30")
+    env_settings = Settings(_env_file=None)
+    assert env_settings.rate_limit_redis_configured is True
+    assert (
+        env_settings.rate_limit_redis_url.get_secret_value()
+        == f"redis://:{secret}@redis.example:6380/2"
+    )
+    assert env_settings.rate_limit_redis_prefix == "my:app"
+    assert env_settings.rate_limit_redis_timeout_seconds == 1.5
+    assert env_settings.api_rate_limit_max_requests == 0
+    assert env_settings.api_rate_limit_window_seconds == 30
+    assert secret not in repr(env_settings)
+    assert secret not in str(env_settings)
+    assert secret not in str(env_settings.model_dump())
+    assert secret not in env_settings.model_dump_json()
+
+    blank = Settings(
+        _env_file=None,
+        rate_limit_redis_url="   ",
+        rate_limit_redis_prefix="",
+    )
+    assert blank.rate_limit_redis_url.get_secret_value() == ""
+    assert blank.rate_limit_redis_prefix == "wealthtracker:ratelimit"
+
+    for url in (
+        "redis://localhost:6379",
+        "redis://localhost:6379/",
+        "redis://localhost:6379/0",
+        "rediss://user:pass@redis.example:6380/15",
+    ):
+        assert Settings(_env_file=None, rate_limit_redis_url=url).rate_limit_redis_configured
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://:supersecret@redis.example:6379/0",
+        "redis://:supersecret@/0",
+        "redis://:supersecret@redis.example:99999/0",
+        "redis://:supersecret@redis.example:notaport/0",
+        "redis://:supersecret@redis.example:6379/0#fragment",
+        "redis://:supersecret@redis.example:6379/0?socket_timeout=abc",
+        "redis://:supersecret@redis.example:6379/abc",
+        "redis://:supersecret@redis.example:6379/65536",
+        "redis://:supersecret@redis.example:6379/0/",
+        "redis://:supersecret@redis.example:6379/0 with space",
+        "redis://:supersecret@redis.example:6379/0\n",
+    ],
+)
+def test_rate_limit_redis_url_rejects_invalid_values_without_leaking_secret(value):
+    with pytest.raises(ValidationError) as exc:
+        Settings(_env_file=None, rate_limit_redis_url=value)
+    assert "supersecret" not in str(exc.value)
+    assert "supersecret" not in repr(exc.value)
+
+
+@pytest.mark.parametrize("value", ["bad prefix", "x" * 101, "*glob", "a/b"])
+def test_rate_limit_redis_prefix_rejects_unsafe_values(value):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, rate_limit_redis_prefix=value)
+
+
+@pytest.mark.parametrize(
+    "field,values",
+    [
+        ("rate_limit_redis_timeout_seconds", (0, -1, 30.1, "abc", "")),
+        ("api_rate_limit_max_requests", (-1, 10001, "abc", "")),
+        ("api_rate_limit_window_seconds", (0, -1, 3601, "abc", "")),
+        ("auth_max_login_attempts", (0, -1, 10001, "abc", "")),
+        ("auth_login_window_seconds", (0, -1, 86401, "abc", "")),
+    ],
+)
+def test_rate_limit_numeric_bounds(field, values):
+    for value in values:
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{field: value})

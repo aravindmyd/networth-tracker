@@ -1,4 +1,4 @@
-# Wealth Tracker — home-lab stack: app + PostgreSQL + Caddy (HTTPS).
+# Wealth Tracker — home-lab stack: app + PostgreSQL + Redis + Caddy (HTTPS).
 #
 # Quick start (recommended):
 #   curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/install.sh | sudo bash
@@ -32,6 +32,13 @@ x-app-env: &app-env
   WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS: ${WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS:-5}
   WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS: ${WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS:-10}
   WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: ${WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS:-900}
+  # Shared rate-limit store (Redis service below by default; override to use external Redis;
+  # an explicitly blank WT_RATE_LIMIT_REDIS_URL selects the single-worker in-memory fallback).
+  WT_RATE_LIMIT_REDIS_URL: "${WT_RATE_LIMIT_REDIS_URL-redis://redis:6379/0}"
+  WT_RATE_LIMIT_REDIS_PREFIX: ${WT_RATE_LIMIT_REDIS_PREFIX:-wealthtracker:ratelimit}
+  WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS: ${WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS:-2}
+  WT_API_RATE_LIMIT_MAX_REQUESTS: ${WT_API_RATE_LIMIT_MAX_REQUESTS:-600}
+  WT_API_RATE_LIMIT_WINDOW_SECONDS: ${WT_API_RATE_LIMIT_WINDOW_SECONDS:-60}
   WT_ALLOWED_ORIGINS: ${WT_ALLOWED_ORIGINS:-}
   WT_STALE_VALUATION_DAYS: ${WT_STALE_VALUATION_DAYS:-45}
   WT_MCP_ENABLED: ${WT_MCP_ENABLED:-true}
@@ -70,6 +77,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # The bundled Redis service always starts and must be healthy in Compose. If
+      # WT_RATE_LIMIT_REDIS_URL is explicitly blank (in-memory fallback) or points to an
+      # external Redis, this local service is unused but harmless; remove it and this
+      # dependency if you manage Redis yourself.
+      redis:
+        condition: service_healthy
     environment: *app-env
     volumes:
       - wealthtracker_uploads:/data/uploads
@@ -105,6 +118,30 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Ephemeral rate-limit counters only: no persistence/volume/host port; cap memory and
+    # evict least-recently-used keys under pressure so attacker-supplied identities cannot
+    # grow the keyspace without bound.
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "64mb",
+        "--maxmemory-policy",
+        "allkeys-lru",
+      ]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   caddy:
     image: caddy:2-alpine

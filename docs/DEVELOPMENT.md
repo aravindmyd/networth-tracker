@@ -26,7 +26,10 @@ just dev
 
 1. `setup` — copies `.env.example` to `.env` if missing.
 2. `install` — `uv sync --extra dev`.
-3. `infra` — starts PostgreSQL from `docker-compose.development.yml` on `localhost:5432`.
+3. `infra` — starts PostgreSQL (`localhost:5432`) and Redis (`localhost:6379`) from
+   `docker-compose.development.yml`. Local dev leaves `WT_RATE_LIMIT_REDIS_URL` blank
+   (in-process fallback); set `WT_RATE_LIMIT_REDIS_URL=redis://localhost:6379/0` in `.env`
+   to exercise the shared store.
 4. `migrate` — applies Alembic migrations (`alembic upgrade head`).
 5. `ui-install` — `npm ci` in `apps/web`.
 6. Starts FastAPI with `--reload` on <http://localhost:8000> and Vite on
@@ -98,7 +101,7 @@ src/wealthtracker/     Python package (FastAPI app + CLI)
   domain/              pure math and rules; strict mypy; no I/O
   services/            transactional business operations + audit
   api/routes/          REST endpoints under /api/v1
-  auth/                passwords, cookies, CSRF, tokens, login rate limiting
+  auth/                passwords, cookies, CSRF, tokens, shared/in-memory rate limiting
   mcp/server.py        MCP tools and resources
   oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
   jobs/                APScheduler (metal-rate refresh, month-end snapshots, reminders,
@@ -135,7 +138,7 @@ docs/                  documentation (index: docs/README.md), incl. screenshots
 .github/               CI and GHCR/Docker Hub publish workflows, issue/PR templates
 docker-compose.yml     home-lab stack (published Docker Hub image by default + Postgres + Caddy HTTPS; WT_IMAGE override)
 docker-compose.build.yml  local build override for docker-compose.yml
-docker-compose.development.yml  local development Postgres
+docker-compose.development.yml  local development Postgres + Redis
 Dockerfile             multi-stage image (non-root, healthcheck)
 hatch_build.py         wheel build hook: build SPA + bundle static and migrations
 ```
@@ -328,7 +331,12 @@ just format      # uv run ruff format . (optional; check what it touches first)
 
 - Tests use SQLite in memory (`tests/integration/conftest.py`), `httpx.ASGITransport` and
   `pytest-asyncio` (`asyncio_mode = "auto"`). No network calls: metal provider tests
-  monkeypatch HTTP clients/responses.
+  monkeypatch HTTP clients/responses. Shared rate-limit tests use `fakeredis[lua]` (in-memory
+  Redis-compatible server/client) with a faked Redis server `TIME` clock (units) and
+  deterministic in-memory clocks; no live Redis is required or contacted. See
+  `tests/unit/test_rate_limit.py` and `tests/integration/test_rate_limit_shared.py`.
+  `WT_RATE_LIMIT_REDIS_URL` is scrubbed from the test environment by `tests/conftest.py` so
+  the default remains the in-memory fallback.
 - Security tests live in `tests/integration/test_security.py`; OAuth 2.1/MCP scope and
   household-binding tests in `tests/integration/test_oauth_mcp.py`; REST agent-token tests in
   `tests/integration/test_agent_tokens.py`; password-reset tests in
@@ -369,7 +377,14 @@ just format      # uv run ruff format . (optional; check what it touches first)
   mismatched `household_id`; `household_id` stays optional for OAuth and legacy-compatible
   for static calls. MCP write services forward `source=agent` and OAuth client actor for
   activity audit markers. Add tests for scope denial, cross-household denial, validation and
-  audit. OAuth endpoints enforce per-IP rate limits, body caps and opportunistic cleanup.
+  audit. OAuth endpoints enforce per-IP rate limits (shared Redis store using server `TIME`
+  when configured, bounded in-process fallback otherwise), body caps and opportunistic
+  cleanup. `POST /api/v1/auth/login`, password-reset endpoints and OAuth endpoints use
+  dedicated limiters on top of the general limiter, which applies a pre-auth normalized-IP
+  bucket to every `/api/*` and `/mcp/*` path plus a per-verified-credential bucket after
+  authentication (unvalidated Authorization headers are ignored). A configured shared store
+  outage fails closed with HTTP 503; `/health` reports 503 and startup fails if a configured
+  store cannot be pinged.
 - Run `/docs` for REST OpenAPI; MCP client examples are in [`MCP_SERVER.md`](MCP_SERVER.md) and [`API_AND_MCP.md`](API_AND_MCP.md).
 
 ## Packaging and release

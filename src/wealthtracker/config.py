@@ -17,7 +17,11 @@ DEFAULT_EMAIL_API_URL = "https://api.resend.com/emails"
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="WT_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_prefix="WT_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
     )
 
     app_name: str = "Wealth Tracker"
@@ -94,14 +98,26 @@ class Settings(BaseSettings):
             raise ValueError("WT_PUBLIC_BASE_URL must use https unless it targets localhost")
         return f"{scheme}://{parsed.netloc}"
 
-    auth_max_login_attempts: int = 5
-    auth_login_window_seconds: int = 300
+    auth_max_login_attempts: int = Field(default=5, ge=1, le=10_000)
+    auth_login_window_seconds: int = Field(default=300, ge=1, le=86_400)
     # Self-service password reset (uses the Resend-compatible email settings below). Tokens are
     # stored as SHA-256 hashes only, single-use and short-lived (1–1440 minutes, default 30).
     password_reset_ttl_min: int = Field(default=30, ge=1, le=1440)
     password_reset_request_max_requests: int = Field(default=5, ge=1, le=10000)
     password_reset_confirm_max_attempts: int = Field(default=10, ge=1, le=10000)
     password_reset_rate_limit_window_seconds: int = Field(default=900, ge=1, le=86400)
+    # Shared rate-limit store. Blank uses the in-process single-worker fallback. Production
+    # multi-worker deployments should set WT_RATE_LIMIT_REDIS_URL to a Redis/Redis-compatible
+    # server (redis:// or rediss://); URL credentials are stored as a SecretStr. If a shared
+    # store is configured but unavailable, rate-limited endpoints fail closed (503).
+    rate_limit_redis_url: SecretStr = Field(default=SecretStr(""), repr=False)
+    rate_limit_redis_prefix: str = "wealthtracker:ratelimit"
+    rate_limit_redis_timeout_seconds: float = Field(default=2.0, ge=0.1, le=30.0)
+    # General request limit for /api/v1 and /mcp/: always enforced per client IP pre-auth,
+    # plus per verified bearer credential after authentication. 0 disables this general
+    # limiter; dedicated login/reset/OAuth limits still apply.
+    api_rate_limit_max_requests: int = Field(default=600, ge=0, le=10_000)
+    api_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     # Comma-separated extra origins allowed for unsafe API requests; development also allows
     # the local Vite dev/preview origins.
     allowed_origins: str = ""
@@ -300,6 +316,70 @@ class Settings(BaseSettings):
         return bool(
             self.email_api_key.get_secret_value() and self.email_from and self.email_api_url
         )
+
+    @field_validator("rate_limit_redis_url", mode="after")
+    @classmethod
+    def _validate_rate_limit_redis_url(cls, value: SecretStr) -> SecretStr:
+        raw_value = value.get_secret_value()
+        if not raw_value.strip():
+            return SecretStr("")
+        raw = raw_value
+        if raw != raw.strip() or any(
+            character.isspace() or ord(character) < 32 for character in raw
+        ):
+            raise ValueError(
+                "WT_RATE_LIMIT_REDIS_URL must not contain whitespace or control characters"
+            )
+        try:
+            parsed = urlsplit(raw)
+        except ValueError as exc:
+            raise ValueError(
+                "WT_RATE_LIMIT_REDIS_URL must be a valid redis:// or rediss:// URL"
+            ) from exc
+        if parsed.scheme.lower() not in {"redis", "rediss"}:
+            raise ValueError("WT_RATE_LIMIT_REDIS_URL must use redis:// or rediss://")
+        if not parsed.hostname:
+            raise ValueError("WT_RATE_LIMIT_REDIS_URL must include a host")
+        if parsed.query:
+            raise ValueError("WT_RATE_LIMIT_REDIS_URL must not contain query parameters")
+        if parsed.fragment:
+            raise ValueError("WT_RATE_LIMIT_REDIS_URL must not contain a fragment")
+        if parsed.path not in {"", "/"} and (
+            not re.fullmatch(r"/[0-9]{1,5}", parsed.path)
+            or int(parsed.path[1:]) > 65535
+        ):
+            raise ValueError(
+                "WT_RATE_LIMIT_REDIS_URL must use an optional numeric database path (0-65535)"
+            )
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("WT_RATE_LIMIT_REDIS_URL has an invalid port") from exc
+        if port is not None and not (1 <= port <= 65535):
+            raise ValueError("WT_RATE_LIMIT_REDIS_URL has an invalid port")
+        return SecretStr(raw)
+
+    @field_validator("rate_limit_redis_prefix", mode="before")
+    @classmethod
+    def _normalise_rate_limit_redis_prefix(cls, value: Any) -> str:
+        if value is None:
+            return "wealthtracker:ratelimit"
+        if not isinstance(value, str):
+            raise ValueError("WT_RATE_LIMIT_REDIS_PREFIX must be a string")
+        raw = value.strip()
+        if not raw:
+            return "wealthtracker:ratelimit"
+        prefix = raw.rstrip(":")
+        if not prefix or len(prefix) > 100 or not re.fullmatch(r"[A-Za-z0-9._:-]+", prefix):
+            raise ValueError(
+                "WT_RATE_LIMIT_REDIS_PREFIX must be 1-100 characters of letters, digits, "
+                "'.', '_', ':', '-'"
+            )
+        return prefix
+
+    @property
+    def rate_limit_redis_configured(self) -> bool:
+        return bool(self.rate_limit_redis_url.get_secret_value().strip())
 
     @model_validator(mode="after")
     def _derive_metal_goodreturns_urls(self) -> Self:

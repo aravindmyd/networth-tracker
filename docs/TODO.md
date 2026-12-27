@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-27 (issue #46 Playwright browser E2E in CI; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
+**Last updated:** 2026-12-27 (issue #46 Playwright browser E2E in CI, issue #31 shared Redis-backed rate-limit store; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -49,19 +49,17 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   Offline scope is shell/static only (no authenticated data cache; writes require network).
 - Packaging/deployment: MIT license, `wealth-tracker serve|migrate` CLI, wheel/sdist bundles
   built SPA + migrations, multi-stage non-root Dockerfile + healthcheck + startup migrations,
-  `docker-compose.yml` (app + PostgreSQL 16 + Caddy HTTPS; Docker Hub image default once published via maintainer repo/secrets setup, `WT_IMAGE` override for GHCR mirror, amd64-only; issues #58/#48), `docker-compose.build.yml` (source/arm64 build), `docker-compose.development.yml`, interactive `install.sh` (Docker Hub -> GHCR ->
+  `docker-compose.yml` (app + PostgreSQL 16 + Redis 7 + Caddy HTTPS; Docker Hub image default once published via maintainer repo/secrets setup, `WT_IMAGE` override for GHCR mirror, amd64-only; issues #58/#48), `docker-compose.build.yml` (source/arm64 build), `docker-compose.development.yml`, interactive `install.sh` (Docker Hub -> GHCR ->
   source fallback; updates `WT_IMAGE` in `.env` only when GHCR fallback succeeds and logs it), `scripts/bootstrap.sh`,
   `backup.sh`, `restore.sh`, docs (`README.md`, `docs/README.md`, `DEPLOYMENT.md`,
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
   CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
-- Verification baseline: **597 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
+- Verification baseline: **650 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
   build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit Node tests) and `npm run test:e2e` passes **14 Playwright browser E2E tests** (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
-  existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON (no migration).
-  codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
-  existing `agent_tokens` table (no migration); per-member investment sub-ledgers are derived on read (no migration); filtered Assets XIRR endpoint is derived on read (no migration).
+  existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON; shared rate-limit store uses Redis/in-memory fallback without migration.
 
 ---
 
@@ -99,8 +97,8 @@ Remaining priority:
    CSV import for `business_transactions`, `investment_transactions`, `snapshots`,
    `custom_views`)
 3. **Auth/security follow-ups** (user invites/multiple logins per household; TOTP 2FA
-   deferred; forced rotation for legacy weak passwords; shared rate-limit store; repository
-   settings for Dependabot alerts/security updates and optional Code Scanning)
+   deferred; forced rotation for legacy weak passwords; per-account lockout notifications;
+   repository settings for Dependabot alerts/security updates and optional Code Scanning)
 4. **Asset-depth & loan gaps** (units/NAV, bank/cash ledgers, partial disposals, attachments;
    owner-split editing, real-estate rate valuation, FD/RD term fields/maturity calculations and
    derived per-member investment sub-ledgers are built; per-entry historical owner attribution
@@ -309,8 +307,38 @@ business/investment transactions, snapshots and custom views remain.
 - [x] **Session-management UI** (Settings → Sessions): lists current/active/revoked/expired
   sessions with created/expiry timestamps, IP and user-agent; marks the current device and
   revokes other active sessions with busy/error/success states. Keeps API integration.
-- [ ] **Shared rate-limit store** for multi-worker deployments (Redis/Postgres) and optional
-  per-account lockout/notification; current limiter is in-process single-worker only.
+- [x] **Shared rate-limit store** for multi-worker deployments: `WT_RATE_LIMIT_REDIS_URL`
+  selects a Redis/Redis-compatible async store (single atomic sliding-window Lua script per
+  attempt using Redis server `TIME` — worker clock skew cannot affect limits; namespaced
+  keys with SHA-256 client identities; TTL cleanup; single-key Lua is Cluster-safe while
+  namespace `clear()` is test/admin-only and not Cluster-safe) used by login, password-reset
+  request/confirm, OAuth register/token/consent/revoke and the general API/agent limiter;
+  blank uses the bounded in-process single-worker fallback (per-key cap 100,000 covering the
+  largest configured limiter limit, global timestamp/key caps, LRU eviction). Configured
+  stores are built/pinged eagerly at startup and by
+  `/health`; construction/config/invalid-URL failures are masked (`SecretStr`; rejected
+  query/fragment/non-numeric DB path) and fail closed with generic HTTP 503 (logs exclude
+  URL/credentials/client keys). Post-success login/reset-confirm key resets are best-effort
+  so a reset failure does not turn a successful action into 503. `WT_RATE_LIMIT_REDIS_PREFIX`,
+  `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS`, `WT_API_RATE_LIMIT_MAX_REQUESTS` (default 600,
+  0–10,000; 0 disables both IP and verified-token buckets with no general-limiter store
+  calls) and `WT_API_RATE_LIMIT_WINDOW_SECONDS` (default 60) are documented; MCP OAuth
+  `last_used_at` updates only after the verified-token bucket allows the request. Compose
+  adds an ephemeral private `redis:7-alpine` (`--maxmemory 64mb --maxmemory-policy
+  allkeys-lru`, no volume/port) and development Compose binds Redis to `127.0.0.1`; the
+  bundled Compose Redis still starts/waits for health when the URL is blank or external
+  (documented as unused/harmless; remove it and the dependency if managing Redis yourself). General
+  limiting always applies a pre-auth normalized client-IP bucket to all `/api/*` and
+  `/mcp/*` paths (including dedicated/trailing-slash routes) and adds a per-verified-token
+  bucket after auth; unvalidated/rotating Authorization headers never select a bucket or
+  create keys. Tests use `fakeredis[lua]` with faked Redis server `TIME` (no live Redis),
+  covering sliding windows, TTL, hashed key isolation, concurrent multi-worker atomicity,
+  shared auth/reset/OAuth/API/MCP limits, reset success across workers, best-effort reset
+  failure, LRU/timestamp bounds, IPv4/IPv6 normalization/isolation, max=0 disable, health/
+  startup 503, config validation/masking and fail-closed 503s. No migration/table added
+  (head remains `c4a7e2f1d9b3`, 14 revisions).
+- [ ] Optional per-account lockout + notification on top of the shared store (deferred;
+  current login limiter is keyed by client IP + email and does not send lockout notices).
 - [x] **Dependency/security scanning in CI** (implemented; GitHub Actions runs on `main` at
   `fe9cc1c` completed successfully — [CI run 51946338422](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338422),
   [Security run 51946338459](https://github.com/aravindmyd/networth-tracker/actions/runs/51946338459),
@@ -518,9 +546,15 @@ designed).
 - [x] Agent token endpoints (`GET/POST /agent-tokens`, `DELETE /agent-tokens/{id}`) and
   scoped bearer authentication on domain REST endpoints (Settings → Agent access; built,
   no migration).
-- [ ] General API/agent request rate limiting beyond login/password-reset/OAuth limits
-  (agent bearer auth has scope enforcement and atomic last-used stamping; add per-token/IP
-  limits and a shared store for multi-worker deployments).
+- [x] General API/agent request rate limiting on `/api/v1` and `/mcp/`: conservative
+  configurable limit (default 600 requests / 60 s, max 10,000, `0` disables) always keyed
+  pre-auth by normalized client IP (IPv4/IPv6) for all API/MCP paths, including dedicated
+  login/reset/OAuth routes; valid agent/OAuth/static credentials also get a per-token bucket
+  only after verification (arbitrary Authorization headers never create keys/bypass limits).
+  Backed by the same shared Redis (server `TIME`, bounded Compose Redis) / bounded
+  in-process store; dedicated login/reset/OAuth limits stay stricter. Agent bearer auth has
+  scope enforcement and atomic last-used stamping; per-account lockout notifications remain
+  planned.
 - [ ] OpenAPI-generated TypeScript client (`openapi-typescript`/`orval`) or equivalent CI
   sync check (currently `apps/web/src/api.ts` is hand-maintained).
 - [ ] Typed MCP output schemas + structured content/error contract for every tool, with
@@ -741,7 +775,12 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
 - Dev Vite proxies `/api` and `/mcp` with `changeOrigin`; backend allows localhost/127.0.0.1
   Vite origins in development plus `WT_ALLOWED_ORIGINS` (needed for custom dev origins).
   Non-browser clients without `Origin` rely on cookie+CSRF or MCP bearer.
-- Login throttling is in-process; if you add multiple workers, replace it with a shared store.
+- Rate limiting falls back to a bounded in-process single-worker store (LRU + per-key/global
+  timestamp caps) when `WT_RATE_LIMIT_REDIS_URL` is blank. Configure it (Compose does by
+  default unless explicitly blank) for multiple workers/instances; Redis Lua uses server
+  `TIME` (worker clocks do not matter), startup pings the store, `/health` and rate-limited
+  endpoints fail closed with HTTP 503 when it is unavailable. The local
+  `docker-compose.development.yml` provides loopback-only Redis on `127.0.0.1:6379`.
 - `main.py` registers the SPA fallback at import time only if a build exists
   (`WT_STATIC_DIR` > wheel `wealthtracker/static` > repo `apps/web/dist`).
 - Hatch build hook (`hatch_build.py`) builds the SPA and bundles static + migrations into the
