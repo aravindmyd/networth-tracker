@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api, errorMessage, type Activity, type Snapshot } from '../api';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { NetWorthChart } from '../components/Chart';
+import { IconAssets, IconCreditCard, IconPlus, IconWallet } from '../components/icons';
 import {
   EmptyState,
   ErrorBlock,
@@ -10,9 +11,11 @@ import {
   Loading,
   Notice,
   PageHead,
+  StatCard,
 } from '../components/ui';
 import {
   currentMonthKolkata,
+  formatCompact,
   formatInr,
   formatMonth,
   formatMonthShort,
@@ -38,6 +41,7 @@ export default function HistoryPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function closeForm() {
@@ -51,7 +55,7 @@ export default function HistoryPage() {
   }
 
   return (
-    <div className="page">
+    <div className="page history-page">
       <PageHead
         title="History"
         sub={
@@ -66,7 +70,7 @@ export default function HistoryPage() {
             </button>
           ) : (
             <button type="button" className="btn" onClick={openForm}>
-              Add snapshot
+              <IconPlus size={16} /> Add snapshot
             </button>
           )
         }
@@ -84,18 +88,38 @@ export default function HistoryPage() {
       {showForm && <AddSnapshotForm onCreated={handleCreated} onCancel={closeForm} />}
 
       {loading && !data ? (
-        <div className="section section-flush">
-          <Loading label="Loading history…" />
-        </div>
+        <Loading label="Loading history…" />
       ) : error && !data ? (
-        <div className="section section-flush">
-          <ErrorBlock message={error} onRetry={reload} />
-        </div>
+        <ErrorBlock message={error} onRetry={reload} />
       ) : data ? (
         <HistoryContent data={data} />
       ) : null}
     </div>
   );
+}
+
+function snapshotDeltaHint(current: Snapshot, previous: Snapshot | undefined): {
+  text: string;
+  tone: 'positive' | 'negative' | 'muted';
+  title?: string;
+} {
+  if (!previous) {
+    return { text: formatMonth(current.month), tone: 'muted' };
+  }
+  const diff = current.net_worth_paise - previous.net_worth_paise;
+  const prevLabel = formatMonthShort(previous.month);
+  if (diff === 0) {
+    return { text: `No change vs ${prevLabel}`, tone: 'muted' };
+  }
+  const pct = previous.net_worth_paise !== 0 ? (diff / previous.net_worth_paise) * 100 : null;
+  const sign = diff > 0 ? '+' : '−';
+  const magnitude =
+    pct !== null ? `${sign}${Math.abs(pct).toFixed(1)}%` : `${sign}${formatCompact(Math.abs(diff))}`;
+  return {
+    text: `${diff > 0 ? '↑' : '↓'} ${magnitude} vs ${prevLabel}`,
+    tone: diff > 0 ? 'positive' : 'negative',
+    title: `${formatInr(Math.abs(diff))} ${diff > 0 ? 'higher' : 'lower'} than ${formatMonth(previous.month)}`,
+  };
 }
 
 function HistoryContent({ data }: { data: HistoryData }) {
@@ -108,6 +132,8 @@ function HistoryContent({ data }: { data: HistoryData }) {
   }));
   const first = ordered[0];
   const last = ordered[ordered.length - 1];
+  const previous = ordered.length >= 2 ? ordered[ordered.length - 2] : undefined;
+  const netWorthDelta = last ? snapshotDeltaHint(last, previous) : null;
   const chartAriaLabel =
     ordered.length === 0
       ? ''
@@ -119,11 +145,49 @@ function HistoryContent({ data }: { data: HistoryData }) {
 
   return (
     <>
-      <section className="section section-flush">
-        <h2 className="serif">Net worth over time</h2>
+      {last && netWorthDelta && (
+        <div className="summary-cards summary-cards-3 history-stats">
+          <StatCard
+            label="Latest net worth"
+            value={formatInr(last.net_worth_paise)}
+            hint={<span title={netWorthDelta.title}>{netWorthDelta.text}</span>}
+            hintTone={netWorthDelta.tone}
+            icon={<IconWallet size={20} />}
+            tone="blue"
+          />
+          <StatCard
+            label="Latest assets"
+            value={formatInr(last.assets_paise)}
+            hint={formatMonth(last.month)}
+            icon={<IconAssets size={20} />}
+            tone="blue"
+          />
+          <StatCard
+            label="Latest liabilities"
+            value={formatInr(last.liabilities_paise)}
+            hint={formatMonth(last.month)}
+            icon={<IconCreditCard size={20} />}
+            tone={last.liabilities_paise > 0 ? 'red' : 'neutral'}
+          />
+        </div>
+      )}
+
+      <section className="card history-card" aria-labelledby="history-trend-title">
+        <div className="card-head">
+          <div>
+            <h2 id="history-trend-title">Net worth over time</h2>
+            <p className="card-sub">
+              {ordered.length === 0
+                ? 'No snapshots recorded yet'
+                : ordered.length === 1
+                  ? 'One snapshot so far'
+                  : `${ordered.length} monthly snapshots`}
+            </p>
+          </div>
+        </div>
         {ordered.length === 0 ? (
           <EmptyState title="No snapshots yet">
-            Record this month's snapshot to start your history. Each snapshot keeps assets,
+            Record this month&apos;s snapshot to start your history. Each snapshot keeps assets,
             liabilities and net worth for the month.
           </EmptyState>
         ) : (
@@ -138,51 +202,107 @@ function HistoryContent({ data }: { data: HistoryData }) {
         )}
       </section>
 
-      <section className="section">
-        <h2 className="serif">Monthly snapshots</h2>
+      <section className="card history-card" aria-labelledby="history-snapshots-title">
+        <div className="card-head">
+          <div>
+            <h2 id="history-snapshots-title">Monthly snapshots</h2>
+            <p className="card-sub">
+              {newestFirst.length === 0
+                ? 'Saved balance sheets by month'
+                : `${newestFirst.length} ${newestFirst.length === 1 ? 'month' : 'months'} recorded · Newest first`}
+            </p>
+          </div>
+        </div>
         {newestFirst.length === 0 ? (
           <EmptyState title="No monthly snapshots yet">
             Use Add snapshot to record the current balance sheet for a month.
           </EmptyState>
         ) : (
-          <div className="table-scroll" role="region" aria-label="Monthly snapshots" tabIndex={0}>
-            <table className="ledger-table snap-table">
-              <thead>
-                <tr>
-                  <th scope="col">Month</th>
-                  <th scope="col" className="num">Assets</th>
-                  <th scope="col" className="num">Liabilities</th>
-                  <th scope="col" className="num">Net worth</th>
-                  <th scope="col">Source</th>
-                </tr>
-              </thead>
-              <tbody>
-                {newestFirst.map((snapshot) => (
-                  <tr key={snapshot.id}>
-                    <td>
-                      <div className="strong">{formatMonth(snapshot.month)}</div>
-                      {snapshot.note && <div className="muted small">{snapshot.note}</div>}
-                    </td>
-                    <td className="num">{formatInr(snapshot.assets_paise)}</td>
-                    <td className="num">{formatInr(snapshot.liabilities_paise)}</td>
-                    <td className="num strong">{formatInr(snapshot.net_worth_paise)}</td>
-                    <td>
-                      {sourceLabel(snapshot.source)}
-                      {snapshot.locked && <span className="tag tag-gap">Locked</span>}
-                    </td>
+          <>
+            <div
+              className="table-scroll in-card desktop-only"
+              role="region"
+              aria-label="Monthly snapshots"
+              tabIndex={0}
+            >
+              <table className="data-table history-snap-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Month</th>
+                    <th scope="col" className="num">Assets</th>
+                    <th scope="col" className="num">Liabilities</th>
+                    <th scope="col" className="num">Net worth</th>
+                    <th scope="col">Source</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {newestFirst.map((snapshot) => (
+                    <tr key={snapshot.id}>
+                      <td>
+                        <div className="strong">{formatMonth(snapshot.month)}</div>
+                        {snapshot.note && <div className="muted small">{snapshot.note}</div>}
+                      </td>
+                      <td className="num fig">{formatInr(snapshot.assets_paise)}</td>
+                      <td className="num fig">{formatInr(snapshot.liabilities_paise)}</td>
+                      <td className="num fig strong">{formatInr(snapshot.net_worth_paise)}</td>
+                      <td>
+                        {sourceLabel(snapshot.source)}
+                        {snapshot.locked && <span className="tag tag-gap">Locked</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mobile-card-list history-mobile-list">
+              {newestFirst.map((snapshot) => (
+                <div className="mobile-card history-mobile-card" key={snapshot.id}>
+                  <div className="mobile-card-row">
+                    <div className="mobile-card-main">
+                      <div className="mobile-card-title">{formatMonth(snapshot.month)}</div>
+                      {snapshot.note && <div className="mobile-card-meta">{snapshot.note}</div>}
+                      <div className="mobile-card-meta">
+                        {sourceLabel(snapshot.source)}
+                        {snapshot.locked && <span className="tag tag-gap">Locked</span>}
+                      </div>
+                    </div>
+                    <div className="mobile-card-side">
+                      <div className="mobile-card-value fig">
+                        {formatInr(snapshot.net_worth_paise)}
+                      </div>
+                      <div className="mobile-card-meta">Net worth</div>
+                    </div>
+                  </div>
+                  <div className="mobile-card-foot history-mobile-figures">
+                    <span>
+                      <span className="muted">Assets</span>{' '}
+                      <span className="fig strong">{formatInr(snapshot.assets_paise)}</span>
+                    </span>
+                    <span>
+                      <span className="muted">Liabilities</span>{' '}
+                      <span className="fig strong">{formatInr(snapshot.liabilities_paise)}</span>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </section>
 
-      <section className="section">
-        <h2 className="serif">Activity</h2>
-        <div className="activity-wrap">
-          <ActivityFeed items={data.activity} />
+      <section className="card history-card" aria-labelledby="history-activity-title">
+        <div className="card-head">
+          <div>
+            <h2 id="history-activity-title">Activity</h2>
+            <p className="card-sub">
+              {data.activity.length === 0
+                ? 'Changes across your household'
+                : `Latest ${data.activity.length} ${data.activity.length === 1 ? 'change' : 'changes'} across your household`}
+            </p>
+          </div>
         </div>
+        <ActivityFeed items={data.activity} />
       </section>
     </>
   );
@@ -219,12 +339,16 @@ function AddSnapshotForm({
   }
 
   return (
-    <section className="panel">
-      <h2 className="serif">Add snapshot</h2>
-      <p className="panel-intro">
-        A snapshot copies the current assets, liabilities and net worth into the chosen month.
-        Recording the same month again refreshes it unless it is locked.
-      </p>
+    <section className="card history-form-card" aria-labelledby="add-snapshot-title">
+      <div className="card-head">
+        <div>
+          <h2 id="add-snapshot-title">Add snapshot</h2>
+          <p className="card-sub">
+            A snapshot copies the current assets, liabilities and net worth into the chosen month.
+            Recording the same month again refreshes it unless it is locked.
+          </p>
+        </div>
+      </div>
       <form className="form snapshot-form" onSubmit={handleSubmit} noValidate>
         <div className="form-grid">
           <Field label="Month" htmlFor="snapshot-month">
