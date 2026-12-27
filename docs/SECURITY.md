@@ -21,9 +21,14 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   hashed server-side with **Argon2id** (never stored/logged in plain text).
 - **Request models mask secrets.** `RegisterRequest`, `LoginRequest`, `PasswordChange` and
   `PasswordResetConfirm` use Pydantic `SecretStr`, so `repr`/`model_dump` never print the
-  password; no code logs request bodies (uvicorn access logs contain method/path/status only).
-  Passwords are never written to the audit/activity log or responses. Password-reset tokens are
-  sent in JSON bodies/link query strings over TLS and stored only as SHA-256 hashes.
+  password; no application code logs request bodies. Default uvicorn access logs record method,
+  path (including query strings) and status: password-reset links still carry their token in
+  `/reset-password?token=…` queries, so that token may appear in server/proxy access logs
+  (single-use hashing, `Referrer-Policy: no-referrer`, `no-store` and frontend URL scrubbing
+  reduce exposure but do not erase logs), whereas invite links use URL fragments that are
+  never sent to the server or proxy logs. Passwords are never written to the audit/activity
+  log or responses. Password-reset tokens are sent in JSON bodies/link query strings over TLS
+  and stored only as SHA-256 hashes.
 - **Validation errors never echo secrets:** the app replaces FastAPI's default 422 handler
   with one that strips `input` and `ctx` from every validation error and returns only
   `type`, `loc` and `msg`. Plaintext passwords, reset tokens and other submitted values
@@ -129,7 +134,14 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 - **Expiry/single-use:** tokens expire after `WT_PASSWORD_RESET_TTL_MIN` (default 30 min,
   1–1440), are consumed once under a row lock (`SELECT … FOR UPDATE` on PostgreSQL), and
   unknown/expired/used/revoked/inactive-user tokens all return the same generic 400
-  `"This password reset link is invalid or has expired."`.
+  `"This password reset link is invalid or has expired."`. Reset request locks the user row
+  by email (`SELECT … FOR UPDATE`) before checking active/issuing a token; confirmation locks
+  the user row before the token row and rechecks active/used/revoked/expiry under those
+  locks (consistent `user -> token` order with lifecycle revocation, which locks household
+  then user then credentials). Deactivation/revoke-sessions/password-change lock the same
+  user row and revoke pending reset tokens, so issuance/confirmation serializes with
+  revocation on PostgreSQL; SQLite ignores `FOR UPDATE` and serializes writes (verified by
+  SQL compile/behavior tests, not a live multi-worker PG race test).
 - **Confirmation and credential revocation:** new passwords follow the full 12–128 char
   policy plus common/name/email checks; policy errors happen before the token is consumed.
   Success hashes the new password with Argon2id, marks the token used in the same
@@ -146,7 +158,9 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   `auth.password_reset_completed` store no actor email, token, email body or recipient data;
   only safe status/error codes and counts. Tests use mocked senders/transports only.
 - **Reset URLs:** links target `/reset-password?token=…` on `WT_PUBLIC_BASE_URL` when set
-  (mandatory https origin in production, preventing Host-header poisoning). Without it,
+  (mandatory https origin in production, preventing Host-header poisoning); because the
+  token is in the query string it can appear in default uvicorn/proxy access logs (invite
+  links use fragments instead and never reach server logs). Without it,
   development falls back **only** to loopback request origins (`localhost`, `127.0.0.1`,
   `::1`, with a valid port); non-loopback or malformed Host headers (for example `http://test`
   or trailing-colon hosts) are rejected and result in the skipped/no-token path. Invite links
@@ -233,8 +247,9 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   normal session/CSRF cookie pair, and commits atomically (auto-login). Duplicate account
   races (or an account created after the invite) return 409 without consuming the invite;
   password-policy errors do not consume the invite. `invite.accepted` audit stores user id/role
-  only. The `/accept-invite#token=…` SPA page captures the fragment token into state and strips
-  it from the URL/history (both fragment and any legacy query token are scrubbed), uses
+  only. The `/accept-invite#token=…` SPA page prefers the fragment token, falls back to a
+  legacy `?token=` query only for pre-fix unmerged links, and strips both from the URL/history
+  (fragment links remain the generated format), uses
   `Referrer-Policy: no-referrer`, and responses for `/accept-invite` are
   `Cache-Control: no-store` like other sensitive auth pages, so the token is never sent to the
   server or written to access logs.
@@ -260,7 +275,9 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   owner/view/metal events carry the owner email as actor, including owner-triggered
   `metal_rate.override`/`metal_rate.refreshed`; scheduled/global metal refresh has no
   household/actor and writes no household audit event) with safe metadata and no secrets.
-  JSON exports redact login-email activity actors so backups do not leak user email addresses.
+  JSON exports redact only exact household login-email activity actors (matched case-insensitively/
+  trimmed against the household users' emails) so backups do not leak those addresses while
+  preserving token/agent names containing `@` and other households' email actors.
 - **Credential issuance and revocation concurrency:** login locks the user row (`SELECT …
   FOR UPDATE` by email), OAuth consent/authorization-code exchange/refresh lock the user row
   before issuing codes/tokens, and deactivation/revoke-sessions/password-change lock the same

@@ -80,7 +80,9 @@ confirm endpoint.
 
 Password reset is public on the API (`POST /api/v1/auth/password-reset/request` and
 `/confirm`); cross-site `Origin` headers are still rejected, while the double-submit CSRF
-token is not required (like login/register). Emailed reset links use `WT_PUBLIC_BASE_URL`
+token is not required (like login/register). Request/confirm lock the user row alongside
+deactivation/revocation (PostgreSQL row lock; SQLite serializes writes). Emailed reset links
+use a query token and may appear in access logs; they use `WT_PUBLIC_BASE_URL`
 when configured (mandatory in production); without it, development falls back **only** to
 loopback request origins (`localhost`, `127.0.0.1`, `::1` with a valid port), and all other
 Hosts are rejected (skipped request, no token). Request responses are identical for known,

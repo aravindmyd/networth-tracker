@@ -17,6 +17,18 @@ export function inviteTokenFromHash(hash: string): string {
   return (new URLSearchParams(cleaned).get('token') ?? '').trim();
 }
 
+/** Legacy query-token fallback for links from pre-fix unmerged branch builds. */
+export function inviteTokenFromSearch(search: string): string {
+  const cleaned = search.startsWith('?') ? search.slice(1) : search;
+  if (!cleaned) return '';
+  return (new URLSearchParams(cleaned).get('token') ?? '').trim();
+}
+
+/** Prefer the fragment token; fall back to a legacy query token when no fragment token exists. */
+export function inviteTokenFromLocation(hash: string, search: string): string {
+  return inviteTokenFromHash(hash) || inviteTokenFromSearch(search);
+}
+
 /** Remove a token from both query and fragment while preserving other URL parts. */
 export function stripInviteToken(href: string): string {
   const url = new URL(href);

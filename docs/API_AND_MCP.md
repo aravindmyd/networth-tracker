@@ -554,7 +554,7 @@ curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/assets/1/owners" \
   audit before/after stays current (SQLite last-writer-wins). CSRF applies to cookie PATCHes;
   bearer tokens need `wealth:write` for PATCH and `wealth:read` for GET (403
   `insufficient_scope` otherwise); cross-household IDs return 404.
-- **JSON backup privacy:** portable backups redact login-email activity actors (token/agent names stay) alongside existing exclusion of users, sessions and credential hashes.
+- **JSON backup privacy:** portable backups redact only exact household login-email activity actors (case-insensitive/trimmed match against that household's user emails); token/agent names containing `@` and other households' email actors stay, alongside existing exclusion of users, sessions and credential hashes.
 - **CSV and JSON:** the CSV `assets` import template keeps its `owner_allocations` JSON object
   column and applies the same rules (whole-number positive shares totaling 100 when non-empty;
   `{}`/blank = Unassigned; existing active or inactive household owners canonicalized; duplicate
@@ -612,8 +612,11 @@ curl -sS -X POST "$BASE/api/v1/auth/password-reset/confirm" \
   email-local-part checks); policy errors do not consume the token.
 - Unknown, expired, used or revoked tokens all return the same 400
   `"This password reset link is invalid or has expired."`.
-- Confirmation consumes the token once, revokes every active session for the user (all
-  devices must sign in again), revokes all of the user's unrevoked OAuth/MCP access and
+- Request locks the user row by email and confirmation locks the user row then token row
+  (rechecking active/used/revoked/expiry) alongside deactivation/revoke-sessions/password
+  change, serializing credential reset with revocation on PostgreSQL (SQLite serializes
+  writes). Confirmation consumes the token once, revokes every active session for the user
+  (all devices must sign in again), revokes all of the user's unrevoked OAuth/MCP access and
   refresh tokens, deletes pending OAuth authorization codes, invalidates the user's other
   unused reset tokens and clears auth cookies. Existing legacy short passwords still work
   for sign-in until reset.
@@ -670,7 +673,8 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/household/invites" \
 #    "accept_url": "https://your-host/accept-invite#token=...",
 #    "email_status": "sent|skipped|failed", "email_detail": null}
 # The token is in the URL fragment (never sent to the server/access logs); the accept page
-# reads and scrubs it client-side.
+# reads it client-side (fragment preferred; legacy ?token= fallback only for pre-fix links)
+# and scrubs both fragment/query tokens from the URL.
 # Duplicate pending invite OR existing account email (any household) -> uniform 409 detail.
 # Invalid email -> 400; invalid role -> 422. Invite creation locks the household row.
 

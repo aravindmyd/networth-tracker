@@ -8,21 +8,21 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 688 passed
+just test        # pytest -q  → currently 690 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 just e2e         # Playwright browser E2E against built single-port app (temp SQLite)
 ```
 
-Current combined baseline (verified 2026-12-27 after issue #30 household invites/member roles + review fixes): **688 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-27 after issue #30 household invites/member roles + review fixes incl. reset-lock/export-redaction follow-up): **690 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (82 source files), `npm run typecheck` clean (app + E2E TS), `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `uv lock --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
 `npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (9 Node tests),
 `npm run test:ledger` passes (6 Node tests), `npm run test:summary` passes (11 Node tests),
-`npm run test:deposits` passes (10 Node tests), and `npm run test:invite` passes (6 Node tests)
-— 105 Node tests total. The Playwright suite now defines **16 browser E2E tests** (the prior
+`npm run test:deposits` passes (10 Node tests), and `npm run test:invite` passes (7 Node tests)
+— 106 Node tests total. The Playwright suite now defines **16 browser E2E tests** (the prior
 14-test baseline including setup, desktop Chromium and 390px mobile-chromium; 2 new invite
 flow/mobile specs added and E2E TypeScript typecheck passes), but the browser run was **not
 executed in this environment** because no Chromium executable is available
@@ -38,9 +38,9 @@ feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **688 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **690 passed** (plus 4
 navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger,
-11 asset-summary, 10 deposit and 6 invite Node tests, and 16 Playwright browser E2E specs
+11 asset-summary, 10 deposit and 7 invite Node tests, and 16 Playwright browser E2E specs
 defined — 2 new specs not run locally due unavailable Chromium).
 
 ### Household invites and member roles validation (2026-12-27, issue #30, migration `f4b1c9d2e7a3`; review fixes included)
@@ -83,7 +83,10 @@ owner/member authorization, member administration and review hardening:
   reset tokens and returning `password_reset_tokens_revoked`; normal password change also
   revokes pending reset tokens), `services/agent_tokens.py` (records `created_by_user_id` with
   creator row lock; bearer auth rejects tokens whose recorded creator is inactive or no
-  longer an owner; legacy NULL creators remain valid), `api/routes/auth.py`/`oauth.py`
+  longer an owner; legacy NULL creators remain valid), `services/password_reset.py` (request
+  locks the user row by email before active check/token issue; confirm locks user -> token
+  under `FOR UPDATE`, rechecks active/used/revoked/expiry before consuming; stale-token
+  purge stays before locks), `api/routes/auth.py`/`oauth.py`
   (login + OAuth consent/auth-code exchange/refresh lock the user row before credential
   issuance), `api/deps.py` `get_current_owner`/`require_owner`, owner-only enforcement on
   household PATCH, owners create/update, views writes, metal override/refresh, agent-token
@@ -91,7 +94,8 @@ owner/member authorization, member administration and review hardening:
   financial routes/self-service/templates/read endpoints and bearer tokens on domain routes,
   owner-email audit actors for household/owner/view/metal refresh/override and user/invite
   admin actions, no household audit for scheduled/global metal refresh, JSON export redaction
-  of login-email activity actors, new CSRF exemption + `no-store`/`no-referrer` handling for
+  of exact household login-email activity actors only (token/agent names containing `@` and
+  other households' emails preserved), new CSRF exemption + `no-store`/`no-referrer` handling for
   `/accept-invite`, rate-limit limiters/settings (`WT_INVITE_*`), audit events without
   secrets.
 - **Frontend implementation:** Settings → Members & access owner section (invite form with
@@ -100,13 +104,13 @@ owner/member authorization, member administration and review hardening:
   pending invites + revoke; member read-only note and no admin controls in Family members/
   Custom views/Metal rates/Import & export/Agent access; AuthContext refreshes after
   self-demotion so owner-only UI disappears immediately), public `/accept-invite#token=…`
-  page (reads token from the fragment, scrubs fragment/legacy query token from URL/history,
-  name/password/confirm validation, loading/error/409/invalid states, auto-login redirect,
-  no-referrer/no-store), Login/Register copy and service worker sensitive-path update,
-  `inviteEmailSummary` distinguishes `not_configured` from `no_public_base_url`; pure helpers
-  tested by `npm run test:invite` (6 Node tests). `npm --prefix apps/web run typecheck` and
-  `build` pass (only the existing chunk-size advisory); all 10 Node suites pass (105 tests).
-- **Backend tests:** `tests/integration/test_family_members.py` (14 tests) covers invite
+  page (prefers fragment token, falls back to legacy `?token=` for pre-fix unmerged links,
+  scrubs both from URL/history, name/password/confirm validation, loading/error/409/invalid
+  states, auto-login redirect, no-referrer/no-store), Login/Register copy and service worker
+  sensitive-path update, `inviteEmailSummary` distinguishes `not_configured` from
+  `no_public_base_url`; pure helpers tested by `npm run test:invite` (7 Node tests). `npm --prefix apps/web run typecheck` and
+  `build` pass (only the existing chunk-size advisory); all 10 Node suites pass (106 tests).
+- **Backend tests:** `tests/integration/test_family_members.py` (15 tests) covers invite
   creation/fragment link/hash/audit/log hygiene, email sent/failed/skipped states, accept
   auto-login and single-use/policy/409-race handling, admin role/last-owner/deactivation
   OAuth+session+reset-token+agent-token revocation/reactivate/revoke-sessions/tenant 404s,
@@ -115,16 +119,21 @@ owner/member authorization, member administration and review hardening:
   audit actors for household/owner/view/metal actions and global-refresh no-audit, pending
   reset token invalidation after deactivate/reactivate/revoke-sessions/change-password,
   creator tracking/revocation/rejection on demote/deactivate plus legacy NULL token
-  compatibility, self-deactivation rejection/self-demotion role change, and PostgreSQL
-  compile checks for household/user/email `FOR UPDATE` locks and conditional invite revoke
-  plus OAuth code/refresh revocation behavior. `tests/unit/test_config.py` adds invite
-  settings defaults/bounds/env coverage. Combined `pytest -q` result: **688 passed**; `ruff
+  compatibility, self-deactivation rejection/self-demotion role change, exact-household-email
+  JSON export redaction preserving `ops@nightly` token/agent names/non-email actors/other
+  household emails, and PostgreSQL compile checks for household/user/email `FOR UPDATE` locks
+  and conditional invite revoke plus OAuth code/refresh revocation behavior.
+  `tests/integration/test_password_reset.py` adds a focused user-row lock spy/SQL-compile/
+  inactive-recheck regression for request and confirm; `tests/unit/test_config.py` adds invite
+  settings defaults/bounds/env coverage. Combined `pytest -q` result: **690 passed**; `ruff
   check src tests` clean; `mypy src` clean (82 source files); `uv lock --check` clean;
   `git diff --check` clean.
 - **Browser E2E:** added `apps/web/e2e/members.spec.ts` (2 specs: owner invite → copied
   fragment link → fresh-context accept auto-login → member read-only Settings/ledger access
   → owner deactivation invalidates session → pending invite revoke; and 390px members section
-  no horizontal overflow). `npm run typecheck` (including `tsconfig.e2e.json`) passes; the
+  no horizontal overflow); `apps/web/e2e/auth.spec.ts` also validates legacy query-token accept
+  page fallback with client-side mismatch validation. `npm run typecheck` (including
+  `tsconfig.e2e.json`) passes; the
   Playwright browser run was **not executed** because `/usr/bin/chromium` and Playwright
   browser binaries are absent in this environment (suite total 16 specs; previous 14-test
   baseline reported above). CI `e2e` runs the full suite when Chromium is installed.
@@ -133,7 +142,10 @@ owner/member authorization, member administration and review hardening:
   mutations/invite creation, `user` lock for login/OAuth issuance/revocation, conditional
   invite revoke/used-code/refresh updates) are verified by compiled PostgreSQL SQL and
   behavior tests; SQLite ignores `FOR UPDATE` and serializes writes at the database level, so
-  no multi-worker PostgreSQL race test was executed. Existing users joined via invites do
+  no multi-worker PostgreSQL race test was executed. Password-reset request/confirm lock the
+  user row (`user -> token` order) with inactive recheck; docs now state default uvicorn
+  access logs include query strings (reset links use `?token=`) while invite fragments never
+  reach the server; export redaction matches only exact household login emails. Existing users joined via invites do
   not automatically add a financial `owners` row (family-member labels remain separately
   managed); `household_invites` rows are retained for audit/status rather than purged; legacy
   REST agent tokens with NULL creator continue to work (documented compatibility).
@@ -1871,13 +1883,13 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_oauth_mcp.py` | OAuth metadata, dynamic client registration/redirect validation, login/consent/deny, PKCE valid/invalid/expired/reused codes, token hashing/TTLs, refresh rotation/reuse/scope/expiry, revocation/token management (incl. token listing fields and revoke-all-for-client with audit), 401/403 challenges, scope-filtered MCP tool lists/per-call denial, household binding/cross-household denial, resources, static fallback, MCP disable switch |
 | `tests/integration/test_agent_tokens.py` | Settings/REST agent-token lifecycle: create/list/revoke, one-time plaintext and SHA-256-at-rest checks, name/scope trim/dedupe/validation and least-privilege default, CSRF on cookie management, bearer read/write scope enforcement, CSRF-exempt bearer (cookie ignored when Authorization present), malformed/duplicate/non-ASCII/oversized/wrong-prefix/revoked 401s, `last_used_at` unchanged on 401/403 and atomic update on success, household isolation/cross-household 404, cookie-only endpoint-family bearer rejection, `source=agent` audit attribution |
 | `tests/integration/test_oauth_migration.py` | Alembic OAuth migration `3c9f2a7b1d4e` (now through current head `f4b1c9d2e7a3`): fresh upgrade columns/indexes, downgrade to `0475fd7ba6ba`, re-upgrade, and existing-data upgrade without loss |
-| `tests/integration/test_password_reset.py` | Password reset API/security: enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
+| `tests/integration/test_password_reset.py` | Password reset API/security: user-row lock usage/SQL compile and inactive recheck on request/confirm, enumeration-safe known/unknown/inactive request responses, hashed-only token storage (no plaintext token/email in audit/logs; no actor email), pending audit committed before background email and updated after mocked sent/failed/raised delivery, no token + skipped audit when unconfigured or no trusted base URL, loopback dev fallback, configured `WT_PUBLIC_BASE_URL` link ignoring spoofed Host, stale-token purge, 422 responses never echoing passwords/tokens, `/reset-password` no-referrer header, expiry/invalid/reuse rejection, policy/strength/schema validation, single-use confirmation revoking all sessions, other reset tokens, OAuth/MCP access+refresh tokens and pending auth codes, change-password OAuth revocation, legacy short-password login until reset, request/confirm rate limits (429 + Retry-After), CSRF-exempt/Origin-checked reset endpoints |
 | `tests/integration/test_password_reset_migration.py` | Alembic password-reset migration `9f4c2a7b1e5d` (updated to current head `f4b1c9d2e7a3`): fresh upgrade columns/indexes/FKs, downgrade to `3c9f2a7b1d4e`, re-upgrade, existing-data preservation, PostgreSQL/SQLite model DDL/index compilation, and PostgreSQL `SELECT ... FOR UPDATE` compile check |
 | `tests/integration/test_jewellery_migration.py` | Alembic jewellery migration `c4a7e2f1d9b3`: platinum column + asset_images table, downgrade/re-upgrade with existing data preservation, FK/index/unique checks, PostgreSQL/SQLite model DDL compilation |
 | `tests/integration/test_entity_documents_migration.py` | Alembic entity-documents migration `d2e8f4a1c6b9` (chained from `c4a7e2f1d9b3`): fresh upgrade/downgrade/re-upgrade, existing household/asset/loan/policy preservation, CHECK (one-entity/content-type/positive-size)/unique/FK/index checks, PostgreSQL/SQLite model DDL compile and PostgreSQL offline SQL compile |
-| `tests/integration/test_family_members.py` | Household invites/roles API + review fixes (14 tests): invite creation returns fragment one-time path/URL + normalized email/role, SHA-256-only storage, expiry, audit/log hygiene, uniform 409 detail pending/existing cross-household, email sent/failed/skipped states, accept auto-login/single-use/policy/409 race, conditional revoke/idempotency/accepted-not-revoked, expiry/invalid tokens, tenant 404s, member financial-route success vs owner-only 403 matrix, bearer domain access vs cookie-only admin 401, CSRF/Origin/accept limits, last-active-owner and self-deactivation guards, deactivation/reactivate/revoke-sessions including OAuth/pending-reset/agent-token revocation, owner-email audit actors incl. metal refresh + global no-audit, creator-tracked agent tokens with demote/deactivate/legacy-NULL/defense checks, self-demotion, Postgres lock/conditional-revoke SQL compile, OAuth code/refresh revocation, `/accept-invite` no-referrer/no-store |
+| `tests/integration/test_family_members.py` | Household invites/roles API + review fixes (15 tests): invite creation returns fragment one-time path/URL + normalized email/role, SHA-256-only storage, expiry, audit/log hygiene, uniform 409 detail pending/existing cross-household, email sent/failed/skipped states, accept auto-login/single-use/policy/409 race, conditional revoke/idempotency/accepted-not-revoked, expiry/invalid tokens, tenant 404s, member financial-route success vs owner-only 403 matrix, bearer domain access vs cookie-only admin 401, CSRF/Origin/accept limits, last-active-owner and self-deactivation guards, deactivation/reactivate/revoke-sessions including OAuth/pending-reset/agent-token revocation, owner-email audit actors incl. metal refresh + global no-audit, creator-tracked agent tokens with demote/deactivate/legacy-NULL/defense checks, self-demotion, exact-household-email export redaction preserving @ token names/other emails, Postgres lock/conditional-revoke SQL compile, OAuth code/refresh revocation, `/accept-invite` no-referrer/no-store |
 | `tests/integration/test_family_invites_migration.py` | Alembic migration `f4b1c9d2e7a3` (chained from `d2e8f4a1c6b9`): fresh upgrade/downgrade/re-upgrade, existing household/user/token preservation + `agent_tokens.created_by_user_id` active-owner backfill and legacy NULL, role CHECK/unique token/FK/index/column checks, PostgreSQL/SQLite model DDL compile, PostgreSQL offline SQL upgrade/downgrade compile and `SELECT ... FOR UPDATE` lock compile |
-| `apps/web/tests/invite.test.mjs` (`npm run test:invite`) | Invite frontend helpers: owner role check, email validation, trusted absolute vs current-origin invite link resolution, sent/failed/skipped (incl. missing public base URL) email-status copy without tokens, fragment token extraction/URL scrubbing, accept-invite form validation (6 Node tests) |
+| `apps/web/tests/invite.test.mjs` (`npm run test:invite`) | Invite frontend helpers: owner role check, email validation, trusted absolute vs current-origin invite link resolution, sent/failed/skipped (incl. missing public base URL) email-status copy without tokens, fragment token extraction, legacy query fallback, URL scrubbing both, accept-invite form validation (7 Node tests) |
 | `tests/integration/test_entity_documents_api.py` | Entity document attachments: asset/loan/policy upload/list/download/delete, streaming/staging + type/magic/size/count/batch/body-cap/multipart validation, plain-text control/BOM/streaming rules, filename hardening and RFC 5987 attachment headers, tenant/cross-entity/CSRF/bearer scopes, sold/closed attachability, defensive corrupt-metadata 404, audit, entity-delete/replace-import cleanup, failed delete/import preservation, collision O_EXCL safety, policy lock compile, JSON export/import metadata skip, orphan/CLI cleanup, rollback file cleanup and settings bounds |
 | `tests/integration/test_uploads_archive.py` | Uploads archive/restore CLI/script checks including `documents/` nested files alongside images, unsafe member rejection, staging swap/rollback and backup inclusion |
 | `apps/web/tests/assetClasses.test.mjs` | Frontend asset class labels/defaults/overrides, prototype-key rejection/own-key labels, class→Assets-group and category→group mappings, filter group labels/drill-down action labels and shared `tests/fixtures/asset_taxonomy.json` parity with Python (9 Node tests) |
@@ -1897,12 +1909,12 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-27 after issue #30 + review fixes) is **688 passed**. `ruff check src
+  combined baseline (verified 2026-12-27 after issue #30 + review fixes) is **690 passed**. `ruff check src
   tests` clean, `mypy src` clean (82 source files), `npm run typecheck` and `npm run build`
   clean for `apps/web`, `npm run test:navigation` (4 Node tests), `npm run test:sw` (14 Node
   tests), `test:chart` (12 Node tests), `test:donut` (23 Node tests), `test:realestate`
   (10 Node tests), `test:classes` (9 Node tests), `test:ledger` (6 Node tests),
-  `test:summary` (11 Node tests), `test:deposits` (10 Node tests) and `test:invite` (6 Node
+  `test:summary` (11 Node tests), `test:deposits` (10 Node tests) and `test:invite` (7 Node
   tests) pass, migration tests pass; 2 new Playwright invite specs are typechecked but not
   run locally due unavailable Chromium.
 - `tests/integration/test_oauth_mcp.py` exercises:

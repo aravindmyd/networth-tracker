@@ -11,9 +11,10 @@ import pytest
 from httpx import ASGITransport
 from pydantic import SecretStr
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 from wealthtracker.api.routes import auth as auth_routes
-from wealthtracker.auth.passwords import hash_password
+from wealthtracker.auth.passwords import hash_password, verify_password
 from wealthtracker.auth.rate_limit import password_reset_confirm_limiter
 from wealthtracker.auth.tokens import hash_token
 from wealthtracker.config import Settings
@@ -30,6 +31,7 @@ from wealthtracker.models import (
     UserSession,
 )
 from wealthtracker.oauth import issue_token_pair, validate_access_token
+from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import email as email_service
 from wealthtracker.services import password_reset as password_reset_service
 from wealthtracker.services.email import EmailResult
@@ -825,3 +827,78 @@ async def test_change_password_also_revokes_oauth_tokens_and_codes(client):
     )
     assert refresh.status_code == 400
     assert refresh.json()["error"] == "invalid_grant"
+
+
+async def test_reset_request_and_confirm_use_user_row_locks_and_recheck_active(
+    client, monkeypatch
+):
+    email_lock_calls: list[str] = []
+    user_lock_calls: list[int] = []
+    original_email_lock = accounts_service.lock_user_by_email_for_update
+    original_user_lock = accounts_service.lock_user_for_update
+
+    async def spy_email_lock(session, email):
+        email_lock_calls.append(email)
+        return await original_email_lock(session, email)
+
+    async def spy_user_lock(session, user_id):
+        user_lock_calls.append(user_id)
+        return await original_user_lock(session, user_id)
+
+    monkeypatch.setattr(
+        accounts_service, "lock_user_by_email_for_update", spy_email_lock
+    )
+    monkeypatch.setattr(accounts_service, "lock_user_for_update", spy_user_lock)
+    await register(client)
+    sent = configure_email(monkeypatch)
+    requested = await client.post(
+        "/api/v1/auth/password-reset/request",
+        json={"email": "reset@example.com"},
+    )
+    assert requested.status_code == 200, requested.text
+    assert email_lock_calls == ["reset@example.com"]
+    assert len(sent) == 1
+    token = token_from_link(str(sent[0]["link"]))
+
+    dialect = postgresql.dialect()
+    for statement in (
+        accounts_service.user_lock_statement(1),
+        accounts_service.user_email_lock_statement("reset@example.com"),
+    ):
+        sql = str(statement.compile(dialect=dialect))
+        assert "FROM users" in sql
+        assert "FOR UPDATE" in sql
+
+    async with session_factory()() as fresh:
+        user = await fresh.scalar(select(User).where(User.email == "reset@example.com"))
+        assert user is not None
+        user_id = user.id
+        user.active = False
+        await fresh.commit()
+
+    # Request for a deactivated account returns generic 200 but issues/sends no new token.
+    inactive_request = await client.post(
+        "/api/v1/auth/password-reset/request",
+        json={"email": "reset@example.com"},
+    )
+    assert inactive_request.status_code == 200
+    assert len(sent) == 1
+    assert email_lock_calls == ["reset@example.com", "reset@example.com"]
+    async with session_factory()() as fresh:
+        tokens = list((await fresh.execute(select(PasswordResetToken))).scalars().all())
+    assert len(tokens) == 1
+
+    # Confirm rechecks active state under the user lock and rejects without consuming token.
+    confirmed = await client.post(
+        "/api/v1/auth/password-reset/confirm",
+        json={"token": token, "new_password": NEW_PASSWORD},
+    )
+    assert confirmed.status_code == 400
+    assert confirmed.json()["detail"] == INVALID_DETAIL
+    assert user_lock_calls == [user_id]
+    async with session_factory()() as fresh:
+        user = await fresh.get(User, user_id)
+        assert user is not None and user.active is False
+        assert verify_password(STRONG_PASSWORD, user.password_hash)
+        row = await fresh.scalar(select(PasswordResetToken))
+        assert row is not None and row.used_at is None

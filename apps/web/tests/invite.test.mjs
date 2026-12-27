@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   inviteEmailSummary,
   inviteTokenFromHash,
+  inviteTokenFromLocation,
+  inviteTokenFromSearch,
   isOwnerRole,
   isValidEmail,
   resolveInviteLink,
@@ -141,4 +143,14 @@ test('invite token is read from the URL fragment and scrubbed safely', () => {
     stripInviteToken('http://localhost:5173/accept-invite?next=%2Fassets#section'),
     'http://localhost:5173/accept-invite?next=%2Fassets#section',
   );
+});
+
+
+test('invite token prefers fragment and falls back to legacy query token', () => {
+  assert.equal(inviteTokenFromLocation('#token=fragment-token', '?token=query-token'), 'fragment-token');
+  assert.equal(inviteTokenFromLocation('', '?token=legacy-query-token'), 'legacy-query-token');
+  assert.equal(inviteTokenFromLocation('#', '?next=%2Fassets&token=legacy-query-token'), 'legacy-query-token');
+  assert.equal(inviteTokenFromSearch('?token=legacy-query-token&next=%2F'), 'legacy-query-token');
+  assert.equal(inviteTokenFromSearch('?next=%2F'), '');
+  assert.equal(inviteTokenFromLocation('', ''), '');
 });

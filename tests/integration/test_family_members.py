@@ -1459,3 +1459,62 @@ async def test_deactivation_and_revoke_sessions_block_pending_oauth_exchange_and
         assert refresh2.json()["error"] == "invalid_grant"
     finally:
         await member.aclose()
+
+
+async def test_export_redacts_only_exact_household_login_email_actors(client):
+    signup = await register_owner(client)
+    household_id = signup["user"]["household_id"]
+    token_response = await client.post(
+        "/api/v1/agent-tokens",
+        json={"name": "ops@nightly", "scopes": ["wealth:write"]},
+        headers=csrf(client),
+    )
+    assert token_response.status_code == 200, token_response.text
+    bearer = await new_client()
+    try:
+        created_asset = await bearer.post(
+            "/api/v1/assets",
+            json={"category": "cash", "name": "Agent cash", "invested_paise": 1000},
+            headers={"Authorization": f"Bearer {token_response.json()['token']}"},
+        )
+        assert created_asset.status_code == 200, created_asset.text
+    finally:
+        await bearer.aclose()
+    async with session_factory()() as fresh:
+        fresh.add(
+            ActivityEvent(
+                household_id=household_id,
+                action="test.non_email",
+                summary="Non-email actor",
+                actor="system-bot",
+                source="system",
+            )
+        )
+        fresh.add(
+            ActivityEvent(
+                household_id=household_id,
+                action="test.other_household_email",
+                summary="Other household email actor",
+                actor="outsider@example.com",
+                source="web",
+            )
+        )
+        await fresh.commit()
+
+    response = await client.get("/api/v1/export")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    activities = data["activity"]
+    assert all(row["actor"] != "owner@example.com" for row in activities)
+    token_created = next(row for row in activities if row["action"] == "agent.token_created")
+    assert token_created["actor"] is None
+    assert "ops@nightly" in token_created["summary"]
+    asset_created = next(row for row in activities if row["action"] == "asset.created")
+    assert asset_created["actor"] == "ops@nightly"
+    non_email = next(row for row in activities if row["action"] == "test.non_email")
+    assert non_email["actor"] == "system-bot"
+    other_email = next(
+        row for row in activities if row["action"] == "test.other_household_email"
+    )
+    assert other_email["actor"] == "outsider@example.com"
+    assert "owner@example.com" not in str(data).lower()

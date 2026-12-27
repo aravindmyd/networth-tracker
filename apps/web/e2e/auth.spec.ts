@@ -24,6 +24,18 @@ test.describe('public auth pages', () => {
     await expect(page.getByRole('alert')).toHaveText(
       'The new password and confirmation do not match.',
     );
+
+    // Legacy query invite links from pre-fix builds still work client-side (while fragment
+    // remains preferred); password mismatch is checked before any API call.
+    await page.goto('/accept-invite?token=legacy-e2e-invite-token');
+    await expect(page.getByRole('heading', { name: 'Accept invitation' })).toBeVisible();
+    await page.locator('#accept-name').fill('Legacy Invitee');
+    await page.locator('#accept-password').fill('RiverStone!Harbor#4827');
+    await page.locator('#accept-confirm-password').fill('DifferentPass!2026');
+    await page.getByRole('button', { name: 'Create account' }).click();
+    await expect(page.getByRole('alert')).toHaveText(
+      'The password and confirmation do not match.',
+    );
   });
 
   test('wrong password errors, valid login and sign out', async ({ page, playwright }) => {

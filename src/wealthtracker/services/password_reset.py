@@ -39,6 +39,7 @@ from wealthtracker.models import (
     UserSession,
 )
 from wealthtracker.oauth import revoke_user_oauth_grants
+from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import email as email_service
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.email import EmailResult
@@ -208,7 +209,9 @@ async def request_password_reset(
     normalized = (email or "").strip().lower()
     user: User | None = None
     if normalized and len(normalized) <= 254 and _EMAIL_RE.fullmatch(normalized):
-        user = await session.scalar(select(User).where(User.email == normalized))
+        # Lock the user row (same lock used by login/deactivation/revocation/confirm) before
+        # checking active state and issuing a reset token; SQLite serializes writes instead.
+        user = await accounts_service.lock_user_by_email_for_update(session, normalized)
     if user is None or not user.active:
         return None
 
@@ -317,20 +320,30 @@ async def confirm_password_reset(
     await purge_stale_password_reset_tokens(session, now)
     # Persist cleanup even when the submitted token itself turns out to be invalid.
     await session.commit()
+    token_hash = hash_token(cleaned)
+    # Identify the owner without locking the token first, then lock user -> token in the same
+    # order as lifecycle revocation (household -> user -> credentials) to avoid deadlocks.
+    preview = await session.scalar(
+        select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+    )
+    if preview is None:
+        raise DomainError(INVALID_RESET_TOKEN_DETAIL)
+    user = await accounts_service.lock_user_for_update(session, preview.user_id)
+    if user is None or not user.active:
+        raise DomainError(INVALID_RESET_TOKEN_DETAIL)
     row = await session.scalar(
         select(PasswordResetToken)
-        .where(PasswordResetToken.token_hash == hash_token(cleaned))
+        .where(PasswordResetToken.token_hash == token_hash)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         row is None
+        or row.user_id != user.id
         or row.used_at is not None
         or row.revoked_at is not None
         or as_utc(row.expires_at) <= now
     ):
-        raise DomainError(INVALID_RESET_TOKEN_DETAIL)
-    user = await session.get(User, row.user_id)
-    if user is None or not user.active:
         raise DomainError(INVALID_RESET_TOKEN_DETAIL)
     try:
         validate_password_strength(new_password, email=user.email, name=user.name)

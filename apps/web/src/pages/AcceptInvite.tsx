@@ -4,7 +4,7 @@ import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field, Notice } from '../components/ui';
 import {
-  inviteTokenFromHash,
+  inviteTokenFromLocation,
   stripInviteToken,
   validateAcceptInviteForm,
 } from '../invite';
@@ -16,9 +16,9 @@ export default function AcceptInvitePage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, acceptInvite } = useAuth();
-  // Capture the one-time token from the URL fragment before scrubbing it from the address
-  // bar/history. Fragments are never sent to the server or proxy access logs.
-  const [token] = useState(() => inviteTokenFromHash(location.hash));
+  // Prefer the URL-fragment token (never sent to the server/proxy logs); fall back to a
+  // legacy query token for pre-fix links, and scrub both from the address bar/history.
+  const [token] = useState(() => inviteTokenFromLocation(location.hash, location.search));
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
