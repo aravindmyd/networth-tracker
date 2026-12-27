@@ -193,6 +193,19 @@ blue/green/red fills; meaning and hue family stay unchanged.
      tabs and stat strips at 1440/1280/1024/768/390 with no page horizontal overflow (wide
      member tables scroll in a labelled keyboard-focusable region), and updates on reload after
      ownership changes elsewhere.
+   - **Units & NAV** (stocks/mutual funds, issue #32): a bordered panel above the member
+     sub-ledgers shows the tracked units, NAV per unit and **Latest snapshot value** (`units ×
+     NAV`, rounded half-up to paise), or a "Rupee ledger" state with a **Set units & NAV**
+     action. The inline form uses a 2-column grid that stacks on mobile (Units, NAV per unit
+     (₹), Valuation date, optional Note) with a live exact BigInt preview, inline validation,
+     busy/disabled submit, success Notice and cancel. A **Valuation history** table lists
+     snapshots newest-first inside a labelled keyboard-focusable `.table-scroll` region; the
+     Add asset form for stocks/mutual funds shows optional Units and NAV per unit fields with
+     the current value field read-only/calculated and a live preview. If contributions or
+     redemptions changed ledger value after the snapshot, the panel explains the difference
+     instead of implying the snapshot still equals the ledger value. Archived/sold assets show
+     read-only history and a restore hint. Uses existing panel/table/tag/notice tokens and the
+     390px stacked layout without a new UI library.
 3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
    **Last Payment / Closed** date column (last payment for active loans, closing date for closed

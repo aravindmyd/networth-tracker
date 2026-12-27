@@ -127,10 +127,14 @@ export interface AssetCreate {
   monthly_investment_paise?: number;
   /** Name */
   name: string;
+  /** Nav Paise */
+  nav_paise?: string | null;
   /** Notes */
   notes?: string | null;
   /** Owner Allocations */
   owner_allocations?: Record<string, number>;
+  /** Units */
+  units?: string | null;
   /** Valuation On */
   valuation_on?: string | null;
 }
@@ -196,12 +200,16 @@ export interface AssetOut {
   monthly_investment_paise?: number;
   /** Name */
   name: string;
+  /** Nav Paise */
+  nav_paise?: string | null;
   /** Notes */
   notes: string | null;
   /** Owner Allocations */
   owner_allocations: Record<string, any>;
   /** Status */
   status: string;
+  /** Units */
+  units?: string | null;
   /** Valuation Age Days */
   valuation_age_days?: number | null;
   /** Valuation Message */
@@ -247,11 +255,15 @@ export interface AssetUpdate {
   monthly_investment_paise?: number | null;
   /** Name */
   name?: string | null;
+  /** Nav Paise */
+  nav_paise?: string | null;
   /** Notes */
   notes?: string | null;
   /** Owner Allocations */
   owner_allocations?: Record<string, number> | null;
   status?: AssetStatus | null;
+  /** Units */
+  units?: string | null;
   /** Valuation On */
   valuation_on?: string | null;
 }
@@ -663,7 +675,7 @@ export interface ExportAssetInput {
    */
   invested_paise?: number;
   /** Investment Transactions */
-  investment_transactions?: ExportInvestmentTransaction[];
+  investment_transactions?: ExportInvestmentTransactionInput[];
   /**
    * Monthly Investment Paise
    * @default 0
@@ -671,6 +683,8 @@ export interface ExportAssetInput {
   monthly_investment_paise?: number;
   /** Name */
   name: string;
+  /** Nav Paise */
+  nav_paise?: number | string | null;
   /** Notes */
   notes?: string | null;
   /** Owner Allocations */
@@ -680,6 +694,8 @@ export interface ExportAssetInput {
    * @default "active"
    */
   status?: string;
+  /** Units */
+  units?: number | string | null;
   /** Valuation On */
   valuation_on?: string | null;
   /** Valuations */
@@ -713,7 +729,7 @@ export interface ExportAssetOutput {
    */
   invested_paise?: number;
   /** Investment Transactions */
-  investment_transactions?: ExportInvestmentTransaction[];
+  investment_transactions?: ExportInvestmentTransactionOutput[];
   /**
    * Monthly Investment Paise
    * @default 0
@@ -721,6 +737,8 @@ export interface ExportAssetOutput {
   monthly_investment_paise?: number;
   /** Name */
   name: string;
+  /** Nav Paise */
+  nav_paise?: string | null;
   /** Notes */
   notes?: string | null;
   /** Owner Allocations */
@@ -730,6 +748,8 @@ export interface ExportAssetOutput {
    * @default "active"
    */
   status?: string;
+  /** Units */
+  units?: string | null;
   /** Valuation On */
   valuation_on?: string | null;
   /** Valuations */
@@ -863,11 +883,13 @@ export interface ExportIncome {
 }
 
 /** ExportInvestmentTransaction */
-export interface ExportInvestmentTransaction {
+export interface ExportInvestmentTransactionInput {
   /** Amount Paise */
   amount_paise: number;
   /** Kind */
   kind: string;
+  /** Nav Paise */
+  nav_paise?: number | string | null;
   /** Note */
   note?: string | null;
   /**
@@ -875,6 +897,27 @@ export interface ExportInvestmentTransaction {
    * @format date
    */
   on: string;
+  /** Units */
+  units?: number | string | null;
+}
+
+/** ExportInvestmentTransaction */
+export interface ExportInvestmentTransactionOutput {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Kind */
+  kind: string;
+  /** Nav Paise */
+  nav_paise?: string | null;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Units */
+  units?: string | null;
 }
 
 /** ExportLoan */
@@ -1483,6 +1526,8 @@ export interface InvestmentSummaryOut {
   invested_paise: number;
   /** Current-month state of an investment account's optional fixed monthly plan. */
   monthly_plan: MonthlyInvestmentPlanOut;
+  /** Nav Paise */
+  nav_paise?: string | null;
   /** Simple Return Pct */
   simple_return_pct: string | null;
   /** Total Contributions Paise */
@@ -1493,6 +1538,8 @@ export interface InvestmentSummaryOut {
   total_redemptions_paise: number;
   /** Transactions */
   transactions: InvestmentTransactionOut[];
+  /** Units */
+  units?: string | null;
   /** Xirr Pct */
   xirr_pct: string | null;
 }
@@ -1521,6 +1568,8 @@ export interface InvestmentTransactionOut {
   invested_after_paise: number;
   /** Kind */
   kind: string;
+  /** Nav Paise */
+  nav_paise?: string | null;
   /** Note */
   note: string | null;
   /**
@@ -1530,6 +1579,8 @@ export interface InvestmentTransactionOut {
   on: string;
   /** Realised Gain Paise */
   realised_gain_paise: number;
+  /** Units */
+  units?: string | null;
   /** Value After Paise */
   value_after_paise: number;
 }
@@ -2391,6 +2442,40 @@ export interface SnapshotOut {
   note: string | null;
   /** Source */
   source: string;
+}
+
+/** UnitsNavSnapshotOut */
+export interface UnitsNavSnapshotOut {
+  /** Id */
+  id: number;
+  /** Nav Paise */
+  nav_paise: string;
+  /** Note */
+  note: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Units */
+  units: string;
+  /** Value Paise */
+  value_paise: number;
+}
+
+/**
+ * UnitsNavUpdate
+ * Record a stocks/mutual-fund valuation from units × NAV (paise per unit).
+ */
+export interface UnitsNavUpdate {
+  /** Nav Paise */
+  nav_paise: string;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /** Units */
+  units: string;
 }
 
 /** UpcomingItemOut */

@@ -112,8 +112,9 @@ Once connected you can ask things like:
 | Tool (read) | `list_assets` / `get_asset` | List or fetch assets |
 | Tool (read) | `list_loans` / `get_loan` | List or fetch loans and balances |
 | Tool (read) | `list_transactions` | Recent household activity |
-| Tool (write) | `create_asset` | Add an asset |
+| Tool (write) | `create_asset` | Add an asset (stocks/mutual funds accept optional `units` + `nav_paise`) |
 | Tool (write) | `record_valuation` | Record an asset valuation |
+| Tool (write) | `record_units_nav` | Record a stocks/mutual-fund valuation snapshot from `units` × `nav_paise` |
 | Tool (write) | `dispose_asset` | Record an asset sale |
 | Tool (write) | `create_loan` | Add a loan |
 | Tool (write) | `record_loan_payment` | Record a loan payment |
@@ -123,8 +124,13 @@ Once connected you can ask things like:
 | Resource template | `wealth://assets/{asset_id}` | Asset details |
 | Resource template | `wealth://loans/{loan_id}` | Loan details |
 
-Newer features (business and investment ledgers, insurance, income, custom views) are not all
-exposed through MCP yet; use the REST API for those. OAuth calls are bound to the token
+Asset results include `units`/`nav_paise` (`null` when not tracked) and `create_asset` accepts
+stocks/mutual-fund `units` + `nav_paise` strings; `record_units_nav` appends the same
+`value_update` snapshot and `asset.units_nav_updated` audit as the REST endpoint (OAuth clients
+are bound to their token household; cross-household/unknown ids return not found; domain
+validation and ledger-replay failures return clear MCP tool errors). Other business/
+investment ledger operations, insurance, income and custom views are not all exposed through
+MCP yet; use the REST API for those. OAuth calls are bound to the token
 household (explicit matching `household_id` is optional); static fallback keeps legacy
 `household_id` defaults.
 

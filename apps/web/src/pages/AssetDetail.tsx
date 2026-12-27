@@ -93,6 +93,13 @@ import {
   resolveMemberLedger,
   xirrCoverageCaption,
 } from '../investmentLedger';
+import {
+  formatInrBig,
+  formatNavPaiseRupees,
+  navPaiseToRupeesInput,
+  parseUnitsNavInputs,
+  unitsToInput,
+} from '../investmentUnits';
 import { useApi } from '../useApi';
 
 function detailNumber(details: Record<string, unknown> | undefined, key: string): number | null {
@@ -234,6 +241,10 @@ export default function AssetDetailPage() {
   const isJewelleryAsset = asset ? asset.category === 'jewellery' : false;
   const isBusinessAsset = asset ? asset.category === 'business' : false;
   const isInvestmentAsset = asset ? isInvestmentLedgerCategory(asset.category) : false;
+  const isStockOrMfAsset = asset
+    ? asset.category === 'stocks' || asset.category === 'mutual_funds'
+    : false;
+  const hasUnitsNav = Boolean(asset?.units && asset?.nav_paise);
   const isDepositAsset = asset ? asset.category === 'fd' || asset.category === 'rd' : false;
   const depositSummary = asset?.deposit_summary ?? null;
   const depositProgressValue = depositSummary
@@ -453,6 +464,18 @@ export default function AssetDetailPage() {
                     : formatInr(asset.invested_paise)}
                 </dd>
               </div>
+              {isStockOrMfAsset && hasUnitsNav && (
+                <>
+                  <div className="kv-row">
+                    <dt className="muted">Units</dt>
+                    <dd className="fig num">{asset.units}</dd>
+                  </div>
+                  <div className="kv-row">
+                    <dt className="muted">NAV per unit</dt>
+                    <dd className="fig num">{formatNavPaiseRupees(asset.nav_paise)}</dd>
+                  </div>
+                </>
+              )}
               <div className="kv-row">
                 <dt className="muted">XIRR</dt>
                 <dd
@@ -709,7 +732,9 @@ export default function AssetDetailPage() {
               />
               <p className="stale-note-hint">
                 {isInvestmentAsset
-                  ? 'Record a value update in the investment account below to refresh it.'
+                  ? hasUnitsNav
+                    ? 'Update units and NAV in the investment account below to refresh it.'
+                    : 'Record a value update in the investment account below to refresh it.'
                   : isMetalAsset || isJewelleryAsset
                     ? 'Refresh live metal rates in Settings to revalue this holding.'
                     : isRateDrivenRealEstate
@@ -2500,6 +2525,16 @@ function InvestmentPanel({
   const [monthlyPlanNotice, setMonthlyPlanNotice] = useState<string | null>(null);
   const [monthlyBusy, setMonthlyBusy] = useState(false);
   const [confirmMonthly, setConfirmMonthly] = useState(false);
+  const [editingUnitsNav, setEditingUnitsNav] = useState(false);
+  const [unitsNavUnits, setUnitsNavUnits] = useState(() => unitsToInput(asset.units));
+  const [unitsNavInput, setUnitsNavInput] = useState(() =>
+    navPaiseToRupeesInput(asset.nav_paise),
+  );
+  const [unitsNavDate, setUnitsNavDate] = useState(todayISO());
+  const [unitsNavNote, setUnitsNavNote] = useState('');
+  const [unitsNavError, setUnitsNavError] = useState<string | null>(null);
+  const [unitsNavNotice, setUnitsNavNotice] = useState<string | null>(null);
+  const [unitsNavBusy, setUnitsNavBusy] = useState(false);
 
   const today = todayISO();
   const memberList = memberLedgers?.members ?? [];
@@ -2542,6 +2577,29 @@ function InvestmentPanel({
           ? 'pending'
           : 'inactive');
   const monthlyPlanSource = monthlyPlan?.source ?? (monthlyDone ? 'manual' : null);
+  const isUnitsNavCategory = asset.category === 'stocks' || asset.category === 'mutual_funds';
+  const unitsNavParsed = parseUnitsNavInputs(unitsNavUnits, unitsNavInput);
+  const unitsNavSnapshots = (summary?.transactions ?? [])
+    .filter(
+      (item) =>
+        item.kind === 'value_update' &&
+        item.units !== null &&
+        item.units !== undefined &&
+        item.nav_paise !== null &&
+        item.nav_paise !== undefined,
+    )
+    .slice()
+    .reverse();
+  const summaryUnits = summary?.units ?? asset.units ?? null;
+  const summaryNavPaise = summary?.nav_paise ?? asset.nav_paise ?? null;
+  const latestUnitsSnapshot = unitsNavSnapshots[0] ?? null;
+  const latestSnapshotValuePaise =
+    latestUnitsSnapshot?.amount_paise ?? summary?.current_value_paise ?? 0;
+  const snapshotDiffersFromLedger = Boolean(
+    latestUnitsSnapshot &&
+      summary &&
+      latestUnitsSnapshot.amount_paise !== summary.current_value_paise,
+  );
 
   useEffect(() => {
     if (monthlyPlanStatus !== 'pending' || !active || monthlyAmount <= 0) {
@@ -2552,6 +2610,13 @@ function InvestmentPanel({
   useEffect(() => {
     setSelectedMember(null);
   }, [asset.id]);
+
+  useEffect(() => {
+    if (summaryUnits && kind === 'value_update') {
+      setKind('investment');
+      setFormError(null);
+    }
+  }, [summaryUnits, kind]);
 
   useEffect(() => {
     if (!memberLedgers) return;
@@ -2753,6 +2818,62 @@ function InvestmentPanel({
     }
   }
 
+  function startUnitsNavEdit() {
+    setUnitsNavUnits(unitsToInput(asset.units));
+    setUnitsNavInput(navPaiseToRupeesInput(asset.nav_paise));
+    setUnitsNavDate(today);
+    setUnitsNavNote('');
+    setUnitsNavError(null);
+    setUnitsNavNotice(null);
+    setEditingUnitsNav(true);
+    window.requestAnimationFrame(() => {
+      document.getElementById('units-nav-units')?.focus();
+    });
+  }
+
+  function cancelUnitsNavEdit() {
+    setEditingUnitsNav(false);
+    setUnitsNavError(null);
+    setUnitsNavNotice(null);
+  }
+
+  async function saveUnitsNav(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (unitsNavBusy) return;
+    setUnitsNavNotice(null);
+    const parsed = parseUnitsNavInputs(unitsNavUnits, unitsNavInput);
+    if (parsed.status === 'empty') {
+      setUnitsNavError('Enter units and NAV per unit.');
+      return;
+    }
+    if (parsed.status === 'error') {
+      setUnitsNavError(parsed.error);
+      return;
+    }
+    setUnitsNavBusy(true);
+    setUnitsNavError(null);
+    try {
+      await api.updateUnitsNav(asset.id, {
+        units: parsed.preview.units,
+        nav_paise: parsed.preview.navPaise,
+        ...(unitsNavDate ? { on: unitsNavDate } : {}),
+        ...(unitsNavNote.trim() ? { note: unitsNavNote.trim() } : {}),
+      });
+      setUnitsNavNotice(
+        `Valuation recorded: ${parsed.preview.units} units × ${formatNavPaiseRupees(parsed.preview.navPaise)} = ${formatInrBig(parsed.preview.valuePaise)}.`,
+      );
+      setEditingUnitsNav(false);
+      setUnitsNavNote('');
+      reload();
+      reloadMemberLedgers();
+      onAssetChanged();
+    } catch (err) {
+      setUnitsNavError(errorMessage(err));
+    } finally {
+      setUnitsNavBusy(false);
+    }
+  }
+
   return (
     <section className="section">
       <h2 className="serif">Investment account</h2>
@@ -2802,6 +2923,222 @@ function InvestmentPanel({
             {formatInr(summary.invested_paise)}
           </p>
           {notice && <Notice>{notice}</Notice>}
+
+          {isUnitsNavCategory && (
+            <section
+              id="investment-units-nav"
+              className="panel units-nav-panel"
+              aria-labelledby="units-nav-title"
+            >
+              <div className="units-nav-head">
+                <div>
+                  <h3 id="units-nav-title" className="serif form-subhead">
+                    Units &amp; NAV
+                  </h3>
+                  <p className="hint">
+                    Track this holding by quantity and NAV per unit. Current value is units ×
+                    NAV rounded half-up to paise; each update appends a value update to the
+                    statement without changing cost basis or XIRR.
+                  </p>
+                </div>
+                <span className="tag">
+                  {summaryUnits && summaryNavPaise ? 'Tracked by units' : 'Rupee ledger'}
+                </span>
+              </div>
+
+              {summaryUnits && summaryNavPaise ? (
+                <dl className="kv">
+                  <div className="kv-row">
+                    <dt className="muted">Units</dt>
+                    <dd className="fig num">{summaryUnits}</dd>
+                  </div>
+                  <div className="kv-row">
+                    <dt className="muted">NAV per unit</dt>
+                    <dd className="fig num">{formatNavPaiseRupees(summaryNavPaise)}</dd>
+                  </div>
+                  <div className="kv-row">
+                    <dt className="muted">Latest snapshot value</dt>
+                    <dd className="fig num">
+                      {latestUnitsSnapshot
+                        ? `${latestUnitsSnapshot.units} units × ${formatNavPaiseRupees(latestUnitsSnapshot.nav_paise)} = ${formatInr(latestSnapshotValuePaise)}`
+                        : formatInr(summary.current_value_paise)}
+                    </dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="state-note">
+                  This stocks/mutual-fund account currently uses rupee-only ledger values. Set
+                  units and NAV per unit to value it as units × NAV; existing contributions,
+                  redemptions and XIRR remain unchanged.
+                </p>
+              )}
+
+              {summaryUnits && summaryNavPaise && snapshotDiffersFromLedger && (
+                <p className="state-note">
+                  Current ledger value is {formatInr(summary.current_value_paise)}; contributions,
+                  redemptions or other entries changed it after the {formatDate(latestUnitsSnapshot?.on)} units × NAV
+                  snapshot. Record a new units &amp; NAV update to set the value from units × NAV
+                  again.
+                </p>
+              )}
+
+              {unitsNavNotice && <Notice>{unitsNavNotice}</Notice>}
+
+              {!editingUnitsNav && active && (
+                <div className="form-actions">
+                  <button type="button" className="btn-quiet" onClick={startUnitsNavEdit}>
+                    {summaryUnits && summaryNavPaise ? 'Update units & NAV' : 'Set units & NAV'}
+                  </button>
+                </div>
+              )}
+              {!active && (
+                <p className="hint">Restore this asset to update units and NAV.</p>
+              )}
+
+              {editingUnitsNav && active && (
+                <form className="form" onSubmit={saveUnitsNav} noValidate>
+                  <div className="form-grid">
+                    <Field
+                      label="Units"
+                      htmlFor="units-nav-units"
+                      hint="Positive quantity with up to 6 decimals."
+                    >
+                      <input
+                        id="units-nav-units"
+                        className="input fig"
+                        type="text"
+                        inputMode="decimal"
+                        value={unitsNavUnits}
+                        onChange={(event) => setUnitsNavUnits(event.target.value)}
+                        placeholder="e.g. 10.5"
+                        autoComplete="off"
+                      />
+                    </Field>
+                    <Field
+                      label="NAV per unit (₹)"
+                      htmlFor="units-nav-price"
+                      hint="Price per unit in rupees with up to 6 decimals."
+                    >
+                      <input
+                        id="units-nav-price"
+                        className="input fig"
+                        type="text"
+                        inputMode="decimal"
+                        value={unitsNavInput}
+                        onChange={(event) => setUnitsNavInput(event.target.value)}
+                        placeholder="e.g. 123.4567"
+                        autoComplete="off"
+                      />
+                    </Field>
+                    <Field
+                      label="Valuation date"
+                      htmlFor="units-nav-date"
+                      hint="Defaults to today; cannot be in the future or before the latest value update."
+                    >
+                      <input
+                        id="units-nav-date"
+                        className="input"
+                        type="date"
+                        value={unitsNavDate}
+                        onChange={(event) => setUnitsNavDate(event.target.value)}
+                      />
+                    </Field>
+                    <Field label="Note" htmlFor="units-nav-note" hint="Optional.">
+                      <input
+                        id="units-nav-note"
+                        className="input"
+                        type="text"
+                        value={unitsNavNote}
+                        onChange={(event) => setUnitsNavNote(event.target.value)}
+                        placeholder="e.g. Monthly statement NAV"
+                        autoComplete="off"
+                      />
+                    </Field>
+                  </div>
+                  {unitsNavParsed.status === 'ok' && (
+                    <p
+                      className="hint form-hint"
+                      id="units-nav-preview"
+                      aria-live="polite"
+                    >
+                      <strong>
+                        Value: {formatInrBig(unitsNavParsed.preview.valuePaise)}
+                      </strong>{' '}
+                      ({unitsNavParsed.preview.units} units ×{' '}
+                      {formatNavPaiseRupees(unitsNavParsed.preview.navPaise)}/unit, rounded
+                      half-up to paise)
+                    </p>
+                  )}
+                  {unitsNavParsed.status === 'error' && (
+                    <p className="hint form-hint" aria-live="polite">
+                      Units and NAV: {unitsNavParsed.error}
+                    </p>
+                  )}
+                  {unitsNavError && <ErrorNote message={unitsNavError} />}
+                  <div className="form-actions">
+                    <button type="submit" className="btn" disabled={unitsNavBusy}>
+                      {unitsNavBusy ? 'Saving…' : 'Save units & NAV'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      onClick={cancelUnitsNavEdit}
+                      disabled={unitsNavBusy}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {unitsNavSnapshots.length > 0 && (
+                <div className="units-nav-history">
+                  <div className="statement-head">
+                    <h4 className="serif form-subhead">Valuation history</h4>
+                    <span className="muted statement-caption">
+                      Newest first · units × NAV snapshots from the statement
+                    </span>
+                  </div>
+                  <div
+                    className="table-scroll"
+                    role="region"
+                    aria-label="Units and NAV valuation history"
+                    tabIndex={0}
+                  >
+                    <table
+                      className="ledger-table statement-table"
+                      aria-label="Units and NAV valuation history"
+                    >
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th className="num">Units</th>
+                          <th className="num">NAV per unit</th>
+                          <th className="num">Value</th>
+                          <th>Note</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {unitsNavSnapshots.map((item) => (
+                          <tr key={item.id}>
+                            <td className="fig">{formatDate(item.on)}</td>
+                            <td className="fig num">{item.units}</td>
+                            <td className="fig num">
+                              {formatNavPaiseRupees(item.nav_paise)}
+                            </td>
+                            <td className="fig num" style={{ fontWeight: 600 }}>
+                              {formatInr(item.amount_paise)}
+                            </td>
+                            <td>{item.note ?? '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
 
           <section
             id="investment-member-ledgers"
@@ -3320,6 +3657,14 @@ function InvestmentPanel({
                               new value {formatInr(item.amount_paise)}
                             </div>
                           )}
+                          {item.kind === 'value_update' &&
+                            item.units &&
+                            item.nav_paise && (
+                              <div className="muted statement-note">
+                                {item.units} units ×{' '}
+                                {formatNavPaiseRupees(item.nav_paise)}/unit
+                              </div>
+                            )}
                           {item.kind === 'redemption' && item.realised_gain_paise !== 0 && (
                             <div className="muted statement-note">
                               realised {item.realised_gain_paise > 0 ? 'gain' : 'loss'}{' '}
@@ -3335,13 +3680,19 @@ function InvestmentPanel({
                         </td>
                         {active && (
                           <td className="statement-actions">
-                            <button
-                              type="button"
-                              className="lnk-btn"
-                              onClick={() => startEdit(item)}
-                            >
-                              Edit
-                            </button>
+                            {!(
+                              item.kind === 'value_update' &&
+                              item.units &&
+                              item.nav_paise
+                            ) && (
+                              <button
+                                type="button"
+                                className="lnk-btn"
+                                onClick={() => startEdit(item)}
+                              >
+                                Edit
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="lnk-btn"
@@ -3422,7 +3773,11 @@ function InvestmentPanel({
                     >
                       <option value="investment">Investment (contribution)</option>
                       <option value="redemption">Redemption (withdrawal)</option>
-                      <option value="value_update">Value update (interest / market growth)</option>
+                      <option value="value_update" disabled={Boolean(summaryUnits)}>
+                        {summaryUnits
+                          ? 'Value update (use Units & NAV above)'
+                          : 'Value update (interest / market growth)'}
+                      </option>
                     </select>
                   </Field>
                   <Field
@@ -3485,8 +3840,9 @@ function InvestmentPanel({
             <section className="panel">
               <h3 className="serif form-subhead">Add a ledger entry</h3>
               <p className="panel-intro">
-                Invest each month, redeem part or all of the balance, or update the current value
-                when interest or market movement changes it. You can edit or remove entries later.
+                {summaryUnits && summaryNavPaise
+                  ? 'Invest each month or redeem part or all of the balance. Current value updates are recorded from units and NAV above; you can edit or remove contribution and redemption entries later.'
+                  : 'Invest each month, redeem part or all of the balance, or update the current value when interest or market movement changes it. You can edit or remove entries later.'}
               </p>
               <form className="form" onSubmit={handleSubmit} noValidate>
                 <div className="form-grid">
@@ -3501,7 +3857,11 @@ function InvestmentPanel({
                     >
                       <option value="investment">Investment (contribution)</option>
                       <option value="redemption">Redemption (withdrawal)</option>
-                      <option value="value_update">Value update (interest / market growth)</option>
+                      <option value="value_update" disabled={Boolean(summaryUnits)}>
+                        {summaryUnits
+                          ? 'Value update (use Units & NAV above)'
+                          : 'Value update (interest / market growth)'}
+                      </option>
                     </select>
                   </Field>
                   <Field
@@ -4799,6 +5159,8 @@ export function EditAssetForm({
             The invested cost and current value come from the investment account ledger. Add,
             edit or remove investments, redemptions and value updates there. XIRR uses those
             entry dates; edit the opening entries to correct the first contribution date.
+            {(category === 'stocks' || category === 'mutual_funds') &&
+              ' For stocks and mutual funds, update units and NAV from the investment account panel to keep valuation history.'}
           </p>
         )}
         {error && <ErrorNote message={error} />}

@@ -310,6 +310,17 @@
             "title": "Name",
             "type": "string"
           },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
+          },
           "notes": {
             "anyOf": [
               {
@@ -327,6 +338,17 @@
             },
             "title": "Owner Allocations",
             "type": "object"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "valuation_on": {
             "anyOf": [
@@ -470,6 +492,17 @@
             "title": "Name",
             "type": "string"
           },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
+          },
           "notes": {
             "anyOf": [
               {
@@ -489,6 +522,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "valuation_age_days": {
             "anyOf": [
@@ -670,6 +714,17 @@
             ],
             "title": "Name"
           },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
+          },
           "notes": {
             "anyOf": [
               {
@@ -704,6 +759,17 @@
                 "type": "null"
               }
             ]
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "valuation_on": {
             "anyOf": [
@@ -1723,7 +1789,7 @@
           },
           "investment_transactions": {
             "items": {
-              "$ref": "#/components/schemas/ExportInvestmentTransaction"
+              "$ref": "#/components/schemas/ExportInvestmentTransaction-Input"
             },
             "title": "Investment Transactions",
             "type": "array"
@@ -1736,6 +1802,20 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
           },
           "notes": {
             "anyOf": [
@@ -1757,6 +1837,20 @@
             "default": "active",
             "title": "Status",
             "type": "string"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "valuation_on": {
             "anyOf": [
@@ -1849,7 +1943,7 @@
           },
           "investment_transactions": {
             "items": {
-              "$ref": "#/components/schemas/ExportInvestmentTransaction"
+              "$ref": "#/components/schemas/ExportInvestmentTransaction-Output"
             },
             "title": "Investment Transactions",
             "type": "array"
@@ -1862,6 +1956,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
           },
           "notes": {
             "anyOf": [
@@ -1883,6 +1988,17 @@
             "default": "active",
             "title": "Status",
             "type": "string"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "valuation_on": {
             "anyOf": [
@@ -2233,7 +2349,7 @@
         "title": "ExportIncome",
         "type": "object"
       },
-      "ExportInvestmentTransaction": {
+      "ExportInvestmentTransaction-Input": {
         "additionalProperties": false,
         "properties": {
           "amount_paise": {
@@ -2243,6 +2359,20 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
           },
           "note": {
             "anyOf": [
@@ -2259,6 +2389,78 @@
             "format": "date",
             "title": "On",
             "type": "string"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
+          }
+        },
+        "required": [
+          "kind",
+          "on",
+          "amount_paise"
+        ],
+        "title": "ExportInvestmentTransaction",
+        "type": "object"
+      },
+      "ExportInvestmentTransaction-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "on": {
+            "format": "date",
+            "title": "On",
+            "type": "string"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           }
         },
         "required": [
@@ -3877,6 +4079,17 @@
           "monthly_plan": {
             "$ref": "#/components/schemas/MonthlyInvestmentPlanOut"
           },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
+          },
           "simple_return_pct": {
             "anyOf": [
               {
@@ -3906,6 +4119,17 @@
             },
             "title": "Transactions",
             "type": "array"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "xirr_pct": {
             "anyOf": [
@@ -4002,6 +4226,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "nav_paise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Paise"
+          },
           "note": {
             "anyOf": [
               {
@@ -4021,6 +4256,17 @@
           "realised_gain_paise": {
             "title": "Realised Gain Paise",
             "type": "integer"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "value_after_paise": {
             "title": "Value After Paise",
@@ -6533,6 +6779,95 @@
         "title": "SnapshotOut",
         "type": "object"
       },
+      "UnitsNavSnapshotOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "nav_paise": {
+            "title": "Nav Paise",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "on": {
+            "format": "date",
+            "title": "On",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "string"
+          },
+          "value_paise": {
+            "title": "Value Paise",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "on",
+          "units",
+          "nav_paise",
+          "value_paise",
+          "note"
+        ],
+        "title": "UnitsNavSnapshotOut",
+        "type": "object"
+      },
+      "UnitsNavUpdate": {
+        "description": "Record a stocks/mutual-fund valuation from units × NAV (paise per unit).",
+        "properties": {
+          "nav_paise": {
+            "title": "Nav Paise",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On"
+          },
+          "units": {
+            "title": "Units",
+            "type": "string"
+          }
+        },
+        "required": [
+          "units",
+          "nav_paise"
+        ],
+        "title": "UnitsNavUpdate",
+        "type": "object"
+      },
       "UpcomingItemOut": {
         "properties": {
           "amount_paise": {
@@ -8536,6 +8871,98 @@
           }
         },
         "summary": "Update Asset Owners"
+      }
+    },
+    "/api/v1/assets/{asset_id}/units-nav": {
+      "get": {
+        "description": "Units/NAV valuation snapshots (newest first) for a stocks/mutual-fund asset.",
+        "operationId": "list_units_nav_history_api_v1_assets__asset_id__units_nav_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UnitsNavSnapshotOut"
+                  },
+                  "title": "Response List Units Nav History Api V1 Assets  Asset Id  Units Nav Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Units Nav History"
+      },
+      "post": {
+        "description": "Record a stocks/mutual-fund valuation from units × NAV per unit.",
+        "operationId": "update_units_nav_api_v1_assets__asset_id__units_nav_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnitsNavUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Units Nav"
       }
     },
     "/api/v1/assets/{asset_id}/valuations": {

@@ -15,7 +15,7 @@
 - **Household net worth & XIRR** — track assets, liabilities, invested capital, monthly EMI ratio, income, allocation and money-weighted portfolio XIRR with automatic month-end snapshots.
 - **Assets, jewellery & deposits** — real estate, stocks, mutual funds, NPS, EPF, FD/RD (with accrual & maturity calculations), gold, silver, cash and jewellery valued from daily Indian metal rates, with photos and valuations.
 - **Loans, insurance & income** — EMI schedules, prepayments/recasts, gold-loan simple interest, insurance policies with renewal reminders, and monthly take-home income per member.
-- **Business & investment ledgers** — capital-account profit/withdrawal ledgers, per-member sub-ledgers, XIRR, statements and optional recurring monthly investment plans.
+- **Business & investment ledgers** — capital-account profit/withdrawal ledgers, per-member sub-ledgers, XIRR, statements and optional recurring monthly investment plans, plus optional **units + NAV per unit** tracking for stocks/mutual funds with valuation-snapshot history.
 - **Family logins & custom views** — invite family members with separate logins and roles (owner/member), split ownership percentages, and save combined views like "Me + Spouse".
 - **Private attachments & portable backups** — private document attachments (PDF/images/text), per-household full backup ZIP (ledger + media), JSON backup/restore, CSV exports and template-based CSV imports.
 - **AI assistants & reminders** — built-in [MCP server](docs/MCP_SERVER.md) with OAuth 2.1 (plus optional static token), scoped REST agent tokens, and daily in-app reminders with optional email digests.

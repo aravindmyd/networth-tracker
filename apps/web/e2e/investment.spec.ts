@@ -101,4 +101,59 @@ test('create a stocks investment account and manage its member ledger', async ({
     page.locator('.notice').filter({ hasText: 'Monthly investment set to ₹5,000.' }),
   ).toBeVisible();
   await expect(monthly).toContainText('₹5,000');
+
+  // Track the legacy stock account by units + NAV with exact half-up preview/history.
+  const unitsPanel = page.locator('#investment-units-nav');
+  await expect(unitsPanel).toBeVisible();
+  await unitsPanel.getByRole('button', { name: 'Set units & NAV' }).click();
+  await page.locator('#units-nav-units').fill('10.5');
+  await page.locator('#units-nav-price').fill('123.4567');
+  await page.locator('#units-nav-note').fill('E2E NAV');
+  await expect(page.locator('#units-nav-preview')).toContainText('₹1,296.30');
+  await expect(page.locator('#units-nav-preview')).toContainText('10.5 units');
+  await unitsPanel.getByRole('button', { name: 'Save units & NAV' }).click();
+  await expect(
+    page.locator('.notice').filter({
+      hasText: 'Valuation recorded: 10.5 units × ₹123.4567 = ₹1,296.30.',
+    }),
+  ).toBeVisible();
+  await expect(unitsPanel).toContainText('Tracked by units');
+  await expect(unitsPanel).toContainText('10.5 units × ₹123.4567 = ₹1,296.30');
+  const history = page.getByRole('region', { name: 'Units and NAV valuation history' });
+  await expect(history).toContainText('10.5');
+  await expect(history).toContainText('₹123.4567');
+  await expect(statement).toContainText('10.5 units × ₹123.4567/unit');
+  await expect(page.locator('.detail-big')).toHaveText('₹1,296.30');
+
+  // A new mutual-fund account can be created with units + NAV and live calculated value.
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  await page.locator('#asset-category').selectOption('mutual_funds');
+  const fundName = `E2E Fund ${uniqueSuffix()}`;
+  await page.locator('#asset-name').fill(fundName);
+  await page.locator('#asset-owner').selectOption(E2E_NAME);
+  await page.locator('#asset-invested').fill('50000');
+  await page.locator('#asset-acquired').fill('2026-01-05');
+  await page.locator('#asset-units').fill('10.5');
+  await page.locator('#asset-nav').fill('123.4567');
+  await expect(page.locator('#asset-units-nav-preview')).toContainText('₹1,296.30');
+  await expect(page.locator('#asset-current')).toHaveValue('1296.30');
+  await page.locator('section.panel form').getByRole('button', { name: 'Add asset' }).click();
+  await expect(page.locator('.notice')).toContainText('added.');
+  await page.getByRole('link', { name: fundName, exact: true }).click();
+  await expect(page.locator('.detail-big')).toHaveText('₹1,296.30');
+  await expect(page.locator('#investment-units-nav')).toContainText('Tracked by units');
+  await expect(page.locator('#investment-units-nav')).toContainText('₹123.4567');
+
+  // The units/NAV panel and history table fit a 390px mobile viewport without page overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(1);
+  await expect(page.locator('#investment-units-nav')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Units and NAV valuation history' }),
+  ).toBeVisible();
 });

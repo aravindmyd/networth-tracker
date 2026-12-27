@@ -51,11 +51,18 @@ from wealthtracker.domain.deposits import (
     compute_deposit_summary,
     normalize_deposit_details,
 )
+from wealthtracker.domain.investments import InvestmentEntry, replay
 from wealthtracker.domain.money import paise
 from wealthtracker.domain.real_estate import (
     RealEstateValidationError,
     normalize_real_estate_details,
     real_estate_value_paise,
+)
+from wealthtracker.domain.units_nav import (
+    UnitsNavError,
+    compute_units_nav_value_paise,
+    format_decimal_plain,
+    parse_units_nav_pair,
 )
 from wealthtracker.models import (
     ActivityEvent,
@@ -383,6 +390,11 @@ async def _confirm_restore_commit(
     return "not_committed"
 
 
+def _canonical_decimal(value: Decimal | None) -> Decimal | None:
+    text = format_decimal_plain(value)
+    return Decimal(text) if text is not None else None
+
+
 def _has_real_estate_rate_details(details: object) -> bool:
     """Whether details carry rate fields that require strict real-estate validation."""
     if not isinstance(details, dict):
@@ -417,6 +429,8 @@ _CSV_HEADERS: dict[str, list[str]] = {
         "invested_paise",
         "current_value_paise",
         "monthly_investment_paise",
+        "units",
+        "nav_paise",
         "owner_allocations",
         "notes",
         "details",
@@ -491,6 +505,8 @@ _CSV_HEADERS: dict[str, list[str]] = {
         "kind",
         "on",
         "amount_paise",
+        "units",
+        "nav_paise",
         "note",
     ],
     "snapshots": [
@@ -648,6 +664,8 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 invested_paise=effective_invested,
                 current_value_paise=effective_current,
                 monthly_investment_paise=int(asset.monthly_investment_paise or 0),
+                units=_canonical_decimal(asset.units),
+                nav_paise=_canonical_decimal(asset.nav_paise),
                 valuation_on=asset.valuation_on,
                 status=asset.status,
                 notes=asset.notes,
@@ -699,6 +717,8 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                         kind=row.kind,
                         on=row.on,
                         amount_paise=int(row.amount_paise),
+                        units=_canonical_decimal(row.units),
+                        nav_paise=_canonical_decimal(row.nav_paise),
                         note=row.note,
                     )
                     for row in investment_txns.get(asset.id, [])
@@ -1022,6 +1042,8 @@ async def export_module_csv(
                     effective_invested,
                     effective_current,
                     int(a.monthly_investment_paise),
+                    format_decimal_plain(a.units),
+                    format_decimal_plain(a.nav_paise),
                     dict(a.owner_allocations or {}),
                     a.notes,
                     dict(a.details or {}),
@@ -1203,7 +1225,17 @@ async def export_module_csv(
                 )
             ).scalars().all()
             rows = [
-                [t.id, t.asset_id, asset_names.get(t.asset_id, ""), t.kind, t.on, int(t.amount_paise), t.note]
+                [
+                    t.id,
+                    t.asset_id,
+                    asset_names.get(t.asset_id, ""),
+                    t.kind,
+                    t.on,
+                    int(t.amount_paise),
+                    format_decimal_plain(t.units),
+                    format_decimal_plain(t.nav_paise),
+                    t.note,
+                ]
                 for t in investment_txns
             ]
     elif module == "snapshots":
@@ -1457,6 +1489,19 @@ def _validate_import_payload(payload: ExportPayload) -> None:
         _validate_export_documents(asset.documents, path)
         for field in ("invested_paise", "current_value_paise", "monthly_investment_paise"):
             _non_negative(getattr(asset, field), f"{path}.{field}")
+        asset_units_nav: tuple[Decimal, Decimal] | None = None
+        try:
+            asset_units_nav = parse_units_nav_pair(asset.units, asset.nav_paise)
+        except UnitsNavError as exc:
+            raise DomainError(f"{path}: {exc}") from exc
+        if asset_units_nav is not None:
+            if category not in ("stocks", "mutual_funds"):
+                raise DomainError(
+                    f"{path}.units/nav_paise are only allowed for stocks and mutual funds"
+                )
+            units_value, nav_value = asset_units_nav
+            asset.units = units_value
+            asset.nav_paise = nav_value
         if category == "real_estate" and _has_real_estate_rate_details(asset.details):
             try:
                 normalized_details = normalize_real_estate_details(
@@ -1562,6 +1607,9 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                 _text(txn.owner, f"{b_path}.owner", MAX_OWNER_NAME_LENGTH, required=False)
             if txn.note is not None:
                 _text(txn.note, f"{b_path}.note", 500, required=False)
+        latest_value_update: ExportInvestmentTransaction | None = None
+        latest_value_update_key: tuple[date, int] | None = None
+        ledger_entries: list[InvestmentEntry] = []
         for i_index, inv_txn in enumerate(asset.investment_transactions):
             i_path = f"{path}.investment_transactions[{i_index}]"
             if inv_txn.kind not in _INVESTMENT_KINDS:
@@ -1571,6 +1619,90 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                 _positive(inv_txn.amount_paise, f"{i_path}.amount_paise")
             if inv_txn.note is not None:
                 _text(inv_txn.note, f"{i_path}.note", 500, required=False)
+            try:
+                txn_units_nav = parse_units_nav_pair(inv_txn.units, inv_txn.nav_paise)
+            except UnitsNavError as exc:
+                raise DomainError(f"{i_path}: {exc}") from exc
+            if txn_units_nav is not None:
+                if category not in ("stocks", "mutual_funds"):
+                    raise DomainError(
+                        f"{i_path}.units/nav_paise are only allowed for stocks and mutual funds"
+                    )
+                if inv_txn.kind != "value_update":
+                    raise DomainError(
+                        f"{i_path}.units/nav_paise are only allowed for value_update entries"
+                    )
+                txn_units, txn_nav = txn_units_nav
+                computed_txn_value = compute_units_nav_value_paise(txn_units, txn_nav)
+                if int(inv_txn.amount_paise) != computed_txn_value:
+                    raise DomainError(
+                        f"{i_path}.amount_paise must equal units × nav_paise "
+                        f"({computed_txn_value} paise)"
+                    )
+                inv_txn.units = txn_units
+                inv_txn.nav_paise = txn_nav
+            ledger_entries.append(
+                InvestmentEntry(
+                    kind=inv_txn.kind,
+                    on=inv_txn.on,
+                    amount_paise=int(inv_txn.amount_paise),
+                    note=inv_txn.note,
+                    id=i_index,
+                    units=inv_txn.units,
+                    nav_paise=inv_txn.nav_paise,
+                )
+            )
+            if inv_txn.kind == "value_update":
+                key = (inv_txn.on, i_index)
+                if latest_value_update_key is None or key >= latest_value_update_key:
+                    latest_value_update = inv_txn
+                    latest_value_update_key = key
+        latest_snapshot: tuple[Decimal, Decimal] | None = None
+        if (
+            latest_value_update is not None
+            and latest_value_update.units is not None
+            and latest_value_update.nav_paise is not None
+        ):
+            latest_snapshot = (
+                Decimal(latest_value_update.units),
+                Decimal(latest_value_update.nav_paise),
+            )
+        if asset_units_nav is not None:
+            if latest_snapshot is None:
+                raise DomainError(
+                    f"{path}.units/nav_paise require the latest value_update entry to "
+                    "carry the same units/nav_paise snapshot"
+                )
+            if latest_snapshot != asset_units_nav:
+                raise DomainError(
+                    f"{path}.units/nav_paise must match the latest value_update snapshot"
+                )
+        elif latest_snapshot is not None:
+            raise DomainError(
+                f"{path}.units/nav_paise must match the latest value_update snapshot"
+            )
+        if category in _INVESTMENT_CATEGORIES:
+            sorted_entries = sorted(
+                ledger_entries, key=lambda entry: (entry.on, entry.id or 0)
+            )
+            try:
+                ledger_rows = replay(sorted_entries)
+            except ValueError as exc:
+                raise DomainError(f"{path}.investment_transactions: {exc}") from exc
+            expected_invested = (
+                ledger_rows[-1].invested_after_paise if ledger_rows else 0
+            )
+            expected_current = ledger_rows[-1].value_after_paise if ledger_rows else 0
+            if int(asset.invested_paise) != expected_invested:
+                raise DomainError(
+                    f"{path}.invested_paise must equal the investment ledger cost basis "
+                    f"({expected_invested} paise)"
+                )
+            if int(asset.current_value_paise) != expected_current:
+                raise DomainError(
+                    f"{path}.current_value_paise must equal the investment ledger replay "
+                    f"value ({expected_current} paise)"
+                )
 
     for l_index, loan in enumerate(payload.loans):
         path = f"loans[{l_index}]"
@@ -2213,6 +2345,8 @@ async def import_payload(
                 invested_paise=invested_paise,
                 current_value_paise=current_value_paise,
                 monthly_investment_paise=asset.monthly_investment_paise,
+                units=asset.units,
+                nav_paise=asset.nav_paise,
                 valuation_on=valuation_on,
                 status=asset.status,
                 notes=asset.notes,
@@ -2283,6 +2417,8 @@ async def import_payload(
                         kind=inv_txn.kind,
                         on=inv_txn.on,
                         amount_paise=inv_txn.amount_paise,
+                        units=inv_txn.units,
+                        nav_paise=inv_txn.nav_paise,
                         note=inv_txn.note,
                     )
                 )

@@ -10,10 +10,11 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, field_validator
 
 from wealthtracker.auth.passwords import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
 from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
+from wealthtracker.domain.units_nav import format_decimal_plain
 
 
 class AssetCategory(StrEnum):
@@ -83,6 +84,9 @@ class AssetCreate(BaseModel):
     invested_paise: int = 0
     current_value_paise: int = 0
     monthly_investment_paise: int = 0
+    # Optional units + NAV tracking for stocks/mutual funds (both or neither).
+    units: str | None = None
+    nav_paise: str | None = None
     valuation_on: date | None = None
     notes: str | None = None
     details: dict = Field(default_factory=dict)
@@ -124,6 +128,8 @@ class AssetOut(BaseModel):
     invested_paise: int
     current_value_paise: int
     monthly_investment_paise: int = 0
+    units: str | None = None
+    nav_paise: str | None = None
     status: str
     valuation_on: date | None
     notes: str | None
@@ -144,6 +150,13 @@ class AssetOut(BaseModel):
     # explains how to fix it (refresh rates or save a manual override in Settings).
     current_value_available: bool = True
     valuation_message: str | None = None
+
+    @field_validator("units", "nav_paise", mode="before")
+    @classmethod
+    def _format_decimal_fields(cls, value: object) -> object:
+        if isinstance(value, Decimal):
+            return format_decimal_plain(value)
+        return value
 
 
 class AssetXirrOut(BaseModel):
@@ -713,6 +726,8 @@ class AssetUpdate(BaseModel):
     invested_paise: int | None = None
     current_value_paise: int | None = None
     monthly_investment_paise: int | None = None
+    units: str | None = None
+    nav_paise: str | None = None
     valuation_on: date | None = None
     notes: str | None = None
     details: dict | None = None
@@ -875,11 +890,31 @@ class InvestmentTransactionOut(BaseModel):
     kind: str
     on: date
     amount_paise: int
+    units: str | None = None
+    nav_paise: str | None = None
     note: str | None
     invested_after_paise: int
     value_after_paise: int
     amount_delta_paise: int
     realised_gain_paise: int
+
+
+class UnitsNavUpdate(BaseModel):
+    """Record a stocks/mutual-fund valuation from units × NAV (paise per unit)."""
+
+    units: str
+    nav_paise: str
+    on: date | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class UnitsNavSnapshotOut(BaseModel):
+    id: int
+    on: date
+    units: str
+    nav_paise: str
+    value_paise: int
+    note: str | None
 
 
 class MonthlyInvestmentPlanOut(BaseModel):
@@ -901,6 +936,8 @@ class InvestmentSummaryOut(BaseModel):
     total_realised_gain_paise: int
     invested_paise: int
     current_value_paise: int
+    units: str | None = None
+    nav_paise: str | None = None
     gain_paise: int
     simple_return_pct: str | None
     xirr_pct: str | None
@@ -1023,6 +1060,8 @@ class ExportInvestmentTransaction(TransferModel):
     kind: str
     on: date
     amount_paise: int
+    units: Decimal | None = None
+    nav_paise: Decimal | None = None
     note: str | None = None
 
 
@@ -1050,6 +1089,8 @@ class ExportAsset(TransferModel):
     invested_paise: int = 0
     current_value_paise: int = 0
     monthly_investment_paise: int = 0
+    units: Decimal | None = None
+    nav_paise: Decimal | None = None
     valuation_on: date | None = None
     status: str = "active"
     notes: str | None = None

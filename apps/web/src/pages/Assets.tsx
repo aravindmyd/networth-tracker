@@ -89,6 +89,12 @@ import {
   parseRatePaise,
   realEstateValuePaise,
 } from '../realEstate';
+import {
+  formatInrBig,
+  formatNavPaiseRupees,
+  parseUnitsNavInputs,
+  paiseBigToRupeesInput,
+} from '../investmentUnits';
 import { useApi } from '../useApi';
 
 const EMPTY_COPY: Record<AssetStatusFilter, { title: string; body: string }> = {
@@ -677,6 +683,8 @@ function AddAssetForm({
   const [name, setName] = useState('');
   const [owner, setOwner] = useState(defaultOwner);
   const [invested, setInvested] = useState('');
+  const [units, setUnits] = useState('');
+  const [navInput, setNavInput] = useState('');
   const [current, setCurrent] = useState('');
   const [registration, setRegistration] = useState('');
   const [brokerage, setBrokerage] = useState('');
@@ -717,6 +725,11 @@ function AddAssetForm({
   const depositCategory = category as DepositCategory;
   const isDepositTerms = isDeposit && useDepositTerms;
   const isInvestment = isInvestmentLedgerCategory(category);
+  const isUnitsNav = category === 'stocks' || category === 'mutual_funds';
+  const unitsNavParsed = isUnitsNav
+    ? parseUnitsNavInputs(units, navInput)
+    : ({ status: 'empty' } as const);
+  const unitsNavReady = unitsNavParsed.status === 'ok';
   const isCash = category === 'cash';
   const needsAcquiredDate = [
     'real_estate',
@@ -880,6 +893,11 @@ function AddAssetForm({
       }
       return;
     }
+    if (unitsNavParsed.status === 'error') {
+      setError(unitsNavParsed.error);
+      return;
+    }
+    const unitsNavActive = unitsNavParsed.status === 'ok';
     const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
     if (investedPaise === null || investedPaise < (isRealEstate || isMetal ? 1 : 0)) {
       setError(
@@ -985,7 +1003,7 @@ function AddAssetForm({
     // Business value comes from its capital ledger, never from a manual current value.
     // Rate-driven real estate omits current_value_paise so the server computes area × rate.
     let currentPaise: number | null = isBusiness ? totalInvestedPaise : null;
-    if (!isBusiness && rateComputedPaise === null) {
+    if (!isBusiness && rateComputedPaise === null && !unitsNavActive) {
       currentPaise = current.trim() === '' ? totalInvestedPaise : rupeesToPaise(current);
       if (currentPaise === null || currentPaise < 0) {
         setError('Enter the current value in rupees, for example 650000.');
@@ -998,8 +1016,18 @@ function AddAssetForm({
       name: trimmedName,
       invested_paise: totalInvestedPaise,
     };
-    if (!isBusiness && !isJewellery && rateComputedPaise === null && currentPaise !== null) {
+    if (
+      !isBusiness &&
+      !isJewellery &&
+      rateComputedPaise === null &&
+      !unitsNavReady &&
+      currentPaise !== null
+    ) {
       body.current_value_paise = currentPaise;
+    }
+    if (unitsNavParsed.status === 'ok') {
+      body.units = unitsNavParsed.preview.units;
+      body.nav_paise = unitsNavParsed.preview.navPaise;
     }
     if (owner) body.owner_allocations = { [owner]: 100 };
     if (isRealEstate || isMetal || isJewellery || assetClassOverride) body.details = details;
@@ -1030,7 +1058,9 @@ function AddAssetForm({
         starts rate history. For a business, the opening investment is the first ledger entry —
         add more capital, profit and withdrawals from its capital account. For NPS, EPF, stocks
         and mutual funds, the opening amount starts an investment account where you can log
-        monthly investments, redemptions and value updates. For FD and RD, enter the
+        monthly investments, redemptions and value updates; stocks and mutual funds can also
+        optionally be tracked by units and NAV per unit, with current value calculated as units
+        × NAV (rounded half-up to paise). For FD and RD, enter the
         deposit/installment amount, rate, start date and tenure to preview the maturity date,
         maturity value and today's accrued value; uncheck Calculate from deposit terms to keep
         a manual value instead.
@@ -1212,6 +1242,42 @@ function AddAssetForm({
             />
           </Field>
           )}
+          {isUnitsNav && (
+            <>
+              <Field
+                label="Units (optional)"
+                htmlFor="asset-units"
+                hint="Positive quantity with up to 6 decimals. Enter both units and NAV per unit, or leave both blank to use the rupee ledger only."
+              >
+                <input
+                  id="asset-units"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={units}
+                  onChange={(event) => setUnits(event.target.value)}
+                  placeholder="e.g. 10.5"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="NAV per unit (₹, optional)"
+                htmlFor="asset-nav"
+                hint="Price per unit in rupees with up to 6 decimals; stored as decimal paise per unit."
+              >
+                <input
+                  id="asset-nav"
+                  className="input fig"
+                  type="text"
+                  inputMode="decimal"
+                  value={navInput}
+                  onChange={(event) => setNavInput(event.target.value)}
+                  placeholder="e.g. 123.4567"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
           {!isMetal && !isJewellery && !isBusiness && !isCash && !isDepositTerms && (
             <Field
               label="Current value (₹)"
@@ -1221,9 +1287,11 @@ function AddAssetForm({
                   ? 'Calculated as area × current rate.'
                   : isRealEstate
                     ? 'Leave blank to use the total cost.'
-                    : isInvestment
-                      ? 'Optional. Leave blank to equal the opening amount; a different amount is recorded as an opening value update.'
-                      : 'Leave blank to use the invested amount.'
+                    : unitsNavReady
+                      ? 'Calculated as units × NAV per unit.'
+                      : isInvestment
+                        ? 'Optional. Leave blank to equal the opening amount; a different amount is recorded as an opening value update.'
+                        : 'Leave blank to use the invested amount.'
               }
             >
               <input
@@ -1236,12 +1304,22 @@ function AddAssetForm({
                     ? computedRateValue !== null
                       ? paiseToRupeesInput(computedRateValue)
                       : ''
-                    : current
+                    : unitsNavParsed.status === 'ok'
+                      ? paiseBigToRupeesInput(unitsNavParsed.preview.valuePaise)
+                      : current
                 }
                 onChange={(event) => setCurrent(event.target.value)}
-                readOnly={isRealEstate && rateEntered}
-                aria-readonly={isRealEstate && rateEntered ? true : undefined}
-                placeholder={isRealEstate && rateEntered ? 'Calculated' : 'e.g. 650000'}
+                readOnly={(isRealEstate && rateEntered) || unitsNavReady}
+                aria-readonly={
+                  (isRealEstate && rateEntered) || unitsNavReady ? true : undefined
+                }
+                placeholder={
+                  isRealEstate && rateEntered
+                    ? 'Calculated'
+                    : unitsNavReady
+                      ? 'Calculated'
+                      : 'e.g. 650000'
+                }
                 autoComplete="off"
               />
             </Field>
@@ -1358,6 +1436,19 @@ function AddAssetForm({
             />
           </Field>
         </div>
+        {isUnitsNav && unitsNavParsed.status === 'ok' && (
+          <p className="hint form-hint" id="asset-units-nav-preview" aria-live="polite">
+            <strong>Current value: {formatInrBig(unitsNavParsed.preview.valuePaise)}</strong> (
+            {unitsNavParsed.preview.units} units ×{' '}
+            {formatNavPaiseRupees(unitsNavParsed.preview.navPaise)}/unit). Rounded half-up to
+            paise; recorded as an opening value update.
+          </p>
+        )}
+        {isUnitsNav && unitsNavParsed.status === 'error' && (
+          <p className="hint form-hint" aria-live="polite">
+            Units and NAV: {unitsNavParsed.error}
+          </p>
+        )}
         {isJewellery && (
           <p className="hint form-hint">
             {metalPreviewPaise !== null && selectedRate !== null ? (

@@ -443,6 +443,8 @@ export type InvestmentMemberLedgers = ReplaceField<
   InvestmentLedgerReconciliation
 >;
 export type InvestmentTransactionInput = OpenApi.InvestmentTransactionCreate;
+export type UnitsNavInput = OpenApi.UnitsNavUpdate;
+export type UnitsNavSnapshot = RequiredFields<OpenApi.UnitsNavSnapshotOut>;
 export type ValuationInput = OpenApi.ValuationCreate;
 export type DisposalInput = OpenApi.DisposalCreate;
 export type MetalPurchaseInput = OpenApi.MetalPurchaseCreate;
@@ -817,6 +819,10 @@ export const api = {
     request<{ status: string }>(`/assets/${assetId}/investment-transactions/${transactionId}`, {
       method: 'DELETE',
     }),
+  getUnitsNavHistory: (id: number) =>
+    request<UnitsNavSnapshot[]>(`/assets/${id}/units-nav`),
+  updateUnitsNav: (id: number, body: UnitsNavInput) =>
+    request<Asset>(`/assets/${id}/units-nav`, { method: 'POST', body }),
 
   // Loans
   listLoans: (

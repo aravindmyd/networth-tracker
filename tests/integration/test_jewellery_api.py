@@ -339,7 +339,7 @@ async def test_jewellery_archive_restore_filter_export_import_and_csv(client):
     template = await client.get("/api/v1/import/assets/template.csv")
     headers = template.text.splitlines()[0]
     row = (
-        'jewellery,Imported Ring,{},2026-01-01,500000,0,0,,,'
+        'jewellery,Imported Ring,{},2026-01-01,500000,0,0,,,,,'
         '"{""metal_type"":""silver"",""quality"":""925"",""weight_gms"":8}"'
     )
     csv_body = f"{headers}\n{row}\n"
