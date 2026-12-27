@@ -1,0 +1,104 @@
+import { apiGetJson, E2E_NAME, expect, test, uniqueSuffix } from './support';
+
+interface InvestmentSummaryDto {
+  transactions: { kind: string }[];
+  total_contributions_paise: number;
+  total_redemptions_paise: number;
+}
+
+interface MemberLedgersDto {
+  members: { owner: string; transactions: unknown[] }[];
+  reconciliation: { reconciles: boolean };
+}
+
+test('create a stocks investment account and manage its member ledger', async ({ page }) => {
+  const invName = `E2E Stocks ${uniqueSuffix()}`;
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  await expect(page.locator('#asset-name')).toBeVisible();
+  await page.locator('#asset-category').selectOption('stocks');
+  await expect(page.locator('#asset-owner option', { hasText: E2E_NAME })).toHaveCount(1);
+  await page.locator('#asset-name').fill(invName);
+  await page.locator('#asset-owner').selectOption(E2E_NAME);
+  await page.locator('#asset-invested').fill('50000');
+  await page.locator('#asset-acquired').fill('2020-02-01');
+  await page.locator('#asset-notes').fill('E2E investment account');
+  await page.locator('section.panel form').getByRole('button', { name: 'Add asset' }).click();
+
+  await expect(page.locator('.notice')).toContainText(`${invName} added.`);
+  await page.getByRole('link', { name: invName, exact: true }).click();
+  await expect(page).toHaveURL(/\/assets\/\d+$/);
+  await expect(page.getByRole('heading', { name: invName, exact: true })).toBeVisible();
+  await expect(page.locator('.detail-big')).toHaveText('₹50,000');
+
+  await expect(page.getByRole('heading', { name: 'By family member' })).toBeVisible();
+  await expect(
+    page.getByRole('tablist', { name: 'Family member investment sub-ledgers' }),
+  ).toBeVisible();
+  await expect(page.getByRole('tab', { name: /Aarav/ })).toBeVisible();
+  await expect(page.locator('#investment-member-panel')).toContainText(E2E_NAME);
+  await expect(page.locator('#investment-member-panel')).toContainText('₹50,000');
+
+  const statement = page.getByRole('region', { name: 'Investment account statement' });
+  await expect(statement).toBeVisible();
+
+  await page.locator('#investment-kind').selectOption('investment');
+  await page.locator('#investment-amount').fill('10000');
+  await page.locator('#investment-date').fill('2020-06-01');
+  await page.locator('#investment-note').fill('E2E contribution');
+  await page.getByRole('button', { name: 'Add investment', exact: true }).click();
+  await expect(
+    page.locator('.notice').filter({ hasText: `Investment of ₹10,000 recorded in ${invName}.` }),
+  ).toBeVisible();
+  await expect(statement).toContainText('E2E contribution');
+  await expect(statement).toContainText('₹60,000');
+
+  await page.locator('#investment-kind').selectOption('value_update');
+  await page.locator('#investment-amount').fill('68000');
+  await page.locator('#investment-date').fill('2021-01-01');
+  await page.locator('#investment-note').fill('E2E value update');
+  await page.getByRole('button', { name: 'Update value', exact: true }).click();
+  await expect(
+    page.locator('.notice').filter({ hasText: `${invName} value updated to ₹68,000.` }),
+  ).toBeVisible();
+  await expect(statement).toContainText('E2E value update');
+  await expect(statement).toContainText('₹68,000');
+
+  await page.locator('#investment-kind').selectOption('redemption');
+  await page.locator('#investment-amount').fill('8000');
+  await page.locator('#investment-date').fill('2021-06-01');
+  await page.locator('#investment-note').fill('E2E redemption');
+  await page.getByRole('button', { name: 'Redeem', exact: true }).click();
+  await expect(
+    page.locator('.notice').filter({ hasText: `Redemption of ₹8,000 recorded from ${invName}.` }),
+  ).toBeVisible();
+  await expect(statement).toContainText('E2E redemption');
+
+  const assetId = Number(page.url().split('/').pop());
+  const summary = await apiGetJson<InvestmentSummaryDto>(
+    page,
+    `/api/v1/assets/${assetId}/investment`,
+  );
+  expect(summary.transactions).toHaveLength(4);
+  expect(summary.total_contributions_paise).toBe(6_000_000);
+  expect(summary.total_redemptions_paise).toBe(800_000);
+  const ledgers = await apiGetJson<MemberLedgersDto>(
+    page,
+    `/api/v1/assets/${assetId}/investment-ledger`,
+  );
+  expect(ledgers.members).toHaveLength(1);
+  expect(ledgers.members[0].owner).toBe(E2E_NAME);
+  expect(ledgers.members[0].transactions).toHaveLength(4);
+  expect(ledgers.reconciliation.reconciles).toBe(true);
+
+  const monthly = page.getByRole('region', { name: 'Monthly investment' });
+  await expect(monthly).toBeVisible();
+  await monthly.getByRole('button', { name: 'Set amount' }).click();
+  await page.locator('#investment-monthly-amount').fill('5000');
+  await monthly.getByRole('button', { name: 'Save monthly amount' }).click();
+  await expect(
+    page.locator('.notice').filter({ hasText: 'Monthly investment set to ₹5,000.' }),
+  ).toBeVisible();
+  await expect(monthly).toContainText('₹5,000');
+});

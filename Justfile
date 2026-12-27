@@ -44,6 +44,11 @@ ui-build: ui-install
 ui-test:
 	cd apps/web && npm run test:navigation && npm run test:sw && npm run test:chart && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:summary && npm run test:deposits
 
+# Browser E2E against the built single-port SPA (temp SQLite, no live network/email/jobs).
+# In a sandbox without Playwright browsers, set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium.
+e2e:
+	cd apps/web && npm run test:e2e
+
 ui-dev:
 	cd apps/web && npm run dev -- --host 0.0.0.0 --port 5173
 

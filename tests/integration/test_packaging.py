@@ -185,6 +185,27 @@ def test_pwa_public_assets_are_present_and_sdist_includes_them():
     pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert '"/apps/web/public"' in pyproject
     assert '"/apps/web/scripts"' in pyproject
+    assert '"/apps/web/e2e"' in pyproject
+    assert '"/apps/web/playwright.config.ts"' in pyproject
+    assert '"/apps/web/tsconfig.e2e.json"' in pyproject
+    sdist_start = pyproject.index("[tool.hatch.build.targets.sdist]")
+    exclude_start = pyproject.index("exclude = [", sdist_start)
+    exclude_end = pyproject.index("]", exclude_start)
+    sdist_excludes = pyproject[exclude_start:exclude_end]
+    for path in (
+        "/apps/web/e2e/.auth",
+        "/apps/web/playwright-report",
+        "/apps/web/test-results",
+        "/apps/web/blob-report",
+    ):
+        assert f'"{path}"' in sdist_excludes, path
+    web_gitignore = (web / ".gitignore").read_text(encoding="utf-8")
+    for entry in ("e2e/.auth/", "playwright-report/", "test-results/", "blob-report/"):
+        assert entry in web_gitignore, entry
+    package = json.loads((web / "package.json").read_text(encoding="utf-8"))
+    assert package["scripts"]["test:e2e"] == "node scripts/run-e2e.mjs"
+    assert "tsc -p tsconfig.e2e.json" in package["scripts"]["typecheck"]
+    assert "tsc -p tsconfig.e2e.json" in package["scripts"]["typecheck:e2e"]
     hatch = (PROJECT_ROOT / "hatch_build.py").read_text(encoding="utf-8")
     assert "wealthtracker/static" in hatch
 

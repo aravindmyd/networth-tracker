@@ -11,28 +11,128 @@ just typecheck   # mypy src
 just test        # pytest -q  → currently 597 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
+just e2e         # Playwright browser E2E against built single-port app (temp SQLite)
 ```
 
-Current combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71/#33 + review hardening): **597 passed** (`pytest -q`), `ruff check
-src tests` clean, `mypy src` clean (79 source files), `npm run typecheck` clean, `npm run build`
+Current combined baseline (verified 2026-12-27 after issue #46 + review hardening plus issues #64/#70/#37/#35/#39/#71/#33): **597 passed** (`pytest -q`), `ruff check
+src tests` clean, `mypy src` clean (79 source files), `npm run typecheck` clean (app + E2E TS), `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
 test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
 `npm run test:realestate` passes (10 Node tests), `npm run test:classes` passes (9 Node tests),
-`npm run test:ledger` passes (6 Node tests), `npm run test:summary` passes (11 Node tests) and
-`npm run test:deposits` passes (10 Node tests). Reminder
+`npm run test:ledger` passes (6 Node tests), `npm run test:summary` passes (11 Node tests),
+`npm run test:deposits` passes (10 Node tests) and the Playwright browser E2E suite passes
+(**14 tests**, including setup, desktop Chromium and 390px mobile-chromium; see the issue #46
+section below). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
 in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
 concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
 multi-worker PostgreSQL race test. Latest migration head is `c4a7e2f1d9b3` (14 revisions; 25
-application tables; issues #71 and #33 add no migration). See the validation sections below for exact
+application tables; issues #46, #71 and #33 add no migration). See the validation sections below for exact
 feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
 cumulative or contradictory. The current combined baseline is **597 passed** (plus 4
 navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger,
-11 asset-summary and 10 deposit Node tests).
+11 asset-summary and 10 deposit Node tests, and 14 Playwright browser E2E tests).
+
+### Browser E2E in CI validation (2026-12-27, issue #46 + review hardening, no migration)
+
+Actual local results after adding the Playwright browser E2E suite and its review fixes (no
+backend application, schema or migration changes; `@playwright/test` 1.66.1 + `@types/node`
+devDependencies and lockfile only):
+
+- **Suite/files:** `apps/web/playwright.config.ts`, `apps/web/tsconfig.e2e.json`,
+  `apps/web/e2e/{support,auth.setup,auth,a11y,api-mcp,assets,business,change-password,insurance,investment,loans,mobile,settings}.ts`,
+  `apps/web/scripts/run-e2e.mjs`; `npm run test:e2e` / `typecheck` / `typecheck:e2e` in
+  `apps/web/package.json`; `just e2e`; new `.github/workflows/ci.yml` `e2e` job (Python 3.12 +
+  Node 22, `uv sync --frozen --extra dev`, `npm ci`, `npm run build`,
+  `npx playwright install --with-deps chromium`, `WT_E2E_SKIP_BUILD=1 npm run test:e2e`,
+  20-minute timeout). The frontend CI job also runs `npm run typecheck` (app + E2E TS). The
+  new e2e job pins all actions to the same verified commit SHAs as `security.yml` (`checkout`
+  v4, `setup-uv` v6, `setup-python` v5, `setup-node` v7.2.0, `upload-artifact` v7.0.2) and
+  uploads `playwright-report`/`test-results` as `playwright-e2e-artifacts` on
+  `${{ !cancelled() && failure() }}` (`if-no-files-found: ignore`, 14-day retention).
+  `apps/web/e2e/.auth`, `playwright-report`, `test-results` and `blob-report` are gitignored
+  (web + root) and explicitly excluded from the sdist while E2E sources/config/`tsconfig.e2e.json`
+  are included; a packaging assertion in `test_packaging.py` guards this.
+- **Test-server isolation and cleanup:** `scripts/run-e2e.mjs` clears inherited `WT_*`
+  variables, builds the SPA (unless `WT_E2E_SKIP_BUILD=1`), allocates a free loopback port,
+  creates a temp directory and runs uvicorn with `cwd` = that temp directory and
+  `PYTHONPATH=<repo>/src` so a developer `.env` in the repo root is never loaded. It sets
+  `WT_ENVIRONMENT=development`, temp SQLite (`sqlite+aiosqlite:///...`, Windows path
+  normalization), `WT_AUTO_CREATE_TABLES=true`, temp `WT_UPLOADS_DIR`,
+  `WT_METAL_SCHEDULER_ENABLED=false`, blank `WT_EMAIL_API_KEY`, random `WT_SECRET_KEY` and a
+  temporary `WT_MCP_AUTH_TOKEN`, waits for `/health`, and fails fast on missing
+  `WT_E2E_PYTHON` paths or spawn/early-exit errors. The Playwright child env contains no
+  inherited `WT_*` vars (only `WT_E2E_BASE_URL`, `WT_E2E_MCP_TOKEN`, optional
+  `WT_E2E_CHROMIUM_EXECUTABLE_PATH`). Build/uvicorn/Playwright child trees are tracked and
+  terminated (POSIX process groups; `taskkill /T /F` on Windows) on normal exit or
+  SIGINT/SIGTERM before removing the temp directory; cleanup is idempotent. Windows `.cmd`
+  shims spawn via shell and SQLite paths are normalized, though POSIX is the validated path.
+  Playwright blocks service workers, aborts all non-test-origin requests (Google Fonts
+  fallback), uses `Asia/Kolkata`, one worker, `retries: 1` in CI (`0` locally), trace
+  `retain-on-failure`, screenshot `only-on-failure`, and video off.
+- **Diagnostics/assertions:** shared `attachPageDiagnostics`/`openFreshPage` wrappers collect
+  uncaught `pageerror`, unexpected console errors (blocked external/font noise and deliberate
+  4xx API validation/resource responses filtered) and unexpected same-origin 5xx responses,
+  failing the test and attaching diagnostics; fresh contexts in change-password/mobile use
+  the same wrapper. Settings coverage is retry-safe: per-owner income is asserted through the
+  specific owner inputs + API (no global-total assertion), the member filter is verified
+  after reload, a second unassigned asset proves owner/view exclusion, and combined-view
+  Dashboard net worth is compared with `GET /networth?view_id=...`. Assets coverage creates a
+  second cash asset and verifies it is excluded by search and Real Estate filter, nonmatching
+  search shows the empty state, and the UI Filtered/group XIRR card + totals match the API
+  XIRR response. `forgot/reset` coverage is client-side validation only (no reset request or
+  email is sent; backend reset flows remain covered by Python integration tests).
+- **Coverage (14 tests):** registration/first household setup and saved session; public auth
+  validation (client-side forgot/reset pages), wrong-password error, UI login/logout and
+  protected-route redirect; change password then old-password rejection/new-password login
+  and restore; real-estate asset add with owner share, property-rate update, edit, net-worth
+  delta, archive/restore, second-asset search/filter exclusion, empty search and UI/API XIRR
+  checks; loan create, 12-row schedule, mark EMI paid (11 rows + Payments), prepayment and
+  payment API check; insurance create, premium paid and next-due advance (2090 → 2091);
+  business create + opening capital, profit with reinvested/taken-out split, withdrawal,
+  statement and member capital account; stocks investment create, contribution, value update,
+  redemption, member sub-ledger panel/API reconciliation and monthly plan; settings family
+  member add, persisted owner filter + unassigned-asset exclusion, combined custom view with
+  Dashboard-vs-API net worth, per-owner income and metal override; REST `/health`, `/docs`,
+  `/openapi.json`, login API, Agent access UI token create/bearer call/read-only 403/revoke/401,
+  MCP 401 unauthenticated, static-token initialize/tools/list (13 tools)/tools/call; keyboard
+  skip-link and search-palette Escape; 390px login no-overflow plus mobile dashboard, bottom
+  nav, mobile asset/loan cards, action-menu Escape/focus, More dialog Escape/focus and asset
+  detail overflow.
+- **Local commands/results (sandbox: Node v26.15.1, npm 12.2.3, Playwright 1.66.1,
+  `/usr/bin/chromium` 159.0.8154.58; temp DB/uploads under `/tmp` and removed):**
+  - `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e` (default build +
+    server + tests) — **14 passed** (latest Playwright run 46.3s; SPA built, SW stamped).
+  - `WT_E2E_SKIP_BUILD=1 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e`
+    — **14 passed** (runs measured 33.7s and 52.3s depending on host load).
+  - `WT_E2E_SKIP_BUILD=1 ... npm run test:e2e -- --grep "manage family members" --repeat-each=2`
+    — **3 passed** (setup + settings test twice against the same server, 13.0s), verifying
+    retry-safe income/filter/view assertions.
+  - Hostile environment isolation check: with a temporary repo `.env`
+    (`WT_MCP_ENABLED=false`, `WT_SESSION_COOKIE_SAMESITE=strict`, `WT_EMAIL_API_KEY=...`) and
+    exported `WT_MCP_ENABLED=false WT_ALLOWED_ORIGINS=http://evil.example`, a targeted
+    `--grep "health, OpenAPI"` run still passed **2/2** (13.4s), confirming .env/`WT_*`
+    isolation; the temp `.env` was removed.
+  - Failure-path check: missing `WT_E2E_PYTHON=/definitely/missing/python` failed fast before
+    server start; `WT_E2E_PYTHON=/bin/false` exited early and cleaned up its temp dir (no
+    `/tmp/wealthtracker-e2e-*` leftovers).
+  - Actual sdist check (`WT_SKIP_WEB_BUILD=1 uv build --sdist --out-dir /tmp/...`) with dummy
+    `e2e/.auth/state.json`, `playwright-report/index.html` and `test-results/trace.zip` present:
+    tarball contained `e2e/*.ts`, `playwright.config.ts` and `tsconfig.e2e.json`, and **no**
+    `e2e/.auth`, `playwright-report` or `test-results` entries; temporary files removed.
+- **Caveats/limitations:** no live PostgreSQL, GoodReturns/network, email delivery or live
+  browser install was exercised; forgot/reset coverage is client-side UI validation only (no
+  reset API request/email sent); MCP is smoke-tested with the development static token (OAuth
+  consent code flow is covered by existing Python integration tests, not a browser journey);
+  mobile is a headless 390x844 emulated viewport with touch, not a physical device; Windows
+  portability code is guarded but not validated locally; traces/screenshots are captured on
+  failure and uploaded by CI, not committed; CI's Playwright-managed Chromium download/install
+  step and the GitHub Actions run itself were not executed in this sandbox (local run used
+  system Chromium via env override).
 
 ### Assets filtered XIRR and signed Total gain / loss validation (2026-12-26, issue #71, no migration; review fixes included)
 
@@ -1703,5 +1803,5 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] JSON backup/restore (safe merge or confirmed replace), per-module CSV exports, CSV import for eight modules (`assets`, `valuations`, `loans`, `loan_payments`, `insurance`, `premiums`, `income`, `owners`) and Settings → Import & export UI
 - [ ] Remaining import: original Excel workbook importer (blocked on a real workbook example) and CSV import for `business_transactions`, `investment_transactions`, `snapshots`, `custom_views`
 - [x] PWA/offline shell support (manifest/icons, production build-stamped service worker with canonical subpath-safe exclusions, allowlisted shell/static caching, safe update flow, sensitive-route no-store, offline fallback + banner; no authenticated data cache; see PWA validation section)
-- [ ] Automated browser E2E in CI (headless Chromium PWA smoke was manual, not wired into CI)
+- [x] Automated browser E2E in CI (issue #46: Playwright suite in `apps/web/e2e`, `npm run test:e2e` / `just e2e`, CI `e2e` job with failure report/trace uploads; see the top validation section)
 - [x] Open-source packaging & home-lab deployment: MIT license, README/docs/CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/CHANGELOG/CI + issue/PR templates; wheel/sdist bundles SPA + migrations + `wealth-tracker` CLI; multi-stage non-root Dockerfile; `docker-compose.yml` (app + Postgres + Caddy HTTPS; Docker Hub image default via `WT_IMAGE`, GHCR mirror override), `docker-compose.build.yml`, interactive `install.sh` (Docker Hub -> GHCR -> source fallback), Caddyfiles, bootstrap/backup/restore scripts, Docker Hub + GHCR image workflows (Docker Hub skipped cleanly until repository secrets exist; issues #58/#48), README Docker Hub pull quick-start/link/pull-count + version badges and maintainer setup; configuration/deployment/development/API+MCP/architecture docs (`docs/DEPLOYMENT.md`, `docs/DEVELOPMENT.md`, `docs/CONFIGURATION.md`, `docs/API_AND_MCP.md`, `docs/ARCHITECTURE.md`)

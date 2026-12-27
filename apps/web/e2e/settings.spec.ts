@@ -1,0 +1,155 @@
+import {
+  apiGetJson,
+  apiPost,
+  E2E_NAME,
+  expect,
+  formatInr,
+  test,
+  uniqueSuffix,
+} from './support';
+
+interface IncomeRow {
+  month: string;
+  owner: string | null;
+  take_home_paise: number;
+}
+
+interface CustomViewRow {
+  id: number;
+  name: string;
+}
+
+interface NetWorthResponse {
+  net_worth_paise: number;
+}
+
+test('manage family members, custom views, income and metal override', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const ownerName = `Priya ${suffix}`;
+  const viewName = `Family ${suffix}`;
+  const cashName = `View Cash ${suffix}`;
+  const unassignedName = `Household Only ${suffix}`;
+
+  await page.goto('/settings');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+
+  const ownersSection = page.locator('#owners');
+  await expect(ownersSection).toBeVisible();
+  await page.locator('#owner-name').fill(ownerName);
+  await ownersSection.getByRole('button', { name: 'Add family member' }).click();
+  await expect(ownersSection.locator('.notice')).toContainText(`${ownerName} added.`);
+  await expect(ownersSection).toContainText(ownerName);
+
+  const ownedAssetResponse = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: cashName,
+    invested_paise: 1_234_500,
+    current_value_paise: 1_234_500,
+    owner_allocations: { [ownerName]: 100 },
+  });
+  expect(ownedAssetResponse.ok(), await ownedAssetResponse.text()).toBeTruthy();
+  const unassignedAssetResponse = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: unassignedName,
+    invested_paise: 500_000,
+    current_value_paise: 500_000,
+  });
+  expect(unassignedAssetResponse.ok(), await unassignedAssetResponse.text()).toBeTruthy();
+
+  const viewsSection = page.locator('#views');
+  await expect(viewsSection).toBeVisible();
+  await page.locator('#view-name').fill(viewName);
+  await viewsSection.getByLabel(E2E_NAME, { exact: true }).check();
+  await viewsSection.getByLabel(ownerName, { exact: true }).check();
+  await viewsSection.getByRole('button', { name: 'Add view' }).click();
+  await expect(viewsSection.locator('.notice')).toContainText(`View "${viewName}" added.`);
+  await expect(viewsSection).toContainText(viewName);
+  await expect(viewsSection).toContainText(ownerName);
+
+  const filter = page.getByLabel('Household view');
+  await expect(filter.locator('option', { hasText: ownerName })).toHaveCount(1);
+  await expect(filter.locator('option', { hasText: viewName })).toHaveCount(1);
+
+  const ownedLink = page.getByRole('link', { name: cashName, exact: true });
+  const unassignedLink = page.getByRole('link', { name: unassignedName, exact: true });
+
+  // Member filter persists across reload and excludes an unassigned household asset.
+  await filter.selectOption(ownerName);
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await expect(page.getByLabel('Household view')).toHaveValue(ownerName);
+  await expect(ownedLink).toBeVisible();
+  await expect(unassignedLink).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel('Household view')).toHaveValue(ownerName);
+  await expect(ownedLink).toBeVisible();
+  await expect(unassignedLink).toHaveCount(0);
+
+  // Combined custom view includes the owned asset, excludes unassigned, and its Dashboard
+  // net worth matches the scoped API response.
+  const views = await apiGetJson<CustomViewRow[]>(page, '/api/v1/views');
+  const view = views.find((item) => item.name === viewName);
+  expect(view, `view ${viewName} should exist`).toBeTruthy();
+  const viewId = view!.id;
+  const viewNetWorth = await apiGetJson<NetWorthResponse>(
+    page,
+    `/api/v1/networth?view_id=${viewId}`,
+  );
+  await page.getByLabel('Household view').selectOption({ label: viewName });
+  await expect(page.getByLabel('Household view')).toHaveValue(`view:${viewId}`);
+  await expect(ownedLink).toBeVisible();
+  await expect(unassignedLink).toHaveCount(0);
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.locator('.dashboard-page')).toContainText(`${viewName} combined`);
+  await expect(page.locator('.stat-card-networth .stat-card-value')).toHaveText(
+    formatInr(viewNetWorth.net_worth_paise),
+  );
+
+  // Switching back to Household shows both the owned and unassigned assets.
+  await page.getByLabel('Household view').selectOption('__household');
+  await expect(page.getByLabel('Household view')).toHaveValue('__household');
+  await page.goto('/assets');
+  await expect(ownedLink).toBeVisible();
+  await expect(unassignedLink).toBeVisible();
+
+  // Income is asserted via the specific owner fields + API, not a global household total
+  // (retry-safe even if a previous attempt left another family member's income in the DB).
+  await page.goto('/settings#income');
+  const incomeSection = page.locator('#income');
+  await expect(incomeSection).toBeVisible();
+  const aaravIncome = page.getByLabel(`${E2E_NAME} — take-home (₹)`);
+  const priyaIncome = page.getByLabel(`${ownerName} — take-home (₹)`);
+  await expect(aaravIncome).toBeVisible();
+  await expect(priyaIncome).toBeVisible();
+  await aaravIncome.fill('85000');
+  await priyaIncome.fill('12000');
+  await expect(aaravIncome).toHaveValue('85000');
+  await expect(priyaIncome).toHaveValue('12000');
+  await expect(incomeSection).toContainText('Total monthly take-home:');
+  await incomeSection.getByRole('button', { name: 'Save income' }).click();
+  await expect(incomeSection.locator('.notice')).toContainText('Take-home income saved for');
+  await expect(incomeSection.locator('.notice')).toContainText(E2E_NAME);
+  await expect(incomeSection.locator('.notice')).toContainText(ownerName);
+
+  const incomes = await apiGetJson<IncomeRow[]>(page, '/api/v1/income');
+  const latestFor = (ownerNameToFind: string) =>
+    incomes.find((row) => row.owner === ownerNameToFind);
+  expect(latestFor(E2E_NAME)?.take_home_paise).toBe(8_500_000);
+  expect(latestFor(ownerName)?.take_home_paise).toBe(1_200_000);
+
+  await page.reload();
+  await expect(page.getByLabel(`${E2E_NAME} — take-home (₹)`)).toHaveValue('85000');
+  await expect(page.getByLabel(`${ownerName} — take-home (₹)`)).toHaveValue('12000');
+
+  const metalSection = page.locator('#metal-rates');
+  await expect(metalSection).toBeVisible();
+  await page.locator('#metal-gold24k_per_gram').fill('7100.50');
+  await metalSection.getByRole('button', { name: 'Save metal rates' }).click();
+  await expect(metalSection.locator('.notice')).toContainText(
+    'Metal rates saved as a manual override.',
+  );
+  await expect(metalSection).toContainText('₹7,100.50');
+  await expect(metalSection).toContainText('manual override');
+});

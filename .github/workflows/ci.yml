@@ -43,6 +43,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run test:navigation
       - run: npm run test:sw
       - run: npm run test:chart
@@ -100,6 +101,51 @@ jobs:
               )
           print(f"Wheel OK: {len(names)} entries, {len(versions)} migrations, stamped SW")
           PY
+
+  e2e:
+    name: Browser E2E (Playwright + Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: uv sync --frozen --extra dev
+      - name: Install SPA dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Build SPA
+        working-directory: apps/web
+        run: npm run build
+      - name: Install Playwright Chromium
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium
+      - name: Run browser E2E
+        working-directory: apps/web
+        env:
+          WT_E2E_SKIP_BUILD: "1"
+        run: npm run test:e2e
+      - name: Upload Playwright report and failure artifacts
+        if: ${{ !cancelled() && failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: playwright-e2e-artifacts
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   docker:
     name: Docker build

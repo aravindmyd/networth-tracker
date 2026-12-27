@@ -1,6 +1,6 @@
 # Roadmap & TODO
 
-**Last updated:** 2026-12-26 (issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; earlier: docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
+**Last updated:** 2026-12-27 (issue #46 Playwright browser E2E in CI; earlier: issue #71 Assets filtered XIRR and signed gain/loss summary, FD/RD fields and maturity calculations issue #33; docs sync + OAuth 2.1 MCP, reminders/notifications, CSV history import, loan payment removal, recurring monthly investments, password reset, Settings UX, Agent access/REST agent tokens, PWA/offline shell support, full UI/UX responsive + accessibility pass, History chart axis/tooltips, Asset Allocation donut interaction, loan payment editing/prepayment reversal, real-estate current rate per sq.ft. valuation/history, review hardening and issue #35 review fixes, per-member investment sub-ledgers issue #39; Docker Hub publishing/badges).
 
 This is the handoff list for the next agent/contributor. It records what is already built,
 what is only planned, and the order/constraints we agreed on. Keep this file updated as items
@@ -53,11 +53,11 @@ land (tick boxes or remove completed items and add the change to `CHANGELOG.md`)
   source fallback; updates `WT_IMAGE` in `.env` only when GHCR fallback succeeds and logs it), `scripts/bootstrap.sh`,
   `backup.sh`, `restore.sh`, docs (`README.md`, `docs/README.md`, `DEPLOYMENT.md`,
   `CONFIGURATION.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `API_AND_MCP.md`, `SECURITY.md`),
-  CI (backend/frontend/wheel/Docker), security scanning workflow + Dependabot,
+  CI (backend/frontend/browser E2E/wheel/Docker), security scanning workflow + Dependabot,
   issue/PR templates, README Docker Hub pull quick-start/link/pull-count + version badges and
   maintainer setup notes.
 - Verification baseline: **597 tests pass**, `just check` passes (ruff, mypy, pytest, SPA
-  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit Node tests). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
+  build/typecheck + navigation/SW/chart/donut/real-estate/asset-class/member-ledger/asset-summary/deposit Node tests) and `npm run test:e2e` passes **14 Playwright browser E2E tests** (setup + desktop Chromium + 390px mobile-chromium; temp SQLite, no live network/email; CI `e2e` job uploads failure traces/screenshots). Latest migration head: `c4a7e2f1d9b3` (14 revisions; OAuth clients/auth
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
   existing `agent_tokens` table (no migration); per-member investment sub-ledgers and filtered Assets XIRR are derived on read; FD/RD terms live in details JSON (no migration).
   codes/tokens + password_reset_tokens + loan recast snapshots/base terms + platinum rate/asset_images). REST agent tokens use
@@ -94,7 +94,7 @@ focus/axis/interactive-tooltip fix (`#26`, `#59`) and the Asset Allocation donut
 (`#60`).
 
 Remaining priority:
-1. **UI follow-ups** (remaining smoke and browser E2E; independent of backend changes)
+1. **UI follow-ups** (remaining smoke/follow-ups; browser E2E now built in issue #46; independent of backend changes)
 2. **Import/export remaining** (original Excel workbook importer blocked on a real example;
    CSV import for `business_transactions`, `investment_transactions`, `snapshots`,
    `custom_views`)
@@ -108,7 +108,7 @@ Remaining priority:
 5. **Automation/reminders remaining** (optional retail metal markup/provider; planned
    `get_upcoming_obligations` MCP tool; optional persistent stale flags)
 6. **API/MCP hardening + planned MCP tools/resources/prompts**
-7. **Automated browser E2E, monitoring and release housekeeping** (PWA/offline shell built; Lighthouse/real-device checks and CI E2E remain)
+7. **Monitoring and release housekeeping** (PWA/offline shell and CI browser E2E were built; Lighthouse/real-device checks, ops/monitoring and release housekeeping remain)
 
 OAuth 2.1 for MCP and the Agent access management UI are built; review dynamic client
 registration exposure and grant lifecycle before broad public MCP exposure.
@@ -136,7 +136,7 @@ registration exposure and grant lifecycle before broad public MCP exposure.
   mobile chips, deep-link offsets, scroll spy, styled accessible file pickers, two-step CSV
   import layout and neutral disabled controls; smoke recorded in `docs/VALIDATION.md`.
 - [x] Re-run headless Chromium UI smoke (desktop + 390px, 0 page errors) and record in
-  `docs/VALIDATION.md`. Automated Playwright E2E is a separate later item.
+  `docs/VALIDATION.md`. Automated Playwright E2E was later added in issue #46 (see §7).
 - [x] Check login/register UX copy for password policy and rate-limit feedback; ensure
   legacy short-password users can still sign in and are guided to change it.
 - [x] Fix any bugs found without hiding them (add regression notes/tests where possible).
@@ -626,12 +626,43 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   Tests: Python static/header/fallback/no-store/sensitive/route-order/MCP-redirect + sdist/public/
   scripts/stamp checks; Node SW policy tests (14); manual headless Chromium smoke (12 checks)
   recorded in `docs/VALIDATION.md`. Limitations: authenticated ledger data is never cached and
-  writes need network; Lighthouse/real-device install validation and automated browser E2E in CI
-  remain open.
-- [ ] **Automated browser E2E in CI** (Playwright + headless Chromium; current smoke checks
-  are manual): register/login, change password, assets/loans/insurance/income basics,
-  business/investment ledgers, custom views, MCP? (API), mobile viewport; run against
-  single-port build; upload traces/screenshots on failure.
+  writes need network; Lighthouse/real-device install validation remains open (browser E2E is
+  now built in issue #46 below).
+- [x] **Automated browser E2E in CI** (issue #46, no migration): `@playwright/test` devDependency +
+  lockfile, `apps/web/playwright.config.ts` (`setup` registration, desktop `chromium` 1440x1000,
+  `mobile-chromium` 390x844; `Asia/Kolkata`, one worker, CI retries 1, trace
+  `retain-on-failure`, screenshot `only-on-failure`, video off, service workers blocked,
+  external requests aborted, optional `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`), and
+  `apps/web/e2e/` specs covering registration/login/wrong password/logout/forgot+reset
+  validation/change password + new-password sign-in, real-estate assets (add/edit/property
+  rate/net-worth/archive/restore/search/XIRR), loans (schedule/mark EMI paid/prepayment),
+  insurance (create/mark premium paid/next due), business ledger (profit/reinvestment/
+  withdrawal/member capital), investment account (contribution/value update/redemption/member
+  sub-ledger/monthly plan), family member/owner filter/custom view/income/metal override,
+  REST `/health`/`/docs`/OpenAPI/login/agent-token lifecycle (read scope + 403 + revoke), MCP
+  Streamable HTTP initialize/tools/list/tools/call with temporary static token, keyboard
+  skip-link/search-palette Escape, and 390px mobile bottom-nav/cards/dialogs/no-overflow.
+  `apps/web/scripts/run-e2e.mjs` builds the SPA (or `WT_E2E_SKIP_BUILD=1`), starts uvicorn from a
+  temp directory with `PYTHONPATH=src` (repo `.env` never loaded) on a free loopback port with
+  temp SQLite DB/uploads, `WT_AUTO_CREATE_TABLES=true`, `WT_METAL_SCHEDULER_ENABLED=false`,
+  blank email key, random test secrets/static MCP token and without live
+  Postgres/GoodReturns/network/email, waits for `/health`, runs Playwright with inherited `WT_*`
+  vars removed, tracks/kills child process trees on exit/signals and cleans up temp files;
+  `npm run test:e2e` and `just e2e` wrap it. E2E TS is typechecked by `tsconfig.e2e.json` via
+  `npm run typecheck`/CI; tests collect page errors, console errors and same-origin 5xx via a
+  shared diagnostics wrapper for fixtures and fresh contexts; auth state and reports are
+  gitignored and excluded from the sdist (packaging assertion). `.github/workflows/ci.yml`
+  adds the `e2e` job (Python 3.12, Node 22, `uv sync --frozen --extra dev`, `npm ci`,
+  `npm run build`, pinned actions, `npx playwright install --with-deps chromium`,
+  `npm run test:e2e`, 20-minute timeout) and uploads `playwright-report`/`test-results` as
+  `playwright-e2e-artifacts` on failure (`if: ${{ !cancelled() && failure() }}`). Validation:
+  **14 passed** locally with system Chromium 159 (`npm run test:e2e` including build and
+  skip-build variants; retry-safety verified with `--repeat-each=2`; sdist exclusion verified
+  by building the sdist); see `docs/VALIDATION.md`. Limitations: no live
+  PostgreSQL/GoodReturns/email, forgot/reset tests are client-side validation only, MCP OAuth
+  consent UI flow remains covered by Python integration tests (E2E uses static token), mobile
+  is emulated 390px not physical, Windows paths are handled but POSIX is the validated path,
+  and CI browser install/GitHub Actions run was not executed in the sandbox.
 - [ ] **Observability/ops**: structured logs with request id, readiness/DB health check,
   error tracking hook, alerts for failed backups/jobs, Docker image health/release workflow.
 - [ ] **Deployment validation**: CI currently builds the Docker image; add a Compose smoke
