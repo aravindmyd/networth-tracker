@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -8,6 +8,7 @@ import {
   type LoanPayment,
   type LoanType,
 } from '../api';
+import { FormPanel } from '../components/FormPanel';
 import {
   ActionMenu,
   EmptyState,
@@ -88,6 +89,7 @@ export default function LoansPage() {
   const [paymentDialog, setPaymentDialog] = useState<{ loan: Loan; mode: PaymentMode } | null>(
     null,
   );
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const typeParam = params.get('type');
   const typeFilter: LoanType | 'all' = LOAN_TYPES.some((option) => option.value === typeParam)
     ? (typeParam as LoanType)
@@ -145,7 +147,7 @@ export default function LoansPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   }
 
   function closeForm() {
@@ -236,30 +238,25 @@ export default function LoansPage() {
         title="Loans"
         sub={subtitleParts.join(' · ')}
         actions={
-          showForm ? (
-            <button type="button" className="btn-quiet" onClick={closeForm}>
-              Close form
-            </button>
-          ) : (
-            <button type="button" className="btn" onClick={openForm}>
+          !showForm ? (
+            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
               <IconPlus size={16} /> Add loan
             </button>
-          )
+          ) : undefined
         }
       />
 
       {notice && <Notice>{notice}</Notice>}
 
-      {showForm && (
+      {showForm ? (
         <AddLoanForm
           defaultOwner={defaultOwnerName}
           defaultType={typeFilter === 'all' ? 'personal' : typeFilter}
+          returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
-      )}
-
-      {loading && !loans ? (
+      ) : loading && !loans ? (
         <Loading label="Loading loans…" />
       ) : error ? (
         <ErrorBlock message={error} onRetry={reload} />
@@ -811,11 +808,13 @@ function PaymentDialog({
 function AddLoanForm({
   defaultOwner,
   defaultType,
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
   defaultOwner: string;
   defaultType: LoanType;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (loan: Loan) => void;
   onCancel: () => void;
 }) {
@@ -947,15 +946,17 @@ function AddLoanForm({
   }
 
   return (
-    <section className="panel">
-      <h2 className="serif">Add loan</h2>
-      <p className="panel-intro">
-        Record a personal, shop, gold or other loan. EMIs are calculated from principal, rate and
-        tenure; for a loan already running, enter the EMIs already paid (or leave it blank to
-        count past due dates). Gold loans are bullet loans with a pledging date and a closing date.
-      </p>
-      <form className="form" onSubmit={handleSubmit} noValidate>
-        <div className="form-grid">
+    <FormPanel
+      title="Add loan"
+      intro="Record a personal, shop, gold or other loan. EMIs are calculated from principal, rate and tenure; for a loan already running, enter the EMIs already paid (or leave it blank to count past due dates). Gold loans are bullet loans with a pledging date and a closing date."
+      onCancel={onCancel}
+      busy={busy}
+      returnFocusRef={returnFocusRef}
+      showHeaderCancel={false}
+    >
+      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
+        <section className="edit-form-section">
+          <div className="form-grid">
           <Field
             label="Type"
             htmlFor="loan-type"
@@ -1176,9 +1177,10 @@ function AddLoanForm({
               </Field>
             </>
           )}
-        </div>
+          </div>
+        </section>
         {error && <ErrorNote message={error} />}
-        <div className="form-actions">
+        <div className="form-actions edit-form-actions">
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Adding loan…' : 'Add loan'}
           </button>
@@ -1187,6 +1189,6 @@ function AddLoanForm({
           </button>
         </div>
       </form>
-    </section>
+    </FormPanel>
   );
 }

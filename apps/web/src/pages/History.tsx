@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { api, errorMessage, type Activity, type Snapshot } from '../api';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { NetWorthChart } from '../components/Chart';
+import { FormPanel } from '../components/FormPanel';
 import { IconAssets, IconCreditCard, IconPlus, IconWallet } from '../components/icons';
 import {
   EmptyState,
@@ -31,6 +32,7 @@ interface HistoryData {
 export default function HistoryPage() {
   const [showForm, setShowForm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const { data, loading, error, reload } = useApi<HistoryData>(async () => {
     const [snapshots, activity] = await Promise.all([api.listHistory(), api.listActivity(50)]);
     return { snapshots, activity };
@@ -39,7 +41,7 @@ export default function HistoryPage() {
   function openForm() {
     setNotice(null);
     setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
   }
 
   function closeForm() {
@@ -62,23 +64,23 @@ export default function HistoryPage() {
             : undefined
         }
         actions={
-          showForm ? (
-            <button type="button" className="btn-quiet" onClick={closeForm}>
-              Close form
-            </button>
-          ) : (
-            <button type="button" className="btn" onClick={openForm}>
+          !showForm ? (
+            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
               <IconPlus size={16} /> Add snapshot
             </button>
-          )
+          ) : undefined
         }
       />
 
       {notice && <Notice>{notice}</Notice>}
 
-      {showForm && <AddSnapshotForm onCreated={handleCreated} onCancel={closeForm} />}
-
-      {loading && !data ? (
+      {showForm ? (
+        <AddSnapshotForm
+          returnFocusRef={addButtonRef}
+          onCreated={handleCreated}
+          onCancel={closeForm}
+        />
+      ) : loading && !data ? (
         <Loading label="Loading history…" />
       ) : error && !data ? (
         <ErrorBlock message={error} onRetry={reload} />
@@ -300,9 +302,11 @@ function HistoryContent({ data }: { data: HistoryData }) {
 }
 
 function AddSnapshotForm({
+  returnFocusRef,
   onCreated,
   onCancel,
 }: {
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (month: string) => void;
   onCancel: () => void;
 }) {
@@ -330,41 +334,42 @@ function AddSnapshotForm({
   }
 
   return (
-    <section className="card history-form-card" aria-labelledby="add-snapshot-title">
-      <div className="card-head">
-        <div>
-          <h2 id="add-snapshot-title">Add snapshot</h2>
-          <p className="card-sub">
-            A snapshot copies the current assets, liabilities and net worth into the chosen month.
-            Recording the same month again refreshes it unless it is locked.
-          </p>
-        </div>
-      </div>
-      <form className="form snapshot-form" onSubmit={handleSubmit} noValidate>
-        <div className="form-grid">
-          <Field label="Month" htmlFor="snapshot-month">
-            <input
-              id="snapshot-month"
-              className="input"
-              type="month"
-              value={month}
-              onChange={(event) => setMonth(event.target.value)}
-            />
-          </Field>
-          <Field label="Note" htmlFor="snapshot-note" hint="Optional.">
-            <input
-              id="snapshot-note"
-              className="input"
-              type="text"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="e.g. Year-end review"
-              autoComplete="off"
-            />
-          </Field>
-        </div>
+    <FormPanel
+      title="Add snapshot"
+      headingId="add-snapshot-title"
+      intro="A snapshot copies the current assets, liabilities and net worth into the chosen month. Recording the same month again refreshes it unless it is locked."
+      onCancel={onCancel}
+      busy={busy}
+      returnFocusRef={returnFocusRef}
+      showHeaderCancel={false}
+    >
+      <form className="form edit-form snapshot-form" onSubmit={handleSubmit} noValidate>
+        <section className="edit-form-section">
+          <div className="form-grid">
+            <Field label="Month" htmlFor="snapshot-month">
+              <input
+                id="snapshot-month"
+                className="input"
+                type="month"
+                value={month}
+                onChange={(event) => setMonth(event.target.value)}
+              />
+            </Field>
+            <Field label="Note" htmlFor="snapshot-note" hint="Optional.">
+              <input
+                id="snapshot-note"
+                className="input"
+                type="text"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder="e.g. Year-end review"
+                autoComplete="off"
+              />
+            </Field>
+          </div>
+        </section>
         {error && <ErrorNote message={error} />}
-        <div className="form-actions">
+        <div className="form-actions edit-form-actions">
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Recording snapshot…' : 'Record snapshot'}
           </button>
@@ -373,6 +378,6 @@ function AddSnapshotForm({
           </button>
         </div>
       </form>
-    </section>
+    </FormPanel>
   );
 }
