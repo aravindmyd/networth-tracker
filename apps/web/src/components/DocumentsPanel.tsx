@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ChangeEvent,
-} from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   api,
   errorMessage,
@@ -13,7 +6,10 @@ import {
   type EntityDocument,
 } from '../api';
 import { formatDateTime } from '../format';
-import { IconDownload, IconFileText, IconUpload } from './icons';
+import { classifyImageType, prepareImageForUpload } from '../imageCapture';
+import { CameraUploadActions, type UploadSource } from './CameraUploadActions';
+import { UploadPreviewSheet, type UploadPreviewItem } from './UploadPreview';
+import { IconDownload, IconFileText } from './icons';
 import { ErrorBlock, ErrorNote, Loading, Notice } from './ui';
 
 const DEFAULT_MAX_DOCUMENTS = 10;
@@ -27,6 +23,8 @@ const ACCEPTED_TYPES = [
   'text/plain',
 ];
 const ACCEPTED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.txt'];
+const SELECTABLE_TYPES = [...ACCEPTED_TYPES, 'image/heic', 'image/heif'];
+const SELECTABLE_EXTENSIONS = [...ACCEPTED_EXTENSIONS, '.heic', '.heif'];
 const ACCEPT_ATTR =
   '.pdf,.jpg,.jpeg,.png,.webp,.txt,application/pdf,image/jpeg,image/png,image/webp,text/plain';
 
@@ -60,6 +58,23 @@ function hasAllowedType(file: File): boolean {
   return ACCEPTED_EXTENSIONS.some((extension) => lower.endsWith(extension));
 }
 
+function hasSelectableType(file: File): boolean {
+  const declared = file.type.split(';', 1)[0].trim().toLowerCase();
+  if (declared) return SELECTABLE_TYPES.includes(declared);
+  const lower = file.name.trim().toLowerCase();
+  return SELECTABLE_EXTENSIONS.some((extension) => lower.endsWith(extension));
+}
+
+function shouldPrepareImage(file: File): boolean {
+  return classifyImageType(file.type) !== 'unsupported';
+}
+
+function revokePreviewUrls(items: UploadPreviewItem[]) {
+  for (const item of items) {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  }
+}
+
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -69,6 +84,11 @@ function saveBlob(blob: Blob, filename: string) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+interface PendingUpload {
+  source: UploadSource;
+  items: UploadPreviewItem[];
 }
 
 /** Private document attachments for an asset, loan or insurance policy. */
@@ -83,6 +103,7 @@ export function DocumentsPanel({
 }) {
   const headingId = useId();
   const inputId = useId();
+  const cameraId = useId();
   const hintId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const loadSequence = useRef(0);
@@ -92,10 +113,13 @@ export function DocumentsPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [confirming, setConfirming] = useState<EntityDocument | null>(null);
+  const [pending, setPending] = useState<PendingUpload | null>(null);
+  const [pendingError, setPendingError] = useState<string | null>(null);
   const deleteButtons = useRef(new Map<number, HTMLButtonElement | null>());
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
   const restoreDeleteFocusId = useRef<number | null>(null);
@@ -104,7 +128,7 @@ export function DocumentsPanel({
     maxBytes: DEFAULT_MAX_BYTES,
     maxBatchBytes: DEFAULT_MAX_BATCH_BYTES,
   });
-  const inputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
@@ -127,11 +151,21 @@ export function DocumentsPanel({
     setNotice(null);
     setError(null);
     setConfirming(null);
+    setPending(null);
+    setPendingError(null);
     void load();
     return () => {
       loadSequence.current += 1;
     };
   }, [load]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const urls = pending.items.flatMap((item) => (item.previewUrl ? [item.previewUrl] : []));
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+    };
+  }, [pending]);
 
   function retryLoad() {
     setLoading(true);
@@ -177,6 +211,20 @@ export function DocumentsPanel({
     };
   }, []);
 
+  function validateSelection(files: File[], existingCount: number): string | null {
+    if (files.length === 0) return 'Choose one or more documents.';
+    if (existingCount + files.length > limits.maxDocuments) {
+      return `Each ${kind === 'insurance_policy' ? 'policy' : kind} can have up to ${limits.maxDocuments} documents.`;
+    }
+    for (const file of files) {
+      if (!hasSelectableType(file)) {
+        return `${file.name}: only PDF, JPEG, PNG, WebP, HEIC and plain-text documents are supported.`;
+      }
+      if (file.size === 0) return `${file.name}: the file is empty.`;
+    }
+    return null;
+  }
+
   function validateFiles(files: File[], existingCount: number): string | null {
     if (files.length === 0) return 'Choose one or more documents.';
     if (existingCount + files.length > limits.maxDocuments) {
@@ -198,32 +246,91 @@ export function DocumentsPanel({
     return null;
   }
 
-  async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    if (files.length === 0 || uploading) return;
+  async function handleFiles(files: File[], source: UploadSource) {
+    if (files.length === 0 || uploading || preparing) return;
     setNotice(null);
     setError(null);
-    const validation = validateFiles(files, documents?.length ?? 0);
-    if (validation) {
-      setError(validation);
-      event.target.value = '';
+    setPendingError(null);
+    const selectionError = validateSelection(files, documents?.length ?? 0);
+    if (selectionError) {
+      setError(selectionError);
       return;
     }
+    setPreparing(true);
+    const prepared: UploadPreviewItem[] = [];
+    try {
+      for (const file of files) {
+        if (shouldPrepareImage(file)) {
+          const result = await prepareImageForUpload(file);
+          prepared.push({
+            file: result.file,
+            previewUrl: URL.createObjectURL(result.file),
+            originalBytes: result.originalBytes,
+            bytes: result.bytes,
+            wasResized: result.wasResized,
+            isImage: true,
+          });
+        } else {
+          prepared.push({
+            file,
+            previewUrl: null,
+            originalBytes: file.size,
+            bytes: file.size,
+            wasResized: false,
+            isImage: false,
+          });
+        }
+      }
+      const validation = validateFiles(
+        prepared.map((item) => item.file),
+        documents?.length ?? 0,
+      );
+      if (validation) {
+        revokePreviewUrls(prepared);
+        setError(validation);
+        return;
+      }
+      setPending({ source, items: prepared });
+    } catch (err) {
+      revokePreviewUrls(prepared);
+      setError(errorMessage(err));
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  async function uploadPending() {
+    if (!pending || uploading) return;
+    const files = pending.items.map((item) => item.file);
+    setPendingError(null);
     setUploading(true);
     setProgress(0);
     try {
       const uploaded = await api.uploadEntityDocuments(kind, entityId, files, setProgress);
+      setPending(null);
       setNotice(
         `${uploaded.length} ${uploaded.length === 1 ? 'document' : 'documents'} uploaded.`,
       );
       await load();
     } catch (err) {
-      setError(errorMessage(err));
+      setPendingError(errorMessage(err));
     } finally {
       setUploading(false);
       setProgress(0);
-      event.target.value = '';
     }
+  }
+
+  function cancelPending() {
+    if (uploading) return;
+    setPending(null);
+    setPendingError(null);
+  }
+
+  function retakePhoto() {
+    if (uploading) return;
+    setPending(null);
+    setPendingError(null);
+    cameraInputRef.current?.click();
   }
 
   async function handleDownload(document: EntityDocument) {
@@ -289,31 +396,27 @@ export function DocumentsPanel({
         <ErrorBlock message={error} onRetry={retryLoad} />
       )}
       {remaining > 0 && (
-        <div className="image-upload-row document-upload-row">
-          <input
-            ref={inputRef}
-            id={inputId}
-            className="sr-only"
-            type="file"
-            accept={ACCEPT_ATTR}
-            multiple
-            aria-describedby={hintId}
-            onChange={(event) => void handleUpload(event)}
-            disabled={uploading || deletingId !== null}
-          />
-          <label
-            htmlFor={inputId}
-            className={`btn-quiet file-picker-trigger${uploading ? ' is-disabled' : ''}`}
-            aria-disabled={uploading}
-          >
-            <IconUpload size={15} />
-            {uploading ? 'Uploading…' : 'Upload documents'}
-          </label>
-          <span className="hint image-upload-hint" id={hintId}>
-            {remaining} {remaining === 1 ? 'document' : 'documents'} remaining · up to{' '}
-            {limitLabel} each
-          </span>
-        </div>
+        <CameraUploadActions
+          pickerId={inputId}
+          cameraId={cameraId}
+          pickerAccept={ACCEPT_ATTR}
+          multiple
+          pickerLabel="Choose files"
+          pickerAriaLabel="Choose documents from device"
+          busy={uploading || preparing}
+          busyLabel={preparing ? 'Preparing…' : 'Uploading…'}
+          disabled={uploading || preparing || deletingId !== null}
+          hintId={hintId}
+          hint={
+            <>
+              {remaining} {remaining === 1 ? 'document' : 'documents'} remaining · up to{' '}
+              {limitLabel} each
+            </>
+          }
+          className="document-upload-row"
+          onFiles={(files, source) => void handleFiles(files, source)}
+          cameraInputRef={cameraInputRef}
+        />
       )}
       {uploading && (
         <div className="image-upload-progress">
@@ -428,6 +531,27 @@ export function DocumentsPanel({
           {entityLabel}.
         </p>
       ) : null}
+
+      <UploadPreviewSheet
+        open={Boolean(pending)}
+        title={pending?.source === 'camera' ? 'Photo preview' : 'Document preview'}
+        lede={
+          pending?.source === 'camera'
+            ? 'Review this photo before uploading.'
+            : pending && pending.items.length > 1
+              ? 'Review the selected documents before uploading.'
+              : 'Review this document before uploading.'
+        }
+        items={pending?.items ?? []}
+        busy={uploading}
+        progress={progress}
+        error={pendingError}
+        primaryLabel={pending?.source === 'camera' ? 'Use photo' : 'Upload'}
+        secondaryLabel={pending?.source === 'camera' ? 'Retake' : 'Cancel'}
+        onPrimary={() => void uploadPending()}
+        onSecondary={pending?.source === 'camera' ? retakePhoto : cancelPending}
+        onClose={uploading ? () => undefined : cancelPending}
+      />
     </>
   );
 
