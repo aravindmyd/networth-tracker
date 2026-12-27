@@ -7,7 +7,7 @@ from sqlalchemy import select
 from wealthtracker.domain.amortization import emi_amount
 from wealthtracker.domain.dates import add_months, business_today
 from wealthtracker.domain.gold_loan import gold_interest_paise
-from wealthtracker.models import Household, Loan, LoanScheduleItem
+from wealthtracker.models import Household, Loan, LoanScheduleItem, Owner
 from wealthtracker.schemas import (
     CloseLoanRequest,
     LoanCreate,
@@ -509,7 +509,12 @@ async def test_opening_paid_instalments_must_be_less_than_tenure(session):
 
 
 async def test_update_loan_terms_rebuilds_schedule(session):
-    session.add(Household(id=1, name="Test household"))
+    session.add_all(
+        [
+            Household(id=1, name="Test household"),
+            Owner(household_id=1, name="Aravindh", active=True),
+        ]
+    )
     await session.flush()
     loan = await loans_service.create_loan(
         session,
@@ -877,3 +882,92 @@ async def test_regular_payment_and_prepayment_date_and_overpayment_guards(sessio
             PrepaymentCreate(amount_paise=outstanding + 1, on=today),
         )
     assert int(loan.outstanding_principal_paise) == outstanding
+
+
+async def test_loan_owner_must_belong_to_household(session):
+    session.add_all(
+        [
+            Household(id=1, name="Household A"),
+            Household(id=2, name="Household B"),
+            Owner(household_id=1, name="Alice", active=True),
+            Owner(household_id=2, name="Bob", active=True),
+        ]
+    )
+    await session.flush()
+
+    # Non-existent owner on create is rejected.
+    with pytest.raises(DomainError, match="owner not found"):
+        await loans_service.create_loan(
+            session,
+            LoanCreate(
+                household_id=1,
+                name="Unknown owner loan",
+                type="personal",
+                owner="Nobody",
+                principal_paise=100_000,
+            ),
+        )
+
+    # Another household's owner on create is rejected.
+    with pytest.raises(DomainError, match="owner not found"):
+        await loans_service.create_loan(
+            session,
+            LoanCreate(
+                household_id=1,
+                name="Cross-household owner loan",
+                type="personal",
+                owner="Bob",
+                principal_paise=100_000,
+            ),
+        )
+
+    # Valid household owner succeeds and is canonicalized.
+    loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Alice loan",
+            type="personal",
+            owner="  alice  ",
+            principal_paise=100_000,
+        ),
+    )
+    assert loan.owner == "Alice"
+
+    # Unassigned (None / blank) owner succeeds and stores None.
+    unassigned = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            name="Unassigned loan",
+            type="personal",
+            owner="   ",
+            principal_paise=100_000,
+        ),
+    )
+    assert unassigned.owner is None
+
+    # Updating to a non-existent or cross-household owner is rejected without mutation.
+    for invalid_owner in ("Nobody", "Bob"):
+        with pytest.raises(DomainError, match="owner not found"):
+            await loans_service.update_loan(
+                session,
+                loan.id,
+                1,
+                LoanUpdate(name="Should not apply", owner=invalid_owner),
+            )
+    refreshed = await session.get(Loan, loan.id)
+    assert refreshed.name == "Alice loan"
+    assert refreshed.owner == "Alice"
+
+    # Updating unassigned loan to valid household owner canonicalizes the name.
+    updated = await loans_service.update_loan(
+        session, unassigned.id, 1, LoanUpdate(owner="ALICE")
+    )
+    assert updated.owner == "Alice"
+
+    # Updating owner to None clears it.
+    cleared = await loans_service.update_loan(
+        session, updated.id, 1, LoanUpdate(owner=None)
+    )
+    assert cleared.owner is None
