@@ -83,6 +83,14 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   await expect(dialog).toContainText('E2E Insurance');
   await expect(dialog).toContainText(policyNumber);
   await expect(dialog).toContainText('Family member');
+  await expect(dialog.getByRole('button', { name: 'Record premium paid' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Delete policy' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'More actions' }).click();
+  const deletePolicyItem = page.getByRole('menuitem', { name: 'Delete policy' });
+  await expect(deletePolicyItem).toHaveClass(/is-danger/);
+  await page.keyboard.press('Escape');
+  await expect(deletePolicyItem).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Close dialog' }).click();
 
   await row.getByRole('button', { name: `Record paid for ${policyName}` }).click();

@@ -29,6 +29,7 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
 
   await page.goto('/assets');
   await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  const listTitleY = (await page.locator('h1').boundingBox())?.y ?? 0;
   const before = await apiGetJson<NetWorthResponse>(page, '/api/v1/networth');
 
   const addAssetButton = page.getByRole('button', { name: 'Add asset' }).first();
@@ -75,11 +76,46 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await homeLink.click();
   await expect(page).toHaveURL(/\/assets\/\d+$/);
   await expect(page.getByRole('heading', { name: homeName, exact: true })).toBeVisible();
+  const detailTitleY = (await page.locator('h1').boundingBox())?.y ?? 0;
+  expect(Math.abs(detailTitleY - listTitleY)).toBeLessThanOrEqual(1);
   await expect(page.locator('.detail-big')).toHaveText('₹2,00,000');
   await expect(page.locator('.ownership-summary')).toContainText(`${E2E_NAME} 100%`);
-  await expect(page.locator('.detail-card')).toHaveCount(5);
+  await expect(page.locator('.detail-card')).toHaveCount(0);
+  const assetTabs = page.getByRole('tablist', { name: 'Asset sections' });
+  await expect(assetTabs.getByRole('tab')).toHaveCount(3);
+  const overviewTab = assetTabs.getByRole('tab', { name: 'Overview' });
+  const documentsTab = assetTabs.getByRole('tab', { name: 'Documents' });
+  const detailsTab = assetTabs.getByRole('tab', { name: 'Details' });
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: 'Overview' })).toBeVisible();
+  const assetId = Number(new URL(page.url()).pathname.split('/').pop());
 
-  await page.locator('.detail-card', { hasText: 'Property rate' }).click();
+  // Old hash routes open the matching tab.
+  await page.goto(`/assets/${assetId}#media`);
+  await expect(documentsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Media & documents' })).toBeVisible();
+  await page.goto(`/assets/${assetId}#details`);
+  await expect(detailsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Asset details' })).toBeVisible();
+  await page.goto(`/assets/${assetId}`);
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+
+  await overviewTab.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(documentsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(documentsTab).toBeFocused();
+  const documentsPanel = page.getByRole('tabpanel', { name: 'Documents' });
+  await expect(documentsPanel).toBeVisible();
+  await expect(documentsPanel).toHaveAttribute(
+    'aria-labelledby',
+    (await documentsTab.getAttribute('id')) ?? '',
+  );
+  await page.keyboard.press('ArrowRight');
+  await expect(detailsTab).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Home');
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('button', { name: 'Manage property rate' }).click();
   await expect(page).toHaveURL(/#property-rate$/);
   await expect(page.getByRole('heading', { name: 'Property rate' })).toBeVisible();
   await page.locator('#real-estate-rate').fill('250');
@@ -111,26 +147,36 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
     .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
     .toBe(before.net_worth_paise + 25_000_000);
 
-  const archiveButton = page.locator('.pagehead-actions').getByRole('button', { name: 'Archive' });
-  await archiveButton.click();
+  const pageheadActions = page.locator('.pagehead-actions');
+  await expect(pageheadActions.getByRole('button', { name: 'Archive' })).toHaveCount(0);
+  await expect(pageheadActions.getByRole('button', { name: 'Delete asset' })).toHaveCount(0);
+  const moreActionsButton = page.getByRole('button', { name: 'More actions' });
+  await moreActionsButton.click();
+  const archiveItem = page.getByRole('menuitem', { name: 'Archive' });
+  await expect(archiveItem).toHaveClass(/is-danger/);
+  await expect(page.getByRole('menuitem').last()).toHaveText('Archive');
+  await archiveItem.click();
   await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toHaveCount(0);
-  await expect(archiveButton).toBeFocused();
-  await archiveButton.click();
+  await expect(moreActionsButton).toBeFocused();
+  await moreActionsButton.click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
   await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeFocused();
   await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(archiveButton).toBeFocused();
-  await archiveButton.click();
+  await expect(moreActionsButton).toBeFocused();
+  await moreActionsButton.click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
   await expect(page.getByRole('heading', { name: `Archive ${updatedName}?` })).toBeFocused();
   await page.getByRole('button', { name: 'Archive asset' }).click();
   await expect(page.locator('.notice')).toContainText(`${updatedName} archived. It is now in Archived`);
-  await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();
+  await expect(page.locator('.pagehead-actions').getByRole('button', { name: 'Restore' })).toHaveCount(0);
   await expect
     .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)
     .toBe(before.net_worth_paise);
 
-  await page.getByRole('button', { name: 'Restore' }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Restore' }).click();
   await expect(page.locator('.notice')).toContainText(`${updatedName} restored to active assets.`);
   await expect
     .poll(async () => (await apiGetJson<NetWorthResponse>(page, '/api/v1/networth')).net_worth_paise)

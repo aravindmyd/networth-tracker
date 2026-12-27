@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -23,34 +23,18 @@ import {
   Loading,
   Money,
   Notice,
-  PageHead,
+  Sheet,
   Tabs,
+  type MenuAction,
   type TabOption,
 } from '../components/ui';
+import { EntityPage, type EntityTab } from '../components/EntityPage';
 import {
   focusInvalidField,
   invalidFieldProps,
   type FieldErrors,
 } from '../formErrors';
-import {
-  IconCalendar,
-  IconCheck,
-  IconChevronRight,
-  IconCreditCard,
-  IconEdit,
-  IconFileText,
-  IconHistory,
-  IconInfo,
-  IconWallet,
-} from '../components/icons';
 import { loanEditCopy } from '../editCopy';
-import {
-  LOAN_PANEL_META,
-  availableLoanPanels,
-  loanOverviewGroups,
-  type LoanOverviewInput,
-  type LoanPanelId,
-} from '../detailSections';
 import { DocumentsPanel } from '../components/DocumentsPanel';
 import {
   addMonthsIso,
@@ -69,6 +53,15 @@ interface LoanDetailData {
   schedule: ScheduleItem[];
   payments: LoanPayment[];
 }
+
+type LoanTab = 'overview' | 'schedule' | 'payments' | 'documents';
+
+const LOAN_TABS: EntityTab<LoanTab>[] = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'schedule', label: 'Schedule' },
+  { value: 'payments', label: 'Payments' },
+  { value: 'documents', label: 'Documents' },
+];
 
 export default function LoanDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -107,8 +100,6 @@ export default function LoanDetailPage() {
   const paymentHeadingRef = useRef<HTMLHeadingElement>(null);
   const paymentTriggerIdRef = useRef<string | null>(null);
   const editTriggerIdRef = useRef<string | null>(null);
-  const deleteButtonRef = useRef<HTMLButtonElement>(null);
-  const detailPanelRef = useRef<HTMLDivElement>(null);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
   const payments = data?.payments ?? [];
@@ -274,6 +265,16 @@ export default function LoanDetailPage() {
     navigate(`/loans/${loanId}`);
   }
 
+  function requestDeleteLoan() {
+    setEditNotice(null);
+    setConfirmPayment(null);
+    setPaymentRemoveError(null);
+    setPaymentNotice(null);
+    setRemoveError(null);
+    setConfirmRemove(true);
+    window.scrollTo(0, 0);
+  }
+
   useEffect(() => {
     if (!confirmPayment) return;
     paymentHeadingRef.current?.focus({ preventScroll: true });
@@ -329,78 +330,60 @@ export default function LoanDetailPage() {
     }
   }
 
-  const overviewInput: LoanOverviewInput = {
-    status: loan?.status ?? 'active',
-    hasPayments: payments.length > 0,
-  };
-  const overviewGroups = loan ? loanOverviewGroups(overviewInput) : [];
-  const availablePanels = loan ? availableLoanPanels(overviewInput) : [];
   const hashId = location.hash.startsWith('#') ? location.hash.slice(1) : '';
-  const activePanel = availablePanels.includes(hashId as LoanPanelId)
-    ? (hashId as LoanPanelId)
-    : null;
-  const panelKey = activePanel ?? 'overview';
-  const previousPanelRef = useRef<string>(panelKey);
+  const activeTab: LoanTab =
+    hashId === 'schedule'
+      ? 'schedule'
+      : hashId === 'payments' || hashId === 'record-payment'
+        ? 'payments'
+        : hashId === 'documents'
+          ? 'documents'
+          : 'overview';
+  const editOpen = hashId === 'edit';
+  const prepaymentOpen = hashId === 'prepayment' && isActive;
+  const closeOpen = hashId === 'close' && isActive;
+  const recordPaymentDeepLink = hashId === 'record-payment' && isActive;
 
   useEffect(() => {
-    if (previousPanelRef.current === panelKey) return;
-    const previous = previousPanelRef.current;
-    previousPanelRef.current = panelKey;
-    if (activePanel === 'edit' || previous === 'edit') return;
-    window.scrollTo(0, 0);
-    if (activePanel) {
-      window.requestAnimationFrame(() => {
-        detailPanelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
-      });
-    } else if (previous !== 'overview') {
-      window.requestAnimationFrame(() => {
-        document.getElementById('main-content')?.focus({ preventScroll: true });
-      });
-    }
-  }, [panelKey, activePanel]);
+    if (!recordPaymentDeepLink) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById('record-payment-heading')?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [recordPaymentDeepLink]);
+
+  function selectTab(tab: LoanTab) {
+    if (tab === 'overview') navigate(`/loans/${loanId}`);
+    else navigate(`/loans/${loanId}#${tab}`);
+  }
+
+  function openSubPanel(panel: 'prepayment' | 'close') {
+    setEditNotice(null);
+    setConfirmRemove(false);
+    setConfirmPayment(null);
+    setPaymentRemoveError(null);
+    setPaymentNotice(null);
+    setEmiNotice(null);
+    navigate(`/loans/${loanId}#${panel}`);
+  }
 
   const sub = loan
     ? [loanTypeLabel(loan.type), loan.lender, statusLabel(loan.status)].filter(Boolean).join(', ')
     : undefined;
 
-  const overviewSummaries: Partial<Record<LoanPanelId, string>> = {};
-  if (loan) {
-    if (overviewInput.status === 'active') {
-      if (remainingSchedule.length > 0) {
-        overviewSummaries.schedule = nextEmi?.due_on
-          ? `${remainingSchedule.length} ${remainingSchedule.length === 1 ? 'EMI' : 'EMIs'} remaining · next ${formatDate(nextEmi.due_on)}`
-          : `${remainingSchedule.length} ${remainingSchedule.length === 1 ? 'EMI' : 'EMIs'} remaining`;
-      } else if (schedule.length === 0) {
-        overviewSummaries.schedule = loan.type === 'gold' ? 'Gold loan bullet repayment' : 'Bullet repayment';
-      } else {
-        overviewSummaries.schedule = 'All scheduled EMIs recorded';
-      }
-      overviewSummaries['record-payment'] = nextEmi
-        ? `Next EMI ${formatInr(nextEmi.emi_paise)}${nextEmi.due_on ? ` due ${formatDate(nextEmi.due_on)}` : ''} — or record a custom or dated payment.`
-        : loan.emi_paise > 0
-          ? `Monthly EMI ${formatInr(loan.emi_paise)} — record a custom or dated payment.`
-          : 'Record a custom or dated payment against this loan.';
-      overviewSummaries.prepayment = `Outstanding principal ${formatInr(loan.outstanding_principal_paise)} (separate from regular EMI)`;
-    }
-    if (payments.length > 0) {
-      overviewSummaries.payments = `${payments.length} recorded ${payments.length === 1 ? 'entry' : 'entries'}`;
-    }
-    overviewSummaries.edit =
-      payments.length > 0
-        ? 'Update name, lender or family member (terms are locked).'
-        : 'Update name, lender, family member or terms.';
-  }
-
-  const LOAN_CARD_ICONS: Record<LoanPanelId, typeof IconInfo> = {
-    details: IconInfo,
-    schedule: IconCalendar,
-    'record-payment': IconCreditCard,
-    prepayment: IconWallet,
-    payments: IconHistory,
-    close: IconCheck,
-    edit: IconEdit,
-    documents: IconFileText,
-  };
+  const moreActions: MenuAction[] = loan
+    ? [
+        { label: 'Edit loan', onSelect: openEditPanel },
+        ...(isActive
+          ? [
+              { label: 'Prepayment', onSelect: () => openSubPanel('prepayment') },
+              { label: 'Close loan', onSelect: () => openSubPanel('close') },
+            ]
+          : []),
+        { label: 'Documents', onSelect: () => navigate(`/loans/${loanId}#documents`) },
+        { label: 'Delete loan', danger: true, onSelect: requestDeleteLoan },
+      ]
+    : [];
 
   function renderSchedulePanel(current: Loan) {
     return (
@@ -439,6 +422,16 @@ export default function LoanDetailPage() {
 
   function renderPaymentsPanel(loan: Loan) {
     return (
+      <>
+        {paymentsEditable && (
+          <PaymentForm
+            loan={loan}
+            nextEmi={nextEmi}
+            onChanged={reload}
+            onEmiPaid={handleEmiPaid}
+            onCancel={() => navigate(`/loans/${loanId}`)}
+          />
+        )}
                 <section className="panel detail-section" id="payments">
                   <h2 className="serif" tabIndex={-1}>Payments</h2>
                   {!paymentsEditable ? (
@@ -609,175 +602,89 @@ export default function LoanDetailPage() {
                     </table>
                   </div>
                 </section>
+      </>
     );
   }
 
-  function renderActivePanel(loan: Loan) {
-    if (activePanel === 'details') {
-      return (
-        <section className="panel detail-section" id="details">
-          <h2 className="serif" tabIndex={-1}>
-            Loan details
-          </h2>
-          <p className="panel-intro">Terms, dates, status and reference details for {loan.name}.</p>
-          <dl className="kv">
-              <div className="kv-row">
-                <dt className="muted">Loan type</dt>
-                <dd>{loanTypeLabel(loan.type)}</dd>
-              </div>
-              {loan.lender && (
-                <div className="kv-row">
-                  <dt className="muted">Lender</dt>
-                  <dd>{loan.lender}</dd>
-                </div>
-              )}
-              <div className="kv-row">
-                <dt className="muted">Principal borrowed</dt>
-                <dd className="fig num">{formatInr(loan.principal_paise)}</dd>
-              </div>
-              <div className="kv-row">
-                <dt className="muted">Interest rate</dt>
-                <dd>
-                  {loan.type === 'gold' || !isBullet
-                    ? `${formatRateNumber(loan.annual_rate_pct)}% p.a.`
-                    : 'None'}
-                </dd>
-              </div>
-              {loan.type === 'gold' && (
-                <>
-                  <div className="kv-row">
-                    <dt className="muted">Start date</dt>
-                    <dd>{loan.start_on ? formatDate(loan.start_on) : 'Not set'}</dd>
-                  </div>
-                  <div className="kv-row">
-                    <dt className="muted">Closing date</dt>
-                    <dd>{loan.maturity_on ? formatDate(loan.maturity_on) : 'Not set'}</dd>
-                  </div>
-                </>
-              )}
-              <div className="kv-row">
-                <dt className="muted">Tenure</dt>
-                <dd>{isBullet ? 'Bullet repayment' : `${loan.tenure_months} months`}</dd>
-              </div>
-              {!isBullet && loan.opening_paid_instalments > 0 && (
-                <div className="kv-row">
-                  <dt className="muted">EMIs paid before adding</dt>
-                  <dd className="fig num">{loan.opening_paid_instalments}</dd>
-                </div>
-              )}
-              <div className="kv-row">
-                <dt className="muted">Monthly EMI</dt>
-                <dd className="fig num">
-                  {loan.emi_paise > 0 ? formatInr(loan.emi_paise) : <span className="muted">None</span>}
-                </dd>
-              </div>
-              <div className="kv-row">
-                <dt className="muted">Status</dt>
-                <dd>
-                  <span className="tag">{statusLabel(loan.status)}</span>
-                </dd>
-              </div>
-              {loan.owner && (
-                <div className="kv-row">
-                  <dt className="muted">Family member</dt>
-                  <dd>{loan.owner}</dd>
-                </div>
-              )}
-              {loan.closed_on && (
-                <div className="kv-row">
-                  <dt className="muted">Closed on</dt>
-                  <dd>{formatDate(loan.closed_on)}</dd>
-                </div>
-              )}
-              {loan.type === 'gold' && goldLoanAccountId && (
-                <div className="kv-row">
-                  <dt className="muted">Loan / account ID</dt>
-                  <dd className="fig">{goldLoanAccountId}</dd>
-                </div>
-              )}
-              {loan.type === 'gold' && goldGrossWeight && (
-                <div className="kv-row">
-                  <dt className="muted">Gross weight</dt>
-                  <dd className="fig num">{goldGrossWeight} g</dd>
-                </div>
-              )}
-          </dl>
-        </section>
-      );
-    }
-    if (activePanel === 'schedule') return renderSchedulePanel(loan);
-    if (activePanel === 'record-payment') {
-      return (
-        <PaymentForm
-          loan={loan}
-          nextEmi={nextEmi}
-          onChanged={reload}
-          onEmiPaid={handleEmiPaid}
-          onCancel={closeEditPanel}
-        />
-      );
-    }
-    if (activePanel === 'prepayment') return <PrepaymentForm loan={loan} onChanged={reload} />;
-    if (activePanel === 'payments') return renderPaymentsPanel(loan);
-    if (activePanel === 'close') return <CloseLoanForm loan={loan} onClosed={handleClosed} />;
-    if (activePanel === 'edit') return null;
-    if (activePanel === 'documents') {
-      return <DocumentsPanel kind="loan" entityId={loan.id} />;
-    }
-    return null;
+  function renderDocumentsPanel(current: Loan) {
+    return (
+      <section className="panel detail-section" id="documents">
+        <h2 className="serif" tabIndex={-1}>Documents</h2>
+        <p className="panel-intro">
+          Loan agreements and supporting files for {current.name}.
+        </p>
+        <DocumentsPanel kind="loan" entityId={current.id} embedded />
+      </section>
+    );
   }
 
-  return (
-    <div className="page detail-page">
-      <PageHead
-        title={loan?.name ?? 'Loan'}
-        sub={sub}
-        back={
-          activePanel
-            ? { to: `/loans/${loanId}`, label: 'Loan overview' }
-            : { to: '/loans', label: 'Back to loans' }
-        }
-        actions={
-          loan ? (
+  function renderOverviewPanel(loan: Loan) {
+    return (
+      <section className="panel detail-section" id="details">
+        <h2 className="serif" tabIndex={-1}>
+          Loan details
+        </h2>
+        <p className="panel-intro">
+          Lender, dates, reference numbers and closure details for {loan.name}.
+        </p>
+        <dl className="kv">
+          {loan.lender && (
+            <div className="kv-row">
+              <dt className="muted">Lender</dt>
+              <dd>{loan.lender}</dd>
+            </div>
+          )}
+          <div className="kv-row">
+            <dt className="muted">Principal borrowed</dt>
+            <dd className="fig num">{formatInr(loan.principal_paise)}</dd>
+          </div>
+          {loan.type === 'gold' && (
             <>
-              {isActive && activePanel !== 'record-payment' && (
-                <button type="button" className="btn" onClick={openRecordPaymentPanel}>
-                  Record payment
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn-quiet"
-                onClick={openEditPanel}
-              >
-                Edit loan
-              </button>
-              <button
-                ref={deleteButtonRef}
-                type="button"
-                className="btn-quiet"
-                onClick={() => {
-                  setEditNotice(null);
-                  setConfirmPayment(null);
-                  setPaymentRemoveError(null);
-                  setPaymentNotice(null);
-                  setRemoveError(null);
-                  setConfirmRemove(true);
-                  window.scrollTo(0, 0);
-                }}
-              >
-                Delete loan
-              </button>
+              <div className="kv-row">
+                <dt className="muted">Start date</dt>
+                <dd>{loan.start_on ? formatDate(loan.start_on) : 'Not set'}</dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">Closing date</dt>
+                <dd>{loan.maturity_on ? formatDate(loan.maturity_on) : 'Not set'}</dd>
+              </div>
             </>
-          ) : undefined
-        }
-      />
+          )}
+          {!isBullet && loan.opening_paid_instalments > 0 && (
+            <div className="kv-row">
+              <dt className="muted">EMIs paid before adding</dt>
+              <dd className="fig num">{loan.opening_paid_instalments}</dd>
+            </div>
+          )}
+          {loan.closed_on && (
+            <div className="kv-row">
+              <dt className="muted">Closed on</dt>
+              <dd>{formatDate(loan.closed_on)}</dd>
+            </div>
+          )}
+          {loan.type === 'gold' && goldLoanAccountId && (
+            <div className="kv-row">
+              <dt className="muted">Loan / account ID</dt>
+              <dd className="fig">{goldLoanAccountId}</dd>
+            </div>
+          )}
+          {loan.type === 'gold' && goldGrossWeight && (
+            <div className="kv-row">
+              <dt className="muted">Gross weight</dt>
+              <dd className="fig num">{goldGrossWeight} g</dd>
+            </div>
+          )}
+        </dl>
+      </section>
+    );
+  }
 
+  const notices = (
+    <>
       {editNotice && <Notice>{editNotice}</Notice>}
       {emiNotice && <Notice>{emiNotice}</Notice>}
       {paymentNotice && <Notice id="payment-notice">{paymentNotice}</Notice>}
       {closeNotice && !isActive && <Notice>{closeNotice}</Notice>}
-
       {confirmRemove && loan && (
         <ConfirmPanel
           title={`Delete ${loan.name} permanently?`}
@@ -787,7 +694,6 @@ export default function LoanDetailPage() {
             setRemoveError(null);
           }}
           busy={removing}
-          returnFocusRef={deleteButtonRef}
         >
           <p className="panel-intro">
             This permanently deletes the loan, its schedule and all payment history. This cannot be
@@ -817,7 +723,117 @@ export default function LoanDetailPage() {
           </div>
         </ConfirmPanel>
       )}
+    </>
+  );
 
+  return (
+    <EntityPage
+      title={loan?.name ?? 'Loan'}
+      sub={sub}
+      back={{ to: '/loans', label: 'Back to loans' }}
+      summaryLabel="Loan summary"
+      summary={
+        loan ? (
+          <>
+            <div className="detail-figure">
+              <p className="label muted">Remaining total</p>
+              <p className="detail-big serif fig">
+                <Money value={formatInr(loan.remaining_total_paise)} />
+              </p>
+              <p className="muted detail-sub">
+                Outstanding principal{' '}
+                <span className="fig">
+                  <Money value={formatInr(loan.outstanding_principal_paise)} />
+                </span>
+              </p>
+              {loan.type === 'gold' && (
+                <p className="muted small">
+                  Remaining total includes simple interest accrued to date.
+                </p>
+              )}
+            </div>
+            <dl className="entity-summary-kv">
+              <div className="entity-kv-item">
+                <dt>Loan type</dt>
+                <dd>{loanTypeLabel(loan.type)}</dd>
+              </div>
+              <div className="entity-kv-item">
+                <dt>Monthly EMI</dt>
+                <dd className="fig num">
+                  {loan.emi_paise > 0 ? (
+                    formatInr(loan.emi_paise)
+                  ) : (
+                    <span className="muted">None</span>
+                  )}
+                </dd>
+              </div>
+              <div className="entity-kv-item">
+                <dt>Interest rate</dt>
+                <dd>
+                  {loan.type === 'gold' || !isBullet
+                    ? `${formatRateNumber(loan.annual_rate_pct)}% p.a.`
+                    : 'None'}
+                </dd>
+              </div>
+              <div className="entity-kv-item">
+                <dt>Tenure</dt>
+                <dd>{isBullet ? 'Bullet repayment' : `${loan.tenure_months} months`}</dd>
+              </div>
+              {loan.owner && (
+                <div className="entity-kv-item">
+                  <dt>Family member</dt>
+                  <dd>{loan.owner}</dd>
+                </div>
+              )}
+              <div className="entity-kv-item">
+                <dt>Status</dt>
+                <dd>
+                  <span className="tag">{statusLabel(loan.status)}</span>
+                </dd>
+              </div>
+            </dl>
+          </>
+        ) : undefined
+      }
+      notices={notices}
+      primaryAction={
+        loan && isActive ? (
+          <button type="button" className="btn" onClick={openRecordPaymentPanel}>
+            Record payment
+          </button>
+        ) : undefined
+      }
+      moreActions={moreActions}
+      tabsLabel="Loan sections"
+      tabs={loan ? LOAN_TABS : undefined}
+      activeTab={activeTab}
+      onTabChange={selectTab}
+      overlays={
+        loan ? (
+          <>
+            {editOpen && (
+              <EditLoanForm
+                loan={loan}
+                canEditTerms={isActive && payments.length === 0}
+                onSaved={handleSaved}
+                onCancel={closeEditPanel}
+              />
+            )}
+            {prepaymentOpen && (
+              <PrepaymentSheet open loan={loan} onChanged={reload} onClose={closeEditPanel} />
+            )}
+            {closeOpen && (
+              <CloseLoanSheet
+                open
+                loan={loan}
+                onClosed={handleClosed}
+                onClose={closeEditPanel}
+              />
+            )}
+          </>
+        ) : undefined
+      }
+    >
       {loading && !loan && !error && <Loading label="Loading loan…" />}
 
       {error && (
@@ -828,130 +844,22 @@ export default function LoanDetailPage() {
 
       {loan && (
         <>
-          <section className="section detail-summary detail-hero" aria-label="Loan summary">
-    <div className="detail-figure">
-      <p className="label muted">Remaining total</p>
-      <p className="detail-big serif fig">
-        <Money value={formatInr(loan.remaining_total_paise)} />
-      </p>
-      <p className="muted detail-sub">
-        Outstanding principal{' '}
-        <span className="fig">
-          <Money value={formatInr(loan.outstanding_principal_paise)} />
-        </span>
-      </p>
-      {loan.type === 'gold' && (
-        <p className="muted small">
-          Remaining total includes simple interest accrued to date.
-        </p>
-      )}
-    </div>
-            <dl className="kv detail-hero-kv">
-              <div className="kv-row">
-                <dt className="muted">Loan type</dt>
-                <dd>{loanTypeLabel(loan.type)}</dd>
-              </div>
-              <div className="kv-row">
-                <dt className="muted">Monthly EMI</dt>
-                <dd className="fig num">
-                  {loan.emi_paise > 0 ? formatInr(loan.emi_paise) : <span className="muted">None</span>}
-                </dd>
-              </div>
-              <div className="kv-row">
-                <dt className="muted">Interest rate</dt>
-                <dd>
-                  {loan.type === 'gold' || !isBullet
-                    ? `${formatRateNumber(loan.annual_rate_pct)}% p.a.`
-                    : 'None'}
-                </dd>
-              </div>
-              <div className="kv-row">
-                <dt className="muted">Tenure</dt>
-                <dd>{isBullet ? 'Bullet repayment' : `${loan.tenure_months} months`}</dd>
-              </div>
-              {loan.owner && (
-                <div className="kv-row">
-                  <dt className="muted">Family member</dt>
-                  <dd>{loan.owner}</dd>
-                </div>
-              )}
-              <div className="kv-row">
-                <dt className="muted">Status</dt>
-                <dd>
-                  <span className="tag">{statusLabel(loan.status)}</span>
-                </dd>
-              </div>
-            </dl>
-          </section>
-
           {!isActive && (
             <p className="state-note">
               This loan is closed. It is kept for your records and no longer counts towards net
               worth or monthly EMI.
             </p>
           )}
-
-          {activePanel === 'edit' && (
-            <EditLoanForm
-              loan={loan}
-              canEditTerms={isActive && payments.length === 0}
-              onSaved={handleSaved}
-              onCancel={closeEditPanel}
-            />
-          )}
-
-          {activePanel && activePanel !== 'edit' ? (
-            <div className="detail-panel" ref={detailPanelRef}>
-              {renderActivePanel(loan)}
-            </div>
-          ) : (
-            <div className="detail-overview">
-              {overviewGroups.map((group) => (
-                <section
-                  key={group.id}
-                  className="settings-group detail-group"
-                  aria-labelledby={`loan-group-${group.id}`}
-                >
-                  <div className="settings-group-head">
-                    <h2 id={`loan-group-${group.id}`} className="settings-group-title">
-                      {group.label}
-                    </h2>
-                    <p className="settings-group-desc">{group.description}</p>
-                  </div>
-                  <div className="settings-card-grid detail-card-grid">
-                    {group.cards.map((card) => {
-                      const Icon = LOAN_CARD_ICONS[card.id];
-                      const meta = LOAN_PANEL_META[card.id];
-                      return (
-                        <Link
-                          key={card.id}
-                          to={`/loans/${loan.id}#${card.id}`}
-                          className="settings-card detail-card"
-                        >
-                          <span className="settings-card-top">
-                            <span className="settings-card-icon" aria-hidden="true">
-                              <Icon size={19} />
-                            </span>
-                            <span className="settings-card-title">{meta.label}</span>
-                            <IconChevronRight size={18} className="settings-card-arrow" />
-                          </span>
-                          <span className="settings-card-summary">
-                            {overviewSummaries[card.id] ?? meta.summary}
-                          </span>
-                          <span className="settings-card-action">{meta.action}</span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
-            </div>
-          )}
+          {activeTab === 'overview' && renderOverviewPanel(loan)}
+          {activeTab === 'schedule' && renderSchedulePanel(loan)}
+          {activeTab === 'payments' && renderPaymentsPanel(loan)}
+          {activeTab === 'documents' && renderDocumentsPanel(loan)}
         </>
       )}
-    </div>
+    </EntityPage>
   );
 }
+
 
 const PAYMENT_MODES = ['', 'UPI', 'Bank transfer', 'Cash', 'Cheque', 'Auto debit'];
 
@@ -1866,7 +1774,7 @@ function PaymentForm({
 
   return (
     <section className="panel">
-      <h2 className="serif" tabIndex={-1}>
+      <h2 className="serif" id="record-payment-heading" tabIndex={-1}>
         Record payment
       </h2>
       <p className="panel-intro">
@@ -2051,7 +1959,17 @@ function PaymentForm({
   );
 }
 
-function PrepaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void }) {
+function PrepaymentSheet({
+  open,
+  loan,
+  onChanged,
+  onClose,
+}: {
+  open: boolean;
+  loan: Loan;
+  onChanged: () => void;
+  onClose: () => void;
+}) {
   const [amount, setAmount] = useState('');
   const [mode, setMode] = useState<PrepaymentMode>('reduce_tenure');
   const [error, setError] = useState<string | null>(null);
@@ -2093,59 +2011,61 @@ function PrepaymentForm({ loan, onChanged }: { loan: Loan; onChanged: () => void
   }
 
   return (
-    <section className="panel">
-      <h2 className="serif">Prepayment</h2>
-      <p className="panel-intro">
-        Pay a lump sum against the outstanding principal, separate from the regular EMI.
-      </p>
-      <form className="form" onSubmit={handleSubmit} noValidate>
-        <Field label="Amount (₹)" htmlFor="prepay-amount">
-          <input
-            id="prepay-amount"
-            className="input fig"
-            type="text"
-            inputMode="decimal"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            placeholder="e.g. 100000"
-            autoComplete="off"
-          />
+    <FormSheet
+      open={open}
+      title="Prepayment"
+      intro="Pay a lump sum against the outstanding principal, separate from the regular EMI."
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      busy={busy}
+      submitLabel="Record prepayment"
+      busyLabel="Recording prepayment…"
+    >
+      <Field label="Amount (₹)" htmlFor="prepay-amount">
+        <input
+          id="prepay-amount"
+          className="input fig"
+          type="text"
+          inputMode="decimal"
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+          placeholder="e.g. 100000"
+          autoComplete="off"
+        />
+      </Field>
+      {hasSchedule ? (
+        <Field label="Effect on the loan" htmlFor="prepay-mode">
+          <select
+            id="prepay-mode"
+            className="input"
+            value={mode}
+            onChange={(event) => setMode(event.target.value as PrepaymentMode)}
+          >
+            <option value="reduce_tenure">Reduce tenure, keep the EMI</option>
+            <option value="reduce_emi">Reduce EMI, keep the remaining tenure</option>
+          </select>
         </Field>
-        {hasSchedule ? (
-          <Field label="Effect on the loan" htmlFor="prepay-mode">
-            <select
-              id="prepay-mode"
-              className="input"
-              value={mode}
-              onChange={(event) => setMode(event.target.value as PrepaymentMode)}
-            >
-              <option value="reduce_tenure">Reduce tenure, keep the EMI</option>
-              <option value="reduce_emi">Reduce EMI, keep the remaining tenure</option>
-            </select>
-          </Field>
-        ) : (
-          <p className="hint form-hint">
-            This is a bullet loan, so a prepayment simply reduces the principal outstanding.
-          </p>
-        )}
-        {error && <ErrorNote message={error} />}
-        {success && <Notice>{success}</Notice>}
-        <div className="form-actions">
-          <button type="submit" className="btn-quiet" disabled={busy}>
-            {busy ? 'Recording prepayment…' : 'Record prepayment'}
-          </button>
-        </div>
-      </form>
-    </section>
+      ) : (
+        <p className="hint form-hint">
+          This is a bullet loan, so a prepayment simply reduces the principal outstanding.
+        </p>
+      )}
+      {error && <ErrorNote message={error} />}
+      {success && <Notice>{success}</Notice>}
+    </FormSheet>
   );
 }
 
-function CloseLoanForm({
+function CloseLoanSheet({
+  open,
   loan,
   onClosed,
+  onClose,
 }: {
+  open: boolean;
   loan: Loan;
   onClosed: (message: string) => void;
+  onClose: () => void;
 }) {
   const [finalPayment, setFinalPayment] = useState('');
   const [closureType, setClosureType] = useState('normal');
@@ -2201,12 +2121,14 @@ function CloseLoanForm({
   }
 
   return (
-    <section className="panel">
-      <h2 className="serif">Close loan</h2>
-      <p className="panel-intro">
-        Close this loan when it is repaid or settled. It stays in your records as closed and stops
-        counting towards your liabilities.
-      </p>
+    <Sheet
+      open={open}
+      variant="side"
+      title="Close loan"
+      intro="Close this loan when it is repaid or settled. It stays in your records as closed and stops counting towards your liabilities."
+      onClose={onClose}
+      busy={busy}
+    >
       <form className="form" onSubmit={handleSubmit} noValidate>
         <Field label="Closed on" htmlFor="close-date" hint="Actual date the loan was closed.">
           <input
@@ -2305,9 +2227,12 @@ function CloseLoanForm({
             <button ref={closeTriggerRef} type="submit" className="btn-quiet" disabled={busy}>
               Close loan
             </button>
+            <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
           </div>
         )}
       </form>
-    </section>
+    </Sheet>
   );
 }
