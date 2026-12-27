@@ -18,6 +18,11 @@ _ISOLATED_ENV = (
     "WT_UPLOADS_DIR",
     "WT_UPLOAD_MAX_IMAGES_PER_ASSET",
     "WT_UPLOAD_MAX_IMAGE_BYTES",
+    "WT_RATE_LIMIT_REDIS_URL",
+    "WT_RATE_LIMIT_REDIS_PREFIX",
+    "WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS",
+    "WT_API_RATE_LIMIT_MAX_REQUESTS",
+    "WT_API_RATE_LIMIT_WINDOW_SECONDS",
 )
 
 # Root conftest is imported before test modules/subdirectory conftests (including module-level

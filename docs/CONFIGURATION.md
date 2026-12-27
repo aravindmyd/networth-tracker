@@ -53,12 +53,17 @@ See [`SECURITY.md`](SECURITY.md) for the full model and rationale.
 | `WT_FORCE_HTTPS` | blank | Redirect plain HTTP to HTTPS and emit HSTS. Blank means `true` in production and `false` in development. Override with `true`/`false`. |
 | `WT_ALLOWED_ORIGINS` | empty | Comma-separated extra browser origins allowed for unsafe `/api/v1/*` requests. Same-origin requests always pass; development also allows the local Vite origins (`localhost`/`127.0.0.1` ports 5173 and 4173). |
 | `WT_IMPORT_MAX_BYTES` | `10485760` | Maximum JSON/CSV import request body size in bytes (10 MiB default). Oversized POSTs to `/api/v1/import` and `/api/v1/import/{module}.csv` return HTTP 413 before parsing. |
-| `WT_AUTH_MAX_LOGIN_ATTEMPTS` | `5` | Failed sign-in attempts allowed per client IP + email within the window before HTTP 429. |
-| `WT_AUTH_LOGIN_WINDOW_SECONDS` | `300` | Sliding window (seconds) for failed-login throttling. In-process store, single worker only. |
+| `WT_AUTH_MAX_LOGIN_ATTEMPTS` | `5` | Failed sign-in attempts allowed per client IP + email within the window before HTTP 429 (1–10,000). |
+| `WT_AUTH_LOGIN_WINDOW_SECONDS` | `300` | Sliding window (seconds) for failed-login throttling (1–86,400). Uses the shared Redis store when `WT_RATE_LIMIT_REDIS_URL` is set; otherwise bounded in-process single-worker fallback. |
 | `WT_PASSWORD_RESET_TTL_MIN` | `30` | Password-reset token lifetime in minutes (1–1440). Tokens are single-use, stored only as SHA-256 hashes, and invalidated after a successful reset. |
 | `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` | `5` | Reset-request attempts allowed per client IP + email within the reset window before HTTP 429 + `Retry-After` (uniform for known/unknown/inactive emails). |
 | `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` | `10` | Reset-confirm attempts allowed per client IP within the reset window before HTTP 429 + `Retry-After`. |
-| `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | `900` | Sliding window (seconds) for password-reset request/confirm throttling. In-process store, single worker only. |
+| `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | `900` | Sliding window (seconds) for password-reset request/confirm throttling. Uses the shared Redis store when configured; otherwise bounded in-process single-worker fallback. |
+| `WT_RATE_LIMIT_REDIS_URL` | empty | Shared rate-limit store URL (`redis://` or `rediss://`, e.g. `redis://:password@redis.internal:6379/0`; optional numeric DB path 0–65535; query parameters and fragments rejected). Blank uses the bounded in-process single-worker fallback (limits reset on restart and are not shared). URL credentials are stored as a `SecretStr`/masked and never logged; invalid schemes/hosts/ports/paths/whitespace/query/fragments fail startup validation. The store is built/pinged at startup and by `/health` (fail-closed 503 if down). Docker Compose defaults to `redis://redis:6379/0` for its private Redis service unless `WT_RATE_LIMIT_REDIS_URL` is set (explicitly blank selects fallback). |
+| `WT_RATE_LIMIT_REDIS_PREFIX` | `wealthtracker:ratelimit` | Key namespace prefix for shared-store keys (1–100 chars of letters, digits, `.`, `_`, `:`, `-`; trailing `:` stripped). Keys are prefixed by limiter name + SHA-256 digest of the client identity and expire via TTL. Lua operations use one key (Cluster safe); namespace-wide clear uses SCAN + multi-key DELETE (tests/admin only, not Cluster safe). |
+| `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | `2` | Connect/read/script/ping timeout seconds for the shared store (0.1–30). |
+| `WT_API_RATE_LIMIT_MAX_REQUESTS` | `600` | General `/api/v1` + `/mcp/` request limit per window (0–10,000; `0` disables this general limiter; dedicated login/reset/OAuth limits still apply). Always enforced pre-auth per normalized client IP (IPv4/IPv6) for all API/MCP paths including dedicated/trailing-slash variants, plus a per-verified-credential bucket after authentication (arbitrary Authorization headers never create a bucket). Returns 429 + `Retry-After`. |
+| `WT_API_RATE_LIMIT_WINDOW_SECONDS` | `60` | General API/agent rate-limit window seconds (1–3600). |
 
 Password policy (fixed in code): new/changed passwords must be 12–128 characters, not
 padded with whitespace, have at least 5 distinct characters, not be common, and not contain
@@ -152,7 +157,7 @@ unavailable, no token is created and the audit event records `email_status: skip
 | `WT_ACCESS_TOKEN_TTL_MIN` | `30` | OAuth 2.1 access token lifetime in minutes (1–1440). |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | `30` | OAuth 2.1 refresh token lifetime in days (1–3650). |
 | `WT_OAUTH_MAX_BODY_BYTES` | `65536` | Maximum POST body size for `/oauth/register`, `/oauth/token`, `/oauth/revoke` and `/api/v1/oauth/consent` (256–1 MiB; oversized requests return 413). |
-| `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` | `60` | Per-client-IP sliding window for OAuth abuse controls (1–3600; in-process, single worker). |
+| `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` | `60` | Per-client-IP sliding window for OAuth abuse controls (1–3600; shared Redis store when configured, otherwise in-process fallback). |
 | `WT_OAUTH_REGISTER_MAX_REQUESTS` | `60` | Dynamic registration requests allowed per IP per window (HTTP 429 + `Retry-After`). |
 | `WT_OAUTH_TOKEN_MAX_REQUESTS` | `300` | Token and revocation requests allowed per IP per window. |
 | `WT_OAUTH_CONSENT_MAX_REQUESTS` | `60` | Consent decision requests allowed per IP per window. |
@@ -167,8 +172,21 @@ scopes, canonical `/mcp/` audience, expiry and household/user binding. Browser c
 token listing/revocation use cookie + CSRF protected `/api/v1/oauth/...` endpoints.
 Repeated query/form parameters are rejected; expired codes/tokens are purged opportunistically
 on token issuance/consent/revocation; OAuth write tools record `source=agent` with the OAuth
-client name as actor. Rate limiting is in-process (single worker); use a shared limiter if
-running multiple workers.
+client name as actor. Login, password-reset, OAuth and general API/agent limits all use the
+same store: configure `WT_RATE_LIMIT_REDIS_URL` for multi-worker deployments (shared atomic
+sliding windows using Redis server `TIME`, so worker clock skew does not affect limits), or
+leave it blank for the bounded in-process single-worker fallback (per-key cap 100,000
+covering the largest configured limiter limit, global 100,000 timestamps / 50,000 keys +
+LRU eviction). When a configured shared store is unavailable/invalid, startup fails closed;
+runtime outages return HTTP 503 and `/health` reports 503 with a generic message (never
+leaking the URL/credentials); logs include only the operation and exception class.
+`WT_API_RATE_LIMIT_MAX_REQUESTS=0` disables the general limiter completely (pre-auth IP and
+verified-token buckets, with no general-limiter store calls). The bundled Compose stack
+includes a private `redis:7-alpine` service with `--maxmemory 64mb --maxmemory-policy
+allkeys-lru` and wires `WT_RATE_LIMIT_REDIS_URL` unless overridden (explicit blank selects
+fallback; the bundled Redis still starts/waits for health but is unused). Successful
+login/reset-confirm clear their key best-effort after the action commits. Worker clocks must
+not matter for windows; keep the Redis server clock NTP-synchronized.
 
 ## Docker Compose variables
 
@@ -268,6 +286,8 @@ WT_SECRET_KEY=<output of: openssl rand -hex 32>
 WT_FORCE_HTTPS=true
 WT_PUBLIC_BASE_URL=https://wealth.example.com
 WT_MCP_ENABLED=false
+# Multi-worker production: share rate limits across workers (optional for a single process).
+WT_RATE_LIMIT_REDIS_URL=redis://:STRONG_REDIS_PASSWORD@redis.example.internal:6379/0
 ```
 
 Then run `wealth-tracker migrate` once and `wealth-tracker serve --host 127.0.0.1 --port 8000`

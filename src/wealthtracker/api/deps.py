@@ -10,7 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.cookies import SESSION_COOKIE
+from wealthtracker.auth.rate_limit import api_token_rate_limiter
 from wealthtracker.auth.tokens import hash_token
+from wealthtracker.config import Settings
 from wealthtracker.db import get_session
 from wealthtracker.models import User, UserSession
 from wealthtracker.services.agent_tokens import (
@@ -22,6 +24,8 @@ from wealthtracker.services.agent_tokens import (
     valid_agent_token_format,
 )
 from wealthtracker.services.audit import reset_activity_context, set_activity_context
+
+settings = Settings()
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -153,6 +157,21 @@ async def get_current_household(
                     )
                 },
             )
+
+        # Only a verified active token gets a per-token bucket (never an arbitrary header).
+        # max_requests=0 disables the general limiter completely (no store call).
+        if settings.api_rate_limit_max_requests > 0:
+            decision = await api_token_rate_limiter.hit(
+                f"agent:{token_id}",
+                max_requests=settings.api_rate_limit_max_requests,
+                window_seconds=settings.api_rate_limit_window_seconds,
+            )
+            if not decision.allowed:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many requests. Try again later.",
+                    headers={"Retry-After": str(decision.retry_after or 1)},
+                )
 
         # Authentication and scope passed. Update last_used_at atomically only if the token
         # is still active (guards against a concurrent revoke) before running the endpoint.

@@ -8,13 +8,13 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + SPA build/typecheck
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 597 passed
+just test        # pytest -q  → currently 650 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 just e2e         # Playwright browser E2E against built single-port app (temp SQLite)
 ```
 
-Current combined baseline (verified 2026-12-27 after issue #46 + review hardening plus issues #64/#70/#37/#35/#39/#71/#33): **597 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31 + review hardening): **650 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (79 source files), `npm run typecheck` clean (app + E2E TS), `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
@@ -25,15 +25,16 @@ test:chart` passes (12 Node tests), `npm run test:donut` passes (23 Node tests),
 (**14 tests**, including setup, desktop Chromium and 390px mobile-chromium; see the issue #46
 section below). Reminder
 email tests use mocked `httpx` transports only; no real network or email delivery is attempted
-in tests. Integration tests run against SQLite; the per-household `SELECT ... FOR UPDATE`
-concurrency guarantee is verified by compiled PostgreSQL SQL and dedupe reruns, not by a
-multi-worker PostgreSQL race test. Latest migration head is `c4a7e2f1d9b3` (14 revisions; 25
-application tables; issues #46, #71 and #33 add no migration). See the validation sections below for exact
-feature checks run.
+in tests. Shared rate-limit tests use in-memory `fakeredis[lua]` with a faked Redis server
+`TIME` clock only: no live Redis server is started or contacted. Integration tests run against SQLite; the
+per-household `SELECT ... FOR UPDATE` concurrency guarantee is verified by compiled PostgreSQL
+SQL and dedupe reruns, not by a multi-worker PostgreSQL race test. Latest migration head is
+`c4a7e2f1d9b3` (14 revisions; 25 application tables; issues #46, #71, #33 and #31 add no
+migration). See the validation sections below for exact feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **597 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **650 passed** (plus 4
 navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger,
 11 asset-summary and 10 deposit Node tests, and 14 Playwright browser E2E tests).
 
@@ -133,6 +134,85 @@ devDependencies and lockfile only):
   failure and uploaded by CI, not committed; CI's Playwright-managed Chromium download/install
   step and the GitHub Actions run itself were not executed in this sandbox (local run used
   system Chromium via env override).
+
+### Shared rate-limit store validation (2026-12-27, issue #31, no migration; follow-up review fixes included)
+
+Actual results after replacing the in-process-only limiters with the shared-store abstraction,
+hardening the general API/MCP limiter, bounding memory and adding startup/health checks (no
+schema change; Alembic head remains `c4a7e2f1d9b3`, 14 revision files, 25 application tables):
+
+- **Backend checks:** `.venv/bin/ruff check src tests` clean; `.venv/bin/mypy src` clean (79
+  source files); `.venv/bin/pytest -q` — **650 passed** (597 baseline + 53 new tests: 18 unit
+  tests in `tests/unit/test_rate_limit.py`, 21 config cases in `tests/unit/test_config.py`
+  incl. parametrized URL/prefix/bounds cases, and 14 integration tests in
+  `tests/integration/test_rate_limit_shared.py`); `git diff --check` clean; `uv lock --check`
+  clean; Alembic `heads` = `c4a7e2f1d9b3 (head)`, 14 revision files, no migration/table added.
+  `redis==8.2.1` runtime and `fakeredis==2.42.0`/`lupa==2.9` dev/test dependencies locked in
+  `uv.lock`; Docker Compose YAML parses with `app`, `db`, `redis`, `caddy` services (Redis
+  `--maxmemory 64mb --maxmemory-policy allkeys-lru`, no volume/host port; blank env value
+  selects fallback via `${WT_RATE_LIMIT_REDIS_URL-redis://...}`) and development Compose has
+  `postgres`, `redis` bound to `127.0.0.1:6379`.
+- **Shared-store unit coverage:** in-memory and Redis-backed sliding-window allow/limit,
+  `remaining`, `reset_after` and `retry_after` at deterministic times; window expiry/pruning;
+  reset and clear; namespace (limiter) and key isolation; bounded in-memory per-key/global
+  timestamps, key caps and active-key-protecting LRU eviction (expired buckets pruned first);
+  Redis key format (`prefix:limiter:sha256` without raw IP/email), TTL (`PTTL` set), lazy
+  stale-member pruning and `ZCARD`; `peek` does not record; **Redis server `TIME`** driving
+  window arithmetic while a skewed worker/app clock is ignored; `limit<=0` short-circuits
+  without any Redis eval; per-key cap 100,000 covers the max configured limiter limit
+  (10,001 requests at a 100,000 limit allowed); two separate Redis
+  client/store instances sharing one `FakeServer` with `asyncio.gather` of 40 concurrent hits
+  allowing exactly 5 (no check-then-record race); generic fail-closed
+  `RateLimitUnavailableError` for connection/timeout/reset/clear/ping/build failures with no
+  secret, URL credentials or email in exceptions or captured logs; factory selection,
+  startup initialize/ping, close/aclose reset and health ping behavior.
+- **Config coverage:** `WT_RATE_LIMIT_REDIS_URL` defaults blank, accepts `redis://`/`rediss://`
+  with optional numeric DB path 0–65535, rejects query/fragment/non-numeric/overflow path/
+  invalid scheme/host/port/whitespace, is a `SecretStr` masked in repr/str/model_dump/JSON and
+  hides input values in validation errors; prefix normalization/validation; timeout/API-limit
+  bounds (API max 0–10,000) and new bounds for `WT_AUTH_MAX_LOGIN_ATTEMPTS`/
+  `WT_AUTH_LOGIN_WINDOW_SECONDS`; env reading and blank resets.
+- **Integration coverage (fake shared Redis, no live server):** login limit persists across
+  two worker store instances (4 failed on worker A + 1 on worker B -> 6th blocked 429/300s
+  `Retry-After`); successful login and password-reset confirm clear the shared key across
+  worker stores (verified by subsequent fresh attempt budgets); password-reset request and
+  confirm plus OAuth register/token/consent/revoke limits shared across worker stores with
+  existing messages/errors and 429 headers; post-success login/reset-confirm reset failures
+  are logged best-effort and still return 200 (verified new password works); general
+  pre-auth limiter keys only by normalized client IP — rotating arbitrary `Authorization`
+  headers across requests still hit the same 429 bucket and create only one `api` Redis key
+  (no header/token keys); valid agent bearer tokens add one `api-token` key only after
+  database verification and can be blocked by that verified-token bucket while another token
+  has its own bucket; `/mcp/` and dedicated/trailing-slash paths are covered pre-auth;
+  `WT_API_RATE_LIMIT_MAX_REQUESTS=0` disables the general limiter completely (no IP or
+  verified-token keys/store calls; verified agent, OAuth and static MCP tokens still work
+  against a configured-but-failing store without 503); IPv4 and IPv6
+  (normalized/compressed forms) buckets are isolated and `/mcp/` path included; MCP OAuth
+  `last_used_at` remains unset when the verified-token bucket rejects with 429 or a store
+  failure 503;
+  configured-store outage returns fail-closed 503 with generic detail + `Retry-After: 1` for
+  middleware API, `/health` (`status: unavailable`), login, password-reset request/confirm and
+  OAuth JSON `temporarily_unavailable` for `/oauth/register`, preserving security/no-store
+  headers with no secret/URL/email in bodies or logs; lifespan calls eager store
+  initialization and close.
+- **Frontend/build checks:** `npm --prefix apps/web run typecheck` clean; `npm --prefix
+  apps/web run build` passed (only the existing >500 kB chunk-size advisory; SW stamped
+  `0ec6ee8816b146ff`); Node suites passed: navigation 4, SW 14, chart 12, donut 23,
+  real-estate 10, asset-class 9, ledger 6, summary 11, deposits 10. No frontend code changed.
+- **Caveats/limitations:** no live Redis server or real multi-process deployment was available
+  in the sandbox; Redis `TIME`, atomicity and cross-worker sharing are verified with
+  `fakeredis[lua]` + a faked server clock and two clients/stores sharing one fake server, not a
+  live Redis/OS-process race test (optional real-Redis CI service not added). The in-process
+  fallback remains single-worker only (bounded and documented; Compose wires Redis by default
+  unless explicitly blanked). Redis Lua operations touch one key (Cluster-safe), but
+  namespace-wide `clear()` uses SCAN + multi-key DELETE and is not Cluster-safe (test/admin
+  only). Compose Redis memory is capped at 64 MiB with `allkeys-lru`; the app does not enforce
+  a separate Redis keyspace count cap beyond bounded in-memory fallback, hashed identity keys,
+  pre-auth IP limiting and removal of untrusted-header buckets. General API/agent default
+  (600 requests/60 s) is covered by targeted tests but not a prolonged production soak;
+  per-account lockout + notification remains a documented follow-up. Config validation now
+  hides input values for all `Settings` validation errors (`hide_input_in_errors=True`),
+  strengthening secret masking.
 
 ### Assets filtered XIRR and signed Total gain / loss validation (2026-12-26, issue #71, no migration; review fixes included)
 
@@ -1623,11 +1703,13 @@ just ui-dev       # Vite dev server on :5173 (proxy /api and /mcp → :8000)
 | `tests/integration/test_convenience_api.py` | Quick mark EMI paid API: scheduled split, outstanding/remaining/payment updates, sequential EMIs, no pending EMI, gold/no schedule and closed loan rejection; monthly investment setting on assets (PATCH/create validation, non-ledger rejected, quick contribution via investment transaction) |
 | `tests/integration/test_monthly_investments.py` | Recurring monthly investment scheduler: Asia/Kolkata month boundaries, idempotent reruns, manual one-click respect, unrelated-note contributions, catch-up/missed-month skips, note-edit/removal auto vs manual semantics, SQLite rowid-reuse replacement, savepoint/household rollback counts, audit fingerprints, `monthly_plan` states, non-raising scheduler wrapper and PostgreSQL `FOR UPDATE` SQL |
 | `tests/unit/domain/test_reminders.py` | reminder windows (EMI catch-up 0–3 days/overdue stable 3-day window; premiums/maturities exact 30/7/1) and monthly `YYYY-MM` period markers |
-| `tests/unit/test_config.py` | stale valuation bounds plus email settings defaults/blank normalization, address/URL validation, environment reading, `SecretStr` masking in repr/`model_dump()`/JSON |
+| `tests/unit/test_config.py` | stale valuation bounds plus email settings defaults/blank normalization, address/URL validation, environment reading, `SecretStr` masking in repr/`model_dump()`/JSON; rate-limit Redis URL (optional numeric DB path, rejects query/fragment/non-numeric path), prefix/timeout, API-limit and auth login-attempt/window bounds, defaults/env, invalid URLs rejected with masked inputs |
 | `tests/unit/test_email_service.py` | mocked-transport Resend payload/headers, unconfigured/no-recipient skip without HTTP, provider/network/timeout failures, secret/body-free logs |
 | `tests/integration/test_reminders_service.py` | reminder due-date windows/kinds, per-period dedupe/new windows/months, EMI missed-window catch-up and overdue, resolved-obligation filtering (paid EMI, advanced premium, closed loan/policy, revalued/stale asset), failed-email retry without duplicate notifications and resolved-failure skip, savepoint SQL failure isolation, Postgres `FOR UPDATE` lock statement, unconfigured skip, mocked success/failure delivery, household/entity isolation, scheduler wrapper safety |
 | `tests/integration/test_notifications_api.py` | `GET /api/v1/notifications` auth, limit validation, field mapping/order, exclusion of run summaries, tenant isolation, and `/activity` filtering of system reminder rows |
 | `tests/integration/test_security.py` | Password policy/validator and SecretStr masking; register/login/change-password policy + legacy short-password login; cookie flags and Secure option; login rate limiting (429 + Retry-After); CSRF token + Origin checks (evil/same-origin/dev Vite, login origin); security headers/no-store; HTTPS redirect + HSTS + CSP middleware; production config guardrails (OAuth-only, explicit https public base, static fallback strength); MCP bearer-token gate wrapper (401 challenges, non-ASCII header, production OAuth-only 401) and actual `/mcp/` |
+| `tests/unit/test_rate_limit.py` | In-memory + fake-Redis sliding window allow/limit/remaining/reset/retry-after, expiry/pruning, namespace/key isolation, reset/clear, bounded in-memory per-key/global timestamps + LRU active-key protection, per-key 100,000 cap boundary at 10,001 requests, peek/no-record, hash-only Redis keys, TTL, Redis server `TIME` ignoring skewed worker clocks, Redis limit=0 no-eval short-circuit, concurrent atomic consume across two stores, generic fail-closed timeout/connection/reset/clear/ping/build/lazy-config errors with secret-free logs, store factory selection, startup initialize/ping and close/aclose semantics |
+| `tests/integration/test_rate_limit_shared.py` | Fake shared Redis across worker stores for login/password-reset/OAuth register/token/consent/revoke limits (429 + Retry-After), successful login/reset-confirm cross-worker key resets, best-effort post-success reset failure still 200, arbitrary/rotating Authorization headers unable to bypass pre-auth normalized-IP bucket or create keys, verified-only per-token buckets, `/mcp/` + dedicated/trailing-slash pre-auth coverage, `max=0` disabling verified agent/OAuth/static token buckets against healthy and failing stores, MCP OAuth `last_used_at` unchanged on 429/503, IPv4/IPv6 normalization/isolation, startup/lifespan init/close, `/health` 503 and fail-closed 503 responses with no credential/email leakage and security headers intact |
 | `tests/integration/test_packaging.py` | `.env.example` loads as valid dev config; blank `WT_FORCE_HTTPS` semantics; SPA static-directory precedence (override > wheel > repo > none); migrations directory resolution; `wealth-tracker migrate` creates schema on SQLite; PWA public assets/manifest/icons/sdist/scripts inclusion, SW placeholder and build-stamp/package script/Node engine checks |
 | `tests/integration/test_pwa_static.py` | PWA static serving: manifest `application/manifest+json` + `no-cache`, `sw.js` `no-cache` + `Service-Worker-Allowed: /`, offline page/shell revalidation, sensitive SPA routes (`/login`, `/register`, `/forgot-password`, `/reset-password?token=...` + no-referrer, `/oauth/consent`) forced `no-store` vs normal shell `no-cache`, explicit admin routes before fallback (`/health`, OAuth metadata) + real `main.app` no-store, `/api`/`/mcp/` not shadowed and `no-store`, `/mcp` 307 redirect security headers/no-store, traversal containment, production CSP/security headers on static responses |
 | `apps/web/tests/sw.test.mjs` | Service worker policy via Node VM: root/subpath canonical app-relative path normalization + encoded/dot-segment exclusions, API/MCP/OAuth/health/docs/cross-origin/non-GET/range/auth exclusions, allowlisted static-only cache policy, `no-store`/`private`/comma-list `Vary`/opaque cacheability, shell extraction skipping HTML/other links, install precache + prune + HTML rejection, first-install vs update waiting `skipWaiting` semantics, cache-first static vs network-first manifest/navigation validated-shell update (never offline/error/sensitive poisoning) + root-index normalization + offline shell/`offline.html`/503 fallbacks, subpath scope caching, activate old-cache cleanup + claim |
@@ -1654,8 +1736,8 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-26 after issues #64/#70/#37/#35/#39/#71/#33 + review
-  hardening) is **597 passed**. `ruff check src tests` clean, `mypy src` clean (79 source
+  combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#31 +
+  review hardening) is **650 passed**. `ruff check src tests` clean, `mypy src` clean (79 source
   files), `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run
   test:navigation` (4 Node tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node
   tests), `test:donut` (23 Node tests), `test:realestate` (10 Node tests), `test:classes`
@@ -1794,7 +1876,8 @@ Migration `83e80a78197a` was verified against SQLite with seeded data: a busines
 - [x] Daily reminder job, in-app notifications (header bell + `/notifications`) and optional Resend-compatible email digest (deduped via `activity_events`, no migration; email skipped gracefully when unconfigured; mocked-transport tests only — no live email delivery claimed)
 - [x] Recurring monthly investment scheduler job (09:00 IST, `monthly_investments`, no migration; UI monthly-plan states and audit)
 - [ ] Optional Indian retail metal-rate provider/markup
-- [ ] API hardening (error envelope, idempotency, pagination/date filters, rate limits)
+- [x] Shared rate-limit store for multi-worker deployments (issue #31, no migration; review fixes included): Redis-compatible atomic sliding-window store via `WT_RATE_LIMIT_REDIS_URL` using Redis server `TIME` (worker clock skew ignored), hashed namespaced keys, TTL, startup ping/`/health` 503, fail-closed 503 on outage, bounded in-process LRU/timestamp-cap fallback when blank (100,000 per-key cap covering max config); best-effort post-success login/reset-confirm reset; all auth/reset/OAuth/MCP call sites migrated; configurable general `/api/v1` + `/mcp/` limit (600/60s max 10,000, `0` disables both pre-auth IP and verified-token buckets with no general-limiter store calls) always pre-auth per normalized IPv4/IPv6 with verified-token buckets only after auth; MCP OAuth `last_used_at` updates only after token-bucket acceptance; config URL/bounds validation + masked secrets; Compose 64 MiB allkeys-lru Redis/blank-env fallback and loopback dev Redis (bundled Redis still starts/waits when blank/external, documented); `.env.example`/docs; `fakeredis[lua]` + faked server `TIME` tests (no live Redis, Cluster caveat documented); per-account lockout/notification deferred
+- [ ] API hardening beyond shared-rate limits (error envelope, idempotency, pagination/date filters)
 - [x] FD/RD fields and maturity calculations (issue #33, no migration; review hardening): details JSON terms, pure `domain/deposits.py` validation/formulas (Decimal/ACT/365/add_months, FD cumulative/periodic, RD installment accrual, XIRR cash flows, far-future overflow validation), server-authoritative create/update/merge/clear-to-manual effective freeze/category-switch, sold category lock + archived handling, RD disposal-date cost basis, read-time accrual in lists/net worth/owner+custom views/snapshots/XIRR (active/archived)/disposal/export, reminder exemption for term deposits while legacy reminded + persisted event resolution, JSON/CSV import-export, MCP serializer/order, Add/Edit `DepositFields` with shared BigInt preview (periodic overflow cap) + category-switch parity + Asset detail summary/progress panel, shared Python-generated 588/14 vector fixture consumed by Node, legacy manual fallback, 38 domain + 8 deposit integration + 1 reminder + 10 Node tests, headless Chromium 73/73 checks (axe 0)
 - [ ] Category-specific asset forms for the rest: stocks/MF units + NAV (rupee ledger built), bank account transaction tracking / cash ledger; per-member investment sub-ledgers
 - [x] Edit multi-owner split percentages on existing assets (validated integer percentages totaling 100 or explicit Unassigned; single↔multi conversion; audit; immediate owner-filter/net-worth; `GET/PATCH /assets/{id}/owners` + asset PATCH; UI ownership editor; see ownership split section above)

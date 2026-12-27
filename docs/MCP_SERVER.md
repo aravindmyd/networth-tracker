@@ -43,7 +43,11 @@ MCP supports OAuth 2.1 (recommended) with a static bearer fallback.
   rotation revokes the previous access token and refresh reuse revokes the family. Repeated
   query/form/JSON parameters are rejected; expired codes/tokens are purged opportunistically.
   Register/token/consent/revoke endpoints are per-IP rate limited (`WT_OAUTH_*`) and body
-  capped (`WT_OAUTH_MAX_BODY_BYTES`). The in-process limiter assumes one worker.
+  capped (`WT_OAUTH_MAX_BODY_BYTES`), using the shared Redis store (server `TIME`) when
+  configured or the bounded in-process single-worker fallback. `/mcp/` requests also use the
+  general limiter: always pre-auth per client IP, plus a per-token bucket only after
+  verified OAuth/static credential authentication (disabled together when
+  `WT_API_RATE_LIMIT_MAX_REQUESTS=0`; rejected requests do not stamp OAuth `last_used_at`).
 - Set `WT_PUBLIC_BASE_URL` to the canonical public https origin in production (required; in
   development blank derives from the request Host) and review network exposure for the public
   `/oauth/register` endpoint. Full details and examples: [`API_AND_MCP.md`](API_AND_MCP.md).

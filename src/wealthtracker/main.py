@@ -17,6 +17,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from wealthtracker import models  # noqa: F401  (register tables on Base.metadata)
 from wealthtracker.api.routes import router as api_router
 from wealthtracker.auth.csrf import csrf_middleware
+from wealthtracker.auth.rate_limit import (
+    RATE_LIMIT_UNAVAILABLE_DETAIL,
+    RateLimitUnavailableError,
+    close_rate_limit_store,
+    initialize_rate_limit_store,
+    ping_rate_limit_store,
+)
 from wealthtracker.config import Settings
 from wealthtracker.db import Base, get_engine, init_db
 from wealthtracker.jobs.scheduler import create_scheduler
@@ -27,6 +34,7 @@ from wealthtracker.security import (
     OAuthBodyLimitMiddleware,
     UploadBodyLimitMiddleware,
     mcp_auth_app,
+    rate_limit_middleware,
     security_middleware,
 )
 from wealthtracker.services.errors import DomainError, NotFoundError
@@ -44,20 +52,24 @@ _mcp_app = mcp_server.streamable_http_app(streamable_http_path="/", host="0.0.0.
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings.validate_production_security()
     settings.validate_uploads_dir()
-    init_db()
-    if settings.auto_create_tables:
-        async with get_engine().begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
     scheduler = None
-    if settings.metal_scheduler_enabled:
-        scheduler = create_scheduler(settings)
-        scheduler.start()
     try:
+        # Build/ping eagerly so a configured-but-down shared rate-limit store fails startup
+        # (Compose waits for Redis healthy) instead of surfacing on the first auth request.
+        await initialize_rate_limit_store(settings)
+        init_db()
+        if settings.auto_create_tables:
+            async with get_engine().begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+        if settings.metal_scheduler_enabled:
+            scheduler = create_scheduler(settings)
+            scheduler.start()
         async with _mcp_app.router.lifespan_context(_mcp_app):
             yield
     finally:
         if scheduler is not None:
             scheduler.shutdown(wait=False)
+        await close_rate_limit_store()
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
@@ -65,6 +77,8 @@ app.middleware("http")(csrf_middleware)
 app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
 app.add_middleware(OAuthBodyLimitMiddleware, max_bytes=settings.oauth_max_body_bytes)
 app.add_middleware(UploadBodyLimitMiddleware)
+# General API/agent rate limit (inside security headers so 429/503 still get security headers).
+app.middleware("http")(rate_limit_middleware(settings))
 # Added after CSRF so it is the outermost middleware (redirects/errors still get headers).
 app.middleware("http")(security_middleware(settings))
 
@@ -72,6 +86,18 @@ app.include_router(api_router)
 
 # MCP (Streamable HTTP) with OAuth 2.1 authentication and static-token fallback.
 app.mount("/mcp", mcp_auth_app(_mcp_app, settings))
+
+
+@app.exception_handler(RateLimitUnavailableError)
+async def rate_limit_unavailable_handler(
+    _: Request, __: RateLimitUnavailableError
+) -> JSONResponse:
+    """Fail closed when the configured shared rate-limit store is unavailable."""
+    return JSONResponse(
+        status_code=503,
+        content={"detail": RATE_LIMIT_UNAVAILABLE_DETAIL},
+        headers={"Retry-After": "1"},
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -98,8 +124,20 @@ async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
-@app.get("/health")
-async def health() -> dict[str, str]:
+@app.get("/health", response_model=None)
+async def health() -> dict[str, str] | JSONResponse:
+    try:
+        await ping_rate_limit_store()
+    except RateLimitUnavailableError:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unavailable",
+                "app": settings.app_name,
+                "environment": settings.environment,
+            },
+            headers={"Retry-After": "1"},
+        )
     return {"status": "ok", "app": settings.app_name, "environment": settings.environment}
 
 

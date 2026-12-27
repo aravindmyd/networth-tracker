@@ -20,6 +20,7 @@ from wealthtracker.auth.passwords import (
 )
 from wealthtracker.auth.rate_limit import (
     login_rate_limiter,
+    normalize_client_ip,
     password_reset_confirm_limiter,
     password_reset_request_limiter,
 )
@@ -46,7 +47,7 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _login_limiter_key(request: Request, email: str) -> str:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = normalize_client_ip(request.client.host if request.client else None)
     return f"{client_ip}|{email}"
 
 
@@ -130,20 +131,17 @@ async def request_password_reset(
 ) -> PasswordResetOut:
     email = payload.email.strip().lower()
     limiter_key = _login_limiter_key(request, email)
-    retry_after = password_reset_request_limiter.retry_after(
+    decision = await password_reset_request_limiter.hit(
         limiter_key,
-        max_attempts=settings.password_reset_request_max_requests,
+        max_requests=settings.password_reset_request_max_requests,
         window_seconds=settings.password_reset_rate_limit_window_seconds,
     )
-    if retry_after is not None:
+    if not decision.allowed:
         raise HTTPException(
             status_code=429,
             detail="Too many password reset requests. Try again later.",
-            headers={"Retry-After": str(retry_after)},
+            headers={"Retry-After": str(decision.retry_after or 1)},
         )
-    password_reset_request_limiter.record_failure(
-        limiter_key, window_seconds=settings.password_reset_rate_limit_window_seconds
-    )
     delivery = await password_reset_service.request_password_reset(
         session,
         settings,
@@ -170,27 +168,24 @@ async def confirm_password_reset(
     response: Response,
     session: AsyncSession = Depends(get_session),
 ) -> PasswordResetOut:
-    limiter_key = request.client.host if request.client else "unknown"
-    retry_after = password_reset_confirm_limiter.retry_after(
+    limiter_key = normalize_client_ip(request.client.host if request.client else None)
+    decision = await password_reset_confirm_limiter.hit(
         limiter_key,
-        max_attempts=settings.password_reset_confirm_max_attempts,
+        max_requests=settings.password_reset_confirm_max_attempts,
         window_seconds=settings.password_reset_rate_limit_window_seconds,
     )
-    if retry_after is not None:
+    if not decision.allowed:
         raise HTTPException(
             status_code=429,
             detail="Too many password reset attempts. Try again later.",
-            headers={"Retry-After": str(retry_after)},
+            headers={"Retry-After": str(decision.retry_after or 1)},
         )
-    password_reset_confirm_limiter.record_failure(
-        limiter_key, window_seconds=settings.password_reset_rate_limit_window_seconds
-    )
     await password_reset_service.confirm_password_reset(
         session,
         payload.token,
         payload.new_password.get_secret_value(),
     )
-    password_reset_confirm_limiter.reset(limiter_key)
+    await password_reset_confirm_limiter.reset_best_effort(limiter_key)
     clear_auth_cookies(
         response, secure=settings.cookies_secure, samesite=settings.session_cookie_samesite
     )
@@ -206,27 +201,24 @@ async def login(
 ) -> AuthOut:
     email = payload.email.strip().lower()
     limiter_key = _login_limiter_key(request, email)
-    retry_after = login_rate_limiter.retry_after(
+    decision = await login_rate_limiter.hit(
         limiter_key,
-        max_attempts=settings.auth_max_login_attempts,
+        max_requests=settings.auth_max_login_attempts,
         window_seconds=settings.auth_login_window_seconds,
     )
-    if retry_after is not None:
+    if not decision.allowed:
         raise HTTPException(
             status_code=429,
             detail="Too many sign-in attempts. Try again later.",
-            headers={"Retry-After": str(retry_after)},
+            headers={"Retry-After": str(decision.retry_after or 1)},
         )
     password = payload.password.get_secret_value()
     user = await session.scalar(select(User).where(User.email == email))
     candidate_hash = user.password_hash if user is not None else DUMMY_PASSWORD_HASH
     password_ok = verify_password(password, candidate_hash)
     if user is None or not user.active or not password_ok:
-        login_rate_limiter.record_failure(
-            limiter_key, window_seconds=settings.auth_login_window_seconds
-        )
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    login_rate_limiter.reset(limiter_key)
+    await login_rate_limiter.reset_best_effort(limiter_key)
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
     user.last_login_at = datetime.now(UTC)

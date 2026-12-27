@@ -56,8 +56,16 @@ Deployment hardening checklist (TLS, secrets, MCP exposure, backups) is in
   passwords remains planned.
 - **Run behind HTTPS.** Production mode forces `Secure` cookies and HTTPS redirect; do not
   expose plain HTTP or the raw app port to untrusted networks.
-- **Login throttling is in-process** and assumes a single app worker. Multiple workers need a
-  shared limiter (planned).
+- **Rate limiting is shared when configured:** `WT_RATE_LIMIT_REDIS_URL` selects a
+  Redis/Redis-compatible sliding-window store (atomic Lua operations using Redis `TIME` so
+  worker clock skew cannot affect windows, TTL cleanup, hashed keys, bounded Compose memory)
+  used by login, password-reset, OAuth and general API/agent limits across workers. General
+  limits always enforce a pre-auth client-IP bucket (IPv4/IPv6 normalized) for all `/api/*` and
+  `/mcp/*` paths and add a per-token bucket only after verifying a credential; startup pings a
+  configured store and failures/health checks fail closed (HTTP 503). In-memory fallback bounds
+  timestamps/keys with LRU eviction and is single-worker only, so production multi-worker
+  deployments should configure Redis (the bundled Compose stack does). Per-account lockout
+  notification remains planned.
 - **Backups:** application-level JSON backup/restore and CSV exports/import for eight
   modules are available in **Settings → Import & export**; PostgreSQL dumps via
   `scripts/backup.sh` remain recommended for full-instance backups. Store both securely

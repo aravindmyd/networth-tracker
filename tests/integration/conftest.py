@@ -5,6 +5,8 @@ from sqlalchemy.pool import StaticPool
 
 from wealthtracker.api.routes import oauth as oauth_routes
 from wealthtracker.auth.rate_limit import (
+    api_rate_limiter,
+    api_token_rate_limiter,
     login_rate_limiter,
     password_reset_confirm_limiter,
     password_reset_request_limiter,
@@ -20,6 +22,8 @@ def _clear_auth_limiters() -> None:
     login_rate_limiter.clear_all()
     password_reset_request_limiter.clear_all()
     password_reset_confirm_limiter.clear_all()
+    api_rate_limiter.clear_all()
+    api_token_rate_limiter.clear_all()
 
 
 @pytest.fixture(autouse=True)

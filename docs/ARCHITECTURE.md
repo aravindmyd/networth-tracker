@@ -23,7 +23,8 @@ flowchart LR
 ```
 
 - **In production**, one container runs the API, MCP endpoint and built SPA on port 8000.
-  Caddy terminates TLS and reverse-proxies to it. PostgreSQL runs in a separate container.
+  Caddy terminates TLS and reverse-proxies to it. PostgreSQL and an ephemeral Redis
+  (shared rate-limit counters) run in separate containers.
   The Compose stack defaults to the Docker Hub image (`aravindmyd/wealth-tracker`), which is
   pullable once the maintainer repository/secrets setup and first publish complete; the GHCR
   mirror (`ghcr.io/aravindmyd/networth-tracker`) is selectable via `WT_IMAGE`, and
@@ -39,8 +40,11 @@ flowchart LR
 ## Request lifecycle
 
 1. **Middleware** (`security.py`, `auth/csrf.py`) runs first: HTTPS redirect (production),
-   security headers/CSP/no-store, authentication cookie lookup, CSRF double-submit check
-   and Origin validation for unsafe `/api/v1/*` requests.
+   security headers/CSP/no-store, general pre-auth client-IP rate limiting for all `/api/*`
+   and `/mcp/*` paths (shared Redis using server `TIME`, or bounded in-process fallback),
+   authentication cookie lookup, CSRF double-submit check and Origin validation for unsafe
+   `/api/v1/*` requests. Verified agent/OAuth/static credentials add per-token buckets after
+   authentication; startup and `/health` probe the configured shared store.
 2. **Route handler** (`api/routes/*`) validates the request with Pydantic schemas from
    `schemas.py` and resolves the current user, household and session.
 3. **Service layer** (`services/*`) performs the business operation inside one database
@@ -49,7 +53,8 @@ flowchart LR
 4. **ORM models** (`models.py`) persist data with SQLAlchemy 2.0 async. All household data
    is scoped by `household_id`; cross-household IDs look like 404s.
 5. **Errors** are translated centrally: domain rule violations → 400 `{ "detail": ... }`,
-   missing records → 404, validation → 422, auth → 401/403, throttling → 429.
+   missing records → 404, validation → 422, auth → 401/403, throttling → 429, unavailable
+   shared rate-limit store → fail-closed 503.
 
 ## Backend layout
 
@@ -59,7 +64,7 @@ src/wealthtracker/
 ├── cli.py               `wealth-tracker serve|migrate` entry point
 ├── resources.py         Locate bundled SPA build and migrations (wheel or checkout)
 ├── config.py            Pydantic settings (WT_* env vars), production guardrails
-├── security.py          HTTPS redirect, headers/CSP/no-store, MCP bearer-token gate
+├── security.py          HTTPS redirect, headers/CSP/no-store, API/agent rate limit, MCP bearer-token gate
 ├── db.py                Async engine/session setup
 ├── models.py            SQLAlchemy ORM models (24 application tables)
 ├── schemas.py           Pydantic request/response schemas (SecretStr password fields)
@@ -73,7 +78,7 @@ src/wealthtracker/
 │   └── routes/          auth, oauth, account, agent_tokens, views, core (assets/loans),
 │                        insurance, income, history, metal_rates, upcoming, notifications,
 │                        export_import
-├── auth/                Argon2id passwords, cookies, CSRF, session tokens, rate limiting
+├── auth/                Argon2id passwords, cookies, CSRF, session tokens, shared/in-memory rate limiting
 ├── oauth.py             OAuth 2.1 metadata/PKCE/redirect/hashed token helpers
 ├── mcp/server.py        MCP tools + resources
 └── jobs/scheduler.py    Metal-rate refresh, snapshots, reminders and monthly investments
@@ -192,6 +197,11 @@ Internet/LAN ──HTTPS──> Caddy (80/443) ──HTTP──> app:8000 ──
                         [certificates]          [FastAPI + SPA + MCP]   [volume]
 ```
 
-Compose files, Caddy configs, scripts and the backup/restore flow are documented in
-[`DEPLOYMENT.md`](DEPLOYMENT.md). Local development is documented in
-[`DEVELOPMENT.md`](DEVELOPMENT.md).
+The Compose stack also runs an ephemeral `redis:7-alpine` service (64 MiB maxmemory +
+`allkeys-lru`, no host port/volume) and points `WT_RATE_LIMIT_REDIS_URL` at it so
+login/reset/OAuth and general API/agent limits are shared across workers/instances; an
+explicitly blank URL falls back to the bounded in-process single-worker store. Redis Lua uses
+Redis `TIME` for windows; startup eagerly pings a configured store, `/health` probes it, and
+unavailable stores fail closed with HTTP 503. Compose files, Caddy configs, scripts and the
+backup/restore flow are documented in [`DEPLOYMENT.md`](DEPLOYMENT.md). Local development is
+documented in [`DEVELOPMENT.md`](DEVELOPMENT.md).

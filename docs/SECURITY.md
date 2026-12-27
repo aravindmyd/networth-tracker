@@ -50,13 +50,56 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   401 `"Invalid email or password"`.
 
 ### Login throttling
-- Sliding-window limiter (`auth/rate_limit.py`, in-process, thread-safe) keyed by client IP +
-  lowercased email: after `WT_AUTH_MAX_LOGIN_ATTEMPTS` (default 5) failed logins within
+- Sliding-window limiter (`auth/rate_limit.py`) keyed by client IP + lowercased email: after
+  `WT_AUTH_MAX_LOGIN_ATTEMPTS` (default 5) failed logins within
   `WT_AUTH_LOGIN_WINDOW_SECONDS` (default 300), further attempts get HTTP 429 with
   `Retry-After` — even with the correct password until the window clears. Successful login
-  clears the key. Bound to 10k keys to limit memory abuse.
-- Single-process only; use a shared store (Redis/DB) if running multiple workers.
-- Unknown-user attempts consume the same limit (no enumeration advantage).
+  clears the key. Unknown-user attempts consume the same limit (no enumeration advantage).
+- **Shared store:** set `WT_RATE_LIMIT_REDIS_URL` (Redis/Redis-compatible, `redis://` or
+  `rediss://`, optional numeric DB path 0–65535, no query/fragment; credentials stored as a
+  `SecretStr` and never logged) to share counters across multiple workers/instances. The
+  store uses one atomic Lua sliding-window operation per attempt (no check-then-record race)
+  and takes window timestamps from **Redis `TIME`**, so individual worker/app clock skew
+  cannot over-block, prune early or bypass limits — keep the Redis server clock synchronized
+  (NTP). Keys are namespaced by prefix + limiter name + SHA-256 digest of the client identity
+  with TTL cleanup. `WT_RATE_LIMIT_REDIS_PREFIX` namespaces keys and
+  `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` bounds connect/read/script time. Compose caps Redis
+  memory (`--maxmemory 64mb --maxmemory-policy allkeys-lru`) to bound keyspace/memory under
+  abuse. The single-key Lua operation is Redis Cluster safe; namespace-wide `clear()`
+  (SCAN + multi-key DELETE, tests/administration only) is not Cluster-safe.
+- **Fallback:** with no Redis URL the limiter uses the thread-safe in-process store bounded by
+  per-key timestamps (hard 100,000 cap covering the largest configured limiter limit,
+  `WT_OAUTH_TOKEN_MAX_REQUESTS`), global timestamps/key counts (100,000 timestamps / 50,000
+  keys across namespaces) and LRU eviction (expired buckets pruned first; active keys moved
+  to most-recently-used). It is appropriate for local development/single-worker use only:
+  limits reset on restart and are not shared across processes. Production multi-worker
+  deployments should configure Redis (the bundled Compose stack sets
+  `redis://redis:6379/0` for its private Redis service unless overridden; an explicitly blank
+  value selects the fallback). The bundled Compose Redis service still starts/waits for
+  health when the URL is blank or external; it is merely unused in that case.
+- **Fail closed / health:** a configured store is built and pinged eagerly during app
+  startup (startup fails on an unreachable/invalid store) and `/health` pings it, returning
+  HTTP 503 when unavailable; health necessarily reports unhealthy if Redis is down. Runtime
+  store outages/timeouts return HTTP 503 with a generic message and `Retry-After: 1` instead
+  of silently bypassing limits or falling back to per-worker state. Logs record only the
+  operation and exception class (never URLs, credentials, keys or emails). Successful login
+  and reset-confirm attempts clear their key best-effort after the action commits; a reset
+  failure is logged but does not turn a successful action into 503.
+
+### General API/agent rate limiting
+- All `/api/v1/*` and `/mcp/*` paths (including dedicated login/reset/OAuth routes and
+  trailing-slash variants) get a conservative pre-auth bucket keyed by normalized client IP
+  (IPv4/IPv6): `WT_API_RATE_LIMIT_MAX_REQUESTS` (default 600) per
+  `WT_API_RATE_LIMIT_WINDOW_SECONDS` (default 60). After authentication, valid agent/OAuth/
+  static credentials also get a per-verified-credential bucket (never keyed from an
+  unvalidated `Authorization` header), so rotating arbitrary bearer values cannot bypass the
+  IP limit or create unbounded Redis keys. Dedicated login/reset/OAuth route limiters apply
+  in addition to the pre-auth IP bucket. `0` disables the general limiter completely
+  (pre-auth IP and verified-token buckets, with no general-limiter store calls; dedicated
+  route limiters remain active). MCP/OAuth token `last_used_at` is updated only after the
+  verified-token bucket accepts the request, so rejected 429/503 requests do not mutate the
+  token row. Exceeded requests get HTTP 429 + `Retry-After`; shared-store outages fail closed
+  with HTTP 503. Per-account lockout/notification remains a future enhancement.
 
 ### Password reset
 - Public endpoints: `POST /api/v1/auth/password-reset/request` (email) and
@@ -117,7 +160,7 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   (`WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS`, default 5) and confirm attempts per client IP
   (`WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS`, default 10) over
   `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` (default 900); blocked attempts return 429
-  with `Retry-After`. The limiter is in-process/single-worker like login throttling.
+  with `Retry-After`. It uses the same shared-store/fail-closed behavior as login throttling.
 - **CSRF/Origin:** both reset endpoints are exempt from the double-submit CSRF token (like
   login/register, since the caller may be signed out) but still reject cross-site `Origin`
   headers with 403. Frontend pages `/forgot-password` and `/reset-password` show generic
@@ -217,8 +260,9 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   entries, no fragments, credentials or wildcards. Grant types are limited to
   `authorization_code` + optional `refresh_token`; scopes must be supported and default to
   least-privilege `wealth:read`. Registration, token, consent and revocation endpoints are
-  rate limited per client IP (`WT_OAUTH_*_MAX_REQUESTS` / window, 429 + `Retry-After`,
-  in-process single-worker limiter) and capped by `WT_OAUTH_MAX_BODY_BYTES` (413).
+  rate limited per client IP (`WT_OAUTH_*_MAX_REQUESTS` / window, 429 + `Retry-After`) using
+  the shared store when configured (in-process fallback otherwise), and capped by
+  `WT_OAUTH_MAX_BODY_BYTES` (413).
 - Authorization code flow: `GET /oauth/authorize` validates client, exact redirect URI,
   `response_type=code`, mandatory PKCE `S256`, requested scopes and optional canonical
   resource. Repeated query/form/JSON keys are rejected as `invalid_request` to prevent
@@ -280,7 +324,8 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   production with no bearer token returns 401 OAuth/static challenges instead of 503.
 - Dynamic registration is unauthenticated by design (RFC 7591); it is rate limited and body
   capped, but can still create client records. Restrict network exposure or add a proxy
-  rate limit/WAF if publicly exposed. The in-process OAuth limiter assumes a single worker.
+  rate limit/WAF if publicly exposed. Use the shared Redis store (and configure it in Compose)
+  when running multiple workers.
 
 ### REST agent tokens (Settings → Agent access)
 - `agent_tokens` (existing table; no new migration) stores SHA-256 hashes only. Tokens are
@@ -311,9 +356,10 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   `last_used_at`. Only then is `last_used_at` stamped atomically with
   `UPDATE ... WHERE id=? AND revoked=false` (and committed); 401/403 requests leave
   `last_used_at` unchanged. Write-only and read-only tokens remain confined to their granted
-  operations. Repeated invalid bearer attempts are not separately rate limited yet (the
-  in-process limiter covers login and OAuth endpoints; add a shared/in-process bearer limiter
-  if exposed to hostile networks).
+  operations. Every `/api/*` and `/mcp/*` request is covered pre-auth by the general
+  normalized-IP bucket (independent of Authorization headers), and a valid agent/OAuth/static
+  credential adds a per-verified-token bucket only after authentication (shared store when
+  configured); still restrict hostile-network exposure with TLS/reverse-proxy controls.
 - When an `Authorization` header is present the request is authenticated as bearer only; the
   session cookie is ignored and an invalid token cannot fall back to a valid cookie. Bearer
   requests are CSRF-exempt (no ambient cookie credential) but unsafe `/api/v1/*` requests still
@@ -463,19 +509,24 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
 | `WT_SESSION_COOKIE_SAMESITE` | lax | `lax`/`strict`/`none` for both auth cookies |
 | `WT_SESSION_TTL_DAYS` | 14 | session lifetime |
 | `WT_ALLOWED_ORIGINS` | empty | extra comma-separated origins for unsafe requests |
-| `WT_AUTH_MAX_LOGIN_ATTEMPTS` | 5 | failed attempts per IP+email per window |
-| `WT_AUTH_LOGIN_WINDOW_SECONDS` | 300 | throttling window |
+| `WT_AUTH_MAX_LOGIN_ATTEMPTS` | 5 | failed attempts per IP+email per window (1–10,000) |
+| `WT_AUTH_LOGIN_WINDOW_SECONDS` | 300 | throttling window seconds (1–86,400) |
 | `WT_PASSWORD_RESET_TTL_MIN` | 30 | reset token lifetime in minutes (1–1440) |
 | `WT_PASSWORD_RESET_REQUEST_MAX_REQUESTS` | 5 | reset requests per IP+email per reset window |
 | `WT_PASSWORD_RESET_CONFIRM_MAX_ATTEMPTS` | 10 | reset confirm attempts per IP per reset window |
 | `WT_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS` | 900 | reset throttling window (seconds) |
+| `WT_RATE_LIMIT_REDIS_URL` | empty | optional Redis/Redis-compatible shared rate-limit store URL (`redis://`/`rediss://`, optional DB path 0–65535, no query/fragment; credentials SecretStr/masked); blank = in-process single-worker fallback; pinged at startup and by `/health` |
+| `WT_RATE_LIMIT_REDIS_PREFIX` | `wealthtracker:ratelimit` | key namespace prefix (`[A-Za-z0-9._:-]{1,100}`) |
+| `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | 2 | Redis connect/read/script/ping timeout seconds (0.1–30) |
+| `WT_API_RATE_LIMIT_MAX_REQUESTS` | 600 | general `/api/v1` + `/mcp/` requests per window per pre-auth IP and per verified credential (`0` disables, max 10,000) |
+| `WT_API_RATE_LIMIT_WINDOW_SECONDS` | 60 | general API/agent limiter window seconds (1–3600) |
 | `WT_MCP_ENABLED` | true | false disables `/mcp` |
 | `WT_MCP_AUTH_TOKEN` | empty | optional shared Bearer fallback; if set in production (MCP enabled) must be ≥32 chars; empty allows OAuth-only |
 | `WT_PUBLIC_BASE_URL` | empty | required in production: explicit canonical https origin for OAuth issuer/resource metadata, token audience and password-reset email links |
 | `WT_ACCESS_TOKEN_TTL_MIN` | 30 | OAuth access token lifetime in minutes (1–1440) |
 | `WT_REFRESH_TOKEN_TTL_DAYS` | 30 | OAuth refresh token lifetime in days (1–3650) |
 | `WT_OAUTH_MAX_BODY_BYTES` | 65536 | OAuth/consent POST body cap (413 above limit) |
-| `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` | 60 | Per-IP OAuth rate-limit window (in-process) |
+| `WT_OAUTH_RATE_LIMIT_WINDOW_SECONDS` | 60 | Per-IP OAuth rate-limit window (shared store when configured) |
 | `WT_OAUTH_REGISTER_MAX_REQUESTS` | 60 | Registration requests per IP/window |
 | `WT_OAUTH_TOKEN_MAX_REQUESTS` | 300 | Token/revocation requests per IP/window |
 | `WT_OAUTH_CONSENT_MAX_REQUESTS` | 60 | Consent decisions per IP/window |
@@ -496,6 +547,8 @@ The fastest secure path is the bundled Compose stack (`./install.sh`, or
 2. Use production mode with a random 32+ character `WT_SECRET_KEY`, `WT_AUTO_CREATE_TABLES=false`,
    `WT_FORCE_HTTPS=true` (default in prod), and a real `WT_DATABASE_URL`. `install.sh`,
    `scripts/bootstrap.sh` and `docker-compose.yml` do this for you. Verify `.env` permissions (`600`) and never commit it.
+   For multi-worker deployments configure `WT_RATE_LIMIT_REDIS_URL` (Compose does this with its
+   private Redis service); a configured-but-unavailable store fails closed with HTTP 503.
 3. Choose MCP: OAuth 2.1 with PKCE, scopes and consent is built for per-user agents; keep the
    generated random `WT_MCP_AUTH_TOKEN` (≥32 chars) for legacy trusted clients, or set
    `WT_MCP_ENABLED=false` to disable MCP entirely. Set `WT_PUBLIC_BASE_URL` if the public
@@ -516,6 +569,19 @@ The fastest secure path is the bundled Compose stack (`./install.sh`, or
 
 ## 5. Tests
 
+`tests/unit/test_rate_limit.py` and `tests/integration/test_rate_limit_shared.py` cover the
+shared rate-limit store and limiters with `fakeredis[lua]` and a faked Redis server clock
+(no live Redis): sliding-window limits/remaining/reset/retry-after, Redis `TIME` ignoring
+skewed worker clocks, TTL, hashed key/namespace isolation, multi-instance concurrent
+atomicity (exactly the allowed count across 40 parallel hits on two Redis clients),
+in-memory per-key/global timestamp and LRU bounds, auth/password-reset/OAuth
+register/token/consent/revoke/general-API/MCP limits shared across worker store instances,
+successful login/reset-confirm key resets across workers, arbitrary Authorization headers
+unable to bypass the pre-auth IP bucket or create keys, verified-only per-token buckets,
+IPv4/IPv6 normalization/isolation, `max=0` disabling, dedicated-path pre-auth coverage,
+best-effort post-success reset failure, startup/store initialization, health 503 on shared
+store loss, config URL/prefix/bounds validation and SecretStr masking, and fail-closed 503
+responses without credential/email leakage in bodies or logs.
 `tests/integration/test_security.py` covers: password policy validation, SecretStr masking,
 register/login/change-password policy and compatibility for existing short passwords, cookie
 flags (`HttpOnly`, `SameSite=Lax`, Secure option, non-HttpOnly CSRF), login rate limiting (429 +
@@ -585,7 +651,8 @@ and backend-path detection; packaging/CLI tests cover the example env file and m
 - TOTP 2FA and recovery codes.
 - Session-management UI in Settings is built alongside Agent access (keep both covered by
   smoke checks when changing auth UI).
-- Shared rate-limit store for multi-worker deployments; per-account lockout/notification.
+- Per-account lockout notification (the shared rate-limit store and configurable general
+  API/agent limits are built; per-account notification remains a follow-up).
 - Monitoring/error tracking (including production monitoring notes) and automated off-host
   backup rotation/verification remain. Automated browser E2E in CI is built (Playwright suite
   in `.github/workflows/ci.yml` `e2e` job; temporary SQLite, no live network/email) — keep it
