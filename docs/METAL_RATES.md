@@ -46,7 +46,7 @@ exclude GST, TCS and other levies/making charges; the app applies the per-gram r
   `chennai`), which derives the URLs:
   - gold: `https://www.goodreturns.in/gold-rates/{city}.html`
   - silver: `https://www.goodreturns.in/silver-rates/{city}.html`
-  - platinum: `https://www.goodreturns.in/platinum-rates/{city}.html`
+  - platinum: `https://www.goodreturns.in/platinum-rate-in-{city}.html`
 - Explicit overrides take precedence per metal: `WT_METAL_GOODRETURNS_GOLD_URL`,
   `WT_METAL_GOODRETURNS_SILVER_URL` and `WT_METAL_GOODRETURNS_PLATINUM_URL` replace the
   derived URL for that metal only (surrounding whitespace trimmed). Blank override values fall

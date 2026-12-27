@@ -726,6 +726,6 @@ class Settings(BaseSettings):
         self.metal_goodreturns_platinum_url = (
             validate_outbound_url(platinum_url, name="WT_METAL_GOODRETURNS_PLATINUM_URL")
             if platinum_url
-            else f"https://www.goodreturns.in/platinum-rates/{city}.html"
+            else f"https://www.goodreturns.in/platinum-rate-in-{city}.html"
         )
         return self
