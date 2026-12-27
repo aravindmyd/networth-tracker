@@ -43,6 +43,13 @@ import {
   rupeesToPaise,
 } from '../format';
 import {
+  POLICY_STATUS_FILTERS,
+  annualPremium,
+  filterPolicies,
+  groupRenewalReminders,
+  type PolicyStatusFilter,
+} from '../insurance';
+import {
   POLICY_CATEGORIES,
   PREMIUM_FREQUENCIES,
   frequencyLabel,
@@ -54,19 +61,6 @@ import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type CategoryFilter = 'all' | PolicyCategory;
-
-const FREQUENCY_MULTIPLIER: Record<string, number> = {
-  monthly: 12,
-  quarterly: 4,
-  half_yearly: 2,
-  annual: 1,
-  yearly: 1,
-  semi_annual: 2,
-};
-
-function annualPremium(policy: Policy): number {
-  return policy.premium_paise * (FREQUENCY_MULTIPLIER[policy.frequency] ?? 1);
-}
 
 function relativeDue(dateISO: string): { text: string; tone: 'normal' | 'soon' | 'overdue' } {
   const days = daysUntil(dateISO);
@@ -89,12 +83,15 @@ export default function InsurancePage() {
   const [params, setParams] = useSearchParams();
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [category, setCategory] = useState<CategoryFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<PolicyStatusFilter>('all');
+  const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [editingPolicy, setEditingPolicy] = useState<Policy | null>(null);
   const [confirmPolicyId, setConfirmPolicyId] = useState<number | null>(null);
   const [documentsPolicy, setDocumentsPolicy] = useState<Policy | null>(null);
+  const [selectedPolicyId, setSelectedPolicyId] = useState<number | null>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -113,6 +110,7 @@ export default function InsurancePage() {
   const activePolicies = (policies ?? []).filter((policy) => policy.status === 'active');
   const activeCount = activePolicies.length;
   const confirmPolicy = policies?.find((policy) => policy.id === confirmPolicyId) ?? null;
+  const selectedPolicy = policies?.find((policy) => policy.id === selectedPolicyId) ?? null;
   const hasVehicle = (policies ?? []).some((policy) => policy.category === 'vehicle');
 
   // If the last vehicle policy is removed, fall back to All instead of an empty hidden filter.
@@ -141,6 +139,7 @@ export default function InsurancePage() {
     setActionError(null);
     setEditingPolicy(null);
     setConfirmPolicyId(null);
+    setSelectedPolicyId(null);
     setShowForm(true);
     window.scrollTo(0, 0);
   }
@@ -150,12 +149,21 @@ export default function InsurancePage() {
     clearNewParam();
   }
 
+  function resetFilters() {
+    setCategory('all');
+    setStatusFilter('all');
+    setSearch('');
+    setNotice(null);
+  }
+
   function handleCreated(policy: Policy) {
     setShowForm(false);
     clearNewParam();
     setActionError(null);
     setNotice(`${policy.name} added.`);
     if (category !== 'all' && policy.category !== category) setCategory('all');
+    if (statusFilter !== 'all') setStatusFilter('all');
+    if (search.trim()) setSearch('');
     reload();
   }
 
@@ -170,10 +178,36 @@ export default function InsurancePage() {
     setShowForm(false);
     clearNewParam();
     setConfirmPolicyId(null);
+    setSelectedPolicyId(null);
     setNotice(null);
     setActionError(null);
     setEditingPolicy(policy);
     window.scrollTo(0, 0);
+  }
+
+  function openDocuments(policy: Policy) {
+    setShowForm(false);
+    setEditingPolicy(null);
+    setConfirmPolicyId(null);
+    setSelectedPolicyId(null);
+    setNotice(null);
+    setActionError(null);
+    setDocumentsPolicy(policy);
+  }
+
+  function requestDelete(policy: Policy) {
+    setShowForm(false);
+    setEditingPolicy(null);
+    setSelectedPolicyId(null);
+    setNotice(null);
+    setActionError(null);
+    setConfirmPolicyId(policy.id);
+  }
+
+  function openDetails(policy: Policy) {
+    setNotice(null);
+    setActionError(null);
+    setSelectedPolicyId(policy.id);
   }
 
   async function removePolicy(policy: Policy) {
@@ -186,6 +220,7 @@ export default function InsurancePage() {
       setConfirmPolicyId(null);
       if (editingPolicy?.id === policy.id) setEditingPolicy(null);
       if (documentsPolicy?.id === policy.id) setDocumentsPolicy(null);
+      if (selectedPolicyId === policy.id) setSelectedPolicyId(null);
       setNotice(`${policy.name} deleted permanently.`);
       reload();
     } catch (err) {
@@ -214,6 +249,11 @@ export default function InsurancePage() {
   function rowActions(policy: Policy): MenuAction[] {
     return [
       {
+        label: 'View details',
+        icon: <IconInsurance size={16} />,
+        onSelect: () => openDetails(policy),
+      },
+      {
         label: 'Mark premium paid',
         icon: <IconCheck size={16} />,
         onSelect: () => void markPaid(policy),
@@ -227,26 +267,13 @@ export default function InsurancePage() {
       {
         label: 'Documents',
         icon: <IconFileText size={16} />,
-        onSelect: () => {
-          setShowForm(false);
-          setEditingPolicy(null);
-          setConfirmPolicyId(null);
-          setNotice(null);
-          setActionError(null);
-          setDocumentsPolicy(policy);
-        },
+        onSelect: () => openDocuments(policy),
       },
       {
         label: 'Delete policy',
         icon: <IconTrash size={16} />,
         danger: true,
-        onSelect: () => {
-          setShowForm(false);
-          setEditingPolicy(null);
-          setNotice(null);
-          setActionError(null);
-          setConfirmPolicyId(policy.id);
-        },
+        onSelect: () => requestDelete(policy),
       },
     ];
   }
@@ -265,17 +292,18 @@ export default function InsurancePage() {
     },
   ];
 
-  const filtered = (policies ?? []).filter(
-    (policy) => category === 'all' || policy.category === category,
+  const hasSearch = search.trim().length > 0;
+  const hasFilters = category !== 'all' || statusFilter !== 'all' || hasSearch;
+
+  const filtered = filterPolicies(
+    policies ?? [],
+    { category, status: statusFilter, search },
+    daysUntil,
   );
 
-  const reminders = activePolicies
-    .filter((policy) => {
-      if (!policy.next_due_on) return false;
-      const days = daysUntil(policy.next_due_on);
-      return days !== null && days <= 30;
-    })
-    .sort((a, b) => (a.next_due_on ?? '').localeCompare(b.next_due_on ?? ''));
+  const renewalGroups = groupRenewalReminders(activePolicies, daysUntil);
+  const reminderCount = renewalGroups.reduce((sum, group) => sum + group.items.length, 0);
+  const hasOverdueReminder = renewalGroups.some((group) => group.label === 'Overdue');
 
   const subtitleParts = policies
     ? [
@@ -287,15 +315,21 @@ export default function InsurancePage() {
   const emptyTitle =
     filterName && (policies ?? []).length === 0
       ? `No insurance policies for ${filterName}`
-      : category === 'all'
-        ? 'No insurance policies yet'
-        : `No ${policyCategoryLabel(category)} policies`;
+      : hasSearch
+        ? 'No policies match your search'
+        : statusFilter !== 'all'
+          ? `No ${POLICY_STATUS_FILTERS.find((item) => item.value === statusFilter)?.label.toLowerCase() ?? 'matching'} policies`
+          : category === 'all'
+            ? 'No insurance policies yet'
+            : `No ${policyCategoryLabel(category)} policies`;
   const emptyBody =
     filterName && (policies ?? []).length === 0
       ? `Add a policy for ${filterName}, or switch the header to Household to see all policies.`
-      : category === 'all'
-        ? 'Use Add policy to keep track of premiums, due dates and who is covered.'
-        : 'No policies match this category. Choose All to see every policy.';
+      : hasSearch
+        ? 'Try a different policy name, insurer, policy number, covered person, or family member.'
+        : hasFilters
+          ? 'No policies match the selected filters. Reset filters to see every policy.'
+          : 'Use Add policy to keep track of premiums, due dates and who is covered.';
 
   const isFormOpen = showForm || Boolean(editingPolicy);
 
@@ -386,31 +420,100 @@ export default function InsurancePage() {
             />
             <StatCard
               label="Renewals in 30 days"
-              value={reminders.length}
+              value={reminderCount}
               icon={<IconBell size={20} />}
-              tone={reminders.some((policy) => (daysUntil(policy.next_due_on ?? '') ?? 1) < 0) ? 'red' : 'green'}
+              tone={hasOverdueReminder ? 'red' : 'green'}
             />
           </div>
 
-          {reminders.length > 0 && (
-            <div className="renewal-banner" role="status">
-              <span className="renewal-banner-icon">
-                <IconBell size={18} />
-              </span>
-              <div>
-                <strong>Renewal reminders</strong>
-                <div className="renewal-banner-list">
-                  {reminders.map((policy) => {
-                    const due = relativeDue(policy.next_due_on ?? '');
-                    return (
-                      <span key={policy.id} className={due.tone === 'overdue' ? 'loss' : undefined}>
-                        {policy.name} — {formatShortDate(policy.next_due_on)} ({due.text})
-                      </span>
-                    );
-                  })}
+          {renewalGroups.length > 0 && (
+            <section className="card renewal-card" aria-labelledby="renewal-reminders-title">
+              <div className="card-head">
+                <div>
+                  <h2 id="renewal-reminders-title">Renewal reminders</h2>
+                  <p className="card-sub">
+                    {reminderCount} {reminderCount === 1 ? 'policy' : 'policies'} due in the next
+                    30 days or overdue
+                  </p>
                 </div>
               </div>
-            </div>
+              <div className="upcoming-groups">
+                {renewalGroups.map((group) => (
+                  <div className="upcoming-group" key={group.label}>
+                    <h3 className="upcoming-group-title renewal-group-title">
+                      <span>{group.label}</span>
+                      <span className="renewal-group-count fig">({group.items.length})</span>
+                    </h3>
+                    <ul className="upcoming-list">
+                      {group.items.map(({ policy, days }) => {
+                        const due = policy.next_due_on ? relativeDue(policy.next_due_on) : null;
+                        const isOverdue = days < 0;
+                        return (
+                          <li key={policy.id} className="upcoming-item">
+                            <div className="renewal-row">
+                              <span
+                                className={`upcoming-icon${isOverdue ? ' upcoming-icon-overdue' : ''}`}
+                                aria-hidden="true"
+                              >
+                                <IconInsurance size={16} />
+                              </span>
+                              <div className="upcoming-main">
+                                <button
+                                  type="button"
+                                  className="renewal-title-btn"
+                                  onClick={() => openDetails(policy)}
+                                >
+                                  {policy.name}
+                                </button>
+                                <div className="upcoming-meta">
+                                  {policy.insurer && (
+                                    <>
+                                      <span>{policy.insurer}</span>
+                                      {' · '}
+                                    </>
+                                  )}
+                                  <span>{formatShortDate(policy.next_due_on)}</span>
+                                  {due && (
+                                    <>
+                                      {' · '}
+                                      <span className={due.tone === 'overdue' ? 'upcoming-overdue-text' : undefined}>
+                                        {due.text}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              {policy.premium_paise > 0 && (
+                                <span className="upcoming-amount fig">
+                                  {formatInr(policy.premium_paise)}
+                                </span>
+                              )}
+                              <div className="renewal-actions">
+                                <button
+                                  type="button"
+                                  className="btn-outline btn-sm"
+                                  onClick={() => void markPaid(policy)}
+                                  disabled={busyId !== null || policy.premium_paise <= 0}
+                                >
+                                  Record paid
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-quiet btn-sm"
+                                  onClick={() => openDetails(policy)}
+                                >
+                                  View
+                                </button>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
 
           <div className="filter-bar insurance-filter-bar">
@@ -425,11 +528,58 @@ export default function InsurancePage() {
               }}
               className="filter-pills"
             />
+            <div className="filter-controls">
+              <label className="search-field">
+                <span className="sr-only">Search policies</span>
+                <input
+                  type="search"
+                  className="input"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search policies…"
+                  aria-label="Search policies"
+                />
+              </label>
+              <label className="status-select-wrap insurance-status-select">
+                <span className="sr-only">Policy status</span>
+                <select
+                  className="input"
+                  value={statusFilter}
+                  onChange={(event) => {
+                    setStatusFilter(event.target.value as PolicyStatusFilter);
+                    setNotice(null);
+                  }}
+                  aria-label="Filter policies by status"
+                >
+                  {POLICY_STATUS_FILTERS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {hasFilters && (
+                <button
+                  type="button"
+                  className="btn-quiet btn-sm"
+                  onClick={resetFilters}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
 
           {filtered.length === 0 ? (
             <div className="card empty-card">
-              <EmptyState title={emptyTitle}>{emptyBody}</EmptyState>
+              <EmptyState title={emptyTitle}>
+                <p>{emptyBody}</p>
+                {hasFilters && (
+                  <button type="button" className="btn-outline btn-sm" onClick={resetFilters}>
+                    Reset filters
+                  </button>
+                )}
+              </EmptyState>
             </div>
           ) : (
             <>
@@ -460,7 +610,15 @@ export default function InsurancePage() {
                       return (
                         <tr key={policy.id}>
                           <td>
-                            <div className="table-primary-text">{policy.name}</div>
+                            <div className="table-primary-text">
+                              <button
+                                type="button"
+                                className="policy-name-btn"
+                                onClick={() => openDetails(policy)}
+                              >
+                                {policy.name}
+                              </button>
+                            </div>
                             <div className="table-secondary-text">
                               {policy.policy_no ? `Policy ${policy.policy_no}` : 'No policy number'}
                               {policy.owner ? ` · ${policy.owner}` : ''}
@@ -524,7 +682,15 @@ export default function InsurancePage() {
                     <div className="mobile-card policy-mobile-card" key={policy.id}>
                       <div className="mobile-card-row">
                         <div className="mobile-card-main">
-                          <div className="mobile-card-title">{policy.name}</div>
+                          <div className="mobile-card-title">
+                            <button
+                              type="button"
+                              className="policy-name-btn"
+                              onClick={() => openDetails(policy)}
+                            >
+                              {policy.name}
+                            </button>
+                          </div>
                           <div className="mobile-card-meta">
                             {[policy.insurer, policyCategoryLabel(policy.category), policy.policy_no]
                               .filter(Boolean)
@@ -578,6 +744,129 @@ export default function InsurancePage() {
           )}
         </>
       ) : null}
+
+      <Sheet
+        open={Boolean(selectedPolicy)}
+        title={selectedPolicy ? selectedPolicy.name : 'Policy details'}
+        onClose={() => setSelectedPolicyId(null)}
+      >
+        {selectedPolicy && (() => {
+          const annual = annualPremium(selectedPolicy);
+          const due = selectedPolicy.next_due_on ? relativeDue(selectedPolicy.next_due_on) : null;
+          return (
+            <div className="policy-detail-sheet">
+              <div className="policy-detail-badges">
+                <span className="policy-detail-category">
+                  {policyCategoryLabel(selectedPolicy.category)}
+                </span>
+                <span
+                  className={`status-pill ${
+                    selectedPolicy.status === 'active' ? 'status-active' : 'status-muted'
+                  }`}
+                >
+                  {statusLabel(selectedPolicy.status)}
+                </span>
+                {due && (
+                  <span className={`policy-detail-due due-${due.tone}`}>{due.text}</span>
+                )}
+              </div>
+
+              <dl className="policy-detail-grid">
+                <div className="policy-detail-item">
+                  <dt>Insurer</dt>
+                  <dd>{selectedPolicy.insurer || <span className="muted">Not set</span>}</dd>
+                </div>
+                <div className="policy-detail-item">
+                  <dt>Policy number</dt>
+                  <dd className="fig">{selectedPolicy.policy_no || <span className="muted">Not set</span>}</dd>
+                </div>
+                <div className="policy-detail-item">
+                  <dt>Covered</dt>
+                  <dd>{selectedPolicy.covered || <span className="muted">Not set</span>}</dd>
+                </div>
+                <div className="policy-detail-item">
+                  <dt>Family member</dt>
+                  <dd>{selectedPolicy.owner || <span className="muted">Unassigned</span>}</dd>
+                </div>
+                <div className="policy-detail-item">
+                  <dt>Premium</dt>
+                  <dd>
+                    {selectedPolicy.premium_paise > 0 ? (
+                      <>
+                        <div className="fig strong">{formatInr(selectedPolicy.premium_paise)}</div>
+                        {selectedPolicy.frequency !== 'annual' && (
+                          <div className="policy-detail-sub fig">
+                            {formatInr(annual)} / year
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <span className="muted">Not set</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="policy-detail-item">
+                  <dt>Frequency</dt>
+                  <dd>{frequencyLabel(selectedPolicy.frequency)}</dd>
+                </div>
+                <div className="policy-detail-item">
+                  <dt>Next due date</dt>
+                  <dd>
+                    {selectedPolicy.next_due_on ? (
+                      <>
+                        <div className="fig">{formatShortDate(selectedPolicy.next_due_on)}</div>
+                        {due && (
+                          <div className={`policy-detail-sub due-${due.tone}`}>{due.text}</div>
+                        )}
+                      </>
+                    ) : (
+                      <span className="muted">Not set</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="policy-detail-item">
+                  <dt>Status</dt>
+                  <dd>{statusLabel(selectedPolicy.status)}</dd>
+                </div>
+              </dl>
+
+              {actionError && <ErrorNote message={actionError} />}
+
+              <div className="policy-detail-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void markPaid(selectedPolicy)}
+                  disabled={busyId !== null || selectedPolicy.premium_paise <= 0}
+                >
+                  <IconCheck size={16} /> Record premium paid
+                </button>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => startEdit(selectedPolicy)}
+                >
+                  <IconEdit size={16} /> Edit policy
+                </button>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => openDocuments(selectedPolicy)}
+                >
+                  <IconFileText size={16} /> Documents
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={() => requestDelete(selectedPolicy)}
+                >
+                  <IconTrash size={16} /> Delete policy
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Sheet>
 
       <Sheet
         open={Boolean(documentsPolicy)}

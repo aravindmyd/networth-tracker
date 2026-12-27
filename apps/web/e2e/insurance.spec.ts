@@ -1,7 +1,8 @@
 import { E2E_NAME, expect, test, uniqueSuffix } from './support';
 
-test('create an insurance policy and mark the premium paid to advance renewal', async ({ page }) => {
+test('create an insurance policy, view details, filter, and mark the premium paid to advance renewal', async ({ page }) => {
   const policyName = `E2E Life ${uniqueSuffix()}`;
+  const policyNumber = `E2E-POL-${uniqueSuffix()}`;
   await page.goto('/insurance');
   await expect(page.getByRole('heading', { name: 'Insurance' })).toBeVisible();
   await page.getByRole('button', { name: 'Add policy' }).first().click();
@@ -12,7 +13,7 @@ test('create an insurance policy and mark the premium paid to advance renewal', 
   await page.locator('#policy-name').fill(policyName);
   await page.locator('#policy-owner').selectOption(E2E_NAME);
   await page.locator('#policy-insurer').fill('E2E Insurance');
-  await page.locator('#policy-number').fill(`E2E-POL-${uniqueSuffix()}`);
+  await page.locator('#policy-number').fill(policyNumber);
   await page.locator('#policy-covered').fill(E2E_NAME);
   await page.locator('#policy-premium').fill('12000');
   await page.locator('#policy-frequency').selectOption('annual');
@@ -23,6 +24,24 @@ test('create an insurance policy and mark the premium paid to advance renewal', 
   const row = page.locator('.insurance-table tbody tr').filter({ hasText: policyName });
   await expect(row).toBeVisible();
   await expect(row).toContainText('15 Jan 2090');
+
+  // Filter by search and reset.
+  const search = page.getByRole('searchbox', { name: 'Search policies' });
+  await search.fill(policyNumber);
+  await expect(row).toBeVisible();
+  await search.fill('no-such-policy-xyz');
+  await expect(page.getByText('No policies match your search')).toBeVisible();
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(row).toBeVisible();
+
+  // Open focused policy details sheet and verify key fields + actions.
+  await row.getByRole('button', { name: policyName, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: policyName });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('E2E Insurance');
+  await expect(dialog).toContainText(policyNumber);
+  await expect(dialog).toContainText('Family member');
+  await dialog.getByRole('button', { name: 'Close dialog' }).click();
 
   await page.getByRole('button', { name: `Actions for ${policyName}` }).first().click();
   await page.getByRole('menuitem', { name: 'Mark premium paid' }).click();
