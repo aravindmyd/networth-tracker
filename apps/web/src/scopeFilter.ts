@@ -19,13 +19,7 @@ export function isScopeFilteredPath(pathname: string): boolean {
   return SCOPED_PATHS.has(normalizePath(pathname));
 }
 
-/** Scope chips and banners only make sense where the household filter changes page data. */
-export function isScopeChipVisible(pathname: string): boolean {
-  return isScopeFilteredPath(pathname);
-}
-
 export interface ScopeBannerState {
-  mode: 'active' | 'inactive';
   badge: string;
   message: string;
 }
@@ -45,7 +39,6 @@ export function describeScopeBanner(
 
   const scopeLabel = viewName ? `${viewName} combined` : `${name}’s share`;
   return {
-    mode: 'active',
     badge: `Viewing: ${scopeLabel}`,
     message: 'Showing figures filtered to this scope.',
   };

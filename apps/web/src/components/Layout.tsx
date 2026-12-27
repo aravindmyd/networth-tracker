@@ -15,7 +15,6 @@ import { useOwnerFilter } from '../ownerFilter';
 import { searchShortcutLabel } from '../searchPalette';
 import {
   describeScopeBanner,
-  isScopeChipVisible,
   isScopeFilteredPath,
   SCOPED_PAGES_LABEL,
 } from '../scopeFilter';
@@ -147,7 +146,7 @@ export function Layout() {
   const activeOwners = owners.filter((item) => item.active);
   const isFiltered = Boolean(owner || view);
   const scopeSupported = isScopeFilteredPath(location.pathname);
-  const showHouseholdChip = isScopeChipVisible(location.pathname) && !isFiltered;
+  const showHouseholdChip = scopeSupported && !isFiltered;
   const scopeBanner = describeScopeBanner(location.pathname, owner, view?.name ?? null);
   const wealthActive = NAV_GROUPS.find((group) => group.id === 'wealth')!.items.some((item) =>
     isNavHrefActive(item.to, location),
@@ -560,12 +559,7 @@ export function Layout() {
 
         <main ref={mainRef} id="main-content" className="main" tabIndex={-1}>
           {scopeBanner && (
-            <div
-              className={`scope-banner ${
-                scopeBanner.mode === 'active' ? 'is-active' : 'is-inactive'
-              }`}
-              role="status"
-            >
+            <div className="scope-banner is-active" role="status">
               <div className="scope-banner-body">
                 <span className="scope-banner-badge">{scopeBanner.badge}</span>
                 <span className="scope-banner-text">{scopeBanner.message}</span>
@@ -575,7 +569,7 @@ export function Layout() {
                 className="scope-banner-reset"
                 onClick={() => setOwner(null)}
               >
-                {scopeBanner.mode === 'active' ? 'Reset to Household' : 'Switch to Household'}
+                Reset to Household
               </button>
             </div>
           )}
@@ -602,7 +596,7 @@ export function Layout() {
         </Link>
         <button
           type="button"
-          className={`mnav-item mnav-add${addOpen ? ' current' : ''}`}
+          className={`mnav-item mnav-add-btn${addOpen ? ' current' : ''}`}
           onClick={() => {
             setNotifOpen(false);
             setUserMenuOpen(false);

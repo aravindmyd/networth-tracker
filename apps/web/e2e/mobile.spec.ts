@@ -86,7 +86,18 @@ test('mobile header keeps household selector readable with one search control at
         (elements) => elements.filter((element) => element.getClientRects().length > 0).length,
       );
     expect(visibleSearchControls).toBe(1);
-    await expect(page.getByRole('button', { name: /^Notifications/ })).toBeVisible();
+    const notifButton = page.getByRole('button', { name: /^Notifications/ });
+    await expect(notifButton).toBeVisible();
+    const headerBottom = await page
+      .locator('.topbar')
+      .evaluate((element) => element.getBoundingClientRect().bottom);
+    await notifButton.click();
+    const notifPanel = page.getByRole('dialog', { name: 'Notifications' });
+    await expect(notifPanel).toBeVisible();
+    const panelBox = await notifPanel.boundingBox();
+    expect(panelBox?.y ?? 0).toBeGreaterThanOrEqual(headerBottom);
+    await page.keyboard.press('Escape');
+    await expect(notifPanel).toBeHidden();
     const accountButton = page.getByRole('button', { name: 'Account menu' });
     await expect(accountButton).toBeVisible();
     const accountBox = await accountButton.boundingBox();
@@ -134,6 +145,14 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(bottomNav.getByRole('link', { name: 'Activity' })).toBeVisible();
   await expect(bottomNav.getByRole('button', { name: 'More' })).toBeVisible();
   await expect(bottomNav.getByRole('link', { name: 'Insurance' })).toHaveCount(0);
+  const navWidths = await bottomNav
+    .locator('.mnav-item')
+    .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().width));
+  expect(navWidths).toHaveLength(5);
+  expect(navWidths[2]).toBeGreaterThan(60);
+  for (const width of navWidths) {
+    expect(Math.abs(width - navWidths[2])).toBeLessThanOrEqual(1);
+  }
   await expect(page.locator('.sidebar')).toBeHidden();
   await assertNoHorizontalOverflow(page, 'mobile dashboard');
 
