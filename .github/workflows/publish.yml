@@ -37,8 +37,10 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-') }}
             type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=main,enable={{is_default_branch}}
             type=sha
       - uses: docker/build-push-action@v7
         with:
@@ -101,15 +103,17 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-') }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=main,enable={{is_default_branch}}
             type=sha
           labels: |
             org.opencontainers.image.title=Wealth Tracker
             org.opencontainers.image.description=Self-hosted, mobile-first household net-worth ledger
             org.opencontainers.image.source=https://github.com/aravindmyd/networth-tracker
             org.opencontainers.image.url=https://hub.docker.com/r/aravindmdy/wealth-tracker
+            org.opencontainers.image.documentation=https://github.com/aravindmyd/networth-tracker#readme
             org.opencontainers.image.licenses=MIT
       - name: Build and push Docker Hub image
         if: steps.gate.outputs.enabled == 'true'
@@ -124,5 +128,13 @@ jobs:
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
             org.opencontainers.image.source=https://github.com/aravindmyd/networth-tracker
             org.opencontainers.image.url=https://hub.docker.com/r/aravindmdy/wealth-tracker
+            org.opencontainers.image.documentation=https://github.com/aravindmyd/networth-tracker#readme
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=publish-dockerhub
           cache-to: type=gha,mode=max,scope=publish-dockerhub
+      - name: Sync Docker Hub repository metadata
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: python3 scripts/update_dockerhub_metadata.py --namespace aravindmdy --repository wealth-tracker

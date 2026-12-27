@@ -15,7 +15,7 @@ Chosen technologies and current implementation notes.
 | Email | Resend-compatible API via `httpx` (optional) | reminder digests and password-reset links when `WT_EMAIL_API_KEY` is configured; skipped gracefully when blank |
 | Deps/env | `uv` | `pyproject.toml` + `uv.lock` (includes async `redis`; `fakeredis[lua]` dev/test fake); `.env` / `WT_*` env vars |
 | Task runner | `just` | `Justfile` (all recipes have plain-command equivalents) |
-| Packaging | Docker multi-stage image + Python wheel/sdist (Hatch) | wheel bundles built SPA + migrations; `wealth-tracker` CLI; `linux/amd64` container images published to GHCR and (after maintainer Docker Hub repo/secrets setup) Docker Hub, which is the Compose default once published |
+| Packaging | Docker multi-stage image + Python wheel/sdist (Hatch) | wheel bundles built SPA + migrations; `wealth-tracker` CLI; `linux/amd64` container images published to GHCR and (after maintainer Docker Hub repo/secrets setup) Docker Hub, the Compose default; release-oriented tags (`latest` stable release, `X.Y.Z`/`X.Y`, `main`, `sha-*`) and synced Docker Hub description |
 | Self-hosting | Docker Compose: app + PostgreSQL 16 + Redis 7 + Caddy HTTPS | `docker-compose.yml` (Redis holds ephemeral rate-limit counters; no volume/port), `docker-compose.build.yml` (local/arm64 build override), `install.sh`, bootstrap/backup/restore scripts, GHCR + conditional Docker Hub image workflows |
 | Tests | `pytest` + `pytest-asyncio` + `httpx` | unit (domain) + integration (API/services/MCP/security/packaging) |
 | Lint/types | `ruff` + `mypy` + `tsc --noEmit` | CI runs all three plus wheel/Docker builds |

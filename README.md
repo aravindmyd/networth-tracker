@@ -59,13 +59,23 @@
 
 ### Pull from Docker Hub
 
-Once the maintainer setup below is complete and `.github/workflows/publish.yml` has completed its first successful Docker Hub push, pull the public image:
+Pull the public image:
 
 ```bash
 docker pull aravindmdy/wealth-tracker:latest
 ```
 
-The image is published at [hub.docker.com/r/aravindmdy/wealth-tracker](https://hub.docker.com/r/aravindmdy/wealth-tracker) (`latest` tracks `main`; `v*` git tags add image tags `X.Y.Z`, `X.Y` and `sha-*` and never overwrite `latest`) and is mirrored to GHCR at `ghcr.io/aravindmyd/networth-tracker`. Until the Docker Hub repository/image exists, use the GHCR mirror or build locally. The Docker Compose stack below defaults to Docker Hub (`aravindmdy/wealth-tracker`); if that image is not yet pullable, set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, use `docker-compose.build.yml`, or use the installer (which falls back to GHCR and then a local source build). The pull-count and version badges above are live dynamic shields.io metrics that populate only after the first publish; no pull or popularity numbers are claimed here.
+The image is published at [hub.docker.com/r/aravindmdy/wealth-tracker](https://hub.docker.com/r/aravindmdy/wealth-tracker) and mirrored to GHCR at `ghcr.io/aravindmyd/networth-tracker`. Tags follow release-oriented best practice:
+
+| Tag | Meaning |
+|---|---|
+| `latest` | **Latest stable release** — moves only on stable, non-prerelease `vX.Y.Z` git tags |
+| `X.Y.Z` | Exact release version (e.g. `0.1.0`, no leading `v`) |
+| `X.Y` | Latest stable patch in that minor line (e.g. `0.1`) |
+| `main` | Latest development build from the `main` branch (`main` tracks the default branch; may be unstable) |
+| `sha-<short>` | Commit-pinned image for rollback/reproducibility |
+
+Prerelease tags such as `vX.Y.Z-rc1` publish only their exact semver version and never move `latest` or `X.Y`. The Docker Compose stack defaults to Docker Hub (`aravindmdy/wealth-tracker:latest`). To follow unreleased commits set `WT_VERSION=main`; if the registry is unavailable set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, use `docker-compose.build.yml`, or use the installer (which falls back to GHCR and then a local source build). The pull-count and version badges above are live dynamic shields.io metrics; no pull or popularity numbers are claimed here.
 
 ### Option 1 — Automated installer (recommended)
 
@@ -143,14 +153,14 @@ Database migrations run automatically on app startup. Data lives in Docker volum
 
 ## Container image publishing (maintainers)
 
-`.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` to GHCR on pushes to `main` (`latest`, `sha-*`) and `v*` tags (semver tags, `sha-*`), and — once the setup below is complete — mirrors the same image to Docker Hub as `aravindmdy/wealth-tracker`. Both metadata steps set `flavor: latest=false`, so `latest` is only pushed by default-branch builds and a `v*` tag never moves `latest` backwards. Images are built for `linux/amd64` only; arm64 hosts (for example a 64-bit Raspberry Pi) must use the local source build (`docker-compose.build.yml`) until multi-arch publishing is tested. The GHCR job only uses the built-in `GITHUB_TOKEN` and stays independent. The Docker Hub job checks credentials in a gate step and is skipped (with a summary notice) when credentials are missing, so main builds do not fail before setup. Until the Docker Hub repository exists and the first push succeeds, the Compose default Docker Hub image is not yet pullable; use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` or a source build in the meantime.
+`.github/workflows/publish.yml` publishes `ghcr.io/aravindmyd/networth-tracker` to GHCR and mirrors the same tags to Docker Hub as `aravindmdy/wealth-tracker`. Pushes to `main` publish `main` + `sha-*` only; stable `vX.Y.Z` tags publish `X.Y.Z`, `X.Y`, `sha-*` and move `latest`; prerelease `vX.Y.Z-*` tags publish only their exact semver version. Both metadata steps set `flavor: latest=false` so metadata-action never auto-adds `latest`, and `latest` comes only from an explicit stable-tag rule. Images are built for `linux/amd64` only; arm64 hosts (for example a 64-bit Raspberry Pi) must use the local source build (`docker-compose.build.yml`) until multi-arch publishing is tested. The GHCR job only uses the built-in `GITHUB_TOKEN` and stays independent. The Docker Hub job checks credentials in a gate step and is skipped (with a summary notice) when credentials are missing; when enabled it also syncs the Docker Hub short/full description from `docs/DOCKERHUB_SHORT_DESCRIPTION.txt` and `docs/DOCKERHUB.md` after pushing the image.
 
-One-time Docker Hub setup (maintainer action outside the repository):
+Docker Hub setup and release flow (maintainer):
 
-1. Create the **public** Docker Hub repository `aravindmdy/wealth-tracker` (pushes do not create repositories automatically).
-2. Create a Docker Hub personal access token with push access to that repository: **Read & Write** (or `Read, Write, Delete` where scopes are split so `latest`/existing tags can be replaced); no account/admin scope is required.
-3. Add repository secrets `DOCKERHUB_USERNAME` (`aravindmyd`) and `DOCKERHUB_TOKEN` (the token) under GitHub **Settings → Secrets and variables → Actions**. Never commit tokens or echo them in workflow logs.
-4. Push to `main` or a `v*` tag and verify both jobs; the Docker Hub pull-count/version badges only show live data after the image is publicly available.
+1. Create or confirm the **public** Docker Hub repository `aravindmdy/wealth-tracker` (the first successful push can auto-create it; verify visibility is public).
+2. Create a Docker Hub personal access token with **Read & Write** access to that repository; no account/admin scope is required.
+3. Add `DOCKERHUB_USERNAME` (`aravindmdy`) under GitHub **Settings → Secrets and variables → Actions** as a repository secret or variable, and add `DOCKERHUB_TOKEN` (the token) as a repository **secret**. Never commit tokens or echo them in workflow logs.
+4. Push/merge to `main`, then cut releases with annotated git tags (`git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0`, plus a GitHub Release). Verify both image jobs, the Docker Hub tags (`latest`, `X.Y.Z`, `X.Y`, `main`, `sha-*`) and the synced repository description; pull-count/version badges populate from live shield metrics.
 
 See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#container-publishing-ghcr--docker-hub) for workflow details and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for registry/image overrides.
 

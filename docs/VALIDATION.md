@@ -8,7 +8,7 @@ How to build, run and verify each milestone. Keep this file updated as features 
 just check       # ruff + mypy + pytest + OpenAPI/type sync + SPA tests/build
 just lint        # ruff check .
 just typecheck   # mypy src
-just test        # pytest -q  → currently 671 passed
+just test        # pytest -q  → currently 675 passed
 just test-cov    # coverage report
 just package     # wheel + sdist (bundles SPA + migrations)
 just ui-check-api  # Node-only: generated API types match committed openapi.json
@@ -16,7 +16,7 @@ just ui-generate-api  # regenerate OpenAPI snapshot + generated TypeScript from 
 just e2e         # Playwright browser E2E against built single-port app (temp SQLite)
 ```
 
-Current combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44 + review fixes): **671 passed** (`pytest -q`), `ruff check
+Current combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44/#83 + review fixes): **675 passed** (`pytest -q`), `ruff check
 src tests` clean, `mypy src` clean (81 source files), `npm run typecheck` clean (app + E2E TS), `npm run build`
 clean (only the existing chunk-size advisory), `git diff --check` clean, `npm run
 test:navigation` passes (4 Node tests), `npm run test:sw` passes (14 Node tests), `npm run
@@ -37,7 +37,7 @@ feature checks run.
 
 The feature sections below are **historical branch checkpoints** recorded on the branch that
 added each feature; they were based on different baselines, so their test counts are not
-cumulative or contradictory. The current combined baseline is **671 passed** (plus 4
+cumulative or contradictory. The current combined baseline is **675 passed** (plus 4
 navigation, 14 SW, 12 chart, 23 donut, 10 real-estate, 9 asset-class, 6 member-ledger,
 11 asset-summary, 10 deposit and 5 API-contract Node tests = 104 Node tests, and 14
 Playwright browser E2E tests).
@@ -1216,6 +1216,18 @@ changes):
   `aravindmdy/wealth-tracker` repository (if Docker Hub does not auto-create it) and provide
   the token secret before the first publish.
 
+### Docker Hub metadata and release tag scheme validation (2026-12-27, issue #83)
+
+Actual results after adding Docker Hub description sync, release-oriented tag rules
+(`latest` on stable releases, `main` on default branch, `X.Y.Z`/`X.Y`/`sha-*`) and docs/test
+updates (no backend runtime or migration changes):
+
+- `.venv/bin/ruff check src tests scripts/update_dockerhub_metadata.py` — all checks passed.
+- `.venv/bin/mypy src` — success, no issues found in 81 source files.
+- `.venv/bin/pytest -q` — **675 passed** (671 baseline + 4 new Docker Hub metadata tests in `tests/integration/test_dockerhub_metadata.py`); focused `test_docker_publish.py`, `test_dockerhub_metadata.py`, `test_packaging.py` — **17 passed**.
+- `python scripts/update_dockerhub_metadata.py --dry-run` — validated the maintained files (`77-char description`, `4089-char full description`) without network access; `py_compile` passed.
+- `git diff --check` — clean. No frontend/API runtime or migration/schema changes (Alembic head unchanged `d2e8f4a1c6b9`, 15 revisions/26 tables). Frontend typecheck/build/Node/E2E were not rerun for this workflow/docs/script change; the Docker Hub publish workflow step and live metadata sync, the annotated `v0.1.0` release tag/version tags and Docker Hub badge data are not verified in this sandbox.
+
 ### Loan payment editing / prepayment reversal validation (2026-12-26, issue #29)
 
 Actual results after adding arbitrary payment/prepayment edit + reversal with deterministic
@@ -1880,8 +1892,8 @@ Implemented and checked on 2026-12-26 (SQLite in-memory integration tests; no li
 browser E2E in this sandbox):
 
 - Historical checkpoint at the OAuth milestone: 319 tests passed (`pytest -q`); current
-  combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44 +
-  review fixes) is **671 passed**. `ruff check src tests` clean, `mypy src` clean (81 source
+  combined baseline (verified 2026-12-27 after issues #64/#70/#37/#35/#39/#71/#33/#46/#31/#38/#44/#83 +
+  review fixes) is **675 passed**. `ruff check src tests` clean, `mypy src` clean (81 source
   files), `npm run typecheck` and `npm run build` clean for `apps/web`, `npm run
   test:navigation` (4 Node tests), `npm run test:sw` (14 Node tests), `test:chart` (12 Node
   tests), `test:donut` (23 Node tests), `test:realestate` (10 Node tests), `test:classes`

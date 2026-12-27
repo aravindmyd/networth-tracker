@@ -53,12 +53,12 @@ external reverse proxy or debugging; **browsers should use the HTTPS URL**.
 > (`docker-compose.build.yml`); the installer falls back to a source build if no image can be
 > pulled. Multi-arch/QEMU publishing is not enabled yet.
 >
-> **Docker Hub availability:** `docker-compose.yml` defaults to Docker Hub
-> (`aravindmdy/wealth-tracker`), which is pullable only after the maintainer creates the
-> public Docker Hub repository, adds `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` secrets and the
-> first `publish.yml` run succeeds (see the README maintainer setup). Until then, use
-> `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for the GHCR mirror or the source-build
-> overlay; the installer falls back automatically.
+> **Docker Hub availability:** `docker-compose.yml` defaults to the public Docker Hub
+> image (`aravindmdy/wealth-tracker:latest`, the latest stable release). If Docker Hub is
+> unavailable or the image cannot be pulled, use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker`
+> for the GHCR mirror or the source-build overlay; the installer falls back automatically.
+> To follow unreleased development commits instead of stable releases, set
+> `WT_VERSION=main` (see README maintainer setup/release tags).
 
 ### Option 1 — Automated installer (recommended)
 
@@ -108,12 +108,12 @@ docker compose logs -f app caddy
 
 Open **<https://localhost:8443>** and accept Caddy's local certificate warning once.
 
-`docker compose up -d` pulls `aravindmdy/wealth-tracker:latest` from Docker Hub by default
-once that image has been published (maintainer setup). If the Docker Hub image is not yet
-available, add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to `.env` to use the GHCR
-mirror, or use the source-build option below. Set `WT_VERSION` to pin a tag such as `0.1.0`
-(no leading `v`; git tag `v0.1.0` publishes image tag `0.1.0`; default `latest`). You can
-pre-pull with `docker pull aravindmdy/wealth-tracker:latest` after the first publish.
+`docker compose up -d` pulls `aravindmdy/wealth-tracker:latest` (the latest stable release)
+from Docker Hub by default. Pin an exact release with `WT_VERSION=0.1.0` (no leading `v`; a
+`v0.1.0` git tag publishes `0.1.0`, `0.1`, `sha-*` and moves `latest`), follow unreleased
+development with `WT_VERSION=main`, or use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for
+the GHCR mirror/source build if Docker Hub is unavailable. Pre-pull with
+`docker pull aravindmdy/wealth-tracker:latest`.
 
 **Useful commands:**
 
@@ -256,7 +256,7 @@ services). Never commit `.env`. Key options for the home-lab stack:
 | `WT_APP_PORT` | `8000` | Loopback-only raw app port (`127.0.0.1:8000`) |
 | `WT_TLS_INTERNAL` | empty | Set `1` to force Caddy's internal CA for private/LAN hostnames |
 | `WT_IMAGE` | `aravindmdy/wealth-tracker` | Container image repository (no tag) pulled by `docker-compose.yml`; defaults to Docker Hub, pullable after maintainer repository/secrets setup and a successful publish. Set `ghcr.io/aravindmyd/networth-tracker` to use the GHCR mirror or another registry/mirror. `docker-compose.build.yml` overrides it for local source builds. |
-| `WT_VERSION` | `latest` | Image tag appended to `WT_IMAGE`. `latest` is published only by default-branch builds; a git tag `vX.Y.Z` publishes image tag `X.Y.Z` (no leading `v` in `WT_VERSION`; pin `WT_VERSION=0.1.0`) plus `X.Y` and `sha-*` tags. Existing `.env` files without `WT_IMAGE` now pull from Docker Hub on the next update; add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to stay on GHCR. |
+| `WT_VERSION` | `latest` | Image tag appended to `WT_IMAGE`. `latest` is the latest stable release and moves only on stable `vX.Y.Z` tags; `main` tracks the default branch (development, may be unstable); stable release tags publish `X.Y.Z`, `X.Y`, `sha-*` and move `latest`, while prerelease `vX.Y.Z-*` tags publish only their exact semver version. Pin `WT_VERSION=0.1.0` (no leading `v`; default `latest`). Existing `.env` files without `WT_IMAGE` pull from Docker Hub on the next update; add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to stay on GHCR. |
 | `WT_SECRET_KEY` | generated | ≥32 random chars (required in production) |
 | `POSTGRES_USER` / `POSTGRES_DB` | `wealth` / `wealthtracker` | Database role/name |
 | `POSTGRES_PASSWORD` | generated | Database password (keep in sync; bootstrap/installer handles it) |
@@ -359,9 +359,10 @@ docker compose pull && docker compose up -d
 docker compose logs -f app
 ```
 
-The default image-based upgrade pulls `aravindmdy/wealth-tracker` from Docker Hub once
-published; set `WT_IMAGE` in `.env` to use GHCR (or another mirror) and `WT_VERSION` to pin
-an image release such as `0.1.0` (no leading `v`).
+The default image-based upgrade pulls the latest stable `aravindmdy/wealth-tracker`
+release from Docker Hub; set `WT_IMAGE` in `.env` to use GHCR (or another mirror) and
+`WT_VERSION` to pin an image release such as `0.1.0` (no leading `v`) or track development
+with `WT_VERSION=main`.
 
 **Source build (`docker-compose.build.yml` / `just up`):**
 
