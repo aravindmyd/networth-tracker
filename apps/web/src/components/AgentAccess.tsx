@@ -762,7 +762,7 @@ export function AgentAccessSection({
       </div>
       ) : (
         <p className="hint agent-note">
-          REST agent tokens can be created and managed by household owners only.
+          REST agent tokens can be created and managed by household admins only.
         </p>
       )}
 

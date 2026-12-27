@@ -40,7 +40,7 @@ function busyLabelFor(target: ConfirmTarget): string {
 
 function confirmLabelFor(target: ConfirmTarget): string {
   if (target.kind === 'role') {
-    return target.role === 'owner' ? 'Make owner' : 'Make member';
+    return target.role === 'owner' ? 'Make household admin' : 'Make standard member';
   }
   if (target.kind === 'deactivate') return 'Deactivate';
   if (target.kind === 'reactivate') return 'Reactivate';
@@ -51,8 +51,8 @@ function confirmLabelFor(target: ConfirmTarget): string {
 function confirmTitleFor(target: ConfirmTarget): string {
   if (target.kind === 'role') {
     return target.role === 'owner'
-      ? `Make ${target.user.email} an owner?`
-      : `Change ${target.user.email} to member?`;
+      ? `Make ${target.user.email} a household admin?`
+      : `Change ${target.user.email} to standard member?`;
   }
   if (target.kind === 'deactivate') return `Deactivate ${target.user.email}?`;
   if (target.kind === 'reactivate') return `Reactivate ${target.user.email}?`;
@@ -86,8 +86,8 @@ export function MembersAccessSection({ isOwner }: { isOwner: boolean }) {
       <section className="section" id="members">
         <h2 className="serif" tabIndex={-1}>Members &amp; access</h2>
         <p className="section-intro muted">
-          Each person in this household has their own sign-in account and shares the same ledger.
-          Only household owners can invite members or change roles and access.
+          Each person with sign-in access has their own login account and shares the same
+          household ledger. Only household admins can invite users or change access roles.
         </p>
         <p className="muted">
           You can manage your own password, sessions and MCP OAuth grants in the sections below.
@@ -211,7 +211,7 @@ function OwnerMembersAccess() {
     try {
       if (target.kind === 'role') {
         const updated = await api.updateHouseholdUser(target.user.id, { role: target.role });
-        setNotice(`${updated.email} is now ${roleLabel(updated.role).toLowerCase()}.`);
+        setNotice(`${updated.email} is now a ${roleLabel(updated.role).toLowerCase()}.`);
         if (target.user.id === currentUser?.id) {
           // Refresh AuthContext so owner-only UI hides immediately after self-demotion.
           await refresh();
@@ -260,10 +260,11 @@ function OwnerMembersAccess() {
         Members &amp; access
       </h2>
       <p className="section-intro muted">
-        Invite family members so each person gets their own sign-in account in this household.
-        Members share the household ledger and day-to-day financial tools; owners also manage
-        household settings, invites, roles, backups and agent access. Invite links are
-        single-use and only a hash is stored on the server.
+        Invite people who need their own login account for this household. Standard members share
+        the household ledger and day-to-day financial tools; household admins also manage
+        household settings, invites, access roles, backups and agent access. (Family members
+        for allocating assets and loans are managed separately in Family members and do not need
+        a login.) Invite links are single-use and only a hash is stored on the server.
       </p>
 
       {notice && <Notice>{notice}</Notice>}
@@ -312,7 +313,7 @@ function OwnerMembersAccess() {
       )}
 
       <form className="card form members-invite-form" onSubmit={handleCreateInvite} noValidate>
-        <h3 className="serif form-subhead">Invite a member</h3>
+        <h3 className="serif form-subhead">Invite a user</h3>
         <div className="form-grid members-invite-fields">
           <Field
             label="Email"
@@ -336,7 +337,7 @@ function OwnerMembersAccess() {
               disabled={inviteBusy}
             />
           </Field>
-          <Field label="Role" htmlFor="member-invite-role">
+          <Field label="Access role" htmlFor="member-invite-role">
             <select
               id="member-invite-role"
               className="input"
@@ -346,8 +347,8 @@ function OwnerMembersAccess() {
               }
               disabled={inviteBusy}
             >
-              <option value="member">Member — shared ledger access</option>
-              <option value="owner">Owner — also manages household and members</option>
+              <option value="member">Standard member — shared ledger access</option>
+              <option value="owner">Household admin — also manages settings, access and backups</option>
             </select>
           </Field>
         </div>
@@ -413,16 +414,16 @@ function OwnerMembersAccess() {
                       }
                       title={
                         member.role === 'owner' && member.active && activeOwners <= 1
-                          ? 'At least one active owner is required'
+                          ? 'At least one active household admin is required'
                           : undefined
                       }
                       aria-label={
                         nextRole === 'owner'
-                          ? `Make ${member.email} an owner`
-                          : `Make ${member.email} a member`
+                          ? `Make ${member.email} a household admin`
+                          : `Make ${member.email} a standard member`
                       }
                     >
-                      {nextRole === 'owner' ? 'Make owner' : 'Make member'}
+                      {nextRole === 'owner' ? 'Make household admin' : 'Make standard member'}
                     </button>
                     {member.active ? (
                       <button
@@ -438,7 +439,7 @@ function OwnerMembersAccess() {
                           isSelf
                             ? 'You cannot deactivate your own account'
                             : lastActiveOwner
-                              ? 'At least one active owner is required'
+                              ? 'At least one active household admin is required'
                               : undefined
                         }
                         aria-label={`Deactivate ${member.email}`}

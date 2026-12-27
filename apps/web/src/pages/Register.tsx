@@ -151,7 +151,7 @@ export default function RegisterPage() {
           </Link>
         </p>
         <p className="auth-alt">
-          Invited to an existing household? Open the invite link an owner shared with you
+          Invited to an existing household? Open the invite link a household admin shared with you
           instead of creating a new household.
         </p>
       </div>

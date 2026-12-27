@@ -4547,7 +4547,7 @@ export function EditAssetForm({
   const ownershipStatusMessage = singleUnassigned
     ? 'Unassigned — household net worth includes this asset; member views exclude it.'
     : ownershipInvalid
-      ? 'Choose a household owner and a whole-number share from 1 to 100 for each row.'
+      ? 'Choose a family member and a whole-number share from 1 to 100 for each row.'
       : ownershipTotal === 100
         ? 'Total: 100% — fully allocated.'
         : ownershipTotal < 100
@@ -4629,7 +4629,7 @@ export function EditAssetForm({
     for (let index = 0; index < ownerRows.length; index++) {
       const row = ownerRows[index];
       if (row.owner.trim() === '') {
-        setError('Choose a household owner for each ownership row, or mark the asset unassigned.');
+        setError('Choose a family member for each ownership row, or mark the asset unassigned.');
         const id = ownerSelectId(index);
         window.requestAnimationFrame(() => document.getElementById(id)?.focus());
         return null;
@@ -5069,7 +5069,7 @@ export function EditAssetForm({
             return (
               <div className="ownership-row" key={row.key}>
                 <Field
-                  label={ownerRows.length === 1 ? 'Owner' : `Owner ${index + 1}`}
+                  label={ownerRows.length === 1 ? 'Family member' : `Family member ${index + 1}`}
                   htmlFor={ownerId}
                 >
                   <select
@@ -5111,7 +5111,7 @@ export function EditAssetForm({
                 <button
                   type="button"
                   className="btn-quiet ownership-remove"
-                  aria-label={`Remove owner ${index + 1}`}
+                  aria-label={`Remove family member ${index + 1}`}
                   onClick={() => removeOwnerRow(index)}
                   disabled={busy || rowUnassigned}
                 >

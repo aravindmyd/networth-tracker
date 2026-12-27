@@ -59,7 +59,7 @@ test('owner invites a member, member gets separate login, owner deactivates them
     await expect(fresh.page.getByRole('heading', { name: 'Assets' })).toBeVisible();
     await fresh.page.goto('/settings#members');
     const memberSettings = fresh.page.locator('#members');
-    await expect(memberSettings).toContainText('Only household owners can invite members');
+    await expect(memberSettings).toContainText('Only household admins can invite users');
     await expect(memberSettings.getByRole('button', { name: 'Create invite' })).toHaveCount(0);
 
     await fresh.page.goto('/settings#owners');
@@ -69,12 +69,12 @@ test('owner invites a member, member gets separate login, owner deactivates them
 
     await fresh.page.goto('/settings#import-export');
     await expect(fresh.page.locator('#import-export')).toContainText(
-      'Only household owners can export backups or import data.',
+      'Only household admins can export backups or import data.',
     );
 
     await fresh.page.goto('/settings#agent');
     await expect(fresh.page.locator('#agent')).toContainText(
-      'REST agent tokens can be created and managed by household owners only.',
+      'REST agent tokens can be created and managed by household admins only.',
     );
     expectNoPageDiagnostics(fresh.diagnostics, 'member accept flow');
 

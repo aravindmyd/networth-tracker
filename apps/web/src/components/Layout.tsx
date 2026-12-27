@@ -447,7 +447,7 @@ export function Layout() {
                     <IconSettings size={16} /> Settings
                   </Link>
                   <Link to="/settings#views" className="user-panel-item" role="menuitem">
-                    <IconAssets size={16} /> Manage household views
+                    <IconAssets size={16} /> Manage custom views
                   </Link>
                   <button
                     type="button"

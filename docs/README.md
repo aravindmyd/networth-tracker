@@ -27,6 +27,7 @@ This page indexes the detailed documentation.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | High-level architecture, request lifecycle, data model map, frontend and deployment topology |
 | [TECH_STACK.md](TECH_STACK.md) | Chosen technologies, implementation notes and repository layout |
 | [LLD.md](LLD.md) | Detailed low-level design: domain rules, data model, endpoint and MCP catalogues, jobs, error handling and roadmap |
+| [GLOSSARY.md](GLOSSARY.md) | Terminology glossary: Household, Family member, Custom view, Login account and Access roles |
 | [DESIGN_GUIDE.md](DESIGN_GUIDE.md) | Clean blue Inter design system (type, colour, spacing, components) |
 | [CHANGELOG.md](../CHANGELOG.md) | Release history |
 

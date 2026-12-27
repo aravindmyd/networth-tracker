@@ -315,8 +315,8 @@ export function sourceLabel(source: string): string {
 }
 
 const ROLE_LABELS: Record<string, string> = {
-  owner: 'Owner',
-  member: 'Member',
+  owner: 'Household admin',
+  member: 'Standard member',
   admin: 'Admin',
   viewer: 'Viewer',
 };
