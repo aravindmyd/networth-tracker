@@ -17,7 +17,6 @@ import { XirrHint } from '../components/InfoHint';
 import { formatDonutShare } from '../donutChart';
 import {
   IconAssets,
-  IconCalendar,
   IconCreditCard,
   IconHistory,
   IconInsurance,
@@ -25,6 +24,7 @@ import {
   IconTrendingUp,
   IconWallet,
 } from '../components/icons';
+import { UpcomingGroups } from '../components/UpcomingList';
 import {
   EmptyState,
   ErrorBlock,
@@ -48,6 +48,7 @@ import {
   assetGroupForClass,
   assetGroupLabelForClass,
 } from '../labels';
+import { countUpcomingAttention, UPCOMING_DAYS } from '../upcoming';
 import { useOwnerFilter } from '../ownerFilter';
 import { snapshotChartState } from '../snapshotState';
 import { useApi } from '../useApi';
@@ -102,47 +103,6 @@ function comparisonFor(
   };
 }
 
-const UPCOMING_DAYS = 30;
-
-const UPCOMING_GROUPS = ['Overdue', 'Next 7 days', 'Next 30 days'] as const;
-type UpcomingGroup = (typeof UPCOMING_GROUPS)[number];
-
-const UPCOMING_KIND_LABELS: Record<UpcomingItem['kind'], string> = {
-  emi: 'EMI',
-  insurance_premium: 'Insurance premium',
-  loan_maturity: 'Loan maturity',
-  gold_loan_maturity: 'Gold loan closing',
-};
-
-function upcomingGroup(item: UpcomingItem): UpcomingGroup | null {
-  if (item.overdue) return 'Overdue';
-  if (item.days_until <= 7) return 'Next 7 days';
-  if (item.days_until <= 30) return 'Next 30 days';
-  return null;
-}
-
-function upcomingDueLabel(item: UpcomingItem): string {
-  if (item.days_until < 0) {
-    const days = Math.abs(item.days_until);
-    return `Overdue by ${days} ${days === 1 ? 'day' : 'days'}`;
-  }
-  if (item.days_until === 0) return 'Due today';
-  if (item.days_until === 1) return 'Due tomorrow';
-  return `Due in ${item.days_until} days`;
-}
-
-function upcomingIcon(kind: UpcomingItem['kind']) {
-  if (kind === 'insurance_premium') return <IconInsurance size={16} />;
-  if (kind === 'emi') return <IconCreditCard size={16} />;
-  return <IconCalendar size={16} />;
-}
-
-function upcomingHref(item: UpcomingItem): string | null {
-  if (item.loan_id !== null) return `/loans/${item.loan_id}`;
-  if (item.policy_id !== null) return '/insurance';
-  return null;
-}
-
 function ComingUpCard({
   viewingOwner,
   viewingView,
@@ -155,13 +115,7 @@ function ComingUpCard({
     [],
   );
   const activeFilter = viewingOwner ?? viewingView?.name ?? null;
-  const visibleItems = items ? items.filter((item) => upcomingGroup(item) !== null) : null;
-  const groups = visibleItems
-    ? UPCOMING_GROUPS.map((label) => ({
-        label,
-        items: visibleItems.filter((item) => upcomingGroup(item) === label),
-      })).filter((group) => group.items.length > 0)
-    : [];
+  const visibleCount = items ? countUpcomingAttention(items).total : null;
 
   return (
     <section className="card coming-up-card" aria-labelledby="coming-up-title">
@@ -173,8 +127,8 @@ function ComingUpCard({
             {activeFilter
               ? `Whole household (${activeFilter} filter not applied)`
               : 'Whole household'}
-            {visibleItems && visibleItems.length > 0
-              ? ` · ${visibleItems.length} ${visibleItems.length === 1 ? 'item' : 'items'}`
+            {visibleCount !== null && visibleCount > 0
+              ? ` · ${visibleCount} ${visibleCount === 1 ? 'item' : 'items'}`
               : ''}
           </p>
         </div>
@@ -185,67 +139,13 @@ function ComingUpCard({
         </p>
       )}
       {error && <ErrorBlock message={error} onRetry={reload} />}
-      {visibleItems && visibleItems.length === 0 && (
+      {visibleCount === 0 && (
         <EmptyState title="Nothing due soon">
           No unpaid EMIs, insurance premiums or loan maturities are due in the next{' '}
           {UPCOMING_DAYS} days or overdue.
         </EmptyState>
       )}
-      {visibleItems && visibleItems.length > 0 && (
-        <div className="upcoming-groups">
-          {groups.map((group) => (
-            <div className="upcoming-group" key={group.label}>
-              <h3 className="upcoming-group-title">{group.label}</h3>
-              <ul className="upcoming-list">
-                {group.items.map((item, index) => {
-                  const href = upcomingHref(item);
-                  const content = (
-                    <>
-                      <span
-                        className={`upcoming-icon${item.overdue ? ' upcoming-icon-overdue' : ''}`}
-                        aria-hidden="true"
-                      >
-                        {upcomingIcon(item.kind)}
-                      </span>
-                      <span className="upcoming-main">
-                        <span className="upcoming-title">{item.title}</span>
-                        <span className="upcoming-meta">
-                          <span>{UPCOMING_KIND_LABELS[item.kind]}</span>
-                          {' · '}
-                          <span>{formatShortDate(item.due_date)}</span>
-                          {' · '}
-                          <span className={item.overdue ? 'upcoming-overdue-text' : undefined}>
-                            {upcomingDueLabel(item)}
-                          </span>
-                        </span>
-                      </span>
-                      {item.amount_paise !== null && (
-                        <span className="upcoming-amount fig">
-                          {formatInr(item.amount_paise)}
-                        </span>
-                      )}
-                    </>
-                  );
-                  return (
-                    <li
-                      key={`${item.kind}-${item.source_id}-${item.due_date}-${index}`}
-                      className="upcoming-item"
-                    >
-                      {href ? (
-                        <Link to={href} className="upcoming-row">
-                          {content}
-                        </Link>
-                      ) : (
-                        <div className="upcoming-row">{content}</div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
+      {items && visibleCount !== null && visibleCount > 0 && <UpcomingGroups items={items} />}
     </section>
   );
 }

@@ -11,6 +11,12 @@ import {
   isScopeFilteredPath,
   SCOPED_PAGES_LABEL,
 } from '../scopeFilter';
+import {
+  countUpcomingAttention,
+  UPCOMING_DAYS,
+  upcomingBadgeAriaLabel,
+  type UpcomingAttentionCounts,
+} from '../upcoming';
 import { useApi } from '../useApi';
 import {
   IconAssets,
@@ -108,6 +114,12 @@ export function Layout() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [dueCounts, setDueCounts] = useState<UpcomingAttentionCounts>({
+    total: 0,
+    overdue: 0,
+    next7: 0,
+    next30: 0,
+  });
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const notifBtnRef = useRef<HTMLButtonElement>(null);
@@ -130,6 +142,22 @@ export function Layout() {
     setUserMenuOpen(false);
     setSearchOpen(false);
   }, [location.pathname, location.search, location.hash]);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .listUpcoming(UPCOMING_DAYS)
+      .then((items) => {
+        if (!alive) return;
+        setDueCounts(countUpcomingAttention(items));
+      })
+      .catch(() => {
+        // Keep the bell unobtrusive if offline or unauthenticated.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [location.pathname]);
 
   // Move focus to the new page content on client-side navigation and reset scroll.
   useEffect(() => {
@@ -371,7 +399,7 @@ export function Layout() {
                 ref={notifBtnRef}
                 type="button"
                 className={`topbar-icon${notifOpen ? ' is-open' : ''}`}
-                aria-label="Notifications"
+                aria-label={upcomingBadgeAriaLabel(dueCounts)}
                 aria-haspopup="dialog"
                 aria-expanded={notifOpen}
                 onClick={() => {
@@ -380,6 +408,14 @@ export function Layout() {
                 }}
               >
                 <IconBell size={19} />
+                {dueCounts.total > 0 && (
+                  <span
+                    className={`notif-badge${dueCounts.overdue > 0 ? ' is-overdue' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {dueCounts.total > 99 ? '99+' : dueCounts.total}
+                  </span>
+                )}
               </button>
               {notifOpen && (
                 <NotificationsPanel onNavigate={() => setNotifOpen(false)} />

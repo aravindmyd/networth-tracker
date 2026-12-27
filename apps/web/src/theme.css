@@ -1082,6 +1082,7 @@ kbd {
 }
 
 .topbar-icon {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1102,6 +1103,27 @@ kbd {
 .topbar-icon.is-open {
   background: var(--surface-soft);
   color: var(--primary);
+}
+
+.notif-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.notif-badge.is-overdue {
+  background: var(--negative);
 }
 
 .avatar-btn {
@@ -5926,6 +5948,10 @@ a.reminder-row:hover .reminder-title {
 
 .reminder-list.is-compact .reminder-summary {
   display: none;
+}
+
+.notifications-page .card + .card {
+  margin-top: 16px;
 }
 
 .notifications-page .reminder-row {
