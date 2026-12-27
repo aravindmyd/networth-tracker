@@ -307,7 +307,8 @@ EOF
     export COMPOSE_PROJECT_NAME
     CURL_TLS_FLAGS="-k"
     BASE_URL="https://localhost:$https_port"
-    password="SmokePass#2026"
+    # Must not contain the email local part ("smoke") or the account name.
+    password="LedgerVault#2026"
     email="smoke@example.test"
 
     log "starting Compose stack ($WT_SMOKE_PROJECT)"

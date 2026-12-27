@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from wealthtracker.auth.passwords import validate_password_strength
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -1112,6 +1114,14 @@ def test_smoke_compose_local_happy_path_copies_alert_and_runs_backup_restore(tmp
     assert any(" start app" in line for line in calls)
     leftovers = list(tmp_parent.glob("wealthtracker-smoke.*"))
     assert len(leftovers) == 1
+    register_payload = json.loads(
+        (leftovers[0] / "responses" / "register.json").read_text()
+    )
+    validate_password_strength(
+        register_payload["password"],
+        email=register_payload["email"],
+        name=register_payload["name"],
+    )
     scripts_dir = leftovers[0] / "scripts"
     assert sorted(path.name for path in scripts_dir.iterdir()) == [
         "alert.sh",
