@@ -546,11 +546,12 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   and `v*` tags (no pull-request or untrusted inputs), defaults to `contents: read`, and
   grants `packages: write` only to the GHCR job using `GITHUB_TOKEN`. Runs are serialized
   per ref without cancelling in-progress publishes (`cancel-in-progress: false`) and each
-  job times out after 30 minutes. The independent Docker Hub job uses repository secrets
-  `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` only via step-level env on its gate step and
-  login step (never job-level env, literals or `if:` expressions); the gate writes
-  `enabled=true|false` to `$GITHUB_OUTPUT` and a skip notice/summary when either secret is
-  missing, and all later steps are guarded by `steps.gate.outputs.enabled == 'true'`.
+  job times out after 30 minutes. The independent Docker Hub job uses repository
+  credentials (`DOCKERHUB_USERNAME` as a secret or variable, plus the secret-only
+  `DOCKERHUB_TOKEN`) only via step-level env on its gate step and login step (never
+  job-level env, literals or `if:` expressions); the gate writes `enabled=true|false` to
+  `$GITHUB_OUTPUT` and a skip notice/summary when either credential is missing, and all
+  later steps are guarded by `steps.gate.outputs.enabled == 'true'`.
   Checkouts disable persisted credentials. Both metadata steps set `flavor: latest=false` so
   `v*` tags cannot retag `latest`. Live Docker Hub publishing and repository secrets are not
   verified in this sandbox; see

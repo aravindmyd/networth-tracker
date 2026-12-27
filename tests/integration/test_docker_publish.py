@@ -11,11 +11,11 @@ import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
-DOCKER_HUB_IMAGE = "aravindmyd/wealth-tracker"
+DOCKER_HUB_IMAGE = "aravindmdy/wealth-tracker"
 GHCR_IMAGE = "ghcr.io/aravindmyd/networth-tracker"
 GATE_GUARD = "steps.gate.outputs.enabled == 'true'"
 SECRET_ENV = {
-    "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}",
+    "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}",
     "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
 }
 
@@ -140,8 +140,10 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     ]
     for step in env_steps:
         assert step["env"] == SECRET_ENV
-    # Each Docker Hub secret reference appears only in the gate and login step env.
+    # Username may come from a secret or variable; the token must be a secret.
+    # Each reference appears only in the gate and login step env.
     assert raw.count("secrets.DOCKERHUB_USERNAME") == 2
+    assert raw.count("vars.DOCKERHUB_USERNAME") == 2
     assert raw.count("secrets.DOCKERHUB_TOKEN") == 2
 
     # Secrets are not allowed in `if:` expressions and action pins use release tags.
@@ -178,7 +180,7 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     for label in (
         "org.opencontainers.image.title=Wealth Tracker",
         "org.opencontainers.image.source=https://github.com/aravindmyd/networth-tracker",
-        "org.opencontainers.image.url=https://hub.docker.com/r/aravindmyd/wealth-tracker",
+        "org.opencontainers.image.url=https://hub.docker.com/r/aravindmdy/wealth-tracker",
         "org.opencontainers.image.licenses=MIT",
     ):
         assert label in meta["with"]["labels"]
@@ -199,12 +201,12 @@ def test_compose_defaults_to_docker_hub_and_supports_ghcr_override():
     compose = _yaml(PROJECT_ROOT / "docker-compose.yml")
     app = compose["services"]["app"]
     image = app["image"]
-    assert image == "${WT_IMAGE:-aravindmyd/wealth-tracker}:${WT_VERSION:-latest}"
+    assert image == "${WT_IMAGE:-aravindmdy/wealth-tracker}:${WT_VERSION:-latest}"
     assert "WT_IMAGE" not in app["environment"]
     assert "WT_VERSION" not in app["environment"]
 
-    assert _resolve_image(image, {}) == "aravindmyd/wealth-tracker:latest"
-    assert _resolve_image(image, {"WT_VERSION": "0.1.0"}) == "aravindmyd/wealth-tracker:0.1.0"
+    assert _resolve_image(image, {}) == "aravindmdy/wealth-tracker:latest"
+    assert _resolve_image(image, {"WT_VERSION": "0.1.0"}) == "aravindmdy/wealth-tracker:0.1.0"
     assert _resolve_image(image, {"WT_IMAGE": GHCR_IMAGE}) == f"{GHCR_IMAGE}:latest"
     assert _resolve_image(image, {"WT_IMAGE": GHCR_IMAGE, "WT_VERSION": "0.1.0"}) == f"{GHCR_IMAGE}:0.1.0"
 
@@ -224,7 +226,7 @@ def test_compose_defaults_to_docker_hub_and_supports_ghcr_override():
 def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
     installer = (PROJECT_ROOT / "install.sh").read_text(encoding="utf-8")
     for needle in (
-        'DEFAULT_IMAGE="aravindmyd/wealth-tracker"',
+        'DEFAULT_IMAGE="aravindmdy/wealth-tracker"',
         'GHCR_IMAGE="ghcr.io/aravindmyd/networth-tracker"',
         "WT_IMAGE=${WT_IMAGE:-$DEFAULT_IMAGE}",
         'set_env_value .env WT_IMAGE "$GHCR_IMAGE"',
@@ -267,7 +269,7 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         "Docker Hub availability",
         "no leading `v`",
         "preserved on re-runs",
-        "WT_IMAGE=aravindmyd/wealth-tracker",
+        "WT_IMAGE=aravindmdy/wealth-tracker",
     ):
         assert needle in deployment, needle
     configuration = (PROJECT_ROOT / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")
@@ -333,7 +335,7 @@ def test_installer_env_value_and_set_env_value_helpers(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text(
         "# WT_IMAGE=comment-must-stay\n"
-        "WT_IMAGE=aravindmyd/wealth-tracker\n"
+        "WT_IMAGE=aravindmdy/wealth-tracker\n"
         "WT_IMAGE_EXTRA=keep\n"
         'WT_VERSION="first"\n'
         "WT_VERSION=second\n",
@@ -341,7 +343,7 @@ def test_installer_env_value_and_set_env_value_helpers(tmp_path):
     )
     env_file.chmod(0o600)
 
-    assert run("env_value", env_file, "WT_IMAGE") == "aravindmyd/wealth-tracker\n"
+    assert run("env_value", env_file, "WT_IMAGE") == "aravindmdy/wealth-tracker\n"
     assert run("env_value", env_file, "WT_VERSION") == "second\n"
     assert run("env_value", env_file, "MISSING") == ""
     assert run("env_value", tmp_path / "missing.env", "WT_IMAGE") == ""
@@ -350,7 +352,7 @@ def test_installer_env_value_and_set_env_value_helpers(tmp_path):
     text = env_file.read_text(encoding="utf-8")
     assert "# WT_IMAGE=comment-must-stay" in text
     assert "WT_IMAGE_EXTRA=keep" in text
-    assert "WT_IMAGE=aravindmyd/wealth-tracker" not in text
+    assert "WT_IMAGE=aravindmdy/wealth-tracker" not in text
     assert sum(line.startswith("WT_IMAGE=") for line in text.splitlines()) == 1
     assert "WT_IMAGE=ghcr.io/aravindmyd/networth-tracker" in text
     assert env_file.stat().st_mode & 0o777 == 0o600

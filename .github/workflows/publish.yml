@@ -60,7 +60,7 @@ jobs:
       - name: Check Docker Hub credentials
         id: gate
         env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
@@ -86,7 +86,7 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         uses: docker/login-action@v4
         env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         with:
           registry: docker.io
@@ -97,7 +97,7 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         uses: docker/metadata-action@v5
         with:
-          images: aravindmyd/wealth-tracker
+          images: aravindmdy/wealth-tracker
           flavor: |
             latest=false
           tags: |
@@ -109,7 +109,7 @@ jobs:
             org.opencontainers.image.title=Wealth Tracker
             org.opencontainers.image.description=Self-hosted, mobile-first household net-worth ledger
             org.opencontainers.image.source=https://github.com/aravindmyd/networth-tracker
-            org.opencontainers.image.url=https://hub.docker.com/r/aravindmyd/wealth-tracker
+            org.opencontainers.image.url=https://hub.docker.com/r/aravindmdy/wealth-tracker
             org.opencontainers.image.licenses=MIT
       - name: Build and push Docker Hub image
         if: steps.gate.outputs.enabled == 'true'
@@ -123,6 +123,6 @@ jobs:
           annotations: |
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
             org.opencontainers.image.source=https://github.com/aravindmyd/networth-tracker
-            org.opencontainers.image.url=https://hub.docker.com/r/aravindmyd/wealth-tracker
+            org.opencontainers.image.url=https://hub.docker.com/r/aravindmdy/wealth-tracker
           cache-from: type=gha,scope=publish-dockerhub
           cache-to: type=gha,mode=max,scope=publish-dockerhub

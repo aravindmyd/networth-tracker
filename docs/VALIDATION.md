@@ -1083,7 +1083,7 @@ only consumed on Dashboard and its actions reuse the existing Assets `?category=
 
 ### Docker Hub publishing & badges validation (2026-12-26, issue #58, follows GHCR workflow #48)
 
-Actual results after adding Docker Hub publishing (`aravindmyd/wealth-tracker`) alongside the
+Actual results after adding Docker Hub publishing (`aravindmdy/wealth-tracker`) alongside the
 existing GHCR workflow, switching the default Compose image to Docker Hub via `WT_IMAGE`/
 `WT_VERSION`, adding installer GHCR/source fallbacks and README Docker Hub badges/setup docs
 (no backend or migration changes):
@@ -1097,7 +1097,7 @@ existing GHCR workflow, switching the default Compose image to Docker Hub via `W
   Docker Hub jobs (no `needs`), default `contents: read` with `packages: write` only on GHCR,
   30-minute timeout on both jobs, `cancel-in-progress: false` so publishes are not partially
   cancelled, GHCR login/metadata/build retained (`latest` on default branch, semver, `sha`,
-  `linux/amd64`), Docker Hub login/push via `docker.io`, `aravindmyd/wealth-tracker` `latest`
+  `linux/amd64`), Docker Hub login/push via `docker.io`, `aravindmdy/wealth-tracker` `latest`
   on the default branch plus semver/`major.minor`/`sha-*` tags, `flavor: latest=false` on
   **both** metadata steps (so semver tags never auto-add/retag `latest`), OCI labels and
   `org.opencontainers.image.version` manifest annotation, `linux/amd64`, no job-level
@@ -1125,12 +1125,29 @@ existing GHCR workflow, switching the default Compose image to Docker Hub via `W
 - **Not verified here:** Docker daemon/image build/push, live Docker Hub or GHCR publishing,
   Docker Hub repository existence, repository secrets, tag overwrite behavior, pull-count/
   version badge data (dynamic shields.io metrics) or arm64 execution. The public Docker Hub
-  repository `aravindmyd/wealth-tracker` and `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository
+  repository `aravindmdy/wealth-tracker` and `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository
   secrets must be created by a maintainer; until then the Compose Docker Hub default is not
   pullable (use `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` or a source build), the Docker
   Hub job is skipped by design with a summary notice, and GHCR/CI continue. Images are
   intentionally `linux/amd64` only (arm64/QEMU is deferred; use `docker-compose.build.yml` on
   arm64 hosts).
+
+### Docker Hub namespace and credential fix validation (2026-12-27, issue #80)
+
+Actual results after correcting the Docker Hub namespace to `aravindmdy/wealth-tracker`
+(GitHub/GHCR references unchanged) and allowing `DOCKERHUB_USERNAME` from a repository secret
+or variable while keeping `DOCKERHUB_TOKEN` secret-only (no backend runtime or migration
+changes):
+
+- `.venv/bin/ruff check src tests` — all checks passed.
+- `.venv/bin/mypy src` — success, no issues found in 81 source files.
+- `.venv/bin/pytest -q` — **668 passed** (`tests/integration/test_docker_publish.py` and `tests/integration/test_packaging.py` updated for the `aravindmdy/wealth-tracker` namespace and `secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME` expression; focused rerun **13 passed**).
+- `git diff --check` — clean. No frontend/API runtime, migration or schema changes; migration head remains `d2e8f4a1c6b9` (15 revisions, 26 application tables). Frontend typecheck/build/Node suites and Playwright E2E were not rerun for this docs/workflow/test-only change in the worktree; the final branch runs them with the rest of the publish verification.
+- **Not verified here:** live Docker Hub repository creation/push, repository secret/variable
+  values in Actions, or pull-count/version badge data. The workflow still skips cleanly when
+  either credential is missing; the maintainer must create the public
+  `aravindmdy/wealth-tracker` repository (if Docker Hub does not auto-create it) and provide
+  the token secret before the first publish.
 
 ### Loan payment editing / prepayment reversal validation (2026-12-26, issue #29)
 

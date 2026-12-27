@@ -12,7 +12,7 @@ see [`DEVELOPMENT.md`](DEVELOPMENT.md); for every setting see [`CONFIGURATION.md
 
 | Service | Image | Role |
 |---|---|---|
-| `app` | `aravindmyd/wealth-tracker:latest` | FastAPI REST API + MCP server + built React SPA on port 8000 (Docker Hub default once published via maintainer setup; override `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for the GHCR mirror or build from source) |
+| `app` | `aravindmdy/wealth-tracker:latest` | FastAPI REST API + MCP server + built React SPA on port 8000 (Docker Hub default once published via maintainer setup; override `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for the GHCR mirror or build from source) |
 | `db` | `postgres:16-alpine` | PostgreSQL database (persistent volume) |
 | `redis` | `redis:7-alpine` | Ephemeral shared rate-limit store (no volume or published port; 64 MiB maxmemory + allkeys-lru eviction; not required for backups) |
 | `caddy` | `caddy:2-alpine` | HTTPS reverse proxy with automatic certificates |
@@ -54,7 +54,7 @@ external reverse proxy or debugging; **browsers should use the HTTPS URL**.
 > pulled. Multi-arch/QEMU publishing is not enabled yet.
 >
 > **Docker Hub availability:** `docker-compose.yml` defaults to Docker Hub
-> (`aravindmyd/wealth-tracker`), which is pullable only after the maintainer creates the
+> (`aravindmdy/wealth-tracker`), which is pullable only after the maintainer creates the
 > public Docker Hub repository, adds `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` secrets and the
 > first `publish.yml` run succeeds (see the README maintainer setup). Until then, use
 > `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` for the GHCR mirror or the source-build
@@ -75,9 +75,9 @@ The interactive installer:
 - generates fresh `WT_SECRET_KEY`, `POSTGRES_PASSWORD` and `WT_MCP_AUTH_TOKEN` secrets and
   writes `.env` with mode `600` (an existing `.env` is preserved on re-runs, except `WT_IMAGE`
   is updated to the GHCR mirror if the Docker Hub pull fails and the GHCR fallback succeeds;
-  the installer logs this and how to switch back with `WT_IMAGE=aravindmyd/wealth-tracker`);
+  the installer logs this and how to switch back with `WT_IMAGE=aravindmdy/wealth-tracker`);
 - downloads `docker-compose.yml` and the application source, pulls the Docker Hub image
-  (`aravindmyd/wealth-tracker`) when available, falls back to the GHCR mirror
+  (`aravindmdy/wealth-tracker`) when available, falls back to the GHCR mirror
   (`ghcr.io/aravindmyd/networth-tracker`) and then to building locally if no image can be pulled;
 - starts the stack, waits for `/health`, and prints the URL, MCP token and management commands.
 
@@ -108,12 +108,12 @@ docker compose logs -f app caddy
 
 Open **<https://localhost:8443>** and accept Caddy's local certificate warning once.
 
-`docker compose up -d` pulls `aravindmyd/wealth-tracker:latest` from Docker Hub by default
+`docker compose up -d` pulls `aravindmdy/wealth-tracker:latest` from Docker Hub by default
 once that image has been published (maintainer setup). If the Docker Hub image is not yet
 available, add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to `.env` to use the GHCR
 mirror, or use the source-build option below. Set `WT_VERSION` to pin a tag such as `0.1.0`
 (no leading `v`; git tag `v0.1.0` publishes image tag `0.1.0`; default `latest`). You can
-pre-pull with `docker pull aravindmyd/wealth-tracker:latest` after the first publish.
+pre-pull with `docker pull aravindmdy/wealth-tracker:latest` after the first publish.
 
 **Useful commands:**
 
@@ -255,7 +255,7 @@ services). Never commit `.env`. Key options for the home-lab stack:
 | `WT_HTTPS_PORT` | `8443` | Host port mapped to Caddy HTTPS (`443` for public ACME domains) |
 | `WT_APP_PORT` | `8000` | Loopback-only raw app port (`127.0.0.1:8000`) |
 | `WT_TLS_INTERNAL` | empty | Set `1` to force Caddy's internal CA for private/LAN hostnames |
-| `WT_IMAGE` | `aravindmyd/wealth-tracker` | Container image repository (no tag) pulled by `docker-compose.yml`; defaults to Docker Hub, pullable after maintainer repository/secrets setup and a successful publish. Set `ghcr.io/aravindmyd/networth-tracker` to use the GHCR mirror or another registry/mirror. `docker-compose.build.yml` overrides it for local source builds. |
+| `WT_IMAGE` | `aravindmdy/wealth-tracker` | Container image repository (no tag) pulled by `docker-compose.yml`; defaults to Docker Hub, pullable after maintainer repository/secrets setup and a successful publish. Set `ghcr.io/aravindmyd/networth-tracker` to use the GHCR mirror or another registry/mirror. `docker-compose.build.yml` overrides it for local source builds. |
 | `WT_VERSION` | `latest` | Image tag appended to `WT_IMAGE`. `latest` is published only by default-branch builds; a git tag `vX.Y.Z` publishes image tag `X.Y.Z` (no leading `v` in `WT_VERSION`; pin `WT_VERSION=0.1.0`) plus `X.Y` and `sha-*` tags. Existing `.env` files without `WT_IMAGE` now pull from Docker Hub on the next update; add `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` to stay on GHCR. |
 | `WT_SECRET_KEY` | generated | ≥32 random chars (required in production) |
 | `POSTGRES_USER` / `POSTGRES_DB` | `wealth` / `wealthtracker` | Database role/name |
@@ -359,7 +359,7 @@ docker compose pull && docker compose up -d
 docker compose logs -f app
 ```
 
-The default image-based upgrade pulls `aravindmyd/wealth-tracker` from Docker Hub once
+The default image-based upgrade pulls `aravindmdy/wealth-tracker` from Docker Hub once
 published; set `WT_IMAGE` in `.env` to use GHCR (or another mirror) and `WT_VERSION` to pin
 an image release such as `0.1.0` (no leading `v`).
 
@@ -439,7 +439,7 @@ See [`SECURITY.md`](SECURITY.md) for the full security model and production chec
 | Browser warns certificate is invalid | Expected on `localhost`/internal CA until you accept or trust `caddy-root.crt` (see above). |
 | Login appears to succeed but returns to sign-in over `http://` | Secure cookies require HTTPS; use the Caddy HTTPS URL or a TLS reverse proxy. |
 | `docker compose up` fails: port already allocated | Another service owns the port; change `WT_HTTPS_PORT` in `.env` (e.g. `9443`) or `WT_APP_PORT`, or use an external reverse proxy and start only `app db`. |
-| `docker compose pull` fails for the app image | The Docker Hub repo/image may not exist yet, Docker Hub may be unavailable/rate-limited, or network access failed; the installer falls back to the GHCR mirror (`ghcr.io/aravindmyd/networth-tracker`, updated in `.env` with a log line) and then to a local source build. Manually set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, switch back with `WT_IMAGE=aravindmyd/wealth-tracker`, or use `docker-compose.build.yml` (required on arm64 hosts). |
+| `docker compose pull` fails for the app image | The Docker Hub repo/image may not exist yet, Docker Hub may be unavailable/rate-limited, or network access failed; the installer falls back to the GHCR mirror (`ghcr.io/aravindmyd/networth-tracker`, updated in `.env` with a log line) and then to a local source build. Manually set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`, switch back with `WT_IMAGE=aravindmdy/wealth-tracker`, or use `docker-compose.build.yml` (required on arm64 hosts). |
 | Caddy keeps retrying ACME / no certificate for a domain | DNS not pointing at the host, port 443 not reachable from the internet, `WT_HTTPS_PORT` not `443`, or `WT_DOMAIN` typo. For private/LAN hostnames set `WT_TLS_INTERNAL=1`. |
 | `app` unhealthy / DB connection errors | Check `docker compose ps` and `docker compose logs db`; the app waits for a healthy DB. Verify `.env` `POSTGRES_PASSWORD` still matches `WT_DATABASE_URL` if you changed it manually. |
 | App fails startup or `/health` returns `503` after the rate-limit store was up | The configured shared rate-limit store (`WT_RATE_LIMIT_REDIS_URL`, Compose `redis` service) is unreachable/timing out. Startup eagerly pings it and `/health` fails closed (`503`, status `unavailable`); runtime rate-limited endpoints also return `503` "Rate limiting is temporarily unavailable". Check `docker compose ps`/`logs redis app` and `.env` URL (no query/fragment, numeric DB path). Fix/restore Redis, or set `WT_RATE_LIMIT_REDIS_URL=` explicitly blank only for a single-worker deployment. |

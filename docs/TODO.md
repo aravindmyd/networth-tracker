@@ -700,9 +700,10 @@ and does not trust client-provided household ids for OAuth calls (static fallbac
   test (e.g. spin up app+db+Caddy or app+db with healthcheck) where feasible; verify
   restore-from-backup procedure; document PostgreSQL major-upgrade path.
 - [ ] **Docker Hub publishing setup** (maintainer action outside code; issue #58, follow-up
-  to GHCR workflow #48): create the public Docker Hub repository `aravindmyd/wealth-tracker`,
+  to GHCR workflow #48): create the public Docker Hub repository `aravindmdy/wealth-tracker`,
   create a push-scoped personal access token (**Read & Write**, or `Read, Write, Delete`
-  where split) and add repository secrets `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`; then verify
+  where split) and add `DOCKERHUB_USERNAME` (repository secret or variable) plus
+  `DOCKERHUB_TOKEN` (repository secret); then verify
   the first `publish.yml` Docker Hub run/tags and that the README pull-count/version badges
   populate. The workflow skips Docker Hub cleanly while secrets are absent; live publish,
   secrets and badge data were not verified in the development sandbox.
