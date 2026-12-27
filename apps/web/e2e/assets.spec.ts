@@ -49,7 +49,11 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await expect(page.getByRole('heading', { name: homeName, exact: true })).toBeVisible();
   await expect(page.locator('.detail-big')).toHaveText('₹2,00,000');
   await expect(page.locator('.ownership-summary')).toContainText(`${E2E_NAME} 100%`);
+  await expect(page.locator('.detail-card')).toHaveCount(5);
 
+  await page.locator('.detail-card', { hasText: 'Property rate' }).click();
+  await expect(page).toHaveURL(/#property-rate$/);
+  await expect(page.getByRole('heading', { name: 'Property rate' })).toBeVisible();
   await page.locator('#real-estate-rate').fill('250');
   await page.locator('#real-estate-rate-date').fill('2021-01-01');
   await page.locator('#real-estate-rate-note').fill('E2E broker rate');
@@ -59,9 +63,11 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await expect(page.getByText('₹250/sq.ft').first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit asset' }).click();
+  await expect(page).toHaveURL(/#edit$/);
   await expect(page.getByRole('heading', { name: 'Edit asset' })).toBeVisible();
   await page.locator('#edit-asset-name').fill(updatedName);
   await page.locator('section.panel form').getByRole('button', { name: 'Save changes' }).click();
+  await expect(page).toHaveURL(/\/assets\/\d+$/);
   await expect(page.locator('.notice')).toContainText(`${updatedName} updated.`);
   await expect(page.getByRole('heading', { name: updatedName, exact: true })).toBeVisible();
   await expect(page.locator('.detail-big')).toHaveText('₹2,50,000');

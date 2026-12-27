@@ -31,7 +31,10 @@ test('create a stocks investment account and manage its member ledger', async ({
   await expect(page).toHaveURL(/\/assets\/\d+$/);
   await expect(page.getByRole('heading', { name: invName, exact: true })).toBeVisible();
   await expect(page.locator('.detail-big')).toHaveText('₹50,000');
+  await expect(page.locator('.detail-card')).toHaveCount(7);
 
+  await page.locator('.detail-card', { hasText: 'By family member' }).click();
+  await expect(page).toHaveURL(/#members$/);
   await expect(page.getByRole('heading', { name: 'By family member' })).toBeVisible();
   await expect(
     page.getByRole('tablist', { name: 'Family member investment sub-ledgers' }),
@@ -40,6 +43,9 @@ test('create a stocks investment account and manage its member ledger', async ({
   await expect(page.locator('#investment-member-panel')).toContainText(E2E_NAME);
   await expect(page.locator('#investment-member-panel')).toContainText('₹50,000');
 
+  await page.getByRole('link', { name: 'Asset overview' }).click();
+  await page.locator('.detail-card', { hasText: 'Investment statement' }).click();
+  await expect(page).toHaveURL(/#investment-statement$/);
   const statement = page.getByRole('region', { name: 'Investment account statement' });
   await expect(statement).toBeVisible();
 
@@ -75,7 +81,7 @@ test('create a stocks investment account and manage its member ledger', async ({
   ).toBeVisible();
   await expect(statement).toContainText('E2E redemption');
 
-  const assetId = Number(page.url().split('/').pop());
+  const assetId = Number(new URL(page.url()).pathname.split('/').pop());
   const summary = await apiGetJson<InvestmentSummaryDto>(
     page,
     `/api/v1/assets/${assetId}/investment`,
@@ -92,6 +98,9 @@ test('create a stocks investment account and manage its member ledger', async ({
   expect(ledgers.members[0].transactions).toHaveLength(4);
   expect(ledgers.reconciliation.reconciles).toBe(true);
 
+  await page.getByRole('link', { name: 'Asset overview' }).click();
+  await page.locator('.detail-card', { hasText: 'Monthly investment' }).click();
+  await expect(page).toHaveURL(/#monthly-plan$/);
   const monthly = page.getByRole('region', { name: 'Monthly investment' });
   await expect(monthly).toBeVisible();
   await monthly.getByRole('button', { name: 'Set amount' }).click();
@@ -103,6 +112,9 @@ test('create a stocks investment account and manage its member ledger', async ({
   await expect(monthly).toContainText('₹5,000');
 
   // Track the legacy stock account by units + NAV with exact half-up preview/history.
+  await page.getByRole('link', { name: 'Asset overview' }).click();
+  await page.locator('.detail-card', { hasText: 'Units & NAV' }).click();
+  await expect(page).toHaveURL(/#units-nav$/);
   const unitsPanel = page.locator('#investment-units-nav');
   await expect(unitsPanel).toBeVisible();
   await unitsPanel.getByRole('button', { name: 'Set units & NAV' }).click();
@@ -122,8 +134,13 @@ test('create a stocks investment account and manage its member ledger', async ({
   const history = page.getByRole('region', { name: 'Units and NAV valuation history' });
   await expect(history).toContainText('10.5');
   await expect(history).toContainText('₹123.4567');
-  await expect(statement).toContainText('10.5 units × ₹123.4567/unit');
   await expect(page.locator('.detail-big')).toHaveText('₹1,296.30');
+
+  await page.getByRole('link', { name: 'Asset overview' }).click();
+  await page.locator('.detail-card', { hasText: 'Investment statement' }).click();
+  await expect(page.getByRole('region', { name: 'Investment account statement' })).toContainText(
+    '10.5 units × ₹123.4567/unit',
+  );
 
   // A new mutual-fund account can be created with units + NAV and live calculated value.
   await page.goto('/assets');
@@ -143,6 +160,7 @@ test('create a stocks investment account and manage its member ledger', async ({
   await expect(page.locator('.notice')).toContainText('added.');
   await page.getByRole('link', { name: fundName, exact: true }).click();
   await expect(page.locator('.detail-big')).toHaveText('₹1,296.30');
+  await page.locator('.detail-card', { hasText: 'Units & NAV' }).click();
   await expect(page.locator('#investment-units-nav')).toContainText('Tracked by units');
   await expect(page.locator('#investment-units-nav')).toContainText('₹123.4567');
 

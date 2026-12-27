@@ -141,3 +141,51 @@ test('mobile settings overview and backup workspace have no horizontal overflow'
   await expect(page.locator('#csv-export-module')).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile CSV tools tab');
 });
+test('mobile asset and loan detail overviews and focused panels fit 390px', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const assetName = `Mobile Detail Asset ${suffix}`;
+  const loanName = `Mobile Detail Loan ${suffix}`;
+  const assetResponse = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: assetName,
+    invested_paise: 100_000,
+    current_value_paise: 100_000,
+    owner_allocations: { [E2E_NAME]: 100 },
+  });
+  expect(assetResponse.ok(), await assetResponse.text()).toBeTruthy();
+  const asset = (await assetResponse.json()) as { id: number };
+  const loanResponse = await apiPost(page, '/api/v1/loans', {
+    type: 'personal',
+    name: loanName,
+    principal_paise: 100_000,
+    annual_rate_pct: '10',
+    tenure_months: 12,
+    owner: E2E_NAME,
+  });
+  expect(loanResponse.ok(), await loanResponse.text()).toBeTruthy();
+  const loan = (await loanResponse.json()) as { id: number };
+
+  await page.goto(`/assets/${asset.id}`);
+  await expect(page.getByRole('heading', { name: assetName, exact: true })).toBeVisible();
+  await expect(page.locator('.detail-big')).toHaveText('₹1,000');
+  await expect(page.locator('.detail-card')).toHaveCount(5);
+  await assertNoHorizontalOverflow(page, 'mobile asset detail overview');
+  await page.locator('.detail-card', { hasText: 'Asset details' }).click();
+  await expect(page).toHaveURL(/#details$/);
+  await expect(page.getByRole('heading', { name: 'Asset details' })).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile asset details panel');
+  await page.getByRole('link', { name: 'Asset overview' }).click();
+  await expect(page).toHaveURL(new RegExp(`/assets/${asset.id}$`));
+
+  await page.goto(`/loans/${loan.id}`);
+  await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();
+  await expect(page.locator('.detail-big')).toBeVisible();
+  await expect(page.locator('.detail-card')).toHaveCount(7);
+  await assertNoHorizontalOverflow(page, 'mobile loan detail overview');
+  await page.locator('.detail-card', { hasText: 'Loan details' }).click();
+  await expect(page).toHaveURL(/#details$/);
+  await expect(page.getByRole('heading', { name: 'Loan details' })).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile loan details panel');
+  await page.getByRole('link', { name: 'Loan overview' }).click();
+  await expect(page).toHaveURL(new RegExp(`/loans/${loan.id}$`));
+});

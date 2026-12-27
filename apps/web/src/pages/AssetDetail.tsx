@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -26,6 +26,27 @@ import {
   PageHead,
   StaleValuationBadge,
 } from '../components/ui';
+import {
+  IconCalendar,
+  IconChevronRight,
+  IconCoins,
+  IconEdit,
+  IconFileText,
+  IconHome,
+  IconInfo,
+  IconList,
+  IconPiggyBank,
+  IconTrendingUp,
+  IconUsers,
+  IconWallet,
+} from '../components/icons';
+import {
+  ASSET_PANEL_META,
+  assetOverviewGroups,
+  availableAssetPanels,
+  type AssetOverviewInput,
+  type AssetPanelId,
+} from '../detailSections';
 import { MetalFields } from '../components/MetalFields';
 import { JewelleryFields } from '../components/JewelleryFields';
 import { DepositFields } from '../components/DepositFields';
@@ -135,6 +156,8 @@ function shareInputId(index: number): string {
 
 export default function AssetDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
   const assetId = Number(id);
   const validId = Number.isInteger(assetId) && assetId > 0;
 
@@ -149,9 +172,9 @@ export default function AssetDetailPage() {
   }, [assetId, validId]);
 
   const [notice, setNotice] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const [editFocusOwnership, setEditFocusOwnership] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const detailPanelRef = useRef<HTMLDivElement>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busyArchive, setBusyArchive] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -159,7 +182,9 @@ export default function AssetDetailPage() {
   function handleDone(message: string) {
     setNotice(message);
     reload();
-    // Bring the refreshed summary and the confirmation into view after a form far down the page.
+    if (message.startsWith('Sale recorded')) {
+      navigate(`/assets/${assetId}`, { replace: true });
+    }
     window.scrollTo(0, 0);
   }
 
@@ -168,20 +193,20 @@ export default function AssetDetailPage() {
     setActionError(null);
     setConfirmRemove(false);
     setEditFocusOwnership(focusOwnership);
-    setEditing(true);
+    navigate(`/assets/${assetId}#edit`);
   }
 
   function closeEdit() {
-    setEditing(false);
     setEditFocusOwnership(false);
+    navigate(`/assets/${assetId}`);
     window.requestAnimationFrame(() => editButtonRef.current?.focus());
   }
 
   function handleSaved(updated: Asset) {
-    setEditing(false);
     setEditFocusOwnership(false);
     setNotice(`${updated.name} updated.`);
     reload();
+    navigate(`/assets/${assetId}`);
     window.scrollTo(0, 0);
   }
 
@@ -192,24 +217,19 @@ export default function AssetDetailPage() {
     try {
       const updated = await api.updateAsset(asset.id, { status: next });
       setConfirmRemove(false);
-      setEditing(false);
       setNotice(
         next === 'archived'
           ? `${updated.name} removed. It is now in Archived and no longer counts towards net worth.`
           : `${updated.name} restored to active assets.`,
       );
       reload();
+      navigate(`/assets/${assetId}`, { replace: true });
       window.scrollTo(0, 0);
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
       setBusyArchive(false);
     }
-  }
-
-  // Businesses have their own capital-account workspace.
-  if (asset?.category === 'business') {
-    return <Navigate to={`/businesses/${asset.id}`} replace />;
   }
 
   const gain = asset ? asset.current_value_paise - asset.invested_paise : 0;
@@ -251,173 +271,93 @@ export default function AssetDetailPage() {
     ? Math.min(100, Math.max(0, Number.parseFloat(depositSummary.progress_pct) || 0))
     : 0;
 
-  return (
-    <div className="page">
-      <PageHead
-        title={asset?.name ?? 'Asset'}
-        sub={asset ? `${categoryLabel(asset.category)}, ${statusLabel(asset.status)}` : undefined}
-        back={{ to: '/assets', label: 'Back to assets' }}
-        actions={
-          asset ? (
-            <>
-              <button
-                ref={editButtonRef}
-                type="button"
-                className="btn-quiet"
-                onClick={() => (editing ? closeEdit() : openEdit(false))}
-              >
-                {editing ? 'Close edit' : 'Edit asset'}
-              </button>
-              {asset.status === 'active' && (
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  onClick={() => {
-                    setEditing(false);
-                    setEditFocusOwnership(false);
-                    setNotice(null);
-                    setActionError(null);
-                    setConfirmRemove(true);
-                  }}
-                >
-                  Remove
-                </button>
-              )}
-              {asset.status === 'archived' && (
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  onClick={() => void changeStatus('active')}
-                  disabled={busyArchive}
-                >
-                  {busyArchive ? 'Restoring…' : 'Restore'}
-                </button>
-              )}
-            </>
-          ) : undefined
-        }
-      />
+  const overviewInput: AssetOverviewInput = {
+    status: asset?.status ?? 'active',
+    isInvestment: isInvestmentAsset,
+    isUnitsNavCategory: isStockOrMfAsset,
+    isMetal: isMetalAsset,
+    isJewellery: isJewelleryAsset,
+    isRealEstate: asset?.category === 'real_estate',
+    isRateDrivenRealEstate,
+    hasDepositSummary: Boolean(depositSummary),
+  };
+  const overviewGroups = asset ? assetOverviewGroups(overviewInput) : [];
+  const availablePanels = asset ? availableAssetPanels(overviewInput) : [];
+  const hashId = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  const activePanel = availablePanels.includes(hashId as AssetPanelId)
+    ? (hashId as AssetPanelId)
+    : null;
+  const panelKey = activePanel ?? 'overview';
+  const previousPanelRef = useRef<string>(panelKey);
 
-      {notice && <Notice>{notice}</Notice>}
-      {actionError && <ErrorNote message={actionError} />}
+  useEffect(() => {
+    if (previousPanelRef.current === panelKey) return;
+    const previous = previousPanelRef.current;
+    previousPanelRef.current = panelKey;
+    window.scrollTo(0, 0);
+    if (activePanel) {
+      window.requestAnimationFrame(() => {
+        detailPanelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+      });
+    } else if (previous !== 'overview') {
+      window.requestAnimationFrame(() => {
+        document.getElementById('main-content')?.focus({ preventScroll: true });
+      });
+    }
+  }, [panelKey, activePanel]);
 
-      {confirmRemove && asset && (
-        <section className="panel">
-          <h2 className="serif">Remove {asset.name}?</h2>
-          <p className="panel-intro">
-            It will move to Archived and stop counting towards net worth. You can restore it any
-            time from the Archived tab. To record a sale instead, use “Record sale” below.
-          </p>
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void changeStatus('archived')}
-              disabled={busyArchive}
-            >
-              {busyArchive ? 'Removing…' : 'Remove asset'}
-            </button>
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => setConfirmRemove(false)}
-              disabled={busyArchive}
-            >
-              Cancel
-            </button>
-          </div>
-        </section>
-      )}
+  // Businesses have their own capital-account workspace.
+  if (asset?.category === 'business') {
+    return <Navigate to={`/businesses/${asset.id}`} replace />;
+  }
 
-      {editing && asset && (
-        <EditAssetForm
-          asset={asset}
-          onSaved={handleSaved}
-          onCancel={closeEdit}
-          focusOwnership={editFocusOwnership}
-        />
-      )}
+  const overviewSummaries: Partial<Record<AssetPanelId, string>> = {};
+  if (asset) {
+    if (asset.category === 'real_estate') {
+      overviewSummaries['property-rate'] =
+        areaSqft !== null && ratePaisePerSqft !== null && ratePaisePerSqft > 0
+          ? `${areaSqft.toLocaleString('en-IN')} sq.ft × ${formatInr(ratePaisePerSqft)}/sq.ft`
+          : 'Set the area and current rate per sq.ft.';
+    }
+    if (depositSummary) {
+      overviewSummaries.deposit = `${depositSummary.progress_pct} complete · matures ${formatDate(depositSummary.maturity_on)}`;
+    }
+    if (isInvestmentAsset) {
+      overviewSummaries['units-nav'] = hasUnitsNav
+        ? `${asset.units} units × ${formatNavPaiseRupees(asset.nav_paise)}`
+        : 'Track quantity and NAV per unit.';
+      overviewSummaries['monthly-plan'] =
+        asset.monthly_investment_paise > 0
+          ? `${formatInr(asset.monthly_investment_paise)} per month`
+          : 'Set a fixed monthly contribution.';
+    }
+  }
 
-      {loading && !asset && !error && <Loading label="Loading asset…" />}
+  const ASSET_CARD_ICONS: Record<AssetPanelId, typeof IconInfo> = {
+    details: IconInfo,
+    media: IconFileText,
+    edit: IconEdit,
+    deposit: IconPiggyBank,
+    'property-rate': IconHome,
+    valuation: IconTrendingUp,
+    purchases: IconCoins,
+    sale: IconWallet,
+    'investment-statement': IconList,
+    'units-nav': IconTrendingUp,
+    members: IconUsers,
+    'monthly-plan': IconCalendar,
+  };
 
-      {error && (
-        <div className="section section-flush">
-          <ErrorBlock message={error} onRetry={reload} />
-        </div>
-      )}
-
-      {asset && (
-        <>
-          <section className="section detail-summary">
-            <div className="detail-figure">
-              <p className="label muted">
-                {isBusinessAsset ? 'Capital balance' : 'Current value'}
-              </p>
-              <p className="detail-big serif fig">
-                {asset.current_value_available ? formatInr(asset.current_value_paise) : 'Unavailable'}
-              </p>
-              {asset.status === 'active' &&
-                (isJewelleryAsset && !asset.current_value_available ? (
-                  <p className="detail-change debit">
-                    {asset.valuation_message ??
-                      'Metal rate unavailable. Refresh live metal rates or save a manual override in Settings.'}
-                  </p>
-                ) : isJewelleryAsset && asset.invested_paise <= 0 ? (
-                  <p className="detail-change muted">
-                    Live value from weight, quality and metal rates. Add a buy price to track gain
-                    or loss.
-                  </p>
-                ) : isBusinessAsset ? (
-                  <p className="detail-change muted">
-                    Capital currently in the business — investments + reinvested profit −
-                    withdrawals
-                  </p>
-                ) : isDepositAsset && depositSummary ? (
-                  <p
-                    className={`detail-change ${
-                      depositSummary.status === 'sold'
-                        ? 'muted'
-                        : depositSummary.accrued_interest_paise > 0
-                          ? 'credit'
-                          : 'muted'
-                    }`}
-                  >
-                    {depositSummary.status === 'sold'
-                      ? 'Sold — current value excluded from net worth'
-                      : depositSummary.status === 'matured'
-                        ? `Matured on ${formatDate(depositSummary.maturity_on)}`
-                        : depositSummary.payout_frequency === 'periodic'
-                          ? `Interest paid out periodically · matures ${formatDate(depositSummary.maturity_on)}`
-                          : `Accrued interest ${formatInr(depositSummary.accrued_interest_paise)} · matures ${formatDate(depositSummary.maturity_on)}`}
-                  </p>
-                ) : isInvestmentAsset ? (
-                  <p
-                    className={`detail-change ${
-                      gain > 0 ? 'credit' : gain < 0 ? 'debit' : 'muted'
-                    }`}
-                  >
-                    {gain === 0
-                      ? 'At cost of the remaining investment'
-                      : gain > 0
-                        ? `Unrealised gain ${formatInr(gain)} on remaining cost`
-                        : `Unrealised loss ${formatInr(Math.abs(gain))} on remaining cost`}
-                  </p>
-                ) : (
-                  <p
-                    className={`detail-change ${
-                      gain > 0 ? 'credit' : gain < 0 ? 'debit' : 'muted'
-                    }`}
-                  >
-                    {gain === 0
-                      ? 'Worth the same as invested'
-                      : gain > 0
-                        ? `Up ${formatInr(gain)} since purchase`
-                        : `Down ${formatInr(Math.abs(gain))} since purchase`}
-                  </p>
-                ))}
-            </div>
-
-            <dl className="kv">
+  function renderDetailsPanel(asset: Asset) {
+    return (
+      <section className="panel detail-section" id="details">
+        <h2 className="serif" tabIndex={-1}>
+          Asset details
+        </h2>
+        <p className="panel-intro">
+          Key facts, ownership, valuation dates and notes for {asset.name}.
+        </p>
+        <dl className="kv">
               <div className="kv-row">
                 <dt className="muted">Category</dt>
                 <dd>{categoryLabel(asset.category)}</dd>
@@ -529,7 +469,7 @@ export default function AssetDetailPage() {
               </div>
               <div className="kv-row">
                 <dt className="muted">Ownership</dt>
-                <dd className="ownership-summary">
+                <dd className="ownership-details">
                   {owners.length > 0 ? (
                     <span>
                       {owners.map(([ownerName, share], index) => (
@@ -599,11 +539,42 @@ export default function AssetDetailPage() {
                   <dd className="fig num">{formatInr(brokerageCharges)}</dd>
                 </div>
               )}
-            </dl>
-          </section>
+        </dl>
+      </section>
+    );
+  }
 
-          {asset && depositSummary && (
-            <section className="panel deposit-panel" aria-labelledby="deposit-summary-title">
+  function renderMediaPanel(current: Asset) {
+    return (
+      <section className="panel detail-section" id="media">
+        <h2 className="serif" tabIndex={-1}>
+          Media &amp; documents
+        </h2>
+        <p className="panel-intro">
+          Photos and supporting records stay private to your household.
+        </p>
+        <AssetImages assetId={current.id} canEdit={current.status !== 'sold'} embedded />
+        <DocumentsPanel kind="asset" entityId={current.id} embedded />
+      </section>
+    );
+  }
+
+  function renderActivePanel(current: Asset) {
+    if (activePanel === 'details') return renderDetailsPanel(current);
+    if (activePanel === 'media') return renderMediaPanel(current);
+    if (activePanel === 'edit') {
+      return (
+        <EditAssetForm
+          asset={current}
+          onSaved={handleSaved}
+          onCancel={closeEdit}
+          focusOwnership={editFocusOwnership}
+        />
+      );
+    }
+    if (activePanel === 'deposit' && depositSummary) {
+      return (
+<section className="panel deposit-panel" aria-labelledby="deposit-summary-title">
               <div className="deposit-panel-head">
                 <div>
                   <h2 className="serif" id="deposit-summary-title">
@@ -718,10 +689,314 @@ export default function AssetDetailPage() {
                 </div>
               </dl>
             </section>
-          )}
+      );
+    }
+    if (activePanel === 'property-rate') {
+      return <RealEstateRatePanel asset={current} onDone={handleDone} />;
+    }
+    if (activePanel === 'valuation') {
+      return <ValuationForm asset={current} onDone={handleDone} />;
+    }
+    if (activePanel === 'purchases') {
+      return <MetalPurchasePanel asset={current} onDone={handleDone} />;
+    }
+    if (activePanel === 'sale') {
+      return <DisposalForm asset={current} onDone={handleDone} />;
+    }
+    if (activePanel === 'investment-statement') {
+      return (
+        <InvestmentPanel
+          asset={current}
+          active={current.status === 'active'}
+          onAssetChanged={reload}
+          view="statement"
+        />
+      );
+    }
+    if (activePanel === 'units-nav') {
+      return (
+        <InvestmentPanel
+          asset={current}
+          active={current.status === 'active'}
+          onAssetChanged={reload}
+          view="units-nav"
+        />
+      );
+    }
+    if (activePanel === 'members') {
+      return (
+        <InvestmentPanel
+          asset={current}
+          active={current.status === 'active'}
+          onAssetChanged={reload}
+          view="members"
+        />
+      );
+    }
+    if (activePanel === 'monthly-plan') {
+      return (
+        <InvestmentPanel
+          asset={current}
+          active={current.status === 'active'}
+          onAssetChanged={reload}
+          view="monthly"
+        />
+      );
+    }
+    return null;
+  }
 
-          <AssetImages assetId={asset.id} canEdit={asset.status !== 'sold'} />
-          <DocumentsPanel kind="asset" entityId={asset.id} />
+  return (
+    <div className="page detail-page">
+      <PageHead
+        title={asset?.name ?? 'Asset'}
+        sub={asset ? `${categoryLabel(asset.category)}, ${statusLabel(asset.status)}` : undefined}
+        back={
+          activePanel
+            ? { to: `/assets/${assetId}`, label: 'Asset overview' }
+            : { to: '/assets', label: 'Back to assets' }
+        }
+        actions={
+          asset ? (
+            <>
+              <button
+                ref={editButtonRef}
+                type="button"
+                className="btn-quiet"
+                onClick={() => (activePanel === 'edit' ? closeEdit() : openEdit(false))}
+              >
+                {activePanel === 'edit' ? 'Close edit' : 'Edit asset'}
+              </button>
+              {asset.status === 'active' && (
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => {
+                    setEditFocusOwnership(false);
+                    setNotice(null);
+                    setActionError(null);
+                    setConfirmRemove(true);
+                  }}
+                >
+                  Remove
+                </button>
+              )}
+              {asset.status === 'archived' && (
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => void changeStatus('active')}
+                  disabled={busyArchive}
+                >
+                  {busyArchive ? 'Restoring…' : 'Restore'}
+                </button>
+              )}
+            </>
+          ) : undefined
+        }
+      />
+
+      {notice && <Notice>{notice}</Notice>}
+      {actionError && <ErrorNote message={actionError} />}
+
+      {confirmRemove && asset && (
+        <section className="panel">
+          <h2 className="serif">Remove {asset.name}?</h2>
+          <p className="panel-intro">
+            It will move to Archived and stop counting towards net worth. You can restore it any
+            time from the Archived tab. To record a sale instead, use “Record sale”.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void changeStatus('archived')}
+              disabled={busyArchive}
+            >
+              {busyArchive ? 'Removing…' : 'Remove asset'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setConfirmRemove(false)}
+              disabled={busyArchive}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
+
+      {loading && !asset && !error && <Loading label="Loading asset…" />}
+
+      {error && (
+        <div className="section section-flush">
+          <ErrorBlock message={error} onRetry={reload} />
+        </div>
+      )}
+
+      {asset && (
+        <>
+          <section className="section detail-summary detail-hero" aria-label="Asset summary">
+    <div className="detail-figure">
+      <p className="label muted">
+        {isBusinessAsset ? 'Capital balance' : 'Current value'}
+      </p>
+      <p className="detail-big serif fig">
+        {asset.current_value_available ? formatInr(asset.current_value_paise) : 'Unavailable'}
+      </p>
+      {asset.status === 'active' &&
+        (isJewelleryAsset && !asset.current_value_available ? (
+          <p className="detail-change debit">
+            {asset.valuation_message ??
+              'Metal rate unavailable. Refresh live metal rates or save a manual override in Settings.'}
+          </p>
+        ) : isJewelleryAsset && asset.invested_paise <= 0 ? (
+          <p className="detail-change muted">
+            Live value from weight, quality and metal rates. Add a buy price to track gain
+            or loss.
+          </p>
+        ) : isBusinessAsset ? (
+          <p className="detail-change muted">
+            Capital currently in the business — investments + reinvested profit −
+            withdrawals
+          </p>
+        ) : isDepositAsset && depositSummary ? (
+          <p
+            className={`detail-change ${
+              depositSummary.status === 'sold'
+                ? 'muted'
+                : depositSummary.accrued_interest_paise > 0
+                  ? 'credit'
+                  : 'muted'
+            }`}
+          >
+            {depositSummary.status === 'sold'
+              ? 'Sold — current value excluded from net worth'
+              : depositSummary.status === 'matured'
+                ? `Matured on ${formatDate(depositSummary.maturity_on)}`
+                : depositSummary.payout_frequency === 'periodic'
+                  ? `Interest paid out periodically · matures ${formatDate(depositSummary.maturity_on)}`
+                  : `Accrued interest ${formatInr(depositSummary.accrued_interest_paise)} · matures ${formatDate(depositSummary.maturity_on)}`}
+          </p>
+        ) : isInvestmentAsset ? (
+          <p
+            className={`detail-change ${
+              gain > 0 ? 'credit' : gain < 0 ? 'debit' : 'muted'
+            }`}
+          >
+            {gain === 0
+              ? 'At cost of the remaining investment'
+              : gain > 0
+                ? `Unrealised gain ${formatInr(gain)} on remaining cost`
+                : `Unrealised loss ${formatInr(Math.abs(gain))} on remaining cost`}
+          </p>
+        ) : (
+          <p
+            className={`detail-change ${
+              gain > 0 ? 'credit' : gain < 0 ? 'debit' : 'muted'
+            }`}
+          >
+            {gain === 0
+              ? 'Worth the same as invested'
+              : gain > 0
+                ? `Up ${formatInr(gain)} since purchase`
+                : `Down ${formatInr(Math.abs(gain))} since purchase`}
+          </p>
+        ))}
+    </div>
+            <dl className="kv detail-hero-kv">
+              <div className="kv-row">
+                <dt className="muted">Category</dt>
+                <dd>
+                  {categoryLabel(asset.category)} · {assetClassLabel(assetClass(asset))}
+                </dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">{isJewelleryAsset ? 'Buy price' : 'Invested'}</dt>
+                <dd className="fig num">
+                  {isJewelleryAsset && asset.invested_paise <= 0
+                    ? '—'
+                    : formatInr(asset.invested_paise)}
+                </dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">XIRR</dt>
+                <dd
+                  className={`fig num ${
+                    !asset.xirr_pct
+                      ? 'muted'
+                      : asset.xirr_pct.startsWith('-')
+                        ? 'debit'
+                        : 'credit'
+                  }`}
+                  title={
+                    asset.xirr_pct
+                      ? 'Annualised money-weighted return'
+                      : 'Needs a purchase/opening date and at least 30 days of dated history.'
+                  }
+                >
+                  {asset.xirr_pct ?? '—'}
+                </dd>
+              </div>
+              {!isBusinessAsset && (
+                <div className="kv-row">
+                  <dt className="muted">
+                    {isDepositAsset && depositSummary
+                      ? 'Value as of'
+                      : isInvestmentAsset
+                        ? 'Last value update'
+                        : isJewelleryAsset
+                          ? 'Rate date'
+                          : 'Last valued'}
+                  </dt>
+                  <dd>
+                    {isDepositAsset && depositSummary
+                      ? depositSummary.status === 'sold'
+                        ? 'Sold — no longer accruing'
+                        : 'Today (accrues daily)'
+                      : asset.valuation_on
+                        ? formatDate(asset.valuation_on)
+                        : isInvestmentAsset
+                          ? 'No value update yet'
+                          : isJewelleryAsset
+                            ? 'Rate unavailable'
+                            : 'Not yet valued'}
+                  </dd>
+                </div>
+              )}
+              <div className="kv-row">
+                <dt className="muted">Status</dt>
+                <dd>
+                  <span className="tag">{statusLabel(asset.status)}</span>
+                </dd>
+              </div>
+              <div className="kv-row">
+                <dt className="muted">Ownership</dt>
+                <dd className="ownership-summary">
+                  {owners.length > 0 ? (
+                    <span>
+                      {owners.map(([ownerName, share], index) => (
+                        <span key={ownerName}>
+                          {index > 0 ? ', ' : ''}
+                          <strong>{ownerName}</strong> {share}%
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="muted">Unassigned (not allocated to a family member)</span>
+                  )}{' '}
+                  <button
+                    type="button"
+                    className="lnk-btn ownership-edit-link"
+                    onClick={() => openEdit(true)}
+                  >
+                    Edit ownership
+                  </button>
+                </dd>
+              </div>
+            </dl>
+          </section>
 
           {asset.valuation_stale && (
             <div className="state-note stale-note">
@@ -733,13 +1008,13 @@ export default function AssetDetailPage() {
               <p className="stale-note-hint">
                 {isInvestmentAsset
                   ? hasUnitsNav
-                    ? 'Update units and NAV in the investment account below to refresh it.'
-                    : 'Record a value update in the investment account below to refresh it.'
+                    ? 'Open Units & NAV to refresh the valuation.'
+                    : 'Open the investment statement to record a value update.'
                   : isMetalAsset || isJewelleryAsset
                     ? 'Refresh live metal rates in Settings to revalue this holding.'
                     : isRateDrivenRealEstate
-                      ? 'Update the property rate below to refresh its valuation.'
-                      : 'Record a fresh valuation below to bring it up to date.'}
+                      ? 'Open Property rate to refresh its valuation.'
+                      : 'Open Update valuation to bring it up to date.'}
               </p>
             </div>
           )}
@@ -757,64 +1032,53 @@ export default function AssetDetailPage() {
             </p>
           )}
 
-          {asset.category === 'business' && (
-            <BusinessPanel asset={asset} active={asset.status === 'active'} onAssetChanged={reload} />
+          {activePanel ? (
+            <div className="detail-panel" ref={detailPanelRef}>
+              {renderActivePanel(asset)}
+            </div>
+          ) : (
+            <div className="detail-overview">
+              {overviewGroups.map((group) => (
+                <section
+                  key={group.id}
+                  className="settings-group detail-group"
+                  aria-labelledby={`asset-group-${group.id}`}
+                >
+                  <div className="settings-group-head">
+                    <h2 id={`asset-group-${group.id}`} className="settings-group-title">
+                      {group.label}
+                    </h2>
+                    <p className="settings-group-desc">{group.description}</p>
+                  </div>
+                  <div className="settings-card-grid detail-card-grid">
+                    {group.cards.map((card) => {
+                      const Icon = ASSET_CARD_ICONS[card.id];
+                      const meta = ASSET_PANEL_META[card.id];
+                      return (
+                        <Link
+                          key={card.id}
+                          to={`/assets/${asset.id}#${card.id}`}
+                          className="settings-card detail-card"
+                        >
+                          <span className="settings-card-top">
+                            <span className="settings-card-icon" aria-hidden="true">
+                              <Icon size={19} />
+                            </span>
+                            <span className="settings-card-title">{meta.label}</span>
+                            <IconChevronRight size={18} className="settings-card-arrow" />
+                          </span>
+                          <span className="settings-card-summary">
+                            {overviewSummaries[card.id] ?? meta.summary}
+                          </span>
+                          <span className="settings-card-action">{meta.action}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
           )}
-
-          {isInvestmentAsset && (
-            <InvestmentPanel asset={asset} active={asset.status === 'active'} onAssetChanged={reload} />
-          )}
-
-          {asset.status === 'active' &&
-            !isBusinessAsset &&
-            (isInvestmentAsset ? (
-              <p className="state-note">
-                Contributions, redemptions and value updates are recorded in the investment
-                account above. Use Remove to archive the account when it is no longer active.
-              </p>
-            ) : isJewelleryAsset ? (
-              <>
-                <p className="state-note">
-                  Jewellery is valued automatically from net weight, quality and live metal rates.
-                  Use Edit asset to update its details
-                  {asset.invested_paise <= 0
-                    ? '; add a buy price before recording a sale so gain/loss can be calculated'
-                    : ', or record a sale below when it is sold'}.
-                </p>
-                <div className="detail-forms">
-                  <DisposalForm asset={asset} onDone={handleDone} />
-                </div>
-              </>
-            ) : isMetalAsset ? (
-              <div className="detail-forms">
-                <MetalPurchasePanel asset={asset} onDone={handleDone} />
-                <DisposalForm asset={asset} onDone={handleDone} />
-              </div>
-            ) : asset.category === 'real_estate' ? (
-              <div className="detail-forms">
-                <RealEstateRatePanel asset={asset} onDone={handleDone} />
-                {!isRateDrivenRealEstate && (
-                  <ValuationForm asset={asset} onDone={handleDone} />
-                )}
-                <DisposalForm asset={asset} onDone={handleDone} />
-              </div>
-            ) : isDepositAsset && depositSummary ? (
-              <>
-                <p className="state-note">
-                  Current value accrues daily from the deposit terms and is calculated as of
-                  today. Use Edit asset to update the principal/installment, rate, dates or
-                  terms; uncheck Calculate from deposit terms to return to a manual value.
-                </p>
-                <div className="detail-forms">
-                  <DisposalForm asset={asset} onDone={handleDone} />
-                </div>
-              </>
-            ) : (
-              <div className="detail-forms">
-                <ValuationForm asset={asset} onDone={handleDone} />
-                <DisposalForm asset={asset} onDone={handleDone} />
-              </div>
-            ))}
         </>
       )}
     </div>
@@ -2473,14 +2737,20 @@ function parseInvestmentEntry(
 
 const MONTHLY_INVESTMENT_NOTE = 'Monthly investment';
 
+type InvestmentPanelView = 'statement' | 'units-nav' | 'members' | 'monthly';
+
+void BusinessPanel;
+
 function InvestmentPanel({
   asset,
   active,
   onAssetChanged,
+  view,
 }: {
   asset: Asset;
   active: boolean;
   onAssetChanged: () => void;
+  view: InvestmentPanelView;
 }) {
   const {
     data: summary,
@@ -2874,14 +3144,29 @@ function InvestmentPanel({
     }
   }
 
+  const panelTitle =
+    view === 'units-nav'
+      ? 'Units & NAV'
+      : view === 'members'
+        ? 'By family member'
+        : view === 'monthly'
+          ? 'Monthly investment'
+          : 'Investment statement';
+  const panelIntro =
+    view === 'units-nav'
+      ? 'Track this holding by quantity and NAV per unit. Current value is units × NAV rounded half-up to paise; each update adds a valuation entry without changing cost basis or XIRR.'
+      : view === 'members'
+        ? 'Each family member’s sub-ledger applies the current ownership split to every historical entry. Edit ownership from Edit asset.'
+        : view === 'monthly'
+          ? 'Set or change the fixed monthly investment recorded automatically for this account.'
+          : `Record contributions, redemptions and value updates for ${asset.name}. Statement rows show the invested cost and account value after each entry.`;
+
   return (
-    <section className="section">
-      <h2 className="serif">Investment account</h2>
-      <p className="section-intro muted">
-        Track monthly investments, redemptions and value updates for {asset.name}. The account
-        value is the latest value update, or contributions minus redemptions before any value
-        update. Every statement row shows the invested cost and account value after that entry.
-      </p>
+    <section className="section investment-panel">
+      <h2 className="serif" tabIndex={-1}>
+        {panelTitle}
+      </h2>
+      <p className="section-intro muted">{panelIntro}</p>
 
       {loading && !summary && <Loading label="Loading investment activity…" />}
       {error && <ErrorBlock message={error} onRetry={reload} />}
@@ -2924,7 +3209,7 @@ function InvestmentPanel({
           </p>
           {notice && <Notice>{notice}</Notice>}
 
-          {isUnitsNavCategory && (
+          {view === 'units-nav' && isUnitsNavCategory && (
             <section
               id="investment-units-nav"
               className="panel units-nav-panel"
@@ -2933,7 +3218,7 @@ function InvestmentPanel({
               <div className="units-nav-head">
                 <div>
                   <h3 id="units-nav-title" className="serif form-subhead">
-                    Units &amp; NAV
+                    Current holding
                   </h3>
                   <p className="hint">
                     Track this holding by quantity and NAV per unit. Current value is units ×
@@ -3140,6 +3425,8 @@ function InvestmentPanel({
             </section>
           )}
 
+          {view === 'members' && (
+            <>
           <section
             id="investment-member-ledgers"
             className="panel member-ledgers"
@@ -3148,7 +3435,7 @@ function InvestmentPanel({
             <div className="member-ledgers-head">
               <div>
                 <h3 id="investment-member-ledgers-title" className="serif form-subhead">
-                  By family member
+                  Member sub-ledgers
                 </h3>
                 <p className="hint">
                   Member sub-ledgers apply the current ownership split to every historical
@@ -3387,11 +3674,15 @@ function InvestmentPanel({
               </>
             )}
           </section>
+            </>
+          )}
 
+          {view === 'monthly' && (
+            <>
           <section className="panel monthly-plan" aria-label="Monthly investment">
             <div className="monthly-plan-head">
               <div className="monthly-plan-title">
-                <h3 className="serif form-subhead">Monthly investment</h3>
+                <h3 className="serif form-subhead">Monthly plan details</h3>
                 {summary && monthlyAmount > 0 && (
                   <span
                     className={`status-pill ${
@@ -3546,7 +3837,11 @@ function InvestmentPanel({
               </div>
             )}
           </section>
+            </>
+          )}
 
+          {view === 'statement' && (
+            <>
           <div id="investment-statement" className="statement-head">
             <h3 className="serif form-subhead">Statement</h3>
             <span className="muted statement-caption">
@@ -3932,6 +4227,8 @@ function InvestmentPanel({
                 </div>
               </form>
             </section>
+          )}
+            </>
           )}
         </>
       )}

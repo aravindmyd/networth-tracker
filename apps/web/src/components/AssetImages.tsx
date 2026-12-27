@@ -22,9 +22,11 @@ function fileSizeLabel(bytes: number): string {
 export function AssetImages({
   assetId,
   canEdit = true,
+  embedded = false,
 }: {
   assetId: number;
   canEdit?: boolean;
+  embedded?: boolean;
 }) {
   const [images, setImages] = useState<AssetImage[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -140,11 +142,17 @@ export function AssetImages({
 
   const remaining = limits.maxImages - (images?.length ?? 0);
 
-  return (
-    <section className="section image-section" aria-labelledby={`asset-images-${assetId}`}>
-      <h2 className="serif" id={`asset-images-${assetId}`}>
-        Images
-      </h2>
+  const body = (
+    <>
+      {embedded ? (
+        <h3 className="serif form-subhead" id={`asset-images-${assetId}`}>
+          Images
+        </h3>
+      ) : (
+        <h2 className="serif" id={`asset-images-${assetId}`}>
+          Images
+        </h2>
+      )}
       <p className="section-intro muted">
         Optional photos of this item. Up to {limits.maxImages} images, JPEG or PNG or WebP,{' '}
         {sizeLimitLabel(limits.maxBytes)} maximum each.
@@ -260,6 +268,23 @@ export function AssetImages({
           </div>
         )}
       </Sheet>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <section
+        className="image-section documents-panel-embedded"
+        aria-labelledby={`asset-images-${assetId}`}
+      >
+        {body}
+      </section>
+    );
+  }
+
+  return (
+    <section className="section image-section" aria-labelledby={`asset-images-${assetId}`}>
+      {body}
     </section>
   );
 }

@@ -250,6 +250,8 @@ test('download and restore a full backup with images and documents', async ({
   await expect(
     page.getByRole('heading', { name: assetName, exact: true }),
   ).toBeVisible();
+  await page.locator('.detail-card', { hasText: 'Media & documents' }).click();
+  await expect(page).toHaveURL(/#media$/);
   await expect(page.getByAltText(imageName)).toBeVisible();
   await expect(page.getByText(documentName, { exact: true })).toBeVisible();
 });

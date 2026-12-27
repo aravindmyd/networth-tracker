@@ -6850,3 +6850,113 @@ a.reminder-row:hover .reminder-title {
     width: 100%;
   }
 }
+
+/* --- Asset and loan detail overviews --- */
+
+.detail-page {
+  max-width: 1120px;
+  padding-bottom: 56px;
+}
+
+.detail-hero {
+  margin-top: 0;
+}
+
+.detail-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  margin-top: 20px;
+}
+
+.detail-group {
+  gap: 12px;
+}
+
+.detail-panel {
+  margin-top: 20px;
+  min-width: 0;
+}
+
+.detail-panel > .panel,
+.detail-panel > .section {
+  margin-top: 0;
+  padding: 24px 26px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.detail-panel h2:focus {
+  outline: none;
+}
+
+.detail-panel .investment-panel > .panel {
+  margin-top: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.detail-panel .detail-section > h2 {
+  margin-bottom: 6px;
+}
+
+.detail-panel .image-section + .image-section,
+.detail-panel .documents-panel-embedded + .image-section {
+  margin-top: 0;
+}
+
+.detail-panel .detail-section > .documents-panel-embedded {
+  margin-top: 16px;
+}
+
+.detail-panel .detail-section > .documents-panel-embedded + .documents-panel-embedded {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.detail-panel .detail-section .documents-panel-embedded h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.detail-panel .detail-section .image-section.documents-panel-embedded {
+  padding: 18px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.detail-panel .detail-section .pagehead,
+.detail-panel .detail-section .state-note {
+  max-width: none;
+}
+
+.detail-panel .detail-summary,
+.detail-panel .detail-summary.detail-hero {
+  margin-top: 0;
+}
+
+@media (max-width: 768px) {
+  .detail-page {
+    padding-bottom: 32px;
+  }
+
+  .detail-panel {
+    margin-top: 16px;
+  }
+
+  .detail-panel > .panel,
+  .detail-panel > .section {
+    padding: 18px 16px;
+  }
+
+  .detail-overview {
+    gap: 20px;
+    margin-top: 16px;
+  }
+}

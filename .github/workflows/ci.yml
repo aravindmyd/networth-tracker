@@ -60,6 +60,7 @@ jobs:
       - run: npm run test:invite
       - run: npm run test:fullbackup
       - run: npm run test:settings
+      - run: npm run test:details
       - run: npm run build
 
   package:
