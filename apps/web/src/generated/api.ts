@@ -42,6 +42,8 @@ export interface AgentTokenCreate {
 export interface AgentTokenCreatedOut {
   /** Active */
   active: boolean;
+  /** Expires At */
+  expires_at?: string | null;
   /** Id */
   id: number;
   /** Last Used At */
@@ -65,6 +67,8 @@ export interface AgentTokenCreatedOut {
 export interface AgentTokenOut {
   /** Active */
   active: boolean;
+  /** Expires At */
+  expires_at?: string | null;
   /** Id */
   id: number;
   /** Last Used At */

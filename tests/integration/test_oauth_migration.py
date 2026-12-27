@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "0475fd7ba6ba"
-CURRENT_HEAD = "f4b1c9d2e7a3"  # latest head (adds household invites)
+CURRENT_HEAD = "e5b8c2a1f4d7"  # latest head (adds agent token expires_at)
 
 
 def _config() -> Config:

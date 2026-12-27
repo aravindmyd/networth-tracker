@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import hmac
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.tokens import generate_agent_token, hash_token
@@ -18,6 +18,7 @@ from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
 MAX_TOKEN_LENGTH = 512
+DEFAULT_AGENT_TOKEN_TTL_DAYS = 90
 AGENT_TOKEN_PREFIX = "wt_agent_"
 AGENT_READ_SCOPE = "wealth:read"
 AGENT_WRITE_SCOPE = "wealth:write"
@@ -95,9 +96,20 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+def is_agent_token_expired(
+    token: AgentToken, now: datetime | None = None
+) -> bool:
+    """Return True when the token has an expiry timestamp at or before ``now``."""
+    if token.expires_at is None:
+        return False
+    current = now if now is not None else datetime.now(UTC)
+    return _as_utc(token.expires_at) <= current
+
+
 def present_agent_token(token: AgentToken) -> dict[str, Any]:
     """Safe API representation; never includes token_hash or plaintext."""
     revoked = bool(token.revoked)
+    expired = is_agent_token_expired(token)
     return {
         "id": token.id,
         "name": token.name,
@@ -105,8 +117,11 @@ def present_agent_token(token: AgentToken) -> dict[str, Any]:
         "last_used_at": (
             _as_utc(token.last_used_at) if token.last_used_at is not None else None
         ),
+        "expires_at": (
+            _as_utc(token.expires_at) if token.expires_at is not None else None
+        ),
         "revoked": revoked,
-        "active": not revoked,
+        "active": not revoked and not expired,
     }
 
 
@@ -162,11 +177,19 @@ async def create_agent_token(
     else:  # pragma: no cover - cryptographic collision is practically impossible
         raise DomainError("could not generate a unique agent token")
 
+    ttl_days = (
+        settings.agent_token_ttl_days
+        if settings is not None
+        else DEFAULT_AGENT_TOKEN_TTL_DAYS
+    )
+    expires_at = datetime.now(UTC) + timedelta(days=ttl_days)
+
     token = AgentToken(
         household_id=household_id,
         name=name,
         token_hash=digest,
         scopes=" ".join(scopes),
+        expires_at=expires_at,
         revoked=False,
         created_by_user_id=created_by_user_id,
     )
@@ -213,17 +236,39 @@ async def revoke_agent_token(
     return token
 
 
+async def revoke_household_agent_tokens(
+    session: AsyncSession,
+    household_id: int,
+) -> int:
+    """Revoke every active agent token belonging to a household without committing."""
+    tokens = (
+        (
+            await session.execute(
+                select(AgentToken).where(
+                    AgentToken.household_id == household_id,
+                    AgentToken.revoked.is_(False),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for token in tokens:
+        token.revoked = True
+    return len(tokens)
+
+
 async def find_active_agent_token(
     session: AsyncSession, raw_token: str
 ) -> AgentToken | None:
-    """Look up a bearer token by its SHA-256 hash and reject revoked/malformed values."""
+    """Look up a bearer token by its SHA-256 hash and reject revoked/expired/malformed values."""
     if not valid_agent_token_format(raw_token):
         return None
     digest = hash_token(raw_token)
     token = await session.scalar(
         select(AgentToken).where(AgentToken.token_hash == digest)
     )
-    if token is None or token.revoked:
+    if token is None or token.revoked or is_agent_token_expired(token):
         return None
     if not hmac.compare_digest(token.token_hash, digest):
         return None
@@ -239,12 +284,18 @@ async def touch_agent_token(
     token_id: int,
     used_at: datetime | None = None,
 ) -> bool:
-    """Atomically stamp last_used_at only if the token is still not revoked."""
+    """Atomically stamp last_used_at only if the token is still active and unexpired."""
+    now = used_at or datetime.now(UTC)
     updated = await session.scalar(
         update(AgentToken)
-        .where(AgentToken.id == token_id, AgentToken.revoked.is_(False))
-        .values(last_used_at=used_at or datetime.now(UTC))
+        .where(
+            AgentToken.id == token_id,
+            AgentToken.revoked.is_(False),
+            or_(AgentToken.expires_at.is_(None), AgentToken.expires_at > now),
+        )
+        .values(last_used_at=now)
         .returning(AgentToken.id)
+        .execution_options(synchronize_session=False)
     )
     return updated is not None
 

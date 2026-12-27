@@ -55,7 +55,7 @@ def test_family_invites_migration_fresh_upgrade_downgrade_and_reupgrade(
     db_path = tmp_path / "fresh.db"
     monkeypatch.setenv("WT_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = _config()
-    command.upgrade(config, "head")
+    command.upgrade(config, HEAD)
 
     with sqlite3.connect(db_path) as connection:
         tables = _tables(connection)
@@ -194,7 +194,7 @@ def test_family_invites_migration_fresh_upgrade_downgrade_and_reupgrade(
     assert "created_by_user_id" not in downgraded_agent_columns
     assert "ix_agent_tokens_created_by_user_id" not in downgraded_agent_indexes
 
-    command.upgrade(config, "head")
+    command.upgrade(config, HEAD)
     with sqlite3.connect(db_path) as connection:
         assert "household_invites" in _tables(connection)
         assert "created_by_user_id" in {
@@ -246,7 +246,7 @@ def test_family_invites_migration_upgrades_existing_data_without_loss(
         connection.commit()
         assert "household_invites" not in _tables(connection)
 
-    command.upgrade(config, "head")
+    command.upgrade(config, HEAD)
     with sqlite3.connect(db_path) as connection:
         assert "household_invites" in _tables(connection)
         assert connection.execute("SELECT name FROM households WHERE id = 1").fetchone() == (

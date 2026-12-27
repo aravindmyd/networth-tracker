@@ -30,6 +30,7 @@ from wealthtracker.schemas import (
     OwnerCreate,
     OwnerUpdate,
 )
+from wealthtracker.services.agent_tokens import revoke_household_agent_tokens
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
 
@@ -298,6 +299,7 @@ async def change_password(
     )
     for token in reset_tokens:
         token.revoked_at = now
+    await revoke_household_agent_tokens(session, user.household_id)
     await record_activity(
         session,
         household_id=user.household_id,
