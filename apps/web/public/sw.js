@@ -411,7 +411,7 @@ async function announceUpdateToClients() {
       clientList.map(async (client) => {
         if (client && typeof client.postMessage === 'function') {
           try {
-            client.postMessage({ type: 'SW_UPDATE_AVAILABLE' });
+            client.postMessage({ type: 'SW_UPDATE_AVAILABLE', version: CACHE_VERSION });
           } catch {
             // Best effort: a page may have navigated away while we were notifying.
           }
@@ -425,7 +425,25 @@ async function announceUpdateToClients() {
 
 function handleMessageEvent(event) {
   const data = event && event.data;
-  if (!data || data.type !== 'SKIP_WAITING') return;
+  if (!data || typeof data.type !== 'string') return;
+  if (data.type === 'GET_VERSION') {
+    const reply = { type: 'SW_VERSION', version: CACHE_VERSION };
+    const port = event.ports && event.ports[0];
+    if (port && typeof port.postMessage === 'function') {
+      port.postMessage(reply);
+      return;
+    }
+    const source = event.source;
+    if (source && typeof source.postMessage === 'function') {
+      try {
+        source.postMessage(reply);
+      } catch {
+        // Version lookup is best-effort.
+      }
+    }
+    return;
+  }
+  if (data.type !== 'SKIP_WAITING') return;
   if (typeof self.skipWaiting !== 'function') return;
   const result = self.skipWaiting();
   if (event && typeof event.waitUntil === 'function') {

@@ -168,10 +168,11 @@ function loadServiceWorker(
     if (waited) await waited;
   }
 
-  async function dispatchMessage(data) {
+  async function dispatchMessage(data, extra = {}) {
     let waited = null;
     listeners.get('message')({
       data,
+      ...extra,
       waitUntil: (promise) => {
         waited = promise;
       },
@@ -506,6 +507,7 @@ test('install does not skipWaiting on update; activate cleans old caches after o
   assert.deepEqual(worker.skipped, []);
   assert.equal(worker.postedMessages.length, 1);
   assert.equal(worker.postedMessages[0].type, 'SW_UPDATE_AVAILABLE');
+  assert.equal(worker.postedMessages[0].version, worker.policy.CACHE_VERSION);
   assert.equal(worker.matchAllOptions.length, 1);
   assert.equal(worker.matchAllOptions[0].type, 'window');
   assert.equal(worker.matchAllOptions[0].includeUncontrolled, true);
@@ -522,13 +524,21 @@ test('install does not skipWaiting on update; activate cleans old caches after o
   assert.deepEqual(worker.claimed, [true]);
 });
 
-test('message handler skips waiting only for SKIP_WAITING', async () => {
-  const { skipped, dispatchMessage, postedMessages } = loadServiceWorker(
+test('message handler skips waiting only for SKIP_WAITING and answers version requests', async () => {
+  const { policy, skipped, dispatchMessage, postedMessages } = loadServiceWorker(
     routeFetcher(defaultRoutes()),
     { active: {} },
   );
   await dispatchMessage({ type: 'SOMETHING_ELSE' });
   await dispatchMessage(null);
+  const replies = [];
+  await dispatchMessage(
+    { type: 'GET_VERSION' },
+    { ports: [{ postMessage: (message) => replies.push(message) }] },
+  );
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].type, 'SW_VERSION');
+  assert.equal(replies[0].version, policy.CACHE_VERSION);
   await dispatchMessage({ type: 'SKIP_WAITING' });
   assert.deepEqual(skipped, [true]);
   assert.deepEqual(postedMessages, []);

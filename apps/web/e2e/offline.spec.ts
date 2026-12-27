@@ -1,4 +1,6 @@
-import type { Browser, Page } from '@playwright/test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { Browser, BrowserContext, Page } from '@playwright/test';
 import {
   AUTH_STATE_PATH,
   BASE_URL,
@@ -7,7 +9,7 @@ import {
   test,
 } from './support';
 
-async function openSignedInPage(browser: Browser): Promise<{ page: Page; close: () => Promise<void> }> {
+async function openSignedInContext(browser: Browser): Promise<BrowserContext> {
   const context = await browser.newContext({
     baseURL: BASE_URL,
     serviceWorkers: 'allow',
@@ -15,8 +17,7 @@ async function openSignedInPage(browser: Browser): Promise<{ page: Page; close: 
     timezoneId: 'Asia/Kolkata',
   });
   await blockExternalRequests(context);
-  const page = await context.newPage();
-  return { page, close: () => context.close() };
+  return context;
 }
 
 async function waitForServiceWorkerControl(page: Page): Promise<void> {
@@ -39,22 +40,108 @@ async function waitForServiceWorkerControl(page: Page): Promise<void> {
   expect(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 }
 
-async function dispatchUpdateAvailable(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    navigator.serviceWorker.dispatchEvent(
-      new MessageEvent('message', { data: { type: 'SW_UPDATE_AVAILABLE' } }),
-    );
+function updateBanner(page: Page) {
+  return page.getByRole('status').filter({ hasText: 'A new version is ready.' });
+}
+
+function reloadButton(page: Page) {
+  return page.getByRole('button', { name: 'Reload' });
+}
+
+function dismissButton(page: Page) {
+  return page.getByRole('button', { name: 'Dismiss update notice' });
+}
+
+const DIST_SERVICE_WORKER_PATH = fileURLToPath(new URL('../dist/sw.js', import.meta.url));
+
+function setBuiltServiceWorkerVersion(version: string): () => void {
+  const original = readFileSync(DIST_SERVICE_WORKER_PATH, 'utf8');
+  const updated = original.replace(
+    /const CACHE_VERSION = '[^']+';/,
+    `const CACHE_VERSION = '${version}';`,
+  );
+  if (!updated.includes(`const CACHE_VERSION = '${version}';`)) {
+    throw new Error('Could not stamp test CACHE_VERSION into dist/sw.js');
+  }
+  writeFileSync(DIST_SERVICE_WORKER_PATH, updated);
+  return () => writeFileSync(DIST_SERVICE_WORKER_PATH, original);
+}
+
+async function requestServiceWorkerUpdate(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) throw new Error('Service worker is not registered');
+    await registration.update();
   });
 }
 
+async function waitForWaitingWorker(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const registration = await navigator.serviceWorker.getRegistration();
+          return Boolean(registration?.waiting);
+        }),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
+async function activeServiceWorkerVersion(page: Page): Promise<string | null> {
+  return page.evaluate(
+    () =>
+      new Promise<string | null>((resolve) => {
+        const controller = navigator.serviceWorker.controller;
+        if (!controller) {
+          resolve(null);
+          return;
+        }
+        const channel = new MessageChannel();
+        const timer = window.setTimeout(() => resolve(null), 2_000);
+        channel.port1.onmessage = (event) => {
+          window.clearTimeout(timer);
+          const data = event.data as { type?: string; version?: string } | null;
+          resolve(
+            data?.type === 'SW_VERSION' && typeof data.version === 'string'
+              ? data.version
+              : null,
+          );
+        };
+        controller.postMessage({ type: 'GET_VERSION' }, [channel.port2]);
+      }),
+  );
+}
+
+async function markDocument(page: Page, marker: string): Promise<void> {
+  await page.evaluate((name) => {
+    (window as unknown as Record<string, unknown>)[name] = true;
+  }, marker);
+}
+
+async function waitForNewDocument(page: Page, marker: string): Promise<void> {
+  await page.waitForFunction((name) => !(name in window), marker);
+}
+
+async function dispatchUpdateMessage(page: Page, version: string): Promise<void> {
+  await page.evaluate((value) => {
+    navigator.serviceWorker.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'SW_UPDATE_AVAILABLE', version: value },
+      }),
+    );
+  }, version);
+}
+
 test('offline shell loads and the notice says figures may be out of date', async ({ browser }) => {
-  const { page, close } = await openSignedInPage(browser);
+  const context = await openSignedInContext(browser);
   try {
+    const page = await context.newPage();
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
     await waitForServiceWorkerControl(page);
 
-    await page.context().setOffline(true);
+    await context.setOffline(true);
     try {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(page.locator('#root')).not.toBeEmpty();
@@ -65,16 +152,17 @@ test('offline shell loads and the notice says figures may be out of date', async
       await expect(notice).toBeVisible();
       await expect(notice).toContainText(/offline or server unreachable/i);
     } finally {
-      await page.context().setOffline(false);
+      await context.setOffline(false);
     }
   } finally {
-    await close();
+    await context.close();
   }
 });
 
 test('network failure while online shows the offline notice', async ({ browser }) => {
-  const { page, close } = await openSignedInPage(browser);
+  const context = await openSignedInContext(browser);
   try {
+    const page = await context.newPage();
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
     await page.route('**/api/v1/**', (route) => route.abort('failed'));
@@ -84,40 +172,168 @@ test('network failure while online shows the offline notice', async ({ browser }
       .filter({ hasText: /figures shown may be out of date/i });
     await expect(notice).toBeVisible();
   } finally {
-    await close();
+    await context.close();
   }
 });
 
-test('update banner appears for a waiting worker, reloads once, and can be dismissed', async ({
+test('waiting service worker update activates on Reload and reloads exactly once', async ({
   browser,
 }) => {
-  const { page, close } = await openSignedInPage(browser);
+  const context = await openSignedInContext(browser);
+  let restoreServiceWorker: (() => void) | null = null;
   try {
+    const page = await context.newPage();
+    let loads = 0;
+    page.on('load', () => {
+      loads += 1;
+    });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await waitForServiceWorkerControl(page);
+    const oldCaches = await page.evaluate(() => caches.keys());
+    expect(oldCaches.some((name) => name.startsWith('wealth-tracker-shell-'))).toBe(true);
+
+    const version = 'test-update-reload-once';
+    restoreServiceWorker = setBuiltServiceWorkerVersion(version);
+    await requestServiceWorkerUpdate(page);
+    await waitForWaitingWorker(page);
+    await expect(updateBanner(page)).toBeVisible();
+    await expect(reloadButton(page)).toBeVisible();
+
+    const loadsBeforeReload = loads;
+    await markDocument(page, '__wtReloadMarker');
+    await reloadButton(page).click();
+    await waitForNewDocument(page, '__wtReloadMarker');
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(loads).toBe(loadsBeforeReload + 1);
+    expect(await activeServiceWorkerVersion(page)).toBe(version);
+
+    const newCaches = await page.evaluate(() => caches.keys());
+    expect(newCaches).toContain(`wealth-tracker-shell-${version}`);
+    expect(newCaches).toContain(`wealth-tracker-assets-${version}`);
+    for (const oldCache of oldCaches) expect(newCaches).not.toContain(oldCache);
+    await expect(updateBanner(page)).toHaveCount(0);
+  } finally {
+    restoreServiceWorker?.();
+    await context.close();
+  }
+});
+
+test('another tab applying the update reloads a tab with an open banner once', async ({
+  browser,
+}) => {
+  const context = await openSignedInContext(browser);
+  let restoreServiceWorker: (() => void) | null = null;
+  try {
+    const pageA = await context.newPage();
+    const pageB = await context.newPage();
+    let loadsA = 0;
+    let loadsB = 0;
+    pageA.on('load', () => {
+      loadsA += 1;
+    });
+    pageB.on('load', () => {
+      loadsB += 1;
+    });
+    await Promise.all([pageA.goto('/'), pageB.goto('/')]);
+    await expect(pageA.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await expect(pageB.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await waitForServiceWorkerControl(pageA);
+    await waitForServiceWorkerControl(pageB);
+
+    const version = 'test-update-other-tab';
+    restoreServiceWorker = setBuiltServiceWorkerVersion(version);
+    await requestServiceWorkerUpdate(pageA);
+    await waitForWaitingWorker(pageA);
+    await expect(updateBanner(pageA)).toBeVisible();
+    await expect(updateBanner(pageB)).toBeVisible();
+
+    const beforeA = loadsA;
+    const beforeB = loadsB;
+    await markDocument(pageA, '__wtTabAMarker');
+    await markDocument(pageB, '__wtTabBMarker');
+    await reloadButton(pageB).click();
+    await Promise.all([
+      waitForNewDocument(pageA, '__wtTabAMarker'),
+      waitForNewDocument(pageB, '__wtTabBMarker'),
+    ]);
+    await expect(pageA.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await expect(pageB.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await pageA.waitForTimeout(500);
+    expect(loadsA).toBe(beforeA + 1);
+    expect(loadsB).toBe(beforeB + 1);
+    expect(await activeServiceWorkerVersion(pageA)).toBe(version);
+    expect(await activeServiceWorkerVersion(pageB)).toBe(version);
+    await expect(updateBanner(pageA)).toHaveCount(0);
+    await expect(updateBanner(pageB)).toHaveCount(0);
+  } finally {
+    restoreServiceWorker?.();
+    await context.close();
+  }
+});
+
+test('dismissal persists per version and a newer version shows again', async ({ browser }) => {
+  const context = await openSignedInContext(browser);
+  let restoreServiceWorker: (() => void) | null = null;
+  try {
+    const page = await context.newPage();
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
     await waitForServiceWorkerControl(page);
 
-    await dispatchUpdateAvailable(page);
-    const banner = page.getByRole('status').filter({ hasText: 'A new version is ready.' });
-    await expect(banner).toBeVisible();
-    const reload = banner.getByRole('button', { name: 'Reload' });
-    await expect(reload).toBeVisible();
+    const version = 'test-dismiss-v2';
+    restoreServiceWorker = setBuiltServiceWorkerVersion(version);
+    await requestServiceWorkerUpdate(page);
+    await waitForWaitingWorker(page);
+    await expect(updateBanner(page)).toBeVisible();
+    await dismissButton(page).click();
+    await expect(updateBanner(page)).toHaveCount(0);
 
-    await page.evaluate(() => {
-      (window as unknown as { __wtUpdateMarker?: boolean }).__wtUpdateMarker = true;
-    });
-    await reload.click();
-    await page.waitForFunction(
-      () => !(window as unknown as { __wtUpdateMarker?: boolean }).__wtUpdateMarker,
-    );
+    await page.reload();
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await waitForServiceWorkerControl(page);
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem('wt.updateDismissedVersion')))
+      .toBe(version);
+    await page.waitForTimeout(500);
+    await expect(updateBanner(page)).toHaveCount(0);
 
-    await dispatchUpdateAvailable(page);
-    const bannerAgain = page.getByRole('status').filter({ hasText: 'A new version is ready.' });
-    await expect(bannerAgain).toBeVisible();
-    await bannerAgain.getByRole('button', { name: 'Dismiss update notice' }).click();
-    await expect(bannerAgain).toBeHidden();
+    await dispatchUpdateMessage(page, 'test-dismiss-v3');
+    await expect(updateBanner(page)).toBeVisible();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem('wt.updateDismissedVersion')),
+    ).toBeNull();
   } finally {
-    await close();
+    restoreServiceWorker?.();
+    await context.close();
+  }
+});
+
+test('Reload without a waiting worker falls back to an immediate single reload', async ({
+  browser,
+}) => {
+  const context = await openSignedInContext(browser);
+  try {
+    const page = await context.newPage();
+    let loads = 0;
+    page.on('load', () => {
+      loads += 1;
+    });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await waitForServiceWorkerControl(page);
+
+    await dispatchUpdateMessage(page, 'test-no-waiting-worker');
+    await expect(updateBanner(page)).toBeVisible();
+    const loadsBeforeReload = loads;
+    await markDocument(page, '__wtFallbackMarker');
+    await reloadButton(page).click();
+    await waitForNewDocument(page, '__wtFallbackMarker');
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(loads).toBe(loadsBeforeReload + 1);
+  } finally {
+    await context.close();
   }
 });

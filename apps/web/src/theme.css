@@ -6361,10 +6361,13 @@ a.reminder-row:hover .reminder-title {
 }
 
 
-.offline-banner {
+.app-notices {
   position: sticky;
   top: 0;
   z-index: 90;
+}
+
+.offline-banner {
   margin: 0;
   padding: 8px 16px;
   border-bottom: 1px solid var(--warning-border);
@@ -6377,6 +6380,9 @@ a.reminder-row:hover .reminder-title {
 }
 
 .update-banner {
+  position: sticky;
+  top: 0;
+  z-index: 91;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -6389,6 +6395,11 @@ a.reminder-row:hover .reminder-title {
   font-size: 13.5px;
   font-weight: 500;
   line-height: 1.4;
+}
+
+.app-notices .offline-banner,
+.app-notices .update-banner {
+  position: static;
 }
 
 .update-banner-actions {

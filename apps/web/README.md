@@ -138,11 +138,16 @@ shell HTML (contains `#root` + module script), never for offline/error/sensitive
 (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/oauth/consent`); offline
 falls back to cached shell then `offline.html` then a minimal no-store 503. First install
 `skipWaiting()` + activate `clients.claim()`. Updates precache into new-version caches and
-stay waiting instead of activating immediately; they post `{ type: 'SW_UPDATE_AVAILABLE' }`
-to open window clients so `UpdateBanner` can show "A new version is ready." with a dismissible
-Reload action. Reload posts `{ type: 'SKIP_WAITING' }` to the waiting worker and refreshes
-once on `controllerchange`; old clients closing also lets the new worker activate and delete
-old `wealth-tracker-*` caches. Offline mode is shell/static only: authenticated ledger data is
+stay waiting instead of activating immediately; they post
+`{ type: 'SW_UPDATE_AVAILABLE', version }` to open window clients so `UpdateBanner` can show
+"A new version is ready." with Reload and Dismiss actions. Dismissal is remembered per `version`
+for the tab (sessionStorage), so refreshing with the same worker waiting stays dismissed while
+a newer version shows again. Reload posts `{ type: 'SKIP_WAITING' }` only to a worker that is
+actually waiting or installing and refreshes once on `controllerchange`; if no waiting worker
+exists or the message fails, it reloads immediately. A `controllerchange` caused by another
+tab applying the update reloads an open banner once too. Old clients closing also lets the new
+worker activate and delete old `wealth-tracker-*` caches. Offline mode is shell/static only:
+authenticated ledger data is
 never cached and writes need a network connection. `OfflineNotice` shows a status banner when
 the browser is offline or an API request fails with a network error, and warns that figures
 may be out of date.

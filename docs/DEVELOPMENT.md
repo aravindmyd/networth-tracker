@@ -300,12 +300,16 @@ npm run preview      # serve dist on :4173 with proxy
   pages); cache-first is restricted to `/assets/`, `/icons/`, `/manifest.webmanifest` and
   `/offline.html`, leaving all other same-origin GETs network-only. First install uses
   `skipWaiting()` + activate cleanup/`clients.claim()`; updates stay waiting, post
-  `{ type: 'SW_UPDATE_AVAILABLE' }` to window clients, and activate/delete old caches only
-  after each page posts `{ type: 'SKIP_WAITING' }` or old clients close. `UpdateBanner` listens
-  for that message (and `controllerchange`), reloads once after sending `SKIP_WAITING`, and
-  can be dismissed. `OfflineNotice` is shown for `navigator.onLine === false` or API network
-  failures and says figures may be out of date. `Set-Cookie` checks are defense-in-depth only
-  (browsers hide it from SW responses); backend `no-store`/`private` headers are authoritative.
+  `{ type: 'SW_UPDATE_AVAILABLE', version }` to window clients, answer `GET_VERSION` queries,
+  and activate/delete old caches only after each page posts `{ type: 'SKIP_WAITING' }` or old
+  clients close. `UpdateBanner` listens for that message (and `controllerchange`), shows
+  Reload and Dismiss actions, remembers dismissal per version in sessionStorage for the tab,
+  and reloads once after sending `SKIP_WAITING` to a worker that is actually waiting/installing.
+  If no waiting worker exists or posting fails, it reloads immediately; a `controllerchange`
+  from another tab updating also reloads an open banner once. `OfflineNotice` is shown for
+  `navigator.onLine === false` or API network failures and says figures may be out of date.
+  `Set-Cookie` checks are defense-in-depth only (browsers hide it from SW responses); backend
+  `no-store`/`private` headers are authoritative.
 
 ### OpenAPI snapshot and generated TypeScript types
 

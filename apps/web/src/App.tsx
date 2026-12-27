@@ -45,8 +45,10 @@ export default function App() {
   return (
     <BrowserRouter>
       <ErrorBoundary>
-        <OfflineNotice />
-        <UpdateBanner />
+        <div className="app-notices">
+          <OfflineNotice />
+          <UpdateBanner />
+        </div>
         <AuthProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
