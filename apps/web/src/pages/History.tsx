@@ -1,4 +1,15 @@
-import { useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  ACTIVITY_GROUP_OPTIONS,
+  ACTIVITY_OTHER_OPTION,
+  ACTIVITY_PAGE_SIZE,
+  activityActionGroup,
+  activityActors,
+  filterActivityItems,
+  groupActivityByDate,
+  type ActivityGroupFilter,
+} from '../activity';
 import { api, errorMessage, type Activity, type Snapshot } from '../api';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { NetWorthChart } from '../components/Chart';
@@ -14,6 +25,7 @@ import {
   Notice,
   PageHead,
   StatCard,
+  Tabs,
 } from '../components/ui';
 import {
   currentMonthKolkata,
@@ -21,10 +33,21 @@ import {
   formatInr,
   formatMonth,
   formatMonthShort,
+  todayKolkata,
 } from '../format';
 import { sourceLabel } from '../labels';
 import { snapshotChartState } from '../snapshotState';
 import { useApi } from '../useApi';
+
+type HistoryTab = 'snapshots' | 'activity';
+
+function readHistoryTab(search: string, hash: string): HistoryTab {
+  const params = new URLSearchParams(search);
+  if (params.get('tab') === 'activity' || hash === '#activity') {
+    return 'activity';
+  }
+  return 'snapshots';
+}
 
 interface HistoryData {
   snapshots: Snapshot[];
@@ -124,6 +147,28 @@ function HistoryContent({
   data: HistoryData;
   onRecordSnapshot: () => void;
 }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const activeTab = readHistoryTab(location.search, location.hash);
+
+  function handleTabChange(next: HistoryTab) {
+    const params = new URLSearchParams(location.search);
+    if (next === 'activity') {
+      params.set('tab', 'activity');
+    } else {
+      params.delete('tab');
+    }
+    const search = params.toString();
+    navigate(
+      {
+        pathname: location.pathname,
+        search: search ? `?${search}` : '',
+        hash: '',
+      },
+      { replace: true },
+    );
+  }
+
   const ordered = [...data.snapshots].sort((a, b) => a.month.localeCompare(b.month));
   const newestFirst = [...ordered].reverse();
   const trendState = snapshotChartState(ordered.length);
@@ -145,170 +190,341 @@ function HistoryContent({
 
   return (
     <>
-      {last && netWorthDelta && (
-        <div className="summary-cards summary-cards-3 history-stats">
-          <StatCard
-            label="Latest net worth"
-            value={formatInr(last.net_worth_paise)}
-            hint={<span title={netWorthDelta.title}>{netWorthDelta.text}</span>}
-            hintTone={netWorthDelta.tone}
-            icon={<IconWallet size={20} />}
-            tone="blue"
-          />
-          <StatCard
-            label="Latest assets"
-            value={formatInr(last.assets_paise)}
-            hint={formatMonth(last.month)}
-            icon={<IconAssets size={20} />}
-            tone="blue"
-          />
-          <StatCard
-            label="Latest liabilities"
-            value={formatInr(last.liabilities_paise)}
-            hint={formatMonth(last.month)}
-            icon={<IconCreditCard size={20} />}
-            tone={last.liabilities_paise > 0 ? 'red' : 'neutral'}
-          />
-        </div>
-      )}
+      <Tabs
+        label="History sections"
+        value={activeTab}
+        options={[
+          { value: 'snapshots', label: 'Snapshots' },
+          { value: 'activity', label: `Activity (${data.activity.length})` },
+        ]}
+        onChange={handleTabChange}
+        className="history-tabs"
+      />
 
-      <section className="card history-card" aria-labelledby="history-trend-title">
-        <div className="card-head">
-          <div>
-            <h2 id="history-trend-title">Net worth over time</h2>
-            <p className="card-sub">
-              {trendState === 'empty'
-                ? 'No snapshots recorded yet'
-                : trendState === 'single'
-                  ? 'First snapshot recorded'
-                  : `${ordered.length} monthly snapshots`}
-            </p>
-          </div>
-        </div>
-        {trendState === 'empty' ? (
-          <EmptyState title="No snapshots yet">
-            Record this month&apos;s snapshot to start your history. Each snapshot keeps assets,
-            liabilities and net worth for the month.
-          </EmptyState>
-        ) : trendState === 'single' ? (
-          <FirstSnapshotState
-            snapshot={last}
-            action={
-              <button type="button" className="btn btn-sm" onClick={onRecordSnapshot}>
-                Record snapshot
-              </button>
-            }
-          />
-        ) : (
-          <div className="chart-wrap">
-            <NetWorthChart points={chartPoints} ariaLabel={chartAriaLabel} />
-          </div>
-        )}
-      </section>
-
-      <section className="card history-card" aria-labelledby="history-snapshots-title">
-        <div className="card-head">
-          <div>
-            <h2 id="history-snapshots-title">Monthly snapshots</h2>
-            <p className="card-sub">
-              {newestFirst.length === 0
-                ? 'Saved balance sheets by month'
-                : `${newestFirst.length} ${newestFirst.length === 1 ? 'month' : 'months'} recorded · Newest first`}
-            </p>
-          </div>
-        </div>
-        {newestFirst.length === 0 ? (
-          <EmptyState title="No monthly snapshots yet">
-            Use Add snapshot to record the current balance sheet for a month.
-          </EmptyState>
-        ) : (
-          <>
-            <div
-              className="table-scroll in-card desktop-only"
-              role="region"
-              aria-label="Monthly snapshots"
-              tabIndex={0}
-            >
-              <table className="data-table history-snap-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Month</th>
-                    <th scope="col" className="num">Assets</th>
-                    <th scope="col" className="num">Liabilities</th>
-                    <th scope="col" className="num">Net worth</th>
-                    <th scope="col">Source</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {newestFirst.map((snapshot) => (
-                    <tr key={snapshot.id}>
-                      <td>
-                        <div className="strong">{formatMonth(snapshot.month)}</div>
-                        {snapshot.note && <div className="muted small">{snapshot.note}</div>}
-                      </td>
-                      <td className="num fig">{formatInr(snapshot.assets_paise)}</td>
-                      <td className="num fig">{formatInr(snapshot.liabilities_paise)}</td>
-                      <td className="num fig strong">{formatInr(snapshot.net_worth_paise)}</td>
-                      <td>
-                        {sourceLabel(snapshot.source)}
-                        {snapshot.locked && <span className="tag tag-gap">Locked</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {activeTab === 'snapshots' ? (
+        <>
+          {last && netWorthDelta && (
+            <div className="summary-cards summary-cards-3 history-stats">
+              <StatCard
+                label="Latest net worth"
+                value={formatInr(last.net_worth_paise)}
+                hint={<span title={netWorthDelta.title}>{netWorthDelta.text}</span>}
+                hintTone={netWorthDelta.tone}
+                icon={<IconWallet size={20} />}
+                tone="blue"
+              />
+              <StatCard
+                label="Latest assets"
+                value={formatInr(last.assets_paise)}
+                hint={formatMonth(last.month)}
+                icon={<IconAssets size={20} />}
+                tone="blue"
+              />
+              <StatCard
+                label="Latest liabilities"
+                value={formatInr(last.liabilities_paise)}
+                hint={formatMonth(last.month)}
+                icon={<IconCreditCard size={20} />}
+                tone={last.liabilities_paise > 0 ? 'red' : 'neutral'}
+              />
             </div>
+          )}
 
-            <div className="mobile-card-list history-mobile-list">
-              {newestFirst.map((snapshot) => (
-                <div className="mobile-card history-mobile-card" key={snapshot.id}>
-                  <div className="mobile-card-row">
-                    <div className="mobile-card-main">
-                      <div className="mobile-card-title">{formatMonth(snapshot.month)}</div>
-                      {snapshot.note && <div className="mobile-card-meta">{snapshot.note}</div>}
-                      <div className="mobile-card-meta">
-                        {sourceLabel(snapshot.source)}
-                        {snapshot.locked && <span className="tag tag-gap">Locked</span>}
-                      </div>
-                    </div>
-                    <div className="mobile-card-side">
-                      <div className="mobile-card-value fig">
-                        {formatInr(snapshot.net_worth_paise)}
-                      </div>
-                      <div className="mobile-card-meta">Net worth</div>
-                    </div>
-                  </div>
-                  <div className="mobile-card-foot history-mobile-figures">
-                    <span>
-                      <span className="muted">Assets</span>{' '}
-                      <span className="fig strong">{formatInr(snapshot.assets_paise)}</span>
-                    </span>
-                    <span>
-                      <span className="muted">Liabilities</span>{' '}
-                      <span className="fig strong">{formatInr(snapshot.liabilities_paise)}</span>
-                    </span>
-                  </div>
+          <section className="card history-card" aria-labelledby="history-trend-title">
+            <div className="card-head">
+              <div>
+                <h2 id="history-trend-title">Net worth over time</h2>
+                <p className="card-sub">
+                  {trendState === 'empty'
+                    ? 'No snapshots recorded yet'
+                    : trendState === 'single'
+                      ? 'First snapshot recorded'
+                      : `${ordered.length} monthly snapshots`}
+                </p>
+              </div>
+            </div>
+            {trendState === 'empty' ? (
+              <EmptyState title="No snapshots yet">
+                Record this month&apos;s snapshot to start your history. Each snapshot keeps assets,
+                liabilities and net worth for the month.
+              </EmptyState>
+            ) : trendState === 'single' ? (
+              <FirstSnapshotState
+                snapshot={last}
+                action={
+                  <button type="button" className="btn btn-sm" onClick={onRecordSnapshot}>
+                    Record snapshot
+                  </button>
+                }
+              />
+            ) : (
+              <div className="chart-wrap">
+                <NetWorthChart points={chartPoints} ariaLabel={chartAriaLabel} />
+              </div>
+            )}
+          </section>
+
+          <section className="card history-card" aria-labelledby="history-snapshots-title">
+            <div className="card-head">
+              <div>
+                <h2 id="history-snapshots-title">Monthly snapshots</h2>
+                <p className="card-sub">
+                  {newestFirst.length === 0
+                    ? 'Saved balance sheets by month'
+                    : `${newestFirst.length} ${newestFirst.length === 1 ? 'month' : 'months'} recorded · Newest first`}
+                </p>
+              </div>
+            </div>
+            {newestFirst.length === 0 ? (
+              <EmptyState title="No monthly snapshots yet">
+                Use Add snapshot to record the current balance sheet for a month.
+              </EmptyState>
+            ) : (
+              <>
+                <div
+                  className="table-scroll in-card desktop-only"
+                  role="region"
+                  aria-label="Monthly snapshots"
+                  tabIndex={0}
+                >
+                  <table className="data-table history-snap-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Month</th>
+                        <th scope="col" className="num">Assets</th>
+                        <th scope="col" className="num">Liabilities</th>
+                        <th scope="col" className="num">Net worth</th>
+                        <th scope="col">Source</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {newestFirst.map((snapshot) => (
+                        <tr key={snapshot.id}>
+                          <td>
+                            <div className="strong">{formatMonth(snapshot.month)}</div>
+                            {snapshot.note && <div className="muted small">{snapshot.note}</div>}
+                          </td>
+                          <td className="num fig">{formatInr(snapshot.assets_paise)}</td>
+                          <td className="num fig">{formatInr(snapshot.liabilities_paise)}</td>
+                          <td className="num fig strong">{formatInr(snapshot.net_worth_paise)}</td>
+                          <td>
+                            {sourceLabel(snapshot.source)}
+                            {snapshot.locked && <span className="tag tag-gap">Locked</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
+
+                <div className="mobile-card-list history-mobile-list">
+                  {newestFirst.map((snapshot) => (
+                    <div className="mobile-card history-mobile-card" key={snapshot.id}>
+                      <div className="mobile-card-row">
+                        <div className="mobile-card-main">
+                          <div className="mobile-card-title">{formatMonth(snapshot.month)}</div>
+                          {snapshot.note && <div className="mobile-card-meta">{snapshot.note}</div>}
+                          <div className="mobile-card-meta">
+                            {sourceLabel(snapshot.source)}
+                            {snapshot.locked && <span className="tag tag-gap">Locked</span>}
+                          </div>
+                        </div>
+                        <div className="mobile-card-side">
+                          <div className="mobile-card-value fig">
+                            {formatInr(snapshot.net_worth_paise)}
+                          </div>
+                          <div className="mobile-card-meta">Net worth</div>
+                        </div>
+                      </div>
+                      <div className="mobile-card-foot history-mobile-figures">
+                        <span>
+                          <span className="muted">Assets</span>{' '}
+                          <span className="fig strong">{formatInr(snapshot.assets_paise)}</span>
+                        </span>
+                        <span>
+                          <span className="muted">Liabilities</span>{' '}
+                          <span className="fig strong">
+                            {formatInr(snapshot.liabilities_paise)}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        </>
+      ) : (
+        <HistoryActivitySection items={data.activity} />
+      )}
+    </>
+  );
+}
+
+function HistoryActivitySection({ items }: { items: Activity[] }) {
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState<ActivityGroupFilter>('all');
+  const [actor, setActor] = useState('');
+  const [visibleCount, setVisibleCount] = useState(ACTIVITY_PAGE_SIZE);
+
+  const actors = useMemo(() => activityActors(items), [items]);
+  const hasOtherGroup = useMemo(
+    () => items.some((item) => activityActionGroup(item.action) === 'other'),
+    [items],
+  );
+  const groupOptions = useMemo(
+    () => (hasOtherGroup ? [...ACTIVITY_GROUP_OPTIONS, ACTIVITY_OTHER_OPTION] : ACTIVITY_GROUP_OPTIONS),
+    [hasOtherGroup],
+  );
+
+  const filtered = useMemo(
+    () => filterActivityItems(items, { query, group, actor }),
+    [items, query, group, actor],
+  );
+
+  const visibleItems = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount],
+  );
+
+  const todayIso = todayKolkata();
+  const dateGroups = useMemo(
+    () => groupActivityByDate(visibleItems, todayIso),
+    [visibleItems, todayIso],
+  );
+
+  const hasActiveFilters = query.trim() !== '' || group !== 'all' || actor !== '';
+  const hasMore = visibleItems.length < filtered.length;
+
+  function resetFilters() {
+    setQuery('');
+    setGroup('all');
+    setActor('');
+    setVisibleCount(ACTIVITY_PAGE_SIZE);
+  }
+
+  return (
+    <section className="card history-card" aria-labelledby="history-activity-title">
+      <div className="card-head">
+        <div>
+          <h2 id="history-activity-title">Activity</h2>
+          <p className="card-sub">
+            {items.length === 0
+              ? 'Changes across your household'
+              : `${items.length} recent ${items.length === 1 ? 'change' : 'changes'} across your household`}
+          </p>
+        </div>
+      </div>
+
+      {items.length === 0 ? (
+        <EmptyState title="No activity yet">
+          Changes to assets, loans, insurance and snapshots will appear here.
+        </EmptyState>
+      ) : (
+        <>
+          <div className="history-activity-filters">
+            <input
+              type="search"
+              className="input history-activity-search"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setVisibleCount(ACTIVITY_PAGE_SIZE);
+              }}
+              placeholder="Search activity…"
+              aria-label="Search activity"
+            />
+            <select
+              className="input history-activity-select"
+              value={group}
+              onChange={(event) => {
+                setGroup(event.target.value as ActivityGroupFilter);
+                setVisibleCount(ACTIVITY_PAGE_SIZE);
+              }}
+              aria-label="Filter activity by type"
+            >
+              {groupOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            {actors.length > 1 && (
+              <select
+                className="input history-activity-select"
+                value={actor}
+                onChange={(event) => {
+                  setActor(event.target.value);
+                  setVisibleCount(ACTIVITY_PAGE_SIZE);
+                }}
+                aria-label="Filter activity by actor"
+              >
+                <option value="">All actors</option>
+                {actors.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="btn-quiet btn-sm history-activity-reset"
+                onClick={resetFilters}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+
+          <p className="history-activity-status muted small" role="status" aria-live="polite">
+            {filtered.length === 0
+              ? 'No matching changes.'
+              : `Showing ${visibleItems.length} of ${filtered.length} ${
+                  filtered.length === 1 ? 'change' : 'changes'
+                }`}
+          </p>
+
+          {filtered.length === 0 ? (
+            <EmptyState title="No matching activity">
+              Try a different search or filter to see more changes.
+            </EmptyState>
+          ) : (
+            <div className="history-activity-groups" role="feed" aria-label="Activity by date">
+              {dateGroups.map((dateGroup) => (
+                <section
+                  key={dateGroup.dateKey}
+                  className="history-activity-group"
+                  aria-labelledby={`history-activity-date-${dateGroup.dateKey}`}
+                >
+                  <h3
+                    id={`history-activity-date-${dateGroup.dateKey}`}
+                    className="history-activity-date"
+                  >
+                    {dateGroup.label}
+                  </h3>
+                  <ActivityFeed items={dateGroup.items} />
+                </section>
               ))}
             </div>
-          </>
-        )}
-      </section>
+          )}
 
-      <section className="card history-card" aria-labelledby="history-activity-title">
-        <div className="card-head">
-          <div>
-            <h2 id="history-activity-title">Activity</h2>
-            <p className="card-sub">
-              {data.activity.length === 0
-                ? 'Changes across your household'
-                : `Latest ${data.activity.length} ${data.activity.length === 1 ? 'change' : 'changes'} across your household`}
-            </p>
-          </div>
-        </div>
-        <ActivityFeed items={data.activity} />
-      </section>
-    </>
+          {hasMore && (
+            <div className="history-activity-more">
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => setVisibleCount((count) => count + ACTIVITY_PAGE_SIZE)}
+              >
+                Show more
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

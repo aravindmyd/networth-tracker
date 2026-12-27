@@ -33,7 +33,8 @@
     "test:details": "node --experimental-strip-types --test tests/detailSections.test.mjs",
     "test:editforms": "node --experimental-strip-types --test tests/editCopy.test.mjs",
     "test:insurance": "node --experimental-strip-types --test tests/insurance.test.mjs",
-    "test": "npm run test:navigation && npm run test:scope && npm run test:sw && npm run test:chart && npm run test:snapshot && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:units && npm run test:summary && npm run test:deposits && npm run test:loans && npm run test:api && npm run test:invite && npm run test:fullbackup && npm run test:settings && npm run test:details && npm run test:editforms && npm run test:insurance",
+    "test:activity": "node --experimental-strip-types --test tests/activity.test.mjs",
+    "test": "npm run test:navigation && npm run test:scope && npm run test:sw && npm run test:chart && npm run test:snapshot && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:units && npm run test:summary && npm run test:deposits && npm run test:loans && npm run test:api && npm run test:invite && npm run test:fullbackup && npm run test:settings && npm run test:details && npm run test:editforms && npm run test:insurance && npm run test:activity",
     "test:e2e": "node scripts/run-e2e.mjs",
     "test:donut": "node --experimental-strip-types --test tests/donutChart.test.mjs tests/donutInteraction.test.mjs",
     "test:invite": "node --experimental-strip-types --test tests/invite.test.mjs"
