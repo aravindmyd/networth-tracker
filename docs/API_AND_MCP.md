@@ -1285,7 +1285,7 @@ like:
 - Active insurance premiums use `next_due_on` (advanced by the policy frequency when a
   premium is recorded); policies without a next due date or with non-active status are
   excluded.
-- `amount_paise` is integer paise (nullable). The Dashboard "Coming up" section consumes
+- `amount_paise` is integer paise (nullable). The Dashboard "Needs attention" list consumes
   this endpoint; the planned `get_upcoming_obligations` MCP tool is not implemented yet.
 - Scheduled reminders (daily 08:00 IST `send_reminders` job) run alongside this live view:
   EMIs start 3 days before and catch up on days 0–2 or once when overdue (stable 3-day
@@ -1347,7 +1347,7 @@ reconciled against current entity state, shaped like:
   setting is a `SecretStr` masked in repr/dumps. No email is claimed to be delivered when
   unconfigured.
 - System reminder rows (`reminder.*` and `reminders.run`) are excluded from `GET /api/v1/activity`
-  so the normal activity feed / Dashboard recent activity only shows user actions; they remain
+  so the normal activity feed / History activity tab only shows user actions; they remain
   available in the database for notifications/audit.
 - Reminder jobs serialize per household with a `SELECT ... FOR UPDATE` row lock on PostgreSQL
   through detection/write/email/commit; SQLite ignores `FOR UPDATE` (use one process). Email is

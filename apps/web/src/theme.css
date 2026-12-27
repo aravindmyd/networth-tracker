@@ -1919,7 +1919,7 @@ kbd {
 }
 
 .hero-delta-amount {
-  padding: 1px 8px;
+  padding: 1px var(--space-2);
   border: 1px solid var(--border-soft);
   border-radius: 999px;
   background: var(--surface);
@@ -4888,6 +4888,13 @@ textarea.input[aria-invalid='true'] {
 }
 
 /* --- Responsive: tablet and mobile shell (<=1024px) --- */
+
+/* Keep the four dashboard stats 2x2 until each card has room for a two-line XIRR label. */
+@media (max-width: 1120px) {
+  .dash-grid > .stat-card {
+    grid-column: span 6;
+  }
+}
 
 @media (max-width: 1024px) {
   .layout {

@@ -1,18 +1,161 @@
+import type { Locator } from '@playwright/test';
 import { expect, test } from './support';
+
+const upcomingFixture = [
+  {
+    kind: 'insurance_premium',
+    source_type: 'insurance_policy',
+    source_id: 31,
+    policy_id: 301,
+    loan_id: null,
+    title: 'Overdue health premium',
+    due_date: '2026-12-20',
+    days_until: -7,
+    overdue: true,
+    amount_paise: 2_400_000,
+  },
+  {
+    kind: 'emi',
+    source_type: 'loan',
+    source_id: 41,
+    loan_id: 401,
+    policy_id: null,
+    title: 'Overdue car EMI',
+    due_date: '2026-12-24',
+    days_until: -3,
+    overdue: true,
+    amount_paise: 1_680_000,
+  },
+  {
+    kind: 'insurance_premium',
+    source_type: 'insurance_policy',
+    source_id: 32,
+    policy_id: 302,
+    loan_id: null,
+    title: 'Term plan premium',
+    due_date: '2026-12-29',
+    days_until: 2,
+    overdue: false,
+    amount_paise: 1_800_000,
+  },
+  {
+    kind: 'emi',
+    source_type: 'loan',
+    source_id: 42,
+    loan_id: 402,
+    policy_id: null,
+    title: 'Home loan EMI',
+    due_date: '2027-01-06',
+    days_until: 10,
+    overdue: false,
+    amount_paise: 3_800_000,
+  },
+  {
+    kind: 'loan_maturity',
+    source_type: 'loan',
+    source_id: 43,
+    loan_id: 403,
+    policy_id: null,
+    title: 'Bike loan closing',
+    due_date: '2027-01-20',
+    days_until: 24,
+    overdue: false,
+    amount_paise: 5_500_000,
+  },
+  {
+    kind: 'emi',
+    source_type: 'loan',
+    source_id: 41,
+    loan_id: 401,
+    policy_id: null,
+    title: 'Overdue car EMI duplicate',
+    due_date: '2026-12-24',
+    days_until: -3,
+    overdue: true,
+    amount_paise: 1_680_000,
+  },
+  {
+    kind: 'emi',
+    source_type: 'loan',
+    source_id: 44,
+    loan_id: 404,
+    policy_id: null,
+    title: 'Beyond window EMI',
+    due_date: '2027-02-10',
+    days_until: 45,
+    overdue: false,
+    amount_paise: 1_000_000,
+  },
+];
+
+async function expectVisibleFocus(locator: Locator) {
+  await expect(locator).toBeFocused();
+  const outline = await locator.evaluate((element: HTMLElement) => {
+    const style = getComputedStyle(element);
+    return {
+      style: style.outlineStyle,
+      width: Number.parseFloat(style.outlineWidth),
+    };
+  });
+  expect(outline.style).not.toBe('none');
+  expect(outline.width).toBeGreaterThan(0);
+}
 
 test('dashboard shows net worth hero, needs-attention list, four stats and aligned cards', async ({
   page,
 }) => {
+  await page.route('**/api/v1/upcoming*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(upcomingFixture),
+    });
+  });
+
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(page.locator('.hero-card')).toBeVisible();
   await expect(page.locator('.hero-card .hero-figure')).toContainText('₹');
   await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeVisible();
-  await expect(page.locator('.attention-card .card-link')).toHaveAttribute(
-    'href',
-    '/notifications',
-  );
-  await expect(page.locator('.attention-card .card-link')).toHaveText('View all');
+  const viewAll = page.locator('.attention-card .card-link');
+  await expect(viewAll).toHaveAttribute('href', '/notifications');
+  await expect(viewAll).toHaveText('View all');
+
+  const rows = page.locator('.attention-card .upcoming-item');
+  await expect(rows).toHaveCount(5);
+  await expect(rows.locator('.upcoming-title')).toHaveText([
+    'Overdue health premium',
+    'Overdue car EMI',
+    'Term plan premium',
+    'Home loan EMI',
+    'Bike loan closing',
+  ]);
+  const rowHrefs = await rows
+    .locator('.upcoming-row')
+    .evaluateAll((elements) => elements.map((element) => element.getAttribute('href')));
+  expect(rowHrefs).toEqual([
+    '/insurance',
+    '/loans/401',
+    '/insurance',
+    '/loans/402',
+    '/loans/403',
+  ]);
+  await expect(page.getByText('Overdue car EMI duplicate')).toHaveCount(0);
+  await expect(page.getByText('Beyond window EMI')).toHaveCount(0);
+
+  await page.locator('.hero-card').getByRole('link', { name: 'View history' }).focus();
+  let reachedViewAll = false;
+  for (let index = 0; index < 4; index += 1) {
+    await page.keyboard.press('Tab');
+    if (await viewAll.evaluate((element) => element === document.activeElement)) {
+      reachedViewAll = true;
+      break;
+    }
+  }
+  expect(reachedViewAll).toBe(true);
+  await expectVisibleFocus(viewAll);
+  await page.keyboard.press('Tab');
+  await expectVisibleFocus(rows.locator('.upcoming-row').first());
 
   const stats = page.locator('.dash-grid > .stat-card');
   await expect(stats).toHaveCount(4);
