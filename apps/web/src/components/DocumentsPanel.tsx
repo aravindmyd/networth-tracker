@@ -6,7 +6,11 @@ import {
   type EntityDocument,
 } from '../api';
 import { formatDateTime } from '../format';
-import { classifyImageType, prepareImageForUpload } from '../imageCapture';
+import {
+  classifyImageType,
+  imageTypeForFile,
+  prepareImageForUpload,
+} from '../imageCapture';
 import { CameraUploadActions, type UploadSource } from './CameraUploadActions';
 import { UploadPreviewSheet, type UploadPreviewItem } from './UploadPreview';
 import { IconDownload, IconFileText } from './icons';
@@ -66,7 +70,7 @@ function hasSelectableType(file: File): boolean {
 }
 
 function shouldPrepareImage(file: File): boolean {
-  return classifyImageType(file.type) !== 'unsupported';
+  return classifyImageType(imageTypeForFile(file)) !== 'unsupported';
 }
 
 function revokePreviewUrls(items: UploadPreviewItem[]) {
@@ -218,7 +222,7 @@ export function DocumentsPanel({
     }
     for (const file of files) {
       if (!hasSelectableType(file)) {
-        return `${file.name}: only PDF, JPEG, PNG, WebP, HEIC and plain-text documents are supported.`;
+        return `${file.name}: only PDF, JPG/JPEG, PNG, WebP, HEIC and plain-text documents are supported.`;
       }
       if (file.size === 0) return `${file.name}: the file is empty.`;
     }
@@ -232,7 +236,7 @@ export function DocumentsPanel({
     }
     for (const file of files) {
       if (!hasAllowedType(file)) {
-        return `${file.name}: only PDF, JPEG, PNG, WebP and plain-text documents are supported.`;
+        return `${file.name}: only PDF, JPG/JPEG, PNG, WebP and plain-text documents are supported.`;
       }
       if (file.size > limits.maxBytes) {
         return `${file.name}: each document must be ${sizeLimitLabel(limits.maxBytes)} or smaller.`;
@@ -268,6 +272,7 @@ export function DocumentsPanel({
             originalBytes: result.originalBytes,
             bytes: result.bytes,
             wasResized: result.wasResized,
+            wasConverted: result.wasConverted,
             isImage: true,
           });
         } else {
@@ -277,6 +282,7 @@ export function DocumentsPanel({
             originalBytes: file.size,
             bytes: file.size,
             wasResized: false,
+            wasConverted: false,
             isImage: false,
           });
         }
@@ -376,7 +382,7 @@ export function DocumentsPanel({
       ? ` (up to ${batchLabel} per upload)`
       : '';
   const entityLabel = kind === 'insurance_policy' ? 'policy' : kind;
-  const intro = `Supporting records for this ${entityLabel}. Up to ${limits.maxDocuments} documents, ${limitLabel} each${batchNote} — PDF, JPEG, PNG, WebP or plain text. Files stay private to your household and download as attachments.`;
+  const intro = `Supporting records for this ${entityLabel}. Up to ${limits.maxDocuments} documents, ${limitLabel} each${batchNote}. PDF, JPG/JPEG, PNG, WebP, HEIC or plain text. Large photos are resized to a 2048px long edge before upload and HEIC photos are converted to JPEG. Files stay private to your household and download as attachments.`;
 
   const body = (
     <>
@@ -401,7 +407,7 @@ export function DocumentsPanel({
           cameraId={cameraId}
           pickerAccept={ACCEPT_ATTR}
           multiple
-          pickerLabel="Choose files"
+          pickerLabel="Choose documents"
           pickerAriaLabel="Choose documents from device"
           busy={uploading || preparing}
           busyLabel={preparing ? 'Preparing…' : 'Uploading…'}

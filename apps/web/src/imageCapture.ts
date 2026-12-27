@@ -29,6 +29,7 @@ export interface PreparedImage {
   originalBytes: number;
   bytes: number;
   wasResized: boolean;
+  wasConverted: boolean;
 }
 
 interface DecodedImage {
@@ -47,6 +48,26 @@ export function classifyImageType(type: string): ImageTypeKind {
   if ((SUPPORTED_IMAGE_TYPES as readonly string[]).includes(normalized)) return 'supported';
   if ((HEIC_IMAGE_TYPES as readonly string[]).includes(normalized)) return 'heic';
   return 'unsupported';
+}
+
+const IMAGE_EXTENSION_TYPES: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+};
+
+/** Resolve an image MIME type from the declared type, falling back to the filename extension. */
+export function imageTypeForFile(file: { name: string; type: string }): string {
+  const declared = normalizeImageType(file.type);
+  if (declared) return declared;
+  const lower = file.name.trim().toLowerCase();
+  const match = Object.entries(IMAGE_EXTENSION_TYPES).find(([extension]) =>
+    lower.endsWith(extension),
+  );
+  return match ? match[1] : '';
 }
 
 function assertPositiveDimensions(width: number, height: number): void {
@@ -122,14 +143,21 @@ export function outputImageName(name: string): string {
   return `${withoutExtension || 'photo'}.jpg`;
 }
 
+// EXIF orientation: createImageBitmap is requested with imageOrientation: 'from-image' so
+// rotated phone photos are drawn upright where the browser supports it. The
+// HTMLImageElement fallback relies on the browser's default image-orientation handling.
+// Older browsers may ignore EXIF rotation, so orientation needs real-device verification.
 async function decodeWithBitmap(file: File): Promise<DecodedImage> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    // Some browsers reject the options object even though createImageBitmap itself works.
-    bitmap = await createImageBitmap(file);
+  } catch (firstError) {
+    try {
+      // Some browsers reject the options object even though createImageBitmap itself works.
+      bitmap = await createImageBitmap(file);
+    } catch {
+      throw firstError;
+    }
   }
   return {
     source: bitmap,
@@ -144,6 +172,7 @@ async function decodeWithImageElement(file: File): Promise<DecodedImage> {
   try {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
       const element = new Image();
+      element.style.setProperty('image-orientation', 'from-image');
       element.onload = () => resolve(element);
       element.onerror = () => reject(new Error('Image decode failed.'));
       element.src = url;
@@ -224,9 +253,12 @@ export async function prepareImageForUpload(
   opts: PrepareImageOptions = {},
 ): Promise<PreparedImage> {
   const { maxEdge, quality } = resolveImageOptions(opts);
-  const kind = classifyImageType(file.type);
+  const originalType = imageTypeForFile(file);
+  const kind = classifyImageType(originalType);
   if (kind === 'unsupported') {
-    throw new Error(`${file.name || 'Image'}: only JPEG, PNG, WebP and HEIC images are supported.`);
+    throw new Error(
+      `${file.name || 'Image'}: only JPG/JPEG, PNG, WebP and HEIC images are supported.`,
+    );
   }
   if (file.size === 0) {
     throw new Error(`${file.name || 'Image'}: the file is empty.`);
@@ -242,6 +274,7 @@ export async function prepareImageForUpload(
 
   try {
     const size = outputDimensions(decoded.width, decoded.height, maxEdge);
+    const resized = shouldResize(decoded.width, decoded.height, maxEdge);
     const reencode = needsReencode(kind, decoded.width, decoded.height, maxEdge);
     if (!reencode) {
       return {
@@ -249,6 +282,7 @@ export async function prepareImageForUpload(
         originalBytes: file.size,
         bytes: file.size,
         wasResized: false,
+        wasConverted: false,
       };
     }
     const blob = await renderJpeg(decoded.source, size.width, size.height, quality);
@@ -256,11 +290,14 @@ export async function prepareImageForUpload(
       type: 'image/jpeg',
       lastModified: file.lastModified,
     });
+    const normalizedOriginal = normalizeImageType(originalType);
+    const wasConverted = normalizedOriginal !== 'image/jpeg';
     return {
       file: output,
       originalBytes: file.size,
       bytes: output.size,
-      wasResized: true,
+      wasResized: resized,
+      wasConverted,
     };
   } finally {
     decoded.release();

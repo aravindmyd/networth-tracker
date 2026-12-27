@@ -563,15 +563,13 @@ test('mobile camera capture, preview and upload for asset photos and documents',
 
   const imagesPanel = page.locator(`section[aria-labelledby="asset-images-${asset.id}"]`);
   const cameraInput = page.locator(`#asset-images-camera-${asset.id}`);
+  const cameraButton = imagesPanel.getByRole('button', { name: 'Take photo with camera' });
+  const choosePhotos = imagesPanel.getByRole('button', { name: 'Choose photos from device' });
   await expect(cameraInput).toHaveAttribute('type', 'file');
   await expect(cameraInput).toHaveAttribute('accept', 'image/*');
   await expect(cameraInput).toHaveAttribute('capture', 'environment');
-  await expect(
-    imagesPanel.getByRole('button', { name: 'Take photo with camera' }),
-  ).toBeVisible();
-  await expect(
-    imagesPanel.getByRole('button', { name: 'Choose photos from device' }),
-  ).toBeVisible();
+  await expect(cameraButton).toBeVisible();
+  await expect(choosePhotos).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile asset camera actions');
 
   const largePngBase64 = await page.evaluate(async () => {
@@ -594,14 +592,27 @@ test('mobile camera capture, preview and upload for asset photos and documents',
     return btoa(binary);
   });
 
-  await page
-    .locator(`#asset-images-input-${asset.id}`)
-    .setInputFiles({
-      name: 'necklace.png',
-      mimeType: 'image/png',
-      buffer: Buffer.from(largePngBase64, 'base64'),
-    });
+  const largePhotoPayload = {
+    name: 'necklace.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(largePngBase64, 'base64'),
+  };
+  async function chooseLargePhoto() {
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      choosePhotos.click(),
+    ]);
+    await chooser.setFiles(largePhotoPayload);
+  }
+  await chooseLargePhoto();
   const photoPreview = page.getByRole('dialog', { name: 'Photo preview' });
+  await expect(photoPreview).toBeVisible();
+  await expect(photoPreview.getByRole('button', { name: 'Upload' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(photoPreview).toBeHidden();
+  await expect(choosePhotos).toBeFocused();
+
+  await chooseLargePhoto();
   await expect(photoPreview).toBeVisible();
   await expect(photoPreview.getByText('necklace.jpg')).toBeVisible();
   await expect(photoPreview.getByText(/Original .* Resized/)).toBeVisible();
@@ -619,15 +630,38 @@ test('mobile camera capture, preview and upload for asset photos and documents',
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
     'base64',
   );
-  await cameraInput.setInputFiles({
+  const smallPhotoPayload = {
     name: 'ring.png',
     mimeType: 'image/png',
     buffer: smallPng,
-  });
+  };
+  async function takeSmallPhoto() {
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      cameraButton.click(),
+    ]);
+    expect(await chooser.element().getAttribute('id')).toBe(
+      `asset-images-camera-${asset.id}`,
+    );
+    await chooser.setFiles(smallPhotoPayload);
+  }
+  await takeSmallPhoto();
   const cameraPreview = page.getByRole('dialog', { name: 'Photo preview' });
   await expect(cameraPreview).toBeVisible();
   await expect(cameraPreview.getByRole('button', { name: 'Use photo' })).toBeVisible();
   await expect(cameraPreview.getByRole('button', { name: 'Retake' })).toBeVisible();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    cameraPreview.getByRole('button', { name: 'Retake' }).click(),
+  ]);
+  expect(await chooser.element().getAttribute('id')).toBe(`asset-images-camera-${asset.id}`);
+  await expect(cameraPreview).toBeHidden();
+  await expect(cameraButton).toBeFocused();
+  await chooser.setFiles([]);
+
+  await takeSmallPhoto();
+  await expect(cameraPreview).toBeVisible();
+  await expect(cameraPreview.getByRole('button', { name: 'Use photo' })).toBeFocused();
   await cameraPreview.getByRole('button', { name: 'Use photo' }).click();
   await expect(page.getByAltText('ring.png')).toBeVisible();
 

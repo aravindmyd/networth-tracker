@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage, type AssetImage } from '../api';
 import { formatDateTime } from '../format';
-import { classifyImageType, prepareImageForUpload } from '../imageCapture';
+import {
+  classifyImageType,
+  imageTypeForFile,
+  prepareImageForUpload,
+} from '../imageCapture';
 import { CameraUploadActions, type UploadSource } from './CameraUploadActions';
 import { UploadPreviewSheet, type UploadPreviewItem } from './UploadPreview';
 import { ErrorNote, Loading, Notice, Sheet } from './ui';
 
 const DEFAULT_MAX_IMAGES = 5;
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
-const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 function sizeLimitLabel(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes % (1024 * 1024) === 0 ? 0 : 1)} MB`;
@@ -113,8 +116,8 @@ export function AssetImages({
       return `Each item can have up to ${limits.maxImages} images.`;
     }
     for (const file of files) {
-      if (classifyImageType(file.type) === 'unsupported') {
-        return `${file.name}: only JPEG, PNG, WebP and HEIC images are supported.`;
+      if (classifyImageType(imageTypeForFile(file)) === 'unsupported') {
+        return `${file.name}: only JPG/JPEG, PNG, WebP and HEIC images are supported.`;
       }
       if (file.size === 0) return `${file.name}: the file is empty.`;
     }
@@ -127,8 +130,8 @@ export function AssetImages({
       return `Each item can have up to ${limits.maxImages} images.`;
     }
     for (const file of files) {
-      if (!ACCEPTED_TYPES.includes(file.type)) {
-        return `${file.name}: only JPEG, PNG and WebP images are supported.`;
+      if (classifyImageType(file.type) !== 'supported') {
+        return `${file.name}: only JPG/JPEG, PNG and WebP images are supported.`;
       }
       if (file.size > limits.maxBytes) {
         return `${file.name}: each image must be ${sizeLimitLabel(limits.maxBytes)} or smaller.`;
@@ -159,6 +162,7 @@ export function AssetImages({
           originalBytes: result.originalBytes,
           bytes: result.bytes,
           wasResized: result.wasResized,
+          wasConverted: result.wasConverted,
           isImage: true,
         });
       }
@@ -245,9 +249,9 @@ export function AssetImages({
         </h2>
       )}
       <p className="section-intro muted">
-        Optional photos of this item. Up to {limits.maxImages} images, JPEG or PNG or WebP,{' '}
-        {sizeLimitLabel(limits.maxBytes)} maximum each. Large photos are resized to a 2048px long
-        edge before upload.
+        Optional photos of this item. Up to {limits.maxImages} images, JPG/JPEG, PNG, WebP or
+        HEIC, {sizeLimitLabel(limits.maxBytes)} maximum each. Large photos are resized to a 2048px
+        long edge before upload and HEIC photos are converted to JPEG.
       </p>
       {notice && <Notice>{notice}</Notice>}
       {error && <ErrorNote message={error} />}

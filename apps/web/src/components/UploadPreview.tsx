@@ -7,6 +7,7 @@ export interface UploadPreviewItem {
   originalBytes: number;
   bytes: number;
   wasResized: boolean;
+  wasConverted: boolean;
   isImage: boolean;
 }
 
@@ -14,6 +15,15 @@ function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${bytes} B`;
+}
+
+function sizeSummary(item: UploadPreviewItem): string {
+  if (!item.wasResized && !item.wasConverted) return formatBytes(item.bytes);
+  const changes = [
+    item.wasResized ? 'Resized' : null,
+    item.wasConverted ? 'Converted' : null,
+  ].filter((change): change is string => change !== null);
+  return `Original ${formatBytes(item.originalBytes)} · ${changes.join(' and ')} ${formatBytes(item.bytes)}`;
 }
 
 export function UploadPreviewSheet({
@@ -44,7 +54,7 @@ export function UploadPreviewSheet({
   onClose: () => void;
 }) {
   return (
-    <Sheet open={open} title={title} onClose={onClose} size="wide">
+    <Sheet open={open} title={title} onClose={onClose} size="wide" closeDisabled={busy}>
       <div className="upload-preview">
         <p className="sheet-lede" role="status">
           {lede}
@@ -67,11 +77,7 @@ export function UploadPreviewSheet({
               </span>
               <span className="upload-preview-meta">
                 <span className="upload-preview-name">{item.file.name}</span>
-                <span className="muted small">
-                  {item.wasResized
-                    ? `Original ${formatBytes(item.originalBytes)} · Resized ${formatBytes(item.bytes)}`
-                    : formatBytes(item.bytes)}
-                </span>
+                <span className="muted small">{sizeSummary(item)}</span>
               </span>
             </li>
           ))}

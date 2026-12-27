@@ -3624,10 +3624,15 @@ textarea.input[aria-invalid='true'] {
   cursor: pointer;
 }
 
-.sheet-close:hover {
+.sheet-close:hover:not(:disabled) {
   border-color: var(--border-control-hover);
   background: var(--surface-soft);
   color: var(--text);
+}
+
+.sheet-close:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .sheet-lede {
@@ -7121,10 +7126,6 @@ a.reminder-row:hover .reminder-title {
 
 .image-upload-hint {
   margin: 0;
-}
-
-.camera-upload-row .file-picker-trigger {
-  gap: 6px;
 }
 
 .upload-preview {

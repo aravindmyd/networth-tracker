@@ -76,6 +76,8 @@ export function CameraUploadActions({
   const cameraAvailable = useCameraAvailable();
   const localCameraRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
+  const cameraButtonRef = useRef<HTMLButtonElement>(null);
+  const pickerButtonRef = useRef<HTMLButtonElement>(null);
   const cameraRef = cameraInputRef ?? localCameraRef;
   const inactive = busy || disabled;
 
@@ -83,7 +85,21 @@ export function CameraUploadActions({
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (files.length === 0) return;
+    // Keep focus on the visible trigger rather than the hidden file input so modal
+    // preview close/retake restores focus to the right button.
+    const trigger = source === 'camera' ? cameraButtonRef.current : pickerButtonRef.current;
+    trigger?.focus({ preventScroll: true });
     onFiles(files, source);
+  }
+
+  function openCamera() {
+    if (inactive) return;
+    cameraRef.current?.click();
+  }
+
+  function openPicker() {
+    if (inactive) return;
+    pickerRef.current?.click();
   }
 
   return (
@@ -105,12 +121,13 @@ export function CameraUploadActions({
             disabled={inactive}
           />
           <button
+            ref={cameraButtonRef}
             type="button"
             className={`btn-quiet file-picker-trigger${inactive ? ' is-disabled' : ''}`}
             aria-label={cameraAriaLabel}
             aria-describedby={hintId}
-            disabled={inactive}
-            onClick={() => cameraRef.current?.click()}
+            aria-disabled={inactive}
+            onClick={openCamera}
           >
             <IconCamera size={15} />
             Take photo
@@ -130,12 +147,13 @@ export function CameraUploadActions({
         disabled={inactive}
       />
       <button
+        ref={pickerButtonRef}
         type="button"
         className={`btn-quiet file-picker-trigger${inactive ? ' is-disabled' : ''}`}
         aria-label={pickerAriaLabel}
         aria-describedby={hintId}
-        disabled={inactive}
-        onClick={() => pickerRef.current?.click()}
+        aria-disabled={inactive}
+        onClick={openPicker}
       >
         {pickerIcon ?? <IconUpload size={15} />}
         {busy ? busyLabel : pickerLabel}
