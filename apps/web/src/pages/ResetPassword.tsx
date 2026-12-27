@@ -54,12 +54,12 @@ export default function ResetPasswordPage() {
     if (busy) return;
     scrubTokenFromUrl();
     setError(null);
-    if (newPassword.length < 12) {
-      setError('Use at least 12 characters for the new password.');
+    if (newPassword.length < 8) {
+      setError('Use at least 8 characters for the new password.');
       return;
     }
-    if (newPassword.length > 128) {
-      setError('Use at most 128 characters for the new password.');
+    if (newPassword.length > 20) {
+      setError('Use at most 20 characters for the new password.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -135,14 +135,14 @@ export default function ResetPasswordPage() {
               <Field
                 label="New password"
                 htmlFor="reset-new-password"
-                hint="12–128 characters. Avoid your name, email, or common passwords."
+                hint="8–20 characters. Avoid your name, email, or common passwords."
               >
                 <input
                   id="reset-new-password"
                   className="input"
                   type="password"
                   autoComplete="new-password"
-                  maxLength={128}
+                  maxLength={20}
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                 />
@@ -153,7 +153,7 @@ export default function ResetPasswordPage() {
                   className="input"
                   type="password"
                   autoComplete="new-password"
-                  maxLength={128}
+                  maxLength={20}
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
                 />

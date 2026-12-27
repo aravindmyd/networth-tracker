@@ -86,8 +86,8 @@ export function validateAcceptInviteForm(input: {
   confirmPassword: string;
 }): string | null {
   if (!input.name.trim()) return 'Enter your name.';
-  if (input.password.length < 12) return 'Use at least 12 characters for your password.';
-  if (input.password.length > 128) return 'Use at most 128 characters for your password.';
+  if (input.password.length < 8) return 'Use at least 8 characters for your password.';
+  if (input.password.length > 20) return 'Use at most 20 characters for your password.';
   if (input.password !== input.confirmPassword) {
     return 'The password and confirmation do not match.';
   }

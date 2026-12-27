@@ -1545,8 +1545,8 @@ export interface InviteAcceptRequest {
   /**
    * Password
    * @format password
-   * @minLength 12
-   * @maxLength 128
+   * @minLength 8
+   * @maxLength 20
    */
   password: string;
   /**
@@ -2003,8 +2003,8 @@ export interface PasswordChange {
   /**
    * New Password
    * @format password
-   * @minLength 12
-   * @maxLength 128
+   * @minLength 8
+   * @maxLength 20
    */
   new_password: string;
 }
@@ -2014,8 +2014,8 @@ export interface PasswordResetConfirm {
   /**
    * New Password
    * @format password
-   * @minLength 12
-   * @maxLength 128
+   * @minLength 8
+   * @maxLength 20
    */
   new_password: string;
   /**
@@ -2279,8 +2279,8 @@ export interface RegisterRequest {
   /**
    * Password
    * @format password
-   * @minLength 12
-   * @maxLength 128
+   * @minLength 8
+   * @maxLength 20
    */
   password: string;
 }

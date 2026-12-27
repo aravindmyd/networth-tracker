@@ -83,7 +83,7 @@ The interactive installer:
 - starts the stack, waits for `/health`, and prints the URL, MCP token and management commands.
 
 Open the printed URL (default **<https://localhost:8443>**), accept the local certificate
-warning once, and create the first household and owner account (password: 12–128 characters;
+warning once, and create the first household and owner account (password: 8–20 characters;
 see the password policy in [`SECURITY.md`](SECURITY.md)). Registration closes after the first
 user.
 
@@ -439,7 +439,7 @@ docker compose logs -f app
 - [ ] For multi-worker deployments, `WT_RATE_LIMIT_REDIS_URL` points to a reachable shared
       Redis/Redis-compatible store (Compose does this by default); verify `/health` and login
       while Redis is running (shared-store outages fail closed for rate-limited endpoints).
-- [ ] Household password is at least 12 characters and not reused elsewhere.
+- [ ] Household password is 8–20 characters and not reused elsewhere.
 - [ ] If using an external reverse proxy, `X-Forwarded-Proto` is set and the proxy is the
       only route to the app.
 

@@ -113,7 +113,7 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
 ### First-run registration
 
 Registration is open only while no user exists; afterwards it returns 409. Passwords must be
-12–128 characters, have at least 5 distinct characters, not be common, and not contain your
+8–20 characters, have at least 5 distinct characters, not be common, and not contain your
 name or email local part.
 
 ```sh
@@ -612,7 +612,7 @@ curl -sS -X POST "$BASE/api/v1/auth/password-reset/confirm" \
 # -> 200 {"status":"ok","message":"Your password has been reset. Sign in with your new password."}
 ```
 
-- The new password follows the normal 12–128 character policy (common-password, name and
+- The new password follows the normal 8–20 character policy (common-password, name and
   email-local-part checks); policy errors do not consume the token.
 - Unknown, expired, used or revoked tokens all return the same 400
   `"This password reset link is invalid or has expired."`.

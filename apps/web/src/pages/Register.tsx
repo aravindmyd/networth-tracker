@@ -40,8 +40,8 @@ export default function RegisterPage() {
       setError('Enter a valid email address.');
       return;
     }
-    if (password.length < 12 || password.length > 128) {
-      setError('Use a password between 12 and 128 characters.');
+    if (password.length < 8 || password.length > 20) {
+      setError('Use a password between 8 and 20 characters.');
       return;
     }
     setBusy(true);
@@ -119,14 +119,14 @@ export default function RegisterPage() {
           <Field
             label="Password"
             htmlFor="register-password"
-            hint="12–128 characters. Avoid your name, email, or common passwords."
+            hint="8–20 characters. Avoid your name, email, or common passwords."
           >
             <input
               id="register-password"
               className="input"
               type="password"
               autoComplete="new-password"
-              maxLength={128}
+              maxLength={20}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />

@@ -101,7 +101,7 @@ test('accept invite form validation', () => {
       password: 'short',
       confirmPassword: 'short',
     }) ?? '',
-    /at least 12/,
+    /at least 8/,
   );
   assert.match(
     validateAcceptInviteForm({
@@ -117,7 +117,7 @@ test('accept invite form validation', () => {
       password: 'A#1' + 'x'.repeat(130),
       confirmPassword: 'A#1' + 'x'.repeat(130),
     }) ?? '',
-    /at most 128/,
+    /at most 20/,
   );
 });
 
