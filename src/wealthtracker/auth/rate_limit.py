@@ -663,6 +663,7 @@ password_reset_request_limiter = RateLimiter("password-reset-request")
 password_reset_confirm_limiter = RateLimiter("password-reset-confirm")
 invite_create_limiter = RateLimiter("invite-create")
 invite_accept_limiter = RateLimiter("invite-accept")
+full_restore_rate_limiter = RateLimiter("full-restore")
 api_rate_limiter = RateLimiter("api")
 api_token_rate_limiter = RateLimiter("api-token")
 
@@ -677,6 +678,7 @@ __all__ = [
     "RedisRateLimitStore",
     "api_rate_limiter",
     "api_token_rate_limiter",
+    "full_restore_rate_limiter",
     "build_rate_limit_store",
     "close_rate_limit_store",
     "get_rate_limit_store",

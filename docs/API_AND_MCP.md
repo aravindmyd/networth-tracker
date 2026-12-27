@@ -39,9 +39,9 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
   household return 404.
 - **REST API** accepts session cookies + CSRF (browser/UI) or scoped hashed REST agent tokens
   (`Authorization: Bearer wt_agent_...`) on domain endpoints. Cookie-only routes
-  (auth/sessions, OAuth consent/token management, agent-token management, export/import,
-  household users/invites) reject bearer headers; owner-only routes among them also require
-  an owner session (members get 403). MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
+  (auth/sessions, OAuth consent/token management, agent-token management, export/import
+  including full backup/restore, household users/invites) reject bearer headers; owner-only
+  routes among them also require an owner session (members get 403). MCP at `/mcp/` accepts OAuth 2.1 access tokens (plus the interim static
   `WT_MCP_AUTH_TOKEN` fallback documented below); agent tokens are not valid at `/mcp/`.
 
 ### OpenAPI schema and generated TypeScript contracts
@@ -95,8 +95,10 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
   request aliases likewise restore required `PolicyCategory` and optional
   `PolicyCategory`/`PremiumFrequency` updates without null, and narrow `details`/`collateral`
   dictionaries to `Record<string, unknown>`). `apps/web/tests/types/apiContract.ts` is
-  included by `tsconfig.json` and rejects bad/missing policy enums and `any` dictionary
-  values at compile time. Explicit
+  included by `tsconfig.json` and rejects bad/missing policy enums, `any` dictionary values
+  and missing required full-backup config/status fields (`FullBackupConfig` /
+  `FullBackupStatus` aliases of generated `FullBackupConfigOut` / `FullBackupStatusOut`) at
+  compile time. Explicit
   types remain only where the backend does not publish a Pydantic schema (the dict/list-returning
   OAuth token and consent-details responses: `OAuthToken`, `OAuthConsentScopeDetail`,
   `OAuthConsentDetails`) and for UI-only unions/filters (`DocumentEntityKind`,
@@ -258,7 +260,9 @@ curl -sS -b /tmp/wt.cookies -X PUT "$BASE/api/v1/metal-rates/override" \
   `wealth:read` for GET/list/download and `wealth:write` for POST/DELETE. Uploads are audited
   as `document.uploaded` and deletes as `document.removed`. JSON backups include document
   metadata only under each entity's `documents` array (import skips it with
-  `skipped.entity_documents`; CSV exports omit it); back up the uploads volume for binaries.
+  `skipped.entity_documents`; CSV exports omit it); use the portable full backup ZIP
+  (`GET /api/v1/backup/full` / `POST /api/v1/restore/full`) to include binaries for one
+  household, or back up the uploads volume at host level.
 
 ```sh
 # Upload documents (files is repeatable; file is also accepted once)
@@ -894,6 +898,122 @@ or `policy_name`; parents must be active, and unknown, cross-household, inactive
 duplicate names return row/column errors. Payment/prepayment/premium dates cannot be in the
 future, and rows for the same parent within the CSV file must be non-decreasing. Full column tables, formats,
 limits and examples are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
+
+Normal JSON import (`POST /api/v1/import`, merge/replace) remains cookie + CSRF only; if its
+database commit raises/acknowledgement is ambiguous it returns generic 400 `Import completion
+could not be confirmed; verify data before retrying` without full-backup/file wording.
+
+### Full household backup and restore (images + documents)
+
+Portable, per-household full backups combine the ledger JSON with every uploaded asset image
+and entity document referenced by the household. They are separate from JSON-only export/import
+(attachment metadata only) and from host-level `scripts/backup.sh` / `restore.sh` (whole
+instance, all households, credentials and global metal rates).
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/v1/backup/full/config` | cookie session + `owner` | Configured `full_backup_max_bytes`, `full_backup_max_uncompressed_bytes`, `full_backup_max_files`, `full_backup_max_compression_ratio` and global `orphan_upload_files` count for the Settings UI |
+| `GET` | `/api/v1/backup/full/status` | cookie session + `owner` | Preflight `{ready, issues[], orphan_upload_files}` used before the UI's direct download link |
+| `GET` | `/api/v1/backup/full` | cookie session + `owner` | Stream `application/zip` attachment `wealth-tracker-full-backup-YYYYMMDD-HHMMSS.zip`; response header `X-WealthTracker-Omitted-Orphan-Files`; only path allowed same-origin framing (`X-Frame-Options: SAMEORIGIN` + production CSP `frame-ancestors 'self'` on success and errors); audit `household.full_backup_downloaded` |
+| `POST` | `/api/v1/restore/full` | cookie session + CSRF + `owner` | Multipart `file` (.zip), `confirmation` (exact `REPLACE`), `password` (current account password; documented via `openapi_extra` multipart schema + error responses); atomic replace restore with no open DB transaction during worker work; audit `household.full_restore_completed` / best-effort `household.full_restore_failed` (outcome-unconfirmed summary when commit probe cannot confirm) |
+
+- Any `Authorization` header (including REST agent Bearer tokens) is rejected with 401 on
+  these sensitive routes; non-owner users get 403. Restore also requires the double-submit
+  `X-CSRF-Token` + allowed `Origin` (403) and re-verifies the current password with Argon2id.
+  Failed restore attempts share a limiter keyed by client IP + account email using
+  `WT_AUTH_MAX_LOGIN_ATTEMPTS` / `WT_AUTH_LOGIN_WINDOW_SECONDS` (429 + `Retry-After`); success
+  resets the key best-effort.
+- **Same-origin framing exception:** every method/status response on `/api/v1/backup/full`
+  (success and 400/401/403/413/500 errors alike) carries `X-Frame-Options: SAMEORIGIN` and,
+  in production, the strict CSP with `frame-ancestors 'self'` while all other directives are
+  preserved. This allows the Settings hidden same-origin download iframe to load and read
+  JSON/text error bodies. Sibling `/config` and `/status`, `/restore/full`, and every other
+  path remain `X-Frame-Options: DENY` / `frame-ancestors 'none'`; the outermost security
+  middleware applies these headers to exception-handler/middleware errors including generic
+  500s.
+- **Auth before body read:** `POST /restore/full` takes no FastAPI `File`/`Form` parameters.
+  Auth, owner and the pre-parse rate-limit decision run before any body read (blocked/401/403
+  requests never consume the body); only then is `request.form(max_files=1, max_fields=3)`
+  called manually and uploads closed in `finally`. Non-multipart content types and
+  parser-level multipart errors (malformed body, more than one file or more than three fields)
+  return sanitized 400; semantic field errors (duplicate/unknown/missing/wrong-type/overlong
+  fields) return sanitized 422; wrong confirmation/password returns 400 and consumes a limiter
+  attempt; passwords are never echoed. The route exposes an `openapi_extra`
+  `multipart/form-data` request schema requiring binary `file` plus `confirmation` and
+  `password`, and documents 400/401/403/413/415/422/429 responses.
+- Archive v1 contains `manifest.json` (`format: "wealthtracker.full_backup"`, `version: 1`,
+  `created_at`, backup ref, entry paths/kinds/sizes/SHA-256, `media` mappings to
+  `backup.json` asset/loan/policy/image/document indices and optional count-only `warnings`),
+  `backup.json` (existing `wealthtracker.export` v1 JSON, metadata-only inside JSON) and
+  `uploads/<uuid>.<ext>` / `uploads/documents/<uuid>.<ext>` binaries; all entries are stored
+  (`ZIP_STORED`, compression ratio 1) so low configured ratio limits still round-trip.
+  Credentials, password hashes, sessions, agent/OAuth tokens, other households and global
+  metal rates are excluded. Unreferenced live UUID upload files are omitted and reported by
+  global count only (config/status/manifest warning/download header), never by path/content.
+- Limits: archive bytes `WT_FULL_BACKUP_MAX_BYTES` (default 512 MiB; restore body middleware
+  cap adds 1 MiB multipart overhead), total uncompressed bytes
+  `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` (default 1 GiB), file count
+  `WT_FULL_BACKUP_MAX_FILES` (default 10,000), compression ratio
+  `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` (default 100:1). Additionally `backup.json` metadata
+  is capped by `WT_IMPORT_MAX_BYTES` (default 10 MiB) and `manifest.json` by
+  `min(archive/uncompressed limits, 64 KiB + 1 KiB × max files)`. Over-limit → 413 (including
+  EOCD/Zip64 declared entry-count and central-directory pre-scan before `ZipFile`/`infolist`;
+  a literal EOCD `0xFFFF` = 65,535 entries without Zip64 locator is accepted and checked
+  against configured limits, and central directory is capped at `64 KiB + 2048 bytes ×
+  entries`). Before constructing `ZipFile`, central-directory bytes are stream-scanned
+  header-by-header (signature/lengths/bounds validated, actual record count compared against
+  declared count and `WT_FULL_BACKUP_MAX_FILES`); actual records beyond a lower declared count
+  (even under a high configured max), malformed/truncated/trailing bytes are rejected without
+  materializing `ZipInfo`; valid Zip/Zip64 archives pass. Corrupt/unsafe zip entries (traversal/absolute/drive/backslash/reserved/
+  duplicate/directory/symlink/device/encrypted/unsupported compression) and missing/extra/
+  wrong media mappings, path-named errors, checksum/size/business-validation failures → 400;
+  unsupported media content → 415; manifest/backup JSON schema failures → 422; deeply nested
+  JSON returns a clear 400 via an iterative depth pre-scan/`RecursionError` handling (no 500),
+  and the same max-64 nesting limit is enforced on build/preflight so server-created archives
+  always restore. Orphan upload counting resolves a symlinked `WT_UPLOADS_DIR` base and never
+  exposes paths.
+- **Atomic replace + concurrency:** restore is replace-only (no merge). Auth/metadata read
+  transactions are ended (captured primitives only; no post-rollback ORM lazy access) before
+  body spooling or worker work, so no pooled DB connection is held idle-in-transaction during
+  ZIP/media work; a fresh transaction is used only for restore/audit DB work after staging and
+  file installation. Filesystem/zip validation, extraction, media content checks/hashing and
+  install run in worker threads via `anyio.to_thread.run_sync` (never passing the async DB
+  session); DB operations remain async on the event loop. The entire archive is validated/
+  staged in a private temp directory and validated new files are installed with `O_EXCL`/`0600`
+  before the replace DB transaction starts (`import_payload` requires the media plan installed
+  and never installs media inside its transaction). Any validation/install/definite commit
+  failure rolls back the transaction, removes only newly installed files and leaves old
+  household rows/files and other households intact; old files are deleted only after a
+  confirmed commit. **Any commit() exception is ambiguous** (including real DBAPI commit
+  failures after the server committed, where SQLAlchemy may still report an active
+  transaction, lost acknowledgements, rollback failures and probe errors); session transaction
+  state is never treated as proof of rollback. A fresh-session probe retries several times
+  with a short bounded wait: positive committed observation (including late-visible commit) →
+  keep files and succeed; if never positively confirmed (even if probes report no rows) →
+  preserve new files for reconciliation, clear 400 and failed audit summary "outcome
+  unconfirmed; manual verification is needed" (never "no changes were saved"). Normal non-full
+  JSON imports whose commit raises return generic 400 `Import completion could not be
+  confirmed; verify data before retrying` without full-backup/file wording. Cancellation
+  cleans spooled uploads/staging/uncommitted or newly installed files, preserving an
+  already-committed result. Concurrent backups/restores contend for the worker thread pool and
+  disk/CPU; SQLite/Postgres write serialization still applies. Returns `ImportResult`
+  (`mode: "replace"`, counts include `asset_images`/`entity_documents`, message
+  `Full backup restored: ...`).
+
+```sh
+# Download
+curl -sS -b /tmp/wt.cookies "$BASE/api/v1/backup/full" -o full-backup.zip
+
+# Restore (multipart form; exact REPLACE + current password)
+curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/restore/full" \
+  -H "X-CSRF-Token: $CSRF" \
+  -F "file=@full-backup.zip;type=application/zip" \
+  -F "confirmation=REPLACE" \
+  -F "password=WealthLedger#2026"
+```
+
+See [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#full-backup-ledger--images--documents) for the full
+archive format, limits, validation/rollback details and UI workflow.
 
 ### CORS, Origin and CSRF rules
 

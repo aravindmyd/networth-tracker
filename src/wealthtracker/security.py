@@ -21,6 +21,7 @@ from wealthtracker.mcp.auth import mcp_auth_app
 __all__ = [
     "AccessLogRedactionFilter",
     "DocumentUploadBodyLimitMiddleware",
+    "FullBackupBodyLimitMiddleware",
     "GlobalBodyLimitMiddleware",
     "ImportBodyLimitMiddleware",
     "OAuthBodyLimitMiddleware",
@@ -32,7 +33,11 @@ __all__ = [
     "security_middleware",
 ]
 
+logger = logging.getLogger(__name__)
+
 _BODY_TOO_LARGE = b'{"detail":"Request body too large"}'
+_FULL_BACKUP_DOWNLOAD_PATH = "/api/v1/backup/full"
+_FULL_BACKUP_RESTORE_PATH = "/api/v1/restore/full"
 _UPLOAD_PATH_RE = re.compile(r"^/api/v1/assets/[^/]+/images/?$")
 _DOCUMENT_UPLOAD_PATH_RE = re.compile(
     r"^/api/v1/(?:assets|loans)/[^/]+/documents/?$|"
@@ -165,6 +170,10 @@ def _request_path(scope) -> str:
 
 def _matches_path_pattern(pattern: re.Pattern[str], path: str) -> bool:
     return bool(pattern.fullmatch(path) or pattern.fullmatch(unquote(path)))
+
+
+def _is_full_backup_restore_path(path: str) -> bool:
+    return path == _FULL_BACKUP_RESTORE_PATH or unquote(path) == _FULL_BACKUP_RESTORE_PATH
 
 
 def _is_limited_import_path(path: str) -> bool:
@@ -301,6 +310,23 @@ class UploadBodyLimitMiddleware(_BodyLimitMiddleware):
         )
 
 
+class FullBackupBodyLimitMiddleware(_BodyLimitMiddleware):
+    """Cap multipart full-backup restore bodies before Starlette parses them.
+
+    The request cap is the configured archive byte limit plus 1 MiB multipart overhead;
+    the uploaded ZIP file itself is additionally checked against the exact archive limit.
+    """
+
+    payload = _BODY_TOO_LARGE
+
+    def _matches(self, method: str, path: str) -> bool:
+        return method == "POST" and _is_full_backup_restore_path(path)
+
+    def _current_limit(self) -> int:
+        settings = Settings()
+        return settings.full_backup_max_bytes + _UPLOAD_MULTIPART_OVERHEAD_BYTES
+
+
 def _is_general_rate_limited_path(path: str) -> bool:
     """All API/MCP paths (including dedicated auth/OAuth routes) get the pre-auth IP bucket."""
     return path.startswith("/api/") or path.startswith("/mcp/")
@@ -399,6 +425,7 @@ class GlobalBodyLimitMiddleware(_BodyLimitMiddleware):
                 or path in OAuthBodyLimitMiddleware._paths
                 or _matches_path_pattern(_UPLOAD_PATH_RE, path)
                 or _matches_path_pattern(_DOCUMENT_UPLOAD_PATH_RE, path)
+                or _is_full_backup_restore_path(path)
             )
         )
 
@@ -449,11 +476,44 @@ _CSP = (
 )
 
 
+def _is_full_backup_download_path(path: str) -> bool:
+    """Only the full-backup download endpoint may be framed, and only same-origin."""
+    return path.rstrip("/") == _FULL_BACKUP_DOWNLOAD_PATH
+
+
+def _replace_frame_ancestors(csp: str, value: str) -> str:
+    """Replace/add ``frame-ancestors`` while preserving every other CSP directive."""
+    directives: list[str] = []
+    replaced = False
+    for raw in csp.split(";"):
+        directive = raw.strip()
+        if not directive:
+            continue
+        name = directive.split(None, 1)[0].lower()
+        if name == "frame-ancestors":
+            if not replaced:
+                directives.append(f"frame-ancestors {value}")
+                replaced = True
+            continue
+        directives.append(directive)
+    if not replaced:
+        directives.append(f"frame-ancestors {value}")
+    return "; ".join(directives)
+
+
+_FULL_BACKUP_CSP = _replace_frame_ancestors(_CSP, "'self'")
+
+
 def _apply_security_headers(settings: Settings, request, response):
     """Apply common security headers and cache policy to any response (incl. redirects)."""
     headers = response.headers
+    path = request.url.path
+    full_backup_download = _is_full_backup_download_path(path)
+    frame_ancestors = "'self'" if full_backup_download else "'none'"
     headers.setdefault("X-Content-Type-Options", "nosniff")
-    headers.setdefault("X-Frame-Options", "DENY")
+    # The Settings UI downloads full backups via a hidden same-origin iframe; every other
+    # response remains unframeable. Force the value so success/error responses are consistent.
+    headers["X-Frame-Options"] = "SAMEORIGIN" if full_backup_download else "DENY"
     referrer_policy = (
         "no-referrer"
         if request.url.path.rstrip("/") in {"/reset-password", "/accept-invite"}
@@ -468,9 +528,16 @@ def _apply_security_headers(settings: Settings, request, response):
     if request.url.scheme == "https":
         headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if settings.is_production:
-        headers.setdefault("Content-Security-Policy", _CSP)
+        existing_csp = headers.get("Content-Security-Policy")
+        if existing_csp:
+            headers["Content-Security-Policy"] = _replace_frame_ancestors(
+                existing_csp, frame_ancestors
+            )
+        else:
+            headers["Content-Security-Policy"] = (
+                _FULL_BACKUP_CSP if full_backup_download else _CSP
+            )
 
-    path = request.url.path
     if _is_no_store_path(path):
         # Force no-store for API/MCP/auth/health and sensitive SPA routes even when a
         # static handler set a different cache header (e.g. no-cache shell).
@@ -495,7 +562,14 @@ def security_middleware(settings: Settings):
             redirect = RedirectResponse(str(request.url.replace(path="/mcp/")), status_code=307)
             return _apply_security_headers(settings, request, redirect)
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            # Keep the outermost security middleware authoritative for error responses too:
+            # unhandled route/middleware errors must still receive framing/CSP/no-store
+            # headers instead of bypassing them via ServerErrorMiddleware's bare 500.
+            logger.exception("Unhandled application error")
+            response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
         return _apply_security_headers(settings, request, response)
 
     return middleware

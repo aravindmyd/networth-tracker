@@ -102,3 +102,18 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
   await expect(page.getByRole('heading', { name: cashName })).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile asset detail');
 });
+test('mobile full backup card has no horizontal overflow', async ({ page }) => {
+  await page.goto('/settings#import-export');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  const card = page.locator('.full-backup-card');
+  await expect(
+    card.getByRole('heading', { name: 'Full backup (with images & documents)' }),
+  ).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Download full backup' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Restore full backup' })).toBeVisible();
+  await expect(page.locator('#full-restore-file')).toBeAttached();
+  await expect(page.locator('#full-restore-confirm')).toBeVisible();
+  await expect(page.locator('#full-restore-password')).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await assertNoHorizontalOverflow(page, 'mobile full backup card');
+});

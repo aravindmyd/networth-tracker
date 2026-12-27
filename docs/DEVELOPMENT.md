@@ -239,6 +239,7 @@ npm run test:ledger  # member investment sub-ledger helper tests (selection, own
 npm run test:summary  # Assets summary filter/search, signed gain/loss (incl. no-buy-price jewellery) and XIRR card helpers (Node)
 npm run test:deposits  # FD/RD deposit formulas/preview BigInt tests (Node)
 npm run test:invite  # household invite helpers: role/email/link/email-status/accept-form validation (Node)
+npm run test:fullbackup  # Full backup UI validation/limits helper tests (Node)
 npm run test:e2e    # Playwright browser E2E against built single-port app (temp SQLite)
 npm run preview      # serve dist on :4173 with proxy
 ```
@@ -616,7 +617,7 @@ installer `.env` helpers without requiring Docker.
   `pytest -q` (includes the `app.openapi()`-vs-snapshot test), then
   `uv run python scripts/export_openapi.py --check`.
 - **frontend:** Node 22, `npm ci`, `npm run check:api:types` (generated TS vs committed
-  `openapi.json`; no Python needed), `npm run typecheck` (`tsc --noEmit` for `src` + `tsc -p tsconfig.e2e.json`), `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run test:api`, `npm run test:invite`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
+  `openapi.json`; no Python needed), `npm run typecheck` (`tsc --noEmit` for `src` + `tsc -p tsconfig.e2e.json`), `npm run test:navigation`, `npm run test:sw`, `npm run test:chart`, `npm run test:donut`, `npm run test:realestate`, `npm run test:classes`, `npm run test:ledger`, `npm run test:summary`, `npm run test:deposits`, `npm run test:api`, `npm run test:invite`, `npm run test:fullbackup`, `npm run build` (`tsc --noEmit && vite build && stamp SW`).
   Together with the backend snapshot check, CI fails when a backend OpenAPI change is not
   reflected in the committed snapshot or when generated TypeScript drifts from the snapshot.
 - **package:** `uv build` and verifies the wheel bundles the SPA (including stamped `sw.js`, manifest, offline page and SVG/PNG/maskable/apple-touch/favicon icons), migrations and CLI.

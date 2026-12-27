@@ -3231,6 +3231,64 @@
         "title": "ExportValuation",
         "type": "object"
       },
+      "FullBackupConfigOut": {
+        "properties": {
+          "full_backup_max_bytes": {
+            "title": "Full Backup Max Bytes",
+            "type": "integer"
+          },
+          "full_backup_max_compression_ratio": {
+            "title": "Full Backup Max Compression Ratio",
+            "type": "number"
+          },
+          "full_backup_max_files": {
+            "title": "Full Backup Max Files",
+            "type": "integer"
+          },
+          "full_backup_max_uncompressed_bytes": {
+            "title": "Full Backup Max Uncompressed Bytes",
+            "type": "integer"
+          },
+          "orphan_upload_files": {
+            "default": 0,
+            "title": "Orphan Upload Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "full_backup_max_bytes",
+          "full_backup_max_uncompressed_bytes",
+          "full_backup_max_files",
+          "full_backup_max_compression_ratio"
+        ],
+        "title": "FullBackupConfigOut",
+        "type": "object"
+      },
+      "FullBackupStatusOut": {
+        "properties": {
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "orphan_upload_files": {
+            "default": 0,
+            "title": "Orphan Upload Files",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ready"
+        ],
+        "title": "FullBackupStatusOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -8939,6 +8997,82 @@
         ]
       }
     },
+    "/api/v1/backup/full": {
+      "get": {
+        "description": "Download a full household backup ZIP including uploaded images and documents.",
+        "operationId": "download_full_backup_api_v1_backup_full_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Portable full household backup ZIP (ledger JSON + uploads)."
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "413": {
+            "description": "Configured full backup limits exceeded"
+          }
+        },
+        "summary": "Download Full Backup",
+        "tags": [
+          "import-export"
+        ]
+      }
+    },
+    "/api/v1/backup/full/config": {
+      "get": {
+        "description": "Return configured full backup limits and orphan count (owner cookie session).",
+        "operationId": "full_backup_config_api_v1_backup_full_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FullBackupConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Full Backup Config",
+        "tags": [
+          "import-export"
+        ]
+      }
+    },
+    "/api/v1/backup/full/status": {
+      "get": {
+        "description": "Owner-only preflight status for the direct full-backup download link.",
+        "operationId": "full_backup_status_api_v1_backup_full_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FullBackupStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Full Backup Status",
+        "tags": [
+          "import-export"
+        ]
+      }
+    },
     "/api/v1/documents/config": {
       "get": {
         "operationId": "document_config_api_v1_documents_config_get",
@@ -9380,7 +9514,7 @@
     },
     "/api/v1/import": {
       "post": {
-        "description": "Import a previously exported JSON backup.\n\n`mode=merge` (default) is additive/safe; `mode=replace` is destructive and requires\n`confirm=replace` as an explicit confirmation.",
+        "description": "Import a previously exported JSON backup (metadata-only attachments).\n\n`mode=merge` (default) is additive/safe; `mode=replace` is destructive and requires\n`confirm=replace` as an explicit confirmation. Uploaded images/documents are skipped;\nuse the full backup restore endpoint to restore binaries.",
         "operationId": "import_household_api_v1_import_post",
         "parameters": [
           {
@@ -11643,6 +11777,86 @@
         "summary": "Update Owner",
         "tags": [
           "account"
+        ]
+      }
+    },
+    "/api/v1/restore/full": {
+      "post": {
+        "description": "Atomically restore a full household backup ZIP (destructive replace).\n\nCookie session + CSRF only; owner role required. Auth/owner/rate-limit checks run before\nthe multipart body is read; fields are parsed manually with hard file/field caps and all\nuploads are closed in ``finally``. Requires the exact typed confirmation REPLACE and the\ncurrent account password. Entire archive validation/staging precedes any mutation.",
+        "operationId": "restore_full_backup_api_v1_restore_full_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirmation": {
+                    "description": "Exact uppercase confirmation text REPLACE.",
+                    "enum": [
+                      "REPLACE"
+                    ],
+                    "type": "string"
+                  },
+                  "file": {
+                    "description": "Portable full household backup ZIP archive.",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "password": {
+                    "description": "Current account password for re-verification.",
+                    "format": "password",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "confirmation",
+                  "password"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid restore request/form/archive, wrong confirmation or password, unsafe/corrupt archive, unconfirmed commit outcome, or other validation error"
+          },
+          "401": {
+            "description": "Cookie session required; Authorization headers are rejected"
+          },
+          "403": {
+            "description": "Owner role and CSRF/Origin check required"
+          },
+          "413": {
+            "description": "Configured full backup archive, uncompressed, file-count, metadata, or compression-ratio limit exceeded"
+          },
+          "415": {
+            "description": "Unsupported stored/archived media content type"
+          },
+          "422": {
+            "description": "Semantic form field error (missing/duplicate/unknown field or wrong field type) or invalid manifest/backup JSON schema"
+          },
+          "429": {
+            "description": "Too many full restore attempts (Retry-After)"
+          }
+        },
+        "summary": "Restore Full Backup",
+        "tags": [
+          "import-export"
         ]
       }
     },

@@ -273,6 +273,7 @@ services). Never commit `.env`. Key options for the home-lab stack:
 | `WT_API_RATE_LIMIT_MAX_REQUESTS` / `WT_API_RATE_LIMIT_WINDOW_SECONDS` | `600` / `60` | General `/api/v1` + `/mcp/` limit always enforced pre-auth per normalized client IP (including dedicated/trailing-slash paths) plus per verified bearer credential after auth (`0` disables both buckets and skips general limiter store calls; max 10,000). |
 | `WT_METAL_SCHEDULER_ENABLED` | `true` | Master switch for all APScheduler jobs: daily metal-rate refresh at `WT_METAL_RATE_REFRESH_HOUR` IST, month-end snapshots at 23:55 IST, daily reminders at 08:00 IST and recurring monthly investments at 09:00 IST |
 | `WT_UPLOADS_DIR` | `/data/uploads` in Compose (`data/uploads` locally) | Image and document storage directory mounted from the `wealthtracker_uploads` named volume (images at root, documents under `documents/`); must be included in backups (see below). Limits: `WT_UPLOAD_MAX_IMAGES_PER_ASSET` (default 5), `WT_UPLOAD_MAX_IMAGE_BYTES` (default 5 MiB), `WT_UPLOAD_MAX_DOCUMENTS_PER_ENTITY` (default 10), `WT_UPLOAD_MAX_DOCUMENT_BYTES` (default 10 MiB) and `WT_UPLOAD_MAX_DOCUMENT_BATCH_BYTES` (default 100 MiB, max 256 MiB). |
+| `WT_FULL_BACKUP_MAX_BYTES` / `WT_FULL_BACKUP_MAX_UNCOMPRESSED_BYTES` / `WT_FULL_BACKUP_MAX_FILES` / `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` | `536870912` / `1073741824` / `10000` / `100` | Portable per-household full backup ZIP limits (Settings → Import & export): archive bytes 1 KiB–4 GiB, total uncompressed bytes 1 KiB–8 GiB, file/entry count 2–100000, compression ratio 1–1000 (server archives are stored uncompressed so ratio 1 round-trips); restore body cap adds 1 MiB multipart overhead. `backup.json` is additionally capped by `WT_IMPORT_MAX_BYTES` (default 10 MiB), manifest bytes by `min(archive/uncompressed caps, 64 KiB + 1 KiB × max files)`, central-directory metadata/records stream-scanned before ZipFile by `64 KiB + 2048 bytes × entries` (headers/bounds/count validated against declared count and max files; literal legacy EOCD 65,535 entries without Zip64 accepted then checked against max files), and JSON nesting depth max 64 on build/preflight/restore. |
 | `WT_APP_NAME` | `Wealth Tracker` | Shown in API metadata/health |
 
 `docker-compose.yml` always runs the app with `WT_ENVIRONMENT=production`,
@@ -302,6 +303,16 @@ it and the app `redis` dependency if you manage Redis yourself. Back up **both**
 (JSON exports contain image and document metadata only, not the files). `docker compose down` stops services
 and keeps volumes; `docker compose down -v` **deletes the database, uploaded images/documents and
 certificates** (destructive).
+
+> **Two complementary backup scopes:** `scripts/backup.sh` / `scripts/restore.sh` remain the
+> host-level whole-instance backup (all households, users/sessions/agent/OAuth tokens, global
+> metal rates, PostgreSQL and the entire uploads volume). **Settings → Import & export → Full
+> backup (with images & documents)** is a portable **per-household** ZIP (`GET
+> /api/v1/backup/full` / `POST /api/v1/restore/full`) containing that household's ledger JSON
+> plus only its referenced images/documents, restorable in the browser without shell/Docker
+> access. It deliberately excludes credentials, sessions/tokens, other households and global
+> metal rates, so it does not replace the host backup for disaster recovery or migration of
+> the whole instance; see [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#full-backup-ledger--images--documents).
 
 ### Back up
 

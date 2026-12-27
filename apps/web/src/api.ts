@@ -506,6 +506,8 @@ export type MetalRateKey = keyof OpenApi.MetalRateOverride;
 export type MetalOverrideInput = OpenApi.MetalRateOverride;
 export type ImportMode = OpenApi.ImportResult['mode'];
 export type ImportResult = RequiredFields<OpenApi.ImportResult>;
+export type FullBackupConfig = RequiredFields<OpenApi.FullBackupConfigOut>;
+export type FullBackupStatus = RequiredFields<OpenApi.FullBackupStatusOut>;
 export type CsvImportIssue = RequiredFields<OpenApi.CsvImportIssue>;
 type CsvImportResultContract = RequiredFields<OpenApi.CsvImportResult>;
 export type CsvImportResult = ReplaceField<
@@ -926,4 +928,63 @@ export const api = {
       `/import/${encodeURIComponent(module)}.csv?dry_run=${dryRun ? 'true' : 'false'}`,
       { method: 'POST', rawBody: csv, contentType: 'text/csv; charset=utf-8' },
     ),
+  fullBackupConfig: () => request<FullBackupConfig>('/backup/full/config'),
+  fullBackupStatus: () => request<FullBackupStatus>('/backup/full/status'),
+  fullBackupDownloadUrl: () => `${API_BASE}/backup/full`,
+  restoreFullBackup: (
+    file: File,
+    confirmation: string,
+    password: string,
+    onProgress?: (percent: number) => void,
+  ): Promise<ImportResult> => {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/restore/full`);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Accept', 'application/json');
+      const csrf = readCookie('wt_csrf');
+      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          onProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+      xhr.upload.onload = () => onProgress?.(100);
+      xhr.onerror = () => {
+        notifyNetworkFailure();
+        reject(
+          new ApiError(0, 'Could not reach the server. Check your connection and try again.'),
+        );
+      };
+      xhr.onload = () => {
+        notifyNetworkSuccess();
+        let payload: unknown = null;
+        try {
+          payload = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch {
+          payload = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (payload && typeof payload === 'object' && 'message' in payload) {
+            resolve(payload as ImportResult);
+          } else {
+            reject(
+              new ApiError(xhr.status, 'Unexpected response while restoring the full backup.'),
+            );
+          }
+          return;
+        }
+        if (xhr.status === 401) unauthorizedHandler?.();
+        const detail = extractDetailPayload(payload, `Restore failed (${xhr.status}).`);
+        const retryHeader = xhr.status === 429 ? xhr.getResponseHeader('Retry-After') : null;
+        const retryAfterSeconds = retryHeader ? parseRetryAfter(retryHeader) : null;
+        reject(new ApiError(xhr.status, detail, retryAfterSeconds));
+      };
+      const form = new FormData();
+      form.append('file', file, file.name);
+      form.append('confirmation', confirmation);
+      form.append('password', password);
+      xhr.send(form);
+    });
+  },
 };

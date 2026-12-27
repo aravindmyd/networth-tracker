@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import hash_password, validate_password_strength
@@ -742,3 +743,103 @@ def test_upload_body_limit_does_not_match_unrelated_paths():
     assert not doc_mw._matches("GET", "/api/v1/assets/+1/documents")
     assert not doc_mw._matches("POST", "/api/v1/loans/documents")
     assert not doc_mw._matches("POST", "/api/v1/insurance-policies/%2B1/documents/1")
+
+
+async def test_full_backup_download_path_frame_exemption_and_csp_in_production():
+    prod = Settings(
+        _env_file=None,
+        environment="production",
+        force_https=False,
+        secret_key="s" * 40,
+        auto_create_tables=False,
+        public_base_url="https://wealth.example",
+        mcp_auth_token="t" * 40,
+    )
+    csp_app = FastAPI()
+    csp_app.middleware("http")(security_middleware(prod))
+
+    @csp_app.get("/api/v1/backup/full")
+    async def full_backup_ok():
+        return {"ok": True}
+
+    @csp_app.post("/api/v1/backup/full")
+    async def full_backup_custom_csp_400():
+        return JSONResponse(
+            {"detail": "bad"},
+            status_code=400,
+            headers={
+                "Content-Security-Policy": (
+                    "default-src 'none'; frame-ancestors 'none'; img-src 'self'"
+                )
+            },
+        )
+
+    @csp_app.delete("/api/v1/backup/full")
+    async def full_backup_413():
+        raise HTTPException(status_code=413, detail="too large")
+
+    @csp_app.put("/api/v1/backup/full")
+    async def full_backup_500():
+        raise RuntimeError("simulated 500")
+
+    @csp_app.get("/other")
+    async def other_ok():
+        return {"ok": True}
+
+    @csp_app.get("/other-error")
+    async def other_error():
+        raise HTTPException(status_code=403, detail="denied")
+
+    @csp_app.get("/other-boom")
+    async def other_boom():
+        raise RuntimeError("simulated other 500")
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=csp_app), base_url="http://test"
+    ) as http_client:
+        ok = await http_client.get("/api/v1/backup/full")
+        assert ok.status_code == 200
+        assert ok.headers["x-frame-options"] == "SAMEORIGIN"
+        csp = ok.headers["content-security-policy"]
+        assert "frame-ancestors 'self'" in csp
+        assert "frame-ancestors 'none'" not in csp
+        for directive in (
+            "default-src 'self'",
+            "script-src 'self'",
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "font-src 'self' https://fonts.gstatic.com",
+            "img-src 'self' data:",
+            "connect-src 'self'",
+            "base-uri 'self'",
+            "form-action 'self'",
+            "object-src 'none'",
+        ):
+            assert directive in csp
+
+        custom = await http_client.post("/api/v1/backup/full")
+        assert custom.status_code == 400
+        assert custom.headers["x-frame-options"] == "SAMEORIGIN"
+        custom_csp = custom.headers["content-security-policy"]
+        assert "frame-ancestors 'self'" in custom_csp
+        assert "frame-ancestors 'none'" not in custom_csp
+        assert "default-src 'none'" in custom_csp
+        assert "img-src 'self'" in custom_csp
+
+        too_large = await http_client.delete("/api/v1/backup/full")
+        assert too_large.status_code == 413
+        assert too_large.headers["x-frame-options"] == "SAMEORIGIN"
+        assert "frame-ancestors 'self'" in too_large.headers["content-security-policy"]
+
+        boom = await http_client.put("/api/v1/backup/full")
+        assert boom.status_code == 500
+        assert boom.json() == {"detail": "Internal Server Error"}
+        assert boom.headers["x-frame-options"] == "SAMEORIGIN"
+        assert "frame-ancestors 'self'" in boom.headers["content-security-policy"]
+
+        for path, status in (("/other", 200), ("/other-error", 403), ("/other-boom", 500)):
+            response = await http_client.get(path)
+            assert response.status_code == status, path
+            assert response.headers["x-frame-options"] == "DENY", path
+            other_csp = response.headers["content-security-policy"]
+            assert "frame-ancestors 'none'" in other_csp, path
+            assert "frame-ancestors 'self'" not in other_csp, path

@@ -11,3 +11,7 @@ class NotFoundError(DomainError):
 
 class ConflictError(DomainError):
     """Request conflicts with existing state (maps to HTTP 409)."""
+
+
+class RestoreOutcomeUnconfirmedError(DomainError):
+    """A restore commit acknowledgement failed and the outcome could not be verified."""

@@ -1245,6 +1245,36 @@ export interface ExportValuation {
   value_paise: number;
 }
 
+/** FullBackupConfigOut */
+export interface FullBackupConfigOut {
+  /** Full Backup Max Bytes */
+  full_backup_max_bytes: number;
+  /** Full Backup Max Compression Ratio */
+  full_backup_max_compression_ratio: number;
+  /** Full Backup Max Files */
+  full_backup_max_files: number;
+  /** Full Backup Max Uncompressed Bytes */
+  full_backup_max_uncompressed_bytes: number;
+  /**
+   * Orphan Upload Files
+   * @default 0
+   */
+  orphan_upload_files?: number;
+}
+
+/** FullBackupStatusOut */
+export interface FullBackupStatusOut {
+  /** Issues */
+  issues?: string[];
+  /**
+   * Orphan Upload Files
+   * @default 0
+   */
+  orphan_upload_files?: number;
+  /** Ready */
+  ready: boolean;
+}
+
 /** HTTPValidationError */
 export interface HTTPValidationError {
   /** Detail */

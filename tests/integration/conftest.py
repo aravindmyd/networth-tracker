@@ -7,6 +7,7 @@ from wealthtracker.api.routes import oauth as oauth_routes
 from wealthtracker.auth.rate_limit import (
     api_rate_limiter,
     api_token_rate_limiter,
+    full_restore_rate_limiter,
     invite_accept_limiter,
     invite_create_limiter,
     login_rate_limiter,
@@ -26,6 +27,7 @@ def _clear_auth_limiters() -> None:
     password_reset_confirm_limiter.clear_all()
     invite_create_limiter.clear_all()
     invite_accept_limiter.clear_all()
+    full_restore_rate_limiter.clear_all()
     api_rate_limiter.clear_all()
     api_token_rate_limiter.clear_all()
 
