@@ -52,7 +52,7 @@ a {
 /* --- Type helpers --- */
 
 .serif {
-  font-family: Newsreader, Georgia, serif;
+  font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, serif;
   font-variant-numeric: lining-nums tabular-nums;
 }
 

@@ -53,6 +53,8 @@
   --cell-pad-x: 14px;
   --cell-pad-y: 9px;
   --grid-gap: 16px;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans',
+    'Helvetica Neue', Arial, 'Liberation Sans', sans-serif;
 
   /* Legacy token aliases so older rules pick up the new palette. */
   --paper: #ffffff;
@@ -75,7 +77,7 @@ body {
   margin: 0;
   color: var(--text);
   background: var(--bg);
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  font-family: var(--font-sans);
   font-size: var(--text-body);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -3402,7 +3404,7 @@ a.upcoming-row:hover .upcoming-title {
 .bar-chart-tick,
 .bar-chart-month {
   fill: var(--muted);
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 12px;
 }
 
