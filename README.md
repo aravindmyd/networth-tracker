@@ -97,7 +97,7 @@ Images are published on [Docker Hub](https://hub.docker.com/r/aravindmdy/wealth-
 | `main` | Development build (`main` tracks the default branch; may be unstable) |
 | `sha-<short>` | Commit-pinned image for rollback/reproducibility |
 
-Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sha-*` and never move `latest` or `X.Y`. To use the GHCR mirror instead, set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`. Published images are `linux/amd64` only; on `arm64` hosts (e.g. 64-bit Raspberry Pi), build locally with `docker-compose.build.yml`.
+Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sha-*` and never move `latest` or `X.Y`. To use the GHCR mirror instead, set `WT_IMAGE=ghcr.io/aravindmyd/networth-tracker` in `.env`. Published images are `linux/amd64,linux/arm64` only; on `arm64` hosts (e.g. 64-bit Raspberry Pi), build locally with `docker-compose.build.yml`.
 
 ## Configuration, Backups & MCP
 
@@ -124,7 +124,7 @@ Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sh
 <details>
 <summary>Maintainer notes: container image publishing</summary>
 
-`.github/workflows/publish.yml` builds `linux/amd64` images for GHCR and mirrors them to the **public** Docker Hub repository `aravindmdy/wealth-tracker` when `DOCKERHUB_USERNAME` (secret or variable) and `DOCKERHUB_TOKEN` (secret) are configured. Both metadata steps set `flavor: latest=false` so only explicit stable non-prerelease `vX.Y.Z` tags move `latest`. When enabled, the workflow also syncs repository metadata from [`docs/DOCKERHUB.md`](docs/DOCKERHUB.md) and [`docs/DOCKERHUB_SHORT_DESCRIPTION.txt`](docs/DOCKERHUB_SHORT_DESCRIPTION.txt). See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#container-publishing-ghcr--docker-hub) for full setup and release steps.
+`.github/workflows/publish.yml` builds `linux/amd64,linux/arm64` images for GHCR and mirrors them to the **public** Docker Hub repository `aravindmdy/wealth-tracker` when `DOCKERHUB_USERNAME` (secret or variable) and `DOCKERHUB_TOKEN` (secret) are configured. Both metadata steps set `flavor: latest=false` so only explicit stable non-prerelease `vX.Y.Z` tags move `latest`. When enabled, the workflow also syncs repository metadata from [`docs/DOCKERHUB.md`](docs/DOCKERHUB.md) and [`docs/DOCKERHUB_SHORT_DESCRIPTION.txt`](docs/DOCKERHUB_SHORT_DESCRIPTION.txt). See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#container-publishing-ghcr--docker-hub) for full setup and release steps.
 
 </details>
 

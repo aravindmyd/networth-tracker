@@ -118,7 +118,7 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert ghcr_tags == IMAGE_TAG_RULES
     ghcr_build = _action(ghcr_steps, "docker/build-push-action")
     assert ghcr_build["with"]["push"] is True
-    assert ghcr_build["with"]["platforms"] == "linux/amd64"
+    assert ghcr_build["with"]["platforms"] == "linux/amd64,linux/arm64"
     assert ghcr_build["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
     assert ghcr_build["with"]["labels"] == "${{ steps.meta.outputs.labels }}"
 
@@ -126,7 +126,7 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert "env" not in dockerhub
     assert "if" not in dockerhub
     dockerhub_steps = _steps(dockerhub)
-    assert len(dockerhub_steps) == 7
+    assert len(dockerhub_steps) == 8
     gate = dockerhub_steps[0]
     assert gate["name"] == "Check Docker Hub credentials"
     assert gate["id"] == "gate"
@@ -192,7 +192,7 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     build = _action(dockerhub_steps, "docker/build-push-action")
     assert build["if"] == GATE_GUARD
     assert build["with"]["context"] == "."
-    assert build["with"]["platforms"] == "linux/amd64"
+    assert build["with"]["platforms"] == "linux/amd64,linux/arm64"
     assert build["with"]["push"] is True
     assert build["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
     assert build["with"]["labels"] == "${{ steps.meta.outputs.labels }}"
@@ -274,7 +274,7 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         "DOCKERHUB_TOKEN",
         "Read & Write",
         "public",
-        "linux/amd64",
+        "linux/amd64,linux/arm64",
         "arm64",
         "flavor: latest=false",
         "steps.gate.outputs.enabled == 'true'",
@@ -293,7 +293,7 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         DOCKER_HUB_IMAGE,
         GHCR_IMAGE,
         "WT_IMAGE",
-        "linux/amd64",
+        "linux/amd64,linux/arm64",
         "arm64",
         "Docker Hub availability",
         "no leading `v`",
@@ -316,15 +316,15 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
     for path, needles in (
         (
             "docs/ARCHITECTURE.md",
-            ("maintainer repository/secrets setup", "linux/amd64", "GHCR"),
+            ("maintainer repository/secrets setup", "linux/amd64,linux/arm64", "GHCR"),
         ),
         (
             "docs/TECH_STACK.md",
-            ("after maintainer Docker Hub repo/secrets setup", "linux/amd64"),
+            ("after maintainer Docker Hub repo/secrets setup", "linux/amd64,linux/arm64"),
         ),
         (
             "docs/LLD.md",
-            ("once the maintainer repo/secrets setup", "linux/amd64", "flavor: latest=false"),
+            ("once the maintainer repo/secrets setup", "linux/amd64,linux/arm64", "flavor: latest=false"),
         ),
         (
             "docs/SECURITY.md",
@@ -346,7 +346,7 @@ def test_installer_scripts_and_docs_cover_docker_hub_fallback_and_setup():
         "`main` tracks the default branch",
         "vX.Y.Z-rc1",
         "flavor: latest=false",
-        "linux/amd64",
+        "linux/amd64,linux/arm64",
         "arm64",
         "DOCKERHUB_USERNAME",
         "DOCKERHUB_TOKEN",
