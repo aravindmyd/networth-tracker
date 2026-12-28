@@ -650,3 +650,18 @@ class CashTransaction(Base):
     counterparty: Mapped[str | None] = mapped_column(String(120), nullable=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class UserTotp(Base):
+    """Per-user TOTP 2FA enrollment state, replay step, and hashed recovery codes."""
+
+    __tablename__ = "user_totp"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    secret: Mapped[str] = mapped_column(String(128))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_used_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    recovery_codes_json: Mapped[list] = mapped_column(JSON, default=list)
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())

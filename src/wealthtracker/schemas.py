@@ -432,6 +432,7 @@ class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
     # Kept tolerant of legacy >20-char passwords (up to previous 128 cap) so existing users aren't locked out.
     password: SecretStr = Field(min_length=1, max_length=128)
+    totp_code: str | None = Field(default=None, max_length=32)
 
 
 class PasswordResetRequest(BaseModel):

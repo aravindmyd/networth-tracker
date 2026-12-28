@@ -42,6 +42,7 @@ from wealthtracker.schemas import (
 from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import invites as invites_service
 from wealthtracker.services import password_reset as password_reset_service
+from wealthtracker.services import totp as totp_service
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 settings = Settings()
@@ -245,6 +246,17 @@ async def login(
     password_ok = verify_password(password, candidate_hash)
     if user is None or not user.active or not password_ok:
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if await totp_service.is_enabled(session, user.id):
+        code = (payload.totp_code or "").strip()
+        if not code:
+            raise HTTPException(
+                status_code=401,
+                detail="2FA code required",
+                headers={"X-2FA-Required": "true"},
+            )
+        verified, _ = await totp_service.verify_login_code(session, user.id, code)
+        if not verified:
+            raise HTTPException(status_code=401, detail="Invalid 2FA code")
     await login_rate_limiter.reset_best_effort(limiter_key)
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)

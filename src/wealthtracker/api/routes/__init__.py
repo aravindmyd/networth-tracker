@@ -17,6 +17,7 @@ from wealthtracker.api.routes import (
     metal_rates,
     notifications,
     oauth,
+    totp,
     upcoming,
     views,
 )
@@ -24,6 +25,7 @@ from wealthtracker.errors import REST_ERROR_RESPONSES
 
 router = APIRouter()
 router.include_router(auth.router, responses=REST_ERROR_RESPONSES)
+router.include_router(totp.router, responses=REST_ERROR_RESPONSES)
 router.include_router(agent_tokens.router, responses=REST_ERROR_RESPONSES)
 # OAuth router mixes protocol-specific OAuth flow endpoints with REST token-management
 # routes; its REST management routes attach the envelope responses individually.
