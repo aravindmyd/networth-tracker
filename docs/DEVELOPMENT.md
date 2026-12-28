@@ -286,8 +286,9 @@ npm run preview      # serve dist on :4173 with proxy
   manual changes to `apps/web/dist`.
 - PWA/offline changes live in `apps/web/public/` (`manifest.webmanifest`, `sw.js`,
   `offline.html`, `icons/`), `scripts/stamp-service-worker.mjs`,
-  `src/components/OfflineNotice.tsx` and `src/components/UpdateBanner.tsx`. `npm run build`
-  stamps the `__WT_BUILD_VERSION__`
+  `src/components/OfflineNotice.tsx`, `src/components/UpdateBanner.tsx`,
+  `src/installPrompt.ts` and `src/components/InstallAppCard.tsx`. `npm run build` stamps the
+  `__WT_BUILD_VERSION__`
   placeholder in `dist/sw.js` with a content hash of the built dist (including the SW
   template), so changed builds automatically produce new `sw.js` bytes and new
   `wealth-tracker-shell-<hash>`/`wealth-tracker-assets-<hash>` cache names; do not manually

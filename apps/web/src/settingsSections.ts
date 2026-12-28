@@ -8,9 +8,10 @@ export type SettingsSectionId =
   | 'members'
   | 'sessions'
   | 'change-password'
-  | 'agent';
+  | 'agent'
+  | 'pwa-install';
 
-export type SettingsGroupId = 'household-data' | 'account-security';
+export type SettingsGroupId = 'household-data' | 'account-security' | 'app';
 
 export interface SettingsGroupMeta {
   id: SettingsGroupId;
@@ -36,6 +37,11 @@ export const SETTINGS_GROUPS: readonly SettingsGroupMeta[] = [
     id: 'account-security',
     label: 'Account & security',
     description: 'Login accounts, access roles, sign-in sessions, password and agent tokens.',
+  },
+  {
+    id: 'app',
+    label: 'App',
+    description: 'Install Wealth Tracker on this device for quick access.',
   },
 ];
 
@@ -110,6 +116,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     summary: 'Review MCP OAuth grants, create REST agent tokens and copy API endpoints.',
     action: 'Manage agent access',
   },
+  {
+    id: 'pwa-install',
+    group: 'app',
+    label: 'Install app',
+    summary: 'Add Wealth Tracker to this device for quick, full-screen access.',
+    action: 'Install app',
+  },
 ];
 
 export function settingsSectionById(
@@ -119,6 +132,31 @@ export function settingsSectionById(
   return SETTINGS_SECTIONS.find((section) => section.id === id);
 }
 
+export const DEFAULT_SETTINGS_SECTION_ID: SettingsSectionId = 'household';
+
 export function settingsSectionsByGroup(groupId: SettingsGroupId): SettingsSectionMeta[] {
   return SETTINGS_SECTIONS.filter((section) => section.group === groupId);
+}
+
+export function resolveSettingsSectionId(
+  idOrHash: string | null | undefined,
+): SettingsSectionId {
+  const raw = (idOrHash ?? '').replace(/^#/, '');
+  return settingsSectionById(raw)?.id ?? DEFAULT_SETTINGS_SECTION_ID;
+}
+
+function normalizeSearchText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function filterSettingsSections(query: string): SettingsSectionMeta[] {
+  const terms = normalizeSearchText(query).split(' ').filter(Boolean);
+  if (terms.length === 0) return [...SETTINGS_SECTIONS];
+  return SETTINGS_SECTIONS.filter((section) => {
+    const group = SETTINGS_GROUPS.find((item) => item.id === section.group);
+    const haystack = normalizeSearchText(
+      [section.label, section.summary, section.action, group?.label ?? ''].join(' '),
+    );
+    return terms.every((term) => haystack.includes(term));
+  });
 }

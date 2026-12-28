@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type FormEvent,
 } from 'react';
@@ -23,9 +24,10 @@ import { useAuth } from '../auth';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
+import { InstallAppCard } from '../components/InstallAppCard';
 import { MembersAccessSection } from '../components/MembersAccess';
 import {
-  IconChevronRight,
+  IconChevronDown,
   IconCoins,
   IconDownload,
   IconHistory,
@@ -33,6 +35,7 @@ import {
   IconKey,
   IconList,
   IconLock,
+  IconSearch,
   IconSettings,
   IconUsers,
   IconWallet,
@@ -56,11 +59,21 @@ import {
   rupeesToPaise,
 } from '../format';
 import { isOwnerRole } from '../invite';
+import {
+  canInstall,
+  isIOS,
+  isInstallDismissed,
+  isStandalone,
+  subscribeInstallPrompt,
+} from '../installPrompt';
 import { roleLabel } from '../labels';
 import {
+  DEFAULT_SETTINGS_SECTION_ID,
+  filterSettingsSections,
+  resolveSettingsSectionId,
   SETTINGS_GROUPS,
+  SETTINGS_SECTIONS,
   settingsSectionById,
-  settingsSectionsByGroup,
   type SettingsSectionId,
 } from '../settingsSections';
 import { useApi } from '../useApi';
@@ -88,6 +101,7 @@ const SECTION_ICONS: Record<SettingsSectionId, SettingsIcon> = {
   sessions: IconHistory,
   'change-password': IconLock,
   agent: IconKey,
+  'pwa-install': IconDownload,
 };
 
 function metalToValues(rate: MetalRates | null): MetalValues {
@@ -107,7 +121,7 @@ function HouseholdSection() {
   return (
     <section className="section" id="household">
       <h2 className="serif" tabIndex={-1}>
-        Household
+        Household details
       </h2>
       <p className="section-intro muted">
         This login account shares one household ledger. Your name and email identify your
@@ -149,34 +163,126 @@ function ImportExportNotice() {
   );
 }
 
+function useIsMobileSettings(): boolean {
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches,
+  );
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsMobile(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  return isMobile;
+}
+
+function SettingsProfile() {
+  const { user } = useAuth();
+  const initial = (user?.name?.trim().charAt(0) || user?.email?.charAt(0) || 'A').toUpperCase();
+  return (
+    <div className="settings-profile-block">
+      <section className="settings-profile" aria-label="Signed in account">
+        <span className="settings-profile-avatar" aria-hidden="true">
+          {initial}
+        </span>
+        <div className="settings-profile-body">
+          <p className="settings-profile-kicker">Signed in as</p>
+          <h2 className="settings-profile-name">{user?.name || user?.email || 'Account'}</h2>
+          <p className="settings-profile-email">{user?.email}</p>
+        </div>
+      </section>
+      <dl className="settings-profile-details" aria-label="Account details">
+        <div>
+          <dt>Access role</dt>
+          <dd>{roleLabel(user?.role)}</dd>
+        </div>
+        <div>
+          <dt>Household ID</dt>
+          <dd className="fig num">{user?.household_id || 'Unavailable'}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const isMobile = useIsMobileSettings();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const nativeInstallable = useSyncExternalStore(
+    subscribeInstallPrompt,
+    canInstall,
+    () => false,
+  );
+  const [installDismissed, setInstallDismissed] = useState(() => isInstallDismissed());
+  const installAvailable =
+    !installDismissed && !isStandalone() && (nativeInstallable || isIOS());
   const isOwner = isOwnerRole(user?.role);
   const hashId = location.hash.startsWith('#') ? location.hash.slice(1) : '';
-  const activeSection = settingsSectionById(hashId);
-  const activeId = activeSection?.id ?? null;
+  const hashSection = settingsSectionById(hashId);
+  const hasValidHash = hashSection !== undefined;
+  const activeId = resolveSettingsSectionId(location.hash);
+  const [mobileOpenId, setMobileOpenId] = useState<SettingsSectionId | null>(
+    () => hashSection?.id ?? DEFAULT_SETTINGS_SECTION_ID,
+  );
+  const focusTargetId = isMobile ? mobileOpenId : activeId;
   const panelRef = useRef<HTMLDivElement>(null);
-  const previousActiveRef = useRef<SettingsSectionId | null>(activeId);
+  const previousFocusRef = useRef<SettingsSectionId | null | undefined>(undefined);
+  const ignoreHashSyncRef = useRef(false);
 
   useEffect(() => {
-    if (previousActiveRef.current === activeId) return;
-    const hadActiveSection = previousActiveRef.current !== null;
-    previousActiveRef.current = activeId;
-    window.scrollTo(0, 0);
-    if (activeId) {
-      window.requestAnimationFrame(() => {
-        panelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
-      });
-    } else if (hadActiveSection) {
-      window.requestAnimationFrame(() => {
-        document.getElementById('main-content')?.focus({ preventScroll: true });
-      });
+    if (ignoreHashSyncRef.current) {
+      ignoreHashSyncRef.current = false;
+      return;
     }
-  }, [activeId]);
+    if (hashSection) {
+      setMobileOpenId(hashSection.id);
+    } else if (location.hash === '') {
+      setMobileOpenId(DEFAULT_SETTINGS_SECTION_ID);
+    }
+  }, [hashSection, location.hash]);
+
+  useEffect(() => {
+    const previous = previousFocusRef.current;
+    const isInitial = previous === undefined;
+    if (isInitial && !hasValidHash) {
+      previousFocusRef.current = focusTargetId;
+      return;
+    }
+    if (previous === focusTargetId) return;
+    previousFocusRef.current = focusTargetId;
+    if (!focusTargetId) return;
+    window.requestAnimationFrame(() => {
+      if (isMobile) {
+        const section = document.getElementById(focusTargetId);
+        section?.scrollIntoView({ block: 'start' });
+        section?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+        return;
+      }
+      window.scrollTo(0, 0);
+      panelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+    });
+  }, [focusTargetId, hasValidHash, isMobile]);
+
+  function toggleMobileSection(id: SettingsSectionId) {
+    if (mobileOpenId === id) {
+      setMobileOpenId(null);
+      if (location.hash) {
+        ignoreHashSyncRef.current = true;
+        navigate('/settings');
+      }
+      return;
+    }
+    setMobileOpenId(id);
+    navigate(`/settings#${id}`);
+  }
 
   async function handleLogout() {
     if (loggingOut) return;
@@ -191,103 +297,179 @@ export default function SettingsPage() {
     }
   }
 
-  let activePanel = null;
-  if (activeId === 'household') activePanel = <HouseholdSection />;
-  else if (activeId === 'members') activePanel = <MembersAccessSection isOwner={isOwner} />;
-  else if (activeId === 'owners') activePanel = <OwnersSection isOwner={isOwner} />;
-  else if (activeId === 'views') activePanel = <CustomViewsSection isOwner={isOwner} />;
-  else if (activeId === 'income') activePanel = <IncomeSection />;
-  else if (activeId === 'metal-rates') activePanel = <MetalRatesSection isOwner={isOwner} />;
-  else if (activeId === 'import-export') {
-    activePanel = isOwner ? <ImportExportSection /> : <ImportExportNotice />;
-  } else if (activeId === 'sessions') {
-    activePanel = (
-      <SessionsSection
-        onSignOut={handleLogout}
-        loggingOut={loggingOut}
-        logoutError={logoutError}
-      />
-    );
-  } else if (activeId === 'change-password') activePanel = <ChangePasswordSection />;
-  else if (activeId === 'agent') activePanel = <AgentAccessSection isOwner={isOwner} />;
+  function renderPanel(id: SettingsSectionId) {
+    if (id === 'household') return <HouseholdSection />;
+    if (id === 'members') return <MembersAccessSection isOwner={isOwner} />;
+    if (id === 'owners') return <OwnersSection isOwner={isOwner} />;
+    if (id === 'views') return <CustomViewsSection isOwner={isOwner} />;
+    if (id === 'income') return <IncomeSection />;
+    if (id === 'metal-rates') return <MetalRatesSection isOwner={isOwner} />;
+    if (id === 'import-export') {
+      return isOwner ? <ImportExportSection /> : <ImportExportNotice />;
+    }
+    if (id === 'sessions') {
+      return (
+        <SessionsSection
+          onSignOut={handleLogout}
+          loggingOut={loggingOut}
+          logoutError={logoutError}
+        />
+      );
+    }
+    if (id === 'change-password') return <ChangePasswordSection />;
+    if (id === 'agent') return <AgentAccessSection isOwner={isOwner} />;
+    if (id === 'pwa-install' && installAvailable) {
+      return (
+        <InstallAppCard id="pwa-install" onDismiss={() => setInstallDismissed(true)} />
+      );
+    }
+    return null;
+  }
 
-  const initial = (user?.name?.trim().charAt(0) || user?.email?.charAt(0) || 'A').toUpperCase();
+  const visibleSections = installAvailable
+    ? SETTINGS_SECTIONS
+    : SETTINGS_SECTIONS.filter((section) => section.id !== 'pwa-install');
+  const filteredSections = filterSettingsSections(searchQuery).filter((section) =>
+    visibleSections.some((visible) => visible.id === section.id),
+  );
+  const trimmedQuery = searchQuery.trim();
 
   return (
     <div className="page settings-page">
       <PageHead
         title="Settings"
-        back={activeSection ? { to: '/settings', label: 'All settings' } : undefined}
-        sub={
-          activeSection
-            ? undefined
-            : 'Household data, backups and account security, organized into focused sections.'
-        }
+        sub="Household data, backups and account security, organized into focused sections."
       />
+      <SettingsProfile />
 
-      {activeSection ? (
-        <div className="settings-panel" ref={panelRef}>
-          {activePanel}
+      {isMobile ? (
+        <div className="settings-mobile">
+          <div className="settings-search">
+            <label className="settings-search-label" htmlFor="settings-search">
+              Search settings
+            </label>
+            <div className="settings-search-field">
+              <IconSearch size={17} aria-hidden="true" />
+              <input
+                id="settings-search"
+                className="input settings-search-input"
+                type="search"
+                placeholder="Search settings"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+              />
+            </div>
+          </div>
+
+          {filteredSections.length === 0 ? (
+            <p className="settings-search-empty" role="status">
+              No settings match &quot;{trimmedQuery}&quot;.
+            </p>
+          ) : (
+            SETTINGS_GROUPS.map((group) => {
+              const sections = filteredSections.filter((section) => section.group === group.id);
+              if (sections.length === 0) return null;
+              return (
+                <section
+                  key={group.id}
+                  className="settings-accordion-group"
+                  aria-labelledby={`settings-group-${group.id}`}
+                >
+                  <div className="settings-group-head">
+                    <h2 id={`settings-group-${group.id}`} className="settings-group-title">
+                      {group.label}
+                    </h2>
+                    <p className="settings-group-desc">{group.description}</p>
+                  </div>
+                  <div className="settings-accordion">
+                    {sections.map((section) => {
+                      const Icon = SECTION_ICONS[section.id];
+                      const open = mobileOpenId === section.id;
+                      return (
+                        <div
+                          key={section.id}
+                          className={`settings-accordion-item${open ? ' is-open' : ''}`}
+                        >
+                          <h3 className="settings-accordion-heading">
+                            <button
+                              type="button"
+                              className="settings-accordion-trigger"
+                              id={`settings-trigger-${section.id}`}
+                              aria-expanded={open}
+                              aria-controls={`settings-accordion-panel-${section.id}`}
+                              onClick={() => toggleMobileSection(section.id)}
+                            >
+                              <span className="settings-nav-icon" aria-hidden="true">
+                                <Icon size={17} />
+                              </span>
+                              <span className="settings-accordion-label">{section.label}</span>
+                              <IconChevronDown
+                                size={18}
+                                className="settings-accordion-chevron"
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </h3>
+                          <div
+                            className="settings-accordion-panel"
+                            id={`settings-accordion-panel-${section.id}`}
+                            role="region"
+                            aria-labelledby={`settings-trigger-${section.id}`}
+                            hidden={!open}
+                          >
+                            {open && renderPanel(section.id)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })
+          )}
         </div>
       ) : (
-        <div className="settings-overview">
-          <section className="settings-profile" aria-label="Signed in account">
-            <span className="settings-profile-avatar" aria-hidden="true">
-              {initial}
-            </span>
-            <div className="settings-profile-body">
-              <p className="settings-profile-kicker">Signed in as</p>
-              <h2 className="settings-profile-name">{user?.name || user?.email || 'Account'}</h2>
-              <p className="settings-profile-email">{user?.email}</p>
-            </div>
-            <dl className="settings-profile-meta">
-              <div>
-                <dt>Access role</dt>
-                <dd>{roleLabel(user?.role)}</dd>
-              </div>
-              <div>
-                <dt>Household ID</dt>
-                <dd className="fig num">{user?.household_id ?? '—'}</dd>
-              </div>
-            </dl>
-          </section>
-
-          {SETTINGS_GROUPS.map((group) => (
-            <section
-              key={group.id}
-              className="settings-group"
-              aria-labelledby={`settings-group-${group.id}`}
-            >
-              <div className="settings-group-head">
-                <h2 id={`settings-group-${group.id}`} className="settings-group-title">
-                  {group.label}
-                </h2>
-                <p className="settings-group-desc">{group.description}</p>
-              </div>
-              <div className="settings-card-grid">
-                {settingsSectionsByGroup(group.id).map((section) => {
-                  const Icon = SECTION_ICONS[section.id];
-                  return (
-                    <Link
-                      key={section.id}
-                      to={`/settings#${section.id}`}
-                      className="settings-card"
-                    >
-                      <span className="settings-card-top">
-                        <span className="settings-card-icon" aria-hidden="true">
-                          <Icon size={19} />
-                        </span>
-                        <span className="settings-card-title">{section.label}</span>
-                        <IconChevronRight size={18} className="settings-card-arrow" />
-                      </span>
-                      <span className="settings-card-summary">{section.summary}</span>
-                      <span className="settings-card-action">{section.action}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+        <div className="settings-layout">
+          <aside className="settings-sidebar">
+            <nav className="settings-nav" aria-label="Settings sections">
+              {SETTINGS_GROUPS.map((group) => {
+                const sections = visibleSections.filter(
+                  (section) => section.group === group.id,
+                );
+                if (sections.length === 0) return null;
+                return (
+                  <div key={group.id} className="settings-nav-group">
+                    <h2 id={`settings-nav-${group.id}`} className="settings-nav-title">
+                      {group.label}
+                    </h2>
+                    <ul className="settings-nav-list" aria-labelledby={`settings-nav-${group.id}`}>
+                      {sections.map((section) => {
+                        const Icon = SECTION_ICONS[section.id];
+                        const current = activeId === section.id;
+                        return (
+                          <li key={section.id}>
+                            <Link
+                              to={`/settings#${section.id}`}
+                              className="settings-nav-link"
+                              aria-current={current ? 'page' : undefined}
+                            >
+                              <span className="settings-nav-icon" aria-hidden="true">
+                                <Icon size={17} />
+                              </span>
+                              <span className="settings-nav-label">{section.label}</span>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })}
+            </nav>
+          </aside>
+          <div className="settings-panel" ref={panelRef}>
+            {renderPanel(activeId)}
+          </div>
         </div>
       )}
     </div>
