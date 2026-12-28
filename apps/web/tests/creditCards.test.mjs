@@ -18,7 +18,7 @@ test('CREDIT_CARD_ISSUERS includes expected banks without duplicates', () => {
     'Kotak Mahindra Bank',
     'HSBC',
     'American Express',
-    'Citi',
+    'Equitas',
     'IndusInd Bank',
     'IDFC First Bank',
     'RBL Bank',
@@ -27,9 +27,12 @@ test('CREDIT_CARD_ISSUERS includes expected banks without duplicates', () => {
     'Federal Bank',
     'AU Small Finance Bank',
     'OneCard',
+    'PNB',
+    'Slice',
   ]) {
     assert.ok(unique.has(bank), `missing issuer: ${bank}`);
   }
+  assert.ok(!unique.has('Citi'));
   assert.ok(!unique.has(OTHER_ISSUER_OPTION));
 });
 
