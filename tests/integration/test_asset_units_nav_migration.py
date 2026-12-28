@@ -15,7 +15,7 @@ from sqlalchemy.schema import CreateTable
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "e5b8c2a1f4d7"
-HEAD = "a1c4e8b2d9f3"
+HEAD = "b2d5f9c3e8a1"
 
 
 def _config() -> Config:
@@ -96,7 +96,7 @@ def test_asset_units_nav_migration_fresh_upgrade_downgrade_reupgrade(tmp_path, m
         txn_columns = _columns(connection, "investment_transactions")
         asset_ddl = _table_ddl(connection, "assets")
         txn_ddl = _table_ddl(connection, "investment_transactions")
-        # Includes notification_dismissals and idempotency_keys added in head migration a1c4e8b2d9f3.
+        # Includes notification_dismissals and idempotency_keys added in head migration b2d5f9c3e8a1.
         assert len(tables - {"alembic_version"}) == 29
         assert revision == (HEAD,)
         assert "units" in asset_columns and "nav_paise" in asset_columns

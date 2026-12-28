@@ -850,6 +850,8 @@ async def create_asset(
         monthly_investment_paise=monthly_investment,
         units=parsed_units,
         nav_paise=parsed_nav_paise,
+        quantity_total=_parse_quantity_total(payload.quantity_total),
+        quantity_unit=(payload.quantity_unit.strip() or None) if payload.quantity_unit else None,
         # A newly entered current value is as of today unless the caller supplies a date.
         # Ledger-backed assets overwrite this from their own entries below.
         valuation_on=valuation_on,
@@ -1046,10 +1048,33 @@ async def dispose_asset(
             asset.current_value_paise = deposit_values[0]
             asset.invested_paise = deposit_values[1]
     total_cost = asset.invested_paise
-    quantity = Decimal(payload.quantity_sold) if payload.quantity_sold else None
-    # v1: full disposal. Proportional cost basis for partial disposals requires a
-    # total-quantity field, which is added when quantity tracking lands.
-    cost_basis = total_cost
+    quantity = _parse_quantity_sold(payload.quantity_sold)
+    is_partial = False
+    if quantity is not None and asset.quantity_total is not None:
+        if quantity > asset.quantity_total:
+            raise DomainError("quantity_sold cannot exceed remaining quantity")
+        if quantity < asset.quantity_total:
+            is_partial = True
+            remaining_qty = asset.quantity_total - quantity
+            cost_basis = int(
+                round_paise(Decimal(total_cost) * quantity / asset.quantity_total)
+            )
+            new_current = int(
+                round_paise(Decimal(asset.current_value_paise) * remaining_qty / asset.quantity_total)
+            )
+            asset.quantity_total = remaining_qty
+            asset.invested_paise = max(0, total_cost - cost_basis)
+            asset.current_value_paise = new_current
+        else:
+            cost_basis = total_cost
+            asset.quantity_total = Decimal("0")
+            asset.status = "sold"
+            asset.current_value_paise = 0
+    else:
+        cost_basis = total_cost
+        asset.status = "sold"
+        asset.current_value_paise = 0
+
     gain = int(
         realised_gain(
             paise(payload.proceeds_paise), paise(payload.expenses_paise), paise(cost_basis)
@@ -1064,16 +1089,18 @@ async def dispose_asset(
         cost_basis_paise=cost_basis,
         note=payload.note,
     )
-    asset.status = "sold"
-    asset.current_value_paise = 0
-    if asset.category == _JEWELLERY_CATEGORY or asset.category in DEPOSIT_CATEGORIES:
+    if not is_partial and (
+        asset.category == _JEWELLERY_CATEGORY or asset.category in DEPOSIT_CATEGORIES
+    ):
         asset.valuation_on = None
     session.add(disposal)
+    action = "asset.partially_sold" if is_partial else "asset.sold"
+    verb = "partially sold" if is_partial else "sold"
     await record_activity(
         session,
         household_id=asset.household_id,
-        action="asset.sold",
-        summary=f"{asset.name} sold, realised gain {gain} paise",
+        action=action,
+        summary=f"{asset.name} {verb}, realised gain {gain} paise",
         entity_type="asset",
         entity_id=asset.id,
         actor=actor,
@@ -1081,6 +1108,30 @@ async def dispose_asset(
     )
     await session.commit()
     return disposal
+
+
+def _parse_quantity_total(raw: str | None) -> Decimal | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = Decimal(raw.strip())
+    except Exception as exc:
+        raise DomainError("quantity_total must be a positive number") from exc
+    if not value.is_finite() or value <= 0:
+        raise DomainError("quantity_total must be greater than zero")
+    return value
+
+
+def _parse_quantity_sold(raw: str | None) -> Decimal | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = Decimal(raw.strip())
+    except Exception as exc:
+        raise DomainError("quantity_sold must be a positive number") from exc
+    if not value.is_finite() or value <= 0:
+        raise DomainError("quantity_sold must be greater than zero")
+    return value
 
 
 def _asset_for_update_query(asset_id: int, household_id: int):

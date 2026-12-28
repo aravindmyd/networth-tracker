@@ -446,7 +446,16 @@ async def dispose_asset(
     disposal = await assets_service.dispose_asset(
         session, asset_id, payload, household_id=household_id
     )
-    return {"id": disposal.id, "cost_basis_paise": disposal.cost_basis_paise}
+    asset = await _get_asset(session, asset_id, household_id)
+    gain = disposal.proceeds_paise - disposal.expenses_paise - disposal.cost_basis_paise
+    return {
+        "id": disposal.id,
+        "cost_basis_paise": disposal.cost_basis_paise,
+        "quantity_sold": str(disposal.quantity_sold) if disposal.quantity_sold is not None else None,
+        "remaining_quantity": str(asset.quantity_total) if asset.quantity_total is not None else None,
+        "realised_gain_paise": gain,
+        "status": asset.status,
+    }
 
 
 @router.get("/loans", response_model=list[LoanOut])

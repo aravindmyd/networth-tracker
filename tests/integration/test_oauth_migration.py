@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "0475fd7ba6ba"
-CURRENT_HEAD = "a1c4e8b2d9f3"  # latest head (adds stocks/MF units + NAV columns/checks)
+CURRENT_HEAD = "b2d5f9c3e8a1"  # latest head (adds stocks/MF units + NAV columns/checks)
 
 
 def _config() -> Config:

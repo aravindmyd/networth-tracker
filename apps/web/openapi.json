@@ -366,6 +366,28 @@
             "title": "Owner Allocations",
             "type": "object"
           },
+          "quantity_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Total"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Unit"
+          },
           "units": {
             "anyOf": [
               {
@@ -545,6 +567,28 @@
             "additionalProperties": true,
             "title": "Owner Allocations",
             "type": "object"
+          },
+          "quantity_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Total"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Unit"
           },
           "status": {
             "title": "Status",
@@ -776,6 +820,28 @@
               }
             ],
             "title": "Owner Allocations"
+          },
+          "quantity_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Total"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Unit"
           },
           "status": {
             "anyOf": [

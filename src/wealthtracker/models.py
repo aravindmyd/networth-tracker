@@ -133,6 +133,9 @@ class Asset(Base):
     # Optional units + NAV tracking for stocks/mutual funds (value = round(units × nav_paise)).
     units: Mapped[Decimal | None] = mapped_column(ExactDecimal(20, 6), nullable=True)
     nav_paise: Mapped[Decimal | None] = mapped_column(ExactDecimal(20, 4), nullable=True)
+    # Optional generic quantity tracking for partial disposals on non-investment assets.
+    quantity_total: Mapped[Decimal | None] = mapped_column(ExactDecimal(20, 6), nullable=True)
+    quantity_unit: Mapped[str | None] = mapped_column(String(40), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / sold / archived
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)  # category-specific fields (e.g. real-estate costs)
