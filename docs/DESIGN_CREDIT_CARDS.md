@@ -1,21 +1,23 @@
 # Credit Card Manager Design (`#299`, `#300`)
 
-Status: **Draft (awaiting design freeze before implementation)**
+Status: **Revised draft (ready for design freeze)**
 
 ## 1. Goal
 
-Replace the separate spreadsheet tracking **16 credit cards** with a first-class Credit Card Manager inside Wealth Tracker. It tracks card metadata, billing cycles, statement bills, utilization, annual fee-waiver progress, and plugs directly into Wealth Tracker's existing **Needs attention**, **bell notifications**, and **daily reminder email** pipeline.
+Provide a clean, self-hosted **Credit Card Manager** inside Wealth Tracker to track cards, monthly statement bills, bill splits (personal vs. reimbursable shares), credit utilization, annual fee waivers, and due-date reminders using the existing **Needs attention**, **bell notifications**, and **daily reminder email** pipeline.
 
-## 2. How this clubs with the existing Wealth Tracker service
+The core workflow is intentionally lightweight for monthly review: open the page at the start of the month, enter each card's statement amount, split any shared/reimbursable spend to see **Own pocket**, record which app you paid with, and mark the bill **Paid**.
 
-| Existing Wealth Tracker module | How Credit Cards integrate |
+## 2. How this integrates with existing Wealth Tracker modules
+
+| Existing module | Integration |
 | --- | --- |
-| **`upcoming.py` / `Needs attention` / Bell / Email** | Adds upcoming and overdue credit card bills (`kind='credit_card_bill'`) alongside EMIs, insurance premiums, and loan maturities. No separate alert system needed. |
-| **Dashboard `Total liabilities`** | Optional household setting to include **unpaid billed statement amounts** in net-worth liabilities (default: **off** initially until confirmed, or **on** if preferred). |
-| **Cash Transaction Ledger (`#34`)** | Marking a bill paid with a linked bank account optionally appends a `withdrawal` entry in `cash_transactions` so bank balance stays reconciled. |
-| **Expense Tracking (`#297`)** | Swipes link to `credit_card_id` to auto-sum unbilled/annual spend for **fee-waiver progress**; paying the bill itself is **never** double-counted as an expense. |
-| **Owners / Custom views** | Cards belong to a household family member (`owner`), so the header scope filter works automatically. |
-| **Activity log & Backup** | Logs `credit_card.created`, `credit_card.updated`, `credit_card_bill.added`, `credit_card_bill.paid`; included in `full_backup` / JSON export. |
+| **`upcoming.py` / `Needs attention` / Bell / Email** | Surfaces unpaid and overdue credit card bills (`kind='credit_card_bill'`) alongside EMIs, insurance premiums, and loan maturities. |
+| **Household family members (`owners`)** | Bill splits dynamically reference existing household family members plus an `Others` bucket for external reimbursable spend. |
+| **Dashboard `Total liabilities`** | Opt-in household setting to include unpaid billed statement amounts in net-worth liabilities (default: off). |
+| **Cash Transaction Ledger (`#34`)** | Optional link when marking a bill paid to record a matching `withdrawal` entry in the selected bank account. |
+| **Expense Tracking (`#297`)** | Individual expenses may optionally tag `payment_method='credit_card'` and a `credit_card_id`. No forced reconciliation is required between individual swipes and monthly statements; paying a bill is never double-counted as an expense. |
+| **Activity log & Backup** | Logs `credit_card.created`, `credit_card.updated`, `credit_card_bill.saved`, `credit_card_bill.paid`. Encrypted statement passwords are excluded from activity logs, list responses, MCP responses, and unencrypted exports. |
 
 ## 3. Data model (proposed Alembic migration)
 
@@ -23,86 +25,101 @@ All amounts are integer paise (`BigInteger`). All rows are scoped to `household_
 
 ### `credit_cards`
 
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | `Integer` PK | |
-| `household_id` | `Integer` FK(`households.id`), indexed | |
-| `name` | `String(120)` | e.g., `HDFC Infinia`, `ICICI Amazon Pay` |
-| `issuer` | `String(80)`, nullable | Bank/issuer name |
-| `last4` | `String(4)`, nullable | Display identifier only (never store full PAN/CVV!) |
-| `owner` | `String(80)`, nullable | Household family member |
-| `credit_limit_paise` | `BigInteger`, default `0` | For utilization % |
-| `statement_day` | `Integer`, nullable | 1..31 (clamped to month end for Feb/30-day months) |
-| `due_day` | `Integer`, nullable | 1..31 (clamped to month end) |
-| `due_offset_days` | `Integer`, nullable | Optional alternative (e.g., `statement_date + 20 days`) |
-| `annual_fee_paise` | `BigInteger`, default `0` | |
-| `fee_waiver_spend_paise` | `BigInteger`, nullable | Spend threshold to waive annual fee |
-| `fee_renewal_month` | `Integer`, nullable | 1..12 |
-| `reward_notes` | `String(300)`, nullable | Optional short hint (e.g., `5% Amazon`, `3.3% base`) |
-| `status` | `String(20)`, default `'active'` | `active`, `closed` |
-| `created_at` | `DateTime(timezone=True)` | |
+| Column | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | `Integer` PK | Yes | |
+| `household_id` | `Integer` FK(`households.id`), indexed | Yes | |
+| `name` | `String(120)` | Yes | Card display name |
+| `issuer` | `String(80)`, nullable | No | Issuing bank or institution |
+| `last4` | `String(4)`, nullable | No | Display identifier only (never store full card number or CVV) |
+| `owner` | `String(80)`, nullable | No | Primary household family member |
+| `credit_limit_paise` | `BigInteger`, nullable | No | For utilization % |
+| `statement_day` | `Integer`, nullable | No | `1..31` (clamped to month end for shorter months) |
+| `due_day` | `Integer` | Yes | `1..31` (clamped to month end) |
+| `annual_fee_paise` | `BigInteger`, default `0` | No | |
+| `fee_waiver_spend_paise` | `BigInteger`, nullable | No | Annual spend threshold for fee waiver |
+| `fee_renewal_month` | `Integer`, nullable | No | `1..12` |
+| `statement_password_enc` | `Text`, nullable | No | Encrypted at rest (key derived from `WT_SECRET_KEY`); never returned in list responses, logs, MCP, or unencrypted exports |
+| `notes` | `String(500)`, nullable | No | Optional card notes or reward summary |
+| `status` | `String(20)`, default `'active'` | Yes | `active`, `closed` |
+| `created_at` | `DateTime(timezone=True)` | Yes | |
 
-Security note: **never** store full card numbers, CVV, PIN, expiry secrets, or banking passwords. Only `name`, `issuer`, and optional `last4`.
+### Security rules for `statement_password_enc`
+
+- Full card numbers (PAN), CVV, PIN, and banking login passwords are **never** stored.
+- If a user optionally stores a **PDF statement password**, it is encrypted at rest using authenticated encryption (`Fernet`, key derived via HKDF/SHA-256 from `WT_SECRET_KEY`).
+- It is only decrypted and returned via a dedicated session-cookie-only endpoint (`GET /api/v1/credit-cards/{id}/statement-password`) with `Cache-Control: no-store`, never from agent tokens, MCP, list endpoints, or activity logs.
 
 ### `credit_card_bills`
 
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | `Integer` PK | |
-| `household_id` | `Integer` FK(`households.id`), indexed | |
-| `credit_card_id` | `Integer` FK(`credit_cards.id`), indexed | |
-| `billing_month` | `String(7)` | `YYYY-MM`, unique per card |
-| `statement_date` | `Date`, nullable | |
-| `due_date` | `Date`, indexed | Used by `upcoming.py` reminders |
-| `statement_amount_paise` | `BigInteger` | Total amount due (integer paise) |
-| `minimum_due_paise` | `BigInteger`, default `0` | Optional |
-| `paid_amount_paise` | `BigInteger`, default `0` | Supports full or partial payments |
-| `paid_on` | `Date`, nullable | |
-| `paid_from_asset_id` | `Integer` FK(`assets.id`), nullable | Optional link to bank account (`#34`) |
-| `status` | `String(20)`, default `'unpaid'` | `unpaid`, `partial`, `paid` |
-| `note` | `String(500)`, nullable | |
-| `created_at` | `DateTime(timezone=True)` | |
+| Column | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | `Integer` PK | Yes | |
+| `household_id` | `Integer` FK(`households.id`), indexed | Yes | |
+| `credit_card_id` | `Integer` FK(`credit_cards.id`), indexed | Yes | |
+| `billing_month` | `String(7)` | Yes | `YYYY-MM`, unique per card |
+| `statement_date` | `Date`, nullable | No | |
+| `due_date` | `Date`, indexed | Yes | Auto-computed from `statement_day`/`due_day`, editable |
+| `statement_amount_paise` | `BigInteger` | Yes | `>= 0` (`₹0` allowed and treated as no due) |
+| `paid_amount_paise` | `BigInteger`, default `0` | Yes | Supports full or partial payment |
+| `paid_on` | `Date`, nullable | No | |
+| `paid_via_app` | `String(80)`, nullable | No | Payment app label (e.g., bank app, UPI app, bill-pay app) |
+| `paid_from_asset_id` | `Integer` FK(`assets.id`), nullable | No | Optional linked bank account (`#34`) |
+| `status` | `String(20)`, default `'unpaid'` | Yes | `unpaid`, `partial`, `paid` |
+| `note` | `String(500)`, nullable | No | |
+| `created_at` | `DateTime(timezone=True)` | Yes | |
 
 Unique constraint: `(credit_card_id, billing_month)`.
 
+### `credit_card_bill_splits`
+
+Replaces hardcoded name columns with dynamic, household-scoped splits:
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `Integer` PK | |
+| `bill_id` | `Integer` FK(`credit_card_bills.id`), indexed | Cascade delete |
+| `member_label` | `String(80)` | Family member name or `Others` |
+| `amount_paise` | `BigInteger` | Must be `> 0`; sum of splits cannot exceed `statement_amount_paise` |
+| `reimbursed` | `Boolean`, default `False` | Toggle tracking whether the share has been paid back |
+| `note` | `String(200)`, nullable | |
+
+Auto-computed on read (never stored stale):
+- **`own_pocket_paise = statement_amount_paise - sum(split.amount_paise)`**
+
 ## 4. Billing cycle & reminder math
 
-- Month-end clamping: if `statement_day=31` in February, the effective statement date is Feb 28 (or 29 in leap years).
-- If `due_offset_days` is set, `due_date = statement_date + due_offset_days`; otherwise use `due_day` in the following month (or same month when `due_day > statement_day`).
+- Month-end clamping: if `statement_day` or `due_day` is `29..31` in a shorter month, clamp to the last valid day of that month.
+- If `statement_day` is set and `due_day <= statement_day`, default `due_date` rolls into the following calendar month.
+- When `statement_amount_paise == 0`, default status may be saved directly as `paid` (no due).
 - **Utilization %:**
   - Per card: `unpaid_amount_paise / credit_limit_paise`
-  - Household total: `sum(unpaid_amount_paise) / sum(credit_limit_paise)` (across active cards with `limit > 0`)
-- **Reminder schedule:** Reuse `upcoming.py` directly:
-  - Overdue unpaid bills: immediate red alert in `Needs attention` + bell popover.
-  - Due in 7 days / 30 days: surfaced in `Needs attention` and daily 08:00 IST email digest.
+  - Household total: `sum(unpaid_amount_paise) / sum(credit_limit_paise)` across active cards with a limit.
+- **Reminders (`upcoming.py`):**
+  - Overdue unpaid bills appear first in red.
+  - Upcoming unpaid bills within 7 and 30 days appear in `Needs attention`, bell popover, and daily email digest.
   - Marking a bill `paid` immediately clears it from reminders.
 
 ## 5. UI layout (aligned with `docs/DESIGN_GUIDE.md`)
 
 - **Sidebar:** Under `SPENDING` group -> `Credit cards` (`/credit-cards`).
+- **Header:** `< YYYY-MM >` billing month stepper + `+ Add card`.
 - **Summary cards (4 top-aligned `StatCard`s):**
   1. `Unpaid bills` (red if `> 0`, blue if `₹0`; hint: `N bills pending`)
-  2. `Due in 7 days` (red if overdue, amber/blue otherwise)
-  3. `Total limit` (blue; hint: `16 active cards`)
+  2. `Own pocket` (blue; total household share across current month's bills)
+  3. `Total limit` (blue; hint: `N active cards`)
   4. `Utilization` (blue `< 30%`, amber `30-50%`, red `> 50%`)
-- **Tabs:** `Bills due` | `All cards (16)` | `Fee waivers` | `Closed`
-- **Bills due view (optimized for quick monthly settlement):**
-  - Sorted by soonest `due_date` (overdue first).
-  - One-click **`Mark paid`** action opening a compact inline sheet (amount, date, optional bank account from `#34`).
-- **All cards table:** `Card` (`name` + `••1234`), `Issuer`, `Limit`, `Statement / Due`, `Unpaid bill`, `Utilization`, `Actions`.
-- **Fee waivers tab:** Shows annual fee, renewal month, billed spend YTD (sum of statement bills or linked expenses), progress bar toward waiver threshold.
-- **CSV import:** One-time import from your existing 16-card spreadsheet (supports preview before saving).
+- **Tabs:** `Bills due` | `All cards` | `Fee waivers` | `Closed`
+- **Bills table (monthly workflow):**
+  - Columns: `Card`, `Stmt / Due`, `Statement`, `Splits` (chip per member/`Others` with reimbursed toggle), `Own pocket`, `Paid via`, `Status`, `Actions` (`Mark paid` / `Edit`).
+  - Inline or sheet editor lets you set statement amount, add/remove splits, choose `Paid via app`, optionally link a bank account, and mark `Paid`.
+- **All cards table:** `Card` (`name` + `••last4`), `Issuer`, `Limit`, `Stmt / Due day`, `Renewal`, `Annual fee`, `Status`, `Actions` (including click-to-reveal encrypted statement password when set).
+- **Fee waivers tab:** Annual fee, renewal month, billed spend YTD, progress toward waiver target.
+- **CSV import:** Optional generic CSV importer with column mapping and preview before saving.
 
 ## 6. Phased implementation plan (after freeze)
 
-1. **PR 1 (Schema + Backend):** Alembic migration (`credit_cards`, `credit_card_bills`), billing-cycle date helpers, CRUD + mark-paid service (with optional `#34` cash ledger withdrawal), REST routes, OpenAPI/TS generation, unit + integration tests.
-2. **PR 2 (Notifications integration):** Wire unpaid/overdue bills into `upcoming.py`, bell popover, and daily email digest (with unit tests).
-3. **PR 3 (Credit Cards UI):** `/credit-cards` page, 4 stat cards, `Bills due` / `All cards` / `Fee waivers` tabs, Add/Edit card sheet, Add/Mark-paid bill sheet, mobile card layout.
-4. **PR 4 (Spreadsheet Import & Liabilities toggle):** CSV import preview/commit + optional setting to include unpaid billed balance in Dashboard `Total liabilities`.
-
-## 7. Open questions to confirm before freeze
-
-1. Should unpaid billed amounts be **included** in Dashboard `Total liabilities` by default, or opt-in via Settings toggle?
-2. When you mark a bill paid, should it optionally create a matching withdrawal in your linked bank's Cash Ledger (`#34`)?
-3. Do you track **reward points / cashback** or **no-cost EMI** splits on your 16-card sheet, or just statement amount, due date, limit, and fee waiver?
-4. Can you share the column headers from your 16-card spreadsheet so the CSV importer matches it directly?
+1. **PR 1 (Schema + Backend):** Alembic migration (`credit_cards`, `credit_card_bills`, `credit_card_bill_splits`), encrypted statement password helper, billing-cycle date helpers, CRUD + split validation + mark-paid service, REST routes, OpenAPI/TS generation, unit + integration tests.
+2. **PR 2 (Notifications integration):** Wire unpaid/overdue bills into `upcoming.py`, bell popover, and daily reminder email digest.
+3. **PR 3 (Credit Cards UI):** `/credit-cards` page, 4 stat cards, monthly stepper, `Bills due` / `All cards` / `Fee waivers` / `Closed` tabs, Add/Edit card sheet, bill split editor, `Mark paid` flow with `paid_via_app`, mobile card layout.
+4. **PR 4 (CSV Import & Optional Liabilities Toggle):** Generic CSV import preview/commit + optional Settings toggle to include unpaid billed balance in Dashboard `Total liabilities`.
