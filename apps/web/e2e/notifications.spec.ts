@@ -83,70 +83,66 @@ test('dismiss notifications from bell popover, persist across reload, and restor
     });
   });
 
-  await page.route('**/api/v1/notifications/dismiss-all', async (route) => {
-    const body = route.request().postDataJSON() as { item_keys?: string[] } | null;
-    const keys = body?.item_keys ?? initialNotifications.map((item) => item.item_key);
-    for (const key of keys) dismissedKeys.add(key);
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ dismissed_count: keys.length, item_keys: keys }),
-    });
-  });
-
-  await page.route('**/api/v1/notifications/*/dismiss', async (route) => {
+  await page.route('**/api/v1/notifications**', async (route) => {
     const url = new URL(route.request().url());
-    const parts = url.pathname.split('/');
-    const encodedKey = parts[parts.length - 2];
-    const key = decodeURIComponent(encodedKey);
-    if (route.request().method() === 'POST') {
-      dismissedKeys.add(key);
+    if (url.pathname === '/api/v1/notifications/dismiss-all') {
+      const body = route.request().postDataJSON() as { item_keys?: string[] } | null;
+      const keys = body?.item_keys ?? initialNotifications.map((item) => item.item_key);
+      for (const key of keys) dismissedKeys.add(key);
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          item_key: key,
-          dismissed: true,
-          dismissed_at: '2026-12-28T05:30:00Z',
-        }),
+        body: JSON.stringify({ dismissed_count: keys.length, item_keys: keys }),
       });
       return;
     }
-    if (route.request().method() === 'DELETE') {
-      dismissedKeys.delete(key);
+    if (url.pathname.startsWith('/api/v1/notifications/') && url.pathname.endsWith('/dismiss')) {
+      const parts = url.pathname.split('/');
+      const key = decodeURIComponent(parts[parts.length - 2]);
+      if (route.request().method() === 'POST') {
+        dismissedKeys.add(key);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            item_key: key,
+            dismissed: true,
+            dismissed_at: '2026-12-28T05:30:00Z',
+          }),
+        });
+        return;
+      }
+      if (route.request().method() === 'DELETE') {
+        dismissedKeys.delete(key);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            item_key: key,
+            dismissed: false,
+            dismissed_at: null,
+          }),
+        });
+        return;
+      }
+    }
+    if (url.pathname === '/api/v1/notifications') {
+      const includeDismissed = url.searchParams.get('include_dismissed') === 'true';
+      const payload = initialNotifications
+        .map((item) => ({
+          ...item,
+          dismissed: dismissedKeys.has(item.item_key),
+          dismissed_at: dismissedKeys.has(item.item_key) ? '2026-12-28T05:30:00Z' : null,
+        }))
+        .filter((item) => includeDismissed || !item.dismissed);
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          item_key: key,
-          dismissed: false,
-          dismissed_at: null,
-        }),
+        body: JSON.stringify(payload),
       });
       return;
     }
     await route.continue();
-  });
-
-  await page.route('**/api/v1/notifications**', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname !== '/api/v1/notifications') {
-      await route.continue();
-      return;
-    }
-    const includeDismissed = url.searchParams.get('include_dismissed') === 'true';
-    const payload = initialNotifications
-      .map((item) => ({
-        ...item,
-        dismissed: dismissedKeys.has(item.item_key),
-        dismissed_at: dismissedKeys.has(item.item_key) ? '2026-12-28T05:30:00Z' : null,
-      }))
-      .filter((item) => includeDismissed || !item.dismissed);
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(payload),
-    });
   });
 
   await page.goto('/');

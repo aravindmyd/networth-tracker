@@ -3617,8 +3617,8 @@
           "financial_year_start_month": {
             "anyOf": [
               {
-                "maximum": 12,
-                "minimum": 1,
+                "maximum": 12.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -4731,8 +4731,8 @@
           },
           "tenure_months": {
             "default": 0,
-            "maximum": 1200,
-            "minimum": 0,
+            "maximum": 1200.0,
+            "minimum": 0.0,
             "title": "Tenure Months",
             "type": "integer"
           },
@@ -5062,8 +5062,8 @@
           "tenure_months": {
             "anyOf": [
               {
-                "maximum": 1200,
-                "minimum": 0,
+                "maximum": 1200.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
