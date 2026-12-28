@@ -46,14 +46,18 @@ import {
   deletePermanentlyTitle,
 } from '../copy';
 import {
+  CREDIT_CARD_ISSUERS,
   MONTH_NAMES,
+  OTHER_ISSUER_OPTION,
   billStatusLabel,
   billUnpaidPaise,
   cardDisplayName,
   cardStatusLabel,
   computeOwnPocketPaise,
   defaultBillDates,
+  defaultCardOwner,
   formatUtilization,
+  isPresetIssuer,
   renewalMonthLabel,
   shiftMonth,
   utilizationPct,
@@ -76,6 +80,7 @@ import {
   invalidFieldProps,
   type FieldErrors,
 } from '../formErrors';
+import { useAuth } from '../auth';
 import { useOwnerFilter } from '../ownerFilter';
 import { tableColumnClass } from '../tableLayout';
 import { useApi } from '../useApi';
@@ -114,7 +119,8 @@ function billStatusPillClass(status: string, overdue: boolean): string {
 }
 
 export default function CreditCardsPage() {
-  const { owners } = useOwnerFilter();
+  const { user } = useAuth();
+  const { owners, defaultOwnerName } = useOwnerFilter();
   const [tab, setTab] = useState<CreditCardsTab>('bills');
   const [billingMonth, setBillingMonth] = useState<string>(() => currentMonthKolkata());
   const [notice, setNotice] = useState<string | null>(null);
@@ -1406,6 +1412,7 @@ export default function CreditCardsPage() {
       {showAddCard && (
         <CreditCardFormSheet
           owners={owners}
+          defaultOwner={defaultCardOwner(owners, user?.name, defaultOwnerName)}
           returnFocusRef={addButtonRef}
           onClose={() => setShowAddCard(false)}
           onSaved={(saved) => {
@@ -1483,22 +1490,31 @@ type CardFieldKey =
 function CreditCardFormSheet({
   card,
   owners,
+  defaultOwner = '',
   returnFocusRef,
   onClose,
   onSaved,
 }: {
   card?: CreditCard;
   owners: Owner[];
+  defaultOwner?: string;
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   onSaved: (card: CreditCard) => void;
 }) {
   const isEdit = Boolean(card);
   const activeOwners = owners.filter((item) => item.active);
+  const initialIssuer = card?.issuer?.trim() ?? '';
   const [name, setName] = useState(card?.name ?? '');
-  const [issuer, setIssuer] = useState(card?.issuer ?? '');
+  const [issuerSelect, setIssuerSelect] = useState<string>(() => {
+    if (!initialIssuer) return '';
+    return isPresetIssuer(initialIssuer) ? initialIssuer : OTHER_ISSUER_OPTION;
+  });
+  const [customIssuer, setCustomIssuer] = useState<string>(() =>
+    initialIssuer && !isPresetIssuer(initialIssuer) ? initialIssuer : '',
+  );
   const [last4, setLast4] = useState(card?.last4 ?? '');
-  const [owner, setOwner] = useState(card?.owner ?? '');
+  const [owner, setOwner] = useState(() => (card ? (card.owner ?? '') : defaultOwner));
   const [creditLimit, setCreditLimit] = useState(
     card?.credit_limit_paise ? paiseToRupeesInput(card.credit_limit_paise) : '',
   );
@@ -1607,12 +1623,14 @@ function CreditCardFormSheet({
     }
 
     const renewalNum = feeRenewalMonth ? Number(feeRenewalMonth) : null;
+    const effectiveIssuer =
+      issuerSelect === OTHER_ISSUER_OPTION ? customIssuer.trim() : issuerSelect;
     setBusy(true);
     try {
       if (isEdit && card) {
         const payload: CreditCardUpdateInput = {
           name: trimmedName,
-          issuer: issuer.trim() || null,
+          issuer: effectiveIssuer || null,
           last4: trimmedLast4 || null,
           owner: owner || null,
           credit_limit_paise: limitPaise,
@@ -1633,7 +1651,7 @@ function CreditCardFormSheet({
       } else {
         const payload: CreditCardCreateInput = {
           name: trimmedName,
-          issuer: issuer.trim() || null,
+          issuer: effectiveIssuer || null,
           last4: trimmedLast4 || null,
           owner: owner || null,
           credit_limit_paise: limitPaise,
@@ -1682,16 +1700,42 @@ function CreditCardFormSheet({
           />
         </Field>
         <Field label="Issuer" htmlFor="cc-issuer">
-          <input
+          <select
             id="cc-issuer"
             className="input"
-            type="text"
-            value={issuer}
-            onChange={(event) => setIssuer(event.target.value)}
-            maxLength={80}
-          />
+            value={issuerSelect}
+            onChange={(event) => {
+              const next = event.target.value;
+              setIssuerSelect(next);
+              if (next !== OTHER_ISSUER_OPTION) {
+                setCustomIssuer('');
+              }
+            }}
+          >
+            <option value="">Choose issuer…</option>
+            {CREDIT_CARD_ISSUERS.map((bank) => (
+              <option key={bank} value={bank}>
+                {bank}
+              </option>
+            ))}
+            <option value={OTHER_ISSUER_OPTION}>Other</option>
+          </select>
         </Field>
       </div>
+
+      {issuerSelect === OTHER_ISSUER_OPTION && (
+        <Field label="Custom issuer" htmlFor="cc-issuer-custom">
+          <input
+            id="cc-issuer-custom"
+            className="input"
+            type="text"
+            value={customIssuer}
+            onChange={(event) => setCustomIssuer(event.target.value)}
+            maxLength={80}
+            placeholder="Enter bank or issuer name"
+          />
+        </Field>
+      )}
 
       <div className="form-grid-2">
         <Field label="Last 4 digits" htmlFor={fieldIds.last4} error={errors.last4}>

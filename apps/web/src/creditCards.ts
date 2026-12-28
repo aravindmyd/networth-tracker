@@ -1,4 +1,60 @@
-import type { CreditCard, CreditCardBill } from './api';
+import type { CreditCard, CreditCardBill, Owner } from './api';
+
+/** Common credit card issuers shown in the Add/Edit card dropdown. */
+export const CREDIT_CARD_ISSUERS = [
+  'American Express',
+  'AU Small Finance Bank',
+  'Axis Bank',
+  'Equitas',
+  'Federal Bank',
+  'HDFC Bank',
+  'HSBC',
+  'ICICI Bank',
+  'IDFC First Bank',
+  'IndusInd Bank',
+  'Kotak Mahindra Bank',
+  'OneCard',
+  'PNB',
+  'RBL Bank',
+  'SBI Card',
+  'Slice',
+  'Standard Chartered',
+  'Yes Bank',
+] as const;
+
+export const OTHER_ISSUER_OPTION = '__other__';
+
+/** Return true when the issuer matches one of the preset bank names. */
+export function isPresetIssuer(issuer: string | null | undefined): boolean {
+  const trimmed = issuer?.trim() ?? '';
+  if (!trimmed) return false;
+  return (CREDIT_CARD_ISSUERS as readonly string[]).includes(trimmed);
+}
+
+/**
+ * Pick the default primary holder for a new credit card:
+ * 1. Active owner matching the logged-in user's name (case-insensitive)
+ * 2. Active owner matching the current owner-filter default
+ * 3. First active owner
+ */
+export function defaultCardOwner(
+  owners: readonly Pick<Owner, 'name' | 'active'>[],
+  userName: string | null | undefined,
+  defaultOwnerName?: string | null,
+): string {
+  const active = owners.filter((item) => item.active);
+  const normalizedUser = userName?.trim().toLowerCase() ?? '';
+  if (normalizedUser) {
+    const matched = active.find((item) => item.name.trim().toLowerCase() === normalizedUser);
+    if (matched) return matched.name;
+  }
+  const normalizedDefault = defaultOwnerName?.trim() ?? '';
+  if (normalizedDefault) {
+    const matched = active.find((item) => item.name === normalizedDefault);
+    if (matched) return matched.name;
+  }
+  return active[0]?.name ?? '';
+}
 
 export const MONTH_NAMES = [
   'January',
