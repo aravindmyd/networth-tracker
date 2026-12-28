@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, errorMessage, type ReminderNotification } from '../api';
 import { useAuth } from '../auth';
 import { focusAdjacentTabStop } from '../focus';
 import { roleLabel } from '../labels';
 import { hasOpenModal } from '../modalStack';
+import {
+  isNavHrefActive,
+  NAV_GROUPS,
+  QUICK_ADD_ITEMS,
+  type NavIconKey,
+} from '../navigation';
 import { useOwnerFilter } from '../ownerFilter';
 import { searchShortcutLabel } from '../searchPalette';
 import {
@@ -24,16 +30,20 @@ import {
   IconBell,
   IconBusiness,
   IconChevronDown,
+  IconChevronRight,
   IconDashboard,
   IconHistory,
   IconInsurance,
   IconKey,
+  IconList,
   IconLoans,
   IconLogout,
   IconMoreHorizontal,
   IconPlus,
   IconSearch,
   IconSettings,
+  IconTrendingUp,
+  IconUsers,
   LogoMark,
 } from './icons';
 import { ReminderList } from './Reminders';
@@ -42,22 +52,26 @@ import { EmptyState, Sheet } from './ui';
 
 const HOUSEHOLD_FILTER = '__household';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', Icon: IconDashboard, end: true },
-  { to: '/assets', label: 'Assets', Icon: IconAssets },
-  { to: '/loans', label: 'Loans', Icon: IconLoans },
-  { to: '/insurance', label: 'Insurance', Icon: IconInsurance },
-  { to: '/businesses', label: 'Businesses', Icon: IconBusiness },
-  { to: '/history', label: 'History', Icon: IconHistory },
-  { to: '/settings', label: 'Settings', Icon: IconSettings },
-];
+const NAV_ICONS = {
+  dashboard: IconDashboard,
+  assets: IconAssets,
+  loans: IconLoans,
+  insurance: IconInsurance,
+  business: IconBusiness,
+  history: IconHistory,
+  activity: IconList,
+  notifications: IconBell,
+  members: IconUsers,
+  views: IconTrendingUp,
+  settings: IconSettings,
+} satisfies Record<NavIconKey, typeof IconDashboard>;
 
-function navClass({ isActive }: { isActive: boolean }): string {
-  return `navlink${isActive ? ' current' : ''}`;
+function navClass(active: boolean): string {
+  return `navlink${active ? ' current' : ''}`;
 }
 
-function mobileClass({ isActive }: { isActive: boolean }): string {
-  return `mnav-item${isActive ? ' current' : ''}`;
+function mobileClass(active: boolean): string {
+  return `mnav-item${active ? ' current' : ''}`;
 }
 
 function NotificationsPanel({ onNavigate }: { onNavigate: () => void }) {
@@ -110,6 +124,7 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -131,14 +146,21 @@ export function Layout() {
   const activeOwners = owners.filter((item) => item.active);
   const isFiltered = Boolean(owner || view);
   const scopeSupported = isScopeFilteredPath(location.pathname);
+  const showHouseholdChip = scopeSupported && !isFiltered;
   const scopeBanner = describeScopeBanner(location.pathname, owner, view?.name ?? null);
-  const moreActive = ['/businesses', '/history', '/settings'].some((path) =>
-    location.pathname.startsWith(path),
+  const wealthActive = NAV_GROUPS.find((group) => group.id === 'wealth')!.items.some((item) =>
+    isNavHrefActive(item.to, location),
   );
+  const activityActive = isNavHrefActive('/history?tab=activity', location);
+  const moreActive =
+    !activityActive &&
+    ['/history', '/notifications', '/settings'].some((path) => location.pathname.startsWith(path));
+  const ownerWrapClass = isFiltered ? (scopeSupported ? ' is-active' : ' is-unapplied') : '';
   const initial = (user?.name?.trim().charAt(0) || user?.email?.charAt(0) || 'A').toUpperCase();
 
   useEffect(() => {
     setMoreOpen(false);
+    setAddOpen(false);
     setNotifOpen(false);
     setUserMenuOpen(false);
     setSearchOpen(false);
@@ -204,6 +226,7 @@ export function Layout() {
       setNotifOpen(false);
       setUserMenuOpen(false);
       setMoreOpen(false);
+      setAddOpen(false);
       setSearchOpen(true);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -284,11 +307,34 @@ export function Layout() {
           <span>Wealth Tracker</span>
         </Link>
         <nav className="nav" aria-label="Main">
-          {NAV_ITEMS.map(({ to, label, Icon, end }) => (
-            <NavLink key={to} to={to} end={end} className={navClass}>
-              <Icon size={18} />
-              <span>{label}</span>
-            </NavLink>
+          {NAV_GROUPS.map((group) => (
+            <div
+              key={group.id}
+              className="nav-group"
+              role="group"
+              aria-labelledby={`nav-group-${group.id}`}
+            >
+              <h2 className="nav-group-label" id={`nav-group-${group.id}`}>
+                {group.label}
+              </h2>
+              <div className="nav-group-items">
+                {group.items.map((item) => {
+                  const Icon = NAV_ICONS[item.icon];
+                  const active = isNavHrefActive(item.to, location);
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      className={navClass(active)}
+                      aria-current={active ? 'page' : undefined}
+                    >
+                      <Icon size={18} />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
           ))}
         </nav>
         {user && (
@@ -311,17 +357,7 @@ export function Layout() {
               <LogoMark size={26} />
               <span>Wealth Tracker</span>
             </Link>
-            <div
-              className={`owner-select-wrap${
-                isFiltered
-                  ? scopeSupported
-                    ? ' is-active'
-                    : ' is-unapplied'
-                  : !scopeSupported
-                    ? ' is-household-only'
-                    : ''
-              }`}
-            >
+            <div className={`owner-select-wrap${ownerWrapClass}`}>
               <select
                 className="owner-select"
                 aria-label="Household view"
@@ -355,10 +391,10 @@ export function Layout() {
               </select>
               <IconChevronDown size={16} />
             </div>
-            {!scopeSupported && (
+            {showHouseholdChip && (
               <span
                 className="owner-scope-tag"
-                title={`This page shows household-wide data. The filter applies on ${SCOPED_PAGES_LABEL}.`}
+                title="Showing household-wide figures. Use the household view selector to filter by family member or custom view."
               >
                 Household-wide
               </span>
@@ -372,6 +408,8 @@ export function Layout() {
             onClick={() => {
               setNotifOpen(false);
               setUserMenuOpen(false);
+              setMoreOpen(false);
+              setAddOpen(false);
               setSearchOpen(true);
             }}
           >
@@ -389,6 +427,8 @@ export function Layout() {
               onClick={() => {
                 setNotifOpen(false);
                 setUserMenuOpen(false);
+                setMoreOpen(false);
+                setAddOpen(false);
                 setSearchOpen(true);
               }}
             >
@@ -519,12 +559,7 @@ export function Layout() {
 
         <main ref={mainRef} id="main-content" className="main" tabIndex={-1}>
           {scopeBanner && (
-            <div
-              className={`scope-banner ${
-                scopeBanner.mode === 'active' ? 'is-active' : 'is-inactive'
-              }`}
-              role="status"
-            >
+            <div className="scope-banner is-active" role="status">
               <div className="scope-banner-body">
                 <span className="scope-banner-badge">{scopeBanner.badge}</span>
                 <span className="scope-banner-text">{scopeBanner.message}</span>
@@ -534,7 +569,7 @@ export function Layout() {
                 className="scope-banner-reset"
                 onClick={() => setOwner(null)}
               >
-                {scopeBanner.mode === 'active' ? 'Reset to Household' : 'Switch to Household'}
+                Reset to Household
               </button>
             </div>
           )}
@@ -543,26 +578,56 @@ export function Layout() {
       </div>
 
       <nav className="mnav" aria-label="Primary">
-        <NavLink to="/" end className={mobileClass}>
+        <Link
+          to="/"
+          className={mobileClass(isNavHrefActive('/', location))}
+          aria-current={isNavHrefActive('/', location) ? 'page' : undefined}
+        >
           <IconDashboard size={20} />
-          <span>Dashboard</span>
-        </NavLink>
-        <NavLink to="/assets" className={mobileClass}>
+          <span>Home</span>
+        </Link>
+        <Link
+          to="/assets"
+          className={mobileClass(wealthActive)}
+          aria-current={wealthActive ? 'page' : undefined}
+        >
           <IconAssets size={20} />
-          <span>Assets</span>
-        </NavLink>
-        <NavLink to="/loans" className={mobileClass}>
-          <IconLoans size={20} />
-          <span>Loans</span>
-        </NavLink>
-        <NavLink to="/insurance" className={mobileClass}>
-          <IconInsurance size={20} />
-          <span>Insurance</span>
-        </NavLink>
+          <span>Wealth</span>
+        </Link>
+        <button
+          type="button"
+          className={`mnav-item mnav-add-btn${addOpen ? ' current' : ''}`}
+          onClick={() => {
+            setNotifOpen(false);
+            setUserMenuOpen(false);
+            setMoreOpen(false);
+            setAddOpen(true);
+          }}
+          aria-haspopup="dialog"
+          aria-expanded={addOpen}
+        >
+          <span className="mnav-add-icon" aria-hidden="true">
+            <IconPlus size={18} />
+          </span>
+          <span>Add</span>
+        </button>
+        <Link
+          to="/history?tab=activity"
+          className={mobileClass(activityActive)}
+          aria-current={activityActive ? 'page' : undefined}
+        >
+          <IconList size={20} />
+          <span>Activity</span>
+        </Link>
         <button
           type="button"
           className={`mnav-item mnav-more${moreActive || moreOpen ? ' current' : ''}`}
-          onClick={() => setMoreOpen(true)}
+          onClick={() => {
+            setNotifOpen(false);
+            setUserMenuOpen(false);
+            setAddOpen(false);
+            setMoreOpen(true);
+          }}
           aria-haspopup="dialog"
           aria-expanded={moreOpen}
         >
@@ -570,6 +635,28 @@ export function Layout() {
           <span>More</span>
         </button>
       </nav>
+
+      <Sheet open={addOpen} title="Add new" onClose={() => setAddOpen(false)}>
+        <div className="sheet-section-label">What would you like to add?</div>
+        <div className="sheet-list sheet-list-last">
+          {QUICK_ADD_ITEMS.map((item) => {
+            const Icon = NAV_ICONS[item.icon];
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="sheet-item"
+                onClick={() => setAddOpen(false)}
+              >
+                <span className="sheet-item-main">
+                  <Icon size={17} /> {item.label}
+                </span>
+                <IconChevronRight size={16} />
+              </Link>
+            );
+          })}
+        </div>
+      </Sheet>
 
       <Sheet open={moreOpen} title="More" onClose={() => setMoreOpen(false)}>
         {user && (
@@ -587,34 +674,6 @@ export function Layout() {
           </div>
         )}
 
-        <div className="sheet-section-label">Add new</div>
-        <div className="sheet-list">
-          <Link to="/assets?new=1" className="sheet-item" onClick={() => setMoreOpen(false)}>
-            <span className="sheet-item-main">
-              <IconPlus size={17} /> Add asset
-            </span>
-          </Link>
-          <Link to="/loans?new=1" className="sheet-item" onClick={() => setMoreOpen(false)}>
-            <span className="sheet-item-main">
-              <IconPlus size={17} /> Add loan
-            </span>
-          </Link>
-          <Link to="/insurance?new=1" className="sheet-item" onClick={() => setMoreOpen(false)}>
-            <span className="sheet-item-main">
-              <IconPlus size={17} /> Add insurance policy
-            </span>
-          </Link>
-          <Link
-            to="/businesses?new=1"
-            className="sheet-item"
-            onClick={() => setMoreOpen(false)}
-          >
-            <span className="sheet-item-main">
-              <IconPlus size={17} /> Add business
-            </span>
-          </Link>
-        </div>
-
         <div className="sheet-section-label">Explore</div>
         <div className="sheet-list">
           <button
@@ -629,9 +688,18 @@ export function Layout() {
               <IconSearch size={17} /> Search
             </span>
           </button>
-          <Link to="/notifications" className="sheet-item" onClick={() => setMoreOpen(false)}>
+        </div>
+
+        <div className="sheet-section-label">Wealth</div>
+        <div className="sheet-list">
+          <Link to="/loans" className="sheet-item" onClick={() => setMoreOpen(false)}>
             <span className="sheet-item-main">
-              <IconBell size={17} /> Notifications
+              <IconLoans size={17} /> Loans
+            </span>
+          </Link>
+          <Link to="/insurance" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconInsurance size={17} /> Insurance
             </span>
           </Link>
           <Link to="/businesses" className="sheet-item" onClick={() => setMoreOpen(false)}>
@@ -639,9 +707,32 @@ export function Layout() {
               <IconBusiness size={17} /> Businesses
             </span>
           </Link>
+        </div>
+
+        <div className="sheet-section-label">Records</div>
+        <div className="sheet-list">
           <Link to="/history" className="sheet-item" onClick={() => setMoreOpen(false)}>
             <span className="sheet-item-main">
               <IconHistory size={17} /> History
+            </span>
+          </Link>
+          <Link to="/notifications" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconBell size={17} /> Notifications
+            </span>
+          </Link>
+        </div>
+
+        <div className="sheet-section-label">Household</div>
+        <div className="sheet-list">
+          <Link to="/settings#members" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconUsers size={17} /> Members
+            </span>
+          </Link>
+          <Link to="/settings#views" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconTrendingUp size={17} /> Views
             </span>
           </Link>
           <Link to="/settings" className="sheet-item" onClick={() => setMoreOpen(false)}>

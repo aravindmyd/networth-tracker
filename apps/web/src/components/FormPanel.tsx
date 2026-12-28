@@ -27,8 +27,9 @@ export interface FormPanelProps {
 }
 
 /**
- * Focused create/edit panel matching the Edit Asset / Edit Loan / Add Asset layout.
- * Manages heading focus on open, focus restoration on close, and Escape-to-cancel.
+ * Inline panel for non-sheet detail workflows (for example Edit asset).
+ * Create/edit list forms now use FormSheet; this stays as the reusable inline
+ * panel with heading focus on open, focus restoration on close, and Escape-to-cancel.
  */
 export function FormPanel({
   title,

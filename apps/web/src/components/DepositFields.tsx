@@ -10,6 +10,7 @@ import {
   type PayoutFrequency,
 } from '../deposits';
 import { paiseToRupeesInput } from '../format';
+import { invalidFieldProps } from '../formErrors';
 import { Field } from './ui';
 
 /** FD/RD terms + live read-only calculated values shared by Add and Edit asset forms. */
@@ -33,6 +34,7 @@ export function DepositFields({
   maturityOnPreview,
   idPrefix,
   disabled = false,
+  errors,
 }: {
   category: DepositCategory;
   useTerms: boolean;
@@ -53,6 +55,7 @@ export function DepositFields({
   maturityOnPreview: string | null;
   idPrefix: string;
   disabled?: boolean;
+  errors?: { amount?: string; rate?: string; start?: string; tenure?: string };
 }) {
   const isFd = category === 'fd';
   const periodic = isFd && payout === 'periodic';
@@ -90,6 +93,7 @@ export function DepositFields({
                 ? 'Principal deposited. Invested value equals this amount.'
                 : 'Installment due from the start date each month; invested value counts installments paid to date.'
             }
+            error={errors?.amount}
           >
             <input
               id={`${idPrefix}-amount`}
@@ -101,12 +105,14 @@ export function DepositFields({
               placeholder={isFd ? 'e.g. 100000' : 'e.g. 5000'}
               autoComplete="off"
               disabled={disabled}
+              {...invalidFieldProps(`${idPrefix}-amount`, errors?.amount)}
             />
           </Field>
           <Field
             label="Annual interest rate (%)"
             htmlFor={`${idPrefix}-rate`}
             hint={`0–${MAX_ANNUAL_RATE_PCT}, up to ${MAX_PERIODIC_RATE_DECIMALS} decimals (e.g. 7.25).`}
+            error={errors?.rate}
           >
             <input
               id={`${idPrefix}-rate`}
@@ -118,12 +124,14 @@ export function DepositFields({
               placeholder="e.g. 7.25"
               autoComplete="off"
               disabled={disabled}
+              {...invalidFieldProps(`${idPrefix}-rate`, errors?.rate)}
             />
           </Field>
           <Field
             label="Start date"
             htmlFor={`${idPrefix}-start`}
             hint="Deposit date or first installment date. Today or earlier."
+            error={errors?.start}
           >
             <input
               id={`${idPrefix}-start`}
@@ -132,12 +140,14 @@ export function DepositFields({
               value={startOn}
               onChange={(event) => onStartOnChange(event.target.value)}
               disabled={disabled}
+              {...invalidFieldProps(`${idPrefix}-start`, errors?.start)}
             />
           </Field>
           <Field
             label="Tenure (months)"
             htmlFor={`${idPrefix}-tenure`}
             hint={`Whole months, 1–${MAX_TENURE_MONTHS}. Maturity date is added automatically.`}
+            error={errors?.tenure}
           >
             <input
               id={`${idPrefix}-tenure`}
@@ -149,6 +159,7 @@ export function DepositFields({
               placeholder="e.g. 12"
               autoComplete="off"
               disabled={disabled}
+              {...invalidFieldProps(`${idPrefix}-tenure`, errors?.tenure)}
             />
           </Field>
           <Field

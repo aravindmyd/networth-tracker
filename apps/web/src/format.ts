@@ -19,8 +19,8 @@ function groupIndian(digits: string): string {
   return [...groups, tail].join(',');
 }
 
-/** Full Indian-grouped rupees from paise, e.g. 1018857300 -> "₹1,01,88,573". */
-export function formatInr(paise: number): string {
+/** Full exact Indian-grouped rupees from paise, e.g. 1018857300 -> "₹1,01,88,573". */
+export function formatInrFull(paise: number): string {
   const amount = Math.trunc(paise);
   const sign = amount < 0 ? '-' : '';
   const abs = Math.abs(amount);
@@ -31,6 +31,23 @@ export function formatInr(paise: number): string {
     return `${sign}₹${grouped}.${String(fraction).padStart(2, '0')}`;
   }
   return `${sign}₹${grouped}`;
+}
+
+/** Exact Indian-grouped rupees from paise; keeps paise only when non-zero. */
+export function formatInr(paise: number): string {
+  return formatInrFull(paise);
+}
+
+/**
+ * Whole-rupee summary: rounds half-up to the nearest rupee, Indian grouping, sign kept,
+ * no decimals. Use on summary cards and dashboard figures; ledgers stay exact.
+ */
+export function formatInrSummary(paise: number): string {
+  const amount = Math.trunc(paise);
+  const abs = Math.abs(amount);
+  const rupees = Math.floor((abs + 50) / 100);
+  const sign = amount < 0 && rupees !== 0 ? '-' : '';
+  return `${sign}₹${groupIndian(String(rupees))}`;
 }
 
 /**

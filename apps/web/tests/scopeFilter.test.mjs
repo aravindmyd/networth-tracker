@@ -40,27 +40,17 @@ test('describeScopeBanner returns null for default Household view', () => {
 
 test('describeScopeBanner describes active member and custom view filters on scoped routes', () => {
   assert.deepEqual(describeScopeBanner('/', 'Priya', null), {
-    mode: 'active',
     badge: 'Viewing: Priya’s share',
     message: 'Showing figures filtered to this scope.',
   });
   assert.deepEqual(describeScopeBanner('/assets', null, 'Parents'), {
-    mode: 'active',
     badge: 'Viewing: Parents combined',
     message: 'Showing figures filtered to this scope.',
   });
 });
 
-test('describeScopeBanner marks household-only routes as ignoring active filter', () => {
-  const result = describeScopeBanner('/history', 'Priya', null);
-  assert.ok(result);
-  assert.equal(result.mode, 'inactive');
-  assert.equal(result.badge, 'Household-wide');
-  assert.match(result.message, /Priya/);
-  assert.match(result.message, /Dashboard, Assets, Loans, Insurance and Businesses/);
-
-  const viewResult = describeScopeBanner('/settings', null, 'Parents');
-  assert.ok(viewResult);
-  assert.equal(viewResult.mode, 'inactive');
-  assert.match(viewResult.message, /Parents/);
+test('describeScopeBanner stays hidden on household-only routes with an active filter', () => {
+  assert.equal(describeScopeBanner('/history', 'Priya', null), null);
+  assert.equal(describeScopeBanner('/settings', null, 'Parents'), null);
+  assert.equal(describeScopeBanner('/loans/4', 'Priya', null), null);
 });

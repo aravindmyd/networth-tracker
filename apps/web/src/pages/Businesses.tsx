@@ -1,12 +1,11 @@
 import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, type Asset, type AssetCreateInput, type BusinessSummary } from '../api';
-import { FormPanel } from '../components/FormPanel';
+import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import { scrollToTop } from '../focus';
 import {
   EmptyState,
   ErrorBlock,
-  ErrorNote,
   Field,
   Loading,
   Notice,
@@ -14,13 +13,18 @@ import {
   StatCard,
 } from '../components/ui';
 import {
+  focusInvalidField,
+  invalidFieldProps,
+  type FieldErrors,
+} from '../formErrors';
+import {
   IconBusiness,
   IconChevronRight,
   IconPlus,
   IconTrendingUp,
   IconUsers,
 } from '../components/icons';
-import { formatInr, rupeesToPaise } from '../format';
+import { formatInr, formatInrSummary, rupeesToPaise } from '../format';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
@@ -128,24 +132,24 @@ export default function BusinessesPage() {
         title="Businesses"
         sub={subtitleParts.join(' · ')}
         actions={
-          !showForm ? (
-            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
-              <IconPlus size={16} /> Add business
-            </button>
-          ) : undefined
+          <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
+            <IconPlus size={16} /> Add business
+          </button>
         }
       />
 
       {notice && <Notice>{notice}</Notice>}
 
-      {showForm ? (
+      {showForm && (
         <AddBusinessForm
           defaultOwner={defaultOwnerName}
           returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
-      ) : loading && !data ? (
+      )}
+
+      {loading && !data ? (
         <Loading label="Loading businesses…" />
       ) : error ? (
         <ErrorBlock message={error} onRetry={reload} />
@@ -154,19 +158,19 @@ export default function BusinessesPage() {
           <div className="summary-cards summary-cards-3">
             <StatCard
               label="Total capital"
-              value={formatInr(totalCapital)}
+              value={formatInrSummary(totalCapital)}
               icon={<IconBusiness size={20} />}
               tone="blue"
             />
             <StatCard
               label="Total invested"
-              value={formatInr(totalInvested)}
+              value={formatInrSummary(totalInvested)}
               icon={<IconUsers size={20} />}
               tone="blue"
             />
             <StatCard
               label="Profit earned"
-              value={formatInr(totalProfit)}
+              value={formatInrSummary(totalProfit)}
               icon={<IconTrendingUp size={20} />}
               tone={totalProfit < 0 ? 'red' : 'green'}
             />
@@ -327,6 +331,17 @@ export default function BusinessesPage() {
   );
 }
 
+type BusinessErrors = {
+  name: string;
+  invested: string;
+};
+
+const BUSINESS_ERROR_ORDER: readonly (keyof BusinessErrors)[] = ['name', 'invested'];
+const BUSINESS_FIELD_IDS: Record<keyof BusinessErrors, string> = {
+  name: 'business-name',
+  invested: 'business-invested',
+};
+
 function AddBusinessForm({
   defaultOwner,
   returnFocusRef,
@@ -334,7 +349,7 @@ function AddBusinessForm({
   onCancel,
 }: {
   defaultOwner: string;
-  returnFocusRef: RefObject<HTMLElement | null>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onCreated: (asset: Asset) => void;
   onCancel: () => void;
 }) {
@@ -343,29 +358,41 @@ function AddBusinessForm({
   const [invested, setInvested] = useState('');
   const [acquiredOn, setAcquiredOn] = useState('');
   const [notes, setNotes] = useState('');
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors<keyof BusinessErrors>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { data: owners } = useApi(() => api.listOwners(), []);
   const activeOwners = (owners ?? []).filter((item) => item.active);
 
+  function clearFieldError(field: keyof BusinessErrors) {
+    setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Enter a name for the business.');
-      return;
-    }
     const investedPaise = invested.trim() === '' ? 0 : rupeesToPaise(invested);
+    const nextErrors: FieldErrors<keyof BusinessErrors> = {};
+    if (!trimmedName) nextErrors.name = 'Enter a name for the business.';
     if (investedPaise === null || investedPaise < 0) {
-      setError('Enter the opening investment in rupees, for example 1000000.');
+      nextErrors.invested = 'Enter the opening investment in rupees, for example 1000000.';
+    }
+    if (Object.values(nextErrors).some(Boolean)) {
+      setErrors(nextErrors);
+      setError(null);
+      window.requestAnimationFrame(() =>
+        focusInvalidField(nextErrors, BUSINESS_ERROR_ORDER, BUSINESS_FIELD_IDS),
+      );
       return;
     }
+    setErrors({});
 
     const body: AssetCreateInput = {
       category: 'business',
       name: trimmedName,
-      invested_paise: investedPaise,
+      invested_paise: investedPaise ?? 0,
     };
     if (owner) body.owner_allocations = { [owner]: 100 };
     if (acquiredOn) body.acquired_on = acquiredOn;
@@ -383,99 +410,120 @@ function AddBusinessForm({
   }
 
   return (
-    <FormPanel
+    <FormSheet
+      open
       title="Add business"
       eyebrow="Businesses"
       intro="Add a business and its opening investment. Additional capital, profit and withdrawals are tracked in its capital account."
-      headingId="add-business-title"
-      onCancel={onCancel}
+      onClose={onCancel}
+      onSubmit={handleSubmit}
       busy={busy}
+      submitLabel="Add business"
+      busyLabel="Adding…"
+      errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
       returnFocusRef={returnFocusRef}
-      showHeaderCancel={false}
     >
-      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
-        <section className="edit-form-section" aria-labelledby="add-business-basics-title">
-          <div className="edit-form-section-head">
-            <h3 id="add-business-basics-title" className="serif form-subhead">
-              Basic details
-            </h3>
-          </div>
-          <div className="form-grid form-grid-2">
-            <Field label="Business name" htmlFor="business-name">
-              <input
-                id="business-name"
-                className="input"
-                type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="e.g. Corner Bakery"
-                autoComplete="off"
-                required
-              />
-            </Field>
-            <Field label="Family member" htmlFor="business-owner">
-              <select
-                id="business-owner"
-                className="input"
-                value={owner}
-                onChange={(event) => setOwner(event.target.value)}
-              >
-                <option value="">Unassigned</option>
-                {activeOwners.map((item) => (
-                  <option key={item.id} value={item.name}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-        </section>
-
-        <section className="edit-form-section" aria-labelledby="add-business-capital-title">
-          <div className="edit-form-section-head">
-            <h3 id="add-business-capital-title" className="serif form-subhead">
-              Opening capital
-            </h3>
-          </div>
-          <div className="form-grid form-grid-2">
-            <Field
-              label="Opening investment (₹)"
-              htmlFor="business-invested"
-              hint="Initial capital put into the business. Later additions go in Transactions."
+      <section className="edit-form-section" aria-labelledby="add-business-basics-title">
+        <div className="edit-form-section-head">
+          <h3 id="add-business-basics-title" className="serif form-subhead">
+            Basic details
+          </h3>
+        </div>
+        <div className="form-grid form-grid-2">
+          <Field label="Business name" htmlFor="business-name" error={errors.name}>
+            <input
+              id="business-name"
+              className="input"
+              type="text"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                clearFieldError('name');
+              }}
+              placeholder="e.g. Corner Bakery"
+              autoComplete="off"
+              required
+              {...invalidFieldProps('business-name', errors.name)}
+            />
+          </Field>
+          <Field label="Family member" htmlFor="business-owner">
+            <select
+              id="business-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
             >
-              <input
-                id="business-invested"
-                className="input fig"
-                type="text"
-                inputMode="decimal"
-                value={invested}
-                onChange={(event) => setInvested(event.target.value)}
-                placeholder="e.g. 1000000"
-                autoComplete="off"
-              />
-            </Field>
-            <Field
-              label="Start date"
-              htmlFor="business-acquired"
-              hint="Optional. Helps calculate XIRR from the opening investment."
-            >
-              <input
-                id="business-acquired"
-                className="input"
-                type="date"
-                value={acquiredOn}
-                onChange={(event) => setAcquiredOn(event.target.value)}
-              />
-            </Field>
-          </div>
-        </section>
+              <option value="">Unassigned</option>
+              {activeOwners.map((item) => (
+                <option key={item.id} value={item.name}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      </section>
 
-        <section className="edit-form-section" aria-labelledby="add-business-notes-title">
-          <div className="edit-form-section-head">
-            <h3 id="add-business-notes-title" className="serif form-subhead">
-              Notes
-            </h3>
-          </div>
+      <section className="edit-form-section" aria-labelledby="add-business-capital-title">
+        <div className="edit-form-section-head">
+          <h3 id="add-business-capital-title" className="serif form-subhead">
+            Opening capital
+          </h3>
+        </div>
+        <div className="form-grid form-grid-2">
+          <Field
+            label="Opening investment (₹)"
+            htmlFor="business-invested"
+            hint="Initial capital put into the business. Later additions go in Transactions."
+            error={errors.invested}
+          >
+            <input
+              id="business-invested"
+              className="input fig"
+              type="text"
+              inputMode="decimal"
+              value={invested}
+              onChange={(event) => {
+                setInvested(event.target.value);
+                clearFieldError('invested');
+              }}
+              placeholder="e.g. 1000000"
+              autoComplete="off"
+              {...invalidFieldProps('business-invested', errors.invested)}
+            />
+          </Field>
+          <Field
+            label="Start date"
+            htmlFor="business-acquired"
+            hint="Optional. Helps calculate XIRR from the opening investment."
+          >
+            <input
+              id="business-acquired"
+              className="input"
+              type="date"
+              value={acquiredOn}
+              onChange={(event) => setAcquiredOn(event.target.value)}
+            />
+          </Field>
+        </div>
+      </section>
+
+      <section className="edit-form-section" aria-labelledby="add-business-notes-title">
+        <div className="edit-form-section-head">
+          <h3 id="add-business-notes-title" className="serif form-subhead">
+            Notes
+          </h3>
+        </div>
+        <button
+          type="button"
+          className="form-optional-toggle"
+          aria-expanded={notesOpen}
+          aria-controls="business-notes-fields"
+          onClick={() => setNotesOpen((open) => !open)}
+        >
+          {notesOpen ? 'Hide notes' : 'Add notes'}
+        </button>
+        <div id="business-notes-fields" className="form-optional-body" hidden={!notesOpen}>
           <Field label="Notes" htmlFor="business-notes" hint="Optional.">
             <textarea
               id="business-notes"
@@ -486,19 +534,8 @@ function AddBusinessForm({
               placeholder="Optional context about this business"
             />
           </Field>
-        </section>
-
-        {error && <ErrorNote message={error} />}
-
-        <div className="form-actions">
-          <button type="submit" className="btn" disabled={busy}>
-            {busy ? 'Adding…' : 'Add business'}
-          </button>
-          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
         </div>
-      </form>
-    </FormPanel>
+      </section>
+    </FormSheet>
   );
 }

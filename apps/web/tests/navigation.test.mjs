@@ -2,9 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isBackendNavigationPath,
+  isNavHrefActive,
+  NAV_GROUPS,
+  QUICK_ADD_ITEMS,
   safeNextPath,
   stripQueryParam,
 } from '../src/navigation.ts';
+
+const at = (pathname, search = '', hash = '') => ({ pathname, search, hash });
 
 test('safeNextPath accepts same-origin app and OAuth paths', () => {
   assert.equal(safeNextPath('/oauth/consent?client_id=x'), '/oauth/consent?client_id=x');
@@ -49,6 +54,75 @@ test('stripQueryParam removes reset tokens from the URL', () => {
     stripQueryParam('https://wealth.example/reset-password?next=%2Fassets', 'token'),
     'https://wealth.example/reset-password?next=%2Fassets',
   );
+});
+
+test('sidebar navigation groups Home, Wealth, Records and Household links', () => {
+  assert.deepEqual(
+    NAV_GROUPS.map((group) => [group.id, group.label]),
+    [
+      ['home', 'Home'],
+      ['wealth', 'Wealth'],
+      ['records', 'Records'],
+      ['household', 'Household'],
+    ],
+  );
+  const labels = (id) =>
+    NAV_GROUPS.find((group) => group.id === id).items.map((item) => item.label);
+  assert.deepEqual(labels('home'), ['Dashboard']);
+  assert.deepEqual(labels('wealth'), ['Assets', 'Loans', 'Insurance', 'Businesses']);
+  assert.deepEqual(labels('records'), ['History', 'Activity', 'Notifications']);
+  assert.deepEqual(labels('household'), ['Members', 'Views', 'Settings']);
+  for (const group of NAV_GROUPS) {
+    assert.ok(group.items.length > 0, `${group.id} must not be empty`);
+    for (const item of group.items) {
+      assert.ok(item.to.startsWith('/'), `${item.label} target must be an app path`);
+      assert.ok(item.icon, `${item.label} needs an icon`);
+    }
+  }
+  assert.equal(
+    NAV_GROUPS[3].items[0].to,
+    '/settings#members',
+  );
+  assert.equal(NAV_GROUPS[3].items[1].to, '/settings#views');
+});
+
+test('quick add entries target the create flows including snapshot ?new=1', () => {
+  assert.deepEqual(
+    QUICK_ADD_ITEMS.map((item) => [item.to, item.label]),
+    [
+      ['/assets?new=1', 'Add asset'],
+      ['/loans?new=1', 'Add loan'],
+      ['/insurance?new=1', 'Add policy'],
+      ['/history?new=1', 'Add snapshot'],
+      ['/businesses?new=1', 'Add business'],
+    ],
+  );
+});
+
+test('isNavHrefActive distinguishes history, activity and settings sections', () => {
+  assert.equal(isNavHrefActive('/', at('/')), true);
+  assert.equal(isNavHrefActive('/', at('/assets')), false);
+  assert.equal(isNavHrefActive('/assets', at('/assets')), true);
+  assert.equal(isNavHrefActive('/assets', at('/assets/12')), true);
+  assert.equal(isNavHrefActive('/loans', at('/loans/4')), true);
+  assert.equal(isNavHrefActive('/assets', at('/businesses')), false);
+
+  assert.equal(isNavHrefActive('/history', at('/history')), true);
+  assert.equal(isNavHrefActive('/history', at('/history', '?tab=activity')), false);
+  assert.equal(isNavHrefActive('/history?tab=activity', at('/history')), false);
+  assert.equal(
+    isNavHrefActive('/history?tab=activity', at('/history', '?tab=activity')),
+    true,
+  );
+  assert.equal(isNavHrefActive('/history?tab=activity', at('/history', '', '#activity')), true);
+
+  assert.equal(isNavHrefActive('/settings', at('/settings')), true);
+  assert.equal(isNavHrefActive('/settings', at('/settings', '', '#income')), true);
+  assert.equal(isNavHrefActive('/settings', at('/settings', '', '#members')), false);
+  assert.equal(isNavHrefActive('/settings#members', at('/settings', '', '#members')), true);
+  assert.equal(isNavHrefActive('/settings#members', at('/settings', '', '#views')), false);
+  assert.equal(isNavHrefActive('/settings#views', at('/settings', '', '#views')), true);
+  assert.equal(isNavHrefActive('/notifications', at('/notifications')), true);
 });
 
 test('backend navigation detection', () => {

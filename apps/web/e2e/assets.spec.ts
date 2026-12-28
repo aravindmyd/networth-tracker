@@ -29,30 +29,41 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
 
   const addAssetButton = page.getByRole('button', { name: 'Add asset' }).first();
   await addAssetButton.click();
-  await expect(page.getByRole('heading', { name: 'Add asset', exact: true })).toBeFocused();
+  const addDialog = page.getByRole('dialog', { name: 'Add asset' });
+  await expect(addDialog).toBeVisible();
+  await expect(
+    addDialog.getByRole('heading', { name: 'Add asset', exact: true }),
+  ).toBeFocused();
   await page.keyboard.press('Escape');
+  await expect(addDialog).toBeHidden();
   await expect(page.locator('#asset-name')).toHaveCount(0);
   await expect(addAssetButton).toBeFocused();
   await addAssetButton.click();
-  await expect(page.getByRole('heading', { name: 'Add asset', exact: true })).toBeFocused();
-  await expect(page.locator('#asset-name')).toBeVisible();
-  await page.locator('#asset-category').selectOption('real_estate');
-  await expect(page.getByRole('heading', { name: 'Basic details' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Ownership' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Property cost & valuation' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Notes', exact: true })).toBeVisible();
-  await expect(page.locator('.edit-panel-intro')).toContainText('area × rate');
-  await expect(page.locator('.edit-panel-intro')).not.toContainText('For FD and RD');
-  await expect(page.locator('#asset-owner option', { hasText: E2E_NAME })).toHaveCount(1);
-  await page.locator('#asset-name').fill(homeName);
-  await page.locator('#asset-owner').selectOption(E2E_NAME);
-  await page.locator('#asset-invested').fill('100000');
-  await page.locator('#asset-area-sqft').fill('1000');
-  await page.locator('#asset-rate').fill('200');
-  await page.locator('#asset-acquired').fill('2020-01-15');
-  await page.locator('#asset-notes').fill('E2E asset for browser smoke');
-  await expect(page.locator('section.panel')).toContainText('Current value: ₹2,00,000');
-  await page.locator('section.panel form').getByRole('button', { name: 'Add asset' }).click();
+  await expect(addDialog).toBeVisible();
+  await expect(
+    addDialog.getByRole('heading', { name: 'Add asset', exact: true }),
+  ).toBeFocused();
+  await expect(addDialog.locator('#asset-name')).toBeVisible();
+  await addDialog.locator('#asset-category').selectOption('real_estate');
+  await expect(addDialog.getByRole('heading', { name: 'Basic details' })).toBeVisible();
+  await expect(addDialog.getByRole('heading', { name: 'Ownership' })).toBeVisible();
+  await expect(addDialog.getByRole('heading', { name: 'Property cost & valuation' })).toBeVisible();
+  await expect(addDialog.getByRole('heading', { name: 'Notes', exact: true })).toBeVisible();
+  await expect(addDialog.locator('.edit-panel-intro')).toContainText('area × rate');
+  await expect(addDialog.locator('.edit-panel-intro')).not.toContainText('For FD and RD');
+  await expect(addDialog.locator('#asset-owner option', { hasText: E2E_NAME })).toHaveCount(1);
+  await addDialog.locator('#asset-name').fill(homeName);
+  await addDialog.locator('#asset-owner').selectOption(E2E_NAME);
+  await addDialog.locator('#asset-invested').fill('100000');
+  await addDialog.locator('#asset-area-sqft').fill('1000');
+  await addDialog.locator('#asset-rate').fill('200');
+  await addDialog.locator('#asset-acquired').fill('2020-01-15');
+  await expect(addDialog.locator('#asset-notes')).toBeHidden();
+  await addDialog.getByRole('button', { name: 'Add notes' }).click();
+  await addDialog.locator('#asset-notes').fill('E2E asset for browser smoke');
+  await expect(addDialog).toContainText('Current value: ₹2,00,000');
+  await addDialog.getByRole('button', { name: 'Add asset' }).click();
+  await expect(addDialog).toBeHidden();
 
   await expect(page.locator('.notice')).toContainText(`${homeName} added.`);
   const homeLink = page.getByRole('link', { name: homeName, exact: true });

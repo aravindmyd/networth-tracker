@@ -1,3 +1,122 @@
+export type NavIconKey =
+  | 'dashboard'
+  | 'assets'
+  | 'loans'
+  | 'insurance'
+  | 'business'
+  | 'history'
+  | 'activity'
+  | 'notifications'
+  | 'members'
+  | 'views'
+  | 'settings';
+
+export interface NavItem {
+  to: string;
+  label: string;
+  icon: NavIconKey;
+}
+
+export interface NavGroup {
+  id: 'home' | 'wealth' | 'records' | 'household';
+  label: string;
+  items: readonly NavItem[];
+}
+
+export const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    id: 'home',
+    label: 'Home',
+    items: [{ to: '/', label: 'Dashboard', icon: 'dashboard' }],
+  },
+  {
+    id: 'wealth',
+    label: 'Wealth',
+    items: [
+      { to: '/assets', label: 'Assets', icon: 'assets' },
+      { to: '/loans', label: 'Loans', icon: 'loans' },
+      { to: '/insurance', label: 'Insurance', icon: 'insurance' },
+      { to: '/businesses', label: 'Businesses', icon: 'business' },
+    ],
+  },
+  {
+    id: 'records',
+    label: 'Records',
+    items: [
+      { to: '/history', label: 'History', icon: 'history' },
+      { to: '/history?tab=activity', label: 'Activity', icon: 'activity' },
+      { to: '/notifications', label: 'Notifications', icon: 'notifications' },
+    ],
+  },
+  {
+    id: 'household',
+    label: 'Household',
+    items: [
+      { to: '/settings#members', label: 'Members', icon: 'members' },
+      { to: '/settings#views', label: 'Views', icon: 'views' },
+      { to: '/settings', label: 'Settings', icon: 'settings' },
+    ],
+  },
+];
+
+export interface QuickAddItem {
+  to: string;
+  label: string;
+  icon: NavIconKey;
+}
+
+export const QUICK_ADD_ITEMS: readonly QuickAddItem[] = [
+  { to: '/assets?new=1', label: 'Add asset', icon: 'assets' },
+  { to: '/loans?new=1', label: 'Add loan', icon: 'loans' },
+  { to: '/insurance?new=1', label: 'Add policy', icon: 'insurance' },
+  { to: '/history?new=1', label: 'Add snapshot', icon: 'history' },
+  { to: '/businesses?new=1', label: 'Add business', icon: 'business' },
+];
+
+export interface NavLocation {
+  pathname: string;
+  search: string;
+  hash: string;
+}
+
+/** Resolve the active sidebar/mobile state for a link, including query and hash sections. */
+export function isNavHrefActive(to: string, location: NavLocation): boolean {
+  const target = new URL(to, 'http://localhost');
+  const current = new URL(
+    `${location.pathname}${location.search}${location.hash}`,
+    'http://localhost',
+  );
+  const exactPath = current.pathname === target.pathname;
+  const nestedPath =
+    target.pathname !== '/' && current.pathname.startsWith(`${target.pathname}/`);
+  if (!exactPath && !nestedPath) return false;
+
+  if (target.pathname === '/settings') {
+    const sectionHashes = new Set(['#members', '#views']);
+    if (target.hash) return exactPath && current.hash === target.hash;
+    return !sectionHashes.has(current.hash);
+  }
+
+  if (target.pathname === '/history') {
+    const activityTab =
+      current.searchParams.get('tab') === 'activity' || current.hash === '#activity';
+    if (target.searchParams.get('tab') === 'activity') return exactPath && activityTab;
+    return exactPath && !activityTab;
+  }
+
+  if (target.search || target.hash) {
+    if (!exactPath) return false;
+    for (const [key, value] of target.searchParams) {
+      if (current.searchParams.get(key) !== value) return false;
+    }
+    if (target.hash && current.hash !== target.hash) return false;
+    return true;
+  }
+
+  if (to === '/') return exactPath;
+  return true;
+}
+
 export function safeNextPath(raw: string | null | undefined): string | null {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
   if (raw.includes('\\') || /[\x00-\x1f\x7f]/.test(raw)) return null;

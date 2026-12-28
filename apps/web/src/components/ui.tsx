@@ -1,15 +1,17 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { formatDate } from '../format';
-import { focusAdjacentTabStop } from '../focus';
+import { focusAdjacentTabStop, restoreFocus } from '../focus';
 import { isTopModal, pushModal, removeModal } from '../modalStack';
 import {
   IconChevronLeft,
@@ -96,6 +98,26 @@ export function Tabs<T extends string>({
   );
 }
 
+/** Money text with break opportunities only after Indian group commas. */
+export function Money({ value }: { value: string }) {
+  const parts = value.split(',');
+  if (parts.length === 1) return <>{value}</>;
+  return (
+    <>
+      {parts.map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 ? (
+            <>
+              ,<wbr />
+            </>
+          ) : null}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 /** Compact summary card with an icon tile, label, figure and optional hint. */
 export function StatCard({
   label,
@@ -130,7 +152,9 @@ export function StatCard({
         ) : (
           <div className="stat-card-label">{label}</div>
         )}
-        <div className="stat-card-value fig">{value}</div>
+        <div className="stat-card-value fig">
+          {typeof value === 'string' ? <Money value={value} /> : value}
+        </div>
         {hint && <div className={`stat-card-hint is-${hintTone}`}>{hint}</div>}
       </div>
     </div>
@@ -161,7 +185,7 @@ export function Field({
       {children}
       {hint && !error && <p className="hint">{hint}</p>}
       {error && (
-        <p className="hint field-error" role="alert">
+        <p id={`${htmlFor}-error`} className="hint field-error" role="alert">
           {error}
         </p>
       )}
@@ -458,26 +482,48 @@ export function ActionMenu({
   );
 }
 
-/** Bottom sheet on mobile, centred dialog on desktop. */
+/**
+ * Bottom sheet on mobile, centred dialog on desktop. The `side` variant is a
+ * right-side desktop sheet / full-height mobile sheet with a sticky footer.
+ */
 export function Sheet({
   open,
   title,
   onClose,
   children,
   size = 'default',
+  variant = 'default',
+  eyebrow,
+  intro,
+  footer,
+  busy = false,
+  returnFocusRef,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
   size?: 'default' | 'wide';
+  variant?: 'default' | 'side';
+  eyebrow?: ReactNode;
+  intro?: ReactNode;
+  footer?: ReactNode;
+  busy?: boolean;
+  /** Fallback trigger when the active element on open is body, main content or disconnected. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const returnFocusRefLatest = useRef(returnFocusRef);
+  returnFocusRefLatest.current = returnFocusRef;
+  const side = variant === 'side';
 
   useEffect(() => {
     if (!open) return;
@@ -497,7 +543,7 @@ export function Sheet({
       if (!isTopModal(modalToken)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        onCloseRef.current();
+        if (!busyRef.current) onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -524,53 +570,89 @@ export function Sheet({
     document.body.style.overflow = 'hidden';
     const root = sheetRef.current;
     if (!root?.contains(document.activeElement)) {
-      const preferred = root?.querySelector<HTMLElement>('[data-autofocus]');
-      const field =
-        preferred ??
-        root?.querySelector<HTMLElement>(
-          'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
-        );
-      (field ?? closeRef.current)?.focus();
+      if (side) {
+        headingRef.current?.focus({ preventScroll: true });
+      } else {
+        const preferred = root?.querySelector<HTMLElement>('[data-autofocus]');
+        const field =
+          preferred ??
+          root?.querySelector<HTMLElement>(
+            'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
+          );
+        (field ?? closeRef.current)?.focus();
+      }
     }
     return () => {
       removeModal(modalToken);
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
+      const isUsableTarget = (element: HTMLElement | null | undefined) =>
+        Boolean(
+          element &&
+            element.isConnected &&
+            element !== document.body &&
+            element !== document.documentElement &&
+            element.id !== 'main-content',
+        );
       const previous = previousFocusRef.current;
-      if (previous && previous.isConnected) {
-        previous.focus({ preventScroll: true });
-      } else {
-        document.getElementById('main-content')?.focus({ preventScroll: true });
-      }
+      const fallback = returnFocusRefLatest.current?.current ?? null;
+      const target = isUsableTarget(previous)
+        ? previous
+        : isUsableTarget(fallback)
+          ? fallback
+          : document.getElementById('main-content');
+      restoreFocus(target);
       previousFocusRef.current = null;
     };
-  }, [open]);
+  }, [open, side]);
 
   if (!open) return null;
 
+  const requestClose = () => {
+    if (!busyRef.current) onCloseRef.current();
+  };
   return (
-    <div className="sheet-backdrop" onClick={() => onCloseRef.current()}>
+    <div
+      className={`sheet-backdrop${side ? ' sheet-backdrop-side' : ''}`}
+      onClick={requestClose}
+    >
       <div
         ref={sheetRef}
-        className={`sheet${size === 'wide' ? ' sheet-wide' : ''}`}
+        className={`sheet${side ? ' sheet-side' : ''}${size === 'wide' ? ' sheet-wide' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="sheet-head">
-          <h2 id={titleId}>{title}</h2>
+          <div className="sheet-head-title">
+            {eyebrow && <p className="edit-panel-eyebrow">{eyebrow}</p>}
+            <h2 ref={headingRef} id={titleId} tabIndex={side ? -1 : undefined}>
+              {title}
+            </h2>
+          </div>
           <button
             ref={closeRef}
             type="button"
             className="sheet-close"
             aria-label="Close dialog"
-            onClick={onClose}
+            disabled={busy}
+            onClick={requestClose}
           >
             <IconClose size={18} />
           </button>
         </div>
-        {children}
+        {side ? (
+          <>
+            <div className="sheet-side-body">
+              {intro && <p className="panel-intro edit-panel-intro">{intro}</p>}
+              {children}
+            </div>
+            {footer && <div className="sheet-side-footer">{footer}</div>}
+          </>
+        ) : (
+          children
+        )}
       </div>
     </div>
   );

@@ -6,20 +6,25 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   await page.goto('/insurance');
   await expect(page.getByRole('heading', { name: 'Insurance' })).toBeVisible();
   await page.getByRole('button', { name: 'Add policy' }).first().click();
-  await expect(page.getByRole('heading', { name: 'Add policy', exact: true })).toBeFocused();
-  await expect(page.locator('#policy-name')).toBeVisible();
-  await expect(page.locator('#policy-owner option', { hasText: E2E_NAME })).toHaveCount(1);
+  const addDialog = page.getByRole('dialog', { name: 'Add policy' });
+  await expect(addDialog).toBeVisible();
+  await expect(
+    addDialog.getByRole('heading', { name: 'Add policy', exact: true }),
+  ).toBeFocused();
+  await expect(addDialog.locator('#policy-name')).toBeVisible();
+  await expect(addDialog.locator('#policy-owner option', { hasText: E2E_NAME })).toHaveCount(1);
 
-  await page.locator('#policy-category').selectOption('life');
-  await page.locator('#policy-name').fill(policyName);
-  await page.locator('#policy-owner').selectOption(E2E_NAME);
-  await page.locator('#policy-insurer').fill('E2E Insurance');
-  await page.locator('#policy-number').fill(policyNumber);
-  await page.locator('#policy-covered').fill(E2E_NAME);
-  await page.locator('#policy-premium').fill('12000');
-  await page.locator('#policy-frequency').selectOption('annual');
-  await page.locator('#policy-next-due').fill('2090-01-15');
-  await page.locator('section.panel form').getByRole('button', { name: 'Add policy' }).click();
+  await addDialog.locator('#policy-category').selectOption('life');
+  await addDialog.locator('#policy-name').fill(policyName);
+  await addDialog.locator('#policy-owner').selectOption(E2E_NAME);
+  await addDialog.locator('#policy-insurer').fill('E2E Insurance');
+  await addDialog.locator('#policy-number').fill(policyNumber);
+  await addDialog.locator('#policy-covered').fill(E2E_NAME);
+  await addDialog.locator('#policy-premium').fill('12000');
+  await addDialog.locator('#policy-frequency').selectOption('annual');
+  await addDialog.locator('#policy-next-due').fill('2090-01-15');
+  await addDialog.getByRole('button', { name: 'Add policy' }).click();
+  await expect(addDialog).toBeHidden();
 
   await expect(page.locator('.notice')).toContainText(`${policyName} added.`);
   const row = page.locator('.insurance-table tbody tr').filter({ hasText: policyName });

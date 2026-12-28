@@ -10,7 +10,7 @@ import {
   type PremiumFrequency,
 } from '../api';
 import { ConfirmPanel } from '../components/ConfirmPanel';
-import { FormPanel } from '../components/FormPanel';
+import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import { scrollToTop } from '../focus';
 import {
   ActionMenu,
@@ -40,6 +40,7 @@ import {
 import {
   daysUntil,
   formatInr,
+  formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -61,6 +62,11 @@ import {
 import { DocumentsPanel } from '../components/DocumentsPanel';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
+import {
+  focusInvalidField,
+  invalidFieldProps,
+  type FieldErrors,
+} from '../formErrors';
 
 type CategoryFilter = 'all' | PolicyCategory;
 
@@ -327,19 +333,15 @@ export default function InsurancePage() {
           ? 'No policies match the selected filters. Reset filters to see every policy.'
           : 'Use Add policy to keep track of premiums, due dates and who is covered.';
 
-  const isFormOpen = showForm || Boolean(editingPolicy);
-
   return (
     <div className="page insurance-page">
       <PageHead
         title="Insurance"
         sub={subtitleParts.join(' · ')}
         actions={
-          !isFormOpen ? (
-            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
-              <IconPlus size={16} /> Add policy
-            </button>
-          ) : undefined
+          <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
+            <IconPlus size={16} /> Add policy
+          </button>
         }
       />
 
@@ -379,21 +381,24 @@ export default function InsurancePage() {
         </ConfirmPanel>
       )}
 
-      {editingPolicy ? (
+      {editingPolicy && (
         <EditPolicyForm
           policy={editingPolicy}
           returnFocusRef={addButtonRef}
           onSaved={handleSaved}
           onCancel={() => setEditingPolicy(null)}
         />
-      ) : showForm ? (
+      )}
+      {showForm && !editingPolicy && (
         <AddPolicyForm
           defaultOwner={defaultOwnerName}
           returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
-      ) : loading && !policies ? (
+      )}
+
+      {loading && !policies ? (
         <Loading label="Loading insurance policies…" />
       ) : error ? (
         <ErrorBlock message={error} onRetry={reload} />
@@ -408,7 +413,7 @@ export default function InsurancePage() {
             />
             <StatCard
               label="Annual premium"
-              value={formatInr(
+              value={formatInrSummary(
                 activePolicies.reduce((sum, policy) => sum + annualPremium(policy), 0),
               )}
               icon={<IconWallet size={20} />}
@@ -733,11 +738,9 @@ export default function InsurancePage() {
             </>
           )}
 
-          {!showForm && (
-            <button type="button" className="fab" onClick={openForm} aria-label="Add policy">
-              <IconPlus size={24} />
-            </button>
-          )}
+          <button type="button" className="fab" onClick={openForm} aria-label="Add policy">
+            <IconPlus size={24} />
+          </button>
         </>
       ) : null}
 
@@ -882,6 +885,13 @@ export default function InsurancePage() {
   );
 }
 
+type PolicyErrors = {
+  name: string;
+  premium: string;
+};
+
+const POLICY_ERROR_ORDER: readonly (keyof PolicyErrors)[] = ['name', 'premium'];
+
 function AddPolicyForm({
   defaultOwner,
   returnFocusRef,
@@ -903,26 +913,41 @@ function AddPolicyForm({
   const [premium, setPremium] = useState('');
   const [frequency, setFrequency] = useState<PremiumFrequency>('annual');
   const [nextDue, setNextDue] = useState('');
+  const [errors, setErrors] = useState<FieldErrors<keyof PolicyErrors>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const fieldIds: Record<keyof PolicyErrors, string> = {
+    name: 'policy-name',
+    premium: 'policy-premium',
+  };
+
+  function clearFieldError(field: keyof PolicyErrors) {
+    setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Enter a name for the policy.');
-      return;
-    }
     const premiumPaise = rupeesToPaise(premium);
+    const nextErrors: FieldErrors<keyof PolicyErrors> = {};
+    if (!trimmedName) nextErrors.name = 'Enter a name for the policy.';
     if (premiumPaise === null || premiumPaise <= 0) {
-      setError('Enter the premium amount in rupees, for example 28000.');
+      nextErrors.premium = 'Enter the premium amount in rupees, for example 28000.';
+    }
+    if (Object.values(nextErrors).some(Boolean)) {
+      setErrors(nextErrors);
+      setError(null);
+      window.requestAnimationFrame(() =>
+        focusInvalidField(nextErrors, POLICY_ERROR_ORDER, fieldIds),
+      );
       return;
     }
+    setErrors({});
     const body: PolicyCreateInput = {
       name: trimmedName,
       category,
-      premium_paise: premiumPaise,
+      premium_paise: premiumPaise ?? 0,
       frequency,
       owner: owner || null,
     };
@@ -943,17 +968,20 @@ function AddPolicyForm({
   }
 
   return (
-    <FormPanel
+    <FormSheet
+      open
       title="Add policy"
       intro="Keep the premium and next due date in one place. Marking a premium paid advances the next due date by the payment frequency."
-      onCancel={onCancel}
+      onClose={onCancel}
+      onSubmit={handleSubmit}
       busy={busy}
+      submitLabel="Add policy"
+      busyLabel="Adding policy…"
+      errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
       returnFocusRef={returnFocusRef}
-      showHeaderCancel={false}
     >
-      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
-        <section className="edit-form-section">
-          <div className="form-grid">
+      <section className="edit-form-section">
+        <div className="form-grid">
           <Field label="Category" htmlFor="policy-category">
             <select
               id="policy-category"
@@ -968,15 +996,19 @@ function AddPolicyForm({
               ))}
             </select>
           </Field>
-          <Field label="Policy name" htmlFor="policy-name">
+          <Field label="Policy name" htmlFor="policy-name" error={errors.name}>
             <input
               id="policy-name"
               className="input"
               type="text"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setName(event.target.value);
+                clearFieldError('name');
+              }}
               placeholder="e.g. Term life cover"
               autoComplete="off"
+              {...invalidFieldProps('policy-name', errors.name)}
             />
           </Field>
           <Field
@@ -1033,16 +1065,25 @@ function AddPolicyForm({
               autoComplete="off"
             />
           </Field>
-          <Field label="Premium amount (₹)" htmlFor="policy-premium" hint="Used when you mark a premium paid.">
+          <Field
+            label="Premium amount (₹)"
+            htmlFor="policy-premium"
+            hint="Used when you mark a premium paid."
+            error={errors.premium}
+          >
             <input
               id="policy-premium"
               className="input fig"
               type="text"
               inputMode="decimal"
               value={premium}
-              onChange={(event) => setPremium(event.target.value)}
+              onChange={(event) => {
+                setPremium(event.target.value);
+                clearFieldError('premium');
+              }}
               placeholder="e.g. 28000"
               autoComplete="off"
+              {...invalidFieldProps('policy-premium', errors.premium)}
             />
           </Field>
           <Field label="Frequency" htmlFor="policy-frequency">
@@ -1068,19 +1109,9 @@ function AddPolicyForm({
               onChange={(event) => setNextDue(event.target.value)}
             />
           </Field>
-          </div>
-        </section>
-        {error && <ErrorNote message={error} />}
-        <div className="form-actions edit-form-actions">
-          <button type="submit" className="btn" disabled={busy}>
-            {busy ? 'Adding policy…' : 'Add policy'}
-          </button>
-          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
         </div>
-      </form>
-    </FormPanel>
+      </section>
+    </FormSheet>
   );
 }
 
@@ -1091,7 +1122,7 @@ function EditPolicyForm({
   onCancel,
 }: {
   policy: Policy;
-  returnFocusRef: RefObject<HTMLButtonElement | null>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onSaved: (policy: Policy) => void;
   onCancel: () => void;
 }) {
@@ -1105,22 +1136,37 @@ function EditPolicyForm({
   const [premium, setPremium] = useState(paiseToRupeesInput(policy.premium_paise));
   const [frequency, setFrequency] = useState<PremiumFrequency>(policy.frequency as PremiumFrequency);
   const [nextDue, setNextDue] = useState(policy.next_due_on ?? '');
+  const [errors, setErrors] = useState<FieldErrors<keyof PolicyErrors>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const fieldIds: Record<keyof PolicyErrors, string> = {
+    name: 'edit-policy-name',
+    premium: 'edit-policy-premium',
+  };
+
+  function clearFieldError(field: keyof PolicyErrors) {
+    setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Enter a name for the policy.');
-      return;
-    }
     const premiumPaise = rupeesToPaise(premium);
+    const nextErrors: FieldErrors<keyof PolicyErrors> = {};
+    if (!trimmedName) nextErrors.name = 'Enter a name for the policy.';
     if (premiumPaise === null || premiumPaise <= 0) {
-      setError('Enter the premium amount in rupees, for example 28000.');
+      nextErrors.premium = 'Enter the premium amount in rupees, for example 28000.';
+    }
+    if (Object.values(nextErrors).some(Boolean)) {
+      setErrors(nextErrors);
+      setError(null);
+      window.requestAnimationFrame(() =>
+        focusInvalidField(nextErrors, POLICY_ERROR_ORDER, fieldIds),
+      );
       return;
     }
+    setErrors({});
     const body: PolicyUpdateInput = {
       name: trimmedName,
       category,
@@ -1128,7 +1174,7 @@ function EditPolicyForm({
       insurer: insurer.trim(),
       policy_no: policyNo.trim(),
       covered: covered.trim(),
-      premium_paise: premiumPaise,
+      premium_paise: premiumPaise ?? 0,
       frequency,
       next_due_on: nextDue || null,
     };
@@ -1145,17 +1191,20 @@ function EditPolicyForm({
   }
 
   return (
-    <FormPanel
+    <FormSheet
+      open
       title="Edit policy"
       intro="Update the policy details. Marking a premium paid still advances the next due date by the selected frequency."
-      returnFocusRef={returnFocusRef}
-      onCancel={onCancel}
+      onClose={onCancel}
+      onSubmit={handleSubmit}
       busy={busy}
-      showHeaderCancel={false}
+      submitLabel="Save changes"
+      busyLabel="Saving…"
+      errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
+      returnFocusRef={returnFocusRef}
     >
-      <form className="form edit-form" onSubmit={handleSubmit} noValidate>
-        <section className="edit-form-section">
-          <div className="form-grid">
+      <section className="edit-form-section">
+        <div className="form-grid">
           <Field label="Category" htmlFor="edit-policy-category">
             <select
               id="edit-policy-category"
@@ -1170,14 +1219,18 @@ function EditPolicyForm({
               ))}
             </select>
           </Field>
-          <Field label="Policy name" htmlFor="edit-policy-name">
+          <Field label="Policy name" htmlFor="edit-policy-name" error={errors.name}>
             <input
               id="edit-policy-name"
               className="input"
               type="text"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setName(event.target.value);
+                clearFieldError('name');
+              }}
               autoComplete="off"
+              {...invalidFieldProps('edit-policy-name', errors.name)}
             />
           </Field>
           <Field
@@ -1231,15 +1284,23 @@ function EditPolicyForm({
               autoComplete="off"
             />
           </Field>
-          <Field label="Premium amount (₹)" htmlFor="edit-policy-premium">
+          <Field
+            label="Premium amount (₹)"
+            htmlFor="edit-policy-premium"
+            error={errors.premium}
+          >
             <input
               id="edit-policy-premium"
               className="input fig"
               type="text"
               inputMode="decimal"
               value={premium}
-              onChange={(event) => setPremium(event.target.value)}
+              onChange={(event) => {
+                setPremium(event.target.value);
+                clearFieldError('premium');
+              }}
               autoComplete="off"
+              {...invalidFieldProps('edit-policy-premium', errors.premium)}
             />
           </Field>
           <Field label="Frequency" htmlFor="edit-policy-frequency">
@@ -1265,18 +1326,8 @@ function EditPolicyForm({
               onChange={(event) => setNextDue(event.target.value)}
             />
           </Field>
-          </div>
-        </section>
-        {error && <ErrorNote message={error} />}
-        <div className="form-actions edit-form-actions">
-          <button type="submit" className="btn" disabled={busy}>
-            {busy ? 'Saving…' : 'Save changes'}
-          </button>
-          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
         </div>
-      </form>
-    </FormPanel>
+      </section>
+    </FormSheet>
   );
 }

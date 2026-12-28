@@ -20,14 +20,14 @@ export function isScopeFilteredPath(pathname: string): boolean {
 }
 
 export interface ScopeBannerState {
-  mode: 'active' | 'inactive';
   badge: string;
   message: string;
 }
 
 /**
  * Describes the banner shown above page content when a non-household scope
- * (member or custom view) is selected. Returns null for the default Household view.
+ * (member or custom view) is selected on a scoped route. Returns null for the
+ * default Household view and for household-only routes that ignore the filter.
  */
 export function describeScopeBanner(
   pathname: string,
@@ -35,20 +35,11 @@ export function describeScopeBanner(
   viewName: string | null,
 ): ScopeBannerState | null {
   const name = viewName ?? owner;
-  if (!name) return null;
+  if (!name || !isScopeFilteredPath(pathname)) return null;
 
-  if (isScopeFilteredPath(pathname)) {
-    const scopeLabel = viewName ? `${viewName} combined` : `${name}’s share`;
-    return {
-      mode: 'active',
-      badge: `Viewing: ${scopeLabel}`,
-      message: 'Showing figures filtered to this scope.',
-    };
-  }
-
+  const scopeLabel = viewName ? `${viewName} combined` : `${name}’s share`;
   return {
-    mode: 'inactive',
-    badge: 'Household-wide',
-    message: `This page ignores the “${name}” filter. It applies on ${SCOPED_PAGES_LABEL}.`,
+    badge: `Viewing: ${scopeLabel}`,
+    message: 'Showing figures filtered to this scope.',
   };
 }

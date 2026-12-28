@@ -75,3 +75,62 @@ test('typography scale keeps body, inputs and smallest meta readable', () => {
   assert.match(css, /body\s*\{[^}]*font-size:\s*var\(--text-body\)/s);
   assert.match(css, /\.hint\s*\{[^}]*font-size:\s*var\(--text-xs\)/s);
 });
+
+const layoutTokens = [
+  'page-inset',
+  'space-1',
+  'space-2',
+  'space-3',
+  'space-4',
+  'space-5',
+  'space-6',
+  'space-7',
+  'card-pad-x',
+  'card-pad-y',
+  'cell-pad-x',
+  'cell-pad-y',
+  'grid-gap',
+  'radius',
+  'radius-sm',
+];
+
+test('layout tokens are defined in :root', () => {
+  const root = css.match(/^:root\s*\{([^}]*)\}/m);
+  assert.ok(root, 'theme.css must define a :root block');
+  for (const name of layoutTokens) {
+    assert.match(root[1], new RegExp(`--${name}:\\s*[0-9.]+px`), `missing layout token --${name}`);
+  }
+});
+
+test('layout tokens are referenced outside their definitions', () => {
+  const usage = css.split('\n').filter((line) => !/^\s*--[\w-]+:/.test(line)).join('\n');
+  for (const name of layoutTokens) {
+    assert.ok(usage.includes(`var(--${name})`), `layout token --${name} is defined but never used`);
+  }
+});
+
+test('the most-used layout tokens are referenced more than once', () => {
+  const usage = css.split('\n').filter((line) => !/^\s*--[\w-]+:/.test(line)).join('\n');
+  for (const name of ['space-5', 'card-pad-x']) {
+    const count = usage.split(`var(--${name})`).length - 1;
+    assert.ok(count >= 2, `--${name} is referenced ${count} time(s), expected at least 2`);
+  }
+});
+
+test('page, pagehead, detail and settings containers do not shift the h1 with their own inset', () => {
+  for (const selector of ['page', 'pagehead', 'detail-page', 'settings-page']) {
+    const rules = [...css.matchAll(new RegExp(`^\\s*\\.${selector}\\s*\\{([^}]*)\\}`, 'gm'))];
+    assert.ok(rules.length > 0, `missing .${selector} rule`);
+    for (const [, body] of rules) {
+      assert.doesNotMatch(
+        body,
+        /(^|[\s;])(padding-left|padding-inline|padding-inline-start|margin-left|margin-inline|margin-inline-start)\s*:/,
+        `.${selector} sets a left inset`,
+      );
+      if (selector !== 'page') {
+        assert.doesNotMatch(body, /(^|[\s;])(padding|margin)\s*:/, `.${selector} sets its own padding or margin`);
+        assert.doesNotMatch(body, /max-width/, `.${selector} caps its own width`);
+      }
+    }
+  }
+});

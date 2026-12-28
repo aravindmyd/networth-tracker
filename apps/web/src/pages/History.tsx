@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ACTIVITY_GROUP_OPTIONS,
   ACTIVITY_OTHER_OPTION,
@@ -14,13 +14,12 @@ import { api, errorMessage, type Activity, type Snapshot } from '../api';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { NetWorthChart } from '../components/Chart';
 import { FirstSnapshotState } from '../components/FirstSnapshotState';
-import { FormPanel } from '../components/FormPanel';
+import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import { scrollToTop } from '../focus';
 import { IconAssets, IconCreditCard, IconPlus, IconWallet } from '../components/icons';
 import {
   EmptyState,
   ErrorBlock,
-  ErrorNote,
   Field,
   Loading,
   Notice,
@@ -29,9 +28,15 @@ import {
   Tabs,
 } from '../components/ui';
 import {
+  focusInvalidField,
+  invalidFieldProps,
+  type FieldErrors,
+} from '../formErrors';
+import {
   currentMonthKolkata,
   formatCompact,
   formatInr,
+  formatInrSummary,
   formatMonth,
   formatMonthShort,
   todayKolkata,
@@ -56,13 +61,28 @@ interface HistoryData {
 }
 
 export default function HistoryPage() {
-  const [showForm, setShowForm] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const { data, loading, error, reload } = useApi<HistoryData>(async () => {
     const [snapshots, activity] = await Promise.all([api.listHistory(), api.listActivity(50)]);
     return { snapshots, activity };
   }, []);
+
+  useEffect(() => {
+    if (params.get('new') === '1') {
+      setNotice(null);
+      setShowForm(true);
+    }
+  }, [params]);
+
+  function clearNewParam() {
+    if (!params.has('new')) return;
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    setParams(next, { replace: true });
+  }
 
   function openForm() {
     setNotice(null);
@@ -72,10 +92,12 @@ export default function HistoryPage() {
 
   function closeForm() {
     setShowForm(false);
+    clearNewParam();
   }
 
   function handleCreated(month: string) {
     setShowForm(false);
+    clearNewParam();
     setNotice(`Snapshot recorded for ${formatMonth(month)}.`);
     reload();
   }
@@ -90,23 +112,23 @@ export default function HistoryPage() {
             : undefined
         }
         actions={
-          !showForm ? (
-            <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
-              <IconPlus size={16} /> Add snapshot
-            </button>
-          ) : undefined
+          <button ref={addButtonRef} type="button" className="btn" onClick={openForm}>
+            <IconPlus size={16} /> Add snapshot
+          </button>
         }
       />
 
       {notice && <Notice>{notice}</Notice>}
 
-      {showForm ? (
+      {showForm && (
         <AddSnapshotForm
           returnFocusRef={addButtonRef}
           onCreated={handleCreated}
           onCancel={closeForm}
         />
-      ) : loading && !data ? (
+      )}
+
+      {loading && !data ? (
         <Loading label="Loading history…" />
       ) : error && !data ? (
         <ErrorBlock message={error} onRetry={reload} />
@@ -208,7 +230,7 @@ function HistoryContent({
             <div className="summary-cards summary-cards-3 history-stats">
               <StatCard
                 label="Latest net worth"
-                value={formatInr(last.net_worth_paise)}
+                value={formatInrSummary(last.net_worth_paise)}
                 hint={<span title={netWorthDelta.title}>{netWorthDelta.text}</span>}
                 hintTone={netWorthDelta.tone}
                 icon={<IconWallet size={20} />}
@@ -216,17 +238,17 @@ function HistoryContent({
               />
               <StatCard
                 label="Latest assets"
-                value={formatInr(last.assets_paise)}
+                value={formatInrSummary(last.assets_paise)}
                 hint={formatMonth(last.month)}
                 icon={<IconAssets size={20} />}
                 tone="blue"
               />
               <StatCard
                 label="Latest liabilities"
-                value={formatInr(last.liabilities_paise)}
+                value={formatInrSummary(last.liabilities_paise)}
                 hint={formatMonth(last.month)}
                 icon={<IconCreditCard size={20} />}
-                tone={last.liabilities_paise > 0 ? 'red' : 'neutral'}
+                tone="neutral"
               />
             </div>
           )}
@@ -529,6 +551,13 @@ function HistoryActivitySection({ items }: { items: Activity[] }) {
   );
 }
 
+type SnapshotErrors = { month: string };
+
+const SNAPSHOT_ERROR_ORDER: readonly (keyof SnapshotErrors)[] = ['month'];
+const SNAPSHOT_FIELD_IDS: Record<keyof SnapshotErrors, string> = {
+  month: 'snapshot-month',
+};
+
 function AddSnapshotForm({
   returnFocusRef,
   onCreated,
@@ -540,6 +569,7 @@ function AddSnapshotForm({
 }) {
   const [month, setMonth] = useState(currentMonthKolkata());
   const [note, setNote] = useState('');
+  const [errors, setErrors] = useState<FieldErrors<keyof SnapshotErrors>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -547,9 +577,17 @@ function AddSnapshotForm({
     event.preventDefault();
     if (busy) return;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-      setError('Choose a month for the snapshot.');
+      const nextErrors: FieldErrors<keyof SnapshotErrors> = {
+        month: 'Choose a month for the snapshot.',
+      };
+      setErrors(nextErrors);
+      setError(null);
+      window.requestAnimationFrame(() =>
+        focusInvalidField(nextErrors, SNAPSHOT_ERROR_ORDER, SNAPSHOT_FIELD_IDS),
+      );
       return;
     }
+    setErrors({});
     setBusy(true);
     setError(null);
     try {
@@ -562,50 +600,47 @@ function AddSnapshotForm({
   }
 
   return (
-    <FormPanel
+    <FormSheet
+      open
       title="Add snapshot"
-      headingId="add-snapshot-title"
       intro="A snapshot copies the current assets, liabilities and net worth into the chosen month. Recording the same month again refreshes it unless it is locked."
-      onCancel={onCancel}
+      onClose={onCancel}
+      onSubmit={handleSubmit}
       busy={busy}
+      submitLabel="Record snapshot"
+      busyLabel="Recording snapshot…"
+      errorSummary={<FormErrorSummary errors={errors} serverError={error} />}
+      className="snapshot-form"
       returnFocusRef={returnFocusRef}
-      showHeaderCancel={false}
     >
-      <form className="form edit-form snapshot-form" onSubmit={handleSubmit} noValidate>
-        <section className="edit-form-section">
-          <div className="form-grid">
-            <Field label="Month" htmlFor="snapshot-month">
-              <input
-                id="snapshot-month"
-                className="input"
-                type="month"
-                value={month}
-                onChange={(event) => setMonth(event.target.value)}
-              />
-            </Field>
-            <Field label="Note" htmlFor="snapshot-note" hint="Optional.">
-              <input
-                id="snapshot-note"
-                className="input"
-                type="text"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="e.g. Year-end review"
-                autoComplete="off"
-              />
-            </Field>
-          </div>
-        </section>
-        {error && <ErrorNote message={error} />}
-        <div className="form-actions edit-form-actions">
-          <button type="submit" className="btn" disabled={busy}>
-            {busy ? 'Recording snapshot…' : 'Record snapshot'}
-          </button>
-          <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
+      <section className="edit-form-section">
+        <div className="form-grid">
+          <Field label="Month" htmlFor="snapshot-month" error={errors.month}>
+            <input
+              id="snapshot-month"
+              className="input"
+              type="month"
+              value={month}
+              onChange={(event) => {
+                setMonth(event.target.value);
+                if (errors.month) setErrors({});
+              }}
+              {...invalidFieldProps('snapshot-month', errors.month)}
+            />
+          </Field>
+          <Field label="Note" htmlFor="snapshot-note" hint="Optional.">
+            <input
+              id="snapshot-note"
+              className="input"
+              type="text"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="e.g. Year-end review"
+              autoComplete="off"
+            />
+          </Field>
         </div>
-      </form>
-    </FormPanel>
+      </section>
+    </FormSheet>
   );
 }

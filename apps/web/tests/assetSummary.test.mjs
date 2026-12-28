@@ -189,6 +189,34 @@ test('gainLossCard shows signed text and semantic tone for gains, losses and zer
   assert.equal(flat.tone, 'neutral');
 });
 
+test('gainLossCard treats gains and losses below 50 paise as neutral ₹0', () => {
+  for (const delta of [1, 49, -1, -49]) {
+    const card = gainLossCard(
+      [asset({ invested_paise: 1_000_000, current_value_paise: 1_000_000 + delta })],
+      'active',
+    );
+    assert.equal(card.value, '₹0', `delta ${delta}`);
+    assert.equal(card.valueClass, 'flat', `delta ${delta}`);
+    assert.equal(card.tone, 'neutral', `delta ${delta}`);
+  }
+
+  const halfUpGain = gainLossCard(
+    [asset({ invested_paise: 1_000_000, current_value_paise: 1_000_050 })],
+    'active',
+  );
+  assert.equal(halfUpGain.value, '+₹1');
+  assert.equal(halfUpGain.valueClass, 'gain');
+  assert.equal(halfUpGain.tone, 'green');
+
+  const halfUpLoss = gainLossCard(
+    [asset({ invested_paise: 1_000_000, current_value_paise: 999_950 })],
+    'active',
+  );
+  assert.equal(halfUpLoss.value, '−₹1');
+  assert.equal(halfUpLoss.valueClass, 'loss');
+  assert.equal(halfUpLoss.tone, 'red');
+});
+
 test('gainLossCard excludes unavailable assets and handles empty/non-active scopes', () => {
   const withUnavailable = gainLossCard(
     [

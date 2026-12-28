@@ -13,22 +13,31 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
   const addLoanButton = page.getByRole('button', { name: 'Add loan' }).first();
   await addLoanButton.click();
-  await expect(page.getByRole('heading', { name: 'Add loan', exact: true })).toBeFocused();
+  const addDialog = page.getByRole('dialog', { name: 'Add loan' });
+  await expect(addDialog).toBeVisible();
+  await expect(
+    addDialog.getByRole('heading', { name: 'Add loan', exact: true }),
+  ).toBeFocused();
   await page.keyboard.press('Escape');
+  await expect(addDialog).toBeHidden();
   await expect(page.locator('#loan-name')).toHaveCount(0);
   await expect(addLoanButton).toBeFocused();
   await addLoanButton.click();
-  await expect(page.getByRole('heading', { name: 'Add loan', exact: true })).toBeFocused();
-  await expect(page.locator('#loan-name')).toBeVisible();
-  await expect(page.locator('#loan-owner option', { hasText: E2E_NAME })).toHaveCount(1);
-  await page.locator('#loan-type').selectOption('personal');
-  await page.locator('#loan-name').fill(loanName);
-  await page.locator('#loan-lender').fill('E2E Bank');
-  await page.locator('#loan-owner').selectOption(E2E_NAME);
-  await page.locator('#loan-principal').fill('120000');
-  await page.locator('#loan-rate').fill('12');
-  await page.locator('#loan-tenure').fill('12');
-  await page.locator('section.panel form').getByRole('button', { name: 'Add loan' }).click();
+  await expect(addDialog).toBeVisible();
+  await expect(
+    addDialog.getByRole('heading', { name: 'Add loan', exact: true }),
+  ).toBeFocused();
+  await expect(addDialog.locator('#loan-name')).toBeVisible();
+  await expect(addDialog.locator('#loan-owner option', { hasText: E2E_NAME })).toHaveCount(1);
+  await addDialog.locator('#loan-type').selectOption('personal');
+  await addDialog.locator('#loan-name').fill(loanName);
+  await addDialog.locator('#loan-lender').fill('E2E Bank');
+  await addDialog.locator('#loan-owner').selectOption(E2E_NAME);
+  await addDialog.locator('#loan-principal').fill('120000');
+  await addDialog.locator('#loan-rate').fill('12');
+  await addDialog.locator('#loan-tenure').fill('12');
+  await addDialog.getByRole('button', { name: 'Add loan' }).click();
+  await expect(addDialog).toBeHidden();
 
   await expect(page.locator('.notice')).toContainText(`${loanName} added.`);
   await page.getByRole('link', { name: loanName, exact: true }).click();
@@ -51,12 +60,14 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   // Edit loan is grouped into identity and terms with no ambiguous header Close edit.
   await page.getByRole('button', { name: 'Edit loan' }).click();
   await expect(page).toHaveURL(/#edit$/);
-  await expect(page.getByRole('heading', { name: 'Edit loan' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Loan identity' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Loan terms' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Close edit' })).toHaveCount(0);
-  await page.locator('#edit-loan-lender').fill('E2E Bank Updated');
-  await page.locator('section.panel form').getByRole('button', { name: 'Save changes' }).click();
+  let editDialog = page.getByRole('dialog', { name: 'Edit loan' });
+  await expect(editDialog).toBeVisible();
+  await expect(editDialog.getByRole('heading', { name: 'Loan identity' })).toBeVisible();
+  await expect(editDialog.getByRole('heading', { name: 'Loan terms' })).toBeVisible();
+  await expect(editDialog.getByRole('button', { name: 'Close edit' })).toHaveCount(0);
+  await editDialog.locator('#edit-loan-lender').fill('E2E Bank Updated');
+  await editDialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(editDialog).toBeHidden();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
   await expect(page.locator('.notice')).toContainText(`${loanName} updated.`);
   await expect(page.getByText('E2E Bank Updated')).toBeVisible();
@@ -115,13 +126,16 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   // After a payment, loan terms are locked and the edit form explains why up front.
   await page.getByRole('link', { name: 'Loan overview' }).click();
   await page.getByRole('button', { name: 'Edit loan' }).click();
-  await expect(page.getByRole('heading', { name: 'Loan identity' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Loan terms' })).toHaveCount(0);
-  await expect(page.locator('.edit-note')).toContainText('are locked');
-  await expect(page.locator('.edit-note')).toContainText('close and re-add the loan');
-  await expect(page.locator('#edit-loan-lender')).toBeVisible();
-  await expect(page.locator('#edit-loan-principal')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  editDialog = page.getByRole('dialog', { name: 'Edit loan' });
+  await expect(editDialog).toBeVisible();
+  await expect(editDialog.getByRole('heading', { name: 'Loan identity' })).toBeVisible();
+  await expect(editDialog.getByRole('heading', { name: 'Loan terms' })).toHaveCount(0);
+  await expect(editDialog.locator('.edit-note')).toContainText('are locked');
+  await expect(editDialog.locator('.edit-note')).toContainText('close and re-add the loan');
+  await expect(editDialog.locator('#edit-loan-lender')).toBeVisible();
+  await expect(editDialog.locator('#edit-loan-principal')).toHaveCount(0);
+  await editDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editDialog).toBeHidden();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
 
   const loanId = Number(new URL(page.url()).pathname.split('/').pop());
