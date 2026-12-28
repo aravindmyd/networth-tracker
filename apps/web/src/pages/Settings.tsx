@@ -205,6 +205,10 @@ function SettingsProfile() {
           <dt>Household ID</dt>
           <dd className="fig">{user?.household_id || 'Unavailable'}</dd>
         </div>
+        <div>
+          <dt>Version</dt>
+          <dd className="fig">v{__APP_VERSION__}</dd>
+        </div>
       </dl>
     </div>
   );
