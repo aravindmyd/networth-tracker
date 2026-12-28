@@ -113,17 +113,24 @@ blue/green/red fills; meaning and hue family stay unchanged.
 
 ## Page coverage
 
-1. **Dashboard** — Net Worth, Total Assets, Total Liabilities and Total Invested, each
-   compared with the previous month-end snapshot; interactive high-level asset allocation
-   donut (Business, Equity, Real Estate, Debt, Silver / Gold Coins, Jewellery, Cash, Other)
-   with hover/focus/touch highlight, focus-visible ring, breakdown tooltip (label, INR amount,
-   canonical share %) and an Assets drill-down (Cash and Other map to the Assets Other group
-   with "View assets in Other"; Silver / Gold Coins and Jewellery open their own filters); legend rows mirror the highlight/tooltip on
-   hover/focus while keeping click navigation; loan summary; **Coming up** (household-wide unpaid EMIs, insurance
-   premiums and loan/gold-loan maturities due in the next 60 days and overdue, grouped by
-   urgency with links to loan/insurance); net worth trend (compact Y-axis ticks, aligned
-   gridlines and interactive snapshot tooltips) and recent activity. Month-end snapshots save automatically on the last day of each
-   month at 23:55 IST.
+1. **Dashboard** - Net worth hero card with the large `formatInrSummary` figure, change
+   against the previous month-end snapshot (delta and percentage when available) and a
+   compact trend sparkline; **Needs attention** lists the top five household-wide unpaid
+   EMIs, insurance premiums and loan/gold-loan maturities due in the next 30 days or
+   overdue (deduplicated, overdue first, linking to loan/insurance, with **View all** to
+   `/notifications`); four stat cards for Total assets, Total liabilities, Total invested
+   and Annualised return (XIRR), where the first three compare with the previous month-end
+   snapshot and XIRR shows its weighted-asset coverage hint (or a prompt to add purchase
+   dates or contribution history); and a
+   shared equal-height row with the interactive high-level asset allocation donut
+   (Business, Equity, Real Estate, Debt, Silver / Gold Coins, Jewellery, Cash, Other) with
+   hover/focus/touch highlight, focus-visible ring, breakdown tooltip (label, INR amount,
+   canonical share %) and an Assets drill-down (Cash and Other map to the Assets Other
+   group with "View assets in Other"; Silver / Gold Coins and Jewellery open their own
+   filters; legend rows mirror the highlight/tooltip on hover/focus while keeping click
+   navigation) and the loan summary. Recent activity lives in the History activity tab
+   (`/history?tab=activity`), linked from the page header. Month-end snapshots save
+   automatically on the last day of each month at 23:55 IST.
 2. **Assets** — summary cards (Total Assets, Total Invested, signed **Total gain / loss**
    and filtered **XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Silver / Gold
    Coins, Jewellery, Other),
@@ -287,7 +294,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
 9. **Notifications** — header bell popover (latest 8 reminders, compact rows, loading/error/empty
    states, link to all) and `/notifications` page listing persisted daily reminder alerts with
    kind labels, due/period countdown, recorded time, amount and links to the loan, policy or
-   asset. Empty state points to Dashboard **Coming up** for live upcoming obligations.
+   asset. Empty state points to Dashboard **Needs attention** for live upcoming obligations.
 
 ## Loan payment UX
 

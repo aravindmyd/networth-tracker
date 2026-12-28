@@ -43,7 +43,7 @@ export default function NotificationsPage() {
             <p className="card-sub">{dueSubtitle}</p>
           </div>
           <Link to="/" className="card-link">
-            Coming up on Dashboard
+            Needs attention on Dashboard
           </Link>
         </div>
         {upcoming.loading && !upcoming.data && <Loading label="Loading due items…" />}

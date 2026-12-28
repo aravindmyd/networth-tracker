@@ -155,6 +155,23 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
     expect(Math.abs(width - navWidths[2])).toBeLessThanOrEqual(1);
   }
   await expect(page.locator('.sidebar')).toBeHidden();
+  await expect(page.locator('.hero-card .hero-figure')).toBeVisible();
+  await expect(page.locator('.attention-card')).toBeVisible();
+  await expect(page.locator('.dash-grid > .stat-card')).toHaveCount(4);
+  await expect(page.getByRole('heading', { name: 'Coming up' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Recent activity' })).toHaveCount(0);
+  const dashboardOrder = await page.evaluate(() => {
+    const top = (selector: string) =>
+      document.querySelector<HTMLElement>(selector)?.getBoundingClientRect().top ?? -1;
+    return {
+      hero: top('.hero-card'),
+      attention: top('.attention-card'),
+      allocation: top('.allocation-card'),
+    };
+  });
+  expect(dashboardOrder.hero).toBeGreaterThanOrEqual(0);
+  expect(dashboardOrder.hero).toBeLessThan(dashboardOrder.attention);
+  expect(dashboardOrder.attention).toBeLessThan(dashboardOrder.allocation);
   await assertNoHorizontalOverflow(page, 'mobile dashboard');
 
   const mobileSearchButton = page.locator('.topbar').getByRole('button', { name: 'Search' });

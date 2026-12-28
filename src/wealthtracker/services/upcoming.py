@@ -1,6 +1,6 @@
 """Upcoming obligations: a read-only household view of EMIs, premiums and maturities.
 
-The endpoint is the live in-app source for the Dashboard "Coming up" section. The scheduled
+The endpoint is the live in-app source for the Dashboard "Needs attention" list. The scheduled
 ``send_reminders`` job reuses this logic to persist in-app notifications and optional email
 digests (see ``services/reminders.py``). ``next_due_on`` on an active insurance policy is
 authoritative; recording a premium advances it by the policy's frequency. For scheduled

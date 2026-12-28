@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   countUpcomingAttention,
   groupUpcomingItems,
+  selectUpcomingAttention,
+  uniqueUpcomingItems,
   upcomingBadgeAriaLabel,
   upcomingDueLabel,
   upcomingGroup,
   upcomingHref,
+  upcomingItemId,
   upcomingSeverity,
 } from '../src/upcoming.ts';
 
@@ -92,6 +95,52 @@ test('countUpcomingAttention tallies overdue, next 7 and next 30 excluding beyon
     next7: 2,
     next30: 2,
   });
+});
+
+test('uniqueUpcomingItems deduplicates by kind, source and due date', () => {
+  const first = makeItem({ source_id: 7, title: 'Home Loan EMI' });
+  const duplicate = makeItem({ source_id: 7, title: 'Home Loan EMI duplicate' });
+  const nextMonth = makeItem({
+    source_id: 7,
+    due_date: '2027-01-30',
+    days_until: 34,
+    title: 'Home Loan EMI next',
+  });
+  const otherKind = makeItem({
+    kind: 'loan_maturity',
+    source_id: 7,
+    title: 'Home Loan closing',
+  });
+
+  assert.equal(upcomingItemId(first), 'emi:7:2026-12-30');
+  const unique = uniqueUpcomingItems([first, duplicate, nextMonth, otherKind]);
+  assert.deepEqual(
+    unique.map((item) => item.title),
+    ['Home Loan EMI', 'Home Loan EMI next', 'Home Loan closing'],
+  );
+});
+
+test('selectUpcomingAttention orders overdue first, dedupes, limits and drops beyond 30 days', () => {
+  const items = [
+    makeItem({ kind: 'loan_maturity', source_id: 9, days_until: 45, title: 'Later' }),
+    makeItem({ kind: 'loan_maturity', source_id: 8, days_until: 20, title: 'Month item' }),
+    makeItem({ kind: 'insurance_premium', source_id: 6, days_until: 6, title: 'Week item' }),
+    makeItem({ kind: 'emi', source_id: 5, days_until: -1, overdue: true, title: 'Late one' }),
+    makeItem({ kind: 'emi', source_id: 4, days_until: -6, overdue: true, title: 'Late two' }),
+    makeItem({ kind: 'emi', source_id: 4, days_until: -6, overdue: true, title: 'Late duplicate' }),
+    makeItem({ kind: 'insurance_premium', source_id: 3, days_until: 2, title: 'Due today-ish' }),
+    makeItem({ kind: 'loan_maturity', source_id: 2, days_until: 28, title: 'Month later' }),
+  ];
+
+  const top = selectUpcomingAttention(items);
+
+  assert.deepEqual(
+    top.map((item) => item.title),
+    ['Late two', 'Late one', 'Due today-ish', 'Week item', 'Month item'],
+  );
+  assert.equal(selectUpcomingAttention(items, 2).length, 2);
+  assert.equal(selectUpcomingAttention(items, 0).length, 0);
+  assert.deepEqual(selectUpcomingAttention([]), []);
 });
 
 test('upcomingBadgeAriaLabel describes count and overdue state accessibly', () => {

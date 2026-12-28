@@ -172,7 +172,7 @@ test('manage family members, custom views, income and metal override', async ({ 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(page.locator('.dashboard-page')).toContainText(`${viewName} combined`);
-  await expect(page.locator('.stat-card-networth .stat-card-value')).toHaveText(
+  await expect(page.locator('.hero-card .hero-figure')).toHaveText(
     formatInrSummary(viewNetWorth.net_worth_paise),
   );
 

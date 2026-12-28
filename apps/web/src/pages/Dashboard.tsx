@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   api,
-  type Activity,
   type Asset,
   type CustomView,
   type Loan,
@@ -11,20 +10,17 @@ import {
   type UpcomingItem,
 } from '../api';
 import { DonutChart, type DonutSegment } from '../components/charts';
-import { NetWorthChart } from '../components/Chart';
-import { FirstSnapshotState } from '../components/FirstSnapshotState';
 import { XirrHint } from '../components/InfoHint';
 import { formatDonutShare } from '../donutChart';
 import {
   IconAssets,
+  IconCheck,
   IconCreditCard,
-  IconHistory,
-  IconInsurance,
   IconLoans,
   IconTrendingUp,
   IconWallet,
 } from '../components/icons';
-import { UpcomingGroups } from '../components/UpcomingList';
+import { UpcomingAttentionList } from '../components/UpcomingList';
 import {
   EmptyState,
   ErrorBlock,
@@ -50,7 +46,11 @@ import {
   assetGroupForClass,
   assetGroupLabelForClass,
 } from '../labels';
-import { countUpcomingAttention, UPCOMING_DAYS } from '../upcoming';
+import {
+  countUpcomingAttention,
+  uniqueUpcomingItems,
+  UPCOMING_DAYS,
+} from '../upcoming';
 import { useOwnerFilter } from '../ownerFilter';
 import { snapshotChartState } from '../snapshotState';
 import { useApi } from '../useApi';
@@ -59,7 +59,6 @@ interface DashboardData {
   networth: NetWorth;
   activeLoans: Loan[];
   assets: Asset[];
-  activity: Activity[];
   history: Snapshot[];
 }
 
@@ -105,25 +104,20 @@ function comparisonFor(
   };
 }
 
-function ComingUpCard({
-  viewingOwner,
-  viewingView,
-}: {
-  viewingOwner: string | null;
-  viewingView: CustomView | null;
-}) {
+function NeedsAttentionCard({ activeFilter }: { activeFilter: string | null }) {
   const { data: items, loading, error, reload } = useApi<UpcomingItem[]>(
     () => api.listUpcoming(UPCOMING_DAYS),
     [],
   );
-  const activeFilter = viewingOwner ?? viewingView?.name ?? null;
-  const visibleCount = items ? countUpcomingAttention(items).total : null;
+  const uniqueItems = items ? uniqueUpcomingItems(items) : null;
+  const counts = uniqueItems ? countUpcomingAttention(uniqueItems) : null;
+  const visibleCount = counts ? counts.total : null;
 
   return (
-    <section className="card coming-up-card" aria-labelledby="coming-up-title">
+    <section className="card attention-card" aria-labelledby="needs-attention-title">
       <div className="card-head">
         <div>
-          <h2 id="coming-up-title">Coming up</h2>
+          <h2 id="needs-attention-title">Needs attention</h2>
           <p className="card-sub">
             Due in the next {UPCOMING_DAYS} days and overdue ·{' '}
             {activeFilter
@@ -134,33 +128,75 @@ function ComingUpCard({
               : ''}
           </p>
         </div>
+        <Link to="/notifications" className="card-link">
+          View all
+        </Link>
       </div>
       {loading && !items && (
         <p className="loading muted" role="status">
-          Loading coming up…
+          Loading due items…
         </p>
       )}
       {error && <ErrorBlock message={error} onRetry={reload} />}
       {visibleCount === 0 && (
-        <EmptyState title="Nothing due soon">
-          No unpaid EMIs, insurance premiums or loan maturities are due in the next{' '}
-          {UPCOMING_DAYS} days or overdue.
-        </EmptyState>
+        <div className="attention-empty">
+          <span className="attention-empty-icon" aria-hidden="true">
+            <IconCheck size={18} />
+          </span>
+          <div>
+            <p className="attention-empty-title">
+              Nothing due in the next {UPCOMING_DAYS} days
+            </p>
+            <p className="attention-empty-sub">
+              No unpaid EMIs, insurance premiums or loan maturities need action.
+            </p>
+          </div>
+        </div>
       )}
-      {items && visibleCount !== null && visibleCount > 0 && <UpcomingGroups items={items} />}
+      {uniqueItems && visibleCount !== null && visibleCount > 0 && (
+        <UpcomingAttentionList items={uniqueItems} />
+      )}
     </section>
   );
 }
 
-function activityIcon(action: string) {
-  if (action.startsWith('loan')) return <IconLoans size={16} />;
-  if (action.startsWith('insurance') || action.startsWith('policy')) {
-    return <IconInsurance size={16} />;
-  }
-  if (action.startsWith('asset') || action.startsWith('business') || action.startsWith('investment')) {
-    return <IconAssets size={16} />;
-  }
-  return <IconHistory size={16} />;
+function NetWorthSparkline({ history, label }: { history: Snapshot[]; label: string }) {
+  if (history.length < 2) return null;
+  const width = 240;
+  const height = 64;
+  const pad = 4;
+  const values = history.map((snapshot) => snapshot.net_worth_paise);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = max - min;
+  const coords = values.map((value, index) => {
+    const x = pad + (index * (width - 2 * pad)) / (values.length - 1);
+    const y = range === 0 ? height / 2 : pad + ((max - value) / range) * (height - 2 * pad);
+    return [x, y] as const;
+  });
+  const line = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const area = `M ${pad},${height - pad} L ${coords
+    .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
+    .join(' L ')} L ${width - pad},${height - pad} Z`;
+
+  return (
+    <div className="hero-spark">
+      <svg
+        className="hero-sparkline"
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={label}
+      >
+        <path d={area} className="hero-spark-area" />
+        <polyline
+          points={line}
+          className="hero-spark-line"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
+  );
 }
 
 export default function DashboardPage() {
@@ -169,18 +205,16 @@ export default function DashboardPage() {
   const viewParam = viewId ?? undefined;
   const viewKey = view ? `${view.id}:${view.members.join('|')}` : '';
   const { data, loading, error, reload } = useApi<DashboardData>(async () => {
-    const [networth, activeLoans, assets, activity, history] = await Promise.all([
+    const [networth, activeLoans, assets, history] = await Promise.all([
       api.netWorth(ownerParam, viewParam),
       api.listLoans('active', ownerParam, undefined, viewParam),
       api.listAssets('active', ownerParam, undefined, viewParam),
-      api.listActivity(7),
       api.listHistory(),
     ]);
     return {
       networth,
       activeLoans,
       assets,
-      activity,
       // Snapshots are household-level; comparisons/trends use them only in household view.
       history,
     };
@@ -194,7 +228,15 @@ export default function DashboardPage() {
 
   return (
     <div className="page dashboard-page">
-      <PageHead title="Dashboard" sub={subtitleParts.join(' · ')} />
+      <PageHead
+        title="Dashboard"
+        sub={subtitleParts.join(' · ')}
+        actions={
+          <Link to="/history?tab=activity" className="btn-outline btn-sm">
+            View activity
+          </Link>
+        }
+      />
 
       {loading && !data && <Loading label="Loading your wealth…" />}
       {error && <ErrorBlock message={error} onRetry={reload} />}
@@ -216,7 +258,7 @@ function DashboardContent({
   const [legendHoverId, setLegendHoverId] = useState<string | null>(null);
   const [legendFocusId, setLegendFocusId] = useState<string | null>(null);
   const externalActiveId = legendHoverId ?? legendFocusId;
-  const { networth: nw, activeLoans, assets, activity, history } = data;
+  const { networth: nw, activeLoans, assets, history } = data;
   const sortedHistory = [...history].sort((a, b) => a.month.localeCompare(b.month));
   const filteredView = Boolean(viewingOwner || viewingView);
   const currentMonth = currentMonthKolkata();
@@ -231,6 +273,8 @@ function DashboardContent({
     baseline?.net_worth_paise,
     baseline?.month,
   );
+  const netWorthDiff =
+    baseline !== null ? nw.net_worth_paise - baseline.net_worth_paise : null;
   const assetsChange = comparisonFor(
     nw.assets_paise,
     baseline?.assets_paise,
@@ -290,14 +334,9 @@ function DashboardContent({
   }));
 
   const chartHistory = filteredView ? [] : sortedHistory.slice(-12);
-  const chartPoints = chartHistory.map((snapshot) => ({
-    label: formatMonthShort(snapshot.month),
-    fullLabel: formatMonth(snapshot.month),
-    value: snapshot.net_worth_paise,
-  }));
-  const firstSnapshot = chartHistory[0];
-  const lastSnapshot = chartHistory[chartHistory.length - 1];
   const trendState = snapshotChartState(chartHistory.length);
+  const lastSnapshot = chartHistory[chartHistory.length - 1];
+  const firstSnapshot = chartHistory[0];
   const chartAriaLabel =
     trendState === 'trend'
       ? `Line chart of net worth from ${formatMonth(firstSnapshot.month)} to ${formatMonth(
@@ -312,305 +351,248 @@ function DashboardContent({
       : 'Household';
 
   return (
-    <>
-      <div className="dash-stats">
-        <StatCard
-          className="stat-card-networth"
-          label="Net worth"
-          value={formatInrSummary(nw.net_worth_paise)}
-          hint={
-            netWorthChange.hint ? (
-              <span title={netWorthChange.title}>{netWorthChange.hint}</span>
-            ) : undefined
-          }
-          hintTone={netWorthChange.hintTone}
-          icon={<IconWallet size={20} />}
-          tone="blue"
-        />
-        <StatCard
-          label="Total assets"
-          value={formatInrSummary(nw.assets_paise)}
-          hint={
-            assetsChange.hint ? (
-              <span title={assetsChange.title}>{assetsChange.hint}</span>
-            ) : undefined
-          }
-          hintTone={assetsChange.hintTone}
-          icon={<IconAssets size={20} />}
-          tone="blue"
-        />
-        <StatCard
-          label="Total liabilities"
-          value={formatInrSummary(nw.liabilities_paise)}
-          hint={
-            liabilitiesChange.hint ? (
-              <span title={liabilitiesChange.title}>{liabilitiesChange.hint}</span>
-            ) : undefined
-          }
-          hintTone={liabilitiesChange.hintTone}
-          icon={<IconCreditCard size={20} />}
-          tone="neutral"
-        />
-        <StatCard
-          label="Total invested"
-          value={formatInrSummary(nw.invested_paise)}
-          hint={
-            investedChange.hint ? (
-              <span title={investedChange.title}>{investedChange.hint}</span>
-            ) : undefined
-          }
-          hintTone={investedChange.hintTone}
-          icon={<IconTrendingUp size={20} />}
-          tone="blue"
-        />
-        <StatCard
-          className="stat-card-xirr"
-          label="Annualised return (XIRR)"
-          labelAction={<XirrHint align="end" />}
-          value={
-            <span
-              className={
-                nw.portfolio_xirr_pct === null
-                  ? 'muted'
-                  : nw.portfolio_xirr_pct.startsWith('-')
-                    ? 'loss'
-                    : 'gain'
-              }
-            >
-              {nw.portfolio_xirr_pct ?? '—'}
+    <div className="dash-grid">
+      <section className="card hero-card" aria-labelledby="net-worth-hero-title">
+        <div className="hero-top">
+          <div className="hero-heading">
+            <span className="hero-icon" aria-hidden="true">
+              <IconWallet size={20} />
             </span>
-          }
-          hint={
-            nw.xirr_asset_count > 0
-              ? `Weighted across ${nw.xirr_asset_count} of ${nw.asset_count} assets`
-              : 'Add purchase dates or contribution history'
-          }
-          hintTone="muted"
-          icon={<IconTrendingUp size={20} />}
-          tone={
-            nw.portfolio_xirr_pct === null
-              ? 'neutral'
-              : nw.portfolio_xirr_pct.startsWith('-')
-                ? 'red'
-                : 'green'
-          }
-        />
-      </div>
-
-      <p className="dash-compare-note">
-        {filteredView ? (
-          <>Month-end comparisons are household-level. Switch to Household to compare.</>
-        ) : baseline ? (
-          <>
-            Compared with the {formatMonth(baseline.month)} month-end snapshot. Snapshots save
-            automatically on the last day of each month (23:55 IST).{' '}
-            <Link to="/history" className="lnk">
-              View history
-            </Link>
-          </>
-        ) : (
-          <>
-            No previous month snapshot yet. Snapshots save automatically on the last day of each
-            month (23:55 IST), or record one in{' '}
-            <Link to="/history" className="lnk">
-              History
-            </Link>
-            .
-          </>
-        )}
-      </p>
-
-      <div className="dash-grid">
-        <section className="card allocation-card" aria-label="Asset allocation">
-          <div className="card-head">
             <div>
-              <h2>Asset allocation</h2>
-              <p className="card-sub">{scopeNote} · by current value</p>
+              <h2 id="net-worth-hero-title" className="hero-label">
+                Net worth
+              </h2>
+              <p className="hero-scope">{scopeNote}</p>
             </div>
-            <Link to="/assets" className="card-link">
-              View assets
-            </Link>
           </div>
-          {allocationLines.length === 0 ? (
-            <EmptyState title="No active assets yet">
-              Add what the household owns, such as a home, gold or mutual funds, to see the
-              allocation.
-            </EmptyState>
+          <Link to="/history" className="card-link">
+            View history
+          </Link>
+        </div>
+        <div className="hero-figure fig">
+          <Money value={formatInrSummary(nw.net_worth_paise)} />
+        </div>
+        {baseline && netWorthChange.hint && (
+          <div
+            className={`hero-delta is-${netWorthChange.hintTone}`}
+            title={netWorthChange.title}
+          >
+            <span className="hero-delta-main">{netWorthChange.hint}</span>
+            {netWorthDiff !== null && netWorthDiff !== 0 && (
+              <span className="hero-delta-amount fig">
+                {netWorthDiff > 0 ? '+' : '−'}
+                {formatInrSummary(Math.abs(netWorthDiff))}
+              </span>
+            )}
+          </div>
+        )}
+        <p className="hero-note">
+          {filteredView ? (
+            <>Month-end comparisons are household-level. Switch to Household to compare.</>
+          ) : baseline ? (
+            <>Compared with the {formatMonth(baseline.month)} month-end snapshot.</>
           ) : (
-            <div className="allocation-body">
-              <DonutChart
-                segments={segments}
-                centerValue={formatCompact(allocationTotal)}
-                centerLabel="Assets"
-                ariaLabel={`Asset allocation across ${allocationLines.length} asset ${
-                  allocationLines.length === 1 ? 'class' : 'classes'
-                }, total ${formatInr(allocationTotal)}`}
-                onSegmentAction={(segment) => {
-                  if (segment.href) navigate(segment.href);
-                }}
-                externalActiveId={externalActiveId}
-              />
-              <div className="allocation-legend">
-                {allocationLines.map((line) => (
-                  <Link
-                    key={line.key}
-                    to={line.href}
-                    className="legend-row"
-                    title={`${assetClassLabel(line.key)}: ${formatInr(line.value)} (${line.shareLabel})`}
-                    onMouseEnter={() => setLegendHoverId(line.key)}
-                    onMouseLeave={() =>
-                      setLegendHoverId((current) => (current === line.key ? null : current))
-                    }
-                    onFocus={() => setLegendFocusId(line.key)}
-                    onBlur={() =>
-                      setLegendFocusId((current) => (current === line.key ? null : current))
-                    }
-                  >
-                    <span
-                      className="legend-dot"
-                      style={{ background: CLASS_COLORS[line.key] }}
-                    />
-                    <span className="legend-label">{assetClassLabel(line.key)}</span>
-                    <span className="legend-share fig">{line.shareLabel}</span>
-                    <span className="legend-value fig">
-                      <Money value={formatInrSummary(line.value)} />
-                    </span>
-                    <span className="sr-only">{line.actionLabel}</span>
-                  </Link>
-                ))}
-              </div>
-            </div>
+            <>
+              No previous month snapshot yet. Snapshots save automatically on the last day
+              of each month (23:55 IST), or record one in{' '}
+              <Link to="/history" className="lnk">
+                History
+              </Link>
+              .
+            </>
           )}
-        </section>
+        </p>
+        {trendState === 'trend' ? (
+          <NetWorthSparkline history={chartHistory} label={chartAriaLabel} />
+        ) : trendState === 'single' ? (
+          <p className="hero-snapshot-note">
+            First snapshot recorded in {formatMonth(lastSnapshot.month)}.
+          </p>
+        ) : null}
+      </section>
 
-        <section className="card loan-summary-card" aria-label="Loan summary">
-          <div className="card-head">
-            <div>
-              <h2>Loan summary</h2>
-              <p className="card-sub">
-                {activeLoans.length === 0
-                  ? 'No active loans'
-                  : `${activeLoans.length} active ${activeLoans.length === 1 ? 'loan' : 'loans'}`}
-              </p>
-            </div>
-          </div>
-          <div className="loan-summary-list">
-            <Link to="/loans" className="loan-summary-row">
-              <span className="summary-icon summary-icon-blue">
-                <IconCreditCard size={18} />
-              </span>
-              <span className="summary-label">Outstanding</span>
-              <span className="summary-value fig">
-                <Money value={formatInrSummary(nw.liabilities_paise)} />
-              </span>
-            </Link>
-            <Link to="/loans" className="loan-summary-row">
-              <span className="summary-icon summary-icon-blue">
-                <IconLoans size={18} />
-              </span>
-              <span className="summary-label">Monthly EMI</span>
-              <span className="summary-value fig">
-                <Money value={formatInrSummary(nw.monthly_emi_paise)} />
-              </span>
-            </Link>
-            <Link to="/loans" className="loan-summary-row">
-              <span className="summary-icon summary-icon-green">
-                <IconAssets size={18} />
-              </span>
-              <span className="summary-label">Active loans</span>
-              <span className="summary-value fig">{activeLoans.length}</span>
-            </Link>
-          </div>
-          <div className="loan-summary-foot">
-            {nw.emi_ratio_pct !== null ? (
-              <span>
-                EMI is {nw.emi_ratio_pct} of take-home pay
-              </span>
-            ) : (
-              <span>Add take-home income in Settings to see your EMI ratio.</span>
-            )}
-            <Link to="/loans" className="card-link">
-              View loans
-            </Link>
-          </div>
-        </section>
-      </div>
+      <NeedsAttentionCard activeFilter={viewingOwner ?? viewingView?.name ?? null} />
 
-      <ComingUpCard viewingOwner={viewingOwner} viewingView={viewingView} />
+      <StatCard
+        label="Total assets"
+        value={formatInrSummary(nw.assets_paise)}
+        hint={
+          assetsChange.hint ? (
+            <span title={assetsChange.title}>{assetsChange.hint}</span>
+          ) : undefined
+        }
+        hintTone={assetsChange.hintTone}
+        icon={<IconAssets size={20} />}
+        tone="blue"
+      />
+      <StatCard
+        label="Total liabilities"
+        value={formatInrSummary(nw.liabilities_paise)}
+        hint={
+          liabilitiesChange.hint ? (
+            <span title={liabilitiesChange.title}>{liabilitiesChange.hint}</span>
+          ) : undefined
+        }
+        hintTone={liabilitiesChange.hintTone}
+        icon={<IconCreditCard size={20} />}
+        tone="neutral"
+      />
+      <StatCard
+        label="Total invested"
+        value={formatInrSummary(nw.invested_paise)}
+        hint={
+          investedChange.hint ? (
+            <span title={investedChange.title}>{investedChange.hint}</span>
+          ) : undefined
+        }
+        hintTone={investedChange.hintTone}
+        icon={<IconTrendingUp size={20} />}
+        tone="blue"
+      />
+      <StatCard
+        className="stat-card-xirr"
+        label="Annualised return (XIRR)"
+        labelAction={<XirrHint align="end" />}
+        value={
+          <span
+            className={
+              nw.portfolio_xirr_pct === null
+                ? 'muted'
+                : nw.portfolio_xirr_pct.startsWith('-')
+                  ? 'loss'
+                  : 'gain'
+            }
+          >
+            {nw.portfolio_xirr_pct ?? '\u2014'}
+          </span>
+        }
+        hint={
+          nw.xirr_asset_count > 0
+            ? `Weighted across ${nw.xirr_asset_count} of ${nw.asset_count} assets`
+            : 'Add purchase dates or contribution history'
+        }
+        hintTone="muted"
+        icon={<IconTrendingUp size={20} />}
+        tone={
+          nw.portfolio_xirr_pct === null
+            ? 'neutral'
+            : nw.portfolio_xirr_pct.startsWith('-')
+              ? 'red'
+              : 'green'
+        }
+      />
 
-      <div className="dash-grid dash-grid-lower">
-        {trendState !== 'empty' && (
-          <section className="card trend-card" aria-label="Net worth over time">
-            <div className="card-head">
-              <div>
-                <h2>Net worth trend</h2>
-                <p className="card-sub">
-                  {trendState === 'single'
-                    ? 'First snapshot recorded'
-                    : `Last ${chartHistory.length} monthly snapshots`}
-                </p>
-              </div>
-              {trendState === 'trend' && (
-                <Link to="/history" className="card-link">
-                  View history
-                </Link>
-              )}
-            </div>
-            {trendState === 'single' ? (
-              <FirstSnapshotState
-                snapshot={lastSnapshot}
-                action={
-                  <Link to="/history" className="btn-outline btn-sm">
-                    Open History
-                  </Link>
-                }
-              />
-            ) : (
-              <div className="chart-wrap">
-                <NetWorthChart points={chartPoints} ariaLabel={chartAriaLabel} />
-              </div>
-            )}
-          </section>
-        )}
-
-        <section className="card activity-card" aria-label="Recent activity">
-          <div className="card-head">
-            <div>
-              <h2>Recent activity</h2>
-              <p className="card-sub">
-                {filteredView
-                  ? `Latest changes across your household (${viewingOwner ?? viewingView?.name} filter not applied)`
-                  : 'Latest changes across your household'}
-              </p>
-            </div>
-            <Link to="/history" className="card-link">
-              View all
-            </Link>
+      <section className="card allocation-card" aria-label="Asset allocation">
+        <div className="card-head">
+          <div>
+            <h2>Asset allocation</h2>
+            <p className="card-sub">{scopeNote} · by current value</p>
           </div>
-          {activity.length === 0 ? (
-            <EmptyState title="No activity yet">
-              Changes to assets, loans and insurance will appear here.
-            </EmptyState>
-          ) : (
-            <div className="activity-feed">
-              {activity.map((item) => (
-                <div className="activity-item" key={item.id}>
-                  <span className="activity-icon" aria-hidden="true">
-                    {activityIcon(item.action)}
+          <Link to="/assets" className="card-link">
+            View assets
+          </Link>
+        </div>
+        {allocationLines.length === 0 ? (
+          <EmptyState title="No active assets yet">
+            Add what the household owns, such as a home, gold or mutual funds, to see the
+            allocation.
+          </EmptyState>
+        ) : (
+          <div className="allocation-body">
+            <DonutChart
+              segments={segments}
+              centerValue={formatCompact(allocationTotal)}
+              centerLabel="Assets"
+              ariaLabel={`Asset allocation across ${allocationLines.length} asset ${
+                allocationLines.length === 1 ? 'class' : 'classes'
+              }, total ${formatInr(allocationTotal)}`}
+              onSegmentAction={(segment) => {
+                if (segment.href) navigate(segment.href);
+              }}
+              externalActiveId={externalActiveId}
+            />
+            <div className="allocation-legend">
+              {allocationLines.map((line) => (
+                <Link
+                  key={line.key}
+                  to={line.href}
+                  className="legend-row"
+                  title={`${assetClassLabel(line.key)}: ${formatInr(line.value)} (${line.shareLabel})`}
+                  onMouseEnter={() => setLegendHoverId(line.key)}
+                  onMouseLeave={() =>
+                    setLegendHoverId((current) => (current === line.key ? null : current))
+                  }
+                  onFocus={() => setLegendFocusId(line.key)}
+                  onBlur={() =>
+                    setLegendFocusId((current) => (current === line.key ? null : current))
+                  }
+                >
+                  <span
+                    className="legend-dot"
+                    style={{ background: CLASS_COLORS[line.key] }}
+                  />
+                  <span className="legend-label">{assetClassLabel(line.key)}</span>
+                  <span className="legend-share fig">{line.shareLabel}</span>
+                  <span className="legend-value fig">
+                    <Money value={formatInrSummary(line.value)} />
                   </span>
-                  <div className="activity-body">
-                    <div className="activity-summary">{item.summary}</div>
-                    <div className="activity-meta">
-                      {formatShortDate(item.occurred_at)}
-                      {item.source === 'agent' ? ` · ${item.actor || 'Agent'}` : ''}
-                    </div>
-                  </div>
-                </div>
+                  <span className="sr-only">{line.actionLabel}</span>
+                </Link>
               ))}
             </div>
+          </div>
+        )}
+      </section>
+
+      <section className="card loan-summary-card" aria-label="Loan summary">
+        <div className="card-head">
+          <div>
+            <h2>Loan summary</h2>
+            <p className="card-sub">
+              {activeLoans.length === 0
+                ? 'No active loans'
+                : `${activeLoans.length} active ${activeLoans.length === 1 ? 'loan' : 'loans'}`}
+            </p>
+          </div>
+        </div>
+        <div className="loan-summary-list">
+          <Link to="/loans" className="loan-summary-row">
+            <span className="summary-icon summary-icon-blue">
+              <IconCreditCard size={18} />
+            </span>
+            <span className="summary-label">Outstanding</span>
+            <span className="summary-value fig">
+              <Money value={formatInrSummary(nw.liabilities_paise)} />
+            </span>
+          </Link>
+          <Link to="/loans" className="loan-summary-row">
+            <span className="summary-icon summary-icon-blue">
+              <IconLoans size={18} />
+            </span>
+            <span className="summary-label">Monthly EMI</span>
+            <span className="summary-value fig">
+              <Money value={formatInrSummary(nw.monthly_emi_paise)} />
+            </span>
+          </Link>
+          <Link to="/loans" className="loan-summary-row">
+            <span className="summary-icon summary-icon-green">
+              <IconAssets size={18} />
+            </span>
+            <span className="summary-label">Active loans</span>
+            <span className="summary-value fig">{activeLoans.length}</span>
+          </Link>
+        </div>
+        <div className="loan-summary-foot">
+          {nw.emi_ratio_pct !== null ? (
+            <span>EMI is {nw.emi_ratio_pct} of take-home pay</span>
+          ) : (
+            <span>Add take-home income in Settings to see your EMI ratio.</span>
           )}
-        </section>
-      </div>
-    </>
+          <Link to="/loans" className="card-link">
+            View loans
+          </Link>
+        </div>
+      </section>
+    </div>
   );
 }
