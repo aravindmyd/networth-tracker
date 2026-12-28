@@ -39,10 +39,13 @@ _request_auth_var: ContextVar[MCPAuthContext | None] = ContextVar(
 READ_TOOL_NAMES = frozenset(
     {
         "get_net_worth",
+        "get_net_worth_history",
+        "get_upcoming_obligations",
         "list_assets",
         "get_asset",
         "list_loans",
         "get_loan",
+        "list_insurance_policies",
         "list_transactions",
     }
 )
@@ -56,6 +59,9 @@ WRITE_TOOL_NAMES = frozenset(
         "record_loan_payment",
         "record_prepayment",
         "close_loan",
+        "create_insurance_policy",
+        "record_premium_payment",
+        "update_monthly_income",
     }
 )
 READ_MCP_METHODS = frozenset(
