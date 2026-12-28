@@ -61,8 +61,8 @@ success and error responses including 400/401/403/413/500) consistently receives
 `X-Frame-Options: SAMEORIGIN` and, in production, the normal strict CSP with only
 `frame-ancestors 'self'` (all other directives preserved). This allows the Settings hidden
 same-origin download iframe to load and read same-origin JSON/text error bodies without main-
-page navigation. Every other path — including `/api/v1/backup/full/config`,
-`/api/v1/backup/full/status`, `/api/v1/restore/full`, SPA and API routes — keeps
+page navigation. Every other path (including `/api/v1/backup/full/config`,
+`/api/v1/backup/full/status`, `/api/v1/restore/full`, SPA and API routes) keeps
 `X-Frame-Options: DENY` / `frame-ancestors 'none'`. The outermost security middleware applies
 these headers to exception-handler and middleware error responses as well (including a generic
 500 for unhandled exceptions).
@@ -170,7 +170,7 @@ Limits apply to both download creation and upload restore (all configurable, see
 | `WT_FULL_BACKUP_MAX_FILES` | `10000` | 2–100000 | Total ZIP entries including `manifest.json`/`backup.json`; over-limit → 413 |
 | `WT_FULL_BACKUP_MAX_COMPRESSION_RATIO` | `100` | 1–1000 | Maximum uncompressed:compressed ratio per entry and archive-wide (zip-bomb guard); over-limit → 413 |
 | `WT_IMPORT_MAX_BYTES` (existing) | `10485760` (10 MiB) | positive integer | Separately caps full backup `backup.json` metadata on build/restore (before loading into memory); over-limit → 413 |
-| Manifest cap (derived) | 64 KiB + 1 KiB × max files (clamped by archive/uncompressed caps) | — | Caps `manifest.json` bytes before parsing; over-limit → 413 |
+| Manifest cap (derived) | 64 KiB + 1 KiB × max files (clamped by archive/uncompressed caps) | - | Caps `manifest.json` bytes before parsing; over-limit → 413 |
 
 Per-media content/size validation uses the existing upload rules **both when building and
 restoring**: images must be JPEG/PNG/WebP magic-validated via `asset_images.validate_image_file`
@@ -205,13 +205,13 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
   signature/length and record bound is validated, actual record count is counted, archives
   whose actual records exceed the EOCD-declared count or `WT_FULL_BACKUP_MAX_FILES` are
   rejected (even when a high configured max allows the declared count), and malformed/
-  truncated/trailing bytes are rejected — all without constructing `ZipInfo` objects. Valid
+  truncated/trailing bytes are rejected, all without constructing `ZipInfo` objects. Valid
   Zip/Zip64 archives pass the scan; after opening, the actual infolist count must match.
 - ZIP structure: rejects corrupt archives, encrypted entries, unsupported compression,
   non-regular entries (directories, symlinks, devices), duplicate names, empty archives,
   path traversal (`..`), leading `/`, backslashes, drive/colon paths, control characters,
   dot/reserved entries and unexpected files; **zip-slip/zip-bomb safe** (limits above; never
-  extracts by untrusted path — staged files get sequential internal names). Restore errors
+  extracts by untrusted path; staged files get sequential internal names). Restore errors
   name offending manifest/missing/unexpected paths, duplicate/reserved entry paths and
   extra/orphan media paths.
 - Manifest/entries/checksums: manifest must be valid JSON within the derived manifest cap with
@@ -283,11 +283,11 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
 
 ## JSON export
 
-> **Uploaded images and documents:** JSON backups include attachment **metadata only** —
+> **Uploaded images and documents:** JSON backups include attachment **metadata only**:
 > asset images under each asset's `images` array (original name, content type, size, sort
 > order, created time) and entity documents under each asset's, loan's and insurance
 > policy's `documents` array (original name, content type, size, optional `uploaded_by`,
-> created time) — never the binary files. Use the **full backup** above for one ZIP including
+> created time), never the binary files. Use the **full backup** above for one ZIP including
 > binaries, or back up `WT_UPLOADS_DIR` separately (images at the root, documents under
 > `documents/`; Docker Compose volume `wealthtracker_uploads` at `/data/uploads`;
 > `scripts/backup.sh` writes `backups/wealthtracker-uploads-<stamp>.tar.gz` including
@@ -314,7 +314,7 @@ Top-level shape (`format: "wealthtracker.export"`, `version: 1`):
 | `household` | `name`, `timezone`, `financial_year_start_month` |
 | `owners` | Family members (`name`, `active`) |
 | `custom_views` | Saved views (`name`, `members`) |
-| `assets` | Assets, each with nested `images`, `documents` (metadata only), `valuations`, `disposals`, `business_transactions` and `investment_transactions` (gold/silver purchase lots live in `details.metal_purchases`; real-estate area/rate/rate-history live in `details.area_sqft`/`details.rate_paise_per_sqft`/`details.rate_history`; FD/RD deposit terms live in `details` and export uses the effective accrued `current_value_paise`/`invested_paise` as of export; sold rate-driven and sold term-deposit assets export with `current_value_paise: 0` and restore as 0; stocks/mutual funds with units tracking export canonical `units`/`nav_paise` and each `investment_transactions` row carries optional `units`/`nav_paise` snapshots — omitted from older backups) |
+| `assets` | Assets, each with nested `images`, `documents` (metadata only), `valuations`, `disposals`, `business_transactions` and `investment_transactions` (gold/silver purchase lots live in `details.metal_purchases`; real-estate area/rate/rate-history live in `details.area_sqft`/`details.rate_paise_per_sqft`/`details.rate_history`; FD/RD deposit terms live in `details` and export uses the effective accrued `current_value_paise`/`invested_paise` as of export; sold rate-driven and sold term-deposit assets export with `current_value_paise: 0` and restore as 0; stocks/mutual funds with units tracking export canonical `units`/`nav_paise` and each `investment_transactions` row carries optional `units`/`nav_paise` snapshots; omitted from older backups) |
 | `loans` | Loans, each with nested `schedule` items, `payments` and `documents` (metadata only) |
 | `insurance_policies` | Policies, each with nested `premiums` and `documents` (metadata only) |
 | `income` | Monthly take-home records (`month`, `owner`, `take_home_paise`) |
@@ -433,7 +433,7 @@ example data.
 | `owners` | **name**, `active` | `name` is required (max 80) and must be unique within the household (case-insensitive, including inactive owners); `active` is `true`/`false` (default `true`). Appends new family members; existing or in-file duplicate names are row errors. |
 
 Optional columns may be omitted from the uploaded header; required columns must be present.
-Every header must be a known column of that module — unknown, duplicate or empty header names
+Every header must be a known column of that module; unknown, duplicate or empty header names
 are rejected. Column order is flexible. Owner/owner-allocation names must match an existing
 family member in the household (case-insensitive; canonical spelling is stored). CSV import
 does not create family members through `assets`/`loans`/`insurance`/`income`; use the `owners`
@@ -458,14 +458,14 @@ curl -sS -b /tmp/wt.cookies \
   "https://localhost:8443/api/v1/import/assets/template.csv" \
   -o assets-template.csv
 
-# Preview (dry-run) — validates everything, writes nothing
+# Preview (dry-run): validates everything, writes nothing
 curl -sS -b /tmp/wt.cookies -X POST \
   "https://localhost:8443/api/v1/import/assets.csv?dry_run=true" \
   -H "Content-Type: text/csv; charset=utf-8" \
   -H "X-CSRF-Token: $(awk '$6 == "wt_csrf" { print $7 }' /tmp/wt.cookies)" \
   --data-binary @assets.csv
 
-# Commit — all rows succeed or none are saved
+# Commit: all rows succeed or none are saved
 curl -sS -b /tmp/wt.cookies -X POST \
   "https://localhost:8443/api/v1/import/assets.csv?dry_run=false" \
   -H "Content-Type: text/csv; charset=utf-8" \
@@ -574,9 +574,9 @@ Example response (`dry_run=true` with one bad row):
 - Duplicate handling: `assets`, `loans`, `insurance`, `valuations`, `loan_payments`,
   `premiums` and `owners` append a new record for every valid row. Assets, loans, insurance
   policies, valuations, payments and premiums have no unique constraint, so importing the same
-  CSV twice duplicates those records — re-importing payments applies balance/schedule side
+  CSV twice duplicates those records (re-importing payments applies balance/schedule side
   effects again, and premiums duplicate history (historical rows still do not advance
-  `next_due_on`) — so preview first. `owners` is the exception: names are unique per
+  `next_due_on`), so preview first. `owners` is the exception: names are unique per
   household, so existing (including inactive) or duplicate in-file owner names are rejected as
   row errors. `income` upserts by `(month, owner)` like the income API: existing rows are
   updated and reported as preview warnings; duplicate `(month, owner)` keys within the same
@@ -625,7 +625,7 @@ Query parameters:
 | Parameter | Values | Default | Notes |
 |---|---|---|---|
 | `mode` | `merge` or `replace` | `merge` | Merge is additive; replace is a destructive full restore |
-| `confirm` | `replace` | — | Required only for `mode=replace`; omitted/mismatched returns `400` |
+| `confirm` | `replace` | - | Required only for `mode=replace`; omitted/mismatched returns `400` |
 
 ```bash
 # Safe additive import (default)
@@ -757,7 +757,7 @@ Response example:
 **Settings → Import & export** is organized into three focused tabs so common actions are not
 buried in one long page:
 
-- **Backup** — two side-by-side export choices explain exactly what is included. **Full backup
+- **Backup:** two side-by-side export choices explain exactly what is included. **Full backup
   (with images & documents)** shows the configured hard-limit explanation and an orphan-upload
   warning (count only) from `GET /api/v1/backup/full/config`. **Download full backup** first
   calls `GET /api/v1/backup/full/status` (preflight checks stored files/content/limits); if
@@ -771,14 +771,14 @@ buried in one long page:
   Preflight failures show clear errors without starting a download. **JSON backup (no media)**
   downloads the compact ledger JSON (attachment metadata only). The owner-only controls are
   disabled for non-owners with an explanatory note.
-- **Restore** — two separate restore cards. **Restore full backup (ZIP)** selects a `.zip`,
+- **Restore:** two separate restore cards. **Restore full backup (ZIP)** selects a `.zip`,
   shows a destructive-replace warning, requires typing exact `REPLACE` and the current account
   password, uploads with progress, shows validation/server errors and reloads household data
   with a summary notice on success. **Import JSON backup (no media)** chooses a `.json` backup
   and picks **Merge** or **Replace**; replace shows a warning and requires typing `replace`.
-  JSON import restores ledger data only — binary images/documents are not restored. On success
+  JSON import restores ledger data only; binary images/documents are not restored. On success
   the page reloads and shows a summary notice.
-- **CSV tools** — **Export CSV** lets you choose a module and download its CSV.
+- **CSV tools:** **Export CSV** lets you choose a module and download its CSV.
   **Import CSV** supports any of the eight supported modules (including valuations, loan
   payments, premiums and family members): choose a module, download its template, select a
   `.csv` file, click **Preview CSV** to run the dry-run, review row counts, warnings and

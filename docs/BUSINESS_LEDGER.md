@@ -9,13 +9,13 @@ features; `docs/LLD.md` §6.6 summarises the same feature.
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | Business value in net worth | **1A** — total capital balance = out-of-pocket investments + reinvested profit − capital withdrawals. There is **no manual valuation** for a business. Profit taken out never sits in capital. |
-| 2 | Recording a profit | **2A** — one profit entry with `amount_paise` = total profit and `reinvested_paise` = amount left in the business; the rest (`amount − reinvested`) is profit taken out. |
-| 3 | Profit split across members | **3A** — one entry per member's share. The business total is the sum of all entries. |
-| 4 | Capital withdrawal | **4A** — separate `capital_withdrawal` entry; reduces that member's capital and cannot take any member's balance below zero. |
-| 5 | Statement views | **5A** — business statement with running balance and member / entry-type / month filters; per-member capital account plus business total; monthly profit history. |
-| 6 | Returns | **6A** — XIRR per business and per member (money-weighted, dated cash flows, terminal capital counted today), total profit, monthly profit, monthly return = month's profit ÷ opening capital, simple return = total profit ÷ out-of-pocket invested. |
-| 7 | Existing business data | **7A** — no real business data existed yet. Migration resets existing business ledger rows and business asset capital/value to 0. |
+| 1 | Business value in net worth | **1A**: total capital balance = out-of-pocket investments + reinvested profit − capital withdrawals. There is **no manual valuation** for a business. Profit taken out never sits in capital. |
+| 2 | Recording a profit | **2A**: one profit entry with `amount_paise` = total profit and `reinvested_paise` = amount left in the business; the rest (`amount − reinvested`) is profit taken out. |
+| 3 | Profit split across members | **3A**: one entry per member's share. The business total is the sum of all entries. |
+| 4 | Capital withdrawal | **4A**: separate `capital_withdrawal` entry; reduces that member's capital and cannot take any member's balance below zero. |
+| 5 | Statement views | **5A**: business statement with running balance and member / entry-type / month filters; per-member capital account plus business total; monthly profit history. |
+| 6 | Returns | **6A**: XIRR per business and per member (money-weighted, dated cash flows, terminal capital counted today), total profit, monthly profit, monthly return = month's profit ÷ opening capital, simple return = total profit ÷ out-of-pocket invested. |
+| 7 | Existing business data | **7A**: no real business data existed yet. Migration resets existing business ledger rows and business asset capital/value to 0. |
 
 Not selected: combined all-business rollup statement (5D) and profit attribution by investment
 tranche (5E). They are not built.
@@ -50,9 +50,9 @@ metadata (name, owner, notes, status) is untouched. Other asset categories are u
 
 | `kind` | User meaning | `invested_paise` | `profit_paise` | `reinvested_paise` | `profit_taken_paise` | `withdrawn_paise` | Capital balance | XIRR cash flow at `on` |
 |---|---|---|---|---|---|---|---|---|
-| `investment` | New out-of-pocket capital in | +amount | — | — | — | — | +amount | −amount (outflow) |
-| `profit` | Profit earned for a member | — | +amount | +reinvested | + (amount − reinvested) | — | +reinvested | +(amount − reinvested) (inflow) if > 0 |
-| `capital_withdrawal` | Member pulls capital out | — | — | — | — | +amount | −amount | +amount (inflow) |
+| `investment` | New out-of-pocket capital in | +amount | - | - | - | - | +amount | −amount (outflow) |
+| `profit` | Profit earned for a member | - | +amount | +reinvested | + (amount − reinvested) | - | +reinvested | +(amount − reinvested) (inflow) if > 0 |
+| `capital_withdrawal` | Member pulls capital out | - | - | - | - | +amount | −amount | +amount (inflow) |
 
 ### 2.3 Derived business asset columns
 
@@ -73,8 +73,8 @@ business cannot be in the future.
 
 Core pure logic lives in:
 
-- `src/wealthtracker/domain/business.py` — `BusinessEntry`, `member_balances`, `summarize_business`.
-- `src/wealthtracker/domain/returns.py` — `xirr` (annualised money-weighted return, ACT/365).
+- `src/wealthtracker/domain/business.py`: `BusinessEntry`, `member_balances`, `summarize_business`.
+- `src/wealthtracker/domain/returns.py`: `xirr` (annualised money-weighted return, ACT/365).
 
 All money is integer paise. Percentages are `Decimal`, formatted half-up to one decimal with
 `format_percent` and returned as strings (e.g. `"5.7%"`), or `null` when undefined.
@@ -83,14 +83,14 @@ All money is integer paise. Percentages are `Decimal`, formatted half-up to one 
 
 For the business overall and for each owner group:
 
-- `total_invested_paise` — sum of `investment` amounts.
-- `total_profit_paise` — sum of `profit` amounts (total profit earned, whether or not reinvested).
-- `total_reinvested_paise` — sum of `reinvested_paise` on profit entries.
-- `total_profit_taken_paise` — `total_profit_paise − total_reinvested_paise`.
-- `total_withdrawn_paise` — sum of `capital_withdrawal` amounts.
-- `capital_balance_paise` — `total_invested_paise + total_reinvested_paise − total_withdrawn_paise`.
-- `simple_return_pct` — `total_profit_paise ÷ total_invested_paise × 100`; `null` if invested ≤ 0.
-- `xirr_pct` — see below.
+- `total_invested_paise`: sum of `investment` amounts.
+- `total_profit_paise`: sum of `profit` amounts (total profit earned, whether or not reinvested).
+- `total_reinvested_paise`: sum of `reinvested_paise` on profit entries.
+- `total_profit_taken_paise`: `total_profit_paise − total_reinvested_paise`.
+- `total_withdrawn_paise`: sum of `capital_withdrawal` amounts.
+- `capital_balance_paise`: `total_invested_paise + total_reinvested_paise − total_withdrawn_paise`.
+- `simple_return_pct`: `total_profit_paise ÷ total_invested_paise × 100`; `null` if invested ≤ 0.
+- `xirr_pct`: see below.
 
 Owner grouping is case-insensitive; display names come from the stored canonical owner name.
 `by_owner` contains only owners with at least one entry (plus `owner: null` for unassigned) and
@@ -265,7 +265,7 @@ Matches the worked example in §7 (paise integers; strings shown as returned):
 XIRR values depend on `as_of = today`; the values above were observed with the server date
 2026-12-25.
 
-## 6. UI (`apps/web/src/pages/AssetDetail.tsx` — `BusinessPanel`)
+## 6. UI (`apps/web/src/pages/AssetDetail.tsx`: `BusinessPanel`)
 
 The business detail page is the **shared business page**: it always shows every member's entries
 and the whole business's totals, even when opened from a member-filtered Assets list or the
@@ -275,7 +275,7 @@ but only the local Member filter inside the panel changes what the statement sho
 For a business asset, the detail page shows:
 
 - **Header summary**: "Capital balance" (instead of "Current value") with the explanation
-  "Capital currently in the business — investments + reinvested profit − withdrawals". There is
+  "Capital currently in the business (investments + reinvested profit − withdrawals)". There is
   no "Last valued" row, no "Update valuation" form and no "Record sale" form. A note explains
   that businesses are closed by withdrawing capital and using Remove to archive.
 - **Business capital account**
@@ -324,10 +324,10 @@ As of 2026-12-25, household with Asha + Priya:
 
 | Date | Entry | Member | Amount | Reinvested | Taken out | Capital after |
 |---|---|---|---|---|---|---|
-| 2026-01-10 | Investment (opening) | Asha | ₹10,00,000 | — | — | ₹10,00,000 |
-| 2026-02-10 | Investment | Priya | ₹25,00,000 | — | — | ₹35,00,000 |
+| 2026-01-10 | Investment (opening) | Asha | ₹10,00,000 | - | - | ₹10,00,000 |
+| 2026-02-10 | Investment | Priya | ₹25,00,000 | - | - | ₹35,00,000 |
 | 2026-06-30 | Profit earned | Asha | ₹2,00,000 total | ₹1,20,000 | ₹80,000 | ₹36,20,000 |
-| 2026-10-15 | Capital withdrawal | Asha | ₹3,00,000 | — | — | ₹33,20,000 |
+| 2026-10-15 | Capital withdrawal | Asha | ₹3,00,000 | - | - | ₹33,20,000 |
 
 Business totals: invested ₹35,00,000; profit earned ₹2,00,000; reinvested ₹1,20,000; taken out
 ₹80,000; withdrawn ₹3,00,000; capital balance ₹33,20,000 (household net worth asset value);
@@ -336,7 +336,7 @@ XIRR 6.6%; simple return 5.7%.
 | Member | Capital balance | Invested | Profit | Reinvested | Taken out | Withdrawn | XIRR | Simple return |
 |---|---|---|---|---|---|---|---|---|
 | Asha | ₹8,20,000 | ₹10,00,000 | ₹2,00,000 | ₹1,20,000 | ₹80,000 | ₹3,00,000 | 23.2% | 20.0% |
-| Priya | ₹25,00,000 | ₹25,00,000 | ₹0 | — | — | — | 0.0% | 0.0% |
+| Priya | ₹25,00,000 | ₹25,00,000 | ₹0 | - | - | - | 0.0% | 0.0% |
 
 Owner-filtered net worth: Asha ₹8,20,000 (business line, share 100.0%, invested ₹10,00,000);
 Priya ₹25,00,000. Editing the profit entry's reinvested amount to ₹1,00,000 changes capital to
@@ -346,17 +346,17 @@ and member tables update from the same summary.
 
 ## 8. Tests
 
-- `tests/unit/domain/test_business.py` — XIRR (one-year 10%, same-day, no sign change/empty),
+- `tests/unit/domain/test_business.py`: XIRR (one-year 10%, same-day, no sign change/empty),
   member balances, totals, by-owner, monthly rows and return % for the worked example.
-- `tests/integration/test_modules_api.py::test_business_capital_account_ledger` — end-to-end
+- `tests/integration/test_modules_api.py::test_business_capital_account_ledger`: end-to-end
   API: business create ignores manual current value, valuation/PATCH value/disposal rejected,
   investments/profits/withdrawals, asset sync, household and owner-filtered net worth, summary
   totals/by-owner/monthly, validation (over-withdrawal, reinvested > profit, reinvested on
   investment, future date), removing opening investment blocked when balance would go negative.
 - `tests/integration/test_modules_api.py::test_business_transactions_per_family_member` and
-  `test_business_investments_profits_and_return` — per-member owner fields and legacy summary
+  `test_business_investments_profits_and_return`: per-member owner fields and legacy summary
   shapes updated to `simple_return_pct`.
-- `tests/integration/test_account_api.py` — owner-filtered net worth for shared assets uses a
+- `tests/integration/test_account_api.py`: owner-filtered net worth for shared assets uses a
   non-business shared asset (business owner value now comes from the ledger).
 - Migration verified on SQLite from `738e274069ca` with seeded business + gold rows: business
   rows cleared, business values reset, gold untouched.

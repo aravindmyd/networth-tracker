@@ -7,7 +7,7 @@ refresh was lower than Indian rates and how to configure the provider.
 
 The previous live refresh used international spot prices (gold-api.com XAU/XAG in USD per troy
 ounce) converted with USD/INR (open.er-api.com). That produces a **landed spot** number with no
-Indian import duty, GST, local premium or making charges — so it was about 17% below the retail
+Indian import duty, GST, local premium or making charges, so it was about 17% below the retail
 gold rate in India and about 29% below the silver rate.
 
 Observed on 25 December 2026:
@@ -113,8 +113,8 @@ Any other provider value raises `unknown metal rate provider`.
   daily 08:00 IST reminders and 09:00 IST recurring monthly investments).
 - `POST /api/v1/metal-rates/refresh` and the Settings button **Refresh live rates now** run the
   same flow immediately.
-- Each refresh stores a new `metal_rates` row (`override=false`, source as above) — including
-  `platinum999_per_gram` when available — and recomputes all active gold/silver assets with
+- Each refresh stores a new `metal_rates` row (`override=false`, source as above), including
+  `platinum999_per_gram` when available, and recomputes all active gold/silver assets with
   `details.grams`/`details.purity` and all active `jewellery` items from their metal/quality/
   weight (see LLD §6.8). Manual overrides (`PUT /metal-rates/override`) accept optional
   `platinum999_per_gram`, create an override row and revalue immediately; an override that omits
@@ -132,18 +132,18 @@ Any other provider value raises `unknown metal rate provider`.
 
 ## 4. Files and tests
 
-- `src/wealthtracker/config.py` — `metal_provider`, `metal_goodreturns_city` (slug
+- `src/wealthtracker/config.py`: `metal_provider`, `metal_goodreturns_city` (slug
   validation/normalisation), `metal_goodreturns_gold_url` / `metal_goodreturns_silver_url` /
   `metal_goodreturns_platinum_url` (explicit overrides, default derived from the city), plus the
   spot URLs.
-- `src/wealthtracker/services/metal_rates.py` — `parse_goodreturns_gold_html`,
+- `src/wealthtracker/services/metal_rates.py`: `parse_goodreturns_gold_html`,
   `parse_goodreturns_silver_html`, `parse_goodreturns_platinum_html`, `_fetch_goodreturns`,
   `_fetch_spot`, `fetch_live_rates`, `rate_source`; `refresh_metal_rates` stores `source=
   rate_source(settings)` and optional platinum.
-- `src/wealthtracker/domain/metals.py` — `rate_for_purity` supports gold, silver (including 800)
+- `src/wealthtracker/domain/metals.py`: `rate_for_purity` supports gold, silver (including 800)
   and platinum (999/950/900 derived), `jewellery_purity` maps jewellery qualities to purity.
 - `.env.example` documents the new variables.
-- `tests/integration/test_metals_service.py` and `tests/integration/test_jewellery_rates.py` —
+- `tests/integration/test_metals_service.py` and `tests/integration/test_jewellery_rates.py`:
   GoodReturns intro/table parsing, silver per-kg fallback, derived 22K/18K, platinum optional
   fetch tolerance and parsing, unparseable pages, city validation/normalisation and URL
   derivation, overrides, source labels, unknown provider rejection, refresh + revalue of
@@ -152,7 +152,7 @@ Any other provider value raises `unknown metal rate provider`.
 - Live verification on 25 Dec 2026:
   `fetch_live_rates(Settings())` returned `gold24k_per_gram=12726.00`,
   `gold22k_per_gram=11665.00`, `gold18k_per_gram=9545.00`, `silver999_per_gram=165.00`,
-  `source="goodreturns.in Chennai"` — matching the GoodReturns Chennai pages.
+  `source="goodreturns.in Chennai"`, matching the GoodReturns Chennai pages.
 
 ## 5. Known limits
 

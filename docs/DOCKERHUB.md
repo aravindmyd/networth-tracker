@@ -1,21 +1,21 @@
 # Wealth Tracker
 
-Wealth Tracker is a free, open-source, self-hosted household finance ledger for Indian families. Track your family's net worth, assets, loans, insurance, investments, income, gold/silver/jewellery, documents and more in one private place you control — with a REST API, an OAuth 2.1 MCP server for AI assistants, and an installable mobile-friendly web app.
+Wealth Tracker is a free, open-source, self-hosted household finance ledger for Indian families. Track your family's net worth, assets, loans, insurance, investments, income, gold/silver/jewellery, documents and more in one private place you control, with a REST API, an OAuth 2.1 MCP server for AI assistants, and an installable mobile-friendly web app.
 
 **Source, full documentation and issues:** <https://github.com/aravindmyd/networth-tracker>
 
 ## Highlights
 
-- **Household net worth dashboard** — assets, liabilities, invested capital, monthly EMI ratio, income, month-end comparisons and portfolio XIRR.
-- **Assets** — real estate, stocks, mutual funds, NPS, EPF, fixed/recurring deposits, gold, silver, jewellery, bank, cash and more; valuations, owner shares, gain/loss, archive/restore and XIRR.
-- **Loans** — EMI schedules, payments, prepayments, reduce-tenure/reduce-EMI recasts, gold-loan simple interest and closing.
-- **Insurance & income** — policies by owner, premiums, renewal reminders and monthly take-home income per family member.
-- **Business & investments** — capital-account ledgers, per-member sub-ledgers, XIRR and recurring monthly investment plans.
-- **Private uploads** — images on assets and PDF/JPEG/PNG/WebP/plain-text documents on assets, loans and insurance policies, stored on a separate uploads volume.
-- **Family views** — ownership splits, combined custom views and per-owner filters.
-- **Import & export** — versioned JSON backup/restore, CSV exports and template-based CSV import; host backup/restore scripts for PostgreSQL and uploads.
-- **Automation & AI** — reminders and notifications, optional email digests, installable PWA shell, scoped REST agent tokens and an OAuth 2.1 MCP server.
-- **Security-focused** — Argon2id passwords, HttpOnly/SameSite cookies, CSRF/Origin checks, rate limiting, strict security headers and HTTPS via Caddy.
+- **Household net worth dashboard:** assets, liabilities, invested capital, monthly EMI ratio, income, month-end comparisons and portfolio XIRR.
+- **Assets:** real estate, stocks, mutual funds, NPS, EPF, fixed/recurring deposits, gold, silver, jewellery, bank, cash and more; valuations, owner shares, gain/loss, archive/restore and XIRR.
+- **Loans:** EMI schedules, payments, prepayments, reduce-tenure/reduce-EMI recasts, gold-loan simple interest and closing.
+- **Insurance & income:** policies by owner, premiums, renewal reminders and monthly take-home income per family member.
+- **Business & investments:** capital-account ledgers, per-member sub-ledgers, XIRR and recurring monthly investment plans.
+- **Private uploads:** images on assets and PDF/JPEG/PNG/WebP/plain-text documents on assets, loans and insurance policies, stored on a separate uploads volume.
+- **Family views:** ownership splits, combined custom views and per-owner filters.
+- **Import & export:** versioned JSON backup/restore, CSV exports and template-based CSV import; host backup/restore scripts for PostgreSQL and uploads.
+- **Automation & AI:** reminders and notifications, optional email digests, installable PWA shell, scoped REST agent tokens and an OAuth 2.1 MCP server.
+- **Security-focused:** Argon2id passwords, HttpOnly/SameSite cookies, CSRF/Origin checks, rate limiting, strict security headers and HTTPS via Caddy.
 
 ## Quick start
 
@@ -57,4 +57,4 @@ Images contain the application only. Household data lives in PostgreSQL and the 
 
 ## License
 
-MIT — see <https://github.com/aravindmyd/networth-tracker/blob/main/LICENSE>.
+MIT; see <https://github.com/aravindmyd/networth-tracker/blob/main/LICENSE>.

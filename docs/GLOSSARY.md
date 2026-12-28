@@ -6,7 +6,7 @@ consistently in UI copy and documentation.
 | Term | Meaning | Where it appears | API / DB identifier (unchanged) |
 |---|---|---|---|
 | **Household** | The shared ledger / workspace whose assets, loans, insurance policies, businesses, income and reports are tracked together. | Registration, Settings → Household details, topbar filter option meaning “all family members + unassigned”. | `household_id` |
-| **Household-wide** | Data or pages that ignore the topbar family-member filter and always show the full household. | History, Settings, Dashboard activity feed, scope banner. | — |
+| **Household-wide** | Data or pages that ignore the topbar family-member filter and always show the full household. | History, Settings, Dashboard activity feed, scope banner. | - |
 | **Family member** *(allocation owner)* | A person (or **“Joint”**) to whom assets, loans, policies, business capital or monthly income can be allocated. **Does not need a login account.** | Settings → Family members, topbar filter, asset/loan/insurance/business forms, ownership splits. | `owner`, `owner_allocations` |
 | **Custom view** | A saved group of family members for combined net worth, assets, loans and insurance. | Settings → Custom views, topbar filter. | `view_id` |
 | **Login account** | A person who can sign in to the app and share the household ledger. | Settings → Members & access, invites, sessions. | `users` |

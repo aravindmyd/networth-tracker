@@ -1,4 +1,4 @@
-# Wealth Tracker — Tech Stack
+# Wealth Tracker: Tech Stack
 
 Chosen technologies and current implementation notes.
 

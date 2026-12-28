@@ -10,11 +10,11 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
 | # | Question | Decision |
 |---|---|---|
 | N1 | Retirement category | Remove "Retirement and FI"; add **NPS** and **EPF** as separate categories (not one combined category). Existing `retirement` assets are migrated to `nps` so no data is lost. |
-| N2 | Ledger entry types | **A** — monthly investment, redemption and value update (interest/market growth). Statement shows Date, Type, Amount, Invested, Value after and Note; the running value reconciles to the current value. |
-| N3 | Redemption | **A** — partial or full, any amount up to the value available on that date. Value drops by the redeemed amount; invested cost is reduced proportionally; realised gain/loss is tracked; contributions can continue afterwards. |
+| N2 | Ledger entry types | **A**: monthly investment, redemption and value update (interest/market growth). Statement shows Date, Type, Amount, Invested, Value after and Note; the running value reconciles to the current value. |
+| N3 | Redemption | **A**: partial or full, any amount up to the value available on that date. Value drops by the redeemed amount; invested cost is reduced proportionally; realised gain/loss is tracked; contributions can continue afterwards. |
 | N4 | Monthly investment UX | **A**: manual "Add ledger entry" form each month; date defaults to today and any non-future date works; entries can be edited or removed. The optional fixed monthly plan also supports manual one-click and scheduled monthly creation (N7). |
-| N5 | Scope | **B** — **NPS, EPF, Stocks and Mutual funds** all use this ledger. Gold/silver, real estate, bank, cash, other and business do not. (Business keeps its own capital-account ledger in `docs/BUSINESS_LEDGER.md`.) |
-| N6 | Returns shown | **A** — current value, invested, gain, XIRR and simple return, plus a statement filtered by entry type and month. |
+| N5 | Scope | **B**: **NPS, EPF, Stocks and Mutual funds** all use this ledger. Gold/silver, real estate, bank, cash, other and business do not. (Business keeps its own capital-account ledger in `docs/BUSINESS_LEDGER.md`.) |
+| N6 | Returns shown | **A**: current value, invested, gain, XIRR and simple return, plus a statement filtered by entry type and month. |
 | N7 | Recurring monthly automation (issue #25) | Automate the existing optional `monthly_investment_paise` plan. A daily 09:00 IST scheduler job creates one current-month contribution per active ledger asset per business month (Asia/Kolkata), using the existing `investment_transactions` row and an `activity_events` dedupe marker (no migration). Manual one-click/edits remain; an existing `"Monthly investment"` entry or a previously auto-processed month is never duplicated. Missed closed months are skipped, not backfilled. |
 | N8 | Per-member sub-ledgers (issue #39) | Derived **on read** from the existing ledger plus the asset's current validated `owner_allocations`; no new table/column/migration. Historical flows are scaled by the current split (the same semantics as owner-filtered net worth/asset-list scaling); Unassigned `{}` has no member ledgers while the household ledger is unchanged; member XIRR uses scaled dated flows and reports flow-count/coverage honestly. |
 | N9 | Stocks/MF units + NAV (issue #32) | Optional asset-level `assets.units` Decimal(20,6) and `assets.nav_paise` Decimal(20,4) for `stocks`/`mutual_funds`; value = `round_half_up(units × nav_paise)` in paise. Units/NAV updates append a normal `value_update` ledger row carrying the snapshot, so existing contributions/redemptions/cost basis/XIRR/monthly plans/ownership/export-import keep working; legacy rupee-only assets keep NULL columns and unchanged values. |
@@ -373,7 +373,7 @@ Example response (`GET /assets/{id}/investment`):
 
 (XIRR depends on the server date; the value above was observed with 2026-12-25.)
 
-## 5. UI (`apps/web/src/pages/Assets.tsx` / `AssetDetail.tsx` — `InvestmentPanel`)
+## 5. UI (`apps/web/src/pages/Assets.tsx` / `AssetDetail.tsx`: `InvestmentPanel`)
 
 - **Add asset**: categories NPS, EPF, Stocks, Mutual funds. Fields: Name, Owner, Opening
   contribution (₹), optional Current value (₹) (blank = same as opening; a different amount
@@ -489,7 +489,7 @@ For NPS/EPF/stocks/mutual funds, an optional fixed monthly amount can be saved o
   above the statement with a status pill (`Pending`, `Recorded`, `Auto-recorded`, `Paused`,
   `Skipped this month`). With no amount it shows "Set amount"; clicking reveals
   `#investment-monthly-amount` and "Save monthly amount". With an amount it shows `₹X per
-  month`, a "Change amount" link, and — when the state is `pending` and the asset is active —
+  month`, a "Change amount" link, and (when the state is `pending` and the asset is active)
   a primary button **Invest ₹X for <Month>** (e.g. "Invest ₹2,000 for December 2026"). Clicking
   opens an inline confirmation box ("Record ₹2,000 as an investment in NPS Tier 1 dated today
   (25/12/2026)?"); confirming posts a normal `POST /assets/{id}/investment-transactions`
@@ -540,14 +540,14 @@ opening value update (+₹6,000, value after ₹36,000).
 
 ## 7. Tests
 
-- `tests/integration/test_convenience_api.py::test_monthly_investment_setting_and_contribution` —
+- `tests/integration/test_convenience_api.py::test_monthly_investment_setting_and_contribution`:
   monthly amount PATCH/create/validation (negative, non-ledger rejected, 0 clears), NPS quick
   contribution as a normal investment transaction updates contributions/value and persists the
   monthly setting.
-- `tests/integration/test_metals_service.py::test_background_jobs_are_scheduled_in_kolkata_time` —
+- `tests/integration/test_metals_service.py::test_background_jobs_are_scheduled_in_kolkata_time`:
   asserts `monthly_investments` is registered at 09:00 Asia/Kolkata alongside the unchanged
   existing jobs.
-- `tests/integration/test_monthly_investments.py` — fixed-date/Asia-Kolkata month-boundary
+- `tests/integration/test_monthly_investments.py`: fixed-date/Asia-Kolkata month-boundary
   handling, idempotent reruns, manual one-click respect, manual-note variants not suppressing
   the plan, catch-up within the current month (including after a same-month value update) and
   skipped missed closed months, auto-entry note-edit skip / amount-edit auto retention /
@@ -557,10 +557,10 @@ opening value update (+₹6,000, value after ₹36,000).
   savepoint rollback, household commit-failure rollback and run-summary counts, redemption
   interaction, audit markers/fingerprints, API `monthly_plan` states, PostgreSQL household
   lock SQL and non-raising scheduler wrapper.
-- `tests/unit/domain/test_investments.py` — replay rows/running balances, proportional cost
+- `tests/unit/domain/test_investments.py`: replay rows/running balances, proportional cost
   basis (including rounding and loss), full redemption, value-update-only holding, XIRR 10%
   one-year, redemption exceeding available value, invalid kinds/amounts.
-- `tests/integration/test_capital_and_owners_api.py` —
+- `tests/integration/test_capital_and_owners_api.py`:
   `test_investment_ledger_nps_contributions_redemption_and_value_update` (opening entries,
   contribution, value update, redemption, asset sync, net worth, validation, blocked
   valuation/disposal/PATCH, edit recompute, invalid edit, remove recompute, blocked removal,
@@ -576,7 +576,7 @@ opening value update (+₹6,000, value after ₹36,000).
   seven-owner/larger rounding sequences and fractional share formatting (`99.99%`/`0.01%`,
   `100.04%`).
 - `tests/unit/domain/test_units_nav.py` (5 unit tests, including shared boundary vectors) and
-  `tests/integration/test_units_nav_api.py` (10 integration tests) — pair/precision/bounds/
+  `tests/integration/test_units_nav_api.py` (10 integration tests): pair/precision/bounds/
   exact 60-digit half-up rounding, create/update/history/audit/ledger+XIRR interaction, replay
   rejection for backdated low valuations, removal/fallback to legacy, contribution/redemption
   behavior, tenant/CSRF/bearer scope/agent audit + MCP serializer/tool contract, JSON/CSV
@@ -586,11 +586,11 @@ opening value update (+₹6,000, value after ₹36,000).
 - `tests/integration/test_oauth_mcp.py` MCP runtime test covers `record_units_nav` scopes,
   invalid input, replay rejection, not-found/cross-household, and agent audit attribution.
 - `tests/integration/test_asset_units_nav_migration.py` (4 tests) and
-  `apps/web/tests/investmentUnits.test.mjs` (5 Node tests, `npm run test:units`) — migration
+  `apps/web/tests/investmentUnits.test.mjs` (5 Node tests, `npm run test:units`): migration
   fresh upgrade/downgrade/re-upgrade, existing-data preservation/NULL backfill, SQLite exact
   text type/storage + cast CHECK enforcement, DDL compile + PostgreSQL offline SQL, and exact
   frontend BigInt preview/input formatting + shared boundary vector parity.
-- `tests/integration/test_investment_member_ledgers_api.py` — API auth/household isolation/
+- `tests/integration/test_investment_member_ledgers_api.py`: API auth/household isolation/
   validation for the member-ledger endpoints, 60/40 reconciliation/history/owner filter/
   ownership-change rescaling/Unassigned household preservation, three-owner rounding +
   inactive owner + archived asset, zero-history/gift/full-redemption states, JSON/CSV export/

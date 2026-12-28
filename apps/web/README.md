@@ -11,7 +11,7 @@ Start the backend first (from the repository root). The easiest way is `just dev
 which starts both the API and this Vite dev server.
 
 ```sh
-# terminal 1 (repo root) — backend on :8000
+# terminal 1 (repo root): backend on :8000
 uv run uvicorn wealthtracker.main:app --reload --host 0.0.0.0 --port 8000
 
 # terminal 2 (apps/web)
@@ -51,31 +51,31 @@ npm run preview     # serve dist/ on :4173 with API/MCP proxy
 
 ## Layout
 
-- `openapi.json` — committed FastAPI OpenAPI schema snapshot (`scripts/export_openapi.py`)
-- `src/generated/api.ts` — generated TypeScript data contracts (`npm run generate:api`; do not edit)
-- `src/api.ts` — typed fetch wrapper, CSRF header, 401 handler and aliases to generated API types
-- `src/auth.tsx` — AuthContext (`user`, `login`, `register`, `logout`, `refresh`) and
+- `openapi.json`: committed FastAPI OpenAPI schema snapshot (`scripts/export_openapi.py`)
+- `src/generated/api.ts`: generated TypeScript data contracts (`npm run generate:api`; do not edit)
+- `src/api.ts`: typed fetch wrapper, CSRF header, 401 handler and aliases to generated API types
+- `src/auth.tsx`: AuthContext (`user`, `login`, `register`, `logout`, `refresh`) and
   `RequireAuth` route guard
-- `src/ownerFilter.tsx` — persisted global Household/member/custom-view selection
-- `src/format.ts` — `formatInr`, `formatCompact`, `formatPercent`, dates and rupee parsing
-- `src/labels.ts`, `src/metals.ts` — display labels and metal/purity helpers
-- `src/assetSummary.ts` — Assets filter/search, signed gain/loss and XIRR card helpers
-- `src/deposits.ts` — FD/RD deposit preview/validation helpers (BigInt fixed-point mirroring the backend)
-- `src/useApi.ts` — small loading/error/reload hook
-- `src/components/` — shell (`Layout`), chart, activity feed, `ErrorBoundary`, `OfflineNotice`,
+- `src/ownerFilter.tsx`: persisted global Household/member/custom-view selection
+- `src/format.ts`: `formatInr`, `formatCompact`, `formatPercent`, dates and rupee parsing
+- `src/labels.ts`, `src/metals.ts`: display labels and metal/purity helpers
+- `src/assetSummary.ts`: Assets filter/search, signed gain/loss and XIRR card helpers
+- `src/deposits.ts`: FD/RD deposit preview/validation helpers (BigInt fixed-point mirroring the backend)
+- `src/useApi.ts`: small loading/error/reload hook
+- `src/components/`: shell (`Layout`), chart, activity feed, `ErrorBoundary`, `OfflineNotice`,
   metal/deposit fields, shared UI primitives
-- `src/invite.ts` — pure invite-link/token/email-summary/accept-form helpers
-- `src/components/MembersAccess.tsx` — Settings → Members & access owner invite/user/role/session UI (read-only note for members)
-- `src/pages/` — Login, Register, ForgotPassword, ResetPassword, AcceptInvite, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
+- `src/invite.ts`: pure invite-link/token/email-summary/accept-form helpers
+- `src/components/MembersAccess.tsx`: Settings → Members & access owner invite/user/role/session UI (read-only note for members)
+- `src/pages/`: Login, Register, ForgotPassword, ResetPassword, AcceptInvite, Dashboard, Assets, AssetDetail, Loans, LoanDetail,
   Insurance, Businesses, BusinessDetail, History, Notifications, Settings (members & access, owners, views, income, metal
   override, sessions, change password, agent access), OAuthConsent
-- `src/styles.css` + `src/theme.css` — base primitives and the active clean theme (see
+- `src/styles.css` + `src/theme.css`: base primitives and the active clean theme (see
   [`docs/DESIGN_GUIDE.md`](../../docs/DESIGN_GUIDE.md))
-- `public/` — PWA manifest, icons, `offline.html` and plain-JS `sw.js` template (copied to `dist/`)
-- `scripts/stamp-service-worker.mjs` — stamps `dist/sw.js` with a deterministic build hash
-- `scripts/run-e2e.mjs` — builds the SPA, starts FastAPI on a free loopback port with temp SQLite/uploads and runs Playwright, then cleans up
-- `scripts/generate-api.mjs` — regenerates/checks `openapi.json`-derived contracts with `swagger-typescript-api`
-- `playwright.config.ts` + `e2e/` — Playwright config/fixtures and specs (`setup`, desktop `chromium`, `mobile-chromium`); auth state/reports/traces are gitignored
+- `public/`: PWA manifest, icons, `offline.html` and plain-JS `sw.js` template (copied to `dist/`)
+- `scripts/stamp-service-worker.mjs`: stamps `dist/sw.js` with a deterministic build hash
+- `scripts/run-e2e.mjs`: builds the SPA, starts FastAPI on a free loopback port with temp SQLite/uploads and runs Playwright, then cleans up
+- `scripts/generate-api.mjs`: regenerates/checks `openapi.json`-derived contracts with `swagger-typescript-api`
+- `playwright.config.ts` + `e2e/`: Playwright config/fixtures and specs (`setup`, desktop `chromium`, `mobile-chromium`); auth state/reports/traces are gitignored
 - `tests/`: Node navigation, service-worker, chart, donut, real-estate, asset-class, member-ledger, asset-summary, deposit, full-backup helper, API-contract, invite and PWA metadata/CSS tests (`npm test` runs all); `tests/types/apiContract.ts` is a compile-time enum/nullability/dictionary/full-backup guard included by `tsconfig.json`
 
 ## Browser E2E

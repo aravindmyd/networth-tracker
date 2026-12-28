@@ -58,14 +58,14 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 - Sliding-window limiter (`auth/rate_limit.py`) keyed by client IP + lowercased email: after
   `WT_AUTH_MAX_LOGIN_ATTEMPTS` (default 5) failed logins within
   `WT_AUTH_LOGIN_WINDOW_SECONDS` (default 300), further attempts get HTTP 429 with
-  `Retry-After` — even with the correct password until the window clears. Successful login
+  `Retry-After`, even with the correct password until the window clears. Successful login
   clears the key. Unknown-user attempts consume the same limit (no enumeration advantage).
 - **Shared store:** set `WT_RATE_LIMIT_REDIS_URL` (Redis/Redis-compatible, `redis://` or
   `rediss://`, optional numeric DB path 0–65535, no query/fragment; credentials stored as a
   `SecretStr` and never logged) to share counters across multiple workers/instances. The
   store uses one atomic Lua sliding-window operation per attempt (no check-then-record race)
   and takes window timestamps from **Redis `TIME`**, so individual worker/app clock skew
-  cannot over-block, prune early or bypass limits — keep the Redis server clock synchronized
+  cannot over-block, prune early or bypass limits; keep the Redis server clock synchronized
   (NTP). Keys are namespaced by prefix + limiter name + SHA-256 digest of the client identity
   with TTL cleanup. `WT_RATE_LIMIT_REDIS_PREFIX` namespaces keys and
   `WT_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` bounds connect/read/script time. Compose caps Redis
@@ -349,7 +349,7 @@ local development runs over plain HTTP. That is expected and is not by itself a 
 - In production, a strict `Content-Security-Policy` is sent: `default-src 'self'; script-src
   'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;
   connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';
-  object-src 'none'` — except `/api/v1/backup/full`,
+  object-src 'none'`, except `/api/v1/backup/full`,
   where only `frame-ancestors` changes to `'self'` (an existing CSP header's other directives
   are preserved). (In development the CSP is omitted so Vite HMR works.)
 - `/api/*`, `/mcp*`, `/oauth*`, `/.well-known/oauth-*`, `/health` and `/ready` are forced
@@ -413,7 +413,7 @@ local development runs over plain HTTP. That is expected and is not by itself a 
   streaming responses are not wrapped. All still include `X-Request-ID`.
 - **5xx responses never expose internals:** unhandled exceptions and any explicit >=500
   result return only `message: "Internal server error"`, `details: null` and the request ID
-  (REST code by status, OAuth `server_error`, MCP `{"detail":"Internal server error"}`) —
+  (REST code by status, OAuth `server_error`, MCP `{"detail":"Internal server error"}`)
   never exception text, tracebacks, SQL, request bodies, query strings or secrets. Error
   logs are structured and server-side: `request_id`, `status`, `code`, safe `path` (no query
   string; spaces/controls/U+2028/U+2029/quotes/`=` percent-encoded and length capped at 256
@@ -715,7 +715,7 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
   (e.g. `/hooks/@team`) is allowed, userinfo is not. HTTPS private LAN targets remain
   allowed for self-hosted receivers (operator-owned egress). Events
   contain only app/environment/timestamp/request_id/method/path (query stripped)/status and
-  the exception class name — never request bodies, headers, cookies, query strings,
+  the exception class name, never request bodies, headers, cookies, query strings,
   exception messages or tracebacks. Both configured targets share **one overall
   `WT_ERROR_TRACKING_TIMEOUT_SECONDS` deadline** (0.1–10, default 2); the hook is awaited on
   the 500 path (not background-queued) so the response can be delayed by at most that
@@ -833,7 +833,7 @@ Secure cookies are forced on in production regardless of `WT_SESSION_COOKIE_SECU
     report and the exit code are limited to the gated HIGH/CRITICAL range (lower-severity
     findings are not represented in SARIF). In the initial CI run on PR #4, Trivy scanned
     successfully and reported only MEDIUM/LOW findings (`pip 25.0.1` and `rsa 0.9.10` in the
-    bundled `uv` binary), with no HIGH/CRITICAL findings — this is not a clean
+    bundled `uv` binary), with no HIGH/CRITICAL findings (this is not a clean
     full-severity report. When Trivy produces SARIF (including when it exits non-zero on
     findings), it is always stored as the `trivy-sarif` workflow artifact; if Trivy fails
     before producing SARIF, no SARIF artifact is uploaded. GitHub Code Scanning ingestion is
@@ -1000,10 +1000,10 @@ Portable full backups (`GET /api/v1/backup/full`, `GET /api/v1/backup/full/confi
   copies do not hold a transaction), while DB rows/flushes/commit run in one transaction.
   Pre-commit validation/file-install failures roll back the DB, remove only newly installed
   files, and leave existing household rows/old files and other households' files intact; old
-  files are removed only after a confirmed commit. **Any `commit()` exception** — including
+  files are removed only after a confirmed commit. **Any `commit()` exception** (including
   real DBAPI commit failures that may occur after the server processed COMMIT (where
   SQLAlchemy may still report an active transaction), lost acknowledgements, connection
-  errors, rollback failures, and probe errors — is treated as ambiguous; session transaction
+  errors, rollback failures, and probe errors) is treated as ambiguous; session transaction
   state is never used as proof of rollback. A fresh DB session is probed up to 4 times with
   a short bounded wait: a positive committed observation keeps new files and treats the
   restore as successful; if the probe never positively confirms committed (including no-row
@@ -1197,10 +1197,10 @@ and backend-path detection; packaging/CLI tests cover the example env file and m
   external monitoring, off-host backup copy/rotation/verification and any staging/public
   deployment target remain operational responsibilities. Automated browser E2E in CI is
   built (Playwright suite in `.github/workflows/ci.yml` `e2e` job; temporary SQLite, no live
-  network/email) — keep it passing when changing auth UI/CSRF/cookie behavior.
+  network/email); keep it passing when changing auth UI/CSRF/cookie behavior.
 - Enable Dependabot alerts/security updates and optional Code Scanning/GitHub Advanced
   Security in repository settings (config/workflow are committed; Code Scanning ingestion
   remains disabled until enabled and `ENABLE_CODE_SCANNING=true` is set).
 - Password hashes remain the only credential store; there is no MFA yet. Database backups
   (`scripts/backup.sh`) exist but are manual/scheduled by the operator and contain sensitive
-  financial data — store them encrypted and off-host, and protect `.env` secrets separately.
+  financial data; store them encrypted and off-host, and protect `.env` secrets separately.

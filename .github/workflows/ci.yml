@@ -44,6 +44,13 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
+      - name: Check for prose em dashes
+        working-directory: .
+        run: |
+          if grep -rnE ' —|— ' apps/web/src/ docs/ README.md apps/web/README.md apps/web/index.html; then
+            echo "Prose em dashes found above; use commas, colons, periods, or parentheses instead."
+            exit 1
+          fi
       - run: npm run check:api:types
       - run: npm run typecheck
       - run: npm test

@@ -37,7 +37,7 @@ ts=2026-12-27T05:41:57.422519Z level=INFO logger=wealthtracker.access request_id
   injector (`RequestContextMiddleware`). `errors.py` uses the same resolver/context for REST
   error envelopes (`error.request_id`), and #47's `RequestObservabilityMiddleware` is a thin
   subclass that only emits the access-log line (no second ContextVar or header injection).
-- Every HTTP response — including redirects, 401/403/404/413/422/429 and handled 500s —
+- Every HTTP response (including redirects, 401/403/404/413/422/429 and handled 500s)
   echoes the resolved id in `X-Request-ID` (exactly one header).
 - The id is available as a context variable (`wealthtracker.request_context.get_request_id()`,
   re-exported by `observability`) and as `request.state.request_id`
@@ -168,7 +168,7 @@ reported to the optional tracking hook with the same `request_id` and only:
 
 - `event: "unhandled_error"`, `timestamp`, `app`, `environment`
 - `request_id`, `method`, `path` (query/fragment stripped), `status: 500`
-- `error_type` (class name only — never the exception message, traceback, request body,
+- `error_type` (class name only; never the exception message, traceback, request body,
   headers, cookies or query string)
 
 REST `/api/v1` responses remain the #28 structured envelope
@@ -208,7 +208,7 @@ Set `WT_ALERT_WEBHOOK_URL` to a generic HTTPS (or loopback HTTP for local dev) J
   loopback (`localhost`/`127.0.0.1`/`[::1]`), userinfo/port/empty-port rules and
   2048-char URL / 253-char host / 63-char label limits match the Python branch; the one
   documented difference is that the no-Python fallback supports only bracket `[::1]` IPv6
-  and rejects other IPv6 literals (private/public) — use Python or a hostname for IPv6
+  and rejects other IPv6 literals (private/public); use Python or a hostname for IPv6
   literal receivers. The URL is never printed
   and is passed to `curl` via a private mode-600 `--config` file (not process arguments);
   JSON payload fields are properly escaped (quotes, backslashes, control newlines). Host timeout must be
@@ -255,7 +255,7 @@ directory with fresh secrets and a unique Compose project name, so it does not t
    verifies the post-backup asset is gone, the pre-backup asset and uploaded document
    metadata survive, and the restored document content matches.
 6. Always attempts teardown (`docker compose -p <project> down -v --remove-orphans`, with
-   the explicit `-p` project on every Compose call) before removing the temp directory — even
+   the explicit `-p` project on every Compose call) before removing the temp directory, even
    when `docker compose up` fails partway; prints recent app/db logs on failure. Only after
    that attempt does it delete the temp directory. If the `down` attempt itself fails, cleanup
    retains the temp directory and prints the project + path for manual cleanup instead of

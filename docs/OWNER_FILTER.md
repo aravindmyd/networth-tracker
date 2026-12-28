@@ -113,23 +113,23 @@ both household (`owner` absent/blank) and member views.
 
 ## 5. Frontend files
 
-- `apps/web/src/ownerFilter.tsx` — `OwnerFilterProvider` + `useOwnerFilter()`; fetches owners,
+- `apps/web/src/ownerFilter.tsx`: `OwnerFilterProvider` + `useOwnerFilter()`; fetches owners,
   persists selection per household, listens for `wt:owners-changed`, falls back to Household for
   inactive members.
-- `apps/web/src/App.tsx` — wraps `Layout` with `OwnerFilterProvider` inside `RequireAuth`.
-- `apps/web/src/components/Layout.tsx` — `OwnerBar` (Tabs) above `Outlet`.
-- `apps/web/src/pages/Dashboard.tsx` — reads global owner; loads net worth/loans/sold/active
+- `apps/web/src/App.tsx`: wraps `Layout` with `OwnerFilterProvider` inside `RequireAuth`.
+- `apps/web/src/components/Layout.tsx`: `OwnerBar` (Tabs) above `Outlet`.
+- `apps/web/src/pages/Dashboard.tsx`: reads global owner; loads net worth/loans/sold/active
   assets with `owner`; no local tabs; Businesses section.
-- `apps/web/src/pages/Assets.tsx` — `listAssets(status, owner)`, owner-aware subtitle, Add asset
+- `apps/web/src/pages/Assets.tsx`: `listAssets(status, owner)`, owner-aware subtitle, Add asset
   form `defaultOwner`.
-- `apps/web/src/pages/Loans.tsx` — `listLoans('all', owner)`, stats/subtitle from filtered loans,
+- `apps/web/src/pages/Loans.tsx`: `listLoans('all', owner)`, stats/subtitle from filtered loans,
   Add loan form `defaultOwner`.
-- `apps/web/src/pages/Insurance.tsx` — `listPolicies('all', owner)`, owner select in Add/Edit
+- `apps/web/src/pages/Insurance.tsx`: `listPolicies('all', owner)`, owner select in Add/Edit
   policy, owner in list meta, empty copy for member with no policies, `defaultOwner`.
-- `apps/web/src/pages/History.tsx` — household-level note when a member filter is active.
-- `apps/web/src/pages/Settings.tsx` — copy updated (owners appear in the global selector; no
+- `apps/web/src/pages/History.tsx`: household-level note when a member filter is active.
+- `apps/web/src/pages/Settings.tsx`: copy updated (owners appear in the global selector; no
   filtering of settings). Owner/income forms reload on `wt:owners-changed`.
-- `apps/web/src/api.ts` — `listAssets(status, owner?)`, `listLoans(status, owner?)`,
+- `apps/web/src/api.ts`: `listAssets(status, owner?)`, `listLoans(status, owner?)`,
   `listPolicies(status, owner?)`; Policy types include `owner`.
 
 ## 6. Tests and verification

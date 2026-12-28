@@ -1,6 +1,6 @@
 # Wealth Tracker
 
-**Wealth Tracker** is a free, open-source, self-hosted household net-worth ledger for Indian families. Track assets, loans, insurance, gold & silver, business capital and investments in one private place you control — with a REST API and an MCP server for AI assistants.
+**Wealth Tracker** is a free, open-source, self-hosted household net-worth ledger for Indian families. Track assets, loans, insurance, gold & silver, business capital and investments in one private place you control, with a REST API and an MCP server for AI assistants.
 
 [![CI](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/aravindmyd/networth-tracker/actions/workflows/ci.yml)
 [![Docker Pulls](https://img.shields.io/docker/pulls/aravindmdy/wealth-tracker?logo=docker&logoColor=white)](https://hub.docker.com/r/aravindmdy/wealth-tracker)
@@ -12,15 +12,15 @@
 
 ## Features
 
-- **Household net worth & XIRR** — track assets, liabilities, invested capital, monthly EMI ratio, income, allocation and money-weighted portfolio XIRR with automatic month-end snapshots.
-- **Assets, jewellery & deposits** — real estate, stocks, mutual funds, NPS, EPF, FD/RD (with accrual & maturity calculations), gold, silver, cash and jewellery valued from daily Indian metal rates, with photos and valuations.
-- **Loans, insurance & income** — EMI schedules, prepayments/recasts, gold-loan simple interest, insurance policies with renewal reminders, and monthly take-home income per member.
-- **Business & investment ledgers** — capital-account profit/withdrawal ledgers, per-member sub-ledgers, XIRR, statements and optional recurring monthly investment plans, plus optional **units + NAV per unit** tracking for stocks/mutual funds with valuation-snapshot history.
-- **Family logins & custom views** — invite family members with separate logins and roles (owner/member), split ownership percentages, and save combined views like "Me + Spouse".
-- **Private attachments & portable backups** — private document attachments (PDF/images/text), per-household full backup ZIP (ledger + media), JSON backup/restore, CSV exports and template-based CSV imports.
-- **AI assistants & reminders** — built-in [MCP server](docs/MCP_SERVER.md) with OAuth 2.1 (plus optional static token), scoped REST agent tokens, and daily in-app reminders with optional email digests.
-- **Security & PWA** — Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF/Origin checks, rate limiting, strict CSP, HTTPS via Caddy and an installable responsive web app.
-- **Operations & observability** — structured key=value/JSON logs with shared `X-Request-ID` correlation, `/health` liveness + `/ready` DB/rate-limit readiness probes, optional Sentry-compatible/generic-webhook error tracking, alert webhooks for failed jobs/backups/restores, repeatable Compose smoke + backup/restore validation, and PostgreSQL major-upgrade docs.
+- **Household net worth & XIRR:** track assets, liabilities, invested capital, monthly EMI ratio, income, allocation and money-weighted portfolio XIRR with automatic month-end snapshots.
+- **Assets, jewellery & deposits:** real estate, stocks, mutual funds, NPS, EPF, FD/RD (with accrual & maturity calculations), gold, silver, cash and jewellery valued from daily Indian metal rates, with photos and valuations.
+- **Loans, insurance & income:** EMI schedules, prepayments/recasts, gold-loan simple interest, insurance policies with renewal reminders, and monthly take-home income per member.
+- **Business & investment ledgers:** capital-account profit/withdrawal ledgers, per-member sub-ledgers, XIRR, statements and optional recurring monthly investment plans, plus optional **units + NAV per unit** tracking for stocks/mutual funds with valuation-snapshot history.
+- **Family logins & custom views:** invite family members with separate logins and roles (owner/member), split ownership percentages, and save combined views like "Me + Spouse".
+- **Private attachments & portable backups:** private document attachments (PDF/images/text), per-household full backup ZIP (ledger + media), JSON backup/restore, CSV exports and template-based CSV imports.
+- **AI assistants & reminders:** built-in [MCP server](docs/MCP_SERVER.md) with OAuth 2.1 (plus optional static token), scoped REST agent tokens, and daily in-app reminders with optional email digests.
+- **Security & PWA:** Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF/Origin checks, rate limiting, strict CSP, HTTPS via Caddy and an installable responsive web app.
+- **Operations & observability:** structured key=value/JSON logs with shared `X-Request-ID` correlation, `/health` liveness + `/ready` DB/rate-limit readiness probes, optional Sentry-compatible/generic-webhook error tracking, alert webhooks for failed jobs/backups/restores, repeatable Compose smoke + backup/restore validation, and PostgreSQL major-upgrade docs.
 
 ## Screenshots
 
@@ -44,7 +44,7 @@
 
 ### Automated installer (recommended)
 
-Requires Docker. Prompts for settings, writes `.env` (mode `600`), pulls the image (falling back to GHCR or a local source build if unavailable — if GHCR is used it updates `WT_IMAGE` in `.env`), and starts the stack:
+Requires Docker. Prompts for settings, writes `.env` (mode `600`), pulls the image (falling back to GHCR or a local source build if unavailable; if GHCR is used it updates `WT_IMAGE` in `.env`), and starts the stack:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/install.sh | sudo bash
@@ -132,7 +132,7 @@ Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sh
 
 - **Contributing:** read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 - **Bugs & ideas:** open an [issue](https://github.com/aravindmyd/networth-tracker/issues) or [discussion](https://github.com/aravindmyd/networth-tracker/discussions).
-- **Security:** report vulnerabilities privately — see [`SECURITY.md`](SECURITY.md).
+- **Security:** report vulnerabilities privately; see [`SECURITY.md`](SECURITY.md).
 - **Changelog:** see [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
