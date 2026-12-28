@@ -58,6 +58,7 @@ from wealthtracker.security import (
     security_middleware,
 )
 from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
+from wealthtracker.services.idempotency import idempotency_middleware
 
 settings = Settings()
 _SPA_DIST: Path | None = resolve_static_dir(settings)
@@ -103,6 +104,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan)
+app.middleware("http")(idempotency_middleware)
 app.middleware("http")(csrf_middleware)
 app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
 app.add_middleware(FullBackupBodyLimitMiddleware)
