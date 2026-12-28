@@ -1794,7 +1794,7 @@ kbd {
 
 .stat-card {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3);
   min-width: 0;
   min-height: 0;
@@ -1811,6 +1811,7 @@ kbd {
   flex: 0 0 36px;
   width: 36px;
   height: 36px;
+  margin-top: 3px;
   border-radius: 8px;
 }
 
@@ -1901,11 +1902,13 @@ kbd {
 
 .dash-stats > .stat-card-networth {
   grid-column: 1 / -1;
+  align-items: center;
   background: var(--surface-blue);
   border-color: #dceafb;
 }
 
 .stat-card-networth .stat-card-icon {
+  margin-top: 0;
   background: var(--surface);
   color: var(--primary);
 }
