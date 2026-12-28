@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from wealthtracker import models  # noqa: F401  (register tables on Base.metadata)
+from wealthtracker import __version__, models  # noqa: F401  (register tables on Base.metadata)
 from wealthtracker.api.routes import router as api_router
 from wealthtracker.auth.csrf import csrf_middleware
 from wealthtracker.auth.rate_limit import (
@@ -102,7 +102,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await close_rate_limit_store()
 
 
-app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan)
 app.middleware("http")(csrf_middleware)
 app.add_middleware(ImportBodyLimitMiddleware, max_bytes=settings.import_max_bytes)
 app.add_middleware(FullBackupBodyLimitMiddleware)

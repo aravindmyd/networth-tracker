@@ -18,6 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker import __version__
 from wealthtracker.db import session_factory
 from wealthtracker.domain.units_nav import format_decimal_plain
 from wealthtracker.mcp.auth import (
@@ -49,7 +50,7 @@ server = MCPServer(
     name="wealth-tracker",
     title="Wealth Tracker",
     description="Household net-worth ledger. Query and update assets, loans, and net worth.",
-    version="0.1.0",
+    version=__version__,
     middleware=[FILTER_TOOLS_MIDDLEWARE],
 )
 
