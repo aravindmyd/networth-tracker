@@ -23,6 +23,7 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
     [
       'agent',
       'change-password',
+      'expense-categories',
       'household',
       'import-export',
       'income',
@@ -57,7 +58,14 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   );
   assert.deepEqual(
     settingsSectionsByGroup('household-data').map((section) => section.label),
-    ['Family members', 'Custom views', 'Monthly income', 'Metal rates', 'Import & export'],
+    [
+      'Family members',
+      'Custom views',
+      'Monthly income',
+      'Expense categories',
+      'Metal rates',
+      'Import & export',
+    ],
   );
   assert.deepEqual(
     settingsSectionsByGroup('account-security').map((section) => section.label),
@@ -75,6 +83,8 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   assert.equal(resolveSettingsSectionId('owners'), 'owners');
   assert.equal(resolveSettingsSectionId('#unknown'), 'household');
   assert.equal(resolveSettingsSectionId('#pwa-install'), 'pwa-install');
+  assert.equal(resolveSettingsSectionId('#expense-categories'), 'expense-categories');
+  assert.equal(settingsSectionById('expense-categories')?.label, 'Expense categories');
 });
 
 test('settings search filters sections by label, summary, action and group', () => {

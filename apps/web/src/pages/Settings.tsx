@@ -13,6 +13,8 @@ import {
   ApiError,
   errorMessage,
   type CustomView,
+  type ExpenseBucket,
+  type ExpenseCategory,
   type Household,
   type Income,
   type MetalRateKey,
@@ -51,6 +53,7 @@ import {
   Notice,
   PageHead,
 } from '../components/ui';
+import { BUCKET_LABELS, EXPENSE_BUCKET_OPTIONS } from '../expenses';
 import {
   currentMonthKolkata,
   formatDate,
@@ -99,6 +102,7 @@ const SECTION_ICONS: Record<SettingsSectionId, SettingsIcon> = {
   owners: IconUsers,
   views: IconList,
   income: IconWallet,
+  'expense-categories': IconList,
   'metal-rates': IconCoins,
   'import-export': IconDownload,
   members: IconSettings,
@@ -373,6 +377,7 @@ export default function SettingsPage() {
     if (id === 'owners') return <OwnersSection isOwner={isOwner} />;
     if (id === 'views') return <CustomViewsSection isOwner={isOwner} />;
     if (id === 'income') return <IncomeSection />;
+    if (id === 'expense-categories') return <ExpenseCategoriesSection />;
     if (id === 'metal-rates') return <MetalRatesSection isOwner={isOwner} />;
     if (id === 'import-export') {
       return isOwner ? <ImportExportSection /> : <ImportExportNotice />;
@@ -1456,6 +1461,131 @@ function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] })
         </button>
       </div>
     </form>
+  );
+}
+
+function ExpenseCategoriesSection() {
+  const { data, loading, error, reload } = useApi<ExpenseCategory[]>(
+    () => api.listExpenseCategories(),
+    [],
+  );
+  const [newName, setNewName] = useState('');
+  const [newBucket, setNewBucket] = useState<ExpenseBucket>('needs');
+  const [busyId, setBusyId] = useState<number | 'new' | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const categories = data ?? [];
+
+  async function handleAddCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = newName.trim();
+    if (!name || busyId !== null) return;
+    setBusyId('new');
+    setNotice(null);
+    setActionError(null);
+    try {
+      await api.createExpenseCategory({ name, bucket: newBucket });
+      setNewName('');
+      setNotice(`Category "${name}" added as ${BUCKET_LABELS[newBucket]}.`);
+      reload();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleBucketChange(category: ExpenseCategory, bucket: ExpenseBucket) {
+    if (category.bucket === bucket || busyId !== null) return;
+    setBusyId(category.id);
+    setNotice(null);
+    setActionError(null);
+    try {
+      await api.updateExpenseCategory(category.id, { bucket });
+      setNotice(`Moved "${category.name}" to ${BUCKET_LABELS[bucket]}.`);
+      reload();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section className="section" id="expense-categories">
+      <h2 className="serif" tabIndex={-1}>
+        Expense categories
+      </h2>
+      <p className="section-intro muted">
+        Classify categories so loans, investments, and transfers are never double-counted in Spent.
+      </p>
+
+      <form className="exp-cat-create" onSubmit={handleAddCategory}>
+        <input
+          type="text"
+          className="input"
+          placeholder="New category name"
+          value={newName}
+          maxLength={80}
+          onChange={(event) => setNewName(event.target.value)}
+          aria-label="New category name"
+        />
+        <select
+          className="input"
+          value={newBucket}
+          onChange={(event) => setNewBucket(event.target.value as ExpenseBucket)}
+          aria-label="New category bucket"
+        >
+          {EXPENSE_BUCKET_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="submit"
+          className="btn"
+          disabled={busyId !== null || !newName.trim()}
+        >
+          {busyId === 'new' ? 'Adding…' : 'Add category'}
+        </button>
+      </form>
+
+      {actionError && <ErrorNote message={actionError} />}
+      {notice && <Notice>{notice}</Notice>}
+
+      {loading && data === null ? (
+        <Loading label="Loading expense categories…" />
+      ) : error && data === null ? (
+        <ErrorBlock message={error} onRetry={reload} />
+      ) : categories.length === 0 ? (
+        <p className="muted">No expense categories yet.</p>
+      ) : (
+        <div className="exp-cat-grid" style={{ marginTop: 12 }}>
+          {categories.map((cat) => (
+            <div className="exp-cat-row" key={cat.id}>
+              <span className="exp-cat-name">{cat.name}</span>
+              <select
+                className="input exp-cat-select"
+                aria-label={`Bucket for ${cat.name}`}
+                value={cat.bucket}
+                disabled={busyId === cat.id}
+                onChange={(event) =>
+                  void handleBucketChange(cat, event.target.value as ExpenseBucket)
+                }
+              >
+                {EXPENSE_BUCKET_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

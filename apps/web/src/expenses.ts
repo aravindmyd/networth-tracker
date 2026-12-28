@@ -192,3 +192,23 @@ export function sumEntryAmounts(entries: readonly { amount_paise: number }[]): n
 export function isBusinessAsset(asset: { category: string } | null | undefined): boolean {
   return asset?.category === 'business';
 }
+
+/** Case-insensitive substring filter for expense categories. */
+export function filterExpenseCategories<T extends { name: string }>(
+  categories: readonly T[],
+  query: string,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...categories];
+  return categories.filter((category) => category.name.toLowerCase().includes(needle));
+}
+
+/** Return true when trimmed query is non-empty and does not match any existing category name. */
+export function canCreateExpenseCategory<T extends { name: string }>(
+  categories: readonly T[],
+  query: string,
+): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return false;
+  return !categories.some((category) => category.name.trim().toLowerCase() === trimmed);
+}
