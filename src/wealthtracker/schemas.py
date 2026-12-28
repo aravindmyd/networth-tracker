@@ -1227,6 +1227,24 @@ class ExportSnapshot(TransferModel):
     locked: bool = False
 
 
+class ExportGoalLink(TransferModel):
+    link_type: Literal["asset", "category"]
+    asset_index: int | None = Field(default=None, ge=0)
+    category: str | None = None
+    allocation_pct: int = Field(ge=1, le=100)
+
+
+class ExportGoal(TransferModel):
+    name: str
+    target_amount_paise: int = Field(gt=0)
+    target_date: date | None = None
+    owner: str | None = None
+    status: Literal["active", "achieved", "paused", "archived"] = "active"
+    notes: str | None = None
+    sort_order: int = 0
+    links: list[ExportGoalLink] = Field(default_factory=list)
+
+
 class ExportActivity(TransferModel):
     occurred_at: datetime
     actor: str | None = None
@@ -1247,6 +1265,7 @@ class ExportPayload(TransferModel):
     insurance_policies: list[ExportPolicy] = Field(default_factory=list)
     income: list[ExportIncome] = Field(default_factory=list)
     snapshots: list[ExportSnapshot] = Field(default_factory=list)
+    goals: list[ExportGoal] = Field(default_factory=list)
     activity: list[ExportActivity] = Field(default_factory=list)
 
 
@@ -1665,3 +1684,97 @@ class MoneyFlowSummaryOut(BaseModel):
     cash_in_hand_pct: float | None = None
     by_category: list[ExpenseCategorySummaryOut]
     top_categories: list[ExpenseCategorySummaryOut]
+
+
+GoalStatus = Literal["active", "achieved", "paused", "archived"]
+GoalLinkType = Literal["asset", "category"]
+
+
+class GoalLinkIn(BaseModel):
+    link_type: GoalLinkType
+    asset_id: int | None = None
+    category: AssetCategory | None = None
+    allocation_pct: int = Field(default=100, ge=1, le=100)
+
+
+class GoalCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    target_amount_paise: int = Field(gt=0)
+    target_date: date | None = None
+    owner: str | None = Field(default=None, max_length=80)
+    status: GoalStatus = "active"
+    notes: str | None = Field(default=None, max_length=500)
+    sort_order: int = 0
+    links: list[GoalLinkIn] = Field(default_factory=list, max_length=100)
+
+
+class GoalUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    target_amount_paise: int | None = Field(default=None, gt=0)
+    target_date: date | None = None
+    owner: str | None = Field(default=None, max_length=80)
+    status: GoalStatus | None = None
+    notes: str | None = Field(default=None, max_length=500)
+    sort_order: int | None = None
+    links: list[GoalLinkIn] | None = Field(default=None, max_length=100)
+
+
+class GoalLinkOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    link_type: str
+    asset_id: int | None = None
+    category: str | None = None
+    allocation_pct: int
+
+
+class GoalOut(BaseModel):
+    id: int
+    household_id: int
+    name: str
+    target_amount_paise: int
+    target_date: date | None = None
+    owner: str | None = None
+    status: str
+    notes: str | None = None
+    sort_order: int
+    links: list[GoalLinkOut]
+    current_paise: int
+    remaining_paise: int
+    progress_pct: float
+    months_left: int | None = None
+    required_monthly_paise: int | None = None
+    past_due: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class GoalBreakdownOut(BaseModel):
+    link_id: int
+    link_type: str
+    asset_id: int | None = None
+    asset_name: str | None = None
+    category: str | None = None
+    allocation_pct: int
+    asset_count: int
+    scoped_value_paise: int
+    contributed_paise: int
+
+
+class GoalDetailOut(GoalOut):
+    breakdown: list[GoalBreakdownOut]
+
+
+class GoalListOut(BaseModel):
+    items: list[GoalOut]
+    overlapping_asset_ids: list[int]
+
+
+class GoalSummaryOut(BaseModel):
+    active_goal_count: int
+    total_target_paise: int
+    total_current_paise: int
+    total_remaining_paise: int
+    total_required_monthly_paise: int
+    funded_pct: float | None = None

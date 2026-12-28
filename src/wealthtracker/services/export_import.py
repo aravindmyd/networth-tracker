@@ -73,6 +73,8 @@ from wealthtracker.models import (
     CustomView,
     Disposal,
     EntityDocument,
+    Goal,
+    GoalLink,
     Household,
     IncomeRecord,
     InsurancePolicy,
@@ -96,6 +98,8 @@ from wealthtracker.schemas import (
     ExportCustomView,
     ExportDisposal,
     ExportDocument,
+    ExportGoal,
+    ExportGoalLink,
     ExportHousehold,
     ExportIncome,
     ExportInvestmentTransaction,
@@ -157,6 +161,7 @@ _LIST_LIMITS = {
     "insurance_policies": 10000,
     "income": 20000,
     "snapshots": 5000,
+    "goals": 1000,
     "activity": 50000,
 }
 _PER_ASSET_LIMITS = {
@@ -170,6 +175,7 @@ _PER_ASSET_LIMITS = {
 }
 _PER_LOAN_LIMITS = {"schedule": 5000, "payments": 50000, "documents": 100}
 _PER_POLICY_LIMITS = {"premiums": 50000, "documents": 100}
+_PER_GOAL_LIMITS = {"links": 100}
 _SAFE_RESTORED_MEDIA_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(?:jpg|png|webp|pdf|txt)$")
 
 
@@ -874,6 +880,32 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         .scalars()
         .all()
     )
+    goal_rows = list(
+        (
+            await session.execute(
+                select(Goal)
+                .where(Goal.household_id == household_id)
+                .order_by(Goal.sort_order, Goal.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    goal_link_rows = list(
+        (
+            await session.execute(
+                select(GoalLink)
+                .where(GoalLink.household_id == household_id)
+                .order_by(GoalLink.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    asset_positions = {asset.id: index for index, asset in enumerate(assets)}
+    links_by_goal: dict[int, list[GoalLink]] = {}
+    for link in goal_link_rows:
+        links_by_goal.setdefault(link.goal_id, []).append(link)
     activity_rows = list(
         (
             await session.execute(
@@ -929,6 +961,32 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 locked=bool(row.locked),
             )
             for row in snapshot_rows
+        ],
+        goals=[
+            ExportGoal(
+                name=row.name,
+                target_amount_paise=int(row.target_amount_paise),
+                target_date=row.target_date,
+                owner=row.owner,
+                status=row.status,
+                notes=row.notes,
+                sort_order=int(row.sort_order),
+                links=[
+                    ExportGoalLink(
+                        link_type=link.link_type,
+                        asset_index=(
+                            asset_positions[link.asset_id]
+                            if link.asset_id is not None and link.asset_id in asset_positions
+                            else None
+                        ),
+                        category=link.category,
+                        allocation_pct=int(link.allocation_pct),
+                    )
+                    for link in links_by_goal.get(row.id, [])
+                    if link.asset_id is None or link.asset_id in asset_positions
+                ],
+            )
+            for row in goal_rows
         ],
         activity=[
             ExportActivity(
@@ -1378,6 +1436,9 @@ def _validate_import_limits(payload: ExportPayload) -> None:
     for income in payload.income:
         if income.owner and income.owner.strip():
             referenced_owners.add(income.owner.strip().lower())
+    for goal in payload.goals:
+        if goal.owner and goal.owner.strip():
+            referenced_owners.add(goal.owner.strip().lower())
     if len(referenced_owners) > _LIST_LIMITS["owners"]:
         raise DomainError(
             f"owners: too many referenced family members (max {_LIST_LIMITS['owners']})"
@@ -1390,6 +1451,7 @@ def _validate_import_limits(payload: ExportPayload) -> None:
         + len(payload.insurance_policies)
         + len(payload.income)
         + len(payload.snapshots)
+        + len(payload.goals)
         + len(payload.activity)
     )
     for asset in payload.assets:
@@ -1410,6 +1472,12 @@ def _validate_import_limits(payload: ExportPayload) -> None:
             if count > limit:
                 raise DomainError(f"policy {policy.name!r}: too many {key} (max {limit})")
             total += count
+    for goal in payload.goals:
+        if len(goal.links) > _PER_GOAL_LIMITS["links"]:
+            raise DomainError(
+                f"goal {goal.name!r}: too many links (max {_PER_GOAL_LIMITS['links']})"
+            )
+        total += len(goal.links)
     if total > MAX_IMPORT_ROWS:
         raise DomainError(f"import has too many rows (max {MAX_IMPORT_ROWS})")
 
@@ -1963,6 +2031,8 @@ async def _delete_household_ledger(session: AsyncSession, household_id: int) -> 
         delete(EntityDocument).where(EntityDocument.household_id == household_id)
     )
     await session.execute(delete(Disposal).where(Disposal.asset_id.in_(asset_ids)))
+    await session.execute(delete(GoalLink).where(GoalLink.household_id == household_id))
+    await session.execute(delete(Goal).where(Goal.household_id == household_id))
     await session.execute(
         delete(AssetValuation).where(AssetValuation.asset_id.in_(asset_ids))
     )
@@ -2102,6 +2172,7 @@ async def import_payload(
     existing_view_keys = {_owner_key(view.name) for view in existing_views}
     existing_income: dict[tuple[str, str], IncomeRecord] = {}
     existing_snapshots: dict[str, MonthlySnapshot] = {}
+    existing_goals: dict[str, Goal] = {}
     if mode == "merge":
         for income_row in (
             (
@@ -2123,6 +2194,16 @@ async def import_payload(
             .all()
         ):
             existing_snapshots[snapshot_row.month] = snapshot_row
+        for stored_goal in (
+            (
+                await session.execute(
+                    select(Goal).where(Goal.household_id == household_id)
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            existing_goals[_owner_key(stored_goal.name)] = stored_goal
 
     # --- Validate and resolve owner names ------------------------------------------------
     owner_lookup: dict[str, str] = {}
@@ -2240,6 +2321,37 @@ async def import_payload(
             raise DomainError(f"snapshots[{s_index}]: duplicate snapshot month {snapshot.month}")
         seen_snapshots.add(snapshot.month)
 
+    seen_goal_names: set[str] = set()
+    for g_index, goal in enumerate(payload.goals):
+        cleaned_goal_name = _text(goal.name, f"goals[{g_index}].name", 120)
+        assert cleaned_goal_name is not None
+        goal_key = _owner_key(cleaned_goal_name)
+        if goal_key in seen_goal_names:
+            raise DomainError(
+                f"goals[{g_index}]: duplicate goal name {cleaned_goal_name.strip()}"
+            )
+        seen_goal_names.add(goal_key)
+        if goal.target_amount_paise <= 0:
+            raise DomainError(f"goals[{g_index}].target_amount_paise must be positive")
+        goal.owner = canonical_owner(goal.owner, f"goals[{g_index}].owner")
+        _text(goal.notes, f"goals[{g_index}].notes", 500, required=False)
+        seen_links: set[tuple[str, int | str]] = set()
+        for l_index, link in enumerate(goal.links):
+            path = f"goals[{g_index}].links[{l_index}]"
+            if link.link_type == "asset":
+                if link.asset_index is None or link.category is not None:
+                    raise DomainError(f"{path}: asset links require asset_index only")
+                if not 0 <= link.asset_index < len(payload.assets):
+                    raise DomainError(f"{path}.asset_index must reference an entry in assets")
+                target_key: tuple[str, int | str] = ("asset", link.asset_index)
+            else:
+                if link.category is None or link.asset_index is not None:
+                    raise DomainError(f"{path}: category links require category only")
+                target_key = ("category", link.category)
+            if target_key in seen_links:
+                raise DomainError(f"{path}: duplicate goal link target")
+            seen_links.add(target_key)
+
     # --- Apply import in a single transaction --------------------------------------------
     imported: dict[str, int] = {}
     skipped: dict[str, int] = {}
@@ -2292,6 +2404,7 @@ async def import_payload(
             _row_count(imported, "custom_views")
 
         # Assets and nested history
+        asset_ids_by_index: dict[int, int] = {}
         latest_rate = await session.scalar(
             select(MetalRate).order_by(MetalRate.id.desc()).limit(1)
         )
@@ -2361,6 +2474,7 @@ async def import_payload(
                     assets_service.apply_jewellery_valuation(orm_asset, latest_rate)
             session.add(orm_asset)
             await session.flush()
+            asset_ids_by_index[a_index] = orm_asset.id
             _row_count(imported, "assets")
             if media_plan is not None:
                 _add_restored_media(
@@ -2545,6 +2659,54 @@ async def import_payload(
                     )
                 )
                 _row_count(imported, "premium_payments")
+
+        # Goals follow assets so direct links can resolve their portable asset indexes.
+        for goal in payload.goals:
+            goal_row = existing_goals.get(_owner_key(goal.name)) if mode == "merge" else None
+            if goal_row is None:
+                goal_row = Goal(
+                    household_id=household_id,
+                    name=goal.name.strip(),
+                    target_amount_paise=goal.target_amount_paise,
+                    target_date=goal.target_date,
+                    owner=goal.owner,
+                    status=goal.status,
+                    notes=goal.notes,
+                    sort_order=goal.sort_order,
+                )
+                session.add(goal_row)
+            else:
+                goal_row.name = goal.name.strip()
+                goal_row.target_amount_paise = goal.target_amount_paise
+                goal_row.target_date = goal.target_date
+                goal_row.owner = goal.owner
+                goal_row.status = goal.status
+                goal_row.notes = goal.notes
+                goal_row.sort_order = goal.sort_order
+                await session.execute(
+                    delete(GoalLink).where(
+                        GoalLink.household_id == household_id,
+                        GoalLink.goal_id == goal_row.id,
+                    )
+                )
+            await session.flush()
+            _row_count(imported, "goals")
+            for link in goal.links:
+                session.add(
+                    GoalLink(
+                        household_id=household_id,
+                        goal_id=goal_row.id,
+                        link_type=link.link_type,
+                        asset_id=(
+                            asset_ids_by_index[link.asset_index]
+                            if link.asset_index is not None
+                            else None
+                        ),
+                        category=link.category,
+                        allocation_pct=link.allocation_pct,
+                    )
+                )
+                _row_count(imported, "goal_links")
 
         # Income
         for income_item in payload.income:

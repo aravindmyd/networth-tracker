@@ -1428,6 +1428,51 @@ export interface ExportDocument {
   uploaded_by?: string | null;
 }
 
+/** ExportGoal */
+export interface ExportGoal {
+  /** Links */
+  links?: ExportGoalLink[];
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /**
+   * Sort Order
+   * @default 0
+   */
+  sort_order?: number;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: "active" | "achieved" | "paused" | "archived";
+  /**
+   * Target Amount Paise
+   * @exclusiveMin 0
+   */
+  target_amount_paise: number;
+  /** Target Date */
+  target_date?: string | null;
+}
+
+/** ExportGoalLink */
+export interface ExportGoalLink {
+  /**
+   * Allocation Pct
+   * @min 1
+   * @max 100
+   */
+  allocation_pct: number;
+  /** Asset Index */
+  asset_index?: number | null;
+  /** Category */
+  category?: string | null;
+  /** Link Type */
+  link_type: "asset" | "category";
+}
+
 /** ExportHousehold */
 export interface ExportHousehold {
   /**
@@ -1699,6 +1744,8 @@ export interface ExportPayloadInput {
   exported_at?: string | null;
   /** Format */
   format: string;
+  /** Goals */
+  goals?: ExportGoal[];
   household: ExportHousehold;
   /** Income */
   income?: ExportIncome[];
@@ -1726,6 +1773,8 @@ export interface ExportPayloadOutput {
   exported_at?: string | null;
   /** Format */
   format: string;
+  /** Goals */
+  goals?: ExportGoal[];
   household: ExportHousehold;
   /** Income */
   income?: ExportIncome[];
@@ -1888,6 +1937,232 @@ export interface FullBackupStatusOut {
   orphan_upload_files?: number;
   /** Ready */
   ready: boolean;
+}
+
+/** GoalBreakdownOut */
+export interface GoalBreakdownOut {
+  /** Allocation Pct */
+  allocation_pct: number;
+  /** Asset Count */
+  asset_count: number;
+  /** Asset Id */
+  asset_id?: number | null;
+  /** Asset Name */
+  asset_name?: string | null;
+  /** Category */
+  category?: string | null;
+  /** Contributed Paise */
+  contributed_paise: number;
+  /** Link Id */
+  link_id: number;
+  /** Link Type */
+  link_type: string;
+  /** Scoped Value Paise */
+  scoped_value_paise: number;
+}
+
+/** GoalCreate */
+export interface GoalCreate {
+  /**
+   * Links
+   * @maxItems 100
+   */
+  links?: GoalLinkIn[];
+  /**
+   * Name
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /**
+   * Sort Order
+   * @default 0
+   */
+  sort_order?: number;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: "active" | "achieved" | "paused" | "archived";
+  /**
+   * Target Amount Paise
+   * @exclusiveMin 0
+   */
+  target_amount_paise: number;
+  /** Target Date */
+  target_date?: string | null;
+}
+
+/** GoalDetailOut */
+export interface GoalDetailOut {
+  /** Breakdown */
+  breakdown: GoalBreakdownOut[];
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Current Paise */
+  current_paise: number;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Links */
+  links: GoalLinkOut[];
+  /** Months Left */
+  months_left?: number | null;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Past Due */
+  past_due: boolean;
+  /** Progress Pct */
+  progress_pct: number;
+  /** Remaining Paise */
+  remaining_paise: number;
+  /** Required Monthly Paise */
+  required_monthly_paise?: number | null;
+  /** Sort Order */
+  sort_order: number;
+  /** Status */
+  status: string;
+  /** Target Amount Paise */
+  target_amount_paise: number;
+  /** Target Date */
+  target_date?: string | null;
+  /**
+   * Updated At
+   * @format date-time
+   */
+  updated_at: string;
+}
+
+/** GoalLinkIn */
+export interface GoalLinkIn {
+  /**
+   * Allocation Pct
+   * @min 1
+   * @max 100
+   * @default 100
+   */
+  allocation_pct?: number;
+  /** Asset Id */
+  asset_id?: number | null;
+  category?: AssetCategory | null;
+  /** Link Type */
+  link_type: "asset" | "category";
+}
+
+/** GoalLinkOut */
+export interface GoalLinkOut {
+  /** Allocation Pct */
+  allocation_pct: number;
+  /** Asset Id */
+  asset_id?: number | null;
+  /** Category */
+  category?: string | null;
+  /** Id */
+  id: number;
+  /** Link Type */
+  link_type: string;
+}
+
+/** GoalListOut */
+export interface GoalListOut {
+  /** Items */
+  items: GoalOut[];
+  /** Overlapping Asset Ids */
+  overlapping_asset_ids: number[];
+}
+
+/** GoalOut */
+export interface GoalOut {
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Current Paise */
+  current_paise: number;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Links */
+  links: GoalLinkOut[];
+  /** Months Left */
+  months_left?: number | null;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Past Due */
+  past_due: boolean;
+  /** Progress Pct */
+  progress_pct: number;
+  /** Remaining Paise */
+  remaining_paise: number;
+  /** Required Monthly Paise */
+  required_monthly_paise?: number | null;
+  /** Sort Order */
+  sort_order: number;
+  /** Status */
+  status: string;
+  /** Target Amount Paise */
+  target_amount_paise: number;
+  /** Target Date */
+  target_date?: string | null;
+  /**
+   * Updated At
+   * @format date-time
+   */
+  updated_at: string;
+}
+
+/** GoalSummaryOut */
+export interface GoalSummaryOut {
+  /** Active Goal Count */
+  active_goal_count: number;
+  /** Funded Pct */
+  funded_pct?: number | null;
+  /** Total Current Paise */
+  total_current_paise: number;
+  /** Total Remaining Paise */
+  total_remaining_paise: number;
+  /** Total Required Monthly Paise */
+  total_required_monthly_paise: number;
+  /** Total Target Paise */
+  total_target_paise: number;
+}
+
+/** GoalUpdate */
+export interface GoalUpdate {
+  /** Links */
+  links?: GoalLinkIn[] | null;
+  /** Name */
+  name?: string | null;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Sort Order */
+  sort_order?: number | null;
+  /** Status */
+  status?: "active" | "achieved" | "paused" | "archived" | null;
+  /** Target Amount Paise */
+  target_amount_paise?: number | null;
+  /** Target Date */
+  target_date?: string | null;
 }
 
 /** HTTPValidationError */

@@ -226,6 +226,23 @@ async def seed_household(client):
     }
 
 
+async def seed_goal(client):
+    assets = (await client.get("/api/v1/assets?status=all")).json()
+    home = next(asset for asset in assets if asset["name"] == "Home")
+    response = await client.post(
+        "/api/v1/goals",
+        json={
+            "name": "Home reserve",
+            "target_amount_paise": 600_000_000,
+            "owner": "Alex",
+            "links": [{"link_type": "asset", "asset_id": home["id"], "allocation_pct": 50}],
+        },
+        headers=csrf(client),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 async def export_backup(client) -> dict:
     response = await client.get("/api/v1/export")
     assert response.status_code == 200, response.text
@@ -243,6 +260,7 @@ def normalized_backup(payload: dict) -> dict:
 
 async def test_export_json_and_csv(client, session):
     seed = await seed_household(client)
+    await seed_goal(client)
     backup = await export_backup(client)
 
     assert backup["format"] == "wealthtracker.export"
@@ -267,6 +285,10 @@ async def test_export_json_and_csv(client, session):
     assert backup["insurance_policies"][0]["premiums"][0]["amount_paise"] == 2_500_000
     assert backup["income"][0]["take_home_paise"] == 15_000_000
     assert backup["snapshots"][0]["month"] == "2026-12"
+    assert backup["goals"][0]["name"] == "Home reserve"
+    assert backup["goals"][0]["links"] == [
+        {"link_type": "asset", "asset_index": 0, "category": None, "allocation_pct": 50}
+    ]
     assert "metal_rate" not in backup
     assert backup["activity"]
     assert set(backup) == {
@@ -281,6 +303,7 @@ async def test_export_json_and_csv(client, session):
         "insurance_policies",
         "income",
         "snapshots",
+        "goals",
         "activity",
     }
     assert set(backup["household"]) == {
@@ -350,6 +373,7 @@ async def test_export_json_and_csv(client, session):
 
 async def test_replace_import_round_trip_and_merge(client):
     await seed_household(client)
+    await seed_goal(client)
     original = await export_backup(client)
     headers = csrf(client)
 
@@ -383,6 +407,8 @@ async def test_replace_import_round_trip_and_merge(client):
     assert result["imported"]["premium_payments"] == 1
     assert result["imported"]["income_records"] == 1
     assert result["imported"]["snapshots"] == 1
+    assert result["imported"]["goals"] == 1
+    assert result["imported"]["goal_links"] == 1
     assert "metal_rates" not in result["imported"]
     assert result["imported"]["activity_events"] == len(original["activity"])
 

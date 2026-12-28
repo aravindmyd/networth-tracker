@@ -796,3 +796,83 @@ class Expense(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
     )
+
+
+class Goal(Base):
+    """Household financial goal: a target corpus tracked against linked assets."""
+
+    __tablename__ = "goals"
+    __table_args__ = (
+        CheckConstraint("target_amount_paise > 0", name="ck_goals_target_positive"),
+        CheckConstraint(
+            "status IN ('active', 'achieved', 'paused', 'archived')",
+            name="ck_goals_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    target_amount_paise: Mapped[int] = mapped_column(BigInteger)
+    target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)  # NULL = shared
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default=text("'active'"))
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class GoalLink(Base):
+    """Links a goal to one asset (``link_type='asset'``) or one asset category."""
+
+    __tablename__ = "goal_links"
+    __table_args__ = (
+        CheckConstraint(
+            "(link_type = 'asset' AND asset_id IS NOT NULL AND category IS NULL) OR "
+            "(link_type = 'category' AND category IS NOT NULL AND asset_id IS NULL)",
+            name="ck_goal_links_target",
+        ),
+        CheckConstraint(
+            "allocation_pct >= 1 AND allocation_pct <= 100",
+            name="ck_goal_links_allocation_pct",
+        ),
+        Index(
+            "uq_goal_links_goal_asset",
+            "goal_id",
+            "asset_id",
+            unique=True,
+            postgresql_where=text("asset_id IS NOT NULL"),
+            sqlite_where=text("asset_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_goal_links_goal_category",
+            "goal_id",
+            "category",
+            unique=True,
+            postgresql_where=text("category IS NOT NULL"),
+            sqlite_where=text("category IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    goal_id: Mapped[int] = mapped_column(
+        ForeignKey("goals.id", ondelete="CASCADE"), index=True
+    )
+    link_type: Mapped[str] = mapped_column(String(16))
+    asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    category: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    allocation_pct: Mapped[int] = mapped_column(Integer, default=100, server_default=text("100"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )

@@ -341,6 +341,12 @@ export type CustomViewInput = OpenApi.CustomViewCreate;
 export type RegisterInput = OpenApi.RegisterRequest;
 export type PasswordResetOut = RequiredFields<OpenApi.PasswordResetOut>;
 export type AssetCategory = OpenApi.AssetCategory;
+export type Goal = OpenApi.GoalOut;
+export type GoalDetail = OpenApi.GoalDetailOut;
+export type GoalStatus = 'active' | 'achieved' | 'paused' | 'archived';
+export type GoalCreateInput = OpenApi.GoalCreate;
+export type GoalLinkIn = OpenApi.GoalLinkIn;
+export type GoalUpdateInput = OpenApi.GoalUpdate;
 export type AssetStatusFilter = OpenApi.AssetStatusFilter;
 export type DepositSummary = RequiredFields<OpenApi.DepositSummaryOut>;
 
@@ -942,6 +948,26 @@ export const api = {
     const query = status ? `?status=${encodeURIComponent(status)}` : '';
     return request<CreditCard[]>(`/credit-cards${query}`);
   },
+
+  // Financial goals
+  listGoals: (status: GoalStatus = 'active', owner?: string | null, viewId?: number | null) => {
+    const query = new URLSearchParams({ status });
+    if (owner) query.set('owner', owner);
+    if (viewId) query.set('view_id', String(viewId));
+    return request<OpenApi.GoalListOut>(`/goals?${query.toString()}`);
+  },
+  goalsSummary: (owner?: string | null, viewId?: number | null) => {
+    const query = new URLSearchParams();
+    if (owner) query.set('owner', owner);
+    if (viewId) query.set('view_id', String(viewId));
+    const qs = query.toString();
+    return request<OpenApi.GoalSummaryOut>(`/goals/summary${qs ? `?${qs}` : ''}`);
+  },
+  createGoal: (body: GoalCreateInput) =>
+    request<GoalDetail>('/goals', { method: 'POST', body }),
+  updateGoal: (id: number, body: GoalUpdateInput) =>
+    request<GoalDetail>(`/goals/${id}`, { method: 'PATCH', body }),
+  deleteGoal: (id: number) => request<{ status: string }>(`/goals/${id}`, { method: 'DELETE' }),
   createCreditCard: (body: CreditCardCreateInput) =>
     request<CreditCard>('/credit-cards', { method: 'POST', body }),
   updateCreditCard: (cardId: number, body: CreditCardUpdateInput) =>
