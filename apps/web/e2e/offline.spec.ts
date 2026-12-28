@@ -229,7 +229,18 @@ test('notice stack stays above the topbar without covering it at rest and while 
               height: bounds.height,
             };
           };
-          const button = document.querySelector<HTMLElement>('.topbar-actions button');
+          const button = Array.from(
+            document.querySelectorAll<HTMLElement>('.topbar-actions button'),
+          ).find((candidate) => {
+            const style = getComputedStyle(candidate);
+            const bounds = candidate.getBoundingClientRect();
+            return (
+              style.display !== 'none' &&
+              style.visibility !== 'hidden' &&
+              bounds.width > 0 &&
+              bounds.height > 0
+            );
+          });
           let covered: boolean | null = null;
           if (button) {
             const bounds = button.getBoundingClientRect();
