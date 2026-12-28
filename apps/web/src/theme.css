@@ -1778,10 +1778,10 @@ kbd {
 .stat-card {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
-  min-height: 82px;
-  padding: 14px 16px;
+  min-height: 0;
+  padding: var(--card-pad-y) var(--card-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -1818,12 +1818,15 @@ kbd {
 }
 
 .stat-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .stat-card-label {
   min-width: 0;
-  height: 2.7em;
   color: var(--muted);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -1833,12 +1836,12 @@ kbd {
 }
 
 .stat-card-value {
-  margin-top: 3px;
+  margin-top: 0;
   color: var(--text);
-  font-size: clamp(17px, 1.5vw, 20px);
+  font-size: clamp(18px, 1.55vw, 22px);
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.25;
+  line-height: 1.2;
   white-space: normal;
   overflow-wrap: normal;
   word-break: normal;
@@ -1846,7 +1849,7 @@ kbd {
 }
 
 .stat-card-hint {
-  margin-top: 2px;
+  margin-top: 0;
   font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1.35;
@@ -1866,6 +1869,35 @@ kbd {
 
 /* --- Dashboard --- */
 
+.dash-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--grid-gap);
+  align-items: stretch;
+}
+
+.stat-card-networth {
+  background: var(--surface-blue);
+  border-color: #dceafb;
+}
+
+.stat-card-networth .stat-card-icon {
+  background: var(--surface);
+  color: var(--primary);
+}
+
+.stat-card-networth .stat-card-label {
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+.dash-compare-note {
+  margin: var(--space-2) 0 var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
 .dash-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -1873,24 +1905,22 @@ kbd {
   align-items: stretch;
 }
 
-.dash-grid > .hero-card {
+.dash-grid-lower {
+  margin-top: var(--grid-gap);
+}
+
+.dash-grid > .allocation-card,
+.dash-grid > .trend-card {
   grid-column: span 7;
 }
 
+.dash-grid > .loan-summary-card,
 .dash-grid > .attention-card {
   grid-column: span 5;
 }
 
-.dash-grid > .stat-card {
-  grid-column: span 3;
-}
-
-.dash-grid > .allocation-card {
-  grid-column: span 7;
-}
-
-.dash-grid > .loan-summary-card {
-  grid-column: span 5;
+.dash-grid > .attention-card.is-full {
+  grid-column: 1 / -1;
 }
 
 .hero-card {
@@ -5283,10 +5313,14 @@ textarea.input[aria-invalid='true'] {
 
 /* --- Responsive: tablet and mobile shell (<=1024px) --- */
 
-/* Keep the four dashboard stats 2x2 until each card has room for a two-line XIRR label. */
-@media (max-width: 1120px) {
-  .dash-grid > .stat-card {
-    grid-column: span 6;
+/* Keep the five dashboard stats spacious: full-width Net worth above 2x2 until wide desktop. */
+@media (max-width: 1200px) {
+  .dash-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash-stats > .stat-card-networth {
+    grid-column: 1 / -1;
   }
 }
 
@@ -5415,19 +5449,23 @@ textarea.input[aria-invalid='true'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .dash-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash-stats > .stat-card-networth {
+    grid-column: 1 / -1;
+  }
+
   .dash-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .dash-grid > .hero-card,
-  .dash-grid > .attention-card,
   .dash-grid > .allocation-card,
-  .dash-grid > .loan-summary-card {
+  .dash-grid > .loan-summary-card,
+  .dash-grid > .trend-card,
+  .dash-grid > .attention-card {
     grid-column: 1 / -1;
-  }
-
-  .dash-grid > .stat-card {
-    grid-column: span 1;
   }
 
   .business-overview-grid {
@@ -5630,15 +5668,15 @@ textarea.input[aria-invalid='true'] {
 
   .stat-card {
     min-width: 0;
-    min-height: 72px;
-    gap: 8px;
-    padding: 11px 10px;
+    min-height: 0;
+    gap: var(--space-2);
+    padding: var(--space-3);
   }
 
   .stat-card-icon {
-    flex-basis: 30px;
-    width: 30px;
-    height: 30px;
+    flex-basis: 32px;
+    width: 32px;
+    height: 32px;
   }
 
   .stat-card-label {
@@ -5646,8 +5684,8 @@ textarea.input[aria-invalid='true'] {
   }
 
   .stat-card-value {
-    font-size: clamp(13px, 3.8vw, 15px);
-    letter-spacing: -0.03em;
+    font-size: clamp(15px, 4.1vw, 18px);
+    letter-spacing: -0.02em;
   }
 
   .stat-card-hint {
@@ -8741,7 +8779,7 @@ a.reminder-row:hover .reminder-title {
 
 .stat-card-label-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 5px;
   min-width: 0;
 }
