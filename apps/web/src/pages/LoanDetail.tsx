@@ -35,6 +35,10 @@ import {
   type FieldErrors,
 } from '../formErrors';
 import { loanEditCopy } from '../editCopy';
+import {
+  deletePermanentlyActionLabel,
+  deletePermanentlyTitle,
+} from '../copy';
 import { DocumentsPanel } from '../components/DocumentsPanel';
 import {
   addMonthsIso,
@@ -97,8 +101,7 @@ export default function LoanDetailPage() {
   const [editPayment, setEditPayment] = useState<LoanPayment | null>(null);
   const [pendingPaymentFocusId, setPendingPaymentFocusId] = useState<number | null>(null);
   const [pendingNoticeFocus, setPendingNoticeFocus] = useState(false);
-  const paymentHeadingRef = useRef<HTMLHeadingElement>(null);
-  const paymentTriggerIdRef = useRef<string | null>(null);
+  const paymentRemoveTriggerRef = useRef<HTMLElement | null>(null);
   const editTriggerIdRef = useRef<string | null>(null);
   const loan = data?.loan ?? null;
   const schedule = data?.schedule ?? [];
@@ -147,8 +150,8 @@ export default function LoanDetailPage() {
     navigate(`/loans/${loanId}#record-payment`);
   }
 
-  function startRemovePayment(payment: LoanPayment) {
-    paymentTriggerIdRef.current = `remove-payment-trigger-${payment.id}`;
+  function startRemovePayment(payment: LoanPayment, trigger: HTMLElement) {
+    paymentRemoveTriggerRef.current = trigger;
     setConfirmPayment(payment);
     setEditPayment(null);
     setPaymentRemoveError(null);
@@ -159,17 +162,14 @@ export default function LoanDetailPage() {
     setPendingPaymentFocusId(null);
     setPendingNoticeFocus(false);
     window.requestAnimationFrame(() => {
-      document.getElementById('remove-payment-panel')?.scrollIntoView({ block: 'nearest' });
+      document.getElementById('remove-payment-title')?.scrollIntoView({ block: 'nearest' });
     });
   }
 
   function closePaymentConfirm() {
-    const triggerId = paymentTriggerIdRef.current;
+    if (paymentRemoving) return;
     setConfirmPayment(null);
     setPaymentRemoveError(null);
-    if (triggerId) {
-      window.requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
-    }
   }
 
   function startEditPayment(payment: LoanPayment) {
@@ -274,11 +274,6 @@ export default function LoanDetailPage() {
     setConfirmRemove(true);
     window.scrollTo(0, 0);
   }
-
-  useEffect(() => {
-    if (!confirmPayment) return;
-    paymentHeadingRef.current?.focus({ preventScroll: true });
-  }, [confirmPayment]);
 
   useEffect(() => {
     if (confirmPayment && !payments.some((payment) => payment.id === confirmPayment.id)) {
@@ -465,26 +460,14 @@ export default function LoanDetailPage() {
                     />
                   )}
                   {confirmPayment && (
-                    <section
-                      className="panel confirm-panel confirm-panel-danger"
-                      id="remove-payment-panel"
-                      role="group"
-                      aria-labelledby="remove-payment-title"
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape' && !paymentRemoving) {
-                          event.preventDefault();
-                          closePaymentConfirm();
-                        }
-                      }}
+                    <ConfirmPanel
+                      title="Remove this payment?"
+                      headingId="remove-payment-title"
+                      headingLevel={3}
+                      onCancel={closePaymentConfirm}
+                      busy={paymentRemoving}
+                      returnFocusRef={paymentRemoveTriggerRef}
                     >
-                      <h3
-                        ref={paymentHeadingRef}
-                        tabIndex={-1}
-                        className="serif form-subhead"
-                        id="remove-payment-title"
-                      >
-                        Remove this payment?
-                      </h3>
                       <p className="panel-intro">
                         Remove the {confirmPayment.is_prepayment ? 'prepayment' : 'payment'} of{' '}
                         <strong className="fig">{formatInr(confirmPayment.amount_paise)}</strong>{' '}
@@ -515,7 +498,7 @@ export default function LoanDetailPage() {
                           Cancel
                         </button>
                       </div>
-                    </section>
+                    </ConfirmPanel>
                   )}
                   <div
                     className="table-scroll"
@@ -587,7 +570,9 @@ export default function LoanDetailPage() {
                                         : undefined
                                     }
                                     aria-label={`Remove ${payment.is_prepayment ? 'prepayment' : 'payment'} of ${formatInr(payment.amount_paise)} on ${formatDate(payment.on)}${!canRemovePayment(payment) ? ' (locked: legacy prepayment)' : ''}`}
-                                    onClick={() => startRemovePayment(payment)}
+                                    onClick={(event) =>
+                                      startRemovePayment(payment, event.currentTarget)
+                                    }
                                   >
                                     Remove
                                   </button>
@@ -687,7 +672,7 @@ export default function LoanDetailPage() {
       {closeNotice && !isActive && <Notice>{closeNotice}</Notice>}
       {confirmRemove && loan && (
         <ConfirmPanel
-          title={`Delete ${loan.name} permanently?`}
+          title={deletePermanentlyTitle(loan.name)}
           headingId="delete-loan-heading"
           onCancel={() => {
             setConfirmRemove(false);
@@ -707,7 +692,7 @@ export default function LoanDetailPage() {
               onClick={() => void handleRemove()}
               disabled={removing}
             >
-              {removing ? 'Deleting…' : 'Delete loan permanently'}
+              {removing ? 'Deleting…' : deletePermanentlyActionLabel('loan')}
             </button>
             <button
               type="button"

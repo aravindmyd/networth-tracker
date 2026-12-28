@@ -226,7 +226,10 @@ export default function BusinessesPage() {
                 action={{ label: 'Add business', onClick: openForm }}
               >
                 Add a business to track family member capital accounts, investments, profit and
-                withdrawals in one place.
+                withdrawals in one place.{' '}
+                <button type="button" className="lnk-btn" onClick={openForm}>
+                  Add business
+                </button>
               </EmptyState>
             </div>
           ) : filtered.length === 0 ? (

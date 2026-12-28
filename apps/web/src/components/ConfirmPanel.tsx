@@ -90,6 +90,7 @@ export function ConfirmPanel({
       }
       role="group"
       aria-labelledby={resolvedHeadingId}
+      aria-busy={busy || undefined}
       onKeyDown={handleKeyDown}
     >
       <Heading

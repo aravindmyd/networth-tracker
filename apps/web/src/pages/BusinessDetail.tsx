@@ -16,7 +16,9 @@ import {
   type BusinessTransactionKind,
   type Owner,
 } from '../api';
+import { ConfirmPanel } from '../components/ConfirmPanel';
 import { ProfitBarChart } from '../components/charts';
+import { removeActionLabel, removeThisTitle } from '../copy';
 import {
   ActionMenu,
   EmptyState,
@@ -384,7 +386,7 @@ export default function BusinessDetailPage() {
         actions={
           !activePanel ? (
             <Link ref={editButtonRef} to={`/businesses/${asset.id}#edit`} className="btn-quiet">
-              <IconEdit size={15} /> Edit Business
+              <IconEdit size={15} /> Edit business
             </Link>
           ) : undefined
         }
@@ -922,32 +924,44 @@ export default function BusinessDetailPage() {
       )}
 
       {confirmTxn && (
-        <Sheet open title="Remove transaction?" onClose={() => setConfirmTxn(null)}>
-          <p className="sheet-lede">
-            Remove this {kindLabel(confirmTxn.kind).toLowerCase()} of{' '}
-            <strong className="fig">{formatInr(confirmTxn.amount_paise)}</strong>? Its effect on
-            capital, profit and returns will be reversed. This cannot be undone.
+        <ConfirmPanel
+          title={removeThisTitle('transaction')}
+          headingId="remove-transaction-heading"
+          onCancel={() => {
+            if (deleteBusy) return;
+            setConfirmTxn(null);
+            setDeleteError(null);
+          }}
+          busy={deleteBusy}
+        >
+          <p className="panel-intro">
+            Removing this {kindLabel(confirmTxn.kind).toLowerCase()} of{' '}
+            <strong className="fig">{formatInr(confirmTxn.amount_paise)}</strong> reverses its
+            effect on capital, profit and returns. This cannot be undone.
           </p>
           {deleteError && <ErrorNote message={deleteError} />}
-          <div className="form-actions sheet-actions">
+          <div className="form-actions">
             <button
               type="button"
               className="btn btn-danger"
               onClick={() => void removeTxn()}
               disabled={deleteBusy}
             >
-              {deleteBusy ? 'Removing…' : 'Remove transaction'}
+              {deleteBusy ? 'Removing…' : removeActionLabel('transaction')}
             </button>
             <button
               type="button"
               className="btn-quiet"
-              onClick={() => setConfirmTxn(null)}
+              onClick={() => {
+                setConfirmTxn(null);
+                setDeleteError(null);
+              }}
               disabled={deleteBusy}
             >
               Cancel
             </button>
           </div>
-        </Sheet>
+        </ConfirmPanel>
       )}
     </div>
   );

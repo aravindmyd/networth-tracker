@@ -7123,34 +7123,6 @@ a.reminder-row:hover .reminder-title {
   border-top: 0;
 }
 
-.agent-confirm {
-  max-width: 760px;
-  margin-top: 14px;
-  padding: 16px 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.agent-confirm h3 {
-  margin: 0 0 6px;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.agent-confirm p {
-  margin: 0 0 12px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.agent-confirm .form-error {
-  margin-bottom: 12px;
-}
-
 .agent-block-head + .notice,
 .agent-block > .notice {
   margin-bottom: 14px;
@@ -7185,9 +7157,6 @@ a.reminder-row:hover .reminder-title {
     flex-basis: auto;
   }
 
-  .agent-confirm {
-    padding: 14px;
-  }
 }
 
 
@@ -7556,15 +7525,26 @@ a.reminder-row:hover .reminder-title {
 
 .document-confirm {
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 1 340px;
   flex-direction: column;
   align-items: flex-end;
-  gap: 6px;
+  gap: 8px;
+  min-width: 240px;
+  padding: 10px 12px;
   text-align: right;
 }
 
-.document-confirm .small {
-  color: var(--muted);
+.document-confirm > h3 {
+  margin: 0;
+  color: var(--negative);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.document-confirm .document-row-actions {
+  justify-content: flex-end;
 }
 
 .document-limit-hint {
@@ -7590,7 +7570,11 @@ a.reminder-row:hover .reminder-title {
   }
 
   .document-confirm {
-    padding-left: 0;
+    padding: 10px 12px;
+  }
+
+  .document-confirm .document-row-actions {
+    justify-content: flex-start;
   }
 
   .document-row-actions .btn-sm {

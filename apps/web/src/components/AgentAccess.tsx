@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -16,6 +15,7 @@ import {
 } from '../api';
 import { formatDateTime } from '../format';
 import { useApi } from '../useApi';
+import { ConfirmPanel } from './ConfirmPanel';
 import { ErrorBlock, ErrorNote, Field, Loading, Notice } from './ui';
 
 const SCOPE_OPTIONS = [
@@ -75,7 +75,7 @@ function RevokeConfirmPanel({
   error,
   onConfirm,
   onCancel,
-  cancelRef,
+  returnFocusRef,
 }: {
   title: string;
   children: string;
@@ -85,31 +85,28 @@ function RevokeConfirmPanel({
   error: string | null;
   onConfirm: () => void;
   onCancel: () => void;
-  cancelRef: RefObject<HTMLButtonElement | null>;
+  returnFocusRef: RefObject<HTMLElement | null>;
 }) {
-  const titleId = useId();
   return (
-    <section
-      className="agent-confirm"
-      aria-labelledby={titleId}
-      aria-busy={busy}
+    <ConfirmPanel
+      title={title}
+      headingLevel={3}
+      onCancel={onCancel}
+      busy={busy}
+      returnFocusRef={returnFocusRef}
     >
-      <h3 id={titleId} className="serif">
-        {title}
-      </h3>
-      <p>{children}</p>
+      <p className="panel-intro">{children}</p>
       {error && <ErrorNote message={error} />}
       <div className="form-actions">
         <button
           type="button"
-          className="btn-danger"
+          className="btn btn-danger"
           onClick={onConfirm}
           disabled={busy}
         >
           {busy ? busyLabel : confirmLabel}
         </button>
         <button
-          ref={cancelRef}
           type="button"
           className="btn-quiet"
           onClick={onCancel}
@@ -118,7 +115,7 @@ function RevokeConfirmPanel({
           Cancel
         </button>
       </div>
-    </section>
+    </ConfirmPanel>
   );
 }
 
@@ -150,13 +147,8 @@ export function AgentAccessSection({
 
   const oauthHeadingRef = useRef<HTMLHeadingElement>(null);
   const agentHeadingRef = useRef<HTMLHeadingElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const secretInputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (confirm) cancelRef.current?.focus();
-  }, [confirm]);
 
   useEffect(() => {
     if (!createdToken) return;
@@ -235,8 +227,6 @@ export function AgentAccessSection({
     if (actionBusy !== null) return;
     setConfirm(null);
     setActionError(null);
-    const trigger = triggerRef.current;
-    window.requestAnimationFrame(() => trigger?.focus());
   }
 
   async function confirmRevoke() {
@@ -545,7 +535,7 @@ export function AgentAccessSection({
             error={actionError}
             onConfirm={() => void confirmRevoke()}
             onCancel={cancelConfirm}
-            cancelRef={cancelRef}
+            returnFocusRef={triggerRef}
           >
             {confirm.type === 'oauth-client'
               ? `All ${confirm.count} active ${confirm.count === 1 ? 'token' : 'tokens'} for this client will stop working immediately.`
@@ -753,7 +743,7 @@ export function AgentAccessSection({
             error={actionError}
             onConfirm={() => void confirmRevoke()}
             onCancel={cancelConfirm}
-            cancelRef={cancelRef}
+            returnFocusRef={triggerRef}
           >
             Any client using this token will immediately receive 401 responses. This cannot be
             undone.

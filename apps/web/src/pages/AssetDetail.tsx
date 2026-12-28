@@ -32,6 +32,7 @@ import {
 } from '../components/ui';
 import { EntityPage, type EntityTab } from '../components/EntityPage';
 import { assetEditCopy } from '../editCopy';
+import { archiveTitle, removeThisTitle } from '../copy';
 import {
   ASSET_PANEL_META,
   assetOverviewGroups,
@@ -744,7 +745,7 @@ export default function AssetDetailPage() {
       {actionError && <ErrorNote message={actionError} />}
       {confirmRemove && asset && (
         <ConfirmPanel
-          title={`Archive ${asset.name}?`}
+          title={archiveTitle(asset.name)}
           headingId="archive-asset-heading"
           className="panel confirm-panel"
           onCancel={() => setConfirmRemove(false)}
@@ -2331,8 +2332,17 @@ function BusinessPanel({
           )}
 
           {active && confirmTxnId !== null && (
-            <section className="panel">
-              <h3 className="serif form-subhead">Remove this ledger entry?</h3>
+            <ConfirmPanel
+              title={removeThisTitle('ledger entry')}
+              headingId="remove-business-entry-title"
+              headingLevel={3}
+              onCancel={() => {
+                if (rowBusy !== null) return;
+                setConfirmTxnId(null);
+                setEditError(null);
+              }}
+              busy={rowBusy !== null}
+            >
               <p className="panel-intro">
                 Its effect on capital, profit and returns will be reversed, and the running balance
                 recalculated. This cannot be undone.
@@ -2341,7 +2351,7 @@ function BusinessPanel({
               <div className="form-actions">
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-danger"
                   onClick={() => {
                     const item = summary.transactions.find((txn) => txn.id === confirmTxnId);
                     if (item) void removeTxn(item);
@@ -2362,7 +2372,7 @@ function BusinessPanel({
                   Cancel
                 </button>
               </div>
-            </section>
+            </ConfirmPanel>
           )}
 
           {active && editingTxn && (
@@ -2478,7 +2488,7 @@ function BusinessPanel({
                 {editError && <ErrorNote message={editError} />}
                 <div className="form-actions">
                   <button type="submit" className="btn" disabled={editBusy}>
-                    {editBusy ? 'Saving…' : 'Save entry'}
+                    {editBusy ? 'Saving…' : 'Save changes'}
                   </button>
                   <button
                     type="button"
@@ -2498,7 +2508,7 @@ function BusinessPanel({
 
           {active && (
             <section className="panel">
-              <h3 className="serif form-subhead">Add a ledger entry</h3>
+              <h3 className="serif form-subhead">Add ledger entry</h3>
               <form className="form" onSubmit={handleSubmit} noValidate>
                 <div className="form-grid">
                   <Field label="Entry type" htmlFor="business-kind">
@@ -3721,7 +3731,7 @@ function InvestmentPanel({
                       : monthlyPlanStatus === 'pending'
                         ? `Scheduled to auto-invest for ${monthLabel} on the daily 09:00 IST check. You can record it now instead.`
                         : monthlyPlanStatus === 'skipped'
-                          ? `Auto-investment already ran for ${monthLabel}, but the entry was edited or removed. It won't be auto-added again this month; use Add a ledger entry if you still want it.`
+                          ? `Auto-investment already ran for ${monthLabel}, but the entry was edited or removed. It won't be auto-added again this month; use Add ledger entry if you still want it.`
                           : monthlyPlanStatus === 'inactive'
                             ? `Monthly plan is paused while this asset is not active.`
                             : `One-click investment for ${monthLabel}.`}
@@ -3754,8 +3764,19 @@ function InvestmentPanel({
             )}
 
             {confirmMonthly && monthlyPlanStatus === 'pending' && active && monthlyAmount > 0 && (
-              <div className="confirm-box monthly-confirm" role="group" aria-label="Confirm monthly investment">
-                <p>
+              <ConfirmPanel
+                title="Record monthly investment?"
+                headingId="monthly-investment-confirm-title"
+                headingLevel={3}
+                className="panel confirm-panel"
+                onCancel={() => {
+                  if (monthlyBusy) return;
+                  setConfirmMonthly(false);
+                  setMonthlyError(null);
+                }}
+                busy={monthlyBusy}
+              >
+                <p className="panel-intro">
                   Record {formatInr(monthlyAmount)} as an investment in {asset.name} dated today (
                   {formatDate(today)})?
                 </p>
@@ -3769,7 +3790,7 @@ function InvestmentPanel({
                   >
                     {monthlyBusy
                       ? 'Recording…'
-                      : `Confirm ${formatInr(monthlyAmount)} investment`}
+                      : `Record ${formatInr(monthlyAmount)} investment`}
                   </button>
                   <button
                     type="button"
@@ -3783,7 +3804,7 @@ function InvestmentPanel({
                     Cancel
                   </button>
                 </div>
-              </div>
+              </ConfirmPanel>
             )}
           </section>
             </>
@@ -3966,8 +3987,17 @@ function InvestmentPanel({
           )}
 
           {active && confirmTxnId !== null && (
-            <section className="panel">
-              <h3 className="serif form-subhead">Remove this ledger entry?</h3>
+            <ConfirmPanel
+              title={removeThisTitle('ledger entry')}
+              headingId="remove-investment-entry-title"
+              headingLevel={3}
+              onCancel={() => {
+                if (rowBusy !== null) return;
+                setConfirmTxnId(null);
+                setEditError(null);
+              }}
+              busy={rowBusy !== null}
+            >
               <p className="panel-intro">
                 Its effect on invested cost, account value and returns will be reversed, and later
                 entries rechecked. This cannot be undone.
@@ -3976,7 +4006,7 @@ function InvestmentPanel({
               <div className="form-actions">
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-danger"
                   onClick={() => {
                     const item = summary.transactions.find((txn) => txn.id === confirmTxnId);
                     if (item) void removeTxn(item);
@@ -3997,7 +4027,7 @@ function InvestmentPanel({
                   Cancel
                 </button>
               </div>
-            </section>
+            </ConfirmPanel>
           )}
 
           {active && editingTxn && (
@@ -4062,7 +4092,7 @@ function InvestmentPanel({
                 {editError && <ErrorNote message={editError} />}
                 <div className="form-actions">
                   <button type="submit" className="btn" disabled={editBusy}>
-                    {editBusy ? 'Saving…' : 'Save entry'}
+                    {editBusy ? 'Saving…' : 'Save changes'}
                   </button>
                   <button
                     type="button"
@@ -4082,7 +4112,7 @@ function InvestmentPanel({
 
           {active && (
             <section className="panel">
-              <h3 className="serif form-subhead">Add a ledger entry</h3>
+              <h3 className="serif form-subhead">Add ledger entry</h3>
               <p className="panel-intro">
                 {summaryUnits && summaryNavPaise
                   ? 'Invest each month or redeem part or all of the balance. Current value updates are recorded from units and NAV above; you can edit or remove contribution and redemption entries later.'
@@ -5070,7 +5100,7 @@ export function EditAssetForm({
               onClick={addOwnerRow}
               disabled={busy || !canAddOwner}
             >
-              Add owner
+              Add family member
             </button>
             {!singleUnassigned && (
               <button

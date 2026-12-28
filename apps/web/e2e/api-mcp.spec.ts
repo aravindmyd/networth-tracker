@@ -132,7 +132,16 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
     });
     await expect(revokeButton).toBeVisible();
     await revokeButton.click();
+    const revokeHeading = agentSection.getByRole('heading', {
+      name: `Revoke agent token “${tokenName}”?`,
+    });
+    await expect(revokeHeading).toBeFocused();
     await expect(agentSection).toContainText(`Revoke agent token “${tokenName}”?`);
+    await page.keyboard.press('Escape');
+    await expect(revokeHeading).toHaveCount(0);
+    await expect(revokeButton).toBeFocused();
+    await revokeButton.click();
+    await expect(revokeHeading).toBeFocused();
     await agentSection.getByRole('button', { name: 'Revoke token', exact: true }).click();
     await expect(agentSection.locator('.notice')).toContainText(
       `Agent token “${tokenName}” revoked. Clients using it will receive 401.`,

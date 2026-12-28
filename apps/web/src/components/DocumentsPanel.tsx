@@ -5,6 +5,7 @@ import {
   type DocumentEntityKind,
   type EntityDocument,
 } from '../api';
+import { removeThisTitle } from '../copy';
 import { formatDateTime } from '../format';
 import {
   classifyImageType,
@@ -12,6 +13,7 @@ import {
   prepareImageForUpload,
 } from '../imageCapture';
 import { CameraUploadActions, type UploadSource } from './CameraUploadActions';
+import { ConfirmPanel } from './ConfirmPanel';
 import { UploadPreviewSheet, type UploadPreviewItem } from './UploadPreview';
 import { IconDownload, IconFileText } from './icons';
 import { ErrorBlock, ErrorNote, Loading, Notice } from './ui';
@@ -125,7 +127,6 @@ export function DocumentsPanel({
   const [pending, setPending] = useState<PendingUpload | null>(null);
   const [pendingError, setPendingError] = useState<string | null>(null);
   const deleteButtons = useRef(new Map<number, HTMLButtonElement | null>());
-  const confirmButtonRef = useRef<HTMLButtonElement>(null);
   const restoreDeleteFocusId = useRef<number | null>(null);
   const [limits, setLimits] = useState({
     maxDocuments: DEFAULT_MAX_DOCUMENTS,
@@ -178,10 +179,7 @@ export function DocumentsPanel({
   }
 
   useEffect(() => {
-    if (confirming) {
-      confirmButtonRef.current?.focus();
-      return;
-    }
+    if (confirming) return;
     if (restoreDeleteFocusId.current !== null) {
       const id = restoreDeleteFocusId.current;
       restoreDeleteFocusId.current = null;
@@ -467,20 +465,24 @@ export function DocumentsPanel({
                   </div>
                 </div>
                 {confirming?.id === document.id ? (
-                  <div
-                    className="document-confirm"
-                    role="group"
-                    aria-label={`Confirm removing ${document.original_name}`}
+                  <ConfirmPanel
+                    title={removeThisTitle('document')}
+                    headingLevel={3}
+                    className="document-confirm confirm-panel confirm-panel-danger"
+                    onCancel={() => {
+                      if (deletingId === document.id) return;
+                      restoreDeleteFocusId.current = document.id;
+                      setConfirming(null);
+                    }}
+                    busy={deletingId === document.id}
                   >
-                    <span className="small">Remove this document?</span>
                     <div className="document-row-actions">
                       <button
-                        ref={confirmButtonRef}
                         type="button"
                         className="btn btn-danger btn-sm"
                         onClick={() => void handleDelete(document)}
                         disabled={deletingId === document.id}
-                        aria-label={`Confirm delete ${document.original_name}`}
+                        aria-label={`Confirm remove ${document.original_name}`}
                       >
                         {deletingId === document.id ? 'Removing…' : 'Remove'}
                       </button>
@@ -496,7 +498,7 @@ export function DocumentsPanel({
                         Cancel
                       </button>
                     </div>
-                  </div>
+                  </ConfirmPanel>
                 ) : (
                   <div className="document-row-actions">
                     <button
@@ -521,9 +523,9 @@ export function DocumentsPanel({
                         setConfirming(document);
                       }}
                       disabled={deletingId !== null}
-                      aria-label={`Delete ${document.original_name}`}
+                      aria-label={`Remove ${document.original_name}`}
                     >
-                      Delete
+                      Remove
                     </button>
                   </div>
                 )}

@@ -1,5 +1,7 @@
 // Pure grouping, labeling, severity and count helpers for upcoming due items.
 
+import { relativeDueLabel } from './format.ts';
+
 export const UPCOMING_DAYS = 30;
 
 export const UPCOMING_GROUPS = ['Overdue', 'Next 7 days', 'Next 30 days'] as const;
@@ -63,13 +65,7 @@ export function upcomingSeverity(
 }
 
 export function upcomingDueLabel(item: Pick<UpcomingItemLike, 'days_until'>): string {
-  if (item.days_until < 0) {
-    const days = Math.abs(item.days_until);
-    return `Overdue by ${days} ${days === 1 ? 'day' : 'days'}`;
-  }
-  if (item.days_until === 0) return 'Due today';
-  if (item.days_until === 1) return 'Due tomorrow';
-  return `Due in ${item.days_until} days`;
+  return relativeDueLabel(item.days_until);
 }
 
 export function upcomingHref(

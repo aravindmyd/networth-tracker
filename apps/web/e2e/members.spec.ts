@@ -84,11 +84,26 @@ test('owner invites a member, member gets separate login, owner deactivates them
     await page.reload();
     const ownerMembers = page.locator('#members');
     await expect(ownerMembers.locator('.members-list')).toContainText(inviteeEmail);
-    await ownerMembers.getByRole('button', { name: `Deactivate ${inviteeEmail}` }).click();
-    await expect(ownerMembers.locator('.agent-confirm')).toContainText(
+    const deactivateButton = ownerMembers.getByRole('button', {
+      name: `Deactivate ${inviteeEmail}`,
+    });
+    await deactivateButton.click();
+    const deactivateHeading = ownerMembers.getByRole('heading', {
+      name: `Deactivate ${inviteeEmail}?`,
+    });
+    await expect(deactivateHeading).toBeFocused();
+    await expect(ownerMembers.locator('.confirm-panel')).toContainText(
       `Deactivate ${inviteeEmail}?`,
     );
-    await ownerMembers.locator('.agent-confirm').getByRole('button', { name: 'Deactivate' }).click();
+    await page.keyboard.press('Escape');
+    await expect(deactivateHeading).toHaveCount(0);
+    await expect(deactivateButton).toBeFocused();
+    await deactivateButton.click();
+    await expect(deactivateHeading).toBeFocused();
+    await ownerMembers
+      .locator('.confirm-panel')
+      .getByRole('button', { name: 'Deactivate' })
+      .click();
     await expect(ownerMembers.locator('.notice')).toContainText(
       `${inviteeEmail} deactivated and signed out.`,
     );
@@ -107,12 +122,24 @@ test('owner invites a member, member gets separate login, owner deactivates them
   await members.getByRole('button', { name: 'Create invite' }).click();
   await expect(members.locator('.notice')).toContainText(`Invite created for ${revokeEmail}`);
   await expect(members.locator('.invites-list')).toContainText(revokeEmail);
-  await members.getByRole('button', { name: `Revoke invite for ${revokeEmail}` }).click();
-  await expect(members.locator('.agent-confirm')).toContainText(
+  const revokeInviteButton = members.getByRole('button', {
+    name: `Revoke invite for ${revokeEmail}`,
+  });
+  await revokeInviteButton.click();
+  const revokeInviteHeading = members.getByRole('heading', {
+    name: `Revoke invite for ${revokeEmail}?`,
+  });
+  await expect(revokeInviteHeading).toBeFocused();
+  await expect(members.locator('.confirm-panel')).toContainText(
     `Revoke invite for ${revokeEmail}?`,
   );
+  await page.keyboard.press('Escape');
+  await expect(revokeInviteHeading).toHaveCount(0);
+  await expect(revokeInviteButton).toBeFocused();
+  await revokeInviteButton.click();
+  await expect(revokeInviteHeading).toBeFocused();
   await members
-    .locator('.agent-confirm')
+    .locator('.confirm-panel')
     .getByRole('button', { name: 'Revoke invite' })
     .click();
   await expect(members.locator('.notice')).toContainText(`Invite for ${revokeEmail} revoked.`);
