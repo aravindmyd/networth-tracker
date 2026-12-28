@@ -486,6 +486,7 @@ export type PolicyUpdateInput = OptionalField<
   PremiumFrequency
 >;
 export type PremiumInput = OpenApi.PremiumCreate;
+export type PremiumPayment = RequiredFields<OpenApi.PremiumPaymentOut>;
 export type Income = RequiredFields<OpenApi.IncomeOut>;
 export type Snapshot = RequiredFields<OpenApi.SnapshotOut>;
 export type Activity = RequiredFields<OpenApi.ActivityOut>;
@@ -977,6 +978,8 @@ export const api = {
     request<Policy>(`/insurance-policies/${id}`, { method: 'PATCH', body }),
   removePolicy: (id: number) =>
     request<{ status: string }>(`/insurance-policies/${id}`, { method: 'DELETE' }),
+  listPremiums: (id: number) =>
+    request<PremiumPayment[]>(`/insurance-policies/${id}/premiums`),
   recordPremium: (id: number, body: PremiumInput) =>
     request<{ id: number; amount_paise: number }>(`/insurance-policies/${id}/premiums`, {
       method: 'POST',

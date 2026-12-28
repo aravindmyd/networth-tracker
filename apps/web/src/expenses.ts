@@ -157,3 +157,38 @@ export function isExpensePaymentMethod(value: string | null | undefined): value 
     value === 'other'
   );
 }
+
+/** Sort ledger entries newest-first by ISO date (YYYY-MM-DD), breaking ties by descending id. */
+export function sortEntriesByDateDesc<T extends { on: string; id?: number }>(
+  entries: readonly T[],
+): T[] {
+  return [...entries].sort((a, b) => {
+    if (a.on !== b.on) return b.on.localeCompare(a.on);
+    return (b.id ?? 0) - (a.id ?? 0);
+  });
+}
+
+/**
+ * Filter ledger entries to the active YYYY-MM month (newest-first), or return
+ * the most recent `limit` entries when `activeMonth` is null (`All time` mode).
+ */
+export function filterEntriesForScope<T extends { on: string; id?: number }>(
+  entries: readonly T[],
+  activeMonth: string | null,
+  limit = 15,
+): T[] {
+  const sorted = sortEntriesByDateDesc(entries);
+  if (activeMonth) {
+    const prefix = `${activeMonth}-`;
+    return sorted.filter((entry) => entry.on.startsWith(prefix));
+  }
+  return sorted.slice(0, Math.max(0, limit));
+}
+
+export function sumEntryAmounts(entries: readonly { amount_paise: number }[]): number {
+  return entries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount_paise) ? entry.amount_paise : 0), 0);
+}
+
+export function isBusinessAsset(asset: { category: string } | null | undefined): boolean {
+  return asset?.category === 'business';
+}

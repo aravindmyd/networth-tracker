@@ -4,6 +4,7 @@ import {
   api,
   errorMessage,
   type Asset,
+  type BusinessTransaction,
   type CreditCard,
   type Expense,
   type ExpenseBucket,
@@ -11,8 +12,11 @@ import {
   type ExpenseCreateInput,
   type ExpensePaymentMethod,
   type Income,
+  type InvestmentTransaction,
   type Loan,
+  type LoanPayment,
   type Policy,
+  type PremiumPayment,
 } from '../api';
 import { DonutChart, type DonutSegment } from '../components/charts';
 import { ConfirmPanel } from '../components/ConfirmPanel';
@@ -47,11 +51,14 @@ import {
   buildMoneyFlowSegments,
   currentMonthKey,
   expenseCategoryColor,
+  filterEntriesForScope,
   formatMonthLabel,
   formatPctOfIncome,
+  isBusinessAsset,
   isExpenseBucket,
   isExpensePaymentMethod,
   shiftMonthKey,
+  sumEntryAmounts,
   todayIsoDate,
 } from '../expenses';
 import { formatInr, formatInrSummary, formatShortDate, paiseToRupeesInput, rupeesToPaise } from '../format';
@@ -73,6 +80,31 @@ type ExpenseDraft = {
 };
 
 type QuickLedgerModal = 'income' | 'loan' | 'investment' | 'insurance' | null;
+
+type QuickEditTarget =
+  | { kind: 'loan'; entry: LoanPayment }
+  | { kind: 'investment'; entry: InvestmentTransaction }
+  | { kind: 'business'; entry: BusinessTransaction };
+
+type QuickRemoveTarget = {
+  kind: 'loan' | 'investment' | 'business';
+  id: number;
+  label: string;
+  amount_paise: number;
+  on: string;
+};
+
+const INVESTMENT_KIND_LABELS: Record<string, string> = {
+  investment: 'Investment',
+  redemption: 'Redemption',
+  value_update: 'Value update',
+};
+
+const BUSINESS_KIND_LABELS: Record<string, string> = {
+  investment: 'Investment',
+  profit: 'Profit',
+  capital_withdrawal: 'Withdrawal',
+};
 
 const SCOPE_OPTIONS: { value: ScopeMode; label: string }[] = [
   { value: 'month', label: 'This month' },
@@ -148,6 +180,16 @@ export default function ExpensesPage() {
   const [quickDate, setQuickDate] = useState(() => todayIsoDate());
   const [quickAmount, setQuickAmount] = useState('');
   const [quickNote, setQuickNote] = useState('');
+  const [quickEdit, setQuickEdit] = useState<QuickEditTarget | null>(null);
+  const [quickRemoveTarget, setQuickRemoveTarget] = useState<QuickRemoveTarget | null>(null);
+  const [quickEntriesLoading, setQuickEntriesLoading] = useState(false);
+  const [quickEntriesError, setQuickEntriesError] = useState<string | null>(null);
+  const [quickLoanPayments, setQuickLoanPayments] = useState<LoanPayment[]>([]);
+  const [quickInvestmentTxns, setQuickInvestmentTxns] = useState<InvestmentTransaction[]>([]);
+  const [quickBusinessTxns, setQuickBusinessTxns] = useState<BusinessTransaction[]>([]);
+  const [quickPremiums, setQuickPremiums] = useState<PremiumPayment[]>([]);
+  const [quickLedgerTick, setQuickLedgerTick] = useState(0);
+  const quickRequestIdRef = useRef(0);
 
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const activeMonth = scopeMode === 'month' ? month : null;
@@ -192,6 +234,93 @@ export default function ExpensesPage() {
     () => incomeRows.filter((row) => row.month === month),
     [incomeRows, month],
   );
+
+  const selectedQuickAsset = useMemo(
+    () => assets.find((asset) => String(asset.id) === quickAssetId) ?? null,
+    [assets, quickAssetId],
+  );
+  const quickAssetIsBusiness = isBusinessAsset(selectedQuickAsset);
+
+  const visibleLoanPayments = useMemo(
+    () => filterEntriesForScope(quickLoanPayments, activeMonth),
+    [quickLoanPayments, activeMonth],
+  );
+  const visibleInvestmentTxns = useMemo(
+    () => filterEntriesForScope(quickInvestmentTxns, activeMonth),
+    [quickInvestmentTxns, activeMonth],
+  );
+  const visibleBusinessTxns = useMemo(
+    () => filterEntriesForScope(quickBusinessTxns, activeMonth),
+    [quickBusinessTxns, activeMonth],
+  );
+  const visiblePremiums = useMemo(
+    () => filterEntriesForScope(quickPremiums, activeMonth),
+    [quickPremiums, activeMonth],
+  );
+
+  useEffect(() => {
+    const requestId = ++quickRequestIdRef.current;
+    if (quickModal !== 'loan' && quickModal !== 'investment' && quickModal !== 'insurance') {
+      setQuickEntriesLoading(false);
+      setQuickEntriesError(null);
+      return;
+    }
+
+    const loadEntries = async () => {
+      setQuickEntriesLoading(true);
+      setQuickEntriesError(null);
+      try {
+        if (quickModal === 'loan') {
+          if (!quickLoanId) {
+            setQuickLoanPayments([]);
+            return;
+          }
+          const rows = await api.listLoanPayments(Number(quickLoanId));
+          if (requestId === quickRequestIdRef.current) setQuickLoanPayments(rows);
+        } else if (quickModal === 'investment') {
+          if (!quickAssetId) {
+            setQuickInvestmentTxns([]);
+            setQuickBusinessTxns([]);
+            return;
+          }
+          if (quickAssetIsBusiness) {
+            const summary = await api.getBusinessSummary(Number(quickAssetId));
+            if (requestId === quickRequestIdRef.current) {
+              setQuickBusinessTxns(summary.transactions);
+              setQuickInvestmentTxns([]);
+            }
+          } else {
+            const summary = await api.getInvestmentSummary(Number(quickAssetId));
+            if (requestId === quickRequestIdRef.current) {
+              setQuickInvestmentTxns(summary.transactions);
+              setQuickBusinessTxns([]);
+            }
+          }
+        } else if (quickModal === 'insurance') {
+          if (!quickPolicyId) {
+            setQuickPremiums([]);
+            return;
+          }
+          const rows = await api.listPremiums(Number(quickPolicyId));
+          if (requestId === quickRequestIdRef.current) setQuickPremiums(rows);
+        }
+      } catch (err) {
+        if (requestId === quickRequestIdRef.current) {
+          setQuickLoanPayments([]);
+          setQuickInvestmentTxns([]);
+          setQuickBusinessTxns([]);
+          setQuickPremiums([]);
+          setQuickEntriesError(errorMessage(err));
+        }
+      } finally {
+        if (requestId === quickRequestIdRef.current) {
+          setQuickEntriesLoading(false);
+        }
+      }
+    };
+
+    void loadEntries();
+  }, [quickModal, quickLoanId, quickAssetId, quickAssetIsBusiness, quickPolicyId, quickLedgerTick]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 200);
@@ -267,6 +396,9 @@ export default function ExpensesPage() {
   function closeQuickModal() {
     if (busy) return;
     setQuickModal(null);
+    setQuickEdit(null);
+    setQuickRemoveTarget(null);
+    setQuickEntriesError(null);
     setActionError(null);
   }
 
@@ -285,6 +417,9 @@ export default function ExpensesPage() {
   function openQuickModal(kind: Exclude<QuickLedgerModal, null>) {
     setActionError(null);
     setNotice(null);
+    setQuickEdit(null);
+    setQuickRemoveTarget(null);
+    setQuickEntriesError(null);
     setQuickDate(todayIsoDate());
     setQuickAmount('');
     setQuickNote('');
@@ -299,6 +434,23 @@ export default function ExpensesPage() {
       setQuickPolicyId(policies[0] ? String(policies[0].id) : '');
     }
     setQuickModal(kind);
+  }
+
+  function resetQuickFormFields() {
+    setQuickEdit(null);
+    setQuickDate(todayIsoDate());
+    setQuickAmount('');
+    setQuickNote('');
+    setActionError(null);
+  }
+
+  function startEditQuickEntry(target: QuickEditTarget) {
+    setQuickRemoveTarget(null);
+    setActionError(null);
+    setQuickEdit(target);
+    setQuickDate(target.entry.on);
+    setQuickAmount(paiseToRupeesInput(target.entry.amount_paise));
+    setQuickNote(target.entry.note ?? '');
   }
 
   async function saveExpense(event: FormEvent<HTMLFormElement>) {
@@ -435,7 +587,35 @@ export default function ExpensesPage() {
     setBusy(true);
     setActionError(null);
     try {
-      if (quickModal === 'loan') {
+      if (quickEdit) {
+        if (quickEdit.kind === 'loan') {
+          await api.updateLoanPayment(Number(quickLoanId), quickEdit.entry.id, {
+            amount_paise: amountPaise,
+            on: quickDate || undefined,
+            note: quickNote.trim() || null,
+          });
+          setNotice('Loan payment updated.');
+        } else if (quickEdit.kind === 'investment') {
+          await api.updateInvestmentTransaction(Number(quickAssetId), quickEdit.entry.id, {
+            kind: quickEdit.entry.kind,
+            amount_paise: amountPaise,
+            on: quickDate || null,
+            note: quickNote.trim() || null,
+          });
+          setNotice('Investment transaction updated.');
+        } else if (quickEdit.kind === 'business') {
+          await api.updateBusinessTransaction(Number(quickAssetId), quickEdit.entry.id, {
+            kind: quickEdit.entry.kind,
+            amount_paise: amountPaise,
+            on: quickDate || null,
+            owner: quickEdit.entry.owner,
+            reinvested_paise: quickEdit.entry.reinvested_paise,
+            note: quickNote.trim() || null,
+          });
+          setNotice('Business transaction updated.');
+        }
+        resetQuickFormFields();
+      } else if (quickModal === 'loan') {
         if (!quickLoanId) {
           setActionError('Select a loan.');
           return;
@@ -446,18 +626,33 @@ export default function ExpensesPage() {
           note: quickNote.trim() || undefined,
         });
         setNotice('Loan payment recorded.');
+        setQuickAmount('');
+        setQuickNote('');
       } else if (quickModal === 'investment') {
         if (!quickAssetId) {
           setActionError('Select an asset.');
           return;
         }
-        await api.addInvestmentTransaction(Number(quickAssetId), {
-          kind: 'investment',
-          amount_paise: amountPaise,
-          on: quickDate || undefined,
-          note: quickNote.trim() || undefined,
-        });
-        setNotice('Investment recorded.');
+        if (quickAssetIsBusiness) {
+          await api.addBusinessTransaction(Number(quickAssetId), {
+            kind: 'investment',
+            amount_paise: amountPaise,
+            owner: scope.defaultOwnerName || null,
+            on: quickDate || undefined,
+            note: quickNote.trim() || undefined,
+          });
+          setNotice('Business investment recorded.');
+        } else {
+          await api.addInvestmentTransaction(Number(quickAssetId), {
+            kind: 'investment',
+            amount_paise: amountPaise,
+            on: quickDate || undefined,
+            note: quickNote.trim() || undefined,
+          });
+          setNotice('Investment recorded.');
+        }
+        setQuickAmount('');
+        setQuickNote('');
       } else if (quickModal === 'insurance') {
         if (!quickPolicyId) {
           setActionError('Select an insurance policy.');
@@ -469,8 +664,38 @@ export default function ExpensesPage() {
           note: quickNote.trim() || undefined,
         });
         setNotice('Insurance premium recorded.');
+        setQuickAmount('');
+        setQuickNote('');
       }
-      setQuickModal(null);
+      setQuickLedgerTick((t) => t + 1);
+      refreshAll();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmRemoveQuickEntry() {
+    if (!quickRemoveTarget) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      if (quickRemoveTarget.kind === 'loan') {
+        await api.removeLoanPayment(Number(quickLoanId), quickRemoveTarget.id);
+        setNotice('Loan payment removed.');
+      } else if (quickRemoveTarget.kind === 'investment') {
+        await api.removeInvestmentTransaction(Number(quickAssetId), quickRemoveTarget.id);
+        setNotice('Investment transaction removed.');
+      } else if (quickRemoveTarget.kind === 'business') {
+        await api.removeBusinessTransaction(Number(quickAssetId), quickRemoveTarget.id);
+        setNotice('Business transaction removed.');
+      }
+      if (quickEdit && quickEdit.kind === quickRemoveTarget.kind && quickEdit.entry.id === quickRemoveTarget.id) {
+        resetQuickFormFields();
+      }
+      setQuickRemoveTarget(null);
+      setQuickLedgerTick((t) => t + 1);
       refreshAll();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -1157,6 +1382,7 @@ export default function ExpensesPage() {
         submitLabel="Save income"
       >
         {actionError && <p className="form-error" role="alert">{actionError}</p>}
+        {notice && !actionError && <Notice>{notice}</Notice>}
         <p className="muted">
           Updates write straight to the household income records for {formatMonthLabel(month)}.
         </p>
@@ -1220,34 +1446,64 @@ export default function ExpensesPage() {
         }
         title={
           quickModal === 'loan'
-            ? 'Record loan payment'
+            ? quickEdit
+              ? 'Edit loan payment'
+              : 'Loan repayments'
             : quickModal === 'investment'
-              ? 'Record investment'
-              : 'Record insurance premium'
+              ? quickEdit
+                ? 'Edit transaction'
+                : 'Investments'
+              : 'Insurance premiums'
         }
         onClose={closeQuickModal}
         onSubmit={saveQuickLedgerEntry}
         busy={busy}
         submitLabel={
-          quickModal === 'loan'
-            ? 'Save payment'
-            : quickModal === 'investment'
-              ? 'Save investment'
-              : 'Save premium'
+          quickEdit
+            ? 'Save changes'
+            : quickModal === 'loan'
+              ? 'Add payment'
+              : quickModal === 'investment'
+                ? 'Add investment'
+                : 'Add premium'
         }
       >
         {actionError && <p className="form-error" role="alert">{actionError}</p>}
+        {notice && !actionError && <Notice>{notice}</Notice>}
         <p className="muted">
           Saved directly to the authoritative ledger so Money Flow stays synced with zero
           double-counting.
         </p>
+        {quickEdit && (
+          <div className="exp-ledger-edit-bar">
+            <span>
+              Editing entry on {formatShortDate(quickEdit.entry.on)} (
+              {formatInr(quickEdit.entry.amount_paise)})
+            </span>
+            <button
+              type="button"
+              className="btn-quiet"
+              disabled={busy}
+              onClick={resetQuickFormFields}
+            >
+              Cancel edit
+            </button>
+          </div>
+        )}
         {quickModal === 'loan' && (
           <Field label="Loan" htmlFor="ql-loan">
             <select
               id="ql-loan"
               className="input"
               value={quickLoanId}
-              onChange={(event) => setQuickLoanId(event.target.value)}
+              disabled={quickEdit !== null}
+              onChange={(event) => {
+                setQuickLoanId(event.target.value);
+                setQuickLoanPayments([]);
+                setQuickEntriesError(null);
+                setQuickEdit(null);
+                setQuickRemoveTarget(null);
+              }}
               required
             >
               <option value="">Choose a loan…</option>
@@ -1265,13 +1521,22 @@ export default function ExpensesPage() {
               id="ql-asset"
               className="input"
               value={quickAssetId}
-              onChange={(event) => setQuickAssetId(event.target.value)}
+              disabled={quickEdit !== null}
+              onChange={(event) => {
+                setQuickAssetId(event.target.value);
+                setQuickInvestmentTxns([]);
+                setQuickBusinessTxns([]);
+                setQuickEntriesError(null);
+                setQuickEdit(null);
+                setQuickRemoveTarget(null);
+              }}
               required
             >
               <option value="">Choose an asset…</option>
               {assets.map((asset) => (
                 <option key={asset.id} value={asset.id}>
                   {asset.name}
+                  {asset.category === 'business' ? ' (Business)' : ''}
                 </option>
               ))}
             </select>
@@ -1283,7 +1548,13 @@ export default function ExpensesPage() {
               id="ql-policy"
               className="input"
               value={quickPolicyId}
-              onChange={(event) => setQuickPolicyId(event.target.value)}
+              onChange={(event) => {
+                setQuickPolicyId(event.target.value);
+                setQuickPremiums([]);
+                setQuickEntriesError(null);
+                setQuickEdit(null);
+                setQuickRemoveTarget(null);
+              }}
               required
             >
               <option value="">Choose a policy…</option>
@@ -1326,6 +1597,259 @@ export default function ExpensesPage() {
             onChange={(event) => setQuickNote(event.target.value)}
           />
         </Field>
+
+        {/* Inline ledger entries for the selected loan, asset, or policy */}
+        {(quickModal === 'loan' ? quickLoanId : quickModal === 'investment' ? quickAssetId : quickPolicyId) && (
+          <div className="exp-ledger-section">
+            <div className="row-between gap-sm exp-ledger-head">
+              <h3 className="exp-ledger-title">
+                {scopeMode === 'month' ? formatMonthLabel(month) : 'Recent entries'}
+              </h3>
+              {!quickEntriesLoading && !quickEntriesError && (
+                <span className="muted exp-ledger-meta">
+                  {quickModal === 'loan'
+                    ? `${visibleLoanPayments.length} ${visibleLoanPayments.length === 1 ? 'entry' : 'entries'} · ${formatInr(sumEntryAmounts(visibleLoanPayments))}`
+                    : quickModal === 'investment'
+                      ? quickAssetIsBusiness
+                        ? `${visibleBusinessTxns.length} ${visibleBusinessTxns.length === 1 ? 'entry' : 'entries'} · ${formatInr(sumEntryAmounts(visibleBusinessTxns))}`
+                        : `${visibleInvestmentTxns.length} ${visibleInvestmentTxns.length === 1 ? 'entry' : 'entries'} · ${formatInr(sumEntryAmounts(visibleInvestmentTxns))}`
+                      : `${visiblePremiums.length} ${visiblePremiums.length === 1 ? 'entry' : 'entries'} · ${formatInr(sumEntryAmounts(visiblePremiums))}`}
+                </span>
+              )}
+            </div>
+
+            {quickModal === 'insurance' && (
+              <p className="muted exp-ledger-hint">
+                Editing and removing recorded premiums are not yet available from the backend API.
+              </p>
+            )}
+
+            {quickRemoveTarget && (
+              <ConfirmPanel
+                title="Remove this entry?"
+                headingLevel={3}
+                busy={busy}
+                onCancel={() => {
+                  setQuickRemoveTarget(null);
+                  setActionError(null);
+                }}
+              >
+                <p>
+                  Remove <strong>{quickRemoveTarget.label}</strong> (
+                  {formatInr(quickRemoveTarget.amount_paise)}) on{' '}
+                  {formatShortDate(quickRemoveTarget.on)}?
+                </p>
+                <div className="row gap-sm">
+                  <button
+                    className="btn-danger"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void confirmRemoveQuickEntry()}
+                  >
+                    {busy ? 'Removing…' : 'Remove entry'}
+                  </button>
+                  <button
+                    className="btn-quiet"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setQuickRemoveTarget(null);
+                      setActionError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </ConfirmPanel>
+            )}
+
+            {quickEntriesLoading ? (
+              <Loading label="Loading entries…" />
+            ) : quickEntriesError ? (
+              <ErrorBlock message={quickEntriesError} />
+            ) : quickModal === 'loan' ? (
+              visibleLoanPayments.length === 0 ? (
+                <p className="muted exp-ledger-empty">
+                  No payments recorded for {scopeMode === 'month' ? formatMonthLabel(month) : 'this loan'}.
+                </p>
+              ) : (
+                <div className="exp-ledger-list">
+                  {visibleLoanPayments.map((payment) => (
+                    <div className="exp-ledger-row" key={payment.id}>
+                      <div className="exp-ledger-row-main">
+                        <div className="exp-ledger-row-top">
+                          <span className="nowrap">{formatShortDate(payment.on)}</span>
+                          {payment.is_prepayment && <span className="pill">Prepayment</span>}
+                        </div>
+                        {payment.note && (
+                          <div className="muted exp-ledger-row-note">{payment.note}</div>
+                        )}
+                      </div>
+                      <div className="exp-ledger-row-end">
+                        <strong className="nowrap">{formatInr(payment.amount_paise)}</strong>
+                        <button
+                          type="button"
+                          className="btn-quiet"
+                          aria-label={`Edit payment on ${formatShortDate(payment.on)}`}
+                          disabled={busy}
+                          onClick={() => startEditQuickEntry({ kind: 'loan', entry: payment })}
+                        >
+                          <IconEdit />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-quiet danger"
+                          aria-label={`Remove payment on ${formatShortDate(payment.on)}`}
+                          disabled={busy}
+                          onClick={() => {
+                            setActionError(null);
+                            setQuickRemoveTarget({
+                              kind: 'loan',
+                              id: payment.id,
+                              label: payment.is_prepayment ? 'prepayment' : 'loan payment',
+                              amount_paise: payment.amount_paise,
+                              on: payment.on,
+                            });
+                          }}
+                        >
+                          <IconTrash />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : quickModal === 'investment' && quickAssetIsBusiness ? (
+              visibleBusinessTxns.length === 0 ? (
+                <p className="muted exp-ledger-empty">
+                  No transactions recorded for {scopeMode === 'month' ? formatMonthLabel(month) : 'this business'}.
+                </p>
+              ) : (
+                <div className="exp-ledger-list">
+                  {visibleBusinessTxns.map((txn) => (
+                    <div className="exp-ledger-row" key={txn.id}>
+                      <div className="exp-ledger-row-main">
+                        <div className="exp-ledger-row-top">
+                          <span className="nowrap">{formatShortDate(txn.on)}</span>
+                          <span className="pill">{BUSINESS_KIND_LABELS[txn.kind] ?? txn.kind}</span>
+                          {txn.owner && <span className="muted">{txn.owner}</span>}
+                        </div>
+                        {txn.note && <div className="muted exp-ledger-row-note">{txn.note}</div>}
+                      </div>
+                      <div className="exp-ledger-row-end">
+                        <strong className="nowrap">{formatInr(txn.amount_paise)}</strong>
+                        <button
+                          type="button"
+                          className="btn-quiet"
+                          aria-label={`Edit transaction on ${formatShortDate(txn.on)}`}
+                          disabled={busy}
+                          onClick={() => startEditQuickEntry({ kind: 'business', entry: txn })}
+                        >
+                          <IconEdit />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-quiet danger"
+                          aria-label={`Remove transaction on ${formatShortDate(txn.on)}`}
+                          disabled={busy}
+                          onClick={() => {
+                            setActionError(null);
+                            setQuickRemoveTarget({
+                              kind: 'business',
+                              id: txn.id,
+                              label: (BUSINESS_KIND_LABELS[txn.kind] ?? txn.kind).toLowerCase(),
+                              amount_paise: txn.amount_paise,
+                              on: txn.on,
+                            });
+                          }}
+                        >
+                          <IconTrash />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : quickModal === 'investment' ? (
+              visibleInvestmentTxns.length === 0 ? (
+                <p className="muted exp-ledger-empty">
+                  No transactions recorded for {scopeMode === 'month' ? formatMonthLabel(month) : 'this asset'}.
+                </p>
+              ) : (
+                <div className="exp-ledger-list">
+                  {visibleInvestmentTxns.map((txn) => (
+                    <div className="exp-ledger-row" key={txn.id}>
+                      <div className="exp-ledger-row-main">
+                        <div className="exp-ledger-row-top">
+                          <span className="nowrap">{formatShortDate(txn.on)}</span>
+                          <span className="pill">{INVESTMENT_KIND_LABELS[txn.kind] ?? txn.kind}</span>
+                        </div>
+                        {txn.note && <div className="muted exp-ledger-row-note">{txn.note}</div>}
+                      </div>
+                      <div className="exp-ledger-row-end">
+                        <strong className="nowrap">{formatInr(txn.amount_paise)}</strong>
+                        {txn.units == null && txn.nav_paise == null && (
+                          <button
+                            type="button"
+                            className="btn-quiet"
+                            aria-label={`Edit transaction on ${formatShortDate(txn.on)}`}
+                            disabled={busy}
+                            onClick={() => startEditQuickEntry({ kind: 'investment', entry: txn })}
+                          >
+                            <IconEdit />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-quiet danger"
+                          aria-label={`Remove transaction on ${formatShortDate(txn.on)}`}
+                          disabled={busy}
+                          onClick={() => {
+                            setActionError(null);
+                            setQuickRemoveTarget({
+                              kind: 'investment',
+                              id: txn.id,
+                              label: (INVESTMENT_KIND_LABELS[txn.kind] ?? txn.kind).toLowerCase(),
+                              amount_paise: txn.amount_paise,
+                              on: txn.on,
+                            });
+                          }}
+                        >
+                          <IconTrash />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : visiblePremiums.length === 0 ? (
+              <p className="muted exp-ledger-empty">
+                No premiums recorded for {scopeMode === 'month' ? formatMonthLabel(month) : 'this policy'}.
+              </p>
+            ) : (
+              <div className="exp-ledger-list">
+                {visiblePremiums.map((premium) => (
+                  <div className="exp-ledger-row" key={premium.id}>
+                    <div className="exp-ledger-row-main">
+                      <div className="exp-ledger-row-top">
+                        <span className="nowrap">{formatShortDate(premium.on)}</span>
+                        {premium.period_covered && (
+                          <span className="pill">{premium.period_covered}</span>
+                        )}
+                      </div>
+                      {premium.note && (
+                        <div className="muted exp-ledger-row-note">{premium.note}</div>
+                      )}
+                    </div>
+                    <div className="exp-ledger-row-end">
+                      <strong className="nowrap">{formatInr(premium.amount_paise)}</strong>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </FormSheet>
 
       {removeTarget && (

@@ -3,10 +3,14 @@ import test from 'node:test';
 import {
   buildMoneyFlowSegments,
   expenseCategoryColor,
+  filterEntriesForScope,
   formatPctOfIncome,
+  isBusinessAsset,
   isExpenseBucket,
   isExpensePaymentMethod,
   shiftMonthKey,
+  sortEntriesByDateDesc,
+  sumEntryAmounts,
 } from '../src/expenses.ts';
 
 function baseSummary(overrides = {}) {
@@ -102,4 +106,48 @@ test('formatPctOfIncome and validators handle edge values', () => {
   assert.equal(isExpensePaymentMethod('crypto'), false);
   assert.equal(expenseCategoryColor('#123456', 0), '#123456');
   assert.match(expenseCategoryColor('not-a-color', 1), /^#[0-9a-fA-F]{6}$/);
+});
+
+test('sortEntriesByDateDesc sorts newest first and breaks ties by id', () => {
+  const entries = [
+    { id: 1, on: '2026-12-01', amount_paise: 100 },
+    { id: 3, on: '2026-12-10', amount_paise: 300 },
+    { id: 2, on: '2026-12-10', amount_paise: 200 },
+    { id: 4, on: '2026-11-28', amount_paise: 400 },
+  ];
+  assert.deepEqual(
+    sortEntriesByDateDesc(entries).map((e) => e.id),
+    [3, 2, 1, 4],
+  );
+});
+
+test('filterEntriesForScope filters by active month and caps all-time mode', () => {
+  const entries = Array.from({ length: 20 }, (_, i) => ({
+    id: i + 1,
+    on: i < 3 ? `2026-12-0${i + 1}` : `2026-11-${String(i + 1).padStart(2, '0')}`,
+    amount_paise: (i + 1) * 100,
+  }));
+
+  const dec = filterEntriesForScope(entries, '2026-12');
+  assert.deepEqual(
+    dec.map((e) => e.id),
+    [3, 2, 1],
+  );
+  assert.equal(sumEntryAmounts(dec), 600);
+
+  const recent = filterEntriesForScope(entries, null, 5);
+  assert.equal(recent.length, 5);
+  assert.deepEqual(
+    recent.map((e) => e.id),
+    [3, 2, 1, 20, 19],
+  );
+
+  assert.deepEqual(filterEntriesForScope([], '2026-12'), []);
+  assert.equal(sumEntryAmounts([]), 0);
+});
+
+test('isBusinessAsset identifies business category assets', () => {
+  assert.equal(isBusinessAsset({ category: 'business' }), true);
+  assert.equal(isBusinessAsset({ category: 'mutual_funds' }), false);
+  assert.equal(isBusinessAsset(null), false);
 });
