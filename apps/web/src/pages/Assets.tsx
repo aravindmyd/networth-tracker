@@ -159,8 +159,8 @@ function gainLossValue(asset: Asset): { text: string; className: string } {
     return { text: '—', className: 'muted' };
   }
   const gain = asset.current_value_paise - asset.invested_paise;
-  if (gain > 0) return { text: `↑ +${formatInr(gain)}`, className: 'gain' };
-  if (gain < 0) return { text: `↓ −${formatInr(Math.abs(gain))}`, className: 'loss' };
+  if (gain > 0) return { text: `↑ ${formatInr(gain)}`, className: 'gain' };
+  if (gain < 0) return { text: `↓ ${formatInr(Math.abs(gain))}`, className: 'loss' };
   return { text: '₹0', className: 'flat' };
 }
 

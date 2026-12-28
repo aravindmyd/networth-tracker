@@ -3189,6 +3189,12 @@ a.upcoming-row:hover .upcoming-title {
   margin-left: auto;
 }
 
+.asset-mobile-card .mobile-card-actions {
+  margin-top: var(--space-1);
+  padding-top: 0;
+  border-top: 0;
+}
+
 .policy-mobile-card {
   padding: 14px;
 }
@@ -4468,6 +4474,7 @@ textarea.input[aria-invalid='true'] {
 /* Settings and forms. */
 
 .settings-kv {
+  max-width: none;
   margin-top: 14px;
 }
 

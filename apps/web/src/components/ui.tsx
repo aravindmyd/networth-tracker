@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { formatDate } from '../format';
+import { formatShortDate } from '../format';
 import { focusAdjacentTabStop, restoreFocus } from '../focus';
 import { isTopModal, pushModal, removeModal } from '../modalStack';
 import { orderRowMenuActions } from '../tableLayout';
@@ -265,7 +265,7 @@ export function StaleValuationBadge({
 }) {
   if (!stale || ageDays === null) return null;
   const ageLabel = `${ageDays} ${ageDays === 1 ? 'day' : 'days'} old`;
-  const dateLabel = valuationOn ? formatDate(valuationOn) : null;
+  const dateLabel = valuationOn ? formatShortDate(valuationOn) : null;
   return (
     <span className="warning-tag">
       <span>Valuation stale · {ageLabel}</span>
