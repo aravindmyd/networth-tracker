@@ -557,3 +557,75 @@ async def test_compute_money_flow_summary_and_zero_double_counting(session):
     assert empty_month["invested_pct"] is None
     assert empty_month["insurance_pct"] is None
     assert empty_month["cash_in_hand_pct"] is None
+
+
+async def test_update_expense_validation_leaves_row_unchanged(session):
+    hh = await _seed_household(session, "Atomic Update HH")
+    session.add(Owner(household_id=hh.id, name="Alex"))
+    cat = await create_category(session, hh.id, name="Groceries", bucket="needs")
+    exp = await create_expense(
+        session,
+        hh.id,
+        on=date(2026, 5, 1),
+        label="Original Label",
+        amount_paise=100_000,
+        category_id=cat.id,
+        owner="Alex",
+        payment_method="upi",
+        note="Original note",
+    )
+    await session.commit()
+
+    # Invalid payment_method after valid earlier fields must not mutate row
+    with pytest.raises(DomainError):
+        await update_expense(
+            session,
+            hh.id,
+            exp.id,
+            on=date(2026, 5, 15),
+            label="Changed Label",
+            amount_paise=999_999,
+            category_id=None,
+            payment_method="invalid_method",
+            note="Changed note",
+        )
+
+    assert exp.on == date(2026, 5, 1)
+    assert exp.label == "Original Label"
+    assert exp.amount_paise == 100_000
+    assert exp.category_id == cat.id
+    assert exp.owner == "Alex"
+    assert exp.payment_method == "upi"
+    assert exp.note == "Original note"
+    assert exp not in session.dirty
+
+    # Invalid category_id after valid earlier fields must not mutate row
+    with pytest.raises(NotFoundError):
+        await update_expense(
+            session,
+            hh.id,
+            exp.id,
+            on=date(2026, 5, 20),
+            label="Should Not Apply",
+            amount_paise=555_555,
+            category_id=999999,
+        )
+
+    assert exp.on == date(2026, 5, 1)
+    assert exp.label == "Original Label"
+    assert exp.amount_paise == 100_000
+    assert exp.category_id == cat.id
+    assert exp not in session.dirty
+
+    # Verify DB state is also unchanged after expiring the session
+    hh_id = hh.id
+    cat_id = cat.id
+    session.expire_all()
+    rows = await list_expenses(session, hh_id)
+    assert len(rows) == 1
+    assert rows[0].on == date(2026, 5, 1)
+    assert rows[0].label == "Original Label"
+    assert rows[0].amount_paise == 100_000
+    assert rows[0].category_id == cat_id
+    assert rows[0].payment_method == "upi"
+    assert rows[0].note == "Original note"
