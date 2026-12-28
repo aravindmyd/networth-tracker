@@ -89,7 +89,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Next Cursor"
           }
         },
@@ -9436,7 +9435,7 @@
         "summary": "List Units Nav History"
       },
       "post": {
-        "description": "Record a stocks/mutual-fund valuation from units \u00d7 NAV per unit.",
+        "description": "Record a stocks/mutual-fund valuation from units × NAV per unit.",
         "operationId": "update_units_nav_api_v1_assets__asset_id__units_nav_post",
         "parameters": [
           {

@@ -6,7 +6,7 @@ import base64
 import json
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import business_today
@@ -48,6 +48,7 @@ def decode_activity_cursor(cursor: str) -> tuple[datetime, int]:
 def _build_activity_query(
     household_id: int,
     *,
+    session: AsyncSession | None = None,
     entity_type: str | None = None,
     entity_id: int | None = None,
     actor: str | None = None,
@@ -87,12 +88,25 @@ def _build_activity_query(
         query = query.where(ActivityEvent.occurred_at < end_exclusive)
     if cursor is not None and cursor.strip():
         cursor_ts, cursor_id = decode_activity_cursor(cursor)
-        query = query.where(
-            or_(
-                ActivityEvent.occurred_at < cursor_ts,
-                and_(ActivityEvent.occurred_at == cursor_ts, ActivityEvent.id < cursor_id),
+        if session is not None and session.bind is not None and session.bind.dialect.name == "sqlite":
+            # SQLite stores CURRENT_TIMESTAMP as 'YYYY-MM-DD HH:MM:SS' (no fractional seconds
+            # or offset), while SQLAlchemy's DateTime bind processor appends '.000000'.
+            # Compare against a matching string literal so '<' and '==' work lexicographically.
+            fmt = "%Y-%m-%d %H:%M:%S.%f" if cursor_ts.microsecond else "%Y-%m-%d %H:%M:%S"
+            sqlite_ts = literal(cursor_ts.astimezone(UTC).strftime(fmt))
+            query = query.where(
+                or_(
+                    ActivityEvent.occurred_at < sqlite_ts,
+                    and_(ActivityEvent.occurred_at == sqlite_ts, ActivityEvent.id < cursor_id),
+                )
             )
-        )
+        else:
+            query = query.where(
+                or_(
+                    ActivityEvent.occurred_at < cursor_ts,
+                    and_(ActivityEvent.occurred_at == cursor_ts, ActivityEvent.id < cursor_id),
+                )
+            )
     return query.order_by(ActivityEvent.occurred_at.desc(), ActivityEvent.id.desc())
 
 
@@ -113,6 +127,7 @@ async def list_activity(
     bounded = min(max(limit, 1), 200)
     query = _build_activity_query(
         household_id,
+        session=session,
         entity_type=entity_type,
         entity_id=entity_id,
         actor=actor,
@@ -142,6 +157,7 @@ async def list_activity_page(
     bounded = min(max(limit, 1), 200)
     query = _build_activity_query(
         household_id,
+        session=session,
         entity_type=entity_type,
         entity_id=entity_id,
         actor=actor,

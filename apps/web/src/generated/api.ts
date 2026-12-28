@@ -32,10 +32,7 @@ export interface ActivityOut {
 export interface ActivityPageOut {
   /** Items */
   items: ActivityOut[];
-  /**
-   * Next Cursor
-   * @default null
-   */
+  /** Next Cursor */
   next_cursor?: string | null;
 }
 
