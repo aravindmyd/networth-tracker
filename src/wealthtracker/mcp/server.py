@@ -29,22 +29,28 @@ from wealthtracker.mcp.auth import (
     require_tool_scope,
     resolve_household_id,
 )
-from wealthtracker.models import ActivityEvent, Asset, Loan
+from wealthtracker.models import ActivityEvent, Asset, InsurancePolicy, Loan, MonthlySnapshot
 from wealthtracker.schemas import (
     AssetCreate,
     CloseLoanRequest,
     DisposalCreate,
     LoanCreate,
     PaymentCreate,
+    PolicyCreate,
+    PremiumCreate,
     PrepaymentCreate,
     UnitsNavUpdate,
     ValuationCreate,
 )
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services import history as history_service
+from wealthtracker.services import income as income_service
+from wealthtracker.services import insurance as insurance_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import loans as loans_service
 from wealthtracker.services import networth as networth_service
-from wealthtracker.services.errors import DomainError
+from wealthtracker.services import upcoming as upcoming_service
+from wealthtracker.services.errors import DomainError, NotFoundError
 
 server = MCPServer(
     name="wealth-tracker",
@@ -95,6 +101,47 @@ async def get_net_worth(ctx: Context, household_id: int | None = None) -> dict:
     resolved_household = resolve_household_id(auth, household_id)
     async with _session() as session:
         return await networth_service.compute_net_worth(session, resolved_household)
+
+
+@server.tool()
+async def get_net_worth_history(ctx: Context, household_id: int | None = None) -> list[dict]:
+    """Return monthly net-worth snapshots ordered chronologically."""
+    auth = require_tool_scope(ctx, "get_net_worth_history")
+    resolved_household = resolve_household_id(auth, household_id)
+    async with _session() as session:
+        rows = await history_service.list_snapshots(session, resolved_household)
+        return [_snapshot_dict(row) for row in rows]
+
+
+@server.tool()
+async def get_upcoming_obligations(
+    ctx: Context, household_id: int | None = None, days: int = 30
+) -> list[dict]:
+    """Return upcoming or overdue EMIs, insurance premiums, and loan maturities."""
+    auth = require_tool_scope(ctx, "get_upcoming_obligations")
+    resolved_household = resolve_household_id(auth, household_id)
+    async with _session() as session:
+        try:
+            items = await upcoming_service.list_upcoming(
+                session, resolved_household, days=days
+            )
+        except DomainError as exc:
+            raise ToolError(str(exc)) from exc
+        return [item.model_dump(mode="json") for item in items]
+
+
+@server.tool()
+async def list_insurance_policies(
+    ctx: Context, household_id: int | None = None, status: str = "active"
+) -> list[dict]:
+    """List insurance policies for a household, filtered by status (active/lapsed/closed/all)."""
+    auth = require_tool_scope(ctx, "list_insurance_policies")
+    resolved_household = resolve_household_id(auth, household_id)
+    async with _session() as session:
+        rows = await insurance_service.list_policies(
+            session, resolved_household, status=status
+        )
+        return [_policy_dict(policy) for policy in rows]
 
 
 @server.tool()
@@ -446,7 +493,193 @@ async def close_loan(
         return {"id": loan.id, "status": loan.status}
 
 
+@server.tool()
+async def create_insurance_policy(
+    ctx: Context,
+    name: str,
+    category: str = "life",
+    household_id: int | None = None,
+    owner: str | None = None,
+    insurer: str | None = None,
+    policy_no: str | None = None,
+    covered: str | None = None,
+    sum_insured_paise: int | None = None,
+    premium_paise: int = 0,
+    frequency: str = "annual",
+    next_due_on: date | None = None,
+) -> dict:
+    """Create an insurance policy for a household."""
+    auth = require_tool_scope(ctx, "create_insurance_policy")
+    resolved_household = resolve_household_id(auth, household_id)
+    payload = PolicyCreate(
+        household_id=resolved_household,
+        category=category,
+        name=name,
+        owner=owner,
+        insurer=insurer,
+        policy_no=policy_no,
+        covered=covered,
+        sum_insured_paise=sum_insured_paise,
+        premium_paise=premium_paise,
+        frequency=frequency,
+        next_due_on=next_due_on,
+    )
+    async with _session() as session:
+        try:
+            policy = await insurance_service.create_policy(session, payload)
+        except DomainError as exc:
+            raise ToolError(str(exc)) from exc
+        return _policy_dict(policy)
+
+
+@server.tool()
+async def record_premium_payment(
+    ctx: Context,
+    policy_id: int,
+    amount_paise: int,
+    on: date | None = None,
+    period_covered: str | None = None,
+    note: str | None = None,
+) -> dict:
+    """Record a premium payment for an active insurance policy."""
+    auth = require_tool_scope(ctx, "record_premium_payment")
+    payload = PremiumCreate(
+        amount_paise=amount_paise,
+        on=on,
+        period_covered=period_covered,
+        note=note,
+    )
+    async with _session() as session:
+        policy = await session.get(InsurancePolicy, policy_id)
+        if policy is None or not can_access_household(auth, policy.household_id):
+            raise ToolError("policy not found")
+        try:
+            payment = await insurance_service.record_premium(
+                session, policy_id, policy.household_id, payload
+            )
+        except (DomainError, NotFoundError) as exc:
+            raise ToolError(str(exc)) from exc
+        return {
+            "id": payment.id,
+            "policy_id": payment.policy_id,
+            "amount_paise": payment.amount_paise,
+            "on": payment.on.isoformat(),
+        }
+
+
+@server.tool()
+async def update_monthly_income(
+    ctx: Context,
+    month: str,
+    take_home_paise: int,
+    household_id: int | None = None,
+    owner: str | None = None,
+) -> dict:
+    """Upsert take-home income for a month (YYYY-MM) and optional family member."""
+    auth = require_tool_scope(ctx, "update_monthly_income")
+    resolved_household = resolve_household_id(auth, household_id)
+    async with _session() as session:
+        try:
+            record = await income_service.upsert_income(
+                session,
+                resolved_household,
+                month=month,
+                take_home_paise=take_home_paise,
+                owner=owner,
+            )
+        except DomainError as exc:
+            raise ToolError(str(exc)) from exc
+        return {
+            "id": record.id,
+            "month": record.month,
+            "owner": record.owner,
+            "take_home_paise": record.take_home_paise,
+        }
+
+
 # --- Resources ---
+
+
+@server.resource("wealth://networth/history")
+async def networth_history_resource() -> str:
+    """Monthly net-worth history snapshots as JSON."""
+    auth = require_read_scope()
+    resolved_household = resolve_household_id(auth, None)
+    async with _session() as session:
+        rows = await history_service.list_snapshots(session, resolved_household)
+        return json.dumps([_snapshot_dict(row) for row in rows], default=str)
+
+
+@server.resource("wealth://insurance/{policy_id}")
+async def insurance_resource(policy_id: int, ctx: Context) -> str:
+    """Insurance policy detail as JSON."""
+    auth = require_read_scope(ctx)
+    async with _session() as session:
+        policy = await session.get(InsurancePolicy, int(policy_id))
+        if policy is None or not can_access_household(auth, policy.household_id):
+            return json.dumps({"error": "not found"})
+        return json.dumps(_policy_dict(policy), default=str)
+
+
+@server.resource("wealth://activity/recent")
+async def activity_recent_resource() -> str:
+    """Recent household activity events as JSON."""
+    auth = require_read_scope()
+    resolved_household = resolve_household_id(auth, None)
+    async with _session() as session:
+        rows = await history_service.list_activity(session, resolved_household, limit=50)
+        return json.dumps(
+            [
+                {
+                    "id": e.id,
+                    "occurred_at": e.occurred_at.isoformat(),
+                    "actor": e.actor,
+                    "source": e.source,
+                    "action": e.action,
+                    "summary": e.summary,
+                    "entity_type": e.entity_type,
+                    "entity_id": e.entity_id,
+                }
+                for e in rows
+            ],
+            default=str,
+        )
+
+
+# --- Prompts ---
+
+
+@server.prompt()
+def monthly_net_worth_review(month: str | None = None) -> str:
+    """Guide an agent through a monthly net-worth and allocation review."""
+    period = f" for {month}" if month else ""
+    return (
+        f"Review the household net-worth position{period}. "
+        "Call get_net_worth, get_net_worth_history, and list_assets, then summarize: "
+        "(1) net worth change vs the prior snapshot, (2) asset allocation drift, "
+        "(3) stale valuations needing updates, and (4) key action items."
+    )
+
+
+@server.prompt()
+def loan_payment_plan(extra_monthly_paise: int = 0) -> str:
+    """Guide an agent through comparing loan repayment and prepayment priorities."""
+    extra = f" with an extra budget of {extra_monthly_paise} paise/month" if extra_monthly_paise > 0 else ""
+    return (
+        f"Analyze all active loans{extra}. "
+        "Call list_loans and get_net_worth, rank loans by interest rate and remaining tenure, "
+        "and recommend whether to prepay (reduce tenure vs reduce EMI) while keeping EMI ratio healthy."
+    )
+
+
+@server.prompt()
+def insurance_renewal_review(days: int = 60) -> str:
+    """Guide an agent through checking upcoming insurance renewals and coverage gaps."""
+    return (
+        f"Review active insurance policies and obligations due in the next {days} days. "
+        "Call list_insurance_policies and get_upcoming_obligations, highlight overdue or soon-due "
+        "premiums, and flag missing policy numbers or coverage amounts."
+    )
 
 
 @server.resource("wealth://household/summary")
@@ -537,4 +770,35 @@ def _loan_dict(loan: Loan) -> dict:
         "closed_on": loan.closed_on,
         "closure_type": loan.closure_type,
         "collateral": loan.collateral,
+    }
+
+
+def _snapshot_dict(snapshot: MonthlySnapshot) -> dict:
+    return {
+        "id": snapshot.id,
+        "month": snapshot.month,
+        "source": snapshot.source,
+        "assets_paise": snapshot.assets_paise,
+        "liabilities_paise": snapshot.liabilities_paise,
+        "net_worth_paise": snapshot.net_worth_paise,
+        "invested_paise": snapshot.invested_paise,
+        "note": snapshot.note,
+        "locked": snapshot.locked,
+    }
+
+
+def _policy_dict(policy: InsurancePolicy) -> dict:
+    return {
+        "id": policy.id,
+        "category": policy.category,
+        "name": policy.name,
+        "owner": policy.owner,
+        "insurer": policy.insurer,
+        "policy_no": policy.policy_no,
+        "covered": policy.covered,
+        "sum_insured_paise": policy.sum_insured_paise,
+        "premium_paise": policy.premium_paise,
+        "frequency": policy.frequency,
+        "next_due_on": policy.next_due_on.isoformat() if policy.next_due_on else None,
+        "status": policy.status,
     }
