@@ -1958,6 +1958,8 @@ export interface LoginRequest {
    * @maxLength 128
    */
   password: string;
+  /** Totp Code */
+  totp_code?: string | null;
 }
 
 /** MetalPurchaseCreate */
@@ -2600,6 +2602,40 @@ export interface SnapshotOut {
   note: string | null;
   /** Source */
   source: string;
+}
+
+/** TotpCodeRequest */
+export interface TotpCodeRequest {
+  /**
+   * Code
+   * @minLength 6
+   * @maxLength 32
+   */
+  code: string;
+}
+
+/** TotpRecoveryCodesOut */
+export interface TotpRecoveryCodesOut {
+  /** Recovery Codes */
+  recovery_codes: string[];
+}
+
+/** TotpSetupOut */
+export interface TotpSetupOut {
+  /** Otpauth Uri */
+  otpauth_uri: string;
+  /** Secret */
+  secret: string;
+}
+
+/** TotpStatusOut */
+export interface TotpStatusOut {
+  /** Enabled */
+  enabled: boolean;
+  /** Enabled At */
+  enabled_at?: string | null;
+  /** Recovery Codes Remaining */
+  recovery_codes_remaining: number;
 }
 
 /** UnitsNavSnapshotOut */
