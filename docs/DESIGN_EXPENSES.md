@@ -52,7 +52,7 @@ All amounts are integer paise (`BigInteger`). All rows are scoped to `household_
 | `on` | `Date`, indexed | Purchase date |
 | `label` | `String(200)` | Short description (e.g., `Groceries`, `Dinner`) |
 | `amount_paise` | `BigInteger` | Always positive |
-| `category_id` | `Integer` FK(`expense_categories.id`), nullable | `NULL` shown as `Uncategorized` |
+| `category_id` | `Integer` FK(`expense_categories.id`), nullable | `NULL` shown as `Uncategorized`. Uncategorized expenses count as `wants` in both the Money Flow summary and the `bucket=wants` filter (and are not excluded from spent). |
 | `owner` | `String(80)`, nullable | Matches household family member |
 | `payment_method` | `String(20)` | `upi`, `bank`, `cash`, `credit_card`, `debit_card`, `other` |
 | `asset_id` | `Integer` FK(`assets.id`), nullable | Optional link to bank/cash account |
