@@ -545,7 +545,7 @@ function DashboardContent({
               </span>
             </Link>
             <Link to="/loans" className="loan-summary-row">
-              <span className="summary-icon summary-icon-green">
+              <span className="summary-icon summary-icon-blue">
                 <IconAssets size={18} />
               </span>
               <span className="summary-label">Active loans</span>
