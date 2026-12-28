@@ -112,8 +112,10 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   );
   await page.keyboard.press('ArrowRight');
   await expect(detailsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(detailsTab).toBeFocused();
   await page.keyboard.press('Home');
   await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  await expect(overviewTab).toBeFocused();
 
   await page.getByRole('button', { name: 'Manage property rate' }).click();
   await expect(page).toHaveURL(/#property-rate$/);

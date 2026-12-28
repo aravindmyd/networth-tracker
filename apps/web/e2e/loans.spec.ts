@@ -164,8 +164,10 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   );
   await page.keyboard.press('End');
   await expect(documentsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(documentsTab).toBeFocused();
   await page.keyboard.press('Home');
   await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  await expect(overviewTab).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await expect(documentsTab).toHaveAttribute('aria-selected', 'true');
 
