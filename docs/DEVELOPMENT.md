@@ -561,14 +561,10 @@ Release steps:
 1. Run `python3 scripts/bump_version.py <X.Y.Z>` and move the relevant notes in
    [`CHANGELOG.md`](../CHANGELOG.md) under `## [<X.Y.Z>] - YYYY-MM-DD`.
 2. Commit and merge the release PR to `main`.
-3. Create and push the matching annotated tag:
-   ```sh
-   git tag -a v1.0.0 -m "Release v1.0.0"
-   git push origin v1.0.0
-   ```
-4. `.github/workflows/publish.yml` verifies that the `v*` tag matches the version files and
-   automatically pushes `:X.Y.Z`, `:X.Y`, `:latest`, and `:sha-*` to GHCR and Docker Hub
-   (`aravindmdy/wealth-tracker`).
+3. `.github/workflows/release-tag.yml` checks version consistency, automatically creates and
+   pushes the annotated `v<X.Y.Z>` tag and GitHub Release (if the tag does not already exist),
+   and dispatches `.github/workflows/publish.yml` for that tag so `:X.Y.Z`, `:X.Y`, `:latest`,
+   and `:sha-*` are published to GHCR and Docker Hub (`aravindmdy/wealth-tracker`).
 
 ### Container publishing (GHCR + Docker Hub)
 
