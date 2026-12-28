@@ -385,7 +385,7 @@ export function DocumentsPanel({
   const body = (
     <>
       {embedded ? (
-        <h3 ref={headingRef} tabIndex={-1} className="sr-only" id={headingId}>
+        <h3 ref={headingRef} tabIndex={-1} className="serif form-subhead" id={headingId}>
           Documents
         </h3>
       ) : (

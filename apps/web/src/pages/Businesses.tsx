@@ -211,7 +211,7 @@ export default function BusinessesPage() {
                     className="input"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search businesses, family members or notes…"
+                    placeholder="Search businesses…"
                     aria-label="Search businesses"
                   />
                 </label>
