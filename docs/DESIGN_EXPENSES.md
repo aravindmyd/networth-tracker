@@ -8,13 +8,13 @@ Provide a native **Expenses & Money Flow** module inside Wealth Tracker so house
 
 ## 2. How this integrates with existing Wealth Tracker modules
 
-| Bucket | Source in Wealth Tracker | Manual entry needed? |
+| Bucket | Source in Wealth Tracker | Editable from `/expenses`? |
 | --- | --- | --- |
-| **Income** | `income_records` (summed for selected month & owner/view scope) | No, already tracked in Settings |
-| **Loan repayment** | `loan_payments` (payments + prepayments in selected month) | No, already tracked in Loans |
-| **Invested** | `investment_transactions` (`kind='investment'`) + `business_transactions` (`kind='investment'`) | No, already tracked in Assets/Businesses |
-| **Insurance** | `premium_payments` in selected month (rolls into Needs or its own subtle row) | No, already tracked in Insurance |
-| **Spent: Needs & Wants** | New `expenses` table (excluding any category mapped to `loan`, `investment`, or `excluded`) | Yes (quick-add or generic CSV import) |
+| **Income** | `income_records` (summed for selected month & owner/view scope) | Yes (add/edit/remove writes straight to `income_records`) |
+| **Loan repayment** | `loan_payments` (payments + prepayments in selected month) | Yes (quick-add/edit/remove writes to `loan_payments`, plus optional manual entry for untracked loans) |
+| **Invested** | `investment_transactions` (`kind='investment'`) + `business_transactions` (`kind='investment'`) | Yes (quick-add/edit/remove writes to ledger, plus optional manual entry for untracked investments) |
+| **Insurance** | `premium_payments` in selected month (rolls into Needs or its own subtle row) | Yes (quick-add/edit/remove writes to `premium_payments`) |
+| **Spent: Needs & Wants** | New `expenses` table (excluding any category mapped to `loan`, `investment`, or `excluded`) | Yes (full CRUD + generic CSV import) |
 | **Cash in hand / Overspent** | Computed: `Income - (Needs + Wants + Loan repayment + Invested)` | Server-computed |
 
 ### Zero double-counting rules
