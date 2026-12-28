@@ -44,6 +44,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
+      - name: Check version consistency
+        working-directory: .
+        run: python3 scripts/bump_version.py --check
       - name: Check for prose em dashes
         working-directory: .
         run: |
@@ -183,3 +186,73 @@ jobs:
           path: compose-smoke.log
           if-no-files-found: ignore
           retention-days: 14
+
+  tag-and-release:
+    name: Auto-bump, tag and release (main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend, frontend, package, e2e, docker, compose-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine next version
+        id: ver
+        run: |
+          MSG="$(git log -1 --pretty=%B)"
+          if echo "$MSG" | grep -qE '^chore\(release\):|\[skip ci\]'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Release commit detected; skipping auto-bump."
+            exit 0
+          fi
+
+          python3 scripts/bump_version.py --check
+          CURRENT="$(python3 -c 'import re, pathlib; m = re.search(r"^version\s*=\s*\"([^\"]+)\"", pathlib.Path("pyproject.toml").read_text(), re.M); assert m; print(m.group(1))')"
+          NEXT="$(python3 - "$CURRENT" "$MSG" <<'PY'
+          import re, sys
+
+          current = sys.argv[1]
+          msg = sys.argv[2]
+          major, minor, patch = (int(x) for x in current.split("-", 1)[0].split("."))
+          if re.search(r"BREAKING CHANGE|release:major|^[a-z]+(\([^)]+\))?!:", msg, re.M):
+              nxt = f"{major + 1}.0.0"
+          elif re.search(r"release:minor|^(feat)(\([^)]+\))?:", msg, re.M):
+              nxt = f"{major}.{minor + 1}.0"
+          else:
+              nxt = f"{major}.{minor}.{patch + 1}"
+          print(nxt)
+          PY
+          )"
+          TAG="v${NEXT}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Tag ${TAG} already exists; skipping."
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=${NEXT}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Will bump ${CURRENT} -> ${NEXT} (${TAG})"
+
+      - name: Bump version, commit, tag, release, and dispatch Docker publish
+        if: steps.ver.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          python3 scripts/bump_version.py "$VERSION"
+          python3 scripts/bump_version.py --check "$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml src/wealthtracker/__init__.py apps/web/package.json apps/web/package-lock.json apps/web/openapi.json
+          git commit -m "chore(release): ${TAG} [skip ci]"
+          git push origin HEAD:main
+          git tag -a "$TAG" -m "Release ${TAG}"
+          git push origin "$TAG"
+          gh release create "$TAG" --title "$TAG" --generate-notes
+          gh workflow run publish.yml --ref "$TAG"
