@@ -99,7 +99,7 @@ export interface GainLossCardView {
   value: string;
   valueClass: 'gain' | 'loss' | 'flat' | 'muted';
   tone: 'green' | 'red' | 'neutral';
-  hint: string;
+  hint?: string;
   hintTone: 'muted';
 }
 
@@ -146,8 +146,7 @@ export function gainLossCard(assets: Asset[], status: AssetStatusFilter): GainLo
   if (summary.unknownCostCount > 0) {
     exclusions.push(`${summary.unknownCostCount} without a buy price`);
   }
-  const hint =
-    exclusions.length > 0 ? `Excludes ${exclusions.join(' · ')}` : 'Current value − invested';
+  const hint = exclusions.length > 0 ? `Excludes ${exclusions.join(' · ')}` : undefined;
   if (summary.gainEligibleCount === 0) {
     return { label, value: '—', valueClass: 'muted', tone: 'neutral', hint, hintTone: 'muted' };
   }
@@ -186,7 +185,7 @@ export interface XirrCardView {
   value: string;
   valueClass: 'gain' | 'loss' | 'muted';
   tone: 'green' | 'red' | 'neutral';
-  hint: string;
+  hint?: string;
   hintTone: 'muted';
   note: string | null;
 }

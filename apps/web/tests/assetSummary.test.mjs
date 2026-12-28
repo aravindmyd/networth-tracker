@@ -161,7 +161,7 @@ test('no-buy-price jewellery is excluded from gain but stays in total assets', (
     'active',
   );
   assert.equal(zeroCostCash.value, '+₹500');
-  assert.equal(zeroCostCash.hint, 'Current value − invested');
+  assert.equal(zeroCostCash.hint, undefined);
 });
 
 test('gainLossCard shows signed text and semantic tone for gains, losses and zero', () => {
@@ -172,7 +172,7 @@ test('gainLossCard shows signed text and semantic tone for gains, losses and zer
   assert.equal(gain.value, '+₹23,456');
   assert.equal(gain.valueClass, 'gain');
   assert.equal(gain.tone, 'green');
-  assert.equal(gain.hint, 'Current value − invested');
+  assert.equal(gain.hint, undefined);
 
   const loss = gainLossCard([
     asset({ invested_paise: 10_000_000, current_value_paise: 8_000_000 }),

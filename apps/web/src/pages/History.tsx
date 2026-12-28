@@ -248,7 +248,7 @@ function HistoryContent({
                 value={formatInrSummary(last.liabilities_paise)}
                 hint={formatMonth(last.month)}
                 icon={<IconCreditCard size={20} />}
-                tone="neutral"
+                tone="red"
               />
             </div>
           )}
