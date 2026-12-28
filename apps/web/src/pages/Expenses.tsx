@@ -46,6 +46,7 @@ import {
   EXPENSE_BUCKET_OPTIONS,
   EXPENSE_PAYMENT_OPTIONS,
   PAYMENT_METHOD_LABELS,
+  buildCombinedExpenseRows,
   buildMoneyFlowSegments,
   currentMonthKey,
   expenseCategoryColor,
@@ -58,6 +59,7 @@ import {
   shiftMonthKey,
   sumEntryAmounts,
   todayIsoDate,
+  type LoanPaymentRowInput,
 } from '../expenses';
 import { formatInr, formatInrSummary, formatShortDate, paiseToRupeesInput, rupeesToPaise } from '../format';
 import { useOwnerFilter } from '../ownerFilter';
@@ -149,12 +151,16 @@ export default function ExpensesPage() {
 
   // Expense list + cursor pagination
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [loanPaymentRows, setLoanPaymentRows] = useState<LoanPaymentRowInput[]>([]);
+  const [loadingLoanPayments, setLoadingLoanPayments] = useState(true);
+  const [loanPaymentsError, setLoanPaymentsError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const listRequestIdRef = useRef(0);
+  const loanPaymentsRequestIdRef = useRef(0);
 
   // Modals & status
   const [draft, setDraft] = useState<ExpenseDraft | null>(null);
@@ -224,6 +230,10 @@ export default function ExpensesPage() {
 
   const categoryMap = useMemo(
     () => new Map(categories.map((cat) => [cat.id, cat])),
+    [categories],
+  );
+  const categoryBucketMap = useMemo(
+    () => new Map(categories.map((cat) => [cat.id, cat.bucket])),
     [categories],
   );
   const cardMap = useMemo(
@@ -372,6 +382,76 @@ export default function ExpensesPage() {
   useEffect(() => {
     void loadExpensesPage(null);
   }, [loadExpensesPage, refreshTick]);
+
+  // Load recorded loan payments across all loans in the active owner scope.
+  useEffect(() => {
+    const requestId = ++loanPaymentsRequestIdRef.current;
+    let cancelled = false;
+
+    const loadLoanPayments = async () => {
+      setLoadingLoanPayments(true);
+      setLoanPaymentsError(null);
+      try {
+        const allLoans = await api.listLoans('all', effectiveOwner);
+        if (cancelled || requestId !== loanPaymentsRequestIdRef.current) return;
+        if (allLoans.length === 0) {
+          setLoanPaymentRows([]);
+          return;
+        }
+        const results = await Promise.allSettled(
+          allLoans.map(async (loan) => {
+            const payments = await api.listLoanPayments(loan.id);
+            return payments.map(
+              (payment): LoanPaymentRowInput => ({
+                id: payment.id,
+                loanId: loan.id,
+                loanName: loan.name,
+                on: payment.on,
+                amount_paise: payment.amount_paise,
+                is_prepayment: payment.is_prepayment,
+                mode: payment.mode,
+                note: payment.note,
+              }),
+            );
+          }),
+        );
+        if (cancelled || requestId !== loanPaymentsRequestIdRef.current) return;
+        const rows: LoanPaymentRowInput[] = [];
+        let failedCount = 0;
+        let firstError: string | null = null;
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            rows.push(...result.value);
+          } else {
+            failedCount += 1;
+            if (!firstError) firstError = errorMessage(result.reason);
+          }
+        }
+        setLoanPaymentRows(rows);
+        if (failedCount > 0) {
+          setLoanPaymentsError(
+            failedCount === 1
+              ? `Could not load payments for 1 loan (${firstError}).`
+              : `Could not load payments for ${failedCount} loans (${firstError}).`,
+          );
+        }
+      } catch (err) {
+        if (!cancelled && requestId === loanPaymentsRequestIdRef.current) {
+          setLoanPaymentRows([]);
+          setLoanPaymentsError(`Could not load loan payments (${errorMessage(err)}).`);
+        }
+      } finally {
+        if (!cancelled && requestId === loanPaymentsRequestIdRef.current) {
+          setLoadingLoanPayments(false);
+        }
+      }
+    };
+
+    void loadLoanPayments();
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveOwner, refreshTick]);
 
   // Open Add expense sheet when routed with ?new=1
   useEffect(() => {
@@ -703,6 +783,39 @@ export default function ExpensesPage() {
   const topCategories = summary?.top_categories ?? [];
   const topMax = topCategories.reduce((max, item) => Math.max(max, item.amount_paise), 0);
 
+  const todayIso = todayIsoDate();
+  const combinedRows = useMemo(
+    () =>
+      buildCombinedExpenseRows(expenses, loanPaymentRows, {
+        month: activeMonth,
+        todayIso,
+        search: debouncedSearch,
+        categoryId: filterCategoryId,
+        bucket: filterBucket,
+        paymentMethod: filterPayment,
+        categoryBuckets: categoryBucketMap,
+      }),
+    [
+      expenses,
+      loanPaymentRows,
+      activeMonth,
+      todayIso,
+      debouncedSearch,
+      filterCategoryId,
+      filterBucket,
+      filterPayment,
+      categoryBucketMap,
+    ],
+  );
+
+  const scopedLoanPaymentCount = useMemo(
+    () =>
+      loanPaymentRows.filter(
+        (payment) => payment.on <= todayIso && (!activeMonth || payment.on.startsWith(`${activeMonth}-`)),
+      ).length,
+    [loanPaymentRows, activeMonth, todayIso],
+  );
+
   const isOverspent = (summary?.cash_in_hand_paise ?? 0) < 0;
   const periodLabel = scopeMode === 'month' ? formatMonthLabel(month) : 'All time';
   const totalExcluded =
@@ -714,7 +827,15 @@ export default function ExpensesPage() {
     <div className="page">
       <PageHead
         title="Expenses"
-        sub={`${scope.label} · ${periodLabel} · ${loadingSummary ? 'Loading…' : `${summary?.total_expense_count ?? 0} expenses on record`}`}
+        sub={`${scope.label} · ${periodLabel} · ${
+          loadingSummary
+            ? 'Loading…'
+            : `${summary?.total_expense_count ?? 0} expenses on record${
+                scopedLoanPaymentCount > 0
+                  ? ` · ${scopedLoanPaymentCount} loan ${scopedLoanPaymentCount === 1 ? 'payment' : 'payments'}`
+                  : ''
+              }`
+        }`}
         actions={
           <div className="exp-head-controls">
             <Tabs
@@ -1034,11 +1155,13 @@ export default function ExpensesPage() {
           </div>
         </div>
 
-        {loadingList ? (
+        {loanPaymentsError && !listError && <ErrorBlock message={loanPaymentsError} />}
+
+        {loadingList || (loadingLoanPayments && combinedRows.length === 0) ? (
           <Loading label="Loading expenses…" />
         ) : listError ? (
           <ErrorBlock message={listError} />
-        ) : expenses.length === 0 ? (
+        ) : combinedRows.length === 0 ? (
           <EmptyState
             title="No expenses match"
             action={{ label: 'Add expense', onClick: openCreateExpense }}
@@ -1060,7 +1183,43 @@ export default function ExpensesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {expenses.map((expense) => {
+                  {combinedRows.map((row) => {
+                    if (row.kind === 'loan_payment') {
+                      return (
+                        <tr key={`loan-payment-${row.loanId}-${row.id}`}>
+                          <td className="exp-nowrap">{formatShortDate(row.on)}</td>
+                          <td>
+                            <div>
+                              <Link to={`/loans/${row.loanId}`}>{row.loanName}</Link>
+                            </div>
+                            {(row.is_prepayment || row.note) && (
+                              <div className="muted exp-note">
+                                {row.is_prepayment ? 'Prepayment' : ''}
+                                {row.is_prepayment && row.note ? ' · ' : ''}
+                                {row.note ?? ''}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className="pill">Loan</span>
+                          </td>
+                          <td>
+                            <span>{row.mode || 'Loan payment'}</span>
+                          </td>
+                          <td className="num exp-nowrap">
+                            <strong>{formatInr(row.amount_paise)}</strong>
+                          </td>
+                          <td className="cell-action exp-nowrap">
+                            <div className="exp-row-actions">
+                              <Link to={`/loans/${row.loanId}`} className="btn-link">
+                                View loan
+                              </Link>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+                    const expense = row.expense;
                     const cat =
                       expense.category_id != null ? categoryMap.get(expense.category_id) : null;
                     const card =
@@ -1068,7 +1227,7 @@ export default function ExpensesPage() {
                     const methodLabel =
                       PAYMENT_METHOD_LABELS[expense.payment_method] ?? expense.payment_method;
                     return (
-                      <tr key={expense.id}>
+                      <tr key={`expense-${expense.id}`}>
                         <td className="exp-nowrap">{formatShortDate(expense.on)}</td>
                         <td>
                           <div>{expense.label}</div>
