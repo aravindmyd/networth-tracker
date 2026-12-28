@@ -266,7 +266,7 @@ export default function LoansPage() {
               value={formatInrSummary(remainingTotal)}
               hint={`Outstanding Principal ${formatInrSummary(principalOutstanding)}`}
               icon={<IconCreditCard size={20} />}
-              tone="neutral"
+              tone="red"
             />
             <StatCard
               label="Monthly EMI"
@@ -279,13 +279,13 @@ export default function LoansPage() {
               value={avgInterestRate !== null ? `${avgInterestRate.toFixed(2)}%` : '—'}
               hint="Weighted by outstanding p.a."
               icon={<IconTrendingUp size={20} />}
-              tone="neutral"
+              tone="blue"
             />
             <StatCard
               label="Active loans"
               value={activeLoans.length}
               icon={<IconLoans size={20} />}
-              tone="green"
+              tone="blue"
             />
           </div>
 
