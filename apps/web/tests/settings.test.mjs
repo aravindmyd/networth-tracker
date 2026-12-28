@@ -29,13 +29,14 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
       'members',
       'metal-rates',
       'owners',
+      'pwa-install',
       'sessions',
       'views',
     ],
   );
   assert.deepEqual(
     SETTINGS_GROUPS.map((group) => group.id),
-    ['household-data', 'account-security'],
+    ['household-data', 'account-security', 'app'],
   );
   for (const section of SETTINGS_SECTIONS) {
     assert.ok(section.label.length > 0, section.id);
@@ -45,10 +46,15 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   }
   assert.equal(settingsSectionById('owners')?.label, 'Family members');
   assert.equal(settingsSectionById('import-export')?.label, 'Import & export');
+  assert.equal(settingsSectionById('pwa-install')?.label, 'Install app');
   assert.equal(settingsSectionById('missing'), undefined);
   assert.equal(settingsSectionById(''), undefined);
   assert.ok(settingsSectionsByGroup('household-data').some((s) => s.id === 'import-export'));
   assert.ok(settingsSectionsByGroup('account-security').some((s) => s.id === 'change-password'));
+  assert.deepEqual(
+    settingsSectionsByGroup('app').map((section) => section.label),
+    ['Install app'],
+  );
   assert.deepEqual(
     settingsSectionsByGroup('household-data').map((section) => section.label),
     ['Family members', 'Custom views', 'Monthly income', 'Metal rates', 'Import & export'],
@@ -68,6 +74,7 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   assert.equal(resolveSettingsSectionId('#views'), 'views');
   assert.equal(resolveSettingsSectionId('owners'), 'owners');
   assert.equal(resolveSettingsSectionId('#unknown'), 'household');
+  assert.equal(resolveSettingsSectionId('#pwa-install'), 'pwa-install');
 });
 
 test('settings search filters sections by label, summary, action and group', () => {
@@ -93,6 +100,10 @@ test('settings search filters sections by label, summary, action and group', () 
     filterSettingsSections('account security').some((section) => section.id === 'sessions'),
   );
   assert.deepEqual(filterSettingsSections('no such setting'), []);
+  assert.deepEqual(
+    filterSettingsSections('install').map((section) => section.id),
+    ['pwa-install'],
+  );
 });
 
 test('backup workspace offers clear full and JSON export choices', () => {

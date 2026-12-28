@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type FormEvent,
 } from 'react';
@@ -58,14 +59,21 @@ import {
   rupeesToPaise,
 } from '../format';
 import { isOwnerRole } from '../invite';
+import {
+  canInstall,
+  isIOS,
+  isInstallDismissed,
+  isStandalone,
+  subscribeInstallPrompt,
+} from '../installPrompt';
 import { roleLabel } from '../labels';
 import {
   DEFAULT_SETTINGS_SECTION_ID,
   filterSettingsSections,
   resolveSettingsSectionId,
   SETTINGS_GROUPS,
+  SETTINGS_SECTIONS,
   settingsSectionById,
-  settingsSectionsByGroup,
   type SettingsSectionId,
 } from '../settingsSections';
 import { useApi } from '../useApi';
@@ -93,6 +101,7 @@ const SECTION_ICONS: Record<SettingsSectionId, SettingsIcon> = {
   sessions: IconHistory,
   'change-password': IconLock,
   agent: IconKey,
+  'pwa-install': IconDownload,
 };
 
 function metalToValues(rate: MetalRates | null): MetalValues {
@@ -207,6 +216,14 @@ export default function SettingsPage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const nativeInstallable = useSyncExternalStore(
+    subscribeInstallPrompt,
+    canInstall,
+    () => false,
+  );
+  const [installDismissed, setInstallDismissed] = useState(() => isInstallDismissed());
+  const installAvailable =
+    !installDismissed && !isStandalone() && (nativeInstallable || isIOS());
   const isOwner = isOwnerRole(user?.role);
   const hashId = location.hash.startsWith('#') ? location.hash.slice(1) : '';
   const hashSection = settingsSectionById(hashId);
@@ -301,10 +318,20 @@ export default function SettingsPage() {
     }
     if (id === 'change-password') return <ChangePasswordSection />;
     if (id === 'agent') return <AgentAccessSection isOwner={isOwner} />;
+    if (id === 'pwa-install' && installAvailable) {
+      return (
+        <InstallAppCard id="pwa-install" onDismiss={() => setInstallDismissed(true)} />
+      );
+    }
     return null;
   }
 
-  const filteredSections = filterSettingsSections(searchQuery);
+  const visibleSections = installAvailable
+    ? SETTINGS_SECTIONS
+    : SETTINGS_SECTIONS.filter((section) => section.id !== 'pwa-install');
+  const filteredSections = filterSettingsSections(searchQuery).filter((section) =>
+    visibleSections.some((visible) => visible.id === section.id),
+  );
   const trimmedQuery = searchQuery.trim();
 
   return (
@@ -317,7 +344,6 @@ export default function SettingsPage() {
 
       {isMobile ? (
         <div className="settings-mobile">
-          <InstallAppCard />
           <div className="settings-search">
             <label className="settings-search-label" htmlFor="settings-search">
               Search settings
@@ -406,35 +432,40 @@ export default function SettingsPage() {
         <div className="settings-layout">
           <aside className="settings-sidebar">
             <nav className="settings-nav" aria-label="Settings sections">
-              {SETTINGS_GROUPS.map((group) => (
-                <div key={group.id} className="settings-nav-group">
-                  <h2 id={`settings-nav-${group.id}`} className="settings-nav-title">
-                    {group.label}
-                  </h2>
-                  <ul className="settings-nav-list" aria-labelledby={`settings-nav-${group.id}`}>
-                    {settingsSectionsByGroup(group.id).map((section) => {
-                      const Icon = SECTION_ICONS[section.id];
-                      const current = activeId === section.id;
-                      return (
-                        <li key={section.id}>
-                          <Link
-                            to={`/settings#${section.id}`}
-                            className="settings-nav-link"
-                            aria-current={current ? 'page' : undefined}
-                          >
-                            <span className="settings-nav-icon" aria-hidden="true">
-                              <Icon size={17} />
-                            </span>
-                            <span className="settings-nav-label">{section.label}</span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              ))}
+              {SETTINGS_GROUPS.map((group) => {
+                const sections = visibleSections.filter(
+                  (section) => section.group === group.id,
+                );
+                if (sections.length === 0) return null;
+                return (
+                  <div key={group.id} className="settings-nav-group">
+                    <h2 id={`settings-nav-${group.id}`} className="settings-nav-title">
+                      {group.label}
+                    </h2>
+                    <ul className="settings-nav-list" aria-labelledby={`settings-nav-${group.id}`}>
+                      {sections.map((section) => {
+                        const Icon = SECTION_ICONS[section.id];
+                        const current = activeId === section.id;
+                        return (
+                          <li key={section.id}>
+                            <Link
+                              to={`/settings#${section.id}`}
+                              className="settings-nav-link"
+                              aria-current={current ? 'page' : undefined}
+                            >
+                              <span className="settings-nav-icon" aria-hidden="true">
+                                <Icon size={17} />
+                              </span>
+                              <span className="settings-nav-label">{section.label}</span>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })}
             </nav>
-            <InstallAppCard />
           </aside>
           <div className="settings-panel" ref={panelRef}>
             {renderPanel(activeId)}

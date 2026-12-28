@@ -12,8 +12,14 @@ import {
 import { IconDownload } from './icons';
 import { Sheet } from './ui';
 
-/** Settings overview card for installing the PWA; hidden when installed, dismissed or unsupported. */
-export function InstallAppCard() {
+/** Settings card for installing the PWA; hidden when installed, dismissed or unsupported. */
+export function InstallAppCard({
+  id,
+  onDismiss,
+}: {
+  id?: string;
+  onDismiss?: () => void;
+} = {}) {
   useEffect(() => initInstallPrompt(), []);
   const nativeInstallable = useSyncExternalStore(
     subscribeInstallPrompt,
@@ -46,11 +52,16 @@ export function InstallAppCard() {
   function handleDismiss() {
     dismissInstall();
     setDismissed(true);
+    onDismiss?.();
   }
 
   return (
     <>
-      <section className="settings-group install-group" aria-labelledby="settings-group-app">
+      <section
+        id={id}
+        className="settings-group install-group"
+        aria-labelledby="settings-group-app"
+      >
         <div className="settings-group-head">
           <h2 id="settings-group-app" className="settings-group-title">
             App

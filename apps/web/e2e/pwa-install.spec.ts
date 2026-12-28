@@ -47,6 +47,11 @@ test('install card is hidden on desktop without an install prompt', async ({ pag
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.locator('.install-group')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'App' })).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Settings sections' })
+      .getByRole('link', { name: 'Install app' }),
+  ).toHaveCount(0);
 });
 
 test('install card is hidden when running standalone', async ({ page }) => {
@@ -69,7 +74,7 @@ test('install card is hidden when running standalone', async ({ page }) => {
     };
   });
 
-  await page.goto('/settings');
+  await page.goto('/settings#pwa-install');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   expect(
     await page.evaluate(() => window.matchMedia('(display-mode: standalone)').matches),
@@ -80,10 +85,17 @@ test('install card is hidden when running standalone', async ({ page }) => {
 test('captured beforeinstallprompt shows Install app and triggers the native prompt', async ({
   page,
 }) => {
-  await page.goto('/settings');
+  await page.goto('/settings#pwa-install');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.locator('.install-group')).toHaveCount(0);
 
   await dispatchBeforeInstallPrompt(page);
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav.getByRole('heading', { name: 'App' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Install app' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   const group = page.locator('.install-group');
   await expect(group).toBeVisible();
   await expect(group.getByRole('heading', { name: 'App' })).toBeVisible();
@@ -101,7 +113,7 @@ test('captured beforeinstallprompt shows Install app and triggers the native pro
 });
 
 test('install card stays visible with pending and failure feedback', async ({ page }) => {
-  await page.goto('/settings');
+  await page.goto('/settings#pwa-install');
   await dispatchBeforeInstallPrompt(page, 'accepted', { holdPrompt: true });
   const group = page.locator('.install-group');
   await expect(group).toBeVisible();
@@ -126,7 +138,7 @@ test('install card stays visible with pending and failure feedback', async ({ pa
 });
 
 test('dismissing the install card is remembered across reloads', async ({ page }) => {
-  await page.goto('/settings');
+  await page.goto('/settings#pwa-install');
   await dispatchBeforeInstallPrompt(page, 'dismissed');
   const group = page.locator('.install-group');
   await expect(group).toBeVisible();
@@ -141,6 +153,11 @@ test('dismissing the install card is remembered across reloads', async ({ page }
   await dispatchBeforeInstallPrompt(page);
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.locator('.install-group')).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Settings sections' })
+      .getByRole('link', { name: 'Install app' }),
+  ).toHaveCount(0);
 });
 
 test('iOS Safari shows install instructions sheet', async ({ browser }) => {
@@ -154,8 +171,12 @@ test('iOS Safari shows install instructions sheet', async ({ browser }) => {
   });
   try {
     const page = fresh.page;
-    await page.goto('/settings');
+    await page.goto('/settings#pwa-install');
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await expect(page.locator('#settings-trigger-pwa-install')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
 
     const group = page.locator('.install-group');
     await expect(group).toBeVisible();

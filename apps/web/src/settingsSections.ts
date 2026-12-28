@@ -8,9 +8,10 @@ export type SettingsSectionId =
   | 'members'
   | 'sessions'
   | 'change-password'
-  | 'agent';
+  | 'agent'
+  | 'pwa-install';
 
-export type SettingsGroupId = 'household-data' | 'account-security';
+export type SettingsGroupId = 'household-data' | 'account-security' | 'app';
 
 export interface SettingsGroupMeta {
   id: SettingsGroupId;
@@ -36,6 +37,11 @@ export const SETTINGS_GROUPS: readonly SettingsGroupMeta[] = [
     id: 'account-security',
     label: 'Account & security',
     description: 'Login accounts, access roles, sign-in sessions, password and agent tokens.',
+  },
+  {
+    id: 'app',
+    label: 'App',
+    description: 'Install Wealth Tracker on this device for quick access.',
   },
 ];
 
@@ -109,6 +115,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Agent access',
     summary: 'Review MCP OAuth grants, create REST agent tokens and copy API endpoints.',
     action: 'Manage agent access',
+  },
+  {
+    id: 'pwa-install',
+    group: 'app',
+    label: 'Install app',
+    summary: 'Add Wealth Tracker to this device for quick, full-screen access.',
+    action: 'Install app',
   },
 ];
 
