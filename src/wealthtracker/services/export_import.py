@@ -70,9 +70,12 @@ from wealthtracker.models import (
     AssetImage,
     AssetValuation,
     BusinessTransaction,
+    CreditCard,
     CustomView,
     Disposal,
     EntityDocument,
+    Expense,
+    ExpenseCategory,
     Goal,
     GoalLink,
     Household,
@@ -98,6 +101,8 @@ from wealthtracker.schemas import (
     ExportCustomView,
     ExportDisposal,
     ExportDocument,
+    ExportExpense,
+    ExportExpenseCategory,
     ExportGoal,
     ExportGoalLink,
     ExportHousehold,
@@ -123,10 +128,16 @@ from wealthtracker.services.errors import (
     NotFoundError,
     RestoreOutcomeUnconfirmedError,
 )
+from wealthtracker.services.expenses import (
+    VALID_BUCKETS,
+    VALID_PAYMENT_METHODS,
+    VALID_SOURCES,
+)
 
 ImportMode = Literal["merge", "replace"]
 MAX_OWNER_NAME_LENGTH = 80
 MAX_IMPORT_ROWS = 100_000
+INT64_MAX = 2**63 - 1
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _ASSET_CATEGORIES = {
     "business",
@@ -162,6 +173,8 @@ _LIST_LIMITS = {
     "income": 20000,
     "snapshots": 5000,
     "goals": 1000,
+    "expense_categories": 500,
+    "expenses": 50000,
     "activity": 50000,
 }
 _PER_ASSET_LIMITS = {
@@ -891,6 +904,17 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         .scalars()
         .all()
     )
+    expense_category_rows = list(
+        (
+            await session.execute(
+                select(ExpenseCategory)
+                .where(ExpenseCategory.household_id == household_id)
+                .order_by(ExpenseCategory.sort_order, ExpenseCategory.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
     goal_link_rows = list(
         (
             await session.execute(
@@ -902,10 +926,36 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         .scalars()
         .all()
     )
+    expense_rows = list(
+        (
+            await session.execute(
+                select(Expense)
+                .where(Expense.household_id == household_id)
+                .order_by(Expense.on, Expense.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
     asset_positions = {asset.id: index for index, asset in enumerate(assets)}
     links_by_goal: dict[int, list[GoalLink]] = {}
     for link in goal_link_rows:
         links_by_goal.setdefault(link.goal_id, []).append(link)
+    credit_cards = list(
+        (
+            await session.execute(
+                select(CreditCard)
+                .where(CreditCard.household_id == household_id)
+                .order_by(CreditCard.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    category_names = {row.id: row.name for row in expense_category_rows}
+    asset_positions = {asset.id: position for position, asset in enumerate(assets)}
+    credit_cards_by_id = {card.id: card for card in credit_cards}
+    credit_card_names = {card.id: card.name for card in credit_cards}
     activity_rows = list(
         (
             await session.execute(
@@ -987,6 +1037,56 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 ],
             )
             for row in goal_rows
+        ],
+        expense_categories=[
+            ExportExpenseCategory(
+                name=row.name,
+                bucket=row.bucket,
+                color=row.color,
+                monthly_budget_paise=(
+                    int(row.monthly_budget_paise)
+                    if row.monthly_budget_paise is not None
+                    else None
+                ),
+                sort_order=int(row.sort_order),
+            )
+            for row in expense_category_rows
+        ],
+        expenses=[
+            ExportExpense(
+                on=row.on,
+                label=row.label,
+                amount_paise=int(row.amount_paise),
+                category=(
+                    category_names.get(row.category_id)
+                    if row.category_id is not None
+                    else None
+                ),
+                owner=row.owner,
+                payment_method=row.payment_method,
+                asset_index=(
+                    asset_positions.get(row.asset_id) if row.asset_id is not None else None
+                ),
+                credit_card_name=(
+                    credit_card_names.get(row.credit_card_id)
+                    if row.credit_card_id is not None
+                    else None
+                ),
+                credit_card_issuer=(
+                    credit_cards_by_id[row.credit_card_id].issuer
+                    if row.credit_card_id in credit_cards_by_id
+                    else None
+                ),
+                credit_card_last4=(
+                    credit_cards_by_id[row.credit_card_id].last4
+                    if row.credit_card_id in credit_cards_by_id
+                    else None
+                ),
+                note=row.note,
+                source=row.source,
+                external_ref=row.external_ref,
+            )
+            for row in expense_rows
         ],
         activity=[
             ExportActivity(
@@ -1452,6 +1552,8 @@ def _validate_import_limits(payload: ExportPayload) -> None:
         + len(payload.income)
         + len(payload.snapshots)
         + len(payload.goals)
+        + len(payload.expense_categories)
+        + len(payload.expenses)
         + len(payload.activity)
     )
     for asset in payload.assets:
@@ -1918,6 +2020,60 @@ def _validate_import_payload(payload: ExportPayload) -> None:
         if snapshot.note is not None:
             _text(snapshot.note, f"{path}.note", 500, required=False)
 
+    category_keys: set[str] = set()
+    for c_index, expense_category in enumerate(payload.expense_categories):
+        path = f"expense_categories[{c_index}]"
+        name = _text(expense_category.name, f"{path}.name", 80)
+        assert name is not None
+        category_key = _owner_key(name)
+        if category_key in category_keys:
+            raise DomainError(f"{path}: duplicate expense category name {name.strip()}")
+        category_keys.add(category_key)
+        if expense_category.bucket not in VALID_BUCKETS:
+            allowed = ", ".join(sorted(VALID_BUCKETS))
+            raise DomainError(f"{path}.bucket must be one of: {allowed}")
+        _text(expense_category.color, f"{path}.color", 16, required=False)
+        if expense_category.monthly_budget_paise is not None:
+            _non_negative(
+                expense_category.monthly_budget_paise, f"{path}.monthly_budget_paise"
+            )
+
+    seen_expense_refs: set[tuple[str, str]] = set()
+    for e_index, expense in enumerate(payload.expenses):
+        path = f"expenses[{e_index}]"
+        _text(expense.label, f"{path}.label", 200)
+        if not 0 < expense.amount_paise <= INT64_MAX:
+            raise DomainError(f"{path}.amount_paise must be a positive integer paise amount")
+        if expense.payment_method not in VALID_PAYMENT_METHODS:
+            allowed = ", ".join(sorted(VALID_PAYMENT_METHODS))
+            raise DomainError(f"{path}.payment_method must be one of: {allowed}")
+        if expense.source not in VALID_SOURCES:
+            allowed = ", ".join(sorted(VALID_SOURCES))
+            raise DomainError(f"{path}.source must be one of: {allowed}")
+        _text(expense.owner, f"{path}.owner", MAX_OWNER_NAME_LENGTH, required=False)
+        _text(expense.note, f"{path}.note", 500, required=False)
+        if expense.category is not None:
+            _text(expense.category, f"{path}.category", 80)
+            if _owner_key(expense.category) not in category_keys:
+                raise DomainError(f"{path}.category must match an expense_categories entry")
+        if expense.asset_index is not None and not (
+            0 <= expense.asset_index < len(payload.assets)
+        ):
+            raise DomainError(f"{path}.asset_index must reference an entry in assets")
+        if expense.external_ref is not None:
+            _text(expense.external_ref, f"{path}.external_ref", 120)
+            ref_key = (expense.source, expense.external_ref.strip())
+            if ref_key in seen_expense_refs:
+                raise DomainError(f"{path}: duplicate external_ref for source {expense.source}")
+            seen_expense_refs.add(ref_key)
+        if expense.credit_card_name is not None:
+            _text(expense.credit_card_name, f"{path}.credit_card_name", 120)
+            _text(expense.credit_card_issuer, f"{path}.credit_card_issuer", 120, required=False)
+            if expense.credit_card_last4 is not None and not re.fullmatch(
+                r"[0-9]{4}", expense.credit_card_last4, re.ASCII
+            ):
+                raise DomainError(f"{path}.credit_card_last4 must contain four ASCII digits")
+
     for a_index, activity in enumerate(payload.activity):
         path = f"activity[{a_index}]"
         _text(activity.actor, f"{path}.actor", 120, required=False)
@@ -1943,6 +2099,12 @@ def _clean_owner(raw: str | None, path: str, required: bool = False) -> str | No
 
 def _owner_key(name: str | None) -> str:
     return (name or "").strip().lower()
+
+
+def _credit_card_reference_key(
+    name: str, issuer: str | None, last4: str | None
+) -> tuple[str, str, str]:
+    return _owner_key(name), _owner_key(issuer), (last4 or "").strip()
 
 
 def _plain_allocation(allocations: dict[str, int | float]) -> dict[str, int | float]:
@@ -2026,6 +2188,10 @@ async def _delete_household_ledger(session: AsyncSession, household_id: int) -> 
     loan_ids = select(Loan.id).where(Loan.household_id == household_id)
     policy_ids = select(InsurancePolicy.id).where(
         InsurancePolicy.household_id == household_id
+    )
+    await session.execute(delete(Expense).where(Expense.household_id == household_id))
+    await session.execute(
+        delete(ExpenseCategory).where(ExpenseCategory.household_id == household_id)
     )
     await session.execute(
         delete(EntityDocument).where(EntityDocument.household_id == household_id)
@@ -2146,6 +2312,45 @@ async def import_payload(
     if household is None:
         raise NotFoundError("household not found")
 
+    credit_cards_by_reference: dict[tuple[str, str, str], list[CreditCard]] = {}
+    if any(expense.credit_card_name is not None for expense in payload.expenses):
+        cards = (
+            await session.execute(
+                select(CreditCard).where(CreditCard.household_id == household_id)
+            )
+        ).scalars().all()
+        for card in cards:
+            reference = _credit_card_reference_key(card.name, card.issuer, card.last4)
+            credit_cards_by_reference.setdefault(reference, []).append(card)
+        missing_cards: set[str] = set()
+        ambiguous_cards: set[str] = set()
+        for expense in payload.expenses:
+            if expense.credit_card_name is None:
+                continue
+            reference = _credit_card_reference_key(
+                expense.credit_card_name,
+                expense.credit_card_issuer,
+                expense.credit_card_last4,
+            )
+            matches = credit_cards_by_reference.get(reference, [])
+            display = expense.credit_card_name
+            if expense.credit_card_last4:
+                display += f" ••••{expense.credit_card_last4}"
+            if not matches:
+                missing_cards.add(display)
+            elif len(matches) > 1:
+                ambiguous_cards.add(display)
+        if missing_cards:
+            raise DomainError(
+                "expenses reference credit card(s) not found in this household: "
+                + ", ".join(sorted(missing_cards)[:8])
+            )
+        if ambiguous_cards:
+            raise DomainError(
+                "expenses reference ambiguous credit card(s); add a unique issuer or last4: "
+                + ", ".join(sorted(ambiguous_cards)[:8])
+            )
+
     existing_owners = (
         (
             await session.execute(
@@ -2204,6 +2409,31 @@ async def import_payload(
             .all()
         ):
             existing_goals[_owner_key(stored_goal.name)] = stored_goal
+    existing_expense_categories: dict[str, ExpenseCategory] = {}
+    existing_expense_refs: set[tuple[str, str]] = set()
+    if mode == "merge":
+        for category_row in (
+            (
+                await session.execute(
+                    select(ExpenseCategory).where(ExpenseCategory.household_id == household_id)
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            existing_expense_categories[_owner_key(category_row.name)] = category_row
+        existing_expense_refs = {
+            (source, ref)
+            for source, ref in (
+                await session.execute(
+                    select(Expense.source, Expense.external_ref).where(
+                        Expense.household_id == household_id,
+                        Expense.external_ref.is_not(None),
+                    )
+                )
+            ).all()
+            if ref is not None
+        }
 
     # --- Validate and resolve owner names ------------------------------------------------
     owner_lookup: dict[str, str] = {}
@@ -2351,6 +2581,8 @@ async def import_payload(
             if target_key in seen_links:
                 raise DomainError(f"{path}: duplicate goal link target")
             seen_links.add(target_key)
+    for e_index, expense_item in enumerate(payload.expenses):
+        expense_item.owner = canonical_owner(expense_item.owner, f"expenses[{e_index}].owner")
 
     # --- Apply import in a single transaction --------------------------------------------
     imported: dict[str, int] = {}
@@ -2707,6 +2939,78 @@ async def import_payload(
                     )
                 )
                 _row_count(imported, "goal_links")
+        # Expense categories and expenses: merge reuses categories by name and skips
+        # external_ref duplicates; replace restores both.
+        expense_category_ids: dict[str, int] = {}
+        pending_expense_categories: list[tuple[str, ExpenseCategory]] = []
+        for category_item in payload.expense_categories:
+            category_key = _owner_key(category_item.name)
+            existing_category = existing_expense_categories.get(category_key)
+            if existing_category is not None:
+                expense_category_ids[category_key] = existing_category.id
+                _row_count(skipped, "expense_categories")
+                continue
+            category_row = ExpenseCategory(
+                household_id=household_id,
+                name=category_item.name.strip(),
+                bucket=category_item.bucket,
+                color=category_item.color,
+                monthly_budget_paise=category_item.monthly_budget_paise,
+                sort_order=category_item.sort_order,
+            )
+            session.add(category_row)
+            pending_expense_categories.append((category_key, category_row))
+            _row_count(imported, "expense_categories")
+        await session.flush()
+        for category_key, category_row in pending_expense_categories:
+            expense_category_ids[category_key] = category_row.id
+        for expense_item in payload.expenses:
+            external_ref = (
+                expense_item.external_ref.strip()
+                if expense_item.external_ref is not None
+                else None
+            )
+            if external_ref is not None and (
+                expense_item.source,
+                external_ref,
+            ) in existing_expense_refs:
+                _row_count(skipped, "expenses")
+                continue
+            session.add(
+                Expense(
+                    household_id=household_id,
+                    on=expense_item.on,
+                    label=expense_item.label.strip(),
+                    amount_paise=expense_item.amount_paise,
+                    category_id=(
+                        expense_category_ids[_owner_key(expense_item.category)]
+                        if expense_item.category is not None
+                        else None
+                    ),
+                    owner=expense_item.owner,
+                    payment_method=expense_item.payment_method,
+                    asset_id=(
+                        asset_ids_by_index[expense_item.asset_index]
+                        if expense_item.asset_index is not None
+                        else None
+                    ),
+                    credit_card_id=(
+                        credit_cards_by_reference[
+                            _credit_card_reference_key(
+                                expense_item.credit_card_name,
+                                expense_item.credit_card_issuer,
+                                expense_item.credit_card_last4,
+                            )
+                        ][0].id
+                        if expense_item.credit_card_name is not None
+                        else None
+                    ),
+                    note=expense_item.note,
+                    source=expense_item.source,
+                    external_ref=external_ref,
+                )
+            )
+            _row_count(imported, "expenses")
 
         # Income
         for income_item in payload.income:

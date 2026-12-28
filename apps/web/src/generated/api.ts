@@ -1428,6 +1428,62 @@ export interface ExportDocument {
   uploaded_by?: string | null;
 }
 
+/** ExportExpense */
+export interface ExportExpense {
+  /** Credit Card Last4 */
+  credit_card_last4?: string | null;
+  /** Amount Paise */
+  amount_paise: number;
+  /** Asset Index */
+  asset_index?: number | null;
+  /** Category */
+  category?: string | null;
+  /** Credit Card Issuer */
+  credit_card_issuer?: string | null;
+  /** Credit Card Name */
+  credit_card_name?: string | null;
+  /** External Ref */
+  external_ref?: string | null;
+  /** Label */
+  label: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Owner */
+  owner?: string | null;
+  /**
+   * Payment Method
+   * @default "upi"
+   */
+  payment_method?: string;
+  /**
+   * Source
+   * @default "web"
+   */
+  source?: string;
+}
+
+/** ExportExpenseCategory */
+export interface ExportExpenseCategory {
+  /** Bucket */
+  bucket: string;
+  /** Color */
+  color?: string | null;
+  /** Monthly Budget Paise */
+  monthly_budget_paise?: number | null;
+  /** Name */
+  name: string;
+  /**
+   * Sort Order
+   * @default 0
+   */
+  sort_order?: number;
+}
+
 /** ExportGoal */
 export interface ExportGoal {
   /** Links */
@@ -1740,6 +1796,10 @@ export interface ExportPayloadInput {
   assets?: ExportAssetInput[];
   /** Custom Views */
   custom_views?: ExportCustomView[];
+  /** Expense Categories */
+  expense_categories?: ExportExpenseCategory[];
+  /** Expenses */
+  expenses?: ExportExpense[];
   /** Exported At */
   exported_at?: string | null;
   /** Format */
@@ -1769,6 +1829,10 @@ export interface ExportPayloadOutput {
   assets?: ExportAssetOutput[];
   /** Custom Views */
   custom_views?: ExportCustomView[];
+  /** Expense Categories */
+  expense_categories?: ExportExpenseCategory[];
+  /** Expenses */
+  expenses?: ExportExpense[];
   /** Exported At */
   exported_at?: string | null;
   /** Format */

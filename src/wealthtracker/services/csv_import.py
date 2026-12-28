@@ -1,7 +1,7 @@
 """Household CSV import for ledger, reference and history modules.
 
 Supported modules are ``assets``, ``valuations``, ``loans``, ``loan_payments``, ``insurance``,
-``premiums``, ``income`` and ``owners``. Each module has a downloadable, quoted CSV template
+``premiums``, ``income``, ``owners`` and ``expenses``. Each module has a downloadable, quoted CSV template
 whose headers follow the REST schemas and CSV export naming. Parsing is strict: UTF-8 (optional
 BOM), exact headers (unknown/duplicate headers rejected), no NUL bytes, balanced quotes, integer
 paise amounts, ISO dates and JSON-encoded nested fields. Empty lines are ignored; short or
@@ -20,6 +20,7 @@ existing income service.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -34,7 +35,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
 from wealthtracker.domain.dates import business_today
-from wealthtracker.models import Asset, IncomeRecord, InsurancePolicy, Loan
+from wealthtracker.models import (
+    Asset,
+    Expense,
+    ExpenseCategory,
+    IncomeRecord,
+    InsurancePolicy,
+    Loan,
+)
 from wealthtracker.schemas import (
     AssetCategory,
     AssetCreate,
@@ -51,6 +59,7 @@ from wealthtracker.schemas import (
 )
 from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services import expenses as expenses_service
 from wealthtracker.services import income as income_service
 from wealthtracker.services import insurance as insurance_service
 from wealthtracker.services import loans as loans_service
@@ -67,6 +76,7 @@ CSV_IMPORT_MODULES = (
     "premiums",
     "income",
     "owners",
+    "expenses",
 )
 MAX_CSV_IMPORT_ROWS = 5_000
 MAX_CSV_FIELDS_PER_ROW = 64
@@ -133,6 +143,16 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
     "premiums": ["policy_name", "on", "amount_paise", "period_covered", "note"],
     "income": ["month", "owner", "take_home_paise"],
     "owners": ["name", "active"],
+    "expenses": [
+        "on",
+        "label",
+        "amount_paise",
+        "category",
+        "owner",
+        "payment_method",
+        "note",
+        "external_ref",
+    ],
 }
 
 CSV_IMPORT_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -144,6 +164,7 @@ CSV_IMPORT_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "premiums": ("policy_name", "amount_paise"),
     "income": ("month", "take_home_paise"),
     "owners": ("name",),
+    "expenses": ("on", "label", "amount_paise"),
 }
 
 CSV_IMPORT_COUNT_KEYS = {
@@ -155,6 +176,7 @@ CSV_IMPORT_COUNT_KEYS = {
     "premiums": "premium_payments",
     "income": "income_records",
     "owners": "owners",
+    "expenses": "expenses",
 }
 
 _MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$", re.ASCII)
@@ -757,9 +779,46 @@ def _prepare_premium(
     return {"policy_name": policy_name, "payload": payload}, []
 
 
+def _prepare_expense(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    on_text = _required_text(raw, "on", problems)
+    on_date = _parse_date(raw, "on", problems) if on_text else None
+    label = _required_text(raw, "label", problems)
+    _check_length(label, "label", 200, problems)
+    amount = _parse_positive_int(raw, "amount_paise", problems, required=True)
+    category = _optional_text(raw, "category")
+    _check_length(category, "category", 80, problems)
+    owner = _optional_text(raw, "owner")
+    _check_length(owner, "owner", 80, problems)
+    payment_method = raw.get("payment_method", "").strip().lower() or "upi"
+    if payment_method not in expenses_service.VALID_PAYMENT_METHODS:
+        allowed = ", ".join(sorted(expenses_service.VALID_PAYMENT_METHODS))
+        problems.append(("payment_method", f"must be one of: {allowed}"))
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    external_ref = _optional_text(raw, "external_ref")
+    _check_length(external_ref, "external_ref", 120, problems)
+    if problems:
+        return None, problems
+    return {
+        "on": on_date,
+        "label": label,
+        "amount_paise": amount,
+        "category": category,
+        "owner": owner,
+        "payment_method": payment_method,
+        "note": note,
+        "external_ref": external_ref,
+    }, []
+
+
 def _prepare_row(
     module: str, raw: dict[str, str], household_id: int
 ) -> tuple[dict[str, Any] | None, list[Problem]]:
+    if module == "expenses":
+        return _prepare_expense(raw, household_id)
     if module == "assets":
         return _prepare_asset(raw, household_id)
     if module == "valuations":
@@ -1096,9 +1155,48 @@ async def _apply_row(
     seen_income_keys: set[tuple[str, str]],
     schedule_state: dict[str, int],
     sequence_dates: dict[tuple[str, int], date],
+    existing_expense_refs: set[str],
 ) -> None:
     try:
-        if module == "assets":
+        if module == "expenses":
+            dedupe_ref = str(prepared["dedupe_ref"])
+            if dedupe_ref in existing_expense_refs:
+                warnings.append(
+                    CsvImportIssue(
+                        row=row_number,
+                        column="external_ref",
+                        message="already imported; this row will be skipped",
+                    )
+                )
+                return
+            category_id: int | None = None
+            if prepared["category"] is not None:
+                category = await _resolve_unique_named(
+                    session,
+                    ExpenseCategory,
+                    household_id,
+                    "category",
+                    str(prepared["category"]),
+                    "expense category",
+                )
+                category_id = category.id
+            owner = await _resolve_owner(session, household_id, prepared["owner"], "owner")
+            await expenses_service.create_expense(
+                session,
+                household_id,
+                on=prepared["on"],
+                label=str(prepared["label"]),
+                amount_paise=int(prepared["amount_paise"]),
+                category_id=category_id,
+                owner=owner,
+                payment_method=str(prepared["payment_method"]),
+                note=prepared["note"],
+                source="import",
+                external_ref=dedupe_ref,
+                commit=False,
+                audit=False,
+            )
+        elif module == "assets":
             payload: AssetCreate = prepared["payload"]
             allocations: dict[str, int] = {}
             for owner_name, share in payload.owner_allocations.items():
@@ -1237,6 +1335,64 @@ async def _apply_row(
         raise _RowFailure(_guess_column(module, str(exc)), str(exc)) from exc
 
 
+def _assign_expense_dedupe_refs(
+    parsed: list[tuple[int, dict[str, Any]]], errors: list[CsvImportIssue]
+) -> list[tuple[int, dict[str, Any]]]:
+    """Attach a stable dedupe key to each expense row.
+
+    Explicit ``external_ref`` values are used as given and must be unique within the file.
+    Blank refs derive from the row content, with an occurrence suffix for identical rows, so
+    re-importing the same file yields the same keys and nothing is duplicated.
+    """
+    accepted: list[tuple[int, dict[str, Any]]] = []
+    explicit_refs = {
+        str(prepared["external_ref"])
+        for _, prepared in parsed
+        if prepared["external_ref"] is not None
+    }
+    reserved_refs = set(explicit_refs)
+    seen_explicit_refs: set[str] = set()
+    occurrences: dict[str, int] = {}
+    for row_number, prepared in parsed:
+        explicit = prepared["external_ref"]
+        if explicit is not None:
+            if explicit in seen_explicit_refs:
+                errors.append(
+                    CsvImportIssue(
+                        row=row_number,
+                        column="external_ref",
+                        message="duplicate external_ref in CSV file",
+                    )
+                )
+                continue
+            seen_explicit_refs.add(explicit)
+            prepared["dedupe_ref"] = explicit
+        else:
+            canonical = json.dumps(
+                [
+                    prepared["on"].isoformat(),
+                    prepared["label"],
+                    prepared["amount_paise"],
+                    (prepared["category"] or "").lower(),
+                    (prepared["owner"] or "").lower(),
+                    prepared["payment_method"],
+                    prepared["note"] or "",
+                ],
+                ensure_ascii=False,
+            )
+            digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            occurrence = occurrences.get(digest, 0)
+            candidate = f"csv:{digest}" if occurrence == 0 else f"csv:{digest}:{occurrence}"
+            while candidate in reserved_refs:
+                occurrence += 1
+                candidate = f"csv:{digest}:{occurrence}"
+            occurrences[digest] = occurrence + 1
+            prepared["dedupe_ref"] = candidate
+            reserved_refs.add(candidate)
+        accepted.append((row_number, prepared))
+    return accepted
+
+
 def _format_row_errors(errors: list[CsvImportIssue]) -> str:
     parts: list[str] = []
     for issue in errors[:_MAX_ERRORS_IN_DETAIL]:
@@ -1323,6 +1479,27 @@ async def import_module_csv(
         assert prepared is not None
         parsed.append((row_number, prepared))
 
+    if module == "expenses":
+        parsed = _assign_expense_dedupe_refs(parsed, errors)
+
+    existing_expense_refs: set[str] = set()
+    if module == "expenses":
+        existing_expense_refs = {
+            ref
+            for ref in (
+                await session.execute(
+                    select(Expense.external_ref).where(
+                        Expense.household_id == household_id,
+                        Expense.source == "import",
+                        Expense.external_ref.is_not(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+            if ref is not None
+        }
+
     counts: dict[str, int] = {}
     existing_income_keys: dict[tuple[str, str], IncomeRecord] = {}
     if module == "income":
@@ -1352,6 +1529,7 @@ async def import_module_csv(
                     seen_income_keys,
                     schedule_state,
                     sequence_dates,
+                    existing_expense_refs,
                 )
             except _RowFailure as exc:
                 errors.append(
@@ -1392,6 +1570,16 @@ async def import_module_csv(
             raise DomainError(_format_row_errors(errors))
         total = sum(counts.values())
         summary = ", ".join(f"{key}: {counts[key]}" for key in sorted(counts))
+        if counts.get("expenses"):
+            await record_activity(
+                session,
+                household_id=household_id,
+                action="expense.imported",
+                summary=f"Imported {counts['expenses']} expense(s) from CSV",
+                actor=actor,
+                source="web",
+                after={"imported": counts["expenses"], "skipped": len(warnings)},
+            )
         await record_activity(
             session,
             household_id=household_id,

@@ -304,6 +304,8 @@ async def test_export_json_and_csv(client, session):
         "income",
         "snapshots",
         "goals",
+        "expense_categories",
+        "expenses",
         "activity",
     }
     assert set(backup["household"]) == {
