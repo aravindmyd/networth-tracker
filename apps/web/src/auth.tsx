@@ -25,7 +25,7 @@ interface AuthContextValue {
   user: User | null;
   loading: boolean;
   bootError: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
   acceptInvite: (input: InviteAcceptInput) => Promise<void>;
   logout: () => Promise<void>;
@@ -96,8 +96,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const result = await api.login({ email, password });
+  const login = useCallback(async (email: string, password: string, totpCode?: string) => {
+    const result = await api.login({
+      email,
+      password,
+      ...(totpCode ? { totp_code: totpCode } : {}),
+    });
     rememberSession(result.csrf_token);
     setUser(result.user);
     setBootError(null);

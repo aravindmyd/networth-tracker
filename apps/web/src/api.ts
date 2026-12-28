@@ -544,6 +544,17 @@ export const api = {
   logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
   changePassword: (body: OpenApi.PasswordChange) =>
     request<{ status: string }>('/auth/password', { method: 'POST', body }),
+  getTwoFactorStatus: () => request<OpenApi.TotpStatusOut>('/auth/2fa'),
+  setupTwoFactor: () => request<OpenApi.TotpSetupOut>('/auth/2fa/setup', { method: 'POST' }),
+  confirmTwoFactor: (code: string) =>
+    request<OpenApi.TotpRecoveryCodesOut>('/auth/2fa/confirm', { method: 'POST', body: { code } }),
+  regenerateRecoveryCodes: (code: string) =>
+    request<OpenApi.TotpRecoveryCodesOut>('/auth/2fa/recovery-codes', {
+      method: 'POST',
+      body: { code },
+    }),
+  disableTwoFactor: (code: string) =>
+    request<{ disabled: boolean }>('/auth/2fa/disable', { method: 'POST', body: { code } }),
   requestPasswordReset: (body: OpenApi.PasswordResetRequest) =>
     request<PasswordResetOut>('/auth/password-reset/request', {
       method: 'POST',
