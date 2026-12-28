@@ -2356,6 +2356,8 @@ export interface NotificationOut {
   amount_paise?: number | null;
   /** Asset Id */
   asset_id?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
   /** Days Until */
   days_until?: number | null;
   /**
@@ -2750,6 +2752,7 @@ export type ReminderKind =
   | "insurance_premium"
   | "loan_maturity"
   | "gold_loan_maturity"
+  | "credit_card_bill"
   | "valuation"
   | "stale_valuation";
 
@@ -2924,6 +2927,8 @@ export interface UnitsNavUpdate {
 export interface UpcomingItemOut {
   /** Amount Paise */
   amount_paise?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
   /** Days Until */
   days_until: number;
   /**
@@ -2941,7 +2946,7 @@ export interface UpcomingItemOut {
   /** Source Id */
   source_id: number;
   /** Source Type */
-  source_type: "loan" | "insurance_policy";
+  source_type: "loan" | "insurance_policy" | "credit_card_bill";
   /** Title */
   title: string;
 }
@@ -2951,7 +2956,8 @@ export type UpcomingKind =
   | "emi"
   | "insurance_premium"
   | "loan_maturity"
-  | "gold_loan_maturity";
+  | "gold_loan_maturity"
+  | "credit_card_bill";
 
 /** UploadConfigOut */
 export interface UploadConfigOut {

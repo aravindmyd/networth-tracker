@@ -332,6 +332,7 @@ class UpcomingKind(StrEnum):
     insurance_premium = "insurance_premium"
     loan_maturity = "loan_maturity"
     gold_loan_maturity = "gold_loan_maturity"
+    credit_card_bill = "credit_card_bill"
 
 
 class UpcomingItemOut(BaseModel):
@@ -341,10 +342,11 @@ class UpcomingItemOut(BaseModel):
     days_until: int
     overdue: bool
     amount_paise: int | None = None
-    source_type: Literal["loan", "insurance_policy"]
+    source_type: Literal["loan", "insurance_policy", "credit_card_bill"]
     source_id: int
     loan_id: int | None = None
     policy_id: int | None = None
+    credit_card_id: int | None = None
 
 
 class ReminderKind(StrEnum):
@@ -352,6 +354,7 @@ class ReminderKind(StrEnum):
     insurance_premium = "insurance_premium"
     loan_maturity = "loan_maturity"
     gold_loan_maturity = "gold_loan_maturity"
+    credit_card_bill = "credit_card_bill"
     valuation = "valuation"
     stale_valuation = "stale_valuation"
 
@@ -372,6 +375,7 @@ class NotificationOut(BaseModel):
     loan_id: int | None = None
     policy_id: int | None = None
     asset_id: int | None = None
+    credit_card_id: int | None = None
     period: str | None = None
     dismissed: bool = False
     dismissed_at: datetime | None = None

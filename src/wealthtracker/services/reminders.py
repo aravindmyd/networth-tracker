@@ -32,6 +32,7 @@ from wealthtracker.domain.money import paise
 from wealthtracker.domain.reminders import (
     MATURITY_REMINDER_DAYS,
     PREMIUM_REMINDER_DAYS,
+    credit_card_bill_reminder_window,
     emi_reminder_window,
     matching_window,
     month_period,
@@ -132,6 +133,7 @@ class ReminderCandidate:
     loan_id: int | None = None
     policy_id: int | None = None
     asset_id: int | None = None
+    credit_card_id: int | None = None
 
     @property
     def dedupe_key(self) -> str:
@@ -155,6 +157,7 @@ class ReminderCandidate:
             "loan_id": self.loan_id,
             "policy_id": self.policy_id,
             "asset_id": self.asset_id,
+            "credit_card_id": self.credit_card_id,
         }
 
 
@@ -192,6 +195,8 @@ def _candidate_from_upcoming(item: UpcomingItemOut) -> ReminderCandidate | None:
         window = matching_window(item.days_until, PREMIUM_REMINDER_DAYS)
     elif item.kind in (UpcomingKind.loan_maturity, UpcomingKind.gold_loan_maturity):
         window = matching_window(item.days_until, MATURITY_REMINDER_DAYS)
+    elif item.kind == UpcomingKind.credit_card_bill:
+        window = credit_card_bill_reminder_window(item.days_until)
     else:
         return None
     if window is None:
@@ -213,6 +218,7 @@ def _candidate_from_upcoming(item: UpcomingItemOut) -> ReminderCandidate | None:
         amount_paise=item.amount_paise,
         loan_id=item.loan_id,
         policy_id=item.policy_id,
+        credit_card_id=item.credit_card_id,
     )
 
 
@@ -520,6 +526,7 @@ def _event_is_unresolved(
         ReminderKind.insurance_premium,
         ReminderKind.loan_maturity,
         ReminderKind.gold_loan_maturity,
+        ReminderKind.credit_card_bill,
     }:
         if upcoming_keys is None:
             return True
@@ -852,6 +859,7 @@ async def list_notifications(
                 loan_id=_optional_int(after.get("loan_id")),
                 policy_id=_optional_int(after.get("policy_id")),
                 asset_id=_optional_int(after.get("asset_id")),
+                credit_card_id=_optional_int(after.get("credit_card_id")),
                 period=period,
                 dismissed=is_dismissed,
                 dismissed_at=dismissed_at,

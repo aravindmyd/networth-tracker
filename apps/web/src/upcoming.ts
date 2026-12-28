@@ -11,7 +11,8 @@ export type UpcomingKind =
   | 'emi'
   | 'insurance_premium'
   | 'loan_maturity'
-  | 'gold_loan_maturity';
+  | 'gold_loan_maturity'
+  | 'credit_card_bill';
 
 export type UpcomingSeverity = 'overdue' | 'soon' | 'normal';
 
@@ -27,6 +28,7 @@ export interface UpcomingItemLike {
   loan_id: number | null;
   policy_id: number | null;
   asset_id?: number | null;
+  credit_card_id?: number | null;
 }
 
 export interface UpcomingGroup<T extends UpcomingItemLike> {
@@ -46,6 +48,7 @@ export const UPCOMING_KIND_LABELS: Record<UpcomingKind, string> = {
   insurance_premium: 'Insurance premium',
   loan_maturity: 'Loan maturity',
   gold_loan_maturity: 'Gold loan closing',
+  credit_card_bill: 'Credit card bill',
 };
 
 export function upcomingGroup(
@@ -120,6 +123,7 @@ export function notificationItemKey(item: NotificationKeyInput): string {
 
 function defaultSourceType(kind: string): string {
   if (kind === 'insurance_premium') return 'insurance_policy';
+  if (kind === 'credit_card_bill') return 'credit_card_bill';
   if (kind === 'valuation' || kind === 'stale_valuation') return 'asset';
   return 'loan';
 }

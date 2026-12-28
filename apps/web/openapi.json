@@ -6764,6 +6764,17 @@
             ],
             "title": "Asset Id"
           },
+          "credit_card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Card Id"
+          },
           "days_until": {
             "anyOf": [
               {
@@ -7887,6 +7898,7 @@
           "insurance_premium",
           "loan_maturity",
           "gold_loan_maturity",
+          "credit_card_bill",
           "valuation",
           "stale_valuation"
         ],
@@ -8301,6 +8313,17 @@
             ],
             "title": "Amount Paise"
           },
+          "credit_card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Card Id"
+          },
           "days_until": {
             "title": "Days Until",
             "type": "integer"
@@ -8346,7 +8369,8 @@
           "source_type": {
             "enum": [
               "loan",
-              "insurance_policy"
+              "insurance_policy",
+              "credit_card_bill"
             ],
             "title": "Source Type",
             "type": "string"
@@ -8373,7 +8397,8 @@
           "emi",
           "insurance_premium",
           "loan_maturity",
-          "gold_loan_maturity"
+          "gold_loan_maturity",
+          "credit_card_bill"
         ],
         "title": "UpcomingKind",
         "type": "string"

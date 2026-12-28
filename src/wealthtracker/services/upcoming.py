@@ -24,6 +24,8 @@ from wealthtracker.domain.upcoming import (
     horizon_end,
 )
 from wealthtracker.models import (
+    CreditCard,
+    CreditCardBill,
     Household,
     InsurancePolicy,
     Loan,
@@ -208,6 +210,39 @@ async def list_upcoming(
                 source_type="insurance_policy",
                 source_id=policy.id,
                 policy_id=policy.id,
+            )
+        )
+
+    bills = (
+        await session.execute(
+            select(CreditCardBill, CreditCard)
+            .join(CreditCard, CreditCard.id == CreditCardBill.credit_card_id)
+            .where(
+                CreditCardBill.household_id == household_id,
+                CreditCard.household_id == household_id,
+                CreditCard.status == "active",
+                CreditCardBill.status.in_(("unpaid", "partial")),
+                CreditCardBill.statement_amount_paise > 0,
+                CreditCardBill.due_date <= cutoff,
+            )
+            .order_by(CreditCardBill.due_date, CreditCardBill.id)
+        )
+    ).all()
+    for bill, card in bills:
+        remaining_paise = max(0, int(bill.statement_amount_paise) - int(bill.paid_amount_paise))
+        if remaining_paise <= 0:
+            continue
+        items.append(
+            UpcomingItemOut(
+                kind=UpcomingKind.credit_card_bill,
+                title=f"{card.name}: Bill {bill.billing_month}",
+                due_date=bill.due_date,
+                days_until=days_until(bill.due_date, as_of),
+                overdue=bill.due_date < as_of,
+                amount_paise=remaining_paise,
+                source_type="credit_card_bill",
+                source_id=bill.id,
+                credit_card_id=card.id,
             )
         )
 

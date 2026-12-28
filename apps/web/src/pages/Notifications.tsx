@@ -97,8 +97,8 @@ export default function NotificationsPage() {
         {upcoming.error && <ErrorBlock message={upcoming.error} onRetry={upcoming.reload} />}
         {visibleUpcoming && dueCounts && dueCounts.total === 0 && (
           <EmptyState title="Nothing due soon">
-            No unpaid EMIs, insurance premiums or loan maturities are due in the next{' '}
-            {UPCOMING_DAYS} days or overdue.
+            No unpaid credit card bills, EMIs, insurance premiums or loan maturities are due in
+            the next {UPCOMING_DAYS} days or overdue.
           </EmptyState>
         )}
         {visibleUpcoming && dueCounts && dueCounts.total > 0 && (
