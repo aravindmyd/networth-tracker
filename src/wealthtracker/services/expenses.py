@@ -28,6 +28,7 @@ from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
 from wealthtracker.services.income import validate_month
+from wealthtracker.services.loans import household_today
 from wealthtracker.services.views import view_members
 
 VALID_BUCKETS: frozenset[str] = frozenset({"needs", "wants", "loan", "investment", "excluded"})
@@ -820,11 +821,15 @@ async def compute_money_flow_summary(
         income_q = income_q.where(func.lower(IncomeRecord.owner).in_(owner_scope))
     income_paise = int((await session.scalar(income_q)) or 0)
 
-    # 2. Loan repayment from loan_payments (regular + prepayments)
+    # 2. Loan repayment from loan_payments (regular + prepayments paid on or before today)
+    as_of_today = await household_today(session, household_id)
     loan_q = (
         select(func.coalesce(func.sum(LoanPayment.amount_paise), 0))
         .join(Loan, LoanPayment.loan_id == Loan.id)
-        .where(Loan.household_id == household_id)
+        .where(
+            Loan.household_id == household_id,
+            LoanPayment.on <= as_of_today,
+        )
     )
     if date_bounds is not None:
         loan_q = loan_q.where(LoanPayment.on >= date_bounds[0], LoanPayment.on < date_bounds[1])
