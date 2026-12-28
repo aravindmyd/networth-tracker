@@ -1838,7 +1838,7 @@ kbd {
 .stat-card-value {
   margin-top: 0;
   color: var(--text);
-  font-size: clamp(18px, 1.55vw, 22px);
+  font-size: clamp(16px, 1.4vw, 20px);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -1871,12 +1871,14 @@ kbd {
 
 .dash-stats {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--grid-gap);
   align-items: stretch;
 }
 
-.stat-card-networth {
+.dash-stats > .stat-card-networth {
+  grid-column: 1 / -1;
+  align-items: center;
   background: var(--surface-blue);
   border-color: #dceafb;
 }
@@ -1889,6 +1891,11 @@ kbd {
 .stat-card-networth .stat-card-label {
   color: var(--primary-dark);
   font-weight: 600;
+}
+
+.stat-card-networth .stat-card-value {
+  font-size: clamp(24px, 2.2vw, 30px);
+  letter-spacing: -0.03em;
 }
 
 .dash-compare-note {
@@ -5313,14 +5320,10 @@ textarea.input[aria-invalid='true'] {
 
 /* --- Responsive: tablet and mobile shell (<=1024px) --- */
 
-/* Keep the five dashboard stats spacious: full-width Net worth above 2x2 until wide desktop. */
-@media (max-width: 1200px) {
+/* Keep the four dashboard stats 2x2 until wide desktop so large figures never clip. */
+@media (max-width: 1120px) {
   .dash-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .dash-stats > .stat-card-networth {
-    grid-column: 1 / -1;
   }
 }
 
