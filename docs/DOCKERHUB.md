@@ -43,7 +43,7 @@ Pin a release tag in production (`WT_VERSION=0.1.0` in `.env`). Use `main` only 
 
 ## Platforms
 
-Published images are `linux/amd64` only. On arm64 hosts (including a 64-bit Raspberry Pi), build from source using `docker-compose.build.yml`; see the deployment guide.
+Published images are `linux/amd64,linux/arm64` only. On arm64 hosts (including a 64-bit Raspberry Pi), build from source using `docker-compose.build.yml`; see the deployment guide.
 
 ## Configuration, backups & documentation
 

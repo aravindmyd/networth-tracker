@@ -590,7 +590,7 @@ rules: stable non-prerelease semver `vX.Y.Z` tags move `latest` (semver-gated ru
 non-semver `v*` tags do not match); prereleases such as `vX.Y.Z-rc1` publish their exact
 semver version plus `sha-*` and never move `latest` or `X.Y`; `X.Y.Z` exact versions; `X.Y`
 stable minor line; `main` tracks the default branch; `sha-*` is a commit-pinned tag on every
-build. Both jobs build `linux/amd64` images. Docker metadata-action otherwise defaults to
+build. Both jobs build `linux/amd64,linux/arm64` multi-arch images. Docker metadata-action otherwise defaults to
 `latest=auto`, so `flavor: latest=false` plus explicit semver/enable expressions keep
 prerelease and non-semver tags from touching `latest`/`X.Y`. Tag evaluation is per-workflow:
 re-running an older stable `vX.Y.Z` workflow would republish that tag's `latest`/`X.Y`
@@ -637,7 +637,7 @@ publish only `main` + `sha-*`; use `WT_VERSION=main` to opt into unreleased buil
    updates `WT_IMAGE` in `.env` only when the GHCR fallback succeeds, logging how to switch
    back.
 
-**Platforms:** images are built for `linux/amd64` only. `linux/arm64` via QEMU/buildx is
+**Platforms:** images are built for `linux/amd64,linux/arm64` only. `linux/arm64` via QEMU/buildx is
 intentionally deferred for now: the multi-stage Node + Python build is slow under QEMU and
 cannot be validated in the Docker-less development sandbox; until a native arm64 runner or
 tested QEMU job is added, arm64 hosts (e.g. 64-bit Raspberry Pi) should build from source

@@ -126,7 +126,7 @@ def test_publish_workflow_publishes_ghcr_and_docker_hub_independently():
     assert "env" not in dockerhub
     assert "if" not in dockerhub
     dockerhub_steps = _steps(dockerhub)
-    assert len(dockerhub_steps) == 7
+    assert len(dockerhub_steps) == 8
     gate = dockerhub_steps[0]
     assert gate["name"] == "Check Docker Hub credentials"
     assert gate["id"] == "gate"

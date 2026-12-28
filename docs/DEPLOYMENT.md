@@ -2,7 +2,7 @@
 
 This guide is for self-hosting Wealth Tracker with Docker Compose on a home server, NAS,
 Raspberry Pi (64-bit, 2 GB+ RAM recommended) or a small VPS. Published container images are
-`linux/amd64` only; arm64 hosts (including a 64-bit Raspberry Pi) must build from source with
+`linux/amd64,linux/arm64` only; arm64 hosts (including a 64-bit Raspberry Pi) must build from source with
 `docker-compose.build.yml` (the installer falls back to a source build). For local development
 see [`DEVELOPMENT.md`](DEVELOPMENT.md); for every setting see [`CONFIGURATION.md`](CONFIGURATION.md).
 
@@ -48,7 +48,7 @@ external reverse proxy or debugging; **browsers should use the HTTPS URL**.
 
 ## Quick start
 
-> **Platforms:** Published Docker Hub/GHCR images are `linux/amd64` only. On arm64 hosts
+> **Platforms:** Published Docker Hub/GHCR images are `linux/amd64,linux/arm64` only. On arm64 hosts
 > (including a 64-bit Raspberry Pi), use the local source-build overlay
 > (`docker-compose.build.yml`); the installer falls back to a source build if no image can be
 > pulled. Multi-arch/QEMU publishing is not enabled yet.
@@ -141,7 +141,7 @@ Or use `just up` (runs bootstrap if needed, then builds and starts). The `app` i
 from `Dockerfile` using the multi-stage Node + Python build; the build override sets
 `wealth-tracker:local` and ignores the Docker Hub/GHCR image reference (the Node/Python/uv
 base images are still pulled over the network). Use this path on arm64 hosts since published
-images are `linux/amd64` only. The same compose flags are used for `down`, `logs` and `ps`
+images are `linux/amd64,linux/arm64` only. The same compose flags are used for `down`, `logs` and `ps`
 (`just down`, `just logs`, `just ps`).
 
 ### What `scripts/bootstrap.sh` does
