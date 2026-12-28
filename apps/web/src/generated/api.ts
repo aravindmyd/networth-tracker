@@ -514,6 +514,254 @@ export interface CloseLoanRequest {
   on?: string | null;
 }
 
+/** CreditCardBillMarkPaid */
+export interface CreditCardBillMarkPaid {
+  /**
+   * Paid Amount Paise
+   * @min 0
+   */
+  paid_amount_paise: number;
+  /** Paid From Asset Id */
+  paid_from_asset_id?: number | null;
+  /** Paid On */
+  paid_on?: string | null;
+  /** Paid Via App */
+  paid_via_app?: string | null;
+}
+
+/** CreditCardBillOut */
+export interface CreditCardBillOut {
+  /** Billing Month */
+  billing_month: string;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Credit Card Id */
+  credit_card_id: number;
+  /**
+   * Due Date
+   * @format date
+   */
+  due_date: string;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Note */
+  note?: string | null;
+  /** Own Pocket Paise */
+  own_pocket_paise: number;
+  /** Paid Amount Paise */
+  paid_amount_paise: number;
+  /** Paid From Asset Id */
+  paid_from_asset_id?: number | null;
+  /** Paid On */
+  paid_on?: string | null;
+  /** Paid Via App */
+  paid_via_app?: string | null;
+  /** Splits */
+  splits: CreditCardBillSplitOut[];
+  /** Statement Amount Paise */
+  statement_amount_paise: number;
+  /** Statement Date */
+  statement_date?: string | null;
+  /** Status */
+  status: string;
+}
+
+/** CreditCardBillSplitIn */
+export interface CreditCardBillSplitIn {
+  /**
+   * Amount Paise
+   * @exclusiveMin 0
+   */
+  amount_paise: number;
+  /**
+   * Member Label
+   * @minLength 1
+   * @maxLength 80
+   */
+  member_label: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * Reimbursed
+   * @default false
+   */
+  reimbursed?: boolean;
+}
+
+/** CreditCardBillSplitOut */
+export interface CreditCardBillSplitOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Bill Id */
+  bill_id: number;
+  /** Id */
+  id: number;
+  /** Member Label */
+  member_label: string;
+  /** Note */
+  note?: string | null;
+  /** Reimbursed */
+  reimbursed: boolean;
+}
+
+/** CreditCardBillSplitUpdate */
+export interface CreditCardBillSplitUpdate {
+  /** Reimbursed */
+  reimbursed: boolean;
+}
+
+/** CreditCardBillUpsert */
+export interface CreditCardBillUpsert {
+  /** Due Date */
+  due_date?: string | null;
+  /** Note */
+  note?: string | null;
+  /** Paid Amount Paise */
+  paid_amount_paise?: number | null;
+  /** Paid From Asset Id */
+  paid_from_asset_id?: number | null;
+  /** Paid On */
+  paid_on?: string | null;
+  /** Paid Via App */
+  paid_via_app?: string | null;
+  /** Splits */
+  splits?: CreditCardBillSplitIn[];
+  /**
+   * Statement Amount Paise
+   * @min 0
+   */
+  statement_amount_paise: number;
+  /** Statement Date */
+  statement_date?: string | null;
+  /** Status */
+  status?: "unpaid" | "partial" | "paid" | null;
+}
+
+/** CreditCardCreate */
+export interface CreditCardCreate {
+  /** Last4 */
+  last4?: string | null;
+  /**
+   * Annual Fee Paise
+   * @min 0
+   * @default 0
+   */
+  annual_fee_paise?: number;
+  /** Credit Limit Paise */
+  credit_limit_paise?: number | null;
+  /**
+   * Due Day
+   * @min 1
+   * @max 31
+   */
+  due_day: number;
+  /** Fee Renewal Month */
+  fee_renewal_month?: number | null;
+  /** Fee Waiver Spend Paise */
+  fee_waiver_spend_paise?: number | null;
+  /** Issuer */
+  issuer?: string | null;
+  /**
+   * Name
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Statement Day */
+  statement_day?: number | null;
+  /** Statement Password */
+  statement_password?: string | null;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: "active" | "closed";
+}
+
+/** CreditCardOut */
+export interface CreditCardOut {
+  /** Last4 */
+  last4?: string | null;
+  /** Annual Fee Paise */
+  annual_fee_paise: number;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Credit Limit Paise */
+  credit_limit_paise?: number | null;
+  /** Due Day */
+  due_day: number;
+  /** Fee Renewal Month */
+  fee_renewal_month?: number | null;
+  /** Fee Waiver Spend Paise */
+  fee_waiver_spend_paise?: number | null;
+  /** Has Statement Password */
+  has_statement_password: boolean;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Issuer */
+  issuer?: string | null;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Statement Day */
+  statement_day?: number | null;
+  /** Status */
+  status: string;
+}
+
+/** CreditCardStatementPasswordOut */
+export interface CreditCardStatementPasswordOut {
+  /** Statement Password */
+  statement_password?: string | null;
+}
+
+/** CreditCardUpdate */
+export interface CreditCardUpdate {
+  /** Last4 */
+  last4?: string | null;
+  /** Annual Fee Paise */
+  annual_fee_paise?: number | null;
+  /** Credit Limit Paise */
+  credit_limit_paise?: number | null;
+  /** Due Day */
+  due_day?: number | null;
+  /** Fee Renewal Month */
+  fee_renewal_month?: number | null;
+  /** Fee Waiver Spend Paise */
+  fee_waiver_spend_paise?: number | null;
+  /** Issuer */
+  issuer?: string | null;
+  /** Name */
+  name?: string | null;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Statement Day */
+  statement_day?: number | null;
+  /** Statement Password */
+  statement_password?: string | null;
+  /** Status */
+  status?: "active" | "closed" | null;
+}
+
 /** CsvImportIssue */
 export interface CsvImportIssue {
   /**
