@@ -383,7 +383,8 @@ export default function LoansPage() {
                           )}
                         </td>
                         <td className="muted">
-                          {loan.lender || '—'} · {loanTypeLabel(loan.type)}
+                          {loan.lender ? `${loan.lender} · ` : ''}
+                          {loanTypeLabel(loan.type)}
                         </td>
                         <td className="num fig strong">
                           {loan.status === 'active' ? (

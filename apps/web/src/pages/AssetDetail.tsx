@@ -889,7 +889,7 @@ export default function AssetDetailPage() {
                   : 'Needs a purchase/opening date and at least 30 days of dated history.'
               }
             >
-              {asset.xirr_pct ?? '-'}
+              {asset.xirr_pct ?? '—'}
             </dd>
           </div>
           {!isBusinessAsset && (
@@ -909,7 +909,7 @@ export default function AssetDetailPage() {
                     ? 'Sold: no longer accruing'
                     : 'Today (accrues daily)'
                   : asset.valuation_on
-                    ? formatDate(asset.valuation_on)
+                    ? formatShortDate(asset.valuation_on)
                     : isInvestmentAsset
                       ? 'No value update yet'
                       : isJewelleryAsset

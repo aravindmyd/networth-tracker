@@ -1372,7 +1372,6 @@ select.input:disabled {
 /* --- Settings --- */
 
 .settings-kv {
-  max-width: 640px;
   margin-top: 20px;
 }
 
