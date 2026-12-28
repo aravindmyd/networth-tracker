@@ -618,8 +618,9 @@ async def test_update_expense_validation_leaves_row_unchanged(session):
     assert exp not in session.dirty
 
     # Verify DB state is also unchanged after expiring the session
+    hh_id = hh.id
     session.expire_all()
-    rows = await list_expenses(session, hh.id)
+    rows = await list_expenses(session, hh_id)
     assert len(rows) == 1
     assert rows[0].on == date(2026, 5, 1)
     assert rows[0].label == "Original Label"
