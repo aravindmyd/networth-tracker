@@ -50,6 +50,13 @@ test('mobile shell safe areas keep original padding values as non-zero fallbacks
     'layout safe-top variable',
   );
 
+  const root = ruleBlocks(/:root\s*\{[^}]*\}/g);
+  expectRule(
+    root,
+    ['--mobile-topbar-height: 105px'],
+    'R-07 two-row mobile topbar height token',
+  );
+
   const topbar = ruleBlocks(/\.topbar\s*\{[^}]*\}/g);
   expectRule(
     topbar,
@@ -67,10 +74,11 @@ test('mobile shell safe areas keep original padding values as non-zero fallbacks
   expectRule(
     topbar,
     [
-      'height: calc(54px + var(--safe-top))',
-      'padding: var(--safe-top) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px))',
+      'min-height: var(--mobile-topbar-height)',
+      'grid-template-areas: "brand actions" "scope scope"',
+      'padding: calc(var(--space-2) + var(--safe-top)) max(var(--page-inset), env(safe-area-inset-right, 0px)) var(--space-2) max(var(--page-inset), env(safe-area-inset-left, 0px))',
     ],
-    'mobile topbar safe areas (<=768px)',
+    'R-07 two-row mobile topbar safe areas (<=768px)',
   );
 
   const sidebar = ruleBlocks(/\.sidebar\s*\{[^}]*\}/g);
@@ -126,11 +134,11 @@ test('mobile shell safe areas keep original padding values as non-zero fallbacks
   expectRule(
     notifPanel,
     [
-      'top: calc(60px + max(0px, env(safe-area-inset-top, 0px)))',
+      'top: calc(var(--mobile-topbar-height) + max(0px, env(safe-area-inset-top, 0px)))',
       'right: max(10px, env(safe-area-inset-right, 0px))',
       'left: max(10px, env(safe-area-inset-left, 0px))',
     ],
-    'notifications panel safe areas preserve 60px/10px offsets',
+    'notifications panel clears the two-row mobile topbar and keeps safe side offsets',
   );
 
   const commandBackdrop = ruleBlocks(/\.command-backdrop\s*\{[^}]*\}/g);

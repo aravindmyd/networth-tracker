@@ -5231,7 +5231,6 @@ textarea.input[aria-invalid='true'] {
       max(16px, env(safe-area-inset-left, 0px));
   }
 
-
   .topbar-brand {
     display: inline-flex;
   }
@@ -7159,6 +7158,7 @@ a.reminder-row:hover .reminder-title {
 .app-notices:has(> .offline-banner) + .layout .topbar {
   position: static;
 }
+
 /* --- Asset image gallery + uploads --- */
 
 .image-section {

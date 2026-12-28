@@ -177,8 +177,8 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
     await setInsets({ top: 0, bottom: 0, left: 0, right: 0 });
     const baseline = await measureLayout();
     expect(baseline.viewportWidth).toBe(390);
-    expect(baseline.topbar?.paddingTop).toBe(0);
-    expect(baseline.topbar?.height).toBe(54);
+    expect(baseline.topbar?.paddingTop).toBe(8);
+    expect(baseline.topbar?.height).toBe(105);
     expect(baseline.page?.paddingLeft).toBe(16);
     expect(baseline.page?.paddingRight).toBe(16);
     expect(baseline.mnav?.paddingBottom).toBe(5);
@@ -194,8 +194,8 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
     expect(layout.mnavItem).not.toBeNull();
     expect(layout.fab).not.toBeNull();
 
-    expect(layout.topbar?.paddingTop).toBe(47);
-    expect(layout.topbar?.height).toBe(101);
+    expect(layout.topbar?.paddingTop).toBe(55);
+    expect(layout.topbar?.height).toBe(152);
     expect(layout.brand?.top ?? 0).toBeGreaterThanOrEqual(47);
     expect(layout.page?.paddingLeft).toBe(16);
     expect(layout.page?.paddingRight).toBe(16);
@@ -273,8 +273,8 @@ test('offline banner shares the top safe inset with the topbar', async ({ page }
     expect(metrics.topbar).not.toBeNull();
     expect(metrics.brand).not.toBeNull();
     expect(metrics.banner?.paddingTop).toBe(55);
-    expect(metrics.topbar?.paddingTop).toBe(0);
-    expect(metrics.topbar?.height).toBe(54);
+    expect(metrics.topbar?.paddingTop).toBe(8);
+    expect(metrics.topbar?.height).toBe(105);
     expect(metrics.topbar?.position).toBe('static');
     expect(Math.abs((metrics.topbar?.top ?? 0) - (metrics.banner?.bottom ?? 0))).toBeLessThan(
       1.5,
