@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
   errorMessage,
@@ -7,7 +7,6 @@ import {
   type BusinessTransaction,
   type CreditCard,
   type Expense,
-  type ExpenseBucket,
   type ExpenseCategory,
   type ExpenseCreateInput,
   type ExpensePaymentMethod,
@@ -20,9 +19,9 @@ import {
 } from '../api';
 import { DonutChart, type DonutSegment } from '../components/charts';
 import { ConfirmPanel } from '../components/ConfirmPanel';
+import { ExpenseCategoryPicker } from '../components/ExpenseCategoryPicker';
 import { FormSheet } from '../components/FormSheet';
 import {
-  IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
   IconCoins,
@@ -44,7 +43,6 @@ import {
   Tabs,
 } from '../components/ui';
 import {
-  BUCKET_LABELS,
   EXPENSE_BUCKET_OPTIONS,
   EXPENSE_PAYMENT_OPTIONS,
   PAYMENT_METHOD_LABELS,
@@ -165,10 +163,7 @@ export default function ExpensesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [activeDonutId, setActiveDonutId] = useState<string | null>(null);
-  const [mappingOpen, setMappingOpen] = useState(false);
-  const [newCatName, setNewCatName] = useState('');
-  const [newCatBucket, setNewCatBucket] = useState<ExpenseBucket>('needs');
-  const [catBusyId, setCatBusyId] = useState<number | 'new' | null>(null);
+  const [createdCategories, setCreatedCategories] = useState<ExpenseCategory[]>([]);
 
   // Quick ledger modal for Income / Loan / Investment / Insurance
   const [quickModal, setQuickModal] = useState<QuickLedgerModal>(null);
@@ -214,7 +209,13 @@ export default function ExpensesPage() {
   const { data: assetsData } = useApi(() => api.listAssets('active'), []);
   const { data: policiesData } = useApi(() => api.listPolicies('active'), []);
 
-  const categories: ExpenseCategory[] = categoriesData ?? [];
+  const categories: ExpenseCategory[] = useMemo(() => {
+    const base = categoriesData ?? [];
+    if (createdCategories.length === 0) return base;
+    const seen = new Set(base.map((cat) => cat.id));
+    const extras = createdCategories.filter((cat) => !seen.has(cat.id));
+    return extras.length > 0 ? [...base, ...extras] : base;
+  }, [categoriesData, createdCategories]);
   const cards: CreditCard[] = cardsData ?? [];
   const loans: Loan[] = loansData ?? [];
   const assets: Asset[] = assetsData ?? [];
@@ -509,37 +510,11 @@ export default function ExpensesPage() {
     }
   }
 
-  async function addCategory(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = newCatName.trim();
-    if (!name) return;
-    setCatBusyId('new');
-    setActionError(null);
-    try {
-      await api.createExpenseCategory({ name, bucket: newCatBucket });
-      setNewCatName('');
-      setNotice(`Category "${name}" added.`);
-      refreshAll();
-    } catch (err) {
-      setActionError(errorMessage(err));
-    } finally {
-      setCatBusyId(null);
-    }
-  }
-
-  async function changeCategoryBucket(category: ExpenseCategory, bucket: ExpenseBucket) {
-    if (category.bucket === bucket) return;
-    setCatBusyId(category.id);
-    setActionError(null);
-    try {
-      await api.updateExpenseCategory(category.id, { bucket });
-      setNotice(`Moved "${category.name}" to ${BUCKET_LABELS[bucket]}.`);
-      refreshAll();
-    } catch (err) {
-      setActionError(errorMessage(err));
-    } finally {
-      setCatBusyId(null);
-    }
+  function handleCategoryCreated(created: ExpenseCategory) {
+    setCreatedCategories((prev) =>
+      prev.some((cat) => cat.id === created.id) ? prev : [...prev, created],
+    );
+    refreshAll();
   }
 
   async function saveIncome(event: FormEvent<HTMLFormElement>) {
@@ -860,7 +835,7 @@ export default function ExpensesPage() {
         />
       </div>
 
-      {/* Money Flow bar + quick ledger actions + collapsible Category mapping */}
+      {/* Money Flow bar + quick ledger actions */}
       <section className="panel exp-flow-panel">
         <div className="exp-flow-head">
           <div>
@@ -880,17 +855,9 @@ export default function ExpensesPage() {
               ) : null}
             </p>
           </div>
-          <button
-            type="button"
-            className="btn-quiet"
-            aria-expanded={mappingOpen}
-            onClick={() => setMappingOpen((open) => !open)}
-          >
-            Category mapping{' '}
-            <span className={`exp-chevron${mappingOpen ? ' exp-chevron-open' : ''}`}>
-              <IconChevronDown />
-            </span>
-          </button>
+          <Link to="/settings#expense-categories" className="btn-link exp-manage-cats-link">
+            Manage categories
+          </Link>
         </div>
 
         {flowSegments.length > 0 ? (
@@ -923,72 +890,6 @@ export default function ExpensesPage() {
           </>
         ) : (
           <p className="muted">No income or outflows recorded for this period yet.</p>
-        )}
-
-        {mappingOpen && (
-          <div className="exp-mapping">
-            <p className="muted">
-              Classify categories server-side so loans, investments, and transfers are never
-              double-counted in Spent.
-            </p>
-            <form className="exp-cat-create" onSubmit={addCategory}>
-              <input
-                type="text"
-                className="input"
-                placeholder="New category name"
-                value={newCatName}
-                maxLength={80}
-                onChange={(event) => setNewCatName(event.target.value)}
-                aria-label="New category name"
-              />
-              <select
-                className="input"
-                value={newCatBucket}
-                onChange={(event) => setNewCatBucket(event.target.value as ExpenseBucket)}
-                aria-label="New category bucket"
-              >
-                {EXPENSE_BUCKET_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                className="btn"
-                disabled={catBusyId === 'new' || !newCatName.trim()}
-              >
-                {catBusyId === 'new' ? 'Adding…' : 'Add category'}
-              </button>
-            </form>
-
-            {categories.length === 0 ? (
-              <p className="muted">No expense categories yet.</p>
-            ) : (
-              <div className="exp-cat-grid">
-                {categories.map((cat) => (
-                  <div className="exp-cat-row" key={cat.id}>
-                    <span className="exp-cat-name">{cat.name}</span>
-                    <select
-                      className="input exp-cat-select"
-                      aria-label={`Bucket for ${cat.name}`}
-                      value={cat.bucket}
-                      disabled={catBusyId === cat.id}
-                      onChange={(event) =>
-                        void changeCategoryBucket(cat, event.target.value as ExpenseBucket)
-                      }
-                    >
-                      {EXPENSE_BUCKET_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         )}
       </section>
 
@@ -1281,19 +1182,14 @@ export default function ExpensesPage() {
               />
             </Field>
             <Field label="Category" htmlFor="exp-category">
-              <select
+              <ExpenseCategoryPicker
                 id="exp-category"
-                className="input"
+                categories={categories}
                 value={draft.category_id}
-                onChange={(event) => setDraft({ ...draft, category_id: event.target.value })}
-              >
-                <option value="">Uncategorized (counts as Wants)</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name} ({BUCKET_LABELS[cat.bucket]})
-                  </option>
-                ))}
-              </select>
+                onChange={(categoryId) => setDraft({ ...draft, category_id: categoryId })}
+                onCategoryCreated={handleCategoryCreated}
+                disabled={busy}
+              />
             </Field>
             <Field label="Owner" htmlFor="exp-owner">
               <select

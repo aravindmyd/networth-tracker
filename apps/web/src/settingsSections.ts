@@ -3,6 +3,7 @@ export type SettingsSectionId =
   | 'owners'
   | 'views'
   | 'income'
+  | 'expense-categories'
   | 'metal-rates'
   | 'import-export'
   | 'members'
@@ -66,6 +67,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Monthly income',
     summary: 'Take-home pay per family member for savings rate and EMI ratio.',
     action: 'Update income',
+  },
+  {
+    id: 'expense-categories',
+    group: 'household-data',
+    label: 'Expense categories',
+    summary: 'Add expense categories and classify them as Needs, Wants, or excluded.',
+    action: 'Manage categories',
   },
   {
     id: 'metal-rates',

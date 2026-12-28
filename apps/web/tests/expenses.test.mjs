@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildMoneyFlowSegments,
+  canCreateExpenseCategory,
   expenseCategoryColor,
   filterEntriesForScope,
+  filterExpenseCategories,
   formatPctOfIncome,
   isBusinessAsset,
   isExpenseBucket,
@@ -150,4 +152,42 @@ test('isBusinessAsset identifies business category assets', () => {
   assert.equal(isBusinessAsset({ category: 'business' }), true);
   assert.equal(isBusinessAsset({ category: 'mutual_funds' }), false);
   assert.equal(isBusinessAsset(null), false);
+});
+
+test('filterExpenseCategories filters case-insensitively by substring', () => {
+  const categories = [
+    { id: 1, name: 'Groceries' },
+    { id: 2, name: 'Dining Out' },
+    { id: 3, name: 'Home Maintenance' },
+  ];
+  assert.deepEqual(
+    filterExpenseCategories(categories, '').map((c) => c.id),
+    [1, 2, 3],
+  );
+  assert.deepEqual(
+    filterExpenseCategories(categories, '   ').map((c) => c.id),
+    [1, 2, 3],
+  );
+  assert.deepEqual(
+    filterExpenseCategories(categories, 'DIN').map((c) => c.id),
+    [2],
+  );
+  assert.deepEqual(
+    filterExpenseCategories(categories, 'in').map((c) => c.id),
+    [2, 3],
+  );
+  assert.deepEqual(filterExpenseCategories(categories, 'travel'), []);
+});
+
+test('canCreateExpenseCategory checks non-empty unique names case-insensitively', () => {
+  const categories = [
+    { id: 1, name: 'Groceries' },
+    { id: 2, name: 'Dining Out' },
+  ];
+  assert.equal(canCreateExpenseCategory(categories, ''), false);
+  assert.equal(canCreateExpenseCategory(categories, '   '), false);
+  assert.equal(canCreateExpenseCategory(categories, 'groceries'), false);
+  assert.equal(canCreateExpenseCategory(categories, '  DINING OUT  '), false);
+  assert.equal(canCreateExpenseCategory(categories, 'Grocery'), true);
+  assert.equal(canCreateExpenseCategory(categories, 'Travel'), true);
 });

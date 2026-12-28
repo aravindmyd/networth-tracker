@@ -72,7 +72,7 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Household data' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Account & security' })).toBeVisible();
-  await expect(page.locator('.settings-nav-link')).toHaveCount(10);
+  await expect(page.locator('.settings-nav-link')).toHaveCount(11);
   const profile = page.locator('.settings-profile');
   await expect(profile).toContainText(E2E_NAME);
   await expect(profile).toContainText(E2E_EMAIL);
@@ -240,6 +240,7 @@ test('desktop settings sub-nav reaches every section in one click and manages fo
     ['owners', 'Family members'],
     ['views', 'Custom views'],
     ['income', 'Monthly income'],
+    ['expense-categories', 'Expense categories'],
     ['metal-rates', 'Metal rates'],
     ['import-export', 'Import & export'],
     ['household', 'Household details'],
