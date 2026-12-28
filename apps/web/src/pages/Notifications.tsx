@@ -47,6 +47,7 @@ export default function NotificationsPage() {
     try {
       await api.dismissNotification(item.item_key);
       await reminders.reload();
+      window.dispatchEvent(new Event('wt:notifications-changed'));
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
@@ -61,6 +62,7 @@ export default function NotificationsPage() {
     try {
       await api.restoreNotification(item.item_key);
       await reminders.reload();
+      window.dispatchEvent(new Event('wt:notifications-changed'));
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {

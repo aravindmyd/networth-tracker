@@ -310,6 +310,12 @@ export function Layout() {
     };
   }, [location.pathname, badgeRevision]);
 
+  useEffect(() => {
+    const onNotificationsChanged = () => setBadgeRevision((n) => n + 1);
+    window.addEventListener('wt:notifications-changed', onNotificationsChanged);
+    return () => window.removeEventListener('wt:notifications-changed', onNotificationsChanged);
+  }, []);
+
   // Move focus to the new page content on client-side navigation and reset scroll.
   useEffect(() => {
     mainRef.current?.focus({ preventScroll: true });
