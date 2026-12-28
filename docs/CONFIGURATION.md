@@ -164,6 +164,7 @@ Default provider uses Indian retail rates published on GoodReturns for the confi
 | Variable | Default | Description |
 |---|---|---|
 | `WT_METAL_PROVIDER` | `goodreturns` | `goodreturns` (Indian retail, indicative; excludes GST/TCS/making charges) or `spot` (international spot × USD/INR; excludes Indian duty/premiums). |
+| `WT_METAL_SPOT_MARKUP_PCT` | `0` | Optional percentage markup (0 to 200) applied to `spot` provider rates for import duty, GST, or retail premium. Ignored for `goodreturns`. |
 | `WT_METAL_GOODRETURNS_CITY` | `chennai` | GoodReturns city slug (e.g. `chennai`, `mumbai`, `new-delhi`). Lowercased; whitespace/underscores become hyphens; repeated hyphens collapse and leading/trailing hyphens are stripped; only ASCII letters, digits and single hyphens are accepted (blank resets to `chennai`). Derives the gold/silver/platinum URLs unless explicitly overridden. |
 | `WT_METAL_GOODRETURNS_GOLD_URL` | derived from city (`https://www.goodreturns.in/gold-rates/{city}.html`) | Optional explicit page for 24K/22K/18K per-gram rates. Takes precedence over the city-derived URL. The stored `MetalRate.source` label follows this URL (no trailing whitespace; surrounding whitespace is trimmed). |
 | `WT_METAL_GOODRETURNS_SILVER_URL` | derived from city (`https://www.goodreturns.in/silver-rates/{city}.html`) | Optional explicit page for silver 999 per-gram rate. Takes precedence over the city-derived URL; a silver-only override does not change the `MetalRate.source` label, which follows the gold URL. |

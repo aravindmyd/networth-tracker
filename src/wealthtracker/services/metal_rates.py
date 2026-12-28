@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.config import Settings, validate_outbound_url
-from wealthtracker.domain.metals import rates_from_spot
+from wealthtracker.domain.metals import apply_spot_markup, rates_from_spot
 from wealthtracker.models import MetalRate
 from wealthtracker.schemas import MetalRateOverride
 from wealthtracker.services import assets as assets_service
@@ -339,7 +339,10 @@ async def _fetch_spot(settings: Settings) -> dict[str, Decimal]:
     for response, label in ((gold_resp, "gold"), (silver_resp, "silver"), (fx_resp, "usd/inr")):
         if response.status_code != 200:
             raise RuntimeError(f"metal rate provider returned {response.status_code} for {label}")
-    return parse_spot_payloads(gold_resp.json(), silver_resp.json(), fx_resp.json())
+    rates = parse_spot_payloads(gold_resp.json(), silver_resp.json(), fx_resp.json())
+    if settings.metal_spot_markup_pct > 0:
+        rates = apply_spot_markup(rates, settings.metal_spot_markup_pct)
+    return rates
 
 
 async def fetch_live_rates(settings: Settings | None = None) -> dict[str, Decimal]:
@@ -363,6 +366,10 @@ def rate_source(settings: Settings | None = None) -> str:
     settings = settings or Settings()
     provider = settings.metal_provider.strip().lower()
     if provider == "spot":
+        markup = settings.metal_spot_markup_pct
+        if markup > 0:
+            label = format(markup.normalize(), "f")
+            return f"gold-api.com spot × USD/INR (+{label}%)"
         return "gold-api.com spot × USD/INR"
     if provider == "goodreturns":
         gold_url = settings.metal_goodreturns_gold_url

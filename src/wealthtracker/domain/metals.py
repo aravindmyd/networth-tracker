@@ -121,3 +121,14 @@ def rates_from_spot(
         "gold18k_per_gram": gold18k.quantize(q, rounding=ROUND_HALF_UP),
         "silver999_per_gram": silver999.quantize(q, rounding=ROUND_HALF_UP),
     }
+
+
+def apply_spot_markup(rates: dict[str, Decimal], markup_pct: Decimal) -> dict[str, Decimal]:
+    """Scale spot per-gram rates by an optional retail markup/duty percentage (0 to 200%)."""
+    if not markup_pct.is_finite() or markup_pct < 0 or markup_pct > Decimal("200"):
+        raise ValueError("metal spot markup_pct must be between 0 and 200")
+    if markup_pct == 0:
+        return dict(rates)
+    multiplier = Decimal("1") + (markup_pct / Decimal("100"))
+    q = Decimal("0.01")
+    return {key: (value * multiplier).quantize(q, rounding=ROUND_HALF_UP) for key, value in rates.items()}
