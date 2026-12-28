@@ -1,8 +1,10 @@
+import { useLayoutEffect, useRef } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { AuthProvider, RequireAuth, useAuth } from './auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { OfflineNotice } from './components/OfflineNotice';
+import { UpdateBanner } from './components/UpdateBanner';
 import { OwnerFilterProvider } from './ownerFilter';
 import AcceptInvitePage from './pages/AcceptInvite';
 import AssetDetailPage from './pages/AssetDetail';
@@ -41,10 +43,36 @@ function NotFoundPage() {
 }
 
 export default function App() {
+  const noticesRef = useRef<HTMLDivElement>(null);
+
+  // Keep the sticky topbar and sidebar nestled below the notice stack instead of under it.
+  useLayoutEffect(() => {
+    const notices = noticesRef.current;
+    if (!notices) return;
+    const root = document.documentElement;
+    const syncHeight = () => {
+      const height = Math.ceil(notices.getBoundingClientRect().height);
+      root.style.setProperty('--app-notices-height', `${height}px`);
+    };
+    syncHeight();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncHeight);
+    observer?.observe(notices);
+    window.addEventListener('resize', syncHeight);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', syncHeight);
+      root.style.removeProperty('--app-notices-height');
+    };
+  }, []);
+
   return (
     <BrowserRouter>
       <ErrorBoundary>
-        <OfflineNotice />
+        <div className="app-notices" ref={noticesRef}>
+          <OfflineNotice />
+          <UpdateBanner />
+        </div>
         <AuthProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />

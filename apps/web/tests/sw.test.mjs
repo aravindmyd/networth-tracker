@@ -104,13 +104,26 @@ function loadServiceWorker(
   const listeners = new Map();
   const skipped = [];
   const claimed = [];
+  const postedMessages = [];
+  const matchAllOptions = [];
   const cacheStorage = new FakeCacheStorage();
+  const windowClients = [
+    {
+      postMessage: (message) => {
+        postedMessages.push(message);
+      },
+    },
+  ];
   const self = {
     location: new URL(scriptUrl),
     registration: { scope, active },
     clients: {
       claim: async () => {
         claimed.push(true);
+      },
+      matchAll: async (options) => {
+        matchAllOptions.push(options);
+        return windowClients;
       },
     },
     skipWaiting: async () => {
@@ -155,14 +168,29 @@ function loadServiceWorker(
     if (waited) await waited;
   }
 
+  async function dispatchMessage(data, extra = {}) {
+    let waited = null;
+    listeners.get('message')({
+      data,
+      ...extra,
+      waitUntil: (promise) => {
+        waited = promise;
+      },
+    });
+    if (waited) await waited;
+  }
+
   return {
     policy: self.__wtSwPolicy,
     listeners,
     cacheStorage,
     skipped,
     claimed,
+    postedMessages,
+    matchAllOptions,
     dispatchFetch,
     dispatchLifecycle,
+    dispatchMessage,
   };
 }
 
@@ -447,7 +475,8 @@ test('install precaches shell/assets, prunes stale assets, skips HTML and takes 
     '/assets/missing.js': () => html(shellHtml('fallback')),
   });
   const fetchImpl = routeFetcher(routes);
-  const { policy, cacheStorage, skipped, dispatchLifecycle } = loadServiceWorker(fetchImpl);
+  const { policy, cacheStorage, skipped, postedMessages, dispatchLifecycle } =
+    loadServiceWorker(fetchImpl);
 
   // Seed a stale hashed asset in the current version's asset cache to verify prune on install.
   const assetCache = await cacheStorage.open(policy.ASSET_CACHE);
@@ -455,6 +484,7 @@ test('install precaches shell/assets, prunes stale assets, skips HTML and takes 
 
   await dispatchLifecycle('install');
   assert.deepEqual(skipped, [true]);
+  assert.deepEqual(postedMessages, []);
   assert.ok(cacheStorage.caches.get(policy.SHELL_CACHE).entries.has(`${ORIGIN}/`));
   assert.equal(cacheStorage.caches.get(policy.SHELL_CACHE).entries.has(`${ORIGIN}/index.html`), false);
   assert.ok(cacheStorage.caches.get(policy.ASSET_CACHE).entries.has(`${ORIGIN}/offline.html`));
@@ -475,6 +505,12 @@ test('install does not skipWaiting on update; activate cleans old caches after o
 
   await worker.dispatchLifecycle('install');
   assert.deepEqual(worker.skipped, []);
+  assert.equal(worker.postedMessages.length, 1);
+  assert.equal(worker.postedMessages[0].type, 'SW_UPDATE_AVAILABLE');
+  assert.equal(worker.postedMessages[0].version, worker.policy.CACHE_VERSION);
+  assert.equal(worker.matchAllOptions.length, 1);
+  assert.equal(worker.matchAllOptions[0].type, 'window');
+  assert.equal(worker.matchAllOptions[0].includeUncontrolled, true);
   assert.ok(await worker.cacheStorage.open(`${worker.policy.CACHE_PREFIX}shell-old`));
   assert.ok(worker.cacheStorage.caches.has(worker.policy.SHELL_CACHE));
   assert.ok(worker.cacheStorage.caches.has(worker.policy.ASSET_CACHE));
@@ -486,6 +522,26 @@ test('install does not skipWaiting on update; activate cleans old caches after o
     worker.policy.SHELL_CACHE,
   ].sort());
   assert.deepEqual(worker.claimed, [true]);
+});
+
+test('message handler skips waiting only for SKIP_WAITING and answers version requests', async () => {
+  const { policy, skipped, dispatchMessage, postedMessages } = loadServiceWorker(
+    routeFetcher(defaultRoutes()),
+    { active: {} },
+  );
+  await dispatchMessage({ type: 'SOMETHING_ELSE' });
+  await dispatchMessage(null);
+  const replies = [];
+  await dispatchMessage(
+    { type: 'GET_VERSION' },
+    { ports: [{ postMessage: (message) => replies.push(message) }] },
+  );
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].type, 'SW_VERSION');
+  assert.equal(replies[0].version, policy.CACHE_VERSION);
+  await dispatchMessage({ type: 'SKIP_WAITING' });
+  assert.deepEqual(skipped, [true]);
+  assert.deepEqual(postedMessages, []);
 });
 
 test('static assets are cache-first; manifest is network-first; no-store is never cached', async () => {

@@ -5,6 +5,8 @@
  * offline page and hashed static assets only. Never cache API/MCP/auth/health/ready responses,
  * arbitrary same-origin responses, non-GET/range/authorized/cross-origin requests or any
  * response marked Cache-Control: no-store/private (or Vary: Cookie/Authorization/*).
+ * Update installs stay waiting and post SW_UPDATE_AVAILABLE to open pages; the page posts
+ * SKIP_WAITING only when the person chooses to reload.
  *
  * CACHE_VERSION is stamped at build time by scripts/stamp-service-worker.mjs with a content
  * hash of the built dist (including this template), so a new build produces a new sw.js and
@@ -401,12 +403,65 @@ async function precacheShell() {
   }
 }
 
+async function announceUpdateToClients() {
+  if (!self.clients || typeof self.clients.matchAll !== 'function') return;
+  try {
+    const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    await Promise.all(
+      clientList.map(async (client) => {
+        if (client && typeof client.postMessage === 'function') {
+          try {
+            client.postMessage({ type: 'SW_UPDATE_AVAILABLE', version: CACHE_VERSION });
+          } catch {
+            // Best effort: a page may have navigated away while we were notifying.
+          }
+        }
+      }),
+    );
+  } catch {
+    // Announcing the update is best-effort; activation still waits for old clients to close.
+  }
+}
+
+function handleMessageEvent(event) {
+  const data = event && event.data;
+  if (!data || typeof data.type !== 'string') return;
+  if (data.type === 'GET_VERSION') {
+    const reply = { type: 'SW_VERSION', version: CACHE_VERSION };
+    const port = event.ports && event.ports[0];
+    if (port && typeof port.postMessage === 'function') {
+      port.postMessage(reply);
+      return;
+    }
+    const source = event.source;
+    if (source && typeof source.postMessage === 'function') {
+      try {
+        source.postMessage(reply);
+      } catch {
+        // Version lookup is best-effort.
+      }
+    }
+    return;
+  }
+  if (data.type !== 'SKIP_WAITING') return;
+  if (typeof self.skipWaiting !== 'function') return;
+  const result = self.skipWaiting();
+  if (event && typeof event.waitUntil === 'function') {
+    event.waitUntil(Promise.resolve(result));
+  }
+}
+
 async function installServiceWorker() {
   const isFirstInstall = !(self.registration && self.registration.active);
   await precacheShell();
   // First install can take over immediately. Updates stay waiting until old clients close
   // so old pages never lose their assets; clients.claim() during activation is safe then.
-  if (isFirstInstall && self.skipWaiting) await self.skipWaiting();
+  if (isFirstInstall) {
+    if (self.skipWaiting) await self.skipWaiting();
+    return;
+  }
+  // Tell open pages that a new version is ready and waiting for their Reload action.
+  await announceUpdateToClients();
 }
 
 async function activateServiceWorker() {
@@ -543,6 +598,8 @@ if (typeof self !== 'undefined') {
     currentBaseUrl,
     handleNavigation,
     handleStatic,
+    announceUpdateToClients,
+    handleMessageEvent,
   };
   if (typeof self.addEventListener === 'function') {
     self.addEventListener('install', (event) => {
@@ -552,5 +609,6 @@ if (typeof self !== 'undefined') {
       event.waitUntil(activateServiceWorker());
     });
     self.addEventListener('fetch', handleFetchEvent);
+    self.addEventListener('message', handleMessageEvent);
   }
 }

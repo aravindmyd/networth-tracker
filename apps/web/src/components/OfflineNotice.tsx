@@ -30,7 +30,7 @@ export function OfflineNotice() {
   if (!offline) return null;
   return (
     <div className="offline-banner" role="status" aria-live="polite">
-      Offline or server unreachable — cached screens may be unavailable; changes need a
+      Offline or server unreachable. Figures shown may be out of date; changes need a
       connection.
     </div>
   );
