@@ -140,7 +140,7 @@ test('legacy styles.css stays shrunk and does not grow new rules', () => {
   const legacyCss = readFileSync(legacyPath, 'utf8');
   const lines = legacyCss.split('\n').length;
   assert.ok(
-    lines <= 1850,
-    `legacy styles.css grew to ${lines} lines (budget: 1850); add new styles in theme.css instead`,
+    lines <= 920,
+    `legacy styles.css grew to ${lines} lines (budget: 920); add new styles in theme.css instead`,
   );
 });
