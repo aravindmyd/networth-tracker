@@ -83,7 +83,7 @@ export function formatUtilization(pct: number | null): string {
 
 /** Semantic tone for utilization stat card and hints. */
 export function utilizationTone(pct: number | null): {
-  cardTone: 'blue' | 'red' | 'neutral';
+  cardTone: 'blue' | 'red' | 'amber' | 'neutral';
   hintTone: 'muted' | 'negative';
   label: string;
 } {
@@ -94,7 +94,7 @@ export function utilizationTone(pct: number | null): {
     return { cardTone: 'red', hintTone: 'negative', label: 'High utilization (above 50%)' };
   }
   if (pct >= 30) {
-    return { cardTone: 'neutral', hintTone: 'muted', label: 'Moderate (30% to 50%)' };
+    return { cardTone: 'amber', hintTone: 'muted', label: 'Moderate (30% to 50%)' };
   }
   return { cardTone: 'blue', hintTone: 'muted', label: 'Healthy (under 30%)' };
 }

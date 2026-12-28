@@ -73,11 +73,19 @@ export function upcomingDueLabel(item: Pick<UpcomingItemLike, 'days_until'>): st
 }
 
 export function upcomingHref(
-  item: Pick<UpcomingItemLike, 'loan_id' | 'policy_id' | 'asset_id'>,
+  item: Pick<UpcomingItemLike, 'loan_id' | 'policy_id' | 'asset_id' | 'credit_card_id'> & {
+    kind?: UpcomingKind;
+  },
 ): string | null {
   if (item.loan_id !== null) return `/loans/${item.loan_id}`;
   if (item.policy_id !== null) return '/insurance';
   if (item.asset_id !== undefined && item.asset_id !== null) return `/assets/${item.asset_id}`;
+  if (
+    item.kind === 'credit_card_bill' ||
+    (item.credit_card_id !== undefined && item.credit_card_id !== null)
+  ) {
+    return '/credit-cards';
+  }
   return null;
 }
 
