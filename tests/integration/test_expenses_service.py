@@ -38,7 +38,7 @@ from wealthtracker.services.expenses import (
 )
 
 PREVIOUS_HEAD = "e7c4a9b2f1d6"
-HEAD = "b7e1c4d9a2f6"
+HEAD = "24e55c2c7add"
 
 
 def _alembic_config() -> Config:
