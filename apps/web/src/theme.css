@@ -615,7 +615,7 @@ input[type='search']::-webkit-search-cancel-button {
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: var(--space-5);
+  column-gap: var(--grid-gap);
   row-gap: var(--grid-gap);
 }
 
@@ -1535,7 +1535,7 @@ kbd {
   justify-content: space-between;
   align-items: flex-start;
   gap: 14px var(--space-6);
-  margin-bottom: 22px;
+  margin-bottom: var(--space-5);
 }
 
 .pagehead-text {
@@ -2892,7 +2892,7 @@ a.upcoming-row:hover .upcoming-title {
 
 .data-table th:first-child,
 .data-table td:first-child {
-  padding-left: var(--space-5);
+  padding-left: var(--card-pad-x);
 }
 
 .data-table th:last-child,
@@ -6193,7 +6193,7 @@ textarea.input[aria-invalid='true'] {
 .transfer-card {
   display: flex;
   flex-direction: column;
-  padding: 18px 20px;
+  padding: var(--card-pad-y) var(--card-pad-x);
 }
 
 .transfer-copy {
@@ -6671,10 +6671,6 @@ textarea.input[aria-invalid='true'] {
 
   .transfer-card-wide {
     grid-column: auto;
-  }
-
-  .transfer-card {
-    padding: 15px 14px;
   }
 
   .transfer-csv-row {
