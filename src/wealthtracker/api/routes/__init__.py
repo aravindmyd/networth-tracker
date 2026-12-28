@@ -7,6 +7,7 @@ from wealthtracker.api.routes import (
     agent_tokens,
     asset_images,
     auth,
+    cash_ledger,
     core,
     documents,
     export_import,
@@ -29,6 +30,7 @@ router.include_router(agent_tokens.router, responses=REST_ERROR_RESPONSES)
 router.include_router(oauth.router)
 router.include_router(account.router, responses=REST_ERROR_RESPONSES)
 router.include_router(core.router, responses=REST_ERROR_RESPONSES)
+router.include_router(cash_ledger.router, responses=REST_ERROR_RESPONSES)
 router.include_router(asset_images.router, responses=REST_ERROR_RESPONSES)
 router.include_router(documents.router, responses=REST_ERROR_RESPONSES)
 router.include_router(insurance.router, responses=REST_ERROR_RESPONSES)

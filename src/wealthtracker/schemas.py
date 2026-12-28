@@ -1370,3 +1370,42 @@ class ErrorEnvelopeOut(BaseModel):
         deprecated=True,
         description="Deprecated backwards-compatible detail field; prefer error.message/details.",
     )
+
+
+# --- Cash / bank transaction ledger ---
+
+
+CashTransactionKind = Literal["opening", "deposit", "withdrawal", "interest", "adjustment"]
+
+
+class CashTransactionCreate(BaseModel):
+    kind: CashTransactionKind
+    amount_paise: int
+    on: date | None = None
+    counterparty: str | None = None
+    note: str | None = None
+
+
+class CashTransactionUpdate(BaseModel):
+    kind: CashTransactionKind | None = None
+    amount_paise: int | None = None
+    on: date | None = None
+    counterparty: str | None = None
+    note: str | None = None
+
+
+class CashTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    asset_id: int
+    kind: str
+    on: date
+    amount_paise: int
+    counterparty: str | None = None
+    note: str | None = None
+
+
+class CashLedgerSummaryOut(BaseModel):
+    balance_paise: int
+    entries: list[CashTransactionOut]

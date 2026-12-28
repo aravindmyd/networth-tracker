@@ -630,3 +630,23 @@ class IdempotencyKey(Base):
     response_body: Mapped[str] = mapped_column(Text)
     media_type: Mapped[str] = mapped_column(String(100), default="application/json")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class CashTransaction(Base):
+    """Ledger entry for bank/cash asset transaction tracking and reconciliation.
+
+    ``kind`` is ``opening``, ``deposit``, ``withdrawal``, ``interest`` or ``adjustment``.
+    ``amount_paise`` is positive for all kinds except ``adjustment``, which accepts a
+    signed non-zero delta.
+    """
+
+    __tablename__ = "cash_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    on: Mapped[date] = mapped_column(Date, default=date.today)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    counterparty: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
