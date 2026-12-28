@@ -19,9 +19,6 @@ import {
   SCOPED_PAGES_LABEL,
 } from '../scopeFilter';
 import {
-  countUpcomingAttention,
-  filterDismissedUpcoming,
-  UPCOMING_DAYS,
   upcomingBadgeAriaLabel,
   type UpcomingAttentionCounts,
 } from '../upcoming';
@@ -291,16 +288,20 @@ export function Layout() {
 
   useEffect(() => {
     let alive = true;
-    Promise.all([
-      api.listUpcoming(UPCOMING_DAYS),
-      api.listNotifications(100, true).catch(() => [] as ReminderNotification[]),
-    ])
-      .then(([items, notifications]) => {
+    api
+      .listNotifications(100, true)
+      .then((notifications) => {
         if (!alive) return;
-        const dismissedKeys = new Set(
-          notifications.filter((item) => item.dismissed).map((item) => item.item_key),
-        );
-        setDueCounts(countUpcomingAttention(filterDismissedUpcoming(items, dismissedKeys)));
+        const active = notifications.filter((item) => !item.dismissed);
+        const overdue = active.filter(
+          (item) => typeof item.days_until === 'number' && item.days_until < 0,
+        ).length;
+        setDueCounts({
+          total: active.length,
+          overdue,
+          next7: 0,
+          next30: 0,
+        });
       })
       .catch(() => {
         // Keep the bell unobtrusive if offline or unauthenticated.
