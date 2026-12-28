@@ -173,7 +173,7 @@ test('dismiss notifications from bell popover, persist across reload, and restor
   await page.goto('/notifications');
   const dismissedSection = page.getByRole('region', { name: 'Dismissed' });
   await expect(dismissedSection).toBeVisible();
-  await expect(dismissedSection.getByText('Home loan EMI')).toBeVisible();
+  await expect(dismissedSection.getByText('Home loan EMI', { exact: true })).toBeVisible();
 
   // Restore moves it back to active notifications and updates badge count.
   await dismissedSection.getByRole('button', { name: 'Restore Home loan EMI' }).click();
