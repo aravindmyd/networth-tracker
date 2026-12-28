@@ -43,15 +43,15 @@ Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--radius` | `8px` | Cards, panels and tables |
 | `--page-inset` | `24px` (`16px` at ≤768px) | Left/right edge of the page container and the top bar |
 | `--space-1` … `--space-7` | `4 / 8 / 12 / 16 / 20 / 24 / 32px` | Spacing scale. Used where a literal already matches a step (for example `.form` gap, `.back-link`, detail overview and detail-summary column gap). Off-scale literals are kept |
-| `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (`14px` / `16px` at ≤768px) | Inner padding of `.card`, `.panel`, `.detail-summary`, `.empty-card` and `.detail-panel` / `.settings-panel` sections on mobile |
+| `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (`14px` / `16px` at ≤768px) | Inner padding of `.card`, `.panel`, `.detail-summary`, `.transfer-card`, `.empty-card` and `.detail-panel` / `.settings-panel` sections on mobile; `.data-table` first-column left inset |
 | `--cell-pad-x` / `--cell-pad-y` | `14px` / `9px` | Table header and body cell padding |
-| `--grid-gap` | `16px` | Form grid row and column gap, desktop detail/loan form row gap, mobile detail-summary row gap |
+| `--grid-gap` | `16px` | `.form-grid` and `.form-grid-2` row and column gap, desktop detail/loan form row gap, mobile detail-summary row gap |
 
 Layout tokens are defined in the `:root` block of `apps/web/src/theme.css`. Only `--page-inset`,
-`--card-pad-x` and `--card-pad-y` are overridden at ≤768px. Remaining off-scale literals stay
-as they were: `.pagehead` (14px row gap, 22px bottom margin), `.panel` (18px top margin),
-`.detail-summary` (22px row gap), `.loan-schedule` (22px top padding) and the mobile
-`.detail-forms`/`.loan-forms` row gap (14px).
+`--card-pad-x` and `--card-pad-y` are overridden at ≤768px. `.pagehead` uses `--space-5` bottom
+margin on desktop and `--space-4` on mobile. Remaining off-scale literals stay as they were:
+`.pagehead` (14px row gap), `.panel` (18px top margin), `.detail-summary` (22px row gap),
+`.loan-schedule` (22px top padding) and the mobile `.detail-forms`/`.loan-forms` row gap (14px).
 
 `designTokens.test.mjs` checks that each layout token is defined and referenced, that `--space-5`
 and `--card-pad-x` are each used at least twice, and that the `.page`, `.pagehead`, `.detail-page`
