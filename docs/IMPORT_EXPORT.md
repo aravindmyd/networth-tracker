@@ -301,6 +301,8 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
 > stored files after the import transaction commits (so uploads must be restored from the
 > uploads archive or a full backup). CSV exports do not include images or documents.
 
+> **App uploads:** browser uploads from asset photos and entity documents keep the server limits and accepted types above. Before upload, the web app resizes photos to a 2048px long edge (JPEG quality 0.85), shows original and resized sizes in the preview, and attempts to convert HEIC/HEIF photos to JPEG in the browser. When HEIC decoding is unavailable it rejects them with a clear message asking for JPEG export or the Most Compatible camera setting; the server still accepts only JPEG/PNG/WebP images and PDF/JPEG/PNG/WebP/plain-text documents.
+
 
 `GET /api/v1/export` returns a downloadable, versioned JSON document with
 `Content-Disposition: attachment; filename="wealth-tracker-backup-YYYYMMDD-HHMMSS.json"`.

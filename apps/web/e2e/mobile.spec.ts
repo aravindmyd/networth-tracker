@@ -1,5 +1,6 @@
 import {
   AUTH_STATE_PATH,
+  apiGetJson,
   apiPost,
   assertNoHorizontalOverflow,
   BASE_URL,
@@ -524,4 +525,161 @@ test('mobile asset and loan detail overviews and focused panels fit 390px', asyn
   await assertNoHorizontalOverflow(page, 'mobile loan details panel');
   await page.getByRole('link', { name: 'Loan overview' }).click();
   await expect(page).toHaveURL(new RegExp(`/loans/${loan.id}$`));
+});
+
+test('mobile camera capture, preview and upload for asset photos and documents', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        enumerateDevices: async () => [
+          {
+            deviceId: 'e2e-camera',
+            groupId: 'e2e-camera-group',
+            kind: 'videoinput',
+            label: 'E2E rear camera',
+          },
+        ],
+      },
+    });
+  });
+  const suffix = uniqueSuffix();
+  const assetName = `Mobile Camera Asset ${suffix}`;
+  const assetResponse = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: assetName,
+    invested_paise: 100_000,
+    current_value_paise: 100_000,
+    owner_allocations: { [E2E_NAME]: 100 },
+  });
+  expect(assetResponse.ok(), await assetResponse.text()).toBeTruthy();
+  const asset = (await assetResponse.json()) as { id: number };
+
+  await page.goto(`/assets/${asset.id}`);
+  await page.locator('.detail-card', { hasText: 'Media & documents' }).click();
+  await expect(page.getByRole('heading', { name: 'Media & documents' })).toBeVisible();
+
+  const imagesPanel = page.locator(`section[aria-labelledby="asset-images-${asset.id}"]`);
+  const cameraInput = page.locator(`#asset-images-camera-${asset.id}`);
+  const cameraButton = imagesPanel.getByRole('button', { name: 'Take photo with camera' });
+  const choosePhotos = imagesPanel.getByRole('button', { name: 'Choose photos from device' });
+  await expect(cameraInput).toHaveAttribute('type', 'file');
+  await expect(cameraInput).toHaveAttribute('accept', 'image/*');
+  await expect(cameraInput).toHaveAttribute('capture', 'environment');
+  await expect(cameraButton).toBeVisible();
+  await expect(choosePhotos).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile asset camera actions');
+
+  const largePngBase64 = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 2400;
+    canvas.height = 1200;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas unavailable');
+    context.fillStyle = '#c9a227';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/png'),
+    );
+    if (!blob) throw new Error('Could not generate test image');
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary);
+  });
+
+  const largePhotoPayload = {
+    name: 'necklace.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(largePngBase64, 'base64'),
+  };
+  async function chooseLargePhoto() {
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      choosePhotos.click(),
+    ]);
+    await chooser.setFiles(largePhotoPayload);
+  }
+  await chooseLargePhoto();
+  const photoPreview = page.getByRole('dialog', { name: 'Photo preview' });
+  await expect(photoPreview).toBeVisible();
+  await expect(photoPreview.getByRole('button', { name: 'Upload' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(photoPreview).toBeHidden();
+  await expect(choosePhotos).toBeFocused();
+
+  await chooseLargePhoto();
+  await expect(photoPreview).toBeVisible();
+  await expect(photoPreview.getByText('necklace.jpg')).toBeVisible();
+  await expect(photoPreview.getByText(/Original .* Resized/)).toBeVisible();
+  await expect(photoPreview.getByRole('button', { name: 'Upload' })).toBeVisible();
+  await expect(photoPreview.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile photo preview');
+  const beforeUpload = await apiGetJson<unknown[]>(page, `/api/v1/assets/${asset.id}/images`);
+  expect(beforeUpload).toHaveLength(0);
+
+  await photoPreview.getByRole('button', { name: 'Upload' }).click();
+  await expect(page.locator('.notice', { hasText: '1 image uploaded.' })).toBeVisible();
+  await expect(page.getByAltText('necklace.jpg')).toBeVisible();
+
+  const smallPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const smallPhotoPayload = {
+    name: 'ring.png',
+    mimeType: 'image/png',
+    buffer: smallPng,
+  };
+  async function takeSmallPhoto() {
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      cameraButton.click(),
+    ]);
+    expect(await chooser.element().getAttribute('id')).toBe(
+      `asset-images-camera-${asset.id}`,
+    );
+    await chooser.setFiles(smallPhotoPayload);
+  }
+  await takeSmallPhoto();
+  const cameraPreview = page.getByRole('dialog', { name: 'Photo preview' });
+  await expect(cameraPreview).toBeVisible();
+  await expect(cameraPreview.getByRole('button', { name: 'Use photo' })).toBeVisible();
+  await expect(cameraPreview.getByRole('button', { name: 'Retake' })).toBeVisible();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    cameraPreview.getByRole('button', { name: 'Retake' }).click(),
+  ]);
+  expect(await chooser.element().getAttribute('id')).toBe(`asset-images-camera-${asset.id}`);
+  await expect(cameraPreview).toBeHidden();
+  await expect(cameraButton).toBeFocused();
+  await chooser.setFiles([]);
+
+  await takeSmallPhoto();
+  await expect(cameraPreview).toBeVisible();
+  await expect(cameraPreview.getByRole('button', { name: 'Use photo' })).toBeFocused();
+  await cameraPreview.getByRole('button', { name: 'Use photo' }).click();
+  await expect(page.getByAltText('ring.png')).toBeVisible();
+
+  const documents = page.getByRole('region', { name: 'Documents' });
+  await expect(documents.getByRole('button', { name: 'Take photo with camera' })).toBeVisible();
+  await expect(
+    documents.getByRole('button', { name: 'Choose documents from device' }),
+  ).toBeVisible();
+  await documents.locator('input[type="file"]:not([capture])').setInputFiles({
+    name: 'valuation.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Valuation note for the necklace.\n'),
+  });
+  const documentPreview = page.getByRole('dialog', { name: 'Document preview' });
+  await expect(documentPreview).toBeVisible();
+  await expect(documentPreview.getByText('valuation.txt')).toBeVisible();
+  await documentPreview.getByRole('button', { name: 'Upload' }).click();
+  await expect(documents.locator('.notice')).toContainText('1 document uploaded.');
+  await expect(documents.getByText('valuation.txt', { exact: true })).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile asset media after uploads');
 });

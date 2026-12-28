@@ -498,6 +498,7 @@ export function Sheet({
   footer,
   busy = false,
   returnFocusRef,
+  closeDisabled = false,
 }: {
   open: boolean;
   title: string;
@@ -511,6 +512,7 @@ export function Sheet({
   busy?: boolean;
   /** Fallback trigger when the active element on open is body, main content or disconnected. */
   returnFocusRef?: RefObject<HTMLElement | null>;
+  closeDisabled?: boolean;
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -521,6 +523,8 @@ export function Sheet({
   onCloseRef.current = onClose;
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const closeDisabledRef = useRef(closeDisabled);
+  closeDisabledRef.current = closeDisabled;
   const returnFocusRefLatest = useRef(returnFocusRef);
   returnFocusRefLatest.current = returnFocusRef;
   const side = variant === 'side';
@@ -543,7 +547,7 @@ export function Sheet({
       if (!isTopModal(modalToken)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (!busyRef.current) onCloseRef.current();
+        if (!busyRef.current && !closeDisabledRef.current) onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -609,7 +613,7 @@ export function Sheet({
   if (!open) return null;
 
   const requestClose = () => {
-    if (!busyRef.current) onCloseRef.current();
+    if (!busyRef.current && !closeDisabledRef.current) onCloseRef.current();
   };
   return (
     <div
@@ -636,7 +640,7 @@ export function Sheet({
             type="button"
             className="sheet-close"
             aria-label="Close dialog"
-            disabled={busy}
+            disabled={busy || closeDisabled}
             onClick={requestClose}
           >
             <IconClose size={18} />
