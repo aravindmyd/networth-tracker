@@ -376,12 +376,12 @@ export default function AssetsPage() {
 
   const groupOptions: TabOption<string>[] = ASSET_GROUPS.filter((option) => {
     if (option.value === 'all' || option.value === group) return true;
-    return (allAssets ?? []).some((asset) => assetGroupOf(asset) === option.value);
+    return statusAssets.some((asset) => assetGroupOf(asset) === option.value);
   }).map((option) => {
     const count =
       option.value === 'all'
-        ? (allAssets ?? []).length
-        : (allAssets ?? []).filter((asset) => assetGroupOf(asset) === option.value).length;
+        ? statusAssets.length
+        : statusAssets.filter((asset) => assetGroupOf(asset) === option.value).length;
     return { value: option.value, label: `${option.label} (${count})` };
   });
 
