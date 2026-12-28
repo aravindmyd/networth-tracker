@@ -16,6 +16,7 @@ import {
   type InvestmentTransactionKind,
   type MetalRates,
 } from '../api';
+import { CashLedgerPanel } from '../components/CashLedgerPanel';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import {
   EmptyState,
@@ -1023,7 +1024,14 @@ export default function AssetDetailPage() {
             />
           ) : (
             <>
-              {activeTab === 'overview' && renderOverviewPanel(asset)}
+              {activeTab === 'overview' && (
+                <>
+                  {renderOverviewPanel(asset)}
+                  {(asset.category === 'bank' || asset.category === 'cash') && (
+                    <CashLedgerPanel asset={asset} onAssetChanged={reload} />
+                  )}
+                </>
+              )}
               {activeTab === 'statement' && renderStatementPanel(asset)}
               {activeTab === 'documents' && renderMediaPanel(asset)}
               {activeTab === 'details' && renderDetailsPanel(asset)}
@@ -1542,8 +1550,11 @@ function ValuationForm({ asset, onDone }: { asset: Asset; onDone: (message: stri
 }
 
 function DisposalForm({ asset, onDone }: { asset: Asset; onDone: (message: string) => void }) {
+  const hasQuantity = asset.quantity_total !== null && asset.quantity_total !== undefined && Number(asset.quantity_total) > 0;
+  const unitLabel = asset.quantity_unit || 'units';
   const [proceeds, setProceeds] = useState('');
   const [expenses, setExpenses] = useState('');
+  const [quantitySold, setQuantitySold] = useState('');
   const [soldOn, setSoldOn] = useState(todayISO());
   const [note, setNote] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -1573,16 +1584,19 @@ function DisposalForm({ asset, onDone }: { asset: Asset; onDone: (message: strin
       const result = await api.disposeAsset(asset.id, {
         proceeds_paise: proceedsPaise,
         expenses_paise: expensesPaise,
+        ...(hasQuantity && quantitySold.trim() ? { quantity_sold: quantitySold.trim() } : {}),
         ...(soldOn ? { on: soldOn } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
-      const gain = proceedsPaise - expensesPaise - result.cost_basis_paise;
+      const gain =
+        result.realised_gain_paise ?? proceedsPaise - expensesPaise - result.cost_basis_paise;
+      const prefix = result.status === 'active' ? 'Partial sale recorded.' : 'Sale recorded.';
       if (gain > 0) {
-        onDone(`Sale recorded. Realised gain of ${formatInr(gain)}.`);
+        onDone(`${prefix} Realised gain of ${formatInr(gain)}.`);
       } else if (gain < 0) {
-        onDone(`Sale recorded. Realised loss of ${formatInr(Math.abs(gain))}.`);
+        onDone(`${prefix} Realised loss of ${formatInr(Math.abs(gain))}.`);
       } else {
-        onDone('Sale recorded at cost.');
+        onDone(`${prefix} Sold at cost.`);
       }
     } catch (err) {
       setError(errorMessage(err));
@@ -1621,6 +1635,24 @@ function DisposalForm({ asset, onDone }: { asset: Asset; onDone: (message: strin
             autoComplete="off"
           />
         </Field>
+        {hasQuantity && (
+          <Field
+            label={`Quantity to sell (${unitLabel})`}
+            htmlFor="disposal-quantity"
+            hint={`Remaining: ${asset.quantity_total} ${unitLabel}. Leave blank to sell the full asset.`}
+          >
+            <input
+              id="disposal-quantity"
+              className="input fig"
+              type="text"
+              inputMode="decimal"
+              value={quantitySold}
+              onChange={(event) => setQuantitySold(event.target.value)}
+              placeholder={`Up to ${asset.quantity_total}`}
+              autoComplete="off"
+            />
+          </Field>
+        )}
         <Field label="Sale date" htmlFor="disposal-date">
           <input
             id="disposal-date"
