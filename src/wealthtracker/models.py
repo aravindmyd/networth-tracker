@@ -18,6 +18,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Integer,
     Numeric,
     String,
     Text,
@@ -665,3 +666,65 @@ class UserTotp(Base):
     recovery_codes_json: Mapped[list] = mapped_column(JSON, default=list)
     enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class CreditCard(Base):
+    """Household credit card metadata, billing cycle settings, and encrypted statement password."""
+
+    __tablename__ = "credit_cards"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    issuer: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    credit_limit_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    statement_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    due_day: Mapped[int] = mapped_column(Integer)
+    annual_fee_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    fee_waiver_spend_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    fee_renewal_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    statement_password_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class CreditCardBill(Base):
+    """Monthly statement and payment tracking for a credit card."""
+
+    __tablename__ = "credit_card_bills"
+    __table_args__ = (
+        UniqueConstraint("credit_card_id", "billing_month", name="uq_credit_card_bills_card_month"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    credit_card_id: Mapped[int] = mapped_column(ForeignKey("credit_cards.id"), index=True)
+    billing_month: Mapped[str] = mapped_column(String(7))
+    statement_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    due_date: Mapped[date] = mapped_column(Date, index=True)
+    statement_amount_paise: Mapped[int] = mapped_column(BigInteger)
+    paid_amount_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    paid_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    paid_via_app: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    paid_from_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="unpaid")
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class CreditCardBillSplit(Base):
+    """Per-member reimbursement split against a credit card bill."""
+
+    __tablename__ = "credit_card_bill_splits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bill_id: Mapped[int] = mapped_column(
+        ForeignKey("credit_card_bills.id", ondelete="CASCADE"), index=True
+    )
+    member_label: Mapped[str] = mapped_column(String(80))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    reimbursed: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
