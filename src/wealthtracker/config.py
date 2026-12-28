@@ -2,6 +2,7 @@
 
 import ipaddress
 import re
+from decimal import Decimal
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -487,6 +488,11 @@ class Settings(BaseSettings):
     metal_rate_gold_url: str = "https://api.gold-api.com/price/XAU"
     metal_rate_silver_url: str = "https://api.gold-api.com/price/XAG"
     metal_rate_fx_url: str = "https://open.er-api.com/v6/latest/USD"
+    # Optional percentage markup (import duty, GST, retail premium) applied when
+    # WT_METAL_PROVIDER=spot. Ignored for GoodReturns (already retail).
+    metal_spot_markup_pct: Decimal = Field(
+        default=Decimal("0"), ge=Decimal("0"), le=Decimal("200")
+    )
     metal_rate_refresh_hour: int = 10  # Asia/Kolkata
     metal_scheduler_enabled: bool = True
 
