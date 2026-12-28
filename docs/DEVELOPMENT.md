@@ -557,14 +557,15 @@ python3 scripts/bump_version.py 1.0.0
 python3 scripts/bump_version.py --check v1.0.0
 ```
 
-Release steps:
-1. Run `python3 scripts/bump_version.py <X.Y.Z>` and move the relevant notes in
-   [`CHANGELOG.md`](../CHANGELOG.md) under `## [<X.Y.Z>] - YYYY-MM-DD`.
-2. Commit and merge the release PR to `main`.
-3. `.github/workflows/release-tag.yml` checks version consistency, automatically creates and
-   pushes the annotated `v<X.Y.Z>` tag and GitHub Release (if the tag does not already exist),
-   and dispatches `.github/workflows/publish.yml` for that tag so `:X.Y.Z`, `:X.Y`, `:latest`,
-   and `:sha-*` are published to GHCR and Docker Hub (`aravindmdy/wealth-tracker`).
+Release steps (fully automated):
+1. Merge your PR to `main` (include `feat:` / `release:minor` for a minor bump, or
+   `BREAKING CHANGE` / `feat!:` / `release:major` for a major bump; everything else defaults
+   to a patch bump).
+2. After all CI checks pass on `main`, `.github/workflows/ci.yml` (`tag-and-release` job)
+   automatically runs `scripts/bump_version.py`, commits `chore(release): v<X.Y.Z> [skip ci]`
+   to `main`, pushes the annotated `v<X.Y.Z>` tag, creates the GitHub Release, and dispatches
+   `.github/workflows/publish.yml` so `:X.Y.Z`, `:X.Y`, `:latest`, and `:sha-*` are published
+   to GHCR and Docker Hub (`aravindmdy/wealth-tracker`).
 
 ### Container publishing (GHCR + Docker Hub)
 
