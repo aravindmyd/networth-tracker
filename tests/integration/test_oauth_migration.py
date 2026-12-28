@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "0475fd7ba6ba"
-CURRENT_HEAD = "b7e1c4d9a2f6"  # latest head (includes Goals tables)
+CURRENT_HEAD = "24e55c2c7add"  # latest head (card bills toggle)
 
 
 def _config() -> Config:

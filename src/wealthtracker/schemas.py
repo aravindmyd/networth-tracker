@@ -420,6 +420,8 @@ class NetWorthOut(BaseModel):
     portfolio_xirr_pct: str | None = None
     xirr_asset_count: int = 0
     asset_count: int = 0
+    # Unpaid credit card bill balance counted in liabilities (0 unless the household opted in).
+    card_bills_unpaid_paise: int = 0
 
 
 # --- Auth ---
@@ -689,12 +691,14 @@ class HouseholdOut(BaseModel):
     name: str
     timezone: str
     financial_year_start_month: int
+    include_card_bills_in_liabilities: bool = False
 
 
 class HouseholdUpdate(BaseModel):
     name: str | None = None
     timezone: str | None = None
     financial_year_start_month: int | None = Field(default=None, ge=1, le=12)
+    include_card_bills_in_liabilities: bool | None = None
 
 
 class OwnerCreate(BaseModel):

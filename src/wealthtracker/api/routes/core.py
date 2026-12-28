@@ -80,10 +80,17 @@ async def get_networth(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     _reject_owner_and_view(owner, view_id)
+    include_card_bills = await networth_service.household_includes_card_bills(
+        session, household_id
+    )
     if view_id is not None:
         members = await views_service.view_members(session, view_id, household_id)
-        return await networth_service.compute_net_worth(session, household_id, owners=members)
-    return await networth_service.compute_net_worth(session, household_id, owner=owner)
+        return await networth_service.compute_net_worth(
+            session, household_id, owners=members, include_card_bills=include_card_bills
+        )
+    return await networth_service.compute_net_worth(
+        session, household_id, owner=owner, include_card_bills=include_card_bills
+    )
 
 
 @router.get("/assets", response_model=list[AssetOut])

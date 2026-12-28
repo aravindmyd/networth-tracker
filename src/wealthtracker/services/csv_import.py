@@ -1,11 +1,11 @@
 """Household CSV import for ledger, reference and history modules.
 
 Supported modules are ``assets``, ``valuations``, ``loans``, ``loan_payments``, ``insurance``,
-``premiums``, ``income``, ``owners`` and ``expenses``. Each module has a downloadable, quoted CSV template
-whose headers follow the REST schemas and CSV export naming. Parsing is strict: UTF-8 (optional
-BOM), exact headers (unknown/duplicate headers rejected), no NUL bytes, balanced quotes, integer
-paise amounts, ISO dates and JSON-encoded nested fields. Empty lines are ignored; short or
-trailing rows are reported with row numbers.
+``premiums``, ``income``, ``owners``, ``expenses``, ``credit_cards`` and ``credit_card_bills``. Each
+module has a downloadable, quoted CSV template whose headers follow the REST schemas and CSV export
+naming. Parsing is strict: UTF-8 (optional BOM), exact headers (unknown/duplicate headers
+rejected), no NUL bytes, balanced quotes, integer paise amounts, ISO dates and JSON-encoded nested
+fields. Empty lines are ignored; short or trailing rows are reported with row numbers.
 
 Preview/dry-run performs the same parsing and domain validation as commit inside a rolled-back
 savepoint and never persists rows or audit events. Commit runs every row in one transaction;
@@ -37,6 +37,7 @@ from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
 from wealthtracker.domain.dates import business_today
 from wealthtracker.models import (
     Asset,
+    CreditCard,
     Expense,
     ExpenseCategory,
     IncomeRecord,
@@ -46,6 +47,7 @@ from wealthtracker.models import (
 from wealthtracker.schemas import (
     AssetCategory,
     AssetCreate,
+    CreditCardCreate,
     CsvImportIssue,
     CsvImportResult,
     LoanCreate,
@@ -59,6 +61,7 @@ from wealthtracker.schemas import (
 )
 from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import assets as assets_service
+from wealthtracker.services import credit_cards as credit_cards_service
 from wealthtracker.services import expenses as expenses_service
 from wealthtracker.services import income as income_service
 from wealthtracker.services import insurance as insurance_service
@@ -77,6 +80,8 @@ CSV_IMPORT_MODULES = (
     "income",
     "owners",
     "expenses",
+    "credit_cards",
+    "credit_card_bills",
 )
 MAX_CSV_IMPORT_ROWS = 5_000
 MAX_CSV_FIELDS_PER_ROW = 64
@@ -153,6 +158,31 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "note",
         "external_ref",
     ],
+    "credit_cards": [
+        "name",
+        "issuer",
+        "last4",
+        "owner",
+        "credit_limit_paise",
+        "statement_day",
+        "due_day",
+        "annual_fee_paise",
+        "fee_waiver_spend_paise",
+        "fee_renewal_month",
+        "notes",
+        "status",
+    ],
+    "credit_card_bills": [
+        "card_name",
+        "billing_month",
+        "statement_date",
+        "due_date",
+        "statement_amount_paise",
+        "paid_amount_paise",
+        "paid_on",
+        "paid_via_app",
+        "note",
+    ],
 }
 
 CSV_IMPORT_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -165,6 +195,8 @@ CSV_IMPORT_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "income": ("month", "take_home_paise"),
     "owners": ("name",),
     "expenses": ("on", "label", "amount_paise"),
+    "credit_cards": ("name", "due_day"),
+    "credit_card_bills": ("card_name", "billing_month", "statement_amount_paise"),
 }
 
 CSV_IMPORT_COUNT_KEYS = {
@@ -177,6 +209,8 @@ CSV_IMPORT_COUNT_KEYS = {
     "income": "income_records",
     "owners": "owners",
     "expenses": "expenses",
+    "credit_cards": "credit_cards",
+    "credit_card_bills": "credit_card_bills",
 }
 
 _MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$", re.ASCII)
@@ -185,6 +219,8 @@ _INT_RE = re.compile(r"^[+-]?[0-9]+$", re.ASCII)
 _RATE_RE = re.compile(r"^[+-]?(?:[0-9]{1,4}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})$", re.ASCII)
 _POLICY_CATEGORIES = {"life", "health", "vehicle", "other"}
 _POLICY_FREQUENCIES = {"monthly", "quarterly", "half_yearly", "semi_annual", "annual", "yearly"}
+_LAST4_CSV_RE = re.compile(r"^[0-9]{4}$", re.ASCII)
+_CARD_STATUSES = {"active", "closed"}
 _MAX_ERRORS_IN_DETAIL = 8
 
 Problem = tuple[str | None, str]
@@ -814,6 +850,99 @@ def _prepare_expense(
     }, []
 
 
+def _prepare_credit_card(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    name = _required_text(raw, "name", problems)
+    _check_length(name, "name", 120, problems)
+    issuer = _optional_text(raw, "issuer")
+    _check_length(issuer, "issuer", 80, problems)
+    last4 = _optional_text(raw, "last4")
+    if last4 is not None and not _LAST4_CSV_RE.fullmatch(last4):
+        problems.append(("last4", "must be exactly 4 digits"))
+    owner = _optional_text(raw, "owner")
+    _check_length(owner, "owner", 80, problems)
+    credit_limit = _parse_int(
+        raw, "credit_limit_paise", problems, default=None, minimum=0, maximum=INT64_MAX
+    )
+    statement_day = _parse_int(
+        raw, "statement_day", problems, default=None, minimum=1, maximum=31
+    )
+    due_day = _parse_int(raw, "due_day", problems, required=True, minimum=1, maximum=31)
+    annual_fee = _parse_int(
+        raw, "annual_fee_paise", problems, default=0, minimum=0, maximum=INT64_MAX
+    )
+    fee_waiver = _parse_int(
+        raw, "fee_waiver_spend_paise", problems, default=None, minimum=0, maximum=INT64_MAX
+    )
+    fee_renewal = _parse_int(
+        raw, "fee_renewal_month", problems, default=None, minimum=1, maximum=12
+    )
+    notes = _optional_text(raw, "notes")
+    _check_length(notes, "notes", 500, problems)
+    status = _optional_text(raw, "status") or "active"
+    if status not in _CARD_STATUSES:
+        problems.append(("status", "must be one of: active, closed"))
+    if problems:
+        return None, problems
+    try:
+        payload = CreditCardCreate(
+            name=name,
+            issuer=issuer,
+            last4=last4,
+            owner=owner,
+            credit_limit_paise=credit_limit,
+            statement_day=statement_day,
+            due_day=due_day if due_day is not None else 0,
+            annual_fee_paise=annual_fee or 0,
+            fee_waiver_spend_paise=fee_waiver,
+            fee_renewal_month=fee_renewal,
+            notes=notes,
+            status=status,
+        )
+    except ValidationError as exc:
+        return None, _validation_problems(exc)
+    return {"payload": payload}, []
+
+
+def _prepare_credit_card_bill(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    card_name = _required_text(raw, "card_name", problems)
+    _check_length(card_name, "card_name", 120, problems)
+    billing_month = _required_text(raw, "billing_month", problems)
+    if billing_month and not _MONTH_RE.fullmatch(billing_month):
+        problems.append(("billing_month", "must be in YYYY-MM format"))
+    statement_date = _parse_date(raw, "statement_date", problems)
+    due_date = _parse_date(raw, "due_date", problems)
+    statement_amount = _parse_int(
+        raw, "statement_amount_paise", problems, required=True, minimum=0, maximum=INT64_MAX
+    )
+    paid_amount = _parse_int(
+        raw, "paid_amount_paise", problems, default=0, minimum=0, maximum=INT64_MAX
+    )
+    paid_on = _parse_date(raw, "paid_on", problems)
+    paid_via_app = _optional_text(raw, "paid_via_app")
+    _check_length(paid_via_app, "paid_via_app", 80, problems)
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    if problems:
+        return None, problems
+    return {
+        "card_name": card_name,
+        "billing_month": billing_month,
+        "statement_date": statement_date,
+        "due_date": due_date,
+        "statement_amount_paise": statement_amount or 0,
+        "paid_amount_paise": paid_amount or 0,
+        "paid_on": paid_on,
+        "paid_via_app": paid_via_app,
+        "note": note,
+    }, []
+
+
 def _prepare_row(
     module: str, raw: dict[str, str], household_id: int
 ) -> tuple[dict[str, Any] | None, list[Problem]]:
@@ -833,6 +962,10 @@ def _prepare_row(
         return _prepare_premium(raw, household_id)
     if module == "owners":
         return _prepare_owner(raw, household_id)
+    if module == "credit_cards":
+        return _prepare_credit_card(raw, household_id)
+    if module == "credit_card_bills":
+        return _prepare_credit_card_bill(raw, household_id)
     return _prepare_income(raw, household_id)
 
 
@@ -900,7 +1033,7 @@ def _enforce_field_limit(text: str) -> None:
 
 
 def _read_csv(
-    content: bytes, module: str
+    content: bytes, module: str, mapping: dict[str, str] | None = None
 ) -> tuple[list[str], list[tuple[int, list[str] | int]]]:
     if not content:
         raise DomainError("CSV file is empty")
@@ -924,7 +1057,33 @@ def _read_csv(
                 continue
             if header is None:
                 header = record
-                _validate_headers(header, module)
+                if mapping is None:
+                    _validate_headers(header, module)
+                else:
+                    expected = set(CSV_IMPORT_HEADERS[module])
+                    required = set(CSV_IMPORT_REQUIRED_COLUMNS[module])
+                    if not mapping or any(target not in expected for target in mapping):
+                        raise DomainError("Column mapping contains an unknown or empty target")
+                    if any(not isinstance(source, str) or not source for source in mapping.values()):
+                        raise DomainError("Column mapping sources must be non-empty column names")
+                    if len(set(mapping.values())) != len(mapping):
+                        raise DomainError("Each CSV source column can map to only one field")
+                    missing_sources = [source for source in mapping.values() if source not in header]
+                    if missing_sources:
+                        raise DomainError(
+                            "Mapped CSV column(s) not found: "
+                            + _format_column_names(missing_sources)
+                        )
+                    missing_required = sorted(required - set(mapping))
+                    if missing_required:
+                        raise DomainError(
+                            "Missing required CSV mapping(s): "
+                            + _format_column_names(missing_required)
+                        )
+                    if any(not name for name in header):
+                        raise DomainError("CSV header row contains an empty column name")
+                    if len(set(header)) != len(header):
+                        raise DomainError("CSV header row contains duplicate column names")
                 continue
             data_index += 1
             row_number = data_index + 1
@@ -940,6 +1099,16 @@ def _read_csv(
         raise DomainError("CSV file is empty")
     if not rows:
         raise DomainError("CSV file has no data rows")
+    if mapping is not None:
+        source_indexes = {source: header.index(source) for source in mapping.values()}
+        mapped_rows = [
+            (
+                row_number,
+                row if isinstance(row, int) else [row[source_indexes[source]] for source in mapping.values()],
+            )
+            for row_number, row in rows
+        ]
+        return list(mapping), mapped_rows
     return header, rows
 
 
@@ -1296,6 +1465,53 @@ async def _apply_row(
                 column = "on" if "date" in str(exc).lower() else "policy_name"
                 raise _RowFailure(column, str(exc)) from exc
             sequence_dates[date_key] = effective_on
+        elif module == "credit_cards":
+            card_payload: CreditCardCreate = prepared["payload"]
+            owner = await _resolve_owner(session, household_id, card_payload.owner, "owner")
+            card_payload = card_payload.model_copy(update={"owner": owner})
+            duplicate_id = await session.scalar(
+                select(CreditCard.id)
+                .where(
+                    CreditCard.household_id == household_id,
+                    func.lower(CreditCard.name) == card_payload.name.lower(),
+                )
+                .limit(1)
+            )
+            if duplicate_id is not None:
+                raise _RowFailure(
+                    "name",
+                    f"credit card {_short(card_payload.name)!r} already exists in this household",
+                )
+            await credit_cards_service.add_imported_card(session, household_id, card_payload)
+        elif module == "credit_card_bills":
+            card = await _resolve_unique_named(
+                session,
+                CreditCard,
+                household_id,
+                "card_name",
+                str(prepared["card_name"]),
+                "credit card",
+            )
+            billing_month = str(prepared["billing_month"])
+            if await credit_cards_service.find_bill(session, card.id, billing_month) is not None:
+                raise _RowFailure(
+                    "billing_month",
+                    f"a bill for {billing_month} already exists on this card; "
+                    "edit it in Credit cards instead",
+                )
+            await credit_cards_service.add_imported_bill(
+                session,
+                household_id,
+                card,
+                billing_month,
+                statement_date=prepared["statement_date"],
+                due_date=prepared["due_date"],
+                statement_amount_paise=int(prepared["statement_amount_paise"]),
+                paid_amount_paise=int(prepared["paid_amount_paise"]),
+                paid_on=prepared["paid_on"],
+                paid_via_app=prepared["paid_via_app"],
+                note=prepared["note"],
+            )
         else:
             month = str(prepared["month"])
             owner = await _resolve_owner(session, household_id, prepared["owner"], "owner")
@@ -1440,12 +1656,13 @@ async def import_module_csv(
     content: bytes,
     *,
     dry_run: bool = True,
+    mapping: dict[str, str] | None = None,
     actor: str | None = None,
 ) -> CsvImportResult:
     """Validate (and optionally commit) one module CSV for the current household."""
     if module not in CSV_IMPORT_MODULES:
         raise NotFoundError("unknown import module")
-    headers, raw_rows = _read_csv(content, module)
+    headers, raw_rows = _read_csv(content, module, mapping)
     total_rows = len(raw_rows)
     errors: list[CsvImportIssue] = []
     warnings: list[CsvImportIssue] = []

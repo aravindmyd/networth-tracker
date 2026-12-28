@@ -2241,6 +2241,11 @@ export interface HouseholdOut {
   financial_year_start_month: number;
   /** Id */
   id: number;
+  /**
+   * Include Card Bills In Liabilities
+   * @default false
+   */
+  include_card_bills_in_liabilities?: boolean;
   /** Name */
   name: string;
   /** Timezone */
@@ -2251,6 +2256,8 @@ export interface HouseholdOut {
 export interface HouseholdUpdate {
   /** Financial Year Start Month */
   financial_year_start_month?: number | null;
+  /** Include Card Bills In Liabilities */
+  include_card_bills_in_liabilities?: boolean | null;
   /** Name */
   name?: string | null;
   /** Timezone */
@@ -2897,6 +2904,11 @@ export interface NetWorthOut {
   asset_lines: NetWorthAssetLine[];
   /** Assets Paise */
   assets_paise: number;
+  /**
+   * Card Bills Unpaid Paise
+   * @default 0
+   */
+  card_bills_unpaid_paise?: number;
   /** Emi Ratio Pct */
   emi_ratio_pct: string | null;
   /** Household Id */

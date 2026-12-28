@@ -85,7 +85,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'household',
     group: 'account-security',
     label: 'Household details',
-    summary: 'Household name, your access role and household ID.',
+    summary: 'Your access role, household ID and whether unpaid card bills count as liabilities.',
     action: 'View household details',
   },
   {
