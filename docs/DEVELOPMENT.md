@@ -273,7 +273,19 @@ npm run preview      # serve dist on :4173 with proxy
   by `tsconfig.json` as a compile-time guard for request enum/nullability and dictionary
   strictness.
 - Keep pages keyboard-accessible and mobile-first; the shell switches at 1024px and cards/
-  page padding switch at 768px, with a 390px mobile layout smoke-tested.
+  page padding switch at 768px, with a 390px mobile layout smoke-tested. Installed-app polish:
+  keep `viewport-fit=cover`, the white `theme-color`/`default` iOS status bar style and the
+  manifest link in `apps/web/index.html`; use `env(safe-area-inset-*)` with `max()`/`calc()`
+  fallbacks for top bar, page side padding (base rule covers 769px-1024px landscape),
+  sidebar, bottom nav, floating Add button, sheets and sticky/fixed panels in `theme.css`;
+  keep standalone chrome non-selectable with content and form controls selectable. The
+  offline banner reserves the top inset itself (directly or inside `.app-notices`) and
+  resets the shared `--safe-top` value, while the sticky top bar and sidebar remain offset
+  below the notice stack without double-padding or overlapping. `BrowserRouter` owns history
+  (no popstate override), so Android back
+  navigates between sub-pages and detail pages return to their lists; sheets close on route
+  change, Escape or backdrop. `npm run test:pwamobile` guards the metadata/CSS and mobile E2E
+  covers simulated portrait/landscape safe areas and back navigation.
 - Auth state is `src/auth.tsx`; global owner/custom-view state is `src/ownerFilter.tsx`.
   Money formatting helpers are in `src/format.ts`; real-estate area × rate parsing/preview
   helpers (exact BigInt half-up) are in `src/realEstate.ts`; Assets summary filter/search,

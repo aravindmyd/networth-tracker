@@ -115,6 +115,279 @@ test('mobile header keeps household selector readable with one search control at
   }
 });
 
+test('PWA metadata and simulated safe areas keep chrome clear of notches', async ({ page }) => {
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute(
+    'content',
+    /viewport-fit=cover/,
+  );
+  await expect(page.locator('meta[name="apple-mobile-web-app-capable"]')).toHaveAttribute(
+    'content',
+    'yes',
+  );
+  await expect(
+    page.locator('meta[name="apple-mobile-web-app-status-bar-style"]'),
+  ).toHaveAttribute('content', 'default');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#FFFFFF');
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    'href',
+    /manifest\.webmanifest$/,
+  );
+
+  const client = await page.context().newCDPSession(page);
+  const setInsets = (insets: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+  }) => client.send('Emulation.setSafeAreaInsetsOverride', { insets });
+  const measureLayout = () =>
+    page.evaluate(() => {
+      const measure = (selector: string) => {
+        const element = document.querySelector<HTMLElement>(selector);
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          top: box.top,
+          right: box.right,
+          bottom: box.bottom,
+          height: box.height,
+          paddingTop: parseFloat(style.paddingTop),
+          paddingRight: parseFloat(style.paddingRight),
+          paddingBottom: parseFloat(style.paddingBottom),
+          paddingLeft: parseFloat(style.paddingLeft),
+        };
+      };
+      return {
+        viewportHeight: window.innerHeight,
+        viewportWidth: window.innerWidth,
+        topbar: measure('.topbar'),
+        brand: measure('.topbar-brand'),
+        page: measure('.page'),
+        mnav: measure('.mnav'),
+        mnavItem: measure('.mnav-item'),
+        fab: measure('.fab'),
+      };
+    });
+
+  try {
+    await setInsets({ top: 0, bottom: 0, left: 0, right: 0 });
+    const baseline = await measureLayout();
+    expect(baseline.viewportWidth).toBe(390);
+    expect(baseline.topbar?.paddingTop).toBe(8);
+    expect(baseline.topbar?.height).toBe(105);
+    expect(baseline.page?.paddingLeft).toBe(16);
+    expect(baseline.page?.paddingRight).toBe(16);
+    expect(baseline.mnav?.paddingBottom).toBe(5);
+    expect(baseline.mnav?.paddingLeft).toBe(8);
+    expect(baseline.mnav?.paddingRight).toBe(8);
+
+    await setInsets({ top: 47, bottom: 34, left: 0, right: 0 });
+    const layout = await measureLayout();
+    expect(layout.topbar).not.toBeNull();
+    expect(layout.brand).not.toBeNull();
+    expect(layout.page).not.toBeNull();
+    expect(layout.mnav).not.toBeNull();
+    expect(layout.mnavItem).not.toBeNull();
+    expect(layout.fab).not.toBeNull();
+
+    expect(layout.topbar?.paddingTop).toBe(55);
+    expect(layout.topbar?.height).toBe(152);
+    expect(layout.brand?.top ?? 0).toBeGreaterThanOrEqual(47);
+    expect(layout.page?.paddingLeft).toBe(16);
+    expect(layout.page?.paddingRight).toBe(16);
+    expect(layout.mnav?.paddingBottom).toBe(39);
+    expect(layout.mnav?.bottom).toBe(layout.viewportHeight);
+    expect(layout.mnavItem?.bottom ?? 0).toBeLessThanOrEqual(layout.viewportHeight - 34);
+    expect(layout.fab?.right ?? layout.viewportWidth).toBeLessThanOrEqual(layout.viewportWidth);
+    expect(layout.fab?.bottom ?? layout.viewportHeight).toBeLessThanOrEqual(
+      layout.mnav?.top ?? layout.viewportHeight,
+    );
+    await assertNoHorizontalOverflow(page, 'mobile safe-area assets');
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await setInsets({ top: 0, bottom: 21, left: 47, right: 47 });
+    const landscape = await measureLayout();
+    expect(landscape.viewportWidth).toBe(844);
+    expect(landscape.viewportHeight).toBe(390);
+    expect(landscape.topbar?.height).toBe(56);
+    expect(landscape.topbar?.paddingLeft).toBe(47);
+    expect(landscape.topbar?.paddingRight).toBe(47);
+    expect(landscape.page?.paddingLeft).toBe(47);
+    expect(landscape.page?.paddingRight).toBe(47);
+    expect(landscape.mnav?.paddingLeft).toBe(47);
+    expect(landscape.mnav?.paddingRight).toBe(47);
+    expect(landscape.mnav?.paddingBottom).toBe(26);
+    expect(landscape.mnav?.bottom).toBe(390);
+    expect(844 - (landscape.fab?.right ?? 0)).toBe(47);
+    expect(390 - (landscape.fab?.bottom ?? 0)).toBe(97);
+    expect(landscape.fab?.bottom ?? 390).toBeLessThanOrEqual(landscape.mnav?.top ?? 390);
+    await assertNoHorizontalOverflow(page, 'mobile landscape safe-area assets');
+  } finally {
+    await page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+    await setInsets({ top: 0, bottom: 0, left: 0, right: 0 }).catch(() => undefined);
+  }
+});
+
+test('offline banner shares the top safe inset with the sticky topbar', async ({ page }) => {
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+
+  const client = await page.context().newCDPSession(page);
+  await client.send('Emulation.setSafeAreaInsetsOverride', {
+    insets: { top: 47, bottom: 34, left: 0, right: 0 },
+  });
+  const waitForNoticeHeight = () =>
+    page.waitForFunction(() => {
+      const notices = document.querySelector<HTMLElement>('.app-notices');
+      if (!notices) return false;
+      return (
+        document.documentElement.style.getPropertyValue('--app-notices-height') ===
+        `${Math.ceil(notices.getBoundingClientRect().height)}px`
+      );
+    });
+  try {
+    await page.context().setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('wt:network-error')));
+    const banner = page.locator('.offline-banner');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('Offline or server unreachable');
+    await waitForNoticeHeight();
+
+    const measure = () =>
+      page.evaluate(() => {
+        const read = (selector: string) => {
+          const element = document.querySelector<HTMLElement>(selector);
+          if (!element) return null;
+          const box = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            top: box.top,
+            bottom: box.bottom,
+            height: box.height,
+            paddingTop: parseFloat(style.paddingTop),
+            position: style.position,
+          };
+        };
+        return {
+          viewportHeight: window.innerHeight,
+          viewportWidth: window.innerWidth,
+          banner: read('.offline-banner'),
+          notices: read('.app-notices'),
+          topbar: read('.topbar'),
+          brand: read('.topbar-brand'),
+          sidebar: read('.sidebar'),
+        };
+      });
+
+    const assertSharedInset = async (
+      label: string,
+      expectedTopbarHeight: number,
+      expectedTopbarPaddingTop: number,
+    ) => {
+      const metrics = await measure();
+      expect(metrics.banner, `${label}: banner`).not.toBeNull();
+      expect(metrics.notices, `${label}: notice stack`).not.toBeNull();
+      expect(metrics.topbar, `${label}: topbar`).not.toBeNull();
+      expect(metrics.brand, `${label}: brand`).not.toBeNull();
+      expect(metrics.banner?.paddingTop).toBe(55);
+      expect(metrics.topbar?.paddingTop).toBe(expectedTopbarPaddingTop);
+      expect(metrics.topbar?.height).toBe(expectedTopbarHeight);
+      expect(metrics.topbar?.position).toBe('sticky');
+      const noticesBottom = metrics.notices?.bottom ?? 0;
+      expect(metrics.topbar?.top ?? -1).toBeGreaterThanOrEqual(noticesBottom - 1.5);
+      expect(Math.abs((metrics.topbar?.top ?? 0) - noticesBottom)).toBeLessThan(2);
+      expect(metrics.topbar?.top ?? -1).toBeGreaterThanOrEqual(-1);
+      expect(metrics.topbar?.bottom ?? 0).toBeLessThanOrEqual(metrics.viewportHeight);
+      expect((metrics.brand?.top ?? 0) - (metrics.topbar?.top ?? 0)).toBeLessThan(30);
+      await assertNoHorizontalOverflow(page, label);
+      return metrics;
+    };
+
+    await assertSharedInset('mobile offline notice', 105, 8);
+
+    await page.evaluate(() => {
+      const spacer = document.createElement('div');
+      spacer.style.height = '1600px';
+      document.querySelector('main')?.appendChild(spacer);
+      window.scrollTo(0, 700);
+    });
+    await page.waitForFunction(() => window.scrollY > 500);
+    await page.waitForTimeout(100);
+    const scrolled = await assertSharedInset('mobile offline notice scrolled', 105, 8);
+    expect(scrolled.topbar?.top ?? -1).toBeGreaterThanOrEqual(
+      (scrolled.banner?.bottom ?? 0) - 1.5,
+    );
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await waitForNoticeHeight();
+    const desktop = await assertSharedInset('desktop offline notice', 56, 0);
+    expect(desktop.sidebar).not.toBeNull();
+    expect(desktop.sidebar?.paddingTop).toBe(18);
+    expect(desktop.sidebar?.top ?? -1).toBeGreaterThanOrEqual(
+      (desktop.notices?.bottom ?? 0) - 1.5,
+    );
+  } finally {
+    await page.context().setOffline(false).catch(() => undefined);
+    await page.evaluate(() => window.dispatchEvent(new Event('online'))).catch(() => undefined);
+    await client
+      .send('Emulation.setSafeAreaInsetsOverride', {
+        insets: { top: 0, bottom: 0, left: 0, right: 0 },
+      })
+      .catch(() => undefined);
+  }
+});
+
+test('Android back returns from detail pages to their lists', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const assetName = `Back Asset ${suffix}`;
+  const loanName = `Back Loan ${suffix}`;
+
+  const assetResponse = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name: assetName,
+    invested_paise: 100_000,
+    current_value_paise: 100_000,
+    owner_allocations: { [E2E_NAME]: 100 },
+  });
+  expect(assetResponse.ok(), await assetResponse.text()).toBeTruthy();
+  const asset = (await assetResponse.json()) as { id: number };
+
+  const loanResponse = await apiPost(page, '/api/v1/loans', {
+    type: 'personal',
+    name: loanName,
+    principal_paise: 100_000,
+    annual_rate_pct: '10',
+    tenure_months: 12,
+  });
+  expect(loanResponse.ok(), await loanResponse.text()).toBeTruthy();
+  const loan = (await loanResponse.json()) as { id: number };
+
+  await page.goto('/assets');
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+  await page.locator('.assets-mobile-list .mobile-card', { hasText: assetName }).click();
+  await expect(page).toHaveURL(new RegExp(`/assets/${asset.id}$`));
+  await expect(page.getByRole('heading', { name: assetName, exact: true })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/assets$/);
+  await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
+
+  await page.goto('/loans');
+  await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
+  await page.locator('.loans-mobile-list a.mobile-card-row', { hasText: loanName }).click();
+  await expect(page).toHaveURL(new RegExp(`/loans/${loan.id}$`));
+  await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/loans$/);
+  await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
+});
+
 test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ page }) => {
   const suffix = uniqueSuffix();
   const cashName = `Mobile Cash ${suffix}`;
