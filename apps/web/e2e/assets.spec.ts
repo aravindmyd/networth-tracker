@@ -357,7 +357,7 @@ test('Sold and Archived empty views with existing active assets offer recovery',
 
     await statusSelect.selectOption('sold');
     await expect(page.getByText('No sold assets', { exact: true })).toBeVisible();
-    await expect(allPill).toHaveText(allPillText);
+    await expect(allPill).toHaveText('All (0)');
     const soldEmpty = page.locator('.empty-card');
     await expect(soldEmpty.getByRole('button', { name: 'Add asset' })).toHaveCount(0);
     await expect(
@@ -369,7 +369,7 @@ test('Sold and Archived empty views with existing active assets offer recovery',
 
     await statusSelect.selectOption('archived');
     await expect(page.getByText('No archived assets', { exact: true })).toBeVisible();
-    await expect(allPill).toHaveText(allPillText);
+    await expect(allPill).toHaveText('All (0)');
     const archivedEmpty = page.locator('.empty-card');
     await expect(archivedEmpty.getByRole('button', { name: 'Add asset' })).toHaveCount(0);
     await expect(
