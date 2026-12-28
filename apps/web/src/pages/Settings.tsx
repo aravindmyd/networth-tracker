@@ -13,6 +13,7 @@ import {
   ApiError,
   errorMessage,
   type CustomView,
+  type Household,
   type Income,
   type MetalRateKey,
   type MetalRates,
@@ -119,7 +120,7 @@ function metalToValues(rate: MetalRates | null): MetalValues {
   };
 }
 
-function HouseholdSection() {
+function HouseholdSection({ isOwner }: { isOwner: boolean }) {
   const { user } = useAuth();
   return (
     <section className="section" id="household">
@@ -148,7 +149,69 @@ function HouseholdSection() {
           <dd className="fig">{user?.household_id ?? '—'}</dd>
         </div>
       </dl>
+      <CardBillsLiabilitySetting isOwner={isOwner} />
     </section>
+  );
+}
+
+function CardBillsLiabilitySetting({ isOwner }: { isOwner: boolean }) {
+  const { data, loading, error, reload } = useApi<Household>(() => api.getHousehold(), []);
+  const [value, setValue] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const checked = value ?? data?.include_card_bills_in_liabilities ?? false;
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !isOwner) return;
+    setBusy(true);
+    setFormError(null);
+    setNotice(null);
+    try {
+      const updated = await api.updateHousehold({ include_card_bills_in_liabilities: checked });
+      setValue(updated.include_card_bills_in_liabilities);
+      setNotice(
+        updated.include_card_bills_in_liabilities
+          ? 'Unpaid card bills are included in Total liabilities.'
+          : 'Unpaid card bills are no longer included in Total liabilities.',
+      );
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) return <Loading label="Loading household settings…" />;
+  if (error) return <ErrorBlock message={error} onRetry={reload} />;
+  return (
+    <form className="form settings-form" onSubmit={handleSubmit} noValidate>
+      <label className="owner-check">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={!isOwner || busy}
+          onChange={(event) => setValue(event.target.checked)}
+        />
+        <span>Include unpaid credit card bills in Total liabilities</span>
+      </label>
+      <p className="hint form-hint">
+        Adds the unpaid remainder of credit card statement bills to Total liabilities and net
+        worth on the Dashboard. Off by default. Paid bills and individual card swipes are not
+        counted.
+      </p>
+      {!isOwner && <p className="hint">Only household admins can change this setting.</p>}
+      {formError && <ErrorNote message={formError} />}
+      {notice && <Notice>{notice}</Notice>}
+      {isOwner && (
+        <div className="form-actions">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Saving…' : 'Save liabilities setting'}
+          </button>
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -305,7 +368,7 @@ export default function SettingsPage() {
   }
 
   function renderPanel(id: SettingsSectionId) {
-    if (id === 'household') return <HouseholdSection />;
+    if (id === 'household') return <HouseholdSection isOwner={isOwner} />;
     if (id === 'members') return <MembersAccessSection isOwner={isOwner} />;
     if (id === 'owners') return <OwnersSection isOwner={isOwner} />;
     if (id === 'views') return <CustomViewsSection isOwner={isOwner} />;

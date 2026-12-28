@@ -12,10 +12,42 @@ from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.formatting import format_percent
 from wealthtracker.domain.money import paise, round_paise
 from wealthtracker.domain.networth import Liability, LiabilityBasis, emi_ratio, liability_total
-from wealthtracker.models import Asset, BusinessTransaction, Loan
+from wealthtracker.models import (
+    Asset,
+    BusinessTransaction,
+    CreditCard,
+    CreditCardBill,
+    Household,
+    Loan,
+)
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import income as income_service
 from wealthtracker.services import loans as loans_service
+
+
+async def household_includes_card_bills(session: AsyncSession, household_id: int) -> bool:
+    flag = await session.scalar(
+        select(Household.include_card_bills_in_liabilities).where(Household.id == household_id)
+    )
+    return bool(flag)
+
+
+async def _card_bills_unpaid_paise(
+    session: AsyncSession, household_id: int, selected_owners: list[str] | None
+) -> int:
+    """Return the unpaid remainder of every household credit card bill (all months)."""
+    query = (
+        select(func.sum(CreditCardBill.statement_amount_paise - CreditCardBill.paid_amount_paise))
+        .join(CreditCard, CreditCard.id == CreditCardBill.credit_card_id)
+        .where(
+            CreditCardBill.household_id == household_id,
+            CreditCardBill.statement_amount_paise > CreditCardBill.paid_amount_paise,
+        )
+    )
+    if selected_owners is not None:
+        lowered = [name.lower() for name in selected_owners]
+        query = query.where(func.lower(CreditCard.owner).in_(lowered))
+    return int(await session.scalar(query) or 0)
 
 
 async def _asset_rows(
@@ -176,6 +208,7 @@ async def compute_net_worth(
     basis: LiabilityBasis = LiabilityBasis.REMAINING_TOTAL,
     owner: str | None = None,
     owners: Sequence[str] | None = None,
+    include_card_bills: bool = False,
 ) -> dict:
     """Aggregate active assets and loans into a net-worth summary.
 
@@ -183,6 +216,9 @@ async def compute_net_worth(
     shares (non-business ``owner_allocations``; business ledger capital), loans are limited to
     loans tagged to those members, and income is the sum of each selected owner's latest
     recorded month. With neither, the whole household is used (unassigned records included).
+
+    ``include_card_bills`` adds the unpaid remainder of credit card bills (cards limited to the
+    selected members when filtered) to liabilities; it is off for snapshots and exports.
     """
     selected_owners: list[str] | None = None
     if owners is not None:
@@ -227,7 +263,12 @@ async def compute_net_worth(
                 remaining_total=paise(remaining_paise),
             )
         )
-    liabilities_paise = int(liability_total(liabilities, basis))
+    card_bills_unpaid_paise = 0
+    if include_card_bills:
+        card_bills_unpaid_paise = await _card_bills_unpaid_paise(
+            session, household_id, selected_owners
+        )
+    liabilities_paise = int(liability_total(liabilities, basis)) + card_bills_unpaid_paise
     monthly_emi_paise = sum(int(loan.emi_paise) for loan in loans)
 
     if selected_owners is None:
@@ -250,5 +291,6 @@ async def compute_net_worth(
         "monthly_income_paise": int(income_paise),
         "emi_ratio_pct": format_percent(ratio) if ratio is not None else None,
         "asset_lines": asset_lines,
+        "card_bills_unpaid_paise": card_bills_unpaid_paise,
         **portfolio,
     }

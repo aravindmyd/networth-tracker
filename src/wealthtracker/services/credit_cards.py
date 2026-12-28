@@ -144,26 +144,19 @@ async def list_cards(
     return [_card_to_out(card) for card in cards]
 
 
-async def create_card(
-    session: AsyncSession,
+def _build_card(
     household_id: int,
     payload: CreditCardCreate,
-    *,
-    secret_key: str,
-) -> CreditCardOut:
+    password_enc: str | None,
+) -> CreditCard:
     name = payload.name.strip()
     if not name:
         raise DomainError("name cannot be blank")
-    last4 = _validate_last4(payload.last4)
-    password_enc: str | None = None
-    if payload.statement_password:
-        password_enc = encrypt_statement_password(payload.statement_password, secret_key)
-
-    card = CreditCard(
+    return CreditCard(
         household_id=household_id,
         name=name,
         issuer=_normalize_optional(payload.issuer),
-        last4=last4,
+        last4=_validate_last4(payload.last4),
         owner=_normalize_optional(payload.owner),
         credit_limit_paise=payload.credit_limit_paise,
         statement_day=payload.statement_day,
@@ -175,6 +168,20 @@ async def create_card(
         notes=_normalize_optional(payload.notes),
         status=payload.status,
     )
+
+
+async def create_card(
+    session: AsyncSession,
+    household_id: int,
+    payload: CreditCardCreate,
+    *,
+    secret_key: str,
+) -> CreditCardOut:
+    password_enc: str | None = None
+    if payload.statement_password:
+        password_enc = encrypt_statement_password(payload.statement_password, secret_key)
+
+    card = _build_card(household_id, payload, password_enc)
     session.add(card)
     await session.flush()
     await record_activity(
@@ -188,6 +195,64 @@ async def create_card(
     await session.commit()
     await session.refresh(card)
     return _card_to_out(card)
+
+
+async def add_imported_card(
+    session: AsyncSession,
+    household_id: int,
+    payload: CreditCardCreate,
+) -> CreditCard:
+    """Append a card from a CSV import without committing or logging (caller owns the unit)."""
+    card = _build_card(household_id, payload, None)
+    session.add(card)
+    await session.flush()
+    return card
+
+
+async def add_imported_bill(
+    session: AsyncSession,
+    household_id: int,
+    card: CreditCard,
+    billing_month: str,
+    *,
+    statement_date: date | None,
+    due_date: date | None,
+    statement_amount_paise: int,
+    paid_amount_paise: int,
+    paid_on: date | None,
+    paid_via_app: str | None,
+    note: str | None,
+) -> CreditCardBill:
+    """Append a statement bill row from a CSV import without splits, commits or logging."""
+    _validate_billing_month(billing_month)
+    bill = CreditCardBill(
+        household_id=household_id,
+        credit_card_id=card.id,
+        billing_month=billing_month,
+        statement_date=statement_date,
+        due_date=due_date or compute_due_date(billing_month, card.due_day, card.statement_day),
+        statement_amount_paise=statement_amount_paise,
+        paid_amount_paise=paid_amount_paise,
+        paid_on=paid_on,
+        paid_via_app=_normalize_optional(paid_via_app),
+        paid_from_asset_id=None,
+        status=_compute_bill_status(statement_amount_paise, paid_amount_paise),
+        note=_normalize_optional(note),
+    )
+    session.add(bill)
+    await session.flush()
+    return bill
+
+
+async def find_bill(
+    session: AsyncSession, card_id: int, billing_month: str
+) -> CreditCardBill | None:
+    return await session.scalar(
+        select(CreditCardBill).where(
+            CreditCardBill.credit_card_id == card_id,
+            CreditCardBill.billing_month == billing_month,
+        )
+    )
 
 
 async def update_card(

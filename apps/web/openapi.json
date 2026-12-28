@@ -6414,6 +6414,11 @@
             "title": "Id",
             "type": "integer"
           },
+          "include_card_bills_in_liabilities": {
+            "default": false,
+            "title": "Include Card Bills In Liabilities",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -6446,6 +6451,17 @@
               }
             ],
             "title": "Financial Year Start Month"
+          },
+          "include_card_bills_in_liabilities": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Card Bills In Liabilities"
           },
           "name": {
             "anyOf": [
@@ -8466,6 +8482,11 @@
           },
           "assets_paise": {
             "title": "Assets Paise",
+            "type": "integer"
+          },
+          "card_bills_unpaid_paise": {
+            "default": 0,
+            "title": "Card Bills Unpaid Paise",
             "type": "integer"
           },
           "emi_ratio_pct": {
@@ -15699,6 +15720,22 @@
               "default": true,
               "title": "Dry Run",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mapping_json",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mapping Json"
             }
           }
         ],

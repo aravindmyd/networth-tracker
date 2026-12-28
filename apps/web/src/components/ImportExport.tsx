@@ -84,9 +84,63 @@ const CSV_IMPORT_MODULES = [
     label: 'Family members',
     hint: 'Required column: name; active is true or false (default true). Adds new family members; existing household names are rejected as duplicates, even when the existing owner is inactive.',
   },
+  {
+    value: 'credit_cards',
+    label: 'Credit cards',
+    hint: 'Required columns: name, due_day (1-31). Optional: issuer, last4 (4 digits), owner (must already exist), credit_limit_paise, statement_day, annual_fee_paise, fee_waiver_spend_paise, fee_renewal_month (1-12), notes, status (active or closed). Each row adds a new card; names must be unique within the household.',
+  },
+  {
+    value: 'credit_card_bills',
+    label: 'Credit card bills',
+    hint: 'Required columns: card_name, billing_month (YYYY-MM), statement_amount_paise. card_name must match an existing card. Optional: statement_date, due_date (defaults from the card due day), paid_amount_paise (default 0), paid_on, paid_via_app, note. Each card can have one bill per month; bills already recorded are not changed by import.',
+  },
 ] as const;
 
 type CsvImportModule = (typeof CSV_IMPORT_MODULES)[number]['value'];
+
+const CSV_COLUMNS: Record<CsvImportModule, string[]> = {
+  assets: ['category', 'name', 'owner_allocations', 'acquired_on', 'invested_paise', 'current_value_paise', 'monthly_investment_paise', 'units', 'nav_paise', 'valuation_on', 'notes', 'details'],
+  valuations: ['asset_name', 'on', 'value_paise', 'source', 'note'],
+  loans: ['type', 'name', 'lender', 'owner', 'principal_paise', 'annual_rate_pct', 'tenure_months', 'emi_paise', 'first_due_on', 'start_on', 'maturity_on', 'opening_paid_instalments', 'collateral'],
+  loan_payments: ['loan_name', 'on', 'amount_paise', 'principal_paise', 'interest_paise', 'fees_paise', 'mode', 'note', 'is_prepayment'],
+  insurance: ['category', 'name', 'owner', 'insurer', 'policy_no', 'covered', 'sum_insured_paise', 'premium_paise', 'frequency', 'due_rule', 'next_due_on'],
+  premiums: ['policy_name', 'on', 'amount_paise', 'period_covered', 'note'],
+  income: ['month', 'owner', 'take_home_paise'],
+  owners: ['name', 'active'],
+  credit_cards: ['name', 'issuer', 'last4', 'owner', 'credit_limit_paise', 'statement_day', 'due_day', 'annual_fee_paise', 'fee_waiver_spend_paise', 'fee_renewal_month', 'notes', 'status'],
+  credit_card_bills: ['card_name', 'billing_month', 'statement_date', 'due_date', 'statement_amount_paise', 'paid_amount_paise', 'paid_on', 'paid_via_app', 'note'],
+};
+
+const CSV_REQUIRED_COLUMNS: Record<CsvImportModule, string[]> = {
+  assets: ['category', 'name'], valuations: ['asset_name', 'value_paise'],
+  loans: ['name', 'principal_paise'], loan_payments: ['loan_name', 'amount_paise'],
+  insurance: ['name'], premiums: ['policy_name', 'amount_paise'],
+  income: ['month', 'take_home_paise'], owners: ['name'],
+  credit_cards: ['name', 'due_day'],
+  credit_card_bills: ['card_name', 'billing_month', 'statement_amount_paise'],
+};
+
+function parseCsvHeader(text: string): string[] {
+  const cells: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let index = text.charCodeAt(0) === 0xfeff ? 1 : 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') { cell += '"'; index += 1; }
+      else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"' && cell.length === 0) quoted = true;
+    else if (char === ',') { cells.push(cell); cell = ''; }
+    else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[index + 1] === '\n') index += 1;
+      cells.push(cell);
+      return cells;
+    } else cell += char;
+  }
+  cells.push(cell);
+  return cells;
+}
 
 const IMPORT_NOTICE_KEY = 'wt.importNotice';
 const FULL_DOWNLOAD_FRAME_NAME = 'wt-full-backup-download';
@@ -218,6 +272,8 @@ export function ImportExportSection() {
   const [confirmText, setConfirmText] = useState('');
   const [importModule, setImportModule] = useState<CsvImportModule>('assets');
   const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
+  const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
   const [csvPreview, setCsvPreview] = useState<CsvImportResult | null>(null);
   const [fullConfig, setFullConfig] = useState<FullBackupConfig>({
     ...DEFAULT_FULL_BACKUP_LIMITS,
@@ -525,6 +581,8 @@ export function ImportExportSection() {
 
   function resetCsvSelection() {
     setCsvFile(null);
+    setCsvHeaders([]);
+    setColumnMapping({});
     setCsvPreview(null);
     if (csvFileInputRef.current) csvFileInputRef.current.value = '';
   }
@@ -548,11 +606,28 @@ export function ImportExportSection() {
     event.currentTarget.value = '';
     setCsvFile(next);
     setCsvPreview(null);
+    setCsvHeaders([]);
+    setColumnMapping({});
     setError(null);
     setNotice(null);
     if (next && !next.name.toLowerCase().endsWith('.csv')) {
       setError('Choose a .csv file exported from the template.');
+    } else if (next) {
+      void next.text().then((text) => {
+        const headers = parseCsvHeader(text);
+        setCsvHeaders(headers);
+        setColumnMapping(Object.fromEntries(
+          CSV_COLUMNS[importModule]
+            .filter((field) => headers.includes(field))
+            .map((field) => [field, field]),
+        ));
+      }).catch(() => setError('Could not read the CSV header. Choose a UTF-8 CSV file.'));
     }
+  }
+
+  function setMappedColumn(field: string, source: string) {
+    setColumnMapping((current) => ({ ...current, [field]: source }));
+    setCsvPreview(null);
   }
 
   async function handleCsvTemplate() {
@@ -584,7 +659,8 @@ export function ImportExportSection() {
     setCsvPreview(null);
     try {
       // Send the File/Blob bytes as-is so the server validates UTF-8 strictly.
-      const result = await api.importCsv(importModule, csvFile, true);
+      const mapping = Object.fromEntries(Object.entries(columnMapping).filter(([, source]) => source));
+      const result = await api.importCsv(importModule, csvFile, true, mapping);
       setCsvPreview(result);
     } catch (err) {
       setError(errorMessage(err));
@@ -599,7 +675,8 @@ export function ImportExportSection() {
     setError(null);
     setNotice(null);
     try {
-      const result = await api.importCsv(importModule, csvFile, false);
+      const mapping = Object.fromEntries(Object.entries(columnMapping).filter(([, source]) => source));
+      const result = await api.importCsv(importModule, csvFile, false, mapping);
       setNotice(result.message);
       resetCsvSelection();
       focusInput(csvFileInputRef);
@@ -615,7 +692,7 @@ export function ImportExportSection() {
   const orphanWarning = orphanUploadWarning(fullConfig.orphan_upload_files);
   const moduleHint = CSV_IMPORT_MODULES.find((option) => option.value === importModule)?.hint;
   const csvFileIsCsv = csvFile !== null && csvFile.name.toLowerCase().endsWith('.csv');
-  const canPreviewCsv = csvFileIsCsv && busy === null;
+  const canPreviewCsv = csvFileIsCsv && csvHeaders.length > 0 && busy === null;
   const warningItems = csvPreview?.warnings.slice(0, 20) ?? [];
   const errorItems = csvPreview?.errors.slice(0, 50) ?? [];
 
@@ -1152,6 +1229,31 @@ export function ImportExportSection() {
                       onChange={handleCsvFileChange}
                       onClear={clearCsvFile}
                     />
+                    {csvFile && csvHeaders.length > 0 && (
+                      <div className="csv-column-mapping" aria-label="CSV column mapping">
+                        <h5 className="transfer-step-title">Match your columns</h5>
+                        <p className="hint">Map each Wealth Tracker field to the matching column in your file. Unmapped optional fields stay blank.</p>
+                        {CSV_COLUMNS[importModule].map((field) => {
+                          const required = CSV_REQUIRED_COLUMNS[importModule].includes(field);
+                          return (
+                            <label className="csv-column-map-row" key={field}>
+                              <span>{field}{required ? ' · required' : ''}</span>
+                              <select
+                                className="input"
+                                value={columnMapping[field] ?? ''}
+                                onChange={(event) => setMappedColumn(field, event.target.value)}
+                                aria-label={`Map ${field}`}
+                              >
+                                <option value="">Do not import</option>
+                                {csvHeaders.filter(Boolean).map((header) => (
+                                  <option key={header} value={header}>{header}</option>
+                                ))}
+                              </select>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div className="form-actions transfer-import-actions">
                       <button
                         type="button"

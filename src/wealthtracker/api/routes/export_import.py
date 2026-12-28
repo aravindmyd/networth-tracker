@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -179,6 +180,7 @@ async def import_module_csv(
     module: str,
     request: Request,
     dry_run: bool = True,
+    mapping_json: str | None = None,
     user: User = Depends(get_current_owner),
     session: AsyncSession = Depends(get_session),
 ) -> CsvImportResult:
@@ -193,12 +195,25 @@ async def import_module_csv(
     if media_type != "text/csv":
         raise HTTPException(status_code=415, detail="Content-Type must be text/csv")
     body = await request.body()
+    mapping: dict[str, str] | None = None
+    if mapping_json is not None:
+        try:
+            value = json.loads(mapping_json)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="mapping_json must be a JSON object") from exc
+        if not isinstance(value, dict) or not all(
+            isinstance(key, str) and isinstance(source, str)
+            for key, source in value.items()
+        ):
+            raise HTTPException(status_code=400, detail="mapping_json must be a string-to-string object")
+        mapping = value
     return await csv_import_service.import_module_csv(
         session,
         user.household_id,
         module,
         body,
         dry_run=dry_run,
+        mapping=mapping,
         actor=user.name or user.email,
     )
 

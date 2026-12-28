@@ -469,6 +469,7 @@ export type LoanUpdateInput = OptionalField<
 export type LoanPayment = RequiredFields<OpenApi.PaymentOut>;
 export type NetWorthAssetLine = RequiredFields<OpenApi.NetWorthAssetLine>;
 export type NetWorth = RequiredFields<OpenApi.NetWorthOut>;
+export type Household = RequiredFields<OpenApi.HouseholdOut>;
 /** UI-enforced policy categories/frequencies; backend schemas currently use strings. */
 export type PolicyCategory = 'life' | 'health' | 'vehicle' | 'other';
 export type PremiumFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
@@ -639,6 +640,11 @@ export const api = {
     request<Owner>('/owners', { method: 'POST', body: { name } satisfies OpenApi.OwnerCreate }),
   updateOwner: (id: number, body: OpenApi.OwnerUpdate) =>
     request<Owner>(`/owners/${id}`, { method: 'PATCH', body }),
+
+  // Household settings (owner administration for updates)
+  getHousehold: () => request<Household>('/household'),
+  updateHousehold: (body: OpenApi.HouseholdUpdate) =>
+    request<Household>('/household', { method: 'PATCH', body }),
 
   // Household users & invites (owner administration)
   listHouseholdUsers: () => request<HouseholdUser[]>('/household/users'),
@@ -1085,11 +1091,14 @@ export const api = {
   },
   importCsvTemplate: (module: string) =>
     downloadFile(`/import/${encodeURIComponent(module)}/template.csv`),
-  importCsv: (module: string, csv: Blob, dryRun: boolean) =>
-    request<CsvImportResult>(
-      `/import/${encodeURIComponent(module)}.csv?dry_run=${dryRun ? 'true' : 'false'}`,
+  importCsv: (module: string, csv: Blob, dryRun: boolean, mapping?: Record<string, string>) => {
+    const query = new URLSearchParams({ dry_run: String(dryRun) });
+    if (mapping) query.set('mapping_json', JSON.stringify(mapping));
+    return request<CsvImportResult>(
+      `/import/${encodeURIComponent(module)}.csv?${query.toString()}`,
       { method: 'POST', rawBody: csv, contentType: 'text/csv; charset=utf-8' },
-    ),
+    );
+  },
   fullBackupConfig: () => request<FullBackupConfig>('/backup/full/config'),
   fullBackupStatus: () => request<FullBackupStatus>('/backup/full/status'),
   fullBackupDownloadUrl: () => `${API_BASE}/backup/full`,
