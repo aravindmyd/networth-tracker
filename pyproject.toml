@@ -1,6 +1,6 @@
 [project]
 name = "wealth-tracker"
-version = "1.16.1"
+version = "1.16.2"
 description = "Self-hosted, mobile-first household net-worth ledger with a REST API and MCP server."
 readme = "README.md"
 requires-python = ">=3.12"
