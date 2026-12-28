@@ -741,7 +741,7 @@ export default function ExpensesPage() {
         title="Expenses"
         sub={`${scope.label} · ${periodLabel} · ${loadingSummary ? 'Loading…' : `${summary?.total_expense_count ?? 0} expenses on record`}`}
         actions={
-          <div className="row gap-sm exp-head-controls">
+          <div className="exp-head-controls">
             <Tabs
               label="Period scope"
               value={scopeMode}
@@ -750,7 +750,7 @@ export default function ExpensesPage() {
               variant="pills"
             />
             {scopeMode === 'month' && (
-              <div className="row exp-month-stepper" role="group" aria-label="Select month">
+              <div className="exp-month-stepper" role="group" aria-label="Select month">
                 <button
                   type="button"
                   className="btn-quiet"
@@ -862,7 +862,7 @@ export default function ExpensesPage() {
 
       {/* Money Flow bar + quick ledger actions + collapsible Category mapping */}
       <section className="panel exp-flow-panel">
-        <div className="row-between gap-sm exp-flow-head">
+        <div className="exp-flow-head">
           <div>
             <h2 className="serif">Money flow</h2>
             <p className="muted">
@@ -931,7 +931,7 @@ export default function ExpensesPage() {
               Classify categories server-side so loans, investments, and transfers are never
               double-counted in Spent.
             </p>
-            <form className="row gap-sm exp-cat-create" onSubmit={addCategory}>
+            <form className="exp-cat-create" onSubmit={addCategory}>
               <input
                 type="text"
                 className="input"
@@ -1057,7 +1057,7 @@ export default function ExpensesPage() {
                 const color = expenseCategoryColor(item.color, index);
                 return (
                   <div className="exp-bar-row" key={item.category_id ?? 'uncategorized'}>
-                    <div className="row-between gap-sm">
+                    <div className="exp-bar-row-head">
                       <span className="exp-bar-label">{item.name}</span>
                       <span className="muted">
                         {formatInrSummary(item.amount_paise)}
@@ -1080,7 +1080,7 @@ export default function ExpensesPage() {
 
       {/* Recent expenses table */}
       <section className="panel">
-        <div className="row-between gap-sm exp-table-head">
+        <div className="exp-table-head">
           <h2 className="serif">Recent expenses</h2>
           <div className="exp-filters">
             <input
@@ -1138,16 +1138,16 @@ export default function ExpensesPage() {
         ) : listError ? (
           <ErrorBlock message={listError} />
         ) : expenses.length === 0 ? (
-          <EmptyState title="No expenses match">
-            Add an expense or adjust your filters.
-            <button type="button" className="btn" onClick={openCreateExpense}>
-              <IconPlus /> Add expense
-            </button>
+          <EmptyState
+            title="No expenses match"
+            action={{ label: 'Add expense', onClick: openCreateExpense }}
+          >
+            <p>Add an expense or adjust your filters.</p>
           </EmptyState>
         ) : (
           <>
-            <div className="table-wrap">
-              <table className="table">
+            <div className="table-scroll" role="region" aria-label="Recent expenses" tabIndex={0}>
+              <table className="data-table">
                 <thead>
                   <tr>
                     <th>Date</th>
@@ -1155,7 +1155,7 @@ export default function ExpensesPage() {
                     <th>Category</th>
                     <th>Payment</th>
                     <th className="num">Amount</th>
-                    <th aria-label="Actions" />
+                    <th className="cell-action" aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody>
@@ -1168,7 +1168,7 @@ export default function ExpensesPage() {
                       PAYMENT_METHOD_LABELS[expense.payment_method] ?? expense.payment_method;
                     return (
                       <tr key={expense.id}>
-                        <td className="nowrap">{formatShortDate(expense.on)}</td>
+                        <td className="exp-nowrap">{formatShortDate(expense.on)}</td>
                         <td>
                           <div>{expense.label}</div>
                           {expense.note && <div className="muted exp-note">{expense.note}</div>}
@@ -1186,14 +1186,14 @@ export default function ExpensesPage() {
                             <span className="muted"> · {card.name}</span>
                           ) : null}
                         </td>
-                        <td className="num nowrap">
+                        <td className="num exp-nowrap">
                           <strong>{formatInr(expense.amount_paise)}</strong>
                         </td>
-                        <td className="num nowrap">
-                          <div className="row gap-xs exp-row-actions">
+                        <td className="cell-action exp-nowrap">
+                          <div className="exp-row-actions">
                             <button
                               type="button"
-                              className="btn-quiet"
+                              className="btn-quiet exp-icon-btn"
                               aria-label={`Edit ${expense.label}`}
                               onClick={() => openEditExpense(expense)}
                             >
@@ -1201,7 +1201,7 @@ export default function ExpensesPage() {
                             </button>
                             <button
                               type="button"
-                              className="btn-quiet danger"
+                              className="btn-quiet exp-icon-btn is-danger"
                               aria-label={`Remove ${expense.label}`}
                               onClick={() => {
                                 setActionError(null);
@@ -1219,7 +1219,7 @@ export default function ExpensesPage() {
               </table>
             </div>
             {nextCursor && (
-              <div className="row exp-load-more">
+              <div className="exp-load-more">
                 <button
                   type="button"
                   className="btn-quiet"
@@ -1389,13 +1389,13 @@ export default function ExpensesPage() {
         {monthIncomeRows.length > 0 && (
           <div className="exp-income-list">
             {monthIncomeRows.map((row) => (
-              <div className="row-between gap-sm" key={`${row.month}-${row.owner ?? 'shared'}`}>
+              <div className="exp-income-row" key={`${row.month}-${row.owner ?? 'shared'}`}>
                 <span>{row.owner || 'Unassigned'}</span>
-                <div className="row gap-xs">
+                <div className="exp-income-row-end">
                   <strong>{formatInr(row.take_home_paise)}</strong>
                   <button
                     type="button"
-                    className="btn-quiet danger"
+                    className="btn-quiet exp-icon-btn is-danger"
                     aria-label={`Clear income for ${row.owner || 'Unassigned'}`}
                     disabled={busy}
                     onClick={() => void clearIncomeRow(row)}
@@ -1601,7 +1601,7 @@ export default function ExpensesPage() {
         {/* Inline ledger entries for the selected loan, asset, or policy */}
         {(quickModal === 'loan' ? quickLoanId : quickModal === 'investment' ? quickAssetId : quickPolicyId) && (
           <div className="exp-ledger-section">
-            <div className="row-between gap-sm exp-ledger-head">
+            <div className="exp-ledger-head">
               <h3 className="exp-ledger-title">
                 {scopeMode === 'month' ? formatMonthLabel(month) : 'Recent entries'}
               </h3>
@@ -1639,7 +1639,7 @@ export default function ExpensesPage() {
                   {formatInr(quickRemoveTarget.amount_paise)}) on{' '}
                   {formatShortDate(quickRemoveTarget.on)}?
                 </p>
-                <div className="row gap-sm">
+                <div className="exp-confirm-actions">
                   <button
                     className="btn-danger"
                     type="button"
@@ -1678,7 +1678,7 @@ export default function ExpensesPage() {
                     <div className="exp-ledger-row" key={payment.id}>
                       <div className="exp-ledger-row-main">
                         <div className="exp-ledger-row-top">
-                          <span className="nowrap">{formatShortDate(payment.on)}</span>
+                          <span className="exp-nowrap">{formatShortDate(payment.on)}</span>
                           {payment.is_prepayment && <span className="pill">Prepayment</span>}
                         </div>
                         {payment.note && (
@@ -1686,10 +1686,10 @@ export default function ExpensesPage() {
                         )}
                       </div>
                       <div className="exp-ledger-row-end">
-                        <strong className="nowrap">{formatInr(payment.amount_paise)}</strong>
+                        <strong className="exp-nowrap">{formatInr(payment.amount_paise)}</strong>
                         <button
                           type="button"
-                          className="btn-quiet"
+                          className="btn-quiet exp-icon-btn"
                           aria-label={`Edit payment on ${formatShortDate(payment.on)}`}
                           disabled={busy}
                           onClick={() => startEditQuickEntry({ kind: 'loan', entry: payment })}
@@ -1698,7 +1698,7 @@ export default function ExpensesPage() {
                         </button>
                         <button
                           type="button"
-                          className="btn-quiet danger"
+                          className="btn-quiet exp-icon-btn is-danger"
                           aria-label={`Remove payment on ${formatShortDate(payment.on)}`}
                           disabled={busy}
                           onClick={() => {
@@ -1730,17 +1730,17 @@ export default function ExpensesPage() {
                     <div className="exp-ledger-row" key={txn.id}>
                       <div className="exp-ledger-row-main">
                         <div className="exp-ledger-row-top">
-                          <span className="nowrap">{formatShortDate(txn.on)}</span>
+                          <span className="exp-nowrap">{formatShortDate(txn.on)}</span>
                           <span className="pill">{BUSINESS_KIND_LABELS[txn.kind] ?? txn.kind}</span>
                           {txn.owner && <span className="muted">{txn.owner}</span>}
                         </div>
                         {txn.note && <div className="muted exp-ledger-row-note">{txn.note}</div>}
                       </div>
                       <div className="exp-ledger-row-end">
-                        <strong className="nowrap">{formatInr(txn.amount_paise)}</strong>
+                        <strong className="exp-nowrap">{formatInr(txn.amount_paise)}</strong>
                         <button
                           type="button"
-                          className="btn-quiet"
+                          className="btn-quiet exp-icon-btn"
                           aria-label={`Edit transaction on ${formatShortDate(txn.on)}`}
                           disabled={busy}
                           onClick={() => startEditQuickEntry({ kind: 'business', entry: txn })}
@@ -1749,7 +1749,7 @@ export default function ExpensesPage() {
                         </button>
                         <button
                           type="button"
-                          className="btn-quiet danger"
+                          className="btn-quiet exp-icon-btn is-danger"
                           aria-label={`Remove transaction on ${formatShortDate(txn.on)}`}
                           disabled={busy}
                           onClick={() => {
@@ -1781,17 +1781,17 @@ export default function ExpensesPage() {
                     <div className="exp-ledger-row" key={txn.id}>
                       <div className="exp-ledger-row-main">
                         <div className="exp-ledger-row-top">
-                          <span className="nowrap">{formatShortDate(txn.on)}</span>
+                          <span className="exp-nowrap">{formatShortDate(txn.on)}</span>
                           <span className="pill">{INVESTMENT_KIND_LABELS[txn.kind] ?? txn.kind}</span>
                         </div>
                         {txn.note && <div className="muted exp-ledger-row-note">{txn.note}</div>}
                       </div>
                       <div className="exp-ledger-row-end">
-                        <strong className="nowrap">{formatInr(txn.amount_paise)}</strong>
+                        <strong className="exp-nowrap">{formatInr(txn.amount_paise)}</strong>
                         {txn.units == null && txn.nav_paise == null && (
                           <button
                             type="button"
-                            className="btn-quiet"
+                            className="btn-quiet exp-icon-btn"
                             aria-label={`Edit transaction on ${formatShortDate(txn.on)}`}
                             disabled={busy}
                             onClick={() => startEditQuickEntry({ kind: 'investment', entry: txn })}
@@ -1801,7 +1801,7 @@ export default function ExpensesPage() {
                         )}
                         <button
                           type="button"
-                          className="btn-quiet danger"
+                          className="btn-quiet exp-icon-btn is-danger"
                           aria-label={`Remove transaction on ${formatShortDate(txn.on)}`}
                           disabled={busy}
                           onClick={() => {
@@ -1832,7 +1832,7 @@ export default function ExpensesPage() {
                   <div className="exp-ledger-row" key={premium.id}>
                     <div className="exp-ledger-row-main">
                       <div className="exp-ledger-row-top">
-                        <span className="nowrap">{formatShortDate(premium.on)}</span>
+                        <span className="exp-nowrap">{formatShortDate(premium.on)}</span>
                         {premium.period_covered && (
                           <span className="pill">{premium.period_covered}</span>
                         )}
@@ -1842,7 +1842,7 @@ export default function ExpensesPage() {
                       )}
                     </div>
                     <div className="exp-ledger-row-end">
-                      <strong className="nowrap">{formatInr(premium.amount_paise)}</strong>
+                      <strong className="exp-nowrap">{formatInr(premium.amount_paise)}</strong>
                     </div>
                   </div>
                 ))}
@@ -1865,7 +1865,7 @@ export default function ExpensesPage() {
             Remove <strong>{removeTarget.label}</strong> ({formatInr(removeTarget.amount_paise)})
             on {formatShortDate(removeTarget.on)}?
           </p>
-          <div className="row gap-sm">
+          <div className="exp-confirm-actions">
             <button
               className="btn-danger"
               type="button"
