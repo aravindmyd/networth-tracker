@@ -1396,7 +1396,7 @@ async def import_module_csv(
             session,
             household_id=household_id,
             action="import.completed",
-            summary=f"Imported {module} CSV — {total} row(s)"
+            summary=f"Imported {module} CSV: {total} row(s)"
             + (f" ({summary})" if summary else ""),
             actor=actor,
             source="web",

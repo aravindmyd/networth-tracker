@@ -342,8 +342,8 @@ function OwnerMembersAccess() {
               }
               disabled={inviteBusy}
             >
-              <option value="member">Standard member — shared ledger access</option>
-              <option value="owner">Household admin — also manages settings, access and backups</option>
+              <option value="member">Standard member: shared ledger access</option>
+              <option value="owner">Household admin: also manages settings, access and backups</option>
             </select>
           </Field>
         </div>

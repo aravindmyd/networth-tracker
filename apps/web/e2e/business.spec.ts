@@ -49,7 +49,7 @@ test('create a business and record profit, withdrawal and member statement', asy
   await dialog.locator('#txn-note').fill('E2E profit');
   await dialog.getByRole('button', { name: 'Add transaction', exact: true }).click();
   await expect(page.locator('.notice')).toContainText(
-    'Profit of ₹30,000 recorded for Aarav — ₹20,000 reinvested, ₹10,000 taken out.',
+    'Profit of ₹30,000 recorded for Aarav: ₹20,000 reinvested, ₹10,000 taken out.',
   );
   await expect(dialog).toBeHidden();
 

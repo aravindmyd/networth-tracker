@@ -109,7 +109,7 @@ function formatSkipped(skipped: Record<string, number>): string {
   const parts = Object.entries(skipped)
     .filter(([, count]) => count > 0)
     .map(([key, count]) => `${key.replace(/_/g, ' ')}: ${count}`);
-  return parts.length > 0 ? ` Skipped — ${parts.join(', ')}.` : '';
+  return parts.length > 0 ? ` Skipped: ${parts.join(', ')}.` : '';
 }
 
 function formatIssue(issue: CsvImportIssue): string {

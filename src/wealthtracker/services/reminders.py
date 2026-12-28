@@ -137,7 +137,7 @@ def _candidate_from_upcoming(item: UpcomingItemOut) -> ReminderCandidate | None:
 
     summary = f"{item.title} {_due_phrase(item.days_until)} ({format_date(item.due_date)})"
     if item.amount_paise is not None:
-        summary += f" — {format_inr(paise(item.amount_paise))}"
+        summary += f": {format_inr(paise(item.amount_paise))}"
     return ReminderCandidate(
         kind=ReminderKind(item.kind.value),
         title=item.title,

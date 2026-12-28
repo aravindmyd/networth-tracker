@@ -123,10 +123,10 @@ async def test_upcoming_loan_emis_overdue_horizon_and_maturity(client):
     assert [item["days_until"] for item in default_items] == [-31, 0, 31, 59]
     assert [item["overdue"] for item in default_items] == [True, False, False, False]
     assert [item["title"] for item in default_items] == [
-        "Car loan — EMI #1",
-        "Car loan — EMI #2",
-        "Car loan — EMI #3",
-        "Car loan — EMI #4",
+        "Car loan: EMI #1",
+        "Car loan: EMI #2",
+        "Car loan: EMI #3",
+        "Car loan: EMI #4",
     ]
     for item in default_items:
         assert item["kind"] == "emi"
@@ -183,8 +183,8 @@ async def test_upcoming_excludes_paid_closed_and_uses_recast_schedule(client):
     items = (await client.get("/api/v1/upcoming", params={"days": 90})).json()
     paid_titles = [item["title"] for item in items if item["loan_id"] == paid_loan["id"]]
     assert paid_titles == [
-        "Paid loan — EMI #2",
-        "Paid loan — EMI #3",
+        "Paid loan: EMI #2",
+        "Paid loan: EMI #3",
         "Paid loan matures",
     ]
     closed = await client.post(
@@ -226,7 +226,7 @@ async def test_upcoming_excludes_paid_closed_and_uses_recast_schedule(client):
         "2026-06-20",
     ]
     assert [item["title"] for item in prepaid_items[-2:]] == [
-        "Prepaid loan — EMI #6",
+        "Prepaid loan: EMI #6",
         "Prepaid loan matures",
     ]
     assert prepaid_items[-1]["amount_paise"] == 600_000
@@ -247,18 +247,18 @@ async def test_upcoming_respects_explicit_and_auto_opening_paid_instalments(clie
     )
     default_items = (await client.get("/api/v1/upcoming")).json()
     assert [item["title"] for item in default_items] == [
-        "Mid-life car — EMI #3",
-        "Mid-life car — EMI #4",
+        "Mid-life car: EMI #3",
+        "Mid-life car: EMI #4",
     ]
     assert [item["due_date"] for item in default_items] == ["2026-02-15", "2026-03-15"]
     assert [item["days_until"] for item in default_items] == [31, 59]
     assert all(item["source_id"] == explicit["id"] for item in default_items)
     wide = (await client.get("/api/v1/upcoming", params={"days": 120})).json()
     assert [item["title"] for item in wide] == [
-        "Mid-life car — EMI #3",
-        "Mid-life car — EMI #4",
-        "Mid-life car — EMI #5",
-        "Mid-life car — EMI #6",
+        "Mid-life car: EMI #3",
+        "Mid-life car: EMI #4",
+        "Mid-life car: EMI #5",
+        "Mid-life car: EMI #6",
         "Mid-life car matures",
     ]
     assert wide[-1]["due_date"] == "2026-05-15"
@@ -288,7 +288,7 @@ async def test_upcoming_respects_explicit_and_auto_opening_paid_instalments(clie
         if item["loan_id"] == auto["id"]
     ]
     assert [item["title"] for item in auto_items if item["kind"] == "emi"] == [
-        f"Auto paid — EMI #{number}" for number in range(paid + 1, 7)
+        f"Auto paid: EMI #{number}" for number in range(paid + 1, 7)
     ]
     maturity = [item for item in auto_items if item["kind"] == "loan_maturity"]
     assert len(maturity) == 1
@@ -746,8 +746,8 @@ async def test_upcoming_household_isolation(client, session):
     mine = (await client.get("/api/v1/upcoming")).json()
     assert {item["title"] for item in mine} == {
         "My policy",
-        "My loan — EMI #1",
-        "My loan — EMI #2",
+        "My loan: EMI #1",
+        "My loan: EMI #2",
     }
 
     other_household = Household(name="Other household")
@@ -776,8 +776,8 @@ async def test_upcoming_household_isolation(client, session):
     other_items = (await client.get("/api/v1/upcoming")).json()
     assert {item["title"] for item in other_items} == {
         "Other policy",
-        "Other loan — EMI #1",
-        "Other loan — EMI #2",
+        "Other loan: EMI #1",
+        "Other loan: EMI #2",
     }
 
     # Log back in as the first household; the other household's items stay absent.
@@ -788,6 +788,6 @@ async def test_upcoming_household_isolation(client, session):
     mine_again = (await client.get("/api/v1/upcoming")).json()
     assert {item["title"] for item in mine_again} == {
         "My policy",
-        "My loan — EMI #1",
-        "My loan — EMI #2",
+        "My loan: EMI #1",
+        "My loan: EMI #2",
     }

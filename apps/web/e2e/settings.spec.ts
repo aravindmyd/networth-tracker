@@ -188,8 +188,8 @@ test('manage family members, custom views, income and metal override', async ({ 
   await page.goto('/settings#income');
   const incomeSection = page.locator('#income');
   await expect(incomeSection).toBeVisible();
-  const aaravIncome = page.getByLabel(`${E2E_NAME} — take-home (₹)`);
-  const priyaIncome = page.getByLabel(`${ownerName} — take-home (₹)`);
+  const aaravIncome = page.getByLabel(`${E2E_NAME}: take-home (₹)`);
+  const priyaIncome = page.getByLabel(`${ownerName}: take-home (₹)`);
   await expect(aaravIncome).toBeVisible();
   await expect(priyaIncome).toBeVisible();
   await aaravIncome.fill('85000');
@@ -209,8 +209,8 @@ test('manage family members, custom views, income and metal override', async ({ 
   expect(latestFor(ownerName)?.take_home_paise).toBe(1_200_000);
 
   await page.reload();
-  await expect(page.getByLabel(`${E2E_NAME} — take-home (₹)`)).toHaveValue('85000');
-  await expect(page.getByLabel(`${ownerName} — take-home (₹)`)).toHaveValue('12000');
+  await expect(page.getByLabel(`${E2E_NAME}: take-home (₹)`)).toHaveValue('85000');
+  await expect(page.getByLabel(`${ownerName}: take-home (₹)`)).toHaveValue('12000');
 
   await nav.getByRole('link', { name: 'Metal rates' }).click();
   await expect(page).toHaveURL(/\/settings#metal-rates$/);

@@ -570,7 +570,7 @@ export function AgentAccessSection({
               <div>
                 <h4 id="agent-secret-title">Copy your new agent token</h4>
                 <p className="agent-secret-warning">
-                  This is the only time the full token is shown. Store it securely — you cannot
+                  This is the only time the full token is shown. Store it securely. You cannot
                   retrieve it again.
                 </p>
               </div>

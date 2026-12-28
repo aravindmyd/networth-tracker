@@ -128,7 +128,7 @@ async def list_upcoming(
             items.append(
                 UpcomingItemOut(
                     kind=UpcomingKind.emi,
-                    title=f"{loan.name} — EMI #{row.number}",
+                    title=f"{loan.name}: EMI #{row.number}",
                     due_date=due,
                     days_until=days_until(due, as_of),
                     overdue=due < as_of,

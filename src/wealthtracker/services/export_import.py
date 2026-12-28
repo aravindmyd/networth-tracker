@@ -2613,7 +2613,7 @@ async def import_payload(
             session,
             household_id=household_id,
             action="import.completed",
-            summary=f"Imported backup ({mode})" + (f" — {summary_bits}" if summary_bits else ""),
+            summary=f"Imported backup ({mode})" + (f": {summary_bits}" if summary_bits else ""),
             actor=actor,
             source="web",
             after={"mode": mode, "imported": imported, "skipped": skipped},
@@ -2626,7 +2626,7 @@ async def import_payload(
                 action="household.full_restore_completed",
                 summary=(
                     "Full household backup restored"
-                    f" — {imported.get('asset_images', 0)} images,"
+                    f": {imported.get('asset_images', 0)} images,"
                     f" {imported.get('entity_documents', 0)} documents"
                 ),
                 actor=actor,
@@ -2655,8 +2655,8 @@ async def import_payload(
             await session.commit()
             committed = True
         except BaseException as commit_exc:
-            # Any commit() exception — including real DBAPI commit failures after the server
-            # processed COMMIT (where SQLAlchemy may still report an active transaction) — is
+            # Any commit() exception, including real DBAPI commit failures after the server
+            # processed COMMIT (where SQLAlchemy may still report an active transaction), is
             # ambiguous unless a fresh-session probe positively confirms the restored rows.
             # Never use session.in_transaction() as proof of rollback and never delete
             # installed files merely because probes saw no rows.

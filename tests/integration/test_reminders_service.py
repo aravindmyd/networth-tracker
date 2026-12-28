@@ -208,7 +208,7 @@ async def test_reminder_windows_due_dates_and_kinds(session, monkeypatch):
         by_kind.setdefault(item.kind.value, []).append(item)
     assert len(by_kind["emi"]) == 1
     emi = by_kind["emi"][0]
-    assert emi.title == "EMI in 3 days — EMI #1"
+    assert emi.title == "EMI in 3 days: EMI #1"
     assert emi.due_date == today + timedelta(days=3)
     assert emi.days_until == 3
     assert emi.amount_paise == 200_000
@@ -541,12 +541,12 @@ async def test_emi_catch_up_missed_window_and_overdue_once(session):
         session, household.id, today=TODAY
     )
     by_title = {item.title: item for item in notes}
-    assert set(by_title) == {"Soon — EMI #1", "Overdue — EMI #1"}
-    soon = by_title["Soon — EMI #1"]
+    assert set(by_title) == {"Soon: EMI #1", "Overdue: EMI #1"}
+    soon = by_title["Soon: EMI #1"]
     assert soon.days_until == 2
     assert soon.overdue is False
     assert "due in 2 days" in soon.summary
-    overdue = by_title["Overdue — EMI #1"]
+    overdue = by_title["Overdue: EMI #1"]
     assert overdue.days_until == -2
     assert overdue.overdue is True
     assert "overdue by 2 days" in overdue.summary

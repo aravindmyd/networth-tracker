@@ -1143,7 +1143,7 @@ function MetalPurchasePanel({
     <section className="panel metal-purchase-panel">
       <h2 className="serif">Accumulate {metalName}</h2>
       <p className="panel-intro">
-        Add every purchase — monthly buys, coins or jewellery. Total grams and invested cost
+        Add every purchase: monthly buys, coins or jewellery. Total grams and invested cost
         update from the lots below; current value uses the latest {metalName} rate and XIRR
         uses each purchase date and amount.
       </p>
@@ -1351,7 +1351,7 @@ function RealEstateRatePanel({
       setEffectiveOn(today);
       setNote('');
       onDone(
-        `Rate updated to ${formatInr(parsedRate)}/sq.ft — ${updated.name} valued at ${formatInr(updated.current_value_paise)}.`,
+        `Rate updated to ${formatInr(parsedRate)}/sq.ft: ${updated.name} valued at ${formatInr(updated.current_value_paise)}.`,
       );
     } catch (err) {
       setError(errorMessage(err));
@@ -1923,7 +1923,7 @@ function BusinessPanel({
       if (kind === 'investment') {
         message = `Investment of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel} in ${asset.name}.`;
       } else if (kind === 'profit') {
-        message = `Profit of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel} — ${formatInr(parsed.reinvestedPaise)} reinvested, ${formatInr(parsed.amountPaise - parsed.reinvestedPaise)} taken out.`;
+        message = `Profit of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel}: ${formatInr(parsed.reinvestedPaise)} reinvested, ${formatInr(parsed.amountPaise - parsed.reinvestedPaise)} taken out.`;
       } else {
         message = `Capital withdrawal of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel} from ${asset.name}.`;
       }
@@ -1972,7 +1972,7 @@ function BusinessPanel({
           <div className="stat-strip">
             <div className="stat">
               <div className="stat-fig serif fig">{formatInr(summary.capital_balance_paise)}</div>
-              <p className="stat-caption muted">capital balance — value in net worth</p>
+              <p className="stat-caption muted">capital balance (value in net worth)</p>
             </div>
             <div className="stat">
               <div className="stat-fig serif fig credit">
@@ -1982,11 +1982,11 @@ function BusinessPanel({
             </div>
             <div className="stat">
               <div className="stat-fig serif fig">{summary.xirr_pct ?? '—'}</div>
-              <p className="stat-caption muted">XIRR — annualised, money-weighted</p>
+              <p className="stat-caption muted">XIRR (annualised, money-weighted)</p>
             </div>
             <div className="stat">
               <div className="stat-fig serif fig">{summary.simple_return_pct ?? '—'}</div>
-              <p className="stat-caption muted">simple return — profit ÷ invested</p>
+              <p className="stat-caption muted">simple return (profit ÷ invested)</p>
             </div>
           </div>
           <p className="hint business-tally">
@@ -2063,7 +2063,7 @@ function BusinessPanel({
 
           {memberFilter !== ALL_MEMBERS && memberRow && (
             <p className="hint business-member-summary">
-              <strong>{memberRow.owner ?? 'Unassigned'}</strong> — capital balance{' '}
+              <strong>{memberRow.owner ?? 'Unassigned'}</strong>: capital balance{' '}
               {formatInr(memberRow.capital_balance_paise)} · profit earned{' '}
               {formatInr(memberRow.profit_paise)} · XIRR {memberRow.xirr_pct ?? '—'} · simple
               return {memberRow.simple_return_pct ?? '—'}
@@ -2482,7 +2482,7 @@ function BusinessPanel({
                     editAmountPaise !== null &&
                     editReinvestedPaise !== null
                       ? ` (${formatInr(editAmountPaise)} total profit − ${formatInr(editReinvestedPaise)} reinvested)`
-                      : ' — enter the total profit and reinvested amount.'}
+                      : ': enter the total profit and reinvested amount.'}
                   </p>
                 )}
                 {editError && <ErrorNote message={editError} />}
@@ -2629,7 +2629,7 @@ function BusinessPanel({
                     addAmountPaise !== null &&
                     addReinvestedPaise !== null
                       ? ` (${formatInr(addAmountPaise)} total profit − ${formatInr(addReinvestedPaise)} reinvested)`
-                      : ' — enter the total profit and reinvested amount.'}
+                      : ': enter the total profit and reinvested amount.'}
                   </p>
                 )}
                 {formError && <ErrorNote message={formError} />}
@@ -3157,7 +3157,7 @@ function InvestmentPanel({
             </div>
             <div className="stat">
               <div className="stat-fig serif fig">{summary.xirr_pct ?? '—'}</div>
-              <p className="stat-caption muted">XIRR — annualised, money-weighted</p>
+              <p className="stat-caption muted">XIRR (annualised, money-weighted)</p>
             </div>
           </div>
           <p className="hint business-tally">
@@ -3425,7 +3425,7 @@ function InvestmentPanel({
               <div role="status">
                 <p className="state-note member-ledgers-empty">
                   {memberLedgers.ownership_state === 'unassigned'
-                    ? 'Unassigned — this account has no family-member shares, so there are no member sub-ledgers. The household ledger above still includes it; use Edit asset to allocate ownership shares.'
+                    ? 'Unassigned: this account has no family-member shares, so there are no member sub-ledgers. The household ledger above still includes it; use Edit asset to allocate ownership shares.'
                     : memberLedgers.filtered_owner
                       ? `No member sub-ledger matches “${memberLedgers.filtered_owner}”.`
                       : 'No member sub-ledgers are available for this ownership split.'}
@@ -3522,7 +3522,7 @@ function InvestmentPanel({
                         <div className="stat-fig serif fig">
                           {activeMember.xirr_pct ?? '—'}
                         </div>
-                        <p className="stat-caption muted">XIRR — {memberXirrCaption}</p>
+                        <p className="stat-caption muted">XIRR: {memberXirrCaption}</p>
                       </div>
                     </div>
 
@@ -4504,14 +4504,14 @@ export function EditAssetForm({
   const ownershipComplete =
     singleUnassigned || (!ownershipInvalid && ownershipTotal === 100);
   const ownershipStatusMessage = singleUnassigned
-    ? 'Unassigned — household net worth includes this asset; member views exclude it.'
+    ? 'Unassigned: household net worth includes this asset; member views exclude it.'
     : ownershipInvalid
       ? 'Choose a family member and a whole-number share from 1 to 100 for each row.'
       : ownershipTotal === 100
-        ? 'Total: 100% — fully allocated.'
+        ? 'Total: 100% (fully allocated).'
         : ownershipTotal < 100
-          ? `Total: ${ownershipTotal}% — ${100 - ownershipTotal}% left to allocate.`
-          : `Total: ${ownershipTotal}% — ${ownershipTotal - 100}% over 100%.`;
+          ? `Total: ${ownershipTotal}% (${100 - ownershipTotal}% left to allocate).`
+          : `Total: ${ownershipTotal}% (${ownershipTotal - 100}% over 100%).`;
   const usedOwnerNames = new Set(
     ownerRows
       .map((row) => row.owner.trim().toLowerCase())

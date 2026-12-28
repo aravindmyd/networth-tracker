@@ -57,7 +57,7 @@ export interface AssetSummary {
  * Totals for the summary cards. Unavailable live-priced assets keep their row state but are
  * excluded from value, invested and gain/loss. Available jewellery without a buy price still
  * contributes its live value to Total assets (and 0 to Total invested), but is excluded from
- * gain/loss just like the Assets table/detail row shows `—` instead of a misleading 100% gain.
+ * gain/loss just like the Assets table/detail row shows '-' instead of a misleading 100% gain.
  */
 export function summarizeAssets(assets: Asset[]): AssetSummary {
   let totalValuePaise = 0;
@@ -103,7 +103,7 @@ export interface GainLossCardView {
   hintTone: 'muted';
 }
 
-/** Signed total gain/loss card (never a percentage). Non-active views show — with a hint. */
+/** Signed total gain/loss card (never a percentage). Non-active views show a dash with a hint. */
 export function gainLossCard(assets: Asset[], status: AssetStatusFilter): GainLossCardView {
   const label = 'Total gain / loss';
   if (status !== 'active') {
@@ -200,7 +200,7 @@ function scopeDescription(group: AssetGroup, search: string): string {
 
 /**
  * XIRR card value/tone/hint and the explanatory note for the current Assets filter scope.
- * Loading or error clears the value to — (never leaves a stale filtered XIRR) and non-active
+ * Loading or error clears the value to a dash (never leaves a stale filtered XIRR) and non-active
  * statuses explicitly show that XIRR is available for active assets only.
  */
 export function xirrCardView(input: XirrCardInput): XirrCardView {
@@ -242,7 +242,7 @@ export function xirrCardView(input: XirrCardInput): XirrCardView {
       valueClass: negative ? 'loss' : 'gain',
       tone: negative ? 'red' : 'green',
       hint: `Weighted across ${covered} of ${assetCount} ${assetWord}`,
-      note: `${label} is money-weighted from combined dated cash flows${scopePhrase} — not a simple average of each asset’s XIRR — across ${covered} of ${assetCount} ${scope}.${suffix}`,
+      note: `${label} is money-weighted from combined dated cash flows${scopePhrase} (not a simple average) across ${covered} of ${assetCount} ${scope}.${suffix}`,
     };
   }
 
@@ -259,6 +259,6 @@ export function xirrCardView(input: XirrCardInput): XirrCardView {
   return {
     ...base,
     hint,
-    note: `${label} is money-weighted from combined dated cash flows${scopePhrase} — not a simple average of each asset’s XIRR — across ${covered} of ${assetCount} ${scope}.${suffix}`,
+    note: `${label} is money-weighted from combined dated cash flows${scopePhrase} (not a simple average) across ${covered} of ${assetCount} ${scope}.${suffix}`,
   };
 }

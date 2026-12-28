@@ -184,7 +184,7 @@ interface FilteredXirrParams {
 
 /**
  * Fetch the filtered XIRR for the current scope. The request key is part of the state so a
- * filter change immediately reads as loading (— + Updating…) instead of showing the previous
+ * filter change immediately reads as loading (dash + Updating…) instead of showing the previous
  * group/search result; stale responses are ignored when the effect cleanup runs.
  */
 function useFilteredAssetXirr(params: FilteredXirrParams): {

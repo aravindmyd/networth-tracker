@@ -11,11 +11,9 @@ import { IconInfo } from './icons';
 export const XIRR_HELP_COPY = {
   title: 'Annualised return (XIRR)',
   triggerLabel: 'What is annualised return (XIRR)?',
-  meaning:
-    'Your yearly return rate accounting for the exact dates and amounts of your deposits, withdrawals and current value.',
-  blankReasonLabel: 'Why it can be blank (—):',
-  blankReason:
-    'Needs a purchase date (or dated cash flows) and at least one day of history.',
+  meaning: 'Yearly return based on the dates and amounts of your cash flows.',
+  blankReasonLabel: 'Blank when:',
+  blankReason: 'Purchase date or at least one day of history is missing.',
 } as const;
 
 export interface InfoHintProps {
