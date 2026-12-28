@@ -302,10 +302,7 @@ function HistoryContent({
               </div>
             </div>
             {newestFirst.length === 0 ? (
-              <EmptyState
-                title="No monthly snapshots yet"
-                action={{ label: 'Add snapshot', onClick: onRecordSnapshot }}
-              >
+              <EmptyState title="No monthly snapshots yet">
                 Use Add snapshot to record the current balance sheet for a month.
               </EmptyState>
             ) : (
