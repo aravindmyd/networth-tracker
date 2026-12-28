@@ -33,19 +33,43 @@ export function PageHead({
   back?: { to: string; label: string };
 }) {
   return (
-    <header className="pagehead">
-      <div className="pagehead-text">
-        {back && (
-          <Link to={back.to} className="back-link">
-            <IconChevronLeft size={16} />
-            {back.label}
-          </Link>
-        )}
-        <h1>{title}</h1>
-        {sub && <p className="sub">{sub}</p>}
-      </div>
-      {actions && <div className="pagehead-actions">{actions}</div>}
-    </header>
+    <>
+      <nav className="breadcrumb-row" aria-label="Breadcrumb">
+        <ol>
+          {back ? (
+            <>
+              <li>
+                <Link to={back.to} className="back-link">
+                  <IconChevronLeft size={16} />
+                  {back.label}
+                </Link>
+              </li>
+              <li className="breadcrumb-current" aria-current="page">
+                {title}
+              </li>
+            </>
+          ) : (
+            <>
+              <li>
+                <Link to="/" className="breadcrumb-link">
+                  Home
+                </Link>
+              </li>
+              <li className="breadcrumb-current" aria-current="page">
+                {title}
+              </li>
+            </>
+          )}
+        </ol>
+      </nav>
+      <header className="pagehead">
+        <div className="pagehead-text">
+          <h1>{title}</h1>
+          {sub && <p className="sub">{sub}</p>}
+        </div>
+        {actions && <div className="pagehead-actions">{actions}</div>}
+      </header>
+    </>
   );
 }
 
@@ -412,6 +436,8 @@ export function ActionMenu({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
         setOpen(false);
         buttonRef.current?.focus();
       }
@@ -433,7 +459,7 @@ export function ActionMenu({
       setOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', close);
     window.addEventListener('scroll', onScroll, true);
     const focusFrame = window.requestAnimationFrame(() => {
@@ -444,7 +470,7 @@ export function ActionMenu({
     return () => {
       window.cancelAnimationFrame(focusFrame);
       document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', close);
       window.removeEventListener('scroll', onScroll, true);
     };

@@ -22,7 +22,10 @@ test('desktop shows only the file picker when no camera is available', async ({ 
   const asset = (await assetResponse.json()) as { id: number };
 
   await page.goto(`/assets/${asset.id}`);
-  await page.locator('.detail-card', { hasText: 'Media & documents' }).click();
+  await page
+    .getByRole('tablist', { name: 'Asset sections' })
+    .getByRole('tab', { name: 'Documents' })
+    .click();
   await expect(page.getByRole('heading', { name: 'Media & documents' })).toBeVisible();
 
   await expect(page.getByRole('button', { name: 'Choose photos from device' })).toBeVisible();

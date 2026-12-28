@@ -1175,15 +1175,6 @@ select.input:disabled {
 
 /* --- Detail pages (asset & loan) --- */
 
-.detail-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: 48px;
-  row-gap: 28px;
-  align-items: start;
-  padding-top: 44px;
-}
-
 .detail-figure {
   min-width: 0;
 }
@@ -1895,12 +1886,6 @@ select.input:disabled {
 
   .liab-net {
     font-size: 24px;
-  }
-
-  .detail-summary {
-    grid-template-columns: 1fr;
-    column-gap: 0;
-    padding-top: 32px;
   }
 
   .detail-forms {

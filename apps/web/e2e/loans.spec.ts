@@ -18,7 +18,8 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
 }) => {
   const loanName = `E2E Loan ${uniqueSuffix()}`;
   await page.goto('/loans');
-  await expect(page.getByRole('heading', { name: 'Loans' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loans', exact: true })).toBeVisible();
+  const listTitleY = (await page.locator('h1').boundingBox())?.y ?? 0;
   const addLoanButton = page.getByRole('button', { name: 'Add loan' }).first();
   await addLoanButton.click();
   const addDialog = page.getByRole('dialog', { name: 'Add loan' });
@@ -80,11 +81,30 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await page.getByRole('link', { name: loanName, exact: true }).click();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
   await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();
+  const detailTitleY = (await page.locator('h1').boundingBox())?.y ?? 0;
+  expect(Math.abs(detailTitleY - listTitleY)).toBeLessThanOrEqual(1);
   await expect(page.locator('.detail-big')).toBeVisible();
-  await expect(page.locator('.detail-card')).toHaveCount(7);
+  await expect(page.locator('.detail-card')).toHaveCount(0);
+  const loanTabs = page.getByRole('tablist', { name: 'Loan sections' });
+  await expect(loanTabs.getByRole('tab')).toHaveCount(4);
+  const overviewTab = loanTabs.getByRole('tab', { name: 'Overview' });
+  const scheduleTab = loanTabs.getByRole('tab', { name: 'Schedule' });
+  const paymentsTab = loanTabs.getByRole('tab', { name: 'Payments' });
+  const documentsTab = loanTabs.getByRole('tab', { name: 'Documents' });
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: 'Overview' })).toBeVisible();
 
-  const deleteLoanButton = page.getByRole('button', { name: 'Delete loan' });
-  await deleteLoanButton.click();
+  // Edit and delete live in More actions, not as separate header buttons.
+  const pageheadActions = page.locator('.pagehead-actions');
+  await expect(pageheadActions.getByRole('button', { name: 'Edit loan' })).toHaveCount(0);
+  await expect(pageheadActions.getByRole('button', { name: 'Delete loan' })).toHaveCount(0);
+  await expect(pageheadActions.getByRole('button', { name: 'Record payment' })).toBeVisible();
+  const moreActionsButton = page.getByRole('button', { name: 'More actions' });
+  await moreActionsButton.click();
+  const moreItems = page.getByRole('menuitem');
+  await expect(moreItems.last()).toHaveText('Delete loan');
+  await expect(moreItems.last()).toHaveClass(/is-danger/);
+  await page.getByRole('menuitem', { name: 'Delete loan' }).click();
   await expect(
     page.getByRole('heading', { name: `Delete ${loanName} permanently?` }),
   ).toBeFocused();
@@ -92,10 +112,9 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(
     page.getByRole('heading', { name: `Delete ${loanName} permanently?` }),
   ).toHaveCount(0);
-  await expect(deleteLoanButton).toBeFocused();
-
-  // Edit loan is grouped into identity and terms with no ambiguous header Close edit.
-  await page.getByRole('button', { name: 'Edit loan' }).click();
+  await expect(moreActionsButton).toBeFocused();
+  await moreActionsButton.click();
+  await page.getByRole('menuitem', { name: 'Edit loan' }).click();
   await expect(page).toHaveURL(/#edit$/);
   let editDialog = page.getByRole('dialog', { name: 'Edit loan' });
   await expect(editDialog).toBeVisible();
@@ -107,17 +126,65 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(editDialog).toBeHidden();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
   await expect(page.locator('.notice')).toContainText(`${loanName} updated.`);
-  await expect(page.getByText('E2E Bank Updated')).toBeVisible();
+  await expect(page.getByText('E2E Bank Updated', { exact: true })).toBeVisible();
 
-  await page.locator('.detail-card', { hasText: 'Payment schedule' }).click();
+  const loanId = Number(new URL(page.url()).pathname.split('/').pop());
+
+  // Old hash routes open the matching tab.
+  await page.goto(`/loans/${loanId}#schedule`);
+  await expect(scheduleTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: 'Schedule' })).toBeVisible();
+  await page.goto(`/loans/${loanId}#payments`);
+  await expect(paymentsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Payments', exact: true })).toBeVisible();
+  await page.goto(`/loans/${loanId}#documents`);
+  await expect(documentsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(
+    page.getByRole('heading', { name: 'Documents', exact: true, level: 2 }),
+  ).toBeVisible();
+  await page.goto(`/loans/${loanId}#details`);
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Loan details', exact: true })).toBeVisible();
+  await page.goto(`/loans/${loanId}#record-payment`);
+  await expect(paymentsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Record payment' })).toBeVisible();
+  await page.goto(`/loans/${loanId}`);
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+
+  // ArrowRight moves between tabs and keeps the panel labelled by the active tab.
+  await overviewTab.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(scheduleTab).toHaveAttribute('aria-selected', 'true');
+  await expect(scheduleTab).toBeFocused();
+  const schedulePanel = page.getByRole('tabpanel', { name: 'Schedule' });
+  await expect(schedulePanel).toBeVisible();
+  await expect(schedulePanel).toHaveAttribute(
+    'aria-labelledby',
+    (await scheduleTab.getAttribute('id')) ?? '',
+  );
+  await page.keyboard.press('End');
+  await expect(documentsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(documentsTab).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  await expect(overviewTab).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(documentsTab).toHaveAttribute('aria-selected', 'true');
+
+  await scheduleTab.click();
   await expect(page).toHaveURL(/#schedule$/);
+  await expect(page.getByRole('tabpanel', { name: 'Schedule' })).toBeVisible();
   const schedule = page.getByRole('region', { name: 'Payment schedule' });
   await expect(schedule).toBeVisible();
   await expect(schedule.locator('tbody tr')).toHaveCount(12);
 
-  await page.getByRole('button', { name: 'Record payment' }).click();
+  // Recording a payment takes one click from the loan page.
+  let paymentClicks = 0;
+  await page.locator('.pagehead-actions').getByRole('button', { name: 'Record payment' }).click();
+  paymentClicks += 1;
   await expect(page).toHaveURL(/#record-payment$/);
   await expect(page.getByRole('heading', { name: 'Record payment' })).toBeVisible();
+  expect(paymentClicks).toBeLessThanOrEqual(2);
   const paymentTypes = page.getByRole('group', { name: 'Payment type' });
   await expect(paymentTypes.getByRole('button', { name: 'EMI due' })).toHaveAttribute(
     'aria-pressed',
@@ -133,26 +200,30 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(page.locator('.notice').filter({ hasText: /EMI #1/ })).toContainText(
     'marked paid.',
   );
-  await page.getByRole('link', { name: 'Loan overview' }).click();
-  await page.locator('.detail-card', { hasText: 'Payment schedule' }).click();
+  await scheduleTab.click();
   await expect(schedule).toBeVisible();
   await expect(schedule.locator('tbody tr')).toHaveCount(11);
 
-  await page.getByRole('link', { name: 'Loan overview' }).click();
+  await overviewTab.click();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
-  await page.locator('.detail-card', { hasText: 'Prepayment' }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Prepayment' }).click();
   await expect(page).toHaveURL(/#prepayment$/);
-  await page.locator('#prepay-amount').fill('10000');
-  await page.getByRole('button', { name: 'Record prepayment' }).click();
+  const prepaymentDialog = page.getByRole('dialog', { name: 'Prepayment' });
+  await expect(prepaymentDialog).toBeVisible();
+  await prepaymentDialog.locator('#prepay-amount').fill('10000');
+  await prepaymentDialog.getByRole('button', { name: 'Record prepayment' }).click();
   await expect(
     page.locator('.notice').filter({ hasText: 'Prepayment of ₹10,000 recorded.' }),
   ).toBeVisible();
+  await prepaymentDialog.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(prepaymentDialog).toBeHidden();
+  await expect(page).toHaveURL(/\/loans\/\d+$/);
 
-  await page.getByRole('link', { name: 'Loan overview' }).click();
-  await expect(page.locator('.detail-card', { hasText: 'Payments' })).toBeVisible();
-  await page.locator('.detail-card', { hasText: 'Payments' }).click();
+  await paymentsTab.click();
   await expect(page).toHaveURL(/#payments$/);
   await expect(page.getByRole('heading', { name: 'Payments', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Record payment' })).toBeVisible();
   await expect(
     page
       .locator('#payments')
@@ -161,8 +232,9 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   ).toBeVisible();
 
   // After a payment, loan terms are locked and the edit form explains why up front.
-  await page.getByRole('link', { name: 'Loan overview' }).click();
-  await page.getByRole('button', { name: 'Edit loan' }).click();
+  await overviewTab.click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Edit loan' }).click();
   editDialog = page.getByRole('dialog', { name: 'Edit loan' });
   await expect(editDialog).toBeVisible();
   await expect(editDialog.getByRole('heading', { name: 'Loan identity' })).toBeVisible();
@@ -175,7 +247,16 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(editDialog).toBeHidden();
   await expect(page).toHaveURL(/\/loans\/\d+$/);
 
-  const loanId = Number(new URL(page.url()).pathname.split('/').pop());
+  // Delete is only reachable from More actions with danger styling, and keeps its confirmation.
+  await expect(pageheadActions.getByRole('button', { name: 'Delete loan' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'More actions' }).click();
+  const deleteItem = page.getByRole('menuitem', { name: 'Delete loan' });
+  await expect(deleteItem).toHaveClass(/is-danger/);
+  await deleteItem.click();
+  await expect(page.getByRole('heading', { name: `Delete ${loanName} permanently?` })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { name: `Delete ${loanName} permanently?` })).toHaveCount(0);
+
   const payments = await apiGetJson<PaymentRow[]>(page, `/api/v1/loans/${loanId}/payments`);
   expect(payments).toHaveLength(2);
   expect(payments.some((payment) => payment.is_prepayment && payment.amount_paise === 1_000_000)).toBe(

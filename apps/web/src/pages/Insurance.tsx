@@ -33,6 +33,7 @@ import {
   IconEdit,
   IconFileText,
   IconInsurance,
+  IconMoreHorizontal,
   IconPlus,
   IconTrash,
   IconWallet,
@@ -871,25 +872,36 @@ export default function InsurancePage() {
                 </button>
                 <button
                   type="button"
-                  className="btn-outline"
+                  className="btn-quiet"
                   onClick={() => startEdit(selectedPolicy)}
                 >
                   <IconEdit size={16} /> Edit policy
                 </button>
                 <button
                   type="button"
-                  className="btn-outline"
+                  className="btn-quiet"
                   onClick={() => openDocuments(selectedPolicy)}
                 >
                   <IconFileText size={16} /> Documents
                 </button>
-                <button
-                  type="button"
-                  className="btn-danger"
-                  onClick={() => requestDelete(selectedPolicy)}
-                >
-                  <IconTrash size={16} /> Delete policy
-                </button>
+                <ActionMenu
+                  label="More actions"
+                  buttonClassName="btn-quiet"
+                  trigger={
+                    <>
+                      <IconMoreHorizontal size={16} />
+                      <span>More actions</span>
+                    </>
+                  }
+                  actions={[
+                    {
+                      label: 'Delete policy',
+                      icon: <IconTrash size={16} />,
+                      danger: true,
+                      onSelect: () => requestDelete(selectedPolicy),
+                    },
+                  ]}
+                />
               </div>
             </div>
           );

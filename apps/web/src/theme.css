@@ -1533,20 +1533,62 @@ kbd {
   min-width: 0;
 }
 
-.back-link {
+.breadcrumb-row {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin-bottom: var(--space-1);
+}
+
+.breadcrumb-row ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.breadcrumb-row li {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.breadcrumb-row li + li::before {
+  content: '/';
+  margin-right: var(--space-2);
+  color: var(--muted);
+}
+
+.back-link,
+.breadcrumb-link {
   display: inline-flex;
   align-items: center;
   min-height: 36px;
+  margin-bottom: 0;
   gap: var(--space-1);
-  margin-bottom: var(--space-1);
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
   text-decoration: none;
 }
 
-.back-link:hover {
+.back-link:hover,
+.breadcrumb-link:hover {
   color: var(--primary);
+}
+
+.breadcrumb-current {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pagehead h1 {
@@ -5976,6 +6018,7 @@ textarea.input[aria-invalid='true'] {
   }
 
   .back-link,
+  .breadcrumb-link,
   .card-link,
   .lnk-btn {
     min-height: 40px;
@@ -8321,6 +8364,155 @@ a.reminder-row:hover .reminder-title {
   .backup-choice-actions .btn,
   .backup-choice-actions .btn-quiet {
     width: 100%;
+  }
+}
+
+.entity-summary {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
+  align-items: start;
+  padding: var(--space-4) var(--card-pad-x);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.entity-summary .detail-big {
+  margin-top: var(--space-1);
+  font-size: clamp(22px, 2.2vw, 28px);
+}
+
+.entity-summary .detail-sub,
+.entity-summary .detail-change {
+  margin-top: var(--space-2);
+  font-size: 13px;
+}
+
+.entity-summary-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  margin: 0;
+}
+
+.entity-kv-item {
+  min-width: 0;
+}
+
+.entity-kv-item dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.entity-kv-item dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.entity-kv-item dd.num {
+  text-align: left;
+}
+
+.entity-tabs {
+  margin-top: var(--space-4);
+}
+
+.entity-tabs .tab {
+  min-height: 42px;
+}
+
+.entity-tabpanel {
+  min-width: 0;
+}
+
+.entity-tabpanel:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.entity-tabpanel > .panel > h2:focus,
+.entity-tabpanel > .detail-section > h2:focus {
+  outline: none;
+}
+
+.entity-action-panel {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.entity-action-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entity-action-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.entity-action-item-text {
+  min-width: 0;
+}
+
+.entity-action-item-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.entity-action-item-summary {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.entity-subtabs {
+  margin-bottom: var(--space-4);
+}
+
+.entity-edit-panel {
+  margin-top: 0;
+}
+
+.entity-more-actions {
+  gap: 6px;
+}
+
+@media (max-width: 768px) {
+  .entity-summary {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+
+  .entity-summary .detail-big {
+    font-size: clamp(26px, 7.7vw, 30px);
+  }
+
+  .entity-summary-kv {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .entity-action-item {
+    align-items: flex-start;
+    padding: var(--space-3);
   }
 }
 

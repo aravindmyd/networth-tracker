@@ -786,13 +786,14 @@ test('mobile asset and loan detail overviews and focused panels fit 390px', asyn
   await page.goto(`/assets/${asset.id}`);
   await expect(page.getByRole('heading', { name: assetName, exact: true })).toBeVisible();
   await expect(page.locator('.detail-big')).toHaveText('₹1,000');
-  await expect(page.locator('.detail-card')).toHaveCount(5);
+  await expect(page.locator('.detail-card')).toHaveCount(0);
+  await expect(page.getByRole('tablist', { name: 'Asset sections' }).getByRole('tab')).toHaveCount(3);
   await assertNoHorizontalOverflow(page, 'mobile asset detail overview');
-  await page.locator('.detail-card', { hasText: 'Asset details' }).click();
+  await page.getByRole('tab', { name: 'Details' }).click();
   await expect(page).toHaveURL(/#details$/);
   await expect(page.getByRole('heading', { name: 'Asset details' })).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile asset details panel');
-  await page.getByRole('link', { name: 'Asset overview' }).click();
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(page).toHaveURL(new RegExp(`/assets/${asset.id}$`));
   await page.getByRole('button', { name: 'Edit asset' }).click();
   await expect(page.getByRole('heading', { name: 'Edit asset' })).toBeVisible();
@@ -803,13 +804,14 @@ test('mobile asset and loan detail overviews and focused panels fit 390px', asyn
   await page.goto(`/loans/${loan.id}`);
   await expect(page.getByRole('heading', { name: loanName, exact: true })).toBeVisible();
   await expect(page.locator('.detail-big')).toBeVisible();
-  await expect(page.locator('.detail-card')).toHaveCount(7);
+  await expect(page.locator('.detail-card')).toHaveCount(0);
+  await expect(page.getByRole('tablist', { name: 'Loan sections' }).getByRole('tab')).toHaveCount(4);
   await assertNoHorizontalOverflow(page, 'mobile loan detail overview');
-  await page.locator('.detail-card', { hasText: 'Loan details' }).click();
+  await page.goto(`/loans/${loan.id}#details`);
   await expect(page).toHaveURL(/#details$/);
   await expect(page.getByRole('heading', { name: 'Loan details' })).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile loan details panel');
-  await page.getByRole('link', { name: 'Loan overview' }).click();
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(page).toHaveURL(new RegExp(`/loans/${loan.id}$`));
 });
 
@@ -844,7 +846,10 @@ test('mobile camera capture, preview and upload for asset photos and documents',
   const asset = (await assetResponse.json()) as { id: number };
 
   await page.goto(`/assets/${asset.id}`);
-  await page.locator('.detail-card', { hasText: 'Media & documents' }).click();
+  await page
+    .getByRole('tablist', { name: 'Asset sections' })
+    .getByRole('tab', { name: 'Documents' })
+    .click();
   await expect(page.getByRole('heading', { name: 'Media & documents' })).toBeVisible();
 
   const imagesPanel = page.locator(`section[aria-labelledby="asset-images-${asset.id}"]`);
