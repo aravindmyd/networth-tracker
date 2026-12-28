@@ -590,7 +590,7 @@ test('mobile settings overview and backup workspace have no horizontal overflow'
 }) => {
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(11);
   await expect(page.getByLabel('Search settings')).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile settings overview');
   await page.locator('#settings-trigger-owners').click();
@@ -641,7 +641,7 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   const search = page.getByLabel('Search settings');
-  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(11);
 
   const controlledPanels = await page
     .locator('.settings-accordion-trigger')
@@ -654,7 +654,7 @@ test('mobile settings search filters sections and accordion opens with keyboard'
         };
       }),
     );
-  expect(controlledPanels).toHaveLength(10);
+  expect(controlledPanels).toHaveLength(11);
   for (const panel of controlledPanels) {
     expect(panel.controlledId).toBeTruthy();
     expect(panel.targetExists).toBe(true);
@@ -700,7 +700,7 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   await expect(page.locator('.settings-accordion-trigger')).toHaveCount(0);
   await expect(page.getByText('No settings match "no matching setting".')).toBeVisible();
   await search.fill('');
-  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(11);
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
   await trigger.click();
