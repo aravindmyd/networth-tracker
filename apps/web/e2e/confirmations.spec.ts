@@ -77,8 +77,11 @@ test('document removal uses the shared row ConfirmPanel with Escape and focus re
 
   await page.goto(`/assets/${asset.id}`);
   await expect(page.getByRole('heading', { name: assetName, exact: true })).toBeVisible();
-  await page.locator('.detail-card', { hasText: 'Media & documents' }).click();
-  await expect(page).toHaveURL(/#media$/);
+  await page
+    .getByRole('tablist', { name: 'Asset sections' })
+    .getByRole('tab', { name: 'Documents' })
+    .click();
+  await expect(page).toHaveURL(/#documents$/);
   await expect(page.getByRole('heading', { name: 'Media & documents' })).toBeVisible();
 
   const picker = page.locator('input[type="file"][accept*=".txt"]');
@@ -87,6 +90,9 @@ test('document removal uses the shared row ConfirmPanel with Escape and focus re
     mimeType: 'text/plain',
     buffer: Buffer.from('Confirmation panel E2E document.\n'),
   });
+  const documentPreview = page.getByRole('dialog', { name: 'Document preview' });
+  await expect(documentPreview).toBeVisible();
+  await documentPreview.getByRole('button', { name: 'Upload' }).click();
   const row = page.locator('.document-row', { hasText: documentName });
   await expect(row).toBeVisible();
   const removeButton = row.getByRole('button', { name: `Remove ${documentName}` });
@@ -136,6 +142,9 @@ test('policy document sheet stays open when Escape cancels a nested confirmation
     mimeType: 'text/plain',
     buffer: Buffer.from('Nested confirmation E2E document.\n'),
   });
+  const documentPreview = page.getByRole('dialog', { name: 'Document preview' });
+  await expect(documentPreview).toBeVisible();
+  await documentPreview.getByRole('button', { name: 'Upload' }).click();
   const row = sheet.locator('.document-row', { hasText: documentName });
   await expect(row).toBeVisible();
   const removeButton = row.getByRole('button', { name: `Remove ${documentName}` });
