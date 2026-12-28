@@ -46,23 +46,7 @@ jobs:
       - run: npm ci
       - run: npm run check:api:types
       - run: npm run typecheck
-      - run: npm run test:navigation
-      - run: npm run test:sw
-      - run: npm run test:chart
-      - run: npm run test:donut
-      - run: npm run test:realestate
-      - run: npm run test:classes
-      - run: npm run test:ledger
-      - run: npm run test:units
-      - run: npm run test:summary
-      - run: npm run test:deposits
-      - run: npm run test:api
-      - run: npm run test:invite
-      - run: npm run test:fullbackup
-      - run: npm run test:settings
-      - run: npm run test:details
-      - run: npm run test:editforms
-      - run: npm run test:pwamobile
+      - run: npm test
       - run: npm run build
 
   package:
