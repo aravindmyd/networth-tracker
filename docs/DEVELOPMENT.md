@@ -621,10 +621,10 @@ publish only `main` + `sha-*`; use `WT_VERSION=main` to opt into unreleased buil
 
 1. Create or confirm the **public** Docker Hub repository `aravindmdy/wealth-tracker`
    (the first successful push can auto-create it; verify it is public).
-2. Create a Docker Hub personal access token for that repository with push permission:
-   **Read & Write** (or `Read, Write, Delete` where scopes are split, so existing `latest`/tag
-   references can be overwritten). Metadata sync uses the same API permission. No
-   account/admin scope is required.
+2. Create a Docker Hub personal access token for that repository: **Read & Write** is enough
+   for image push only, while **Read, Write, Delete** is required for automated repository
+   metadata sync (the PATCH API returns HTTP 403 without Delete scope). No account/admin
+   scope is required.
 3. In GitHub **Settings → Secrets and variables → Actions**, add `DOCKERHUB_USERNAME`
    (`aravindmdy`) as a repository secret or variable and `DOCKERHUB_TOKEN` (the token) as a
    repository secret. Never commit these values, echo them, or put them in `if:` expressions.
