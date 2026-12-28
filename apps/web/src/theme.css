@@ -1794,7 +1794,7 @@ kbd {
 
 .stat-card {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
   min-width: 0;
   min-height: 0;
@@ -1812,6 +1812,12 @@ kbd {
   width: 36px;
   height: 36px;
   border-radius: 8px;
+}
+
+.stat-card-icon svg,
+.summary-icon svg,
+.attention-empty-icon svg {
+  display: block;
 }
 
 .stat-card-blue .stat-card-icon {
@@ -1895,7 +1901,6 @@ kbd {
 
 .dash-stats > .stat-card-networth {
   grid-column: 1 / -1;
-  align-items: flex-start;
   background: var(--surface-blue);
   border-color: #dceafb;
 }
@@ -1906,8 +1911,8 @@ kbd {
 }
 
 .stat-card-networth .stat-card-label {
-  color: var(--primary-dark);
-  font-weight: 600;
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .stat-card-networth .stat-card-value {
