@@ -20,6 +20,7 @@ from sqlalchemy import (
     ForeignKey,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     false,
     func,
@@ -601,4 +602,28 @@ class BusinessTransaction(Base):
     amount_paise: Mapped[int] = mapped_column(BigInteger)
     reinvested_paise: Mapped[int] = mapped_column(BigInteger, default=0)  # profit entries only
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class IdempotencyKey(Base):
+    """Stored response for safe replay of unsafe API requests with Idempotency-Key."""
+
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint(
+            "household_id",
+            "key",
+            name="uq_idempotency_keys_household_key",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    key: Mapped[str] = mapped_column(String(200))
+    method: Mapped[str] = mapped_column(String(10))
+    path: Mapped[str] = mapped_column(String(255))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    status_code: Mapped[int]
+    response_body: Mapped[str] = mapped_column(Text)
+    media_type: Mapped[str] = mapped_column(String(100), default="application/json")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
