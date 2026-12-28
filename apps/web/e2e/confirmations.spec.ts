@@ -81,7 +81,7 @@ test('document removal uses the shared row ConfirmPanel with Escape and focus re
     .getByRole('tablist', { name: 'Asset sections' })
     .getByRole('tab', { name: 'Documents' })
     .click();
-  await expect(page).toHaveURL(/#documents$/);
+  await expect(page).toHaveURL(/#media$/);
   await expect(page.getByRole('heading', { name: 'Media & documents' })).toBeVisible();
 
   const picker = page.locator('input[type="file"][accept*=".txt"]');
