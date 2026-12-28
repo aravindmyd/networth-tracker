@@ -888,6 +888,32 @@ export const api = {
   createSnapshot: (body: OpenApi.SnapshotCreate) =>
     request<Snapshot>('/history/snapshots', { method: 'POST', body }),
   listActivity: (limit = 50) => request<Activity[]>(`/activity?limit=${limit}`),
+  listActivityPage: (params: {
+    limit?: number;
+    entity_type?: string;
+    entity_id?: number;
+    actor?: string;
+    source?: string;
+    q?: string;
+    date_from?: string;
+    date_to?: string;
+    cursor?: string;
+  } = {}) => {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    if (params.entity_type) query.set('entity_type', params.entity_type);
+    if (params.entity_id !== undefined) query.set('entity_id', String(params.entity_id));
+    if (params.actor) query.set('actor', params.actor);
+    if (params.source) query.set('source', params.source);
+    if (params.q) query.set('q', params.q);
+    if (params.date_from) query.set('date_from', params.date_from);
+    if (params.date_to) query.set('date_to', params.date_to);
+    if (params.cursor) query.set('cursor', params.cursor);
+    const qs = query.toString();
+    return request<{ items: Activity[]; next_cursor: string | null }>(
+      `/activity/page${qs ? `?${qs}` : ''}`,
+    );
+  },
   listUpcoming: (days?: number) => {
     const query = days === undefined ? '' : `?days=${days}`;
     return request<UpcomingItem[]>(`/upcoming${query}`);
