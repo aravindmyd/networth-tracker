@@ -57,10 +57,18 @@ test('upcomingDueLabel formats singular, plural, today and tomorrow', () => {
   assert.equal(upcomingDueLabel({ days_until: 14 }), 'Due in 14 days');
 });
 
-test('upcomingHref links to loan, insurance policy, or asset detail', () => {
+test('upcomingHref links to loan, insurance policy, asset detail, or credit cards', () => {
   assert.equal(upcomingHref({ loan_id: 42, policy_id: null }), '/loans/42');
   assert.equal(upcomingHref({ loan_id: null, policy_id: 9 }), '/insurance');
   assert.equal(upcomingHref({ loan_id: null, policy_id: null, asset_id: 7 }), '/assets/7');
+  assert.equal(
+    upcomingHref({ loan_id: null, policy_id: null, credit_card_id: 3 }),
+    '/credit-cards',
+  );
+  assert.equal(
+    upcomingHref({ loan_id: null, policy_id: null, kind: 'credit_card_bill' }),
+    '/credit-cards',
+  );
   assert.equal(upcomingHref({ loan_id: null, policy_id: null }), null);
 });
 

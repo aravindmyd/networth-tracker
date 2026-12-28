@@ -1836,6 +1836,11 @@ kbd {
   color: var(--positive);
 }
 
+.stat-card-amber .stat-card-icon {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .stat-card-neutral .stat-card-icon {
   background: var(--surface-soft);
   color: var(--muted);
@@ -9213,7 +9218,7 @@ a.reminder-row:hover .reminder-title {
   }
 
   .cc-split-chip {
-    min-height: 32px;
+    min-height: 2.5rem;
   }
 
   .cc-split-editor-grid {

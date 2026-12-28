@@ -30,6 +30,9 @@ function reminderHref(item: ReminderNotification): string | null {
   if (item.loan_id !== null) return `/loans/${item.loan_id}`;
   if (item.policy_id !== null) return '/insurance';
   if (item.asset_id !== null) return `/assets/${item.asset_id}`;
+  if (item.kind === 'credit_card_bill' || item.credit_card_id !== null) {
+    return '/credit-cards';
+  }
   return null;
 }
 

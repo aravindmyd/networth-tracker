@@ -159,7 +159,7 @@ export function StatCard({
   value: ReactNode;
   hint?: ReactNode;
   icon: ReactNode;
-  tone?: 'blue' | 'red' | 'green' | 'neutral';
+  tone?: 'blue' | 'red' | 'green' | 'amber' | 'neutral';
   hintTone?: 'positive' | 'negative' | 'muted';
   className?: string;
 }) {
