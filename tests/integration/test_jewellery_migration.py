@@ -12,7 +12,7 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "b6d1f4a9c8e2"
-CURRENT_HEAD = "d4f7b2e5a8c1"
+CURRENT_HEAD = "e7c4a9b2f1d6"
 
 
 def _config() -> Config:
