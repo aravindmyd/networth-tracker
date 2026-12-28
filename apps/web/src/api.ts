@@ -670,7 +670,37 @@ export const api = {
   addValuation: (id: number, body: ValuationInput) =>
     request<{ id: number; value_paise: number }>(`/assets/${id}/valuations`, { method: 'POST', body }),
   disposeAsset: (id: number, body: DisposalInput) =>
-    request<{ id: number; cost_basis_paise: number }>(`/assets/${id}/disposals`, { method: 'POST', body }),
+    request<{
+      id: number;
+      cost_basis_paise: number;
+      quantity_sold?: string | null;
+      remaining_quantity?: string | null;
+      realised_gain_paise?: number;
+      status?: string;
+    }>(`/assets/${id}/disposals`, { method: 'POST', body }),
+  listCashTransactions: (
+    assetId: number,
+    params: { kind?: string; date_from?: string; date_to?: string } = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (params.kind) query.set('kind', params.kind);
+    if (params.date_from) query.set('date_from', params.date_from);
+    if (params.date_to) query.set('date_to', params.date_to);
+    const qs = query.toString();
+    return request<OpenApi.CashLedgerSummaryOut>(
+      `/assets/${assetId}/cash-transactions${qs ? `?${qs}` : ''}`,
+    );
+  },
+  addCashTransaction: (assetId: number, body: OpenApi.CashTransactionCreate) =>
+    request<OpenApi.CashTransactionOut>(`/assets/${assetId}/cash-transactions`, {
+      method: 'POST',
+      body,
+    }),
+  deleteCashTransaction: (assetId: number, entryId: number) =>
+    request<{ deleted: boolean; balance_paise: number }>(
+      `/assets/${assetId}/cash-transactions/${entryId}`,
+      { method: 'DELETE' },
+    ),
   addMetalPurchase: (id: number, body: MetalPurchaseInput) =>
     request<Asset>(`/assets/${id}/metal-purchases`, { method: 'POST', body }),
   removeMetalPurchase: (id: number, purchaseId: number) =>
