@@ -414,3 +414,15 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
   neutral text (not red). Never use colour as the only signal; include an arrow, sign or label.
 - Do not wrap whole sections in shadows or gradients. Only floating layers (menus, dialogs,
   popovers, FAB) use elevation to separate them from the page.
+
+## CSS layers and component primitives
+
+- **Stylesheet boundary:** `apps/web/src/theme.css` is the single source of truth for new styles, design tokens, and responsive rules. `apps/web/src/styles.css` holds only remaining legacy base rules not yet migrated (shrunk from 2,112 to 899 lines via #279 and #288). `tests/designTokens.test.mjs` enforces a `<= 920` line budget on `styles.css` so no new rules land there.
+- **Canonical primitives:**
+  - `StatCard` (`.stat-card`): Top-aligned (`align-items: flex-start`) so sibling titles, values, and icon boxes share one horizontal baseline regardless of optional hint lines. Hero Net worth card uses centered alignment.
+  - `Card` / `Panel` (`.card`, `.panel`): Use `--radius`, `--card-pad-y`, `--card-pad-x`, and `--border` tokens.
+  - `Sheet` / `FormPanel`: Side sheet on desktop, full-height sheet on mobile, sticky action footer.
+  - `ConfirmPanel`: Single inline confirmation pattern with Escape cancellation and focus restoration (guarded by `tests/copyConsistency.test.mjs`).
+  - `Table` (`.data-table`): Keep `<td>` as `display: table-cell` (never `display: flex` on `.cell-actions`) so row borders stay aligned across all columns.
+  - `Tabs` (`.tabs`, pill variant), `EmptyState`, and `Notice` / `ErrorNote`.
+- **Icon tone convention:** Neutral metrics and active counts use `blue`; liabilities, outstanding balances, losses, and overdue items use `red`; positive gains, returns, and healthy statuses use `green`.
