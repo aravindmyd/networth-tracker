@@ -18,6 +18,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -728,3 +729,70 @@ class CreditCardBillSplit(Base):
     amount_paise: Mapped[int] = mapped_column(BigInteger)
     reimbursed: Mapped[bool] = mapped_column(Boolean, default=False)
     note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class ExpenseCategory(Base):
+    """Household-scoped spending category mapped to a Money Flow bucket."""
+
+    __tablename__ = "expense_categories"
+    __table_args__ = (
+        Index(
+            "uq_expense_categories_household_lower_name",
+            "household_id",
+            text("lower(name)"),
+            unique=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    bucket: Mapped[str] = mapped_column(String(20))  # needs/wants/loan/investment/excluded
+    color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    monthly_budget_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+class Expense(Base):
+    """Day-to-day household expense entry for Money Flow tracking."""
+
+    __tablename__ = "expenses"
+    __table_args__ = (
+        Index(
+            "uq_expenses_household_source_external_ref",
+            "household_id",
+            "source",
+            "external_ref",
+            unique=True,
+            postgresql_where=text("external_ref IS NOT NULL"),
+            sqlite_where=text("external_ref IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    on: Mapped[date] = mapped_column(Date, index=True)
+    label: Mapped[str] = mapped_column(String(200))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("expense_categories.id"), nullable=True, index=True
+    )
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    payment_method: Mapped[str] = mapped_column(
+        String(20), default="upi", server_default=text("'upi'")
+    )
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    credit_card_id: Mapped[int | None] = mapped_column(
+        ForeignKey("credit_cards.id"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source: Mapped[str] = mapped_column(
+        String(20), default="web", server_default=text("'web'")
+    )
+    external_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
