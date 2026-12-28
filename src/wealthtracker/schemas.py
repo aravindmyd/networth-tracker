@@ -1410,3 +1410,128 @@ class CashTransactionOut(BaseModel):
 class CashLedgerSummaryOut(BaseModel):
     balance_paise: int
     entries: list[CashTransactionOut]
+
+
+# --- Credit cards ---
+
+
+CreditCardStatus = Literal["active", "closed"]
+CreditCardBillStatus = Literal["unpaid", "partial", "paid"]
+
+
+class CreditCardCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    issuer: str | None = Field(default=None, max_length=80)
+    last4: str | None = Field(default=None, max_length=4)
+    owner: str | None = Field(default=None, max_length=80)
+    credit_limit_paise: int | None = Field(default=None, ge=0)
+    statement_day: int | None = Field(default=None, ge=1, le=31)
+    due_day: int = Field(ge=1, le=31)
+    annual_fee_paise: int = Field(default=0, ge=0)
+    fee_waiver_spend_paise: int | None = Field(default=None, ge=0)
+    fee_renewal_month: int | None = Field(default=None, ge=1, le=12)
+    statement_password: str | None = Field(default=None, max_length=256)
+    notes: str | None = Field(default=None, max_length=500)
+    status: CreditCardStatus = "active"
+
+
+class CreditCardUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    issuer: str | None = Field(default=None, max_length=80)
+    last4: str | None = Field(default=None, max_length=4)
+    owner: str | None = Field(default=None, max_length=80)
+    credit_limit_paise: int | None = Field(default=None, ge=0)
+    statement_day: int | None = Field(default=None, ge=1, le=31)
+    due_day: int | None = Field(default=None, ge=1, le=31)
+    annual_fee_paise: int | None = Field(default=None, ge=0)
+    fee_waiver_spend_paise: int | None = Field(default=None, ge=0)
+    fee_renewal_month: int | None = Field(default=None, ge=1, le=12)
+    statement_password: str | None = Field(default=None, max_length=256)
+    notes: str | None = Field(default=None, max_length=500)
+    status: CreditCardStatus | None = None
+
+
+class CreditCardOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    household_id: int
+    name: str
+    issuer: str | None = None
+    last4: str | None = None
+    owner: str | None = None
+    credit_limit_paise: int | None = None
+    statement_day: int | None = None
+    due_day: int
+    annual_fee_paise: int
+    fee_waiver_spend_paise: int | None = None
+    fee_renewal_month: int | None = None
+    has_statement_password: bool
+    notes: str | None = None
+    status: str
+    created_at: datetime
+
+
+class CreditCardStatementPasswordOut(BaseModel):
+    statement_password: str | None = None
+
+
+class CreditCardBillSplitIn(BaseModel):
+    member_label: str = Field(min_length=1, max_length=80)
+    amount_paise: int = Field(gt=0)
+    reimbursed: bool = False
+    note: str | None = Field(default=None, max_length=200)
+
+
+class CreditCardBillSplitUpdate(BaseModel):
+    reimbursed: bool
+
+
+class CreditCardBillSplitOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    bill_id: int
+    member_label: str
+    amount_paise: int
+    reimbursed: bool
+    note: str | None = None
+
+
+class CreditCardBillUpsert(BaseModel):
+    statement_date: date | None = None
+    due_date: date | None = None
+    statement_amount_paise: int = Field(ge=0)
+    paid_amount_paise: int | None = Field(default=None, ge=0)
+    paid_on: date | None = None
+    paid_via_app: str | None = Field(default=None, max_length=80)
+    paid_from_asset_id: int | None = None
+    status: CreditCardBillStatus | None = None
+    note: str | None = Field(default=None, max_length=500)
+    splits: list[CreditCardBillSplitIn] = Field(default_factory=list)
+
+
+class CreditCardBillMarkPaid(BaseModel):
+    paid_amount_paise: int = Field(ge=0)
+    paid_on: date | None = None
+    paid_via_app: str | None = Field(default=None, max_length=80)
+    paid_from_asset_id: int | None = None
+
+
+class CreditCardBillOut(BaseModel):
+    id: int
+    household_id: int
+    credit_card_id: int
+    billing_month: str
+    statement_date: date | None = None
+    due_date: date
+    statement_amount_paise: int
+    paid_amount_paise: int
+    paid_on: date | None = None
+    paid_via_app: str | None = None
+    paid_from_asset_id: int | None = None
+    status: str
+    note: str | None = None
+    own_pocket_paise: int
+    splits: list[CreditCardBillSplitOut]
+    created_at: datetime
