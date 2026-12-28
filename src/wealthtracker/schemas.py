@@ -640,6 +640,11 @@ class ActivityOut(BaseModel):
     entity_id: int | None
 
 
+class ActivityPageOut(BaseModel):
+    items: list[ActivityOut]
+    next_cursor: str | None = None
+
+
 # --- Metal rates ---
 
 

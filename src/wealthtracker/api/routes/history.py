@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_household, get_session
 from wealthtracker.models import ActivityEvent, MonthlySnapshot
-from wealthtracker.schemas import ActivityOut, SnapshotCreate, SnapshotOut
+from wealthtracker.schemas import ActivityOut, ActivityPageOut, SnapshotCreate, SnapshotOut
 from wealthtracker.services import history as history_service
 
 router = APIRouter(prefix="/api/v1", tags=["history"])
@@ -37,9 +39,58 @@ async def list_activity(
     limit: int = 50,
     entity_type: str | None = None,
     entity_id: int | None = None,
+    actor: str | None = None,
+    source: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    cursor: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[ActivityEvent]:
     return await history_service.list_activity(
-        session, household_id, limit=limit, entity_type=entity_type, entity_id=entity_id
+        session,
+        household_id,
+        limit=limit,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        actor=actor,
+        source=source,
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        cursor=cursor,
+    )
+
+
+@router.get("/activity/page", response_model=ActivityPageOut)
+async def list_activity_page(
+    limit: int = 50,
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    actor: str | None = None,
+    source: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    cursor: str | None = None,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> ActivityPageOut:
+    items, next_cursor = await history_service.list_activity_page(
+        session,
+        household_id,
+        limit=limit,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        actor=actor,
+        source=source,
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        cursor=cursor,
+    )
+    return ActivityPageOut(
+        items=[ActivityOut.model_validate(item) for item in items],
+        next_cursor=next_cursor,
     )

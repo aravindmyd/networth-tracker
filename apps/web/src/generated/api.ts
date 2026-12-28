@@ -28,6 +28,17 @@ export interface ActivityOut {
   summary: string;
 }
 
+/** ActivityPageOut */
+export interface ActivityPageOut {
+  /** Items */
+  items: ActivityOut[];
+  /**
+   * Next Cursor
+   * @default null
+   */
+  next_cursor?: string | null;
+}
+
 /** AgentTokenCreate */
 export interface AgentTokenCreate {
   /** Name */

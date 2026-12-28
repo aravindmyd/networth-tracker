@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+import base64
+import json
+from datetime import UTC, date, datetime, timedelta
+
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import business_today
@@ -13,15 +17,48 @@ from wealthtracker.services.errors import DomainError
 from wealthtracker.services.income import validate_month
 
 
-async def list_activity(
-    session: AsyncSession,
+def encode_activity_cursor(occurred_at: datetime, event_id: int) -> str:
+    """Encode an opaque keyset cursor for the activity feed."""
+    ts = occurred_at.astimezone(UTC) if occurred_at.tzinfo else occurred_at.replace(tzinfo=UTC)
+    payload = json.dumps({"t": ts.isoformat(), "id": event_id}, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(payload).decode().rstrip("=")
+
+
+def decode_activity_cursor(cursor: str) -> tuple[datetime, int]:
+    """Decode an opaque activity cursor, raising DomainError when invalid."""
+    raw = cursor.strip()
+    if not raw:
+        raise DomainError("invalid cursor")
+    padded = raw + "=" * (-len(raw) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(padded).decode())
+        if not isinstance(data, dict) or "t" not in data or "id" not in data:
+            raise ValueError("missing cursor keys")
+        event_id = data["id"]
+        if not isinstance(event_id, int) or isinstance(event_id, bool) or event_id <= 0:
+            raise ValueError("invalid cursor id")
+        ts = datetime.fromisoformat(str(data["t"]))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=UTC)
+        return ts, event_id
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise DomainError("invalid cursor") from exc
+
+
+def _build_activity_query(
     household_id: int,
     *,
-    limit: int = 50,
     entity_type: str | None = None,
     entity_id: int | None = None,
-) -> list[ActivityEvent]:
-    bounded = min(max(limit, 1), 200)
+    actor: str | None = None,
+    source: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    cursor: str | None = None,
+):
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise DomainError("date_from must be on or before date_to")
     query = select(ActivityEvent).where(
         ActivityEvent.household_id == household_id,
         ~ActivityEvent.action.like("reminder.%"),
@@ -31,8 +68,96 @@ async def list_activity(
         query = query.where(ActivityEvent.entity_type == entity_type)
     if entity_id is not None:
         query = query.where(ActivityEvent.entity_id == entity_id)
-    query = query.order_by(ActivityEvent.occurred_at.desc(), ActivityEvent.id.desc()).limit(bounded)
+    if actor is not None and actor.strip():
+        query = query.where(ActivityEvent.actor == actor.strip())
+    if source is not None and source.strip():
+        query = query.where(ActivityEvent.source == source.strip())
+    if q is not None and q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.where(
+            or_(ActivityEvent.summary.ilike(pattern), ActivityEvent.action.ilike(pattern))
+        )
+    if date_from is not None:
+        start = datetime(date_from.year, date_from.month, date_from.day, tzinfo=UTC)
+        query = query.where(ActivityEvent.occurred_at >= start)
+    if date_to is not None:
+        end_exclusive = datetime(date_to.year, date_to.month, date_to.day, tzinfo=UTC) + timedelta(
+            days=1
+        )
+        query = query.where(ActivityEvent.occurred_at < end_exclusive)
+    if cursor is not None and cursor.strip():
+        cursor_ts, cursor_id = decode_activity_cursor(cursor)
+        query = query.where(
+            or_(
+                ActivityEvent.occurred_at < cursor_ts,
+                and_(ActivityEvent.occurred_at == cursor_ts, ActivityEvent.id < cursor_id),
+            )
+        )
+    return query.order_by(ActivityEvent.occurred_at.desc(), ActivityEvent.id.desc())
+
+
+async def list_activity(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    limit: int = 50,
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    actor: str | None = None,
+    source: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    cursor: str | None = None,
+) -> list[ActivityEvent]:
+    bounded = min(max(limit, 1), 200)
+    query = _build_activity_query(
+        household_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        actor=actor,
+        source=source,
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        cursor=cursor,
+    ).limit(bounded)
     return list((await session.execute(query)).scalars().all())
+
+
+async def list_activity_page(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    limit: int = 50,
+    entity_type: str | None = None,
+    entity_id: int | None = None,
+    actor: str | None = None,
+    source: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    cursor: str | None = None,
+) -> tuple[list[ActivityEvent], str | None]:
+    bounded = min(max(limit, 1), 200)
+    query = _build_activity_query(
+        household_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        actor=actor,
+        source=source,
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        cursor=cursor,
+    ).limit(bounded + 1)
+    rows = list((await session.execute(query)).scalars().all())
+    next_cursor: str | None = None
+    if len(rows) > bounded:
+        rows = rows[:bounded]
+        last = rows[-1]
+        next_cursor = encode_activity_cursor(last.occurred_at, last.id)
+    return rows, next_cursor
 
 
 async def list_snapshots(session: AsyncSession, household_id: int) -> list[MonthlySnapshot]:
