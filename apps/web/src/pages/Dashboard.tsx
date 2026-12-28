@@ -351,9 +351,11 @@ function DashboardContent({
           hint={
             assetsChange.hint ? (
               <span title={assetsChange.title}>{assetsChange.hint}</span>
-            ) : undefined
+            ) : (
+              `${nw.asset_count} active ${nw.asset_count === 1 ? 'asset' : 'assets'}`
+            )
           }
-          hintTone={assetsChange.hintTone}
+          hintTone={assetsChange.hint ? assetsChange.hintTone : 'muted'}
           icon={<IconAssets size={20} />}
           tone="blue"
         />
@@ -368,9 +370,13 @@ function DashboardContent({
           hint={
             liabilitiesChange.hint ? (
               <span title={liabilitiesChange.title}>{liabilitiesChange.hint}</span>
-            ) : undefined
+            ) : activeLoans.length > 0 ? (
+              `${activeLoans.length} active ${activeLoans.length === 1 ? 'loan' : 'loans'}`
+            ) : (
+              'No active loans'
+            )
           }
-          hintTone={liabilitiesChange.hintTone}
+          hintTone={liabilitiesChange.hint ? liabilitiesChange.hintTone : 'muted'}
           icon={<IconCreditCard size={20} />}
           tone="red"
         />
@@ -380,9 +386,11 @@ function DashboardContent({
           hint={
             investedChange.hint ? (
               <span title={investedChange.title}>{investedChange.hint}</span>
-            ) : undefined
+            ) : (
+              'Total cost basis'
+            )
           }
-          hintTone={investedChange.hintTone}
+          hintTone={investedChange.hint ? investedChange.hintTone : 'muted'}
           icon={<IconTrendingUp size={20} />}
           tone="blue"
         />
