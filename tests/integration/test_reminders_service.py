@@ -15,6 +15,8 @@ from wealthtracker.config import Settings
 from wealthtracker.models import (
     ActivityEvent,
     Asset,
+    CreditCard,
+    CreditCardBill,
     Household,
     InsurancePolicy,
     Loan,
@@ -885,3 +887,136 @@ async def test_reminder_job_wrapper_never_raises(session, monkeypatch):
 
     monkeypatch.setattr(scheduler_module, "Settings", BrokenSettings)
     await scheduler_module.run_reminders()
+
+
+async def test_credit_card_bill_reminders_notifications_digest_and_clearing(session):
+    household = await add_household(session, name="Card household", email="cards@example.com")
+    other_household = await add_household(session, name="Other household", email="other@example.com")
+
+    card = CreditCard(
+        household_id=household.id,
+        name="Everyday card",
+        due_day=15,
+        status="active",
+    )
+    session.add(card)
+    await session.flush()
+
+    overdue_bill = CreditCardBill(
+        household_id=household.id,
+        credit_card_id=card.id,
+        billing_month="2025-12",
+        due_date=TODAY - timedelta(days=2),
+        statement_amount_paise=600_000,
+        paid_amount_paise=200_000,
+        status="partial",
+    )
+    due_today_bill = CreditCardBill(
+        household_id=household.id,
+        credit_card_id=card.id,
+        billing_month="2026-01",
+        due_date=TODAY,
+        statement_amount_paise=350_000,
+        paid_amount_paise=0,
+        status="unpaid",
+    )
+    week_bill = CreditCardBill(
+        household_id=household.id,
+        credit_card_id=card.id,
+        billing_month="2026-02",
+        due_date=TODAY + timedelta(days=7),
+        statement_amount_paise=450_000,
+        paid_amount_paise=0,
+        status="unpaid",
+    )
+    month_bill = CreditCardBill(
+        household_id=household.id,
+        credit_card_id=card.id,
+        billing_month="2026-03",
+        due_date=TODAY + timedelta(days=30),
+        statement_amount_paise=250_000,
+        paid_amount_paise=0,
+        status="unpaid",
+    )
+    zero_bill = CreditCardBill(
+        household_id=household.id,
+        credit_card_id=card.id,
+        billing_month="2025-11",
+        due_date=TODAY - timedelta(days=5),
+        statement_amount_paise=0,
+        paid_amount_paise=0,
+        status="unpaid",
+    )
+    paid_bill = CreditCardBill(
+        household_id=household.id,
+        credit_card_id=card.id,
+        billing_month="2025-10",
+        due_date=TODAY - timedelta(days=10),
+        statement_amount_paise=500_000,
+        paid_amount_paise=500_000,
+        status="paid",
+    )
+    session.add_all([overdue_bill, due_today_bill, week_bill, month_bill, zero_bill, paid_bill])
+    await session.commit()
+
+    captured_emails: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_emails.append(json.loads(request.content.decode()))
+        return httpx.Response(200, json={"id": "msg_cc"})
+
+    email_settings = settings(
+        email_api_key="test-key",
+        email_api_url="https://example.test/emails",
+        email_from="alerts@example.test",
+    )
+    summary = await reminders_service.run_daily_reminders(
+        session,
+        email_settings,
+        today=TODAY,
+        transport=httpx.MockTransport(handler),
+    )
+    assert summary.reminders_created == 4
+    assert summary.emails_sent == 1
+    assert len(captured_emails) == 1
+    assert captured_emails[0]["to"] == ["cards@example.com"]
+    digest_body = captured_emails[0]["text"]
+    assert "Everyday card: Bill 2025-12 overdue by 2 days" in digest_body
+    assert "₹4,000" in digest_body  # remaining amount 600_000 - 200_000
+    assert "Everyday card: Bill 2026-01 due today" in digest_body
+    assert "Everyday card: Bill 2026-02 due in 7 days" in digest_body
+    assert "Everyday card: Bill 2026-03 due in 30 days" in digest_body
+    assert "2025-11" not in digest_body
+    assert "2025-10" not in digest_body
+
+    # Dedupe: running again on the same day creates no duplicate reminders or emails.
+    rerun = await reminders_service.run_daily_reminders(
+        session,
+        email_settings,
+        today=TODAY,
+        transport=httpx.MockTransport(handler),
+    )
+    assert rerun.reminders_created == 0
+    assert rerun.emails_sent == 0
+
+    # Notifications surface all 4 active bills for this household and none for the other.
+    notifs = await reminders_service.list_notifications(session, household.id, today=TODAY)
+    assert {n.source_id for n in notifs} == {
+        overdue_bill.id,
+        due_today_bill.id,
+        week_bill.id,
+        month_bill.id,
+    }
+    assert all(n.kind.value == "credit_card_bill" and n.credit_card_id == card.id for n in notifs)
+    assert await reminders_service.list_notifications(session, other_household.id, today=TODAY) == []
+
+    # Marking a bill paid clears it immediately from notifications.
+    overdue_bill.status = "paid"
+    overdue_bill.paid_amount_paise = overdue_bill.statement_amount_paise
+    await session.commit()
+    after_paid = await reminders_service.list_notifications(session, household.id, today=TODAY)
+    assert {n.source_id for n in after_paid} == {
+        due_today_bill.id,
+        week_bill.id,
+        month_bill.id,
+    }

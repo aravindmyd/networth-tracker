@@ -191,6 +191,14 @@ test('notificationItemKey matches backend kind:entity_type:entity_id:due_date fo
     }),
     'valuation:asset:4:none',
   );
+  assert.equal(
+    notificationItemKey({
+      kind: 'credit_card_bill',
+      source_id: 15,
+      due_date: '2027-01-20',
+    }),
+    'credit_card_bill:credit_card_bill:15:2027-01-20',
+  );
 });
 
 test('filterDismissedUpcoming removes dismissed keys and keeps rescheduled due dates', () => {

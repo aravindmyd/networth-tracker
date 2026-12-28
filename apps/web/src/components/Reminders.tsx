@@ -14,13 +14,14 @@ export const REMINDER_KIND_LABELS: Record<ReminderKind, string> = {
   insurance_premium: 'Insurance premium',
   loan_maturity: 'Loan maturity',
   gold_loan_maturity: 'Gold loan closing',
+  credit_card_bill: 'Credit card bill',
   valuation: 'Monthly valuation',
   stale_valuation: 'Stale valuation',
 };
 
 function reminderIcon(kind: ReminderKind) {
   if (kind === 'insurance_premium') return <IconInsurance size={16} />;
-  if (kind === 'emi') return <IconCreditCard size={16} />;
+  if (kind === 'emi' || kind === 'credit_card_bill') return <IconCreditCard size={16} />;
   if (kind === 'valuation' || kind === 'stale_valuation') return <IconAssets size={16} />;
   return <IconCalendar size={16} />;
 }

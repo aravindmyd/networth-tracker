@@ -735,6 +735,7 @@ async def test_upcoming_sorted_by_date_then_kind_then_source_id(client):
         "source_id",
         "loan_id",
         "policy_id",
+        "credit_card_id",
     } for item in items)
 
 
@@ -791,3 +792,94 @@ async def test_upcoming_household_isolation(client, session):
         "My loan: EMI #1",
         "My loan: EMI #2",
     }
+
+
+async def test_upcoming_credit_card_bills_status_amount_and_clearing(client, session):
+    await register(client)
+    headers = csrf(client)
+
+    card_resp = await client.post(
+        "/api/v1/credit-cards",
+        json={"name": "Travel card", "due_day": 15, "credit_limit_paise": 5_000_000},
+        headers=headers,
+    )
+    assert card_resp.status_code == 200, card_resp.text
+    card_id = card_resp.json()["id"]
+
+    closed_card_resp = await client.post(
+        "/api/v1/credit-cards",
+        json={"name": "Closed card", "due_day": 15, "status": "closed"},
+        headers=headers,
+    )
+    assert closed_card_resp.status_code == 200, closed_card_resp.text
+    closed_card_id = closed_card_resp.json()["id"]
+
+    async def upsert_bill(cid: int, month: str, due: str, amount: int, paid: int = 0):
+        resp = await client.put(
+            f"/api/v1/credit-cards/{cid}/bills/{month}",
+            json={
+                "due_date": due,
+                "statement_amount_paise": amount,
+                "paid_amount_paise": paid,
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    overdue_bill = await upsert_bill(card_id, "2025-12", "2026-01-10", 500_000)
+    due_today_bill = await upsert_bill(card_id, "2026-01", "2026-01-15", 800_000, paid=300_000)
+    upcoming_bill = await upsert_bill(card_id, "2026-02", "2026-01-22", 400_000)
+    await upsert_bill(card_id, "2025-11", "2026-01-05", 0)  # zero statement amount
+    await upsert_bill(card_id, "2025-10", "2026-01-02", 250_000, paid=250_000)  # paid
+    await upsert_bill(card_id, "2026-05", "2026-05-15", 100_000)  # beyond 60d horizon
+    await upsert_bill(closed_card_id, "2026-01", "2026-01-16", 300_000)  # closed card
+
+    items = (await client.get("/api/v1/upcoming")).json()
+    assert [
+        (item["kind"], item["source_type"], item["source_id"], item["credit_card_id"])
+        for item in items
+    ] == [
+        ("credit_card_bill", "credit_card_bill", overdue_bill["id"], card_id),
+        ("credit_card_bill", "credit_card_bill", due_today_bill["id"], card_id),
+        ("credit_card_bill", "credit_card_bill", upcoming_bill["id"], card_id),
+    ]
+    assert [item["title"] for item in items] == [
+        "Travel card: Bill 2025-12",
+        "Travel card: Bill 2026-01",
+        "Travel card: Bill 2026-02",
+    ]
+    assert [item["days_until"] for item in items] == [-5, 0, 7]
+    assert [item["overdue"] for item in items] == [True, False, False]
+    assert [item["amount_paise"] for item in items] == [500_000, 500_000, 400_000]
+    assert all(item["loan_id"] is None and item["policy_id"] is None for item in items)
+
+    # Marking a bill paid clears it immediately.
+    mark_paid = await client.post(
+        f"/api/v1/credit-card-bills/{overdue_bill['id']}/pay",
+        json={"paid_amount_paise": 500_000, "paid_on": "2026-01-15"},
+        headers=headers,
+    )
+    assert mark_paid.status_code == 200, mark_paid.text
+    after = (await client.get("/api/v1/upcoming")).json()
+    assert [item["source_id"] for item in after] == [due_today_bill["id"], upcoming_bill["id"]]
+
+    # Cross-household isolation: another household cannot see this card's bills.
+    other_household = Household(name="Other household")
+    session.add(other_household)
+    await session.flush()
+    session.add(
+        User(
+            household_id=other_household.id,
+            email="other-cc@example.com",
+            name="Other",
+            password_hash=hash_password(PASSWORD),
+            role="owner",
+        )
+    )
+    await session.commit()
+    login_other = await client.post(
+        "/api/v1/auth/login", json={"email": "other-cc@example.com", "password": PASSWORD}
+    )
+    assert login_other.status_code == 200
+    assert (await client.get("/api/v1/upcoming")).json() == []

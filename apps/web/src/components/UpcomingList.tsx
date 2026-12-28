@@ -14,7 +14,7 @@ import { IconCalendar, IconCreditCard, IconInsurance } from './icons';
 
 function upcomingIcon(kind: UpcomingItem['kind']) {
   if (kind === 'insurance_premium') return <IconInsurance size={16} />;
-  if (kind === 'emi') return <IconCreditCard size={16} />;
+  if (kind === 'emi' || kind === 'credit_card_bill') return <IconCreditCard size={16} />;
   return <IconCalendar size={16} />;
 }
 
