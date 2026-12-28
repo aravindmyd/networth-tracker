@@ -70,10 +70,11 @@ test('sidebar navigation groups Home, Wealth, Spending, Records and Household li
   const labels = (id) =>
     NAV_GROUPS.find((group) => group.id === id).items.map((item) => item.label);
   assert.deepEqual(labels('home'), ['Dashboard']);
-  assert.deepEqual(labels('wealth'), ['Assets', 'Loans', 'Insurance', 'Businesses']);
+  assert.deepEqual(labels('wealth'), ['Assets', 'Loans', 'Insurance', 'Businesses', 'Goals']);
   assert.deepEqual(labels('spending'), ['Credit cards']);
   assert.deepEqual(labels('records'), ['History', 'Activity', 'Notifications']);
   assert.deepEqual(labels('household'), ['Members', 'Views', 'Settings']);
+  assert.ok(QUICK_ADD_ITEMS.some((item) => item.to === '/goals?new=1'));
   for (const group of NAV_GROUPS) {
     assert.ok(group.items.length > 0, `${group.id} must not be empty`);
     for (const item of group.items) {
@@ -95,6 +96,7 @@ test('quick add entries target the create flows including snapshot ?new=1', () =
       ['/insurance?new=1', 'Add policy'],
       ['/history?new=1', 'Add snapshot'],
       ['/businesses?new=1', 'Add business'],
+      ['/goals?new=1', 'Add goal'],
     ],
   );
 });
