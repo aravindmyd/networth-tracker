@@ -28,8 +28,8 @@ flowchart LR
   The Compose stack defaults to the Docker Hub image (`aravindmdy/wealth-tracker:latest`,
   the latest stable release); `WT_VERSION=main` follows default-branch development builds.
   The GHCR mirror (`ghcr.io/aravindmyd/networth-tracker`) mirrors the same tags and is
-  selectable via `WT_IMAGE`; `docker-compose.build.yml` builds locally (required on arm64
-  since published images are `linux/amd64` only). The maintainer repository/secrets setup in
+  selectable via `WT_IMAGE`; `docker-compose.build.yml` builds locally (published images
+  support `linux/amd64,linux/arm64`). The maintainer repository/secrets setup in
   GitHub Actions enables Docker Hub publishing and metadata sync.
 - **In development**, Vite serves the SPA on port 5173 and proxies `/api` and `/mcp` to
   FastAPI on port 8000. PostgreSQL is started by `docker-compose.development.yml` (or use SQLite).
