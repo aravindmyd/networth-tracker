@@ -1245,6 +1245,30 @@ class ExportGoal(TransferModel):
     links: list[ExportGoalLink] = Field(default_factory=list)
 
 
+class ExportExpenseCategory(TransferModel):
+    name: str
+    bucket: str
+    color: str | None = None
+    monthly_budget_paise: int | None = None
+    sort_order: int = 0
+
+
+class ExportExpense(TransferModel):
+    on: date
+    label: str
+    amount_paise: int
+    category: str | None = None
+    owner: str | None = None
+    payment_method: str = "upi"
+    asset_index: int | None = None
+    credit_card_name: str | None = None
+    credit_card_issuer: str | None = None
+    credit_card_last4: str | None = None
+    note: str | None = None
+    source: str = "web"
+    external_ref: str | None = None
+
+
 class ExportActivity(TransferModel):
     occurred_at: datetime
     actor: str | None = None
@@ -1266,6 +1290,8 @@ class ExportPayload(TransferModel):
     income: list[ExportIncome] = Field(default_factory=list)
     snapshots: list[ExportSnapshot] = Field(default_factory=list)
     goals: list[ExportGoal] = Field(default_factory=list)
+    expense_categories: list[ExportExpenseCategory] = Field(default_factory=list)
+    expenses: list[ExportExpense] = Field(default_factory=list)
     activity: list[ExportActivity] = Field(default_factory=list)
 
 

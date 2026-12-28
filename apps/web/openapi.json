@@ -4163,6 +4163,175 @@
         "title": "ExportDocument",
         "type": "object"
       },
+      "ExportExpense": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "asset_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Index"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "credit_card_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Card Issuer"
+          },
+          "credit_card_last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Card Last4"
+          },
+          "credit_card_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Card Name"
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "on": {
+            "format": "date",
+            "title": "On",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "payment_method": {
+            "default": "upi",
+            "title": "Payment Method",
+            "type": "string"
+          },
+          "source": {
+            "default": "web",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "on",
+          "label",
+          "amount_paise"
+        ],
+        "title": "ExportExpense",
+        "type": "object"
+      },
+      "ExportExpenseCategory": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "monthly_budget_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Budget Paise"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sort_order": {
+            "default": 0,
+            "title": "Sort Order",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "bucket"
+        ],
+        "title": "ExportExpenseCategory",
+        "type": "object"
+      },
       "ExportGoal": {
         "additionalProperties": false,
         "properties": {
@@ -4969,6 +5138,20 @@
             "title": "Custom Views",
             "type": "array"
           },
+          "expense_categories": {
+            "items": {
+              "$ref": "#/components/schemas/ExportExpenseCategory"
+            },
+            "title": "Expense Categories",
+            "type": "array"
+          },
+          "expenses": {
+            "items": {
+              "$ref": "#/components/schemas/ExportExpense"
+            },
+            "title": "Expenses",
+            "type": "array"
+          },
           "exported_at": {
             "anyOf": [
               {
@@ -5065,6 +5248,20 @@
               "$ref": "#/components/schemas/ExportCustomView"
             },
             "title": "Custom Views",
+            "type": "array"
+          },
+          "expense_categories": {
+            "items": {
+              "$ref": "#/components/schemas/ExportExpenseCategory"
+            },
+            "title": "Expense Categories",
+            "type": "array"
+          },
+          "expenses": {
+            "items": {
+              "$ref": "#/components/schemas/ExportExpense"
+            },
+            "title": "Expenses",
             "type": "array"
           },
           "exported_at": {
