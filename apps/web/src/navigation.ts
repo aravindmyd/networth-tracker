@@ -4,6 +4,7 @@ export type NavIconKey =
   | 'loans'
   | 'insurance'
   | 'business'
+  | 'expenses'
   | 'credit_cards'
   | 'goals'
   | 'history'
@@ -45,7 +46,10 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     id: 'spending',
     label: 'Spending',
-    items: [{ to: '/credit-cards', label: 'Credit cards', icon: 'credit_cards' }],
+    items: [
+      { to: '/expenses', label: 'Expenses', icon: 'expenses' },
+      { to: '/credit-cards', label: 'Credit cards', icon: 'credit_cards' },
+    ],
   },
   {
     id: 'records',
@@ -74,6 +78,7 @@ export interface QuickAddItem {
 }
 
 export const QUICK_ADD_ITEMS: readonly QuickAddItem[] = [
+  { to: '/expenses?new=1', label: 'Add expense', icon: 'expenses' },
   { to: '/assets?new=1', label: 'Add asset', icon: 'assets' },
   { to: '/loans?new=1', label: 'Add loan', icon: 'loans' },
   { to: '/insurance?new=1', label: 'Add policy', icon: 'insurance' },

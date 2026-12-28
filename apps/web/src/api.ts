@@ -531,6 +531,40 @@ export type CreditCardBill = ReplaceField<
 export type CreditCardBillUpsertInput = OpenApi.CreditCardBillUpsert;
 export type CreditCardBillMarkPaidInput = OpenApi.CreditCardBillMarkPaid;
 
+// Expenses & Money Flow
+export type ExpenseBucket = OpenApi.ExpenseCategoryCreate['bucket'];
+export type ExpensePaymentMethod = NonNullable<OpenApi.ExpenseCreate['payment_method']>;
+export type ExpenseSource = NonNullable<OpenApi.ExpenseCreate['source']>;
+export type ExpenseCategory = ReplaceField<
+  RequiredFields<OpenApi.ExpenseCategoryOut>,
+  'bucket',
+  ExpenseBucket
+>;
+export type ExpenseCategoryCreateInput = OpenApi.ExpenseCategoryCreate;
+export type ExpenseCategoryUpdateInput = OpenApi.ExpenseCategoryUpdate;
+export type Expense = ReplaceField<
+  ReplaceField<RequiredFields<OpenApi.ExpenseOut>, 'payment_method', ExpensePaymentMethod>,
+  'source',
+  ExpenseSource
+>;
+export type ExpenseCreateInput = OpenApi.ExpenseCreate;
+export type ExpenseUpdateInput = OpenApi.ExpenseUpdate;
+export type ExpensePage = ReplaceField<
+  RequiredFields<OpenApi.ExpensePageOut>,
+  'items',
+  Expense[]
+>;
+export type ExpenseCategorySummary = RequiredFields<OpenApi.ExpenseCategorySummaryOut>;
+export type MoneyFlowSummary = ReplaceField<
+  ReplaceField<
+    RequiredFields<OpenApi.MoneyFlowSummaryOut>,
+    'by_category',
+    ExpenseCategorySummary[]
+  >,
+  'top_categories',
+  ExpenseCategorySummary[]
+>;
+
 /** OAuth consent details endpoint returns a dict rather than a Pydantic model; keep explicit. */
 export interface OAuthConsentScopeDetail {
   scope: string;
@@ -1007,6 +1041,54 @@ export const api = {
     }),
   deleteCreditCardBill: (billId: number) =>
     request<{ status: string }>(`/credit-card-bills/${billId}`, { method: 'DELETE' }),
+
+  // Expenses & Money Flow
+  listExpenseCategories: () => request<ExpenseCategory[]>('/expense-categories'),
+  createExpenseCategory: (body: ExpenseCategoryCreateInput) =>
+    request<ExpenseCategory>('/expense-categories', { method: 'POST', body }),
+  updateExpenseCategory: (id: number, body: ExpenseCategoryUpdateInput) =>
+    request<ExpenseCategory>(`/expense-categories/${id}`, { method: 'PATCH', body }),
+  moneyFlowSummary: (params: { month?: string | null; owner?: string | null } = {}) => {
+    const query = new URLSearchParams();
+    if (params.month) query.set('month', params.month);
+    if (params.owner) query.set('owner', params.owner);
+    const qs = query.toString();
+    return request<MoneyFlowSummary>(`/expenses/summary${qs ? `?${qs}` : ''}`);
+  },
+  listExpenses: (params: {
+    month?: string | null;
+    date_from?: string | null;
+    date_to?: string | null;
+    category_id?: number | null;
+    bucket?: ExpenseBucket | null;
+    owner?: string | null;
+    payment_method?: ExpensePaymentMethod | null;
+    credit_card_id?: number | null;
+    q?: string | null;
+    limit?: number;
+    cursor?: string | null;
+  } = {}) => {
+    const query = new URLSearchParams();
+    if (params.month) query.set('month', params.month);
+    if (params.date_from) query.set('date_from', params.date_from);
+    if (params.date_to) query.set('date_to', params.date_to);
+    if (params.category_id != null) query.set('category_id', String(params.category_id));
+    if (params.bucket) query.set('bucket', params.bucket);
+    if (params.owner) query.set('owner', params.owner);
+    if (params.payment_method) query.set('payment_method', params.payment_method);
+    if (params.credit_card_id != null) query.set('credit_card_id', String(params.credit_card_id));
+    if (params.q && params.q.trim()) query.set('q', params.q.trim());
+    if (params.limit != null) query.set('limit', String(params.limit));
+    if (params.cursor) query.set('cursor', params.cursor);
+    const qs = query.toString();
+    return request<ExpensePage>(`/expenses${qs ? `?${qs}` : ''}`);
+  },
+  createExpense: (body: ExpenseCreateInput) =>
+    request<Expense>('/expenses', { method: 'POST', body }),
+  updateExpense: (id: number, body: ExpenseUpdateInput) =>
+    request<Expense>(`/expenses/${id}`, { method: 'PATCH', body }),
+  deleteExpense: (id: number) =>
+    request<{ status: string }>(`/expenses/${id}`, { method: 'DELETE' }),
 
   // Income (per family member; owner = null is unassigned)
   listIncome: () => request<Income[]>('/income'),
