@@ -1,4 +1,11 @@
-import { E2E_NAME, expect, test, uniqueSuffix } from './support';
+import {
+  assertTableHeaderLayout,
+  E2E_NAME,
+  expect,
+  expectRowMenuActions,
+  test,
+  uniqueSuffix,
+} from './support';
 
 test('create an insurance policy, view details, filter, and mark the premium paid to advance renewal', async ({ page }) => {
   const policyName = `E2E Life ${uniqueSuffix()}`;
@@ -30,14 +37,28 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   const row = page.locator('.insurance-table tbody tr').filter({ hasText: policyName });
   await expect(row).toBeVisible();
   await expect(row).toContainText('15 Jan 2090');
+  await assertTableHeaderLayout(page, '.insurance-table', 'Insurance table', {
+    numericHeaders: ['Premium (annual)', 'Next due'],
+  });
+  await expect(
+    row.getByRole('button', { name: `Record paid for ${policyName}` }),
+  ).toBeVisible();
+  await expectRowMenuActions(
+    page,
+    row.getByRole('button', { name: `Actions for ${policyName}` }),
+    ['View details', 'Edit policy', 'Documents', 'Delete policy'],
+    'Insurance desktop row menu',
+    { dangerLast: true },
+  );
 
-  // Filter by search and reset.
+  // Filter by search and clear recovery action.
   const search = page.getByRole('searchbox', { name: 'Search policies' });
   await search.fill(policyNumber);
   await expect(row).toBeVisible();
   await search.fill('no-such-policy-xyz');
   await expect(page.getByText('No policies match your search')).toBeVisible();
-  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(search).toHaveValue('');
   await expect(row).toBeVisible();
 
   // Delete confirmation focuses its heading and Escape returns focus to the row actions trigger.
@@ -64,10 +85,26 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   await expect(dialog).toContainText('Family member');
   await dialog.getByRole('button', { name: 'Close dialog' }).click();
 
-  await page.getByRole('button', { name: `Actions for ${policyName}` }).first().click();
-  await page.getByRole('menuitem', { name: 'Mark premium paid' }).click();
+  await row.getByRole('button', { name: `Record paid for ${policyName}` }).click();
   await expect(page.locator('.notice')).toContainText(
     `Premium of ₹12,000 recorded for ${policyName}.`,
   );
   await expect(row).toContainText('15 Jan 2091');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobilePolicyCard = page.locator('.insurance-mobile-list .mobile-card', {
+    hasText: policyName,
+  });
+  await expect(mobilePolicyCard).toBeVisible();
+  await expect(
+    mobilePolicyCard.getByRole('button', { name: `Record paid for ${policyName}` }),
+  ).toBeVisible();
+  await expectRowMenuActions(
+    page,
+    mobilePolicyCard.getByRole('button', { name: `Actions for ${policyName}` }),
+    ['View details', 'Edit policy', 'Documents', 'Delete policy'],
+    'Insurance mobile card menu',
+    { dangerLast: true },
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
 });

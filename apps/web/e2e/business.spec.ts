@@ -1,4 +1,11 @@
-import { E2E_NAME, expect, test, uniqueSuffix } from './support';
+import {
+  assertTableHeaderLayout,
+  E2E_NAME,
+  expect,
+  expectRowMenuActions,
+  test,
+  uniqueSuffix,
+} from './support';
 
 test('create a business and record profit, withdrawal and member statement', async ({ page }) => {
   const suffix = uniqueSuffix();
@@ -64,6 +71,14 @@ test('create a business and record profit, withdrawal and member statement', asy
   await expect(statement).toContainText('E2E profit');
   await expect(statement).toContainText('E2E withdrawal');
   await expect(statement).toContainText('₹1,15,000');
+  await assertTableHeaderLayout(
+    page,
+    '[aria-label="Business transactions table"] table',
+    'Business transactions table',
+    {
+      numericHeaders: ['Investment', 'Reinvested', 'Taken out', 'Withdrawn', 'Balance after'],
+    },
+  );
 
   await page.getByRole('link', { name: businessName }).click();
   await expect(page.locator('.business-summary')).toContainText('₹1,15,000');
@@ -76,5 +91,37 @@ test('create a business and record profit, withdrawal and member statement', asy
   await expect(members).toContainText('₹1,15,000');
 
   await page.goto('/businesses');
-  await expect(page.getByRole('link', { name: businessName, exact: true })).toBeVisible();
+  const businessLink = page.getByRole('link', { name: businessName, exact: true });
+  await expect(businessLink).toBeVisible();
+  await assertTableHeaderLayout(page, '.businesses-table', 'Businesses table', {
+    numericHeaders: ['Family members', 'Capital', 'Invested', 'Profit earned', 'XIRR'],
+  });
+  await expectRowMenuActions(
+    page,
+    page
+      .locator('.businesses-table tbody tr', { hasText: businessName })
+      .getByRole('button', { name: `Actions for ${businessName}` }),
+    ['View details', 'Open transactions', 'Edit business'],
+    'Businesses desktop row menu',
+  );
+
+  const businessSearch = page.getByRole('searchbox', { name: 'Search businesses' });
+  await businessSearch.fill('no-such-business-xyz');
+  await expect(page.getByText('No businesses match your search')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(businessSearch).toHaveValue('');
+  await expect(businessLink).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileBusinessCard = page.locator('.businesses-mobile-list .mobile-card', {
+    hasText: businessName,
+  });
+  await expect(mobileBusinessCard).toBeVisible();
+  await expectRowMenuActions(
+    page,
+    mobileBusinessCard.getByRole('button', { name: `Actions for ${businessName}` }),
+    ['View details', 'Open transactions', 'Edit business'],
+    'Businesses mobile card menu',
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
 });

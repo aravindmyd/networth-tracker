@@ -1235,7 +1235,7 @@ function MetalPurchasePanel({
                 <th scope="col" className="num">Amount paid</th>
                 <th scope="col">Note</th>
                 {stored && rows.length > 1 && (
-                  <th scope="col">
+                  <th scope="col" className="cell-action">
                     <span className="sr-only">Actions</span>
                   </th>
                 )}
@@ -2178,7 +2178,7 @@ function BusinessPanel({
                     </th>
                     <th className="num">Balance after</th>
                     {active && (
-                      <th>
+                      <th className="cell-action">
                         <span className="sr-only">Actions</span>
                       </th>
                     )}
@@ -3939,7 +3939,7 @@ function InvestmentPanel({
                     <th className="num">Invested</th>
                     <th className="num">Value after</th>
                     {active && (
-                      <th>
+                      <th className="cell-action">
                         <span className="sr-only">Actions</span>
                       </th>
                     )}

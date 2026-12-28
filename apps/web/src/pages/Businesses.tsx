@@ -4,6 +4,7 @@ import { api, errorMessage, type Asset, type AssetCreateInput, type BusinessSumm
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import { scrollToTop } from '../focus';
 import {
+  ActionMenu,
   EmptyState,
   ErrorBlock,
   Field,
@@ -11,6 +12,7 @@ import {
   Notice,
   PageHead,
   StatCard,
+  type MenuAction,
 } from '../components/ui';
 import {
   focusInvalidField,
@@ -20,12 +22,15 @@ import {
 import {
   IconBusiness,
   IconChevronRight,
+  IconEdit,
+  IconList,
   IconPlus,
   IconTrendingUp,
   IconUsers,
 } from '../components/icons';
 import { formatInr, formatInrSummary, rupeesToPaise } from '../format';
 import { useOwnerFilter } from '../ownerFilter';
+import { tableColumnClass } from '../tableLayout';
 import { useApi } from '../useApi';
 
 interface BusinessItem {
@@ -49,6 +54,26 @@ function matchesBusiness(item: BusinessItem, query: string): boolean {
     if (name.includes(q)) return true;
   }
   return false;
+}
+
+function businessRowActions(detailPath: string): MenuAction[] {
+  return [
+    {
+      label: 'View details',
+      icon: <IconChevronRight size={15} />,
+      to: detailPath,
+    },
+    {
+      label: 'Open transactions',
+      icon: <IconList size={15} />,
+      to: `${detailPath}#transactions`,
+    },
+    {
+      label: 'Edit business',
+      icon: <IconEdit size={15} />,
+      to: `${detailPath}#edit`,
+    },
+  ];
 }
 
 export default function BusinessesPage() {
@@ -196,21 +221,21 @@ export default function BusinessesPage() {
 
           {items.length === 0 ? (
             <div className="card empty-card">
-              <EmptyState title="No businesses yet">
+              <EmptyState
+                title="No businesses yet"
+                action={{ label: 'Add business', onClick: openForm }}
+              >
                 Add a business to track family member capital accounts, investments, profit and
-                withdrawals in one place.{' '}
-                <button type="button" className="lnk-btn" onClick={openForm}>
-                  Add a business
-                </button>
+                withdrawals in one place.
               </EmptyState>
             </div>
           ) : filtered.length === 0 ? (
             <div className="card empty-card">
-              <EmptyState title="No businesses match your search">
-                Try a different name, family member or note.{' '}
-                <button type="button" className="lnk-btn" onClick={() => setSearch('')}>
-                  Clear search
-                </button>
+              <EmptyState
+                title="No businesses match your search"
+                secondaryAction={{ label: 'Clear filters', onClick: () => setSearch('') }}
+              >
+                Try a different name, family member or note.
               </EmptyState>
             </div>
           ) : (
@@ -225,13 +250,13 @@ export default function BusinessesPage() {
                   <thead>
                     <tr>
                       <th scope="col">Business</th>
-                      <th scope="col" className="num">Family members</th>
-                      <th scope="col" className="num">Capital</th>
-                      <th scope="col" className="num">Invested</th>
-                      <th scope="col" className="num">Profit earned</th>
-                      <th scope="col" className="num">XIRR</th>
-                      <th scope="col">
-                        <span className="sr-only">Open</span>
+                      <th scope="col" className={tableColumnClass('num')}>Family members</th>
+                      <th scope="col" className={tableColumnClass('num')}>Capital</th>
+                      <th scope="col" className={tableColumnClass('num')}>Invested</th>
+                      <th scope="col" className={tableColumnClass('num')}>Profit earned</th>
+                      <th scope="col" className={tableColumnClass('num')}>XIRR</th>
+                      <th scope="col" className={tableColumnClass('actions')}>
+                        <span className="sr-only">Actions</span>
                       </th>
                     </tr>
                   </thead>
@@ -273,13 +298,10 @@ export default function BusinessesPage() {
                           </td>
                           <td className="num fig">{summary?.xirr_pct ?? '—'}</td>
                           <td className="cell-action">
-                            <Link
-                              to={detailPath}
-                              className="icon-btn"
-                              aria-label={`Open ${asset.name}`}
-                            >
-                              <IconChevronRight size={18} />
-                            </Link>
+                            <ActionMenu
+                              label={`Actions for ${asset.name}`}
+                              actions={businessRowActions(detailPath)}
+                            />
                           </td>
                         </tr>
                       );
@@ -294,9 +316,10 @@ export default function BusinessesPage() {
                   const invested = summary?.total_invested_paise ?? asset.invested_paise;
                   const profit = summary?.total_profit_paise ?? 0;
                   const memberCount = summary?.by_owner.length ?? 0;
+                  const detailPath = `/businesses/${asset.id}`;
                   return (
-                    <Link key={asset.id} to={`/businesses/${asset.id}`} className="mobile-card">
-                      <div className="mobile-card-row">
+                    <div key={asset.id} className="mobile-card business-mobile-card">
+                      <Link to={detailPath} className="mobile-card-row">
                         <div className="mobile-card-main">
                           <div className="mobile-card-title">{asset.name}</div>
                           <div className="mobile-card-meta">
@@ -311,11 +334,15 @@ export default function BusinessesPage() {
                           </div>
                         </div>
                         <IconChevronRight size={18} className="mobile-card-chevron" />
+                      </Link>
+                      <div className="mobile-card-actions">
+                        <span className="muted small">Invested {formatInr(invested)}</span>
+                        <ActionMenu
+                          label={`Actions for ${asset.name}`}
+                          actions={businessRowActions(detailPath)}
+                        />
                       </div>
-                      <div className="mobile-card-foot">
-                        <span>Invested {formatInr(invested)}</span>
-                      </div>
-                    </Link>
+                    </div>
                   );
                 })}
               </div>
