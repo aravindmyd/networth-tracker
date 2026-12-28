@@ -362,7 +362,7 @@ function DashboardContent({
           label="Total liabilities"
           value={
             <span className={hasLiabilities ? 'loss' : undefined}>
-              {formatInrSummary(nw.liabilities_paise)}
+              <Money value={formatInrSummary(nw.liabilities_paise)} />
             </span>
           }
           hint={
