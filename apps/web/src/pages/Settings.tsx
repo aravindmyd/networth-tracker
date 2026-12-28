@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../auth';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput';
+import { TwoFactorSection } from '../components/TwoFactorSection';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
 import { InstallAppCard } from '../components/InstallAppCard';
@@ -583,6 +584,7 @@ function ChangePasswordSection() {
           </button>
         </div>
       </form>
+      <TwoFactorSection />
     </section>
   );
 }

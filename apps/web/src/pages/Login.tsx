@@ -28,6 +28,8 @@ export default function LoginPage() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [needsTotp, setNeedsTotp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -58,14 +60,27 @@ export default function LoginPage() {
       setError('Enter your email and password.');
       return;
     }
+    if (needsTotp && !totpCode.trim()) {
+      setError('Enter your 6-digit authenticator code or a recovery code.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await login(email.trim(), password);
+      await login(email.trim(), password, needsTotp ? totpCode.trim() : undefined);
       completeAuthNavigation(target, navigate);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        setError('That email and password do not match. Try again.');
+        const msg = err.message.toLowerCase();
+        if (msg.includes('2fa code required')) {
+          setNeedsTotp(true);
+          setError('Enter your 6-digit authenticator code or a recovery code to finish signing in.');
+        } else if (msg.includes('invalid 2fa code')) {
+          setNeedsTotp(true);
+          setError('That verification or recovery code is not valid. Try again.');
+        } else {
+          setError('That email and password do not match. Try again.');
+        }
       } else {
         setError(errorMessage(err));
       }
@@ -110,6 +125,25 @@ export default function LoginPage() {
               onChange={(event) => setPassword(event.target.value)}
             />
           </Field>
+          {needsTotp && (
+            <Field
+              label="Authenticator or recovery code"
+              htmlFor="login-totp"
+              hint="Enter the 6-digit code from your authenticator app or an unused recovery code."
+            >
+              <input
+                id="login-totp"
+                className="input"
+                type="text"
+                inputMode="text"
+                autoComplete="one-time-code"
+                maxLength={32}
+                value={totpCode}
+                onChange={(event) => setTotpCode(event.target.value)}
+                placeholder="123456 or XXXX-XXXX"
+              />
+            </Field>
+          )}
           {error && <ErrorNote message={error} />}
           <button type="submit" className="btn auth-submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
