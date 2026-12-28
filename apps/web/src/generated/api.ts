@@ -433,6 +433,69 @@ export interface BusinessTransactionOut {
   reinvested_paise: number;
 }
 
+/** CashLedgerSummaryOut */
+export interface CashLedgerSummaryOut {
+  /** Balance Paise */
+  balance_paise: number;
+  /** Entries */
+  entries: CashTransactionOut[];
+}
+
+/** CashTransactionCreate */
+export interface CashTransactionCreate {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Counterparty */
+  counterparty?: string | null;
+  /** Kind */
+  kind: "opening" | "deposit" | "withdrawal" | "interest" | "adjustment";
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+}
+
+/** CashTransactionOut */
+export interface CashTransactionOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Asset Id */
+  asset_id: number;
+  /** Counterparty */
+  counterparty?: string | null;
+  /** Id */
+  id: number;
+  /** Kind */
+  kind: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+}
+
+/** CashTransactionUpdate */
+export interface CashTransactionUpdate {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Counterparty */
+  counterparty?: string | null;
+  /** Kind */
+  kind?:
+    | "opening"
+    | "deposit"
+    | "withdrawal"
+    | "interest"
+    | "adjustment"
+    | null;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+}
+
 /** CloseLoanRequest */
 export interface CloseLoanRequest {
   /**
