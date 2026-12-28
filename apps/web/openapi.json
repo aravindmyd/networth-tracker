@@ -7027,7 +7027,7 @@
         "type": "object"
       },
       "UnitsNavUpdate": {
-        "description": "Record a stocks/mutual-fund valuation from units \u00d7 NAV (paise per unit).",
+        "description": "Record a stocks/mutual-fund valuation from units × NAV (paise per unit).",
         "properties": {
           "nav_paise": {
             "title": "Nav Paise",

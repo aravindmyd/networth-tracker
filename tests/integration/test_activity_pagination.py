@@ -6,8 +6,27 @@ from datetime import date, timedelta
 
 from httpx import AsyncClient
 
+PASSWORD = "WealthLedger#2026"
+
+
+async def _register_with_csrf(client: AsyncClient) -> dict[str, str]:
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "household_name": "Activity Test",
+            "name": "Asha",
+            "email": "activity@example.com",
+            "password": PASSWORD,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    token = client.cookies.get("wt_csrf")
+    assert token
+    return {"X-CSRF-Token": token}
+
 
 async def test_activity_page_cursor_and_filters(client: AsyncClient) -> None:
+    headers = await _register_with_csrf(client)
     names = ["Alpha Cash", "Beta Cash", "Gamma Cash", "Delta Cash", "Epsilon Cash"]
     for name in names:
         resp = await client.post(
@@ -18,8 +37,9 @@ async def test_activity_page_cursor_and_filters(client: AsyncClient) -> None:
                 "invested_paise": 10_000,
                 "current_value_paise": 10_000,
             },
+            headers=headers,
         )
-        assert resp.status_code == 201, resp.text
+        assert resp.status_code == 200, resp.text
 
     seen_ids: list[int] = []
     cursor: str | None = None
