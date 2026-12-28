@@ -1,6 +1,6 @@
 # Custom views (saved groups of family members)
 
-A **custom view** is a saved, named group of family members — for example "Me + Spouse" =
+A **custom view** is a saved, named group of family members, for example "Me + Spouse" =
 Asha + Priya. Picking it in the global Viewing bar shows their **combined** net worth,
 assets, loans, insurance and income-based EMI ratio everywhere the global filter applies.
 
@@ -103,13 +103,13 @@ viewId?)`, `listPolicies(status, owner?, viewId?)`.
 
 ## 4. UI details
 
-- `apps/web/src/ownerFilter.tsx` — context now holds `owner | view | viewId | label |
+- `apps/web/src/ownerFilter.tsx`: context now holds `owner | view | viewId | label |
   defaultOwnerName`, plus `views` (fetched from `/views`, reloads on `wt:views-changed` or
   `wt:owners-changed`). Storage: empty/Household, a member name, or `view:<id>`. Validation
   effects reset missing/invalid selections to Household.
-- `apps/web/src/components/Layout.tsx` — `OwnerBar` options: Household, active owners, then views
+- `apps/web/src/components/Layout.tsx`: `OwnerBar` options: Household, active owners, then views
   (`view:<id>` values); `Manage views` link to `/settings#views`.
-- `apps/web/src/pages/Settings.tsx` — `CustomViewsSection` (`id="views"`): list of views with
+- `apps/web/src/pages/Settings.tsx`: `CustomViewsSection` (`id="views"`): list of views with
   members, Edit/Remove, add/edit form (`#view-name`, `.owner-check` checkboxes, Add view / Save
   changes / Cancel). Members are kept in owner order; inactive owners already in a view remain
   selectable while editing. Hash navigation now scrolls to any section id (`#views`, `#agent`).
@@ -149,7 +149,7 @@ View **Me + Spouse (Asha + Priya)**:
 
 ## 6. Tests
 
-- `tests/integration/test_views_api.py` — view CRUD/validation (name trim/duplicate/blank,
+- `tests/integration/test_views_api.py`: view CRUD/validation (name trim/duplicate/blank,
   members canonicalisation/dedupe/unknown/empty, 404 unknown view, delete), owner+view conflict
   400 across all endpoints, combined net worth and asset lines, per-owner latest income sum,
   combined asset list with category filter, combined loans with type filter, combined insurance,

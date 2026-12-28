@@ -32,7 +32,7 @@ external reverse proxy or debugging; **browsers should use the HTTPS URL**.
 
 > **Why HTTPS even at home?** Production mode sets `Secure` cookies and forces HTTPS, so
 > logging in over plain `http://<lan-ip>` will not work by design. Caddy provides HTTPS
-> automatically — using its internal CA for `localhost`/IPs and Let's Encrypt for public
+> automatically, using its internal CA for `localhost`/IPs and Let's Encrypt for public
 > domains.
 
 ## Prerequisites
@@ -61,7 +61,7 @@ external reverse proxy or debugging; **browsers should use the HTTPS URL**.
 > overlay; the installer falls back automatically. To follow unreleased development commits
 > instead of stable releases, set `WT_VERSION=main` (see README maintainer setup/release tags).
 
-### Option 1 — Automated installer (recommended)
+### Option 1: Automated installer (recommended)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aravindmyd/networth-tracker/main/install.sh | sudo bash
@@ -87,7 +87,7 @@ warning once, and create the first household and owner account (password: 8–20
 see the password policy in [`SECURITY.md`](SECURITY.md)). Registration closes after the first
 user.
 
-### Option 2 — Docker Compose (manual)
+### Option 2: Docker Compose (manual)
 
 ```bash
 mkdir -p /opt/wealth-tracker && cd /opt/wealth-tracker
@@ -126,7 +126,7 @@ docker compose down                           # stop; data volumes are kept
 docker compose ps                             # service status
 ```
 
-### Option 3 — Build from source
+### Option 3: Build from source
 
 Clone the repository and build the image locally (no registry access needed):
 
@@ -208,7 +208,7 @@ docker compose up -d app db     # starts app + db only; Caddy and the HTTPS port
 - Proxy to `http://127.0.0.1:8000` (change `WT_APP_PORT` in `.env` if needed).
 - Preserve the original `Host` header and send `X-Forwarded-Proto: https`.
 - Uvicorn in the container trusts forwarded headers only from loopback and Docker's default
-  bridge range (`FORWARDED_ALLOW_IPS`, defaulting to `127.0.0.1,172.16.0.0/12` in Compose —
+  bridge range (`FORWARDED_ALLOW_IPS`, defaulting to `127.0.0.1,172.16.0.0/12` in Compose;
   never `*`), so HTTPS redirects, HSTS and secure cookies work behind Caddy or a host proxy
   without trusting spoofed leftmost `X-Forwarded-For` entries. Override `FORWARDED_ALLOW_IPS`
   in `.env` if your proxy uses a different address/subnet or to pin a single proxy IP. Do not
@@ -302,7 +302,7 @@ The app container is otherwise stateless. Redis holds only ephemeral rate-limit 
 volume; capped at 64 MiB with `allkeys-lru`; restarting it resets windows), so it is not
 included in backups. The bundled `redis` service always starts and must be healthy in
 Compose even when `WT_RATE_LIMIT_REDIS_URL` is explicitly blanked (in-memory fallback) or
-points at an external Redis; in those cases the bundled container is simply unused — remove
+points at an external Redis; in those cases the bundled container is simply unused. Remove
 it and the app `redis` dependency if you manage Redis yourself. Back up **both** PostgreSQL and `wealthtracker_uploads`
 (JSON exports contain image and document metadata only, not the files). `docker compose down` stops services
 and keeps volumes; `docker compose down -v` **deletes the database, uploaded images/documents and
@@ -338,7 +338,7 @@ for example with cron:
 15 2 * * * cd /opt/wealth-tracker && WT_BACKUP_KEEP_DAYS=30 ./scripts/backup.sh >> backups/backup.log 2>&1
 ```
 
-Copy backups off the machine (e.g. to another NAS/cloud) — a backup on the same disk is not
+Copy backups off the machine (e.g. to another NAS/cloud). A backup on the same disk is not
 a real backup. Back up `.env` and `caddy-root.crt` separately in a password manager or
 secret store; they are not part of the database dump. The Caddy certificate volume can be
 recreated automatically, though backing it up avoids re-issuing certificates.
@@ -363,7 +363,7 @@ starts the app again (which re-runs migrations if needed). Set `WT_RESTORE_YES=1
 interactive prompt. If the database restore fails the app stays stopped and uploads are
 unchanged; if the uploads restore fails the previous uploads are preserved but the app stays
 stopped so you can fix the archive and retry, then start the app. Restoring replaces the
-current database (and uploads when an archive is restored) — take a fresh backup first.
+current database (and uploads when an archive is restored). Take a fresh backup first.
 Without an uploads archive the database is restored and the existing uploads volume is left
 unchanged (image/document metadata may refer to missing files if it came from a different backup).
 Administrators can also run `wealth-tracker uploads-restore <archive>` manually and

@@ -24,14 +24,14 @@ just dev
 
 `just dev` performs, in order:
 
-1. `setup` — copies `.env.example` to `.env` if missing.
-2. `install` — `uv sync --extra dev`.
-3. `infra` — starts PostgreSQL (`localhost:5432`) and Redis (`localhost:6379`) from
+1. `setup`: copies `.env.example` to `.env` if missing.
+2. `install`: `uv sync --extra dev`.
+3. `infra`: starts PostgreSQL (`localhost:5432`) and Redis (`localhost:6379`) from
    `docker-compose.development.yml`. Local dev leaves `WT_RATE_LIMIT_REDIS_URL` blank
    (in-process fallback); set `WT_RATE_LIMIT_REDIS_URL=redis://localhost:6379/0` in `.env`
    to exercise the shared store.
-4. `migrate` — applies Alembic migrations (`alembic upgrade head`).
-5. `ui-install` — `npm ci` in `apps/web`.
+4. `migrate`: applies Alembic migrations (`alembic upgrade head`).
+5. `ui-install`: `npm ci` in `apps/web`.
 6. Starts FastAPI with `--reload` on <http://localhost:8000> and Vite on
    <http://localhost:5173> together; Ctrl-C stops both.
 
@@ -54,10 +54,10 @@ docker compose -f docker-compose.development.yml up -d --wait
 uv run alembic upgrade head
 (cd apps/web && npm ci)
 
-# terminal 1 — API
+# terminal 1: API
 uv run uvicorn wealthtracker.main:app --reload --host 0.0.0.0 --port 8000
 
-# terminal 2 — UI
+# terminal 2: UI
 (cd apps/web && npm run dev -- --host 0.0.0.0 --port 5173)
 ```
 
@@ -382,7 +382,7 @@ just e2e                          # root shortcut
 
 `scripts/run-e2e.mjs` builds the SPA by default, picks a free loopback port, creates a temp
 directory, and starts uvicorn with `cwd` set to that temp directory plus `PYTHONPATH`
-pointing at the checkout `src/` — so a developer `.env` in the repo root is never loaded.
+pointing at the checkout `src/`, so a developer `.env` in the repo root is never loaded.
 It clears inherited `WT_*` variables, sets `WT_ENVIRONMENT=development`, a temp
 `WT_DATABASE_URL=sqlite+aiosqlite:///...`, `WT_AUTO_CREATE_TABLES=true`, a temp
 `WT_UPLOADS_DIR`, `WT_METAL_SCHEDULER_ENABLED=false`, blank `WT_EMAIL_API_KEY`, a random

@@ -89,7 +89,7 @@ exception handlers and body/rate-limit guards):
   bodies and secrets are never sent to clients. Server-side error logging records
   `request_id`, `status`, `code`, percent-encoded `path` (no query string, control chars /
   spaces / U+2028 / U+2029 escaped, length capped at 256), `method` and, for 5xx, the
-  exception class and stack frame locations only — never request bodies, query strings,
+  exception class and stack frame locations only, never request bodies, query strings,
   tokens, passwords or exception text.
 - **422 sanitization:** every validation error detail is reduced to `type`, `loc`, `msg`
   (never `input`, `ctx`, `url` or submitted secret values).
@@ -126,9 +126,9 @@ rate limits, validation and exception handlers alike:
   response referencing `ErrorEnvelopeOut`.
 - **OAuth surface:** `/oauth`, `/oauth/*`, `/.well-known/oauth-*`,
   `/.well-known/openid-configuration`, and the entire `/api/v1/oauth/consent` flow
-  (including trailing slash/subpaths). Every OAuth error — route handlers, body cap, CSRF/
+  (including trailing slash/subpaths). Every OAuth error (route handlers, body cap, CSRF/
   Origin, auth dependencies, validation, pre-auth and route rate limits, 404/405 and
-  unhandled 5xx — returns `{"error": "...", "error_description": "..."}` (or an error
+  unhandled 5xx) returns `{"error": "...", "error_description": "..."}` (or an error
   redirect query for `/oauth/authorize`) with `Cache-Control: no-store` and preserved
   headers such as `Allow`/`Retry-After`/`WWW-Authenticate`; it never returns the REST
   envelope. Generic OAuth status mapping: 400/403/405/413/415/422 `invalid_request`, 401
@@ -195,7 +195,7 @@ ReDoc at `/redoc`). The repository commits a deterministic snapshot at
   `npm run check:api:types` plus `npm run test:api` in the frontend job, so a backend schema
   change that is not reflected in the committed snapshot fails CI, and a stale or manually
   edited generated TypeScript file fails CI even when the snapshot is current.
-- **Frontend usage:** `apps/web/src/api.ts` remains the runtime request wrapper — fetch with
+- **Frontend usage:** `apps/web/src/api.ts` remains the runtime request wrapper: fetch with
   `credentials: 'include'`, `X-CSRF-Token` from `wt_csrf`, 401 session handling, error
   extraction, file downloads and XHR uploads are unchanged. Its exported API types are now
   aliases to generated contracts (responses wrapped with `RequiredFields` because FastAPI marks
@@ -245,8 +245,8 @@ curl -sS -c /tmp/wt.cookies -X POST "$BASE/api/v1/auth/register" \
 
 The response sets two cookies:
 
-- `wt_session` — `HttpOnly`, `Secure` in production, `SameSite=Lax`;
-- `wt_csrf` — readable by JavaScript, used for the double-submit header.
+- `wt_session`: `HttpOnly`, `Secure` in production, `SameSite=Lax`;
+- `wt_csrf`: readable by JavaScript, used for the double-submit header.
 
 ### Sign in, read state and make a write
 
@@ -486,7 +486,7 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/assets" \
 ```
 
 When both area and rate are present, `current_value_paise = round_half_up(area × rate)` is
-authoritative: leave `current_value_paise` omitted/`0` (or exactly equal) on create/update —
+authoritative: leave `current_value_paise` omitted/`0` (or exactly equal) on create/update;
 a divergent manual value returns `400` and manual `POST /api/v1/assets/{id}/valuations` is
 rejected while rate-driven (legacy or no-rate assets keep manual values and valuations).
 Real-estate `PATCH /api/v1/assets/{id}` `details` **merges** supplied keys into stored
@@ -940,12 +940,12 @@ curl -sS -b /tmp/wt.cookies -X POST "$BASE/api/v1/agent-tokens" \
 
 # Response (HTTP 200): {"id": 1, "name": "Claude REST", "scopes": [...],
 #   "last_used_at": null, "revoked": false, "active": true,
-#   "token": "wt_agent_...", "token_type": "Bearer"} — copy token now.
+#   "token": "wt_agent_...", "token_type": "Bearer"} (copy token now).
 
 # List (never returns hashes/plaintext)
 curl -sS -b /tmp/wt.cookies "$BASE/api/v1/agent-tokens"
 
-# Use it on domain endpoints — no cookie or CSRF header is needed
+# Use it on domain endpoints; no cookie or CSRF header is needed
 AGENT_TOKEN=wt_agent_...
 curl -sS -H "Authorization: Bearer $AGENT_TOKEN" "$BASE/api/v1/networth"
 curl -sS -H "Authorization: Bearer $AGENT_TOKEN" -X POST "$BASE/api/v1/assets" \
@@ -1260,7 +1260,7 @@ like:
 ```json
 {
   "kind": "emi",
-  "title": "Car loan — EMI #4",
+  "title": "Car loan: EMI #4",
   "due_date": "2026-01-25",
   "days_until": 10,
   "overdue": false,
@@ -1312,8 +1312,8 @@ reconciled against current entity state, shaped like:
   "id": 123,
   "occurred_at": "2026-01-15T02:30:00Z",
   "kind": "emi",
-  "title": "Car loan — EMI #4",
-  "summary": "Car loan — EMI #4 due in 3 days (18/01/2026) — ₹2,000",
+  "title": "Car loan: EMI #4",
+  "summary": "Car loan: EMI #4 due in 3 days (18/01/2026) - ₹2,000",
   "due_date": "2026-01-18",
   "days_until": 3,
   "overdue": false,

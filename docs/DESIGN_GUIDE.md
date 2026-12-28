@@ -139,7 +139,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
    navigation) and the loan summary. Recent activity lives in the History activity tab
    (`/history?tab=activity`), linked from the page header. Month-end snapshots save
    automatically on the last day of each month at 23:55 IST.
-2. **Assets** — summary cards (Total Assets, Total Invested, signed **Total gain / loss**
+2. **Assets:** summary cards (Total Assets, Total Invested, signed **Total gain / loss**
    and filtered **XIRR**), grouped filter pills (All, Real Estate, Business, Equity, Debt, Silver / Gold
    Coins, Jewellery, Other),
    search, status filter, desktop table and mobile cards. The 4-card grid is 4 columns on
@@ -222,7 +222,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
      <date>` badge on the Assets table/mobile cards and asset detail, plus one actionable
      hint on detail, when a known `valuation_on` exceeds `WT_STALE_VALUATION_DAYS`.
    - **Portfolio XIRR** is money-weighted from combined dated cash flows across covered
-     assets — not a simple average of each asset’s XIRR. For example, 1L of stocks at 100%
+     assets, not a simple average of each asset’s XIRR. For example, 1L of stocks at 100%
      plus 1cr of real estate at 5% over the same period contributes roughly
      `(1L×100% + 1cr×5%) / 1.01cr ≈ 5.94%`; with different purchase dates, combined cash
      flows weight each investment by both amount and time. The hint shows how many active
@@ -266,15 +266,15 @@ blue/green/red fills; meaning and hue family stay unchanged.
      instead of implying the snapshot still equals the ledger value. Archived/sold assets show
      read-only history and a restore hint. Uses existing panel/table/tag/notice tokens and the
      390px stacked layout without a new UI library.
-3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
+3. **Loans:** Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
    **Last payment / Closed** date column (last payment for active loans, closing date for closed
    loans); **Record payment** dropdown and row actions menu. Loan detail uses the shared entity template: summary
    strip, Overview / Schedule / Payments / Documents tabs, a Record payment primary action and
    a More actions menu for Edit loan, Prepayment, Close loan, Documents and Delete loan.
-4. **Insurance** — policy summary, category pills, annualised premium, next-due countdown,
+4. **Insurance:** policy summary, category pills, annualised premium, next-due countdown,
    status pills, renewal reminders and row actions.
-5. **Businesses** — business list with capital, invested, profit and XIRR; business detail
+5. **Businesses:** business list with capital, invested, profit and XIRR; business detail
    with Overview (capital contributions + monthly profit chart), Transactions, Profit History
    and Members tabs.
 6. **Settings** - desktop uses a left grouped sub-navigation list with the active section
@@ -290,7 +290,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
    groups OAuth grants in client cards and owner-only REST agent tokens in a compact ledger
    with one-time copy panel. 40px inputs/buttons with 42px file-picker rows and clear
    primary/secondary actions.
-7. **Public auth** — `/login`, `/register` (copy points invited users to their invite link),
+7. **Public auth:** `/login`, `/register` (copy points invited users to their invite link),
    `/forgot-password`, `/reset-password` and `/accept-invite` share the centered auth-card
    layout with clear validation, invalid/expired states, loading buttons and cross-links.
 8. **Mobile**: two-row sticky header (brand and actions, then the full-width household selector),
@@ -299,7 +299,7 @@ blue/green/red fills; meaning and hue family stay unchanged.
    Add policy, Add snapshot and Add business entry points; More opens a sheet with Loans,
    Insurance, Businesses, History, Notifications, Members, Views, Settings, Agent access, Search
    and Sign out. Insurance is reachable from the More sheet rather than a fixed bottom tab.
-9. **Notifications** — header bell popover (latest 8 reminders, compact rows, loading/error/empty
+9. **Notifications:** header bell popover (latest 8 reminders, compact rows, loading/error/empty
    states, link to all) and `/notifications` page listing persisted daily reminder alerts with
    kind labels, due/period countdown, recorded time, amount and links to the loan, policy or
    asset. Empty state points to Dashboard **Needs attention** for live upcoming obligations.
@@ -338,8 +338,8 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
   an unused active member remains; it selects the first unused active member and prefills the remaining percentage
   (blank when the split is already 100%). Removing a row from a two-owner split resets the
   remaining owner to 100%; removing the last owner shows the valid single-row Unassigned state.
-- **Live total feedback** is `Total: N% — M% left to allocate`, `Total: 100% — fully allocated`
-  (positive), or `Total: N% — M% over 100%` (negative); incomplete/invalid rows show a clear
+- **Live total feedback** is `Total: N% (M% left to allocate)`, `Total: 100% (fully allocated)`
+  (positive), or `Total: N% (M% over 100%)` (negative); incomplete/invalid rows show a clear
   instruction. Unassigned rows explain that household net worth includes the asset while member
   views exclude it.
 - **Validation and states:** client validation blocks missing owners, duplicate owners,
