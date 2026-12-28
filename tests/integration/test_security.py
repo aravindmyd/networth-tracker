@@ -823,8 +823,8 @@ async def test_full_backup_download_path_frame_exemption_and_csp_in_production()
         for directive in (
             "default-src 'self'",
             "script-src 'self'",
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-            "font-src 'self' https://fonts.gstatic.com",
+            "style-src 'self' 'unsafe-inline'",
+            "font-src 'self'",
             "img-src 'self' data:",
             "connect-src 'self'",
             "base-uri 'self'",
@@ -832,6 +832,8 @@ async def test_full_backup_download_path_frame_exemption_and_csp_in_production()
             "object-src 'none'",
         ):
             assert directive in csp
+        assert "fonts.googleapis.com" not in csp
+        assert "fonts.gstatic.com" not in csp
 
         custom = await http_client.post("/api/v1/backup/full")
         assert custom.status_code == 400
