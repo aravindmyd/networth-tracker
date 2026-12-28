@@ -143,7 +143,7 @@ function HouseholdSection() {
         </div>
         <div className="kv-row">
           <dt className="muted">Household ID</dt>
-          <dd className="fig num">{user?.household_id ?? '—'}</dd>
+          <dd className="fig">{user?.household_id ?? '—'}</dd>
         </div>
       </dl>
     </section>
@@ -202,7 +202,7 @@ function SettingsProfile() {
         </div>
         <div>
           <dt>Household ID</dt>
-          <dd className="fig num">{user?.household_id || 'Unavailable'}</dd>
+          <dd className="fig">{user?.household_id || 'Unavailable'}</dd>
         </div>
       </dl>
     </div>

@@ -87,6 +87,14 @@ test('manage family members, custom views, income and metal override', async ({ 
     'page',
   );
   await expect(page.locator('#household')).toBeVisible();
+  const householdValueLefts = await page
+    .locator('#household .kv-row dd')
+    .evaluateAll((elements) => elements.map((el) => Math.round(el.getBoundingClientRect().left)));
+  expect(householdValueLefts.length).toBeGreaterThanOrEqual(4);
+  for (const left of householdValueLefts) {
+    expect(Math.abs(left - householdValueLefts[0])).toBeLessThanOrEqual(1);
+  }
+  await expect(profileDetails.locator('dd').nth(1)).not.toHaveClass(/\bnum\b/);
 
   await nav.getByRole('link', { name: 'Family members' }).click();
   await expect(page).toHaveURL(/\/settings#owners$/);
