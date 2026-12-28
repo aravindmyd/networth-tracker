@@ -44,6 +44,7 @@ import {
   IconSettings,
   IconTrendingUp,
   IconUsers,
+  IconWallet,
   LogoMark,
 } from './icons';
 import { ReminderList } from './Reminders';
@@ -58,6 +59,7 @@ const NAV_ICONS = {
   loans: IconLoans,
   insurance: IconInsurance,
   business: IconBusiness,
+  expenses: IconWallet,
   credit_cards: IconCreditCard,
   goals: IconPiggyBank,
   history: IconHistory,

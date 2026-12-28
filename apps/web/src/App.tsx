@@ -13,6 +13,7 @@ import BusinessDetailPage from './pages/BusinessDetail';
 import BusinessesPage from './pages/Businesses';
 import CreditCardsPage from './pages/CreditCards';
 import DashboardPage from './pages/Dashboard';
+import ExpensesPage from './pages/Expenses';
 import ForgotPasswordPage from './pages/ForgotPassword';
 import HistoryPage from './pages/History';
 import GoalsPage from './pages/Goals';
@@ -99,6 +100,7 @@ export default function App() {
                 <Route path="/insurance" element={<InsurancePage />} />
                 <Route path="/businesses" element={<BusinessesPage />} />
                 <Route path="/businesses/:id" element={<BusinessDetailPage />} />
+                <Route path="/expenses" element={<ExpensesPage />} />
                 <Route path="/credit-cards" element={<CreditCardsPage />} />
                 <Route path="/goals" element={<GoalsPage />} />
                 <Route path="/history" element={<HistoryPage />} />
