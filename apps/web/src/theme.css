@@ -4455,7 +4455,6 @@ textarea.input[aria-invalid='true'] {
 }
 
 .settings-accordion-item {
-  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -4508,9 +4507,18 @@ textarea.input[aria-invalid='true'] {
   transform: rotate(180deg);
 }
 
+.settings-accordion-trigger:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
 .settings-accordion-panel {
   padding: var(--card-pad-y) var(--card-pad-x);
   border-top: 1px solid var(--border);
+}
+
+.settings-accordion-panel[hidden] {
+  display: none;
 }
 
 .settings-accordion-panel > .section {

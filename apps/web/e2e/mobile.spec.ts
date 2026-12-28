@@ -1,4 +1,5 @@
 import {
+  AUTH_STATE_PATH,
   apiPost,
   assertNoHorizontalOverflow,
   BASE_URL,
@@ -338,6 +339,23 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   const search = page.getByLabel('Search settings');
   await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
 
+  const controlledPanels = await page
+    .locator('.settings-accordion-trigger')
+    .evaluateAll((triggers) =>
+      triggers.map((trigger) => {
+        const controlledId = trigger.getAttribute('aria-controls');
+        return {
+          controlledId,
+          targetExists: Boolean(controlledId && document.getElementById(controlledId)),
+        };
+      }),
+    );
+  expect(controlledPanels).toHaveLength(10);
+  for (const panel of controlledPanels) {
+    expect(panel.controlledId).toBeTruthy();
+    expect(panel.targetExists).toBe(true);
+  }
+
   await search.fill('metal');
   await expect(page.locator('.settings-accordion-trigger')).toHaveCount(1);
   await expect(page.locator('#settings-trigger-metal-rates')).toBeVisible();
@@ -347,7 +365,25 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   await assertNoHorizontalOverflow(page, 'mobile settings filtered list');
 
   const trigger = page.locator('#settings-trigger-metal-rates');
-  await trigger.focus();
+  await search.focus();
+  await page.keyboard.press('Tab');
+  await expect(trigger).toBeFocused();
+  const focusRing = await trigger.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const item = element.closest('.settings-accordion-item');
+    const itemStyle = item ? getComputedStyle(item) : null;
+    return {
+      outlineStyle: style.outlineStyle,
+      outlineWidth: style.outlineWidth,
+      outlineOffset: style.outlineOffset,
+      itemOverflow: itemStyle?.overflow,
+    };
+  });
+  expect(focusRing.outlineStyle).toBe('solid');
+  expect(focusRing.outlineWidth).toBe('2px');
+  expect(focusRing.outlineOffset).toBe('2px');
+  expect(focusRing.itemOverflow).toBe('visible');
+
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/settings#metal-rates$/);
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -362,6 +398,62 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   await search.fill('');
   await expect(page.locator('.settings-accordion-trigger')).toHaveCount(10);
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  await trigger.click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#settings-accordion-panel-metal-rates')).toBeHidden();
+  await expect(page.locator('#metal-rates')).toHaveCount(0);
+  await expect(page.locator('.settings-accordion-trigger[aria-expanded="true"]')).toHaveCount(0);
+
+  await trigger.click();
+  await expect(page).toHaveURL(/\/settings#metal-rates$/);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#metal-rates')).toBeVisible();
+});
+
+test('mobile settings deep links scroll to and focus the expanded section on a cold load', async ({
+  browser,
+}) => {
+  const deepLinks = [
+    ['household', 'Household details'],
+    ['members', 'Members & access'],
+    ['agent', 'Agent access'],
+  ] as const;
+
+  for (const [id, headingName] of deepLinks) {
+    const fresh = await openFreshPage(browser, {
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      storageState: AUTH_STATE_PATH,
+    });
+    try {
+      const page = fresh.page;
+      await page.goto(`/settings#${id}`);
+      await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+      const trigger = page.locator(`#settings-trigger-${id}`);
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('.settings-accordion-trigger[aria-expanded="true"]')).toHaveCount(
+        1,
+      );
+      const section = page.locator(`#${id}`);
+      await expect(section).toBeVisible();
+      const heading = section.getByRole('heading', { level: 2, name: headingName });
+      await expect(heading).toBeFocused();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+      await expect
+        .poll(async () => {
+          const box = await heading.boundingBox();
+          return Boolean(box && box.y >= 0 && box.y + box.height <= 844);
+        })
+        .toBe(true);
+      await assertNoHorizontalOverflow(page, `mobile cold deep link #${id}`);
+      expectNoPageDiagnostics(fresh.diagnostics, `mobile cold deep link #${id}`);
+    } finally {
+      await fresh.close();
+    }
+  }
 });
 test('mobile asset and loan detail overviews and focused panels fit 390px', async ({ page }) => {
   const suffix = uniqueSuffix();

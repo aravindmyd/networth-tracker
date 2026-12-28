@@ -60,9 +60,11 @@ import {
 import { isOwnerRole } from '../invite';
 import { roleLabel } from '../labels';
 import {
+  DEFAULT_SETTINGS_SECTION_ID,
   filterSettingsSections,
   resolveSettingsSectionId,
   SETTINGS_GROUPS,
+  settingsSectionById,
   settingsSectionsByGroup,
   type SettingsSectionId,
 } from '../settingsSections';
@@ -206,16 +208,43 @@ export default function SettingsPage() {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const isOwner = isOwnerRole(user?.role);
+  const hashId = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  const hashSection = settingsSectionById(hashId);
+  const hasValidHash = hashSection !== undefined;
   const activeId = resolveSettingsSectionId(location.hash);
+  const [mobileOpenId, setMobileOpenId] = useState<SettingsSectionId | null>(
+    () => hashSection?.id ?? DEFAULT_SETTINGS_SECTION_ID,
+  );
+  const focusTargetId = isMobile ? mobileOpenId : activeId;
   const panelRef = useRef<HTMLDivElement>(null);
-  const previousActiveRef = useRef<SettingsSectionId | null>(activeId);
+  const previousFocusRef = useRef<SettingsSectionId | null | undefined>(undefined);
+  const ignoreHashSyncRef = useRef(false);
 
   useEffect(() => {
-    if (previousActiveRef.current === activeId) return;
-    previousActiveRef.current = activeId;
+    if (ignoreHashSyncRef.current) {
+      ignoreHashSyncRef.current = false;
+      return;
+    }
+    if (hashSection) {
+      setMobileOpenId(hashSection.id);
+    } else if (location.hash === '') {
+      setMobileOpenId(DEFAULT_SETTINGS_SECTION_ID);
+    }
+  }, [hashSection, location.hash]);
+
+  useEffect(() => {
+    const previous = previousFocusRef.current;
+    const isInitial = previous === undefined;
+    if (isInitial && !hasValidHash) {
+      previousFocusRef.current = focusTargetId;
+      return;
+    }
+    if (previous === focusTargetId) return;
+    previousFocusRef.current = focusTargetId;
+    if (!focusTargetId) return;
     window.requestAnimationFrame(() => {
       if (isMobile) {
-        const section = document.getElementById(activeId);
+        const section = document.getElementById(focusTargetId);
         section?.scrollIntoView({ block: 'start' });
         section?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
         return;
@@ -223,7 +252,20 @@ export default function SettingsPage() {
       window.scrollTo(0, 0);
       panelRef.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
     });
-  }, [activeId, isMobile]);
+  }, [focusTargetId, hasValidHash, isMobile]);
+
+  function toggleMobileSection(id: SettingsSectionId) {
+    if (mobileOpenId === id) {
+      setMobileOpenId(null);
+      if (location.hash) {
+        ignoreHashSyncRef.current = true;
+        navigate('/settings');
+      }
+      return;
+    }
+    setMobileOpenId(id);
+    navigate(`/settings#${id}`);
+  }
 
   async function handleLogout() {
     if (loggingOut) return;
@@ -316,7 +358,7 @@ export default function SettingsPage() {
                   <div className="settings-accordion">
                     {sections.map((section) => {
                       const Icon = SECTION_ICONS[section.id];
-                      const open = activeId === section.id;
+                      const open = mobileOpenId === section.id;
                       return (
                         <div
                           key={section.id}
@@ -329,9 +371,7 @@ export default function SettingsPage() {
                               id={`settings-trigger-${section.id}`}
                               aria-expanded={open}
                               aria-controls={`settings-accordion-panel-${section.id}`}
-                              onClick={() => {
-                                navigate(`/settings#${section.id}`);
-                              }}
+                              onClick={() => toggleMobileSection(section.id)}
                             >
                               <span className="settings-nav-icon" aria-hidden="true">
                                 <Icon size={17} />
@@ -344,16 +384,15 @@ export default function SettingsPage() {
                               />
                             </button>
                           </h3>
-                          {open && (
-                            <div
-                              className="settings-accordion-panel"
-                              id={`settings-accordion-panel-${section.id}`}
-                              role="region"
-                              aria-labelledby={`settings-trigger-${section.id}`}
-                            >
-                              {renderPanel(section.id)}
-                            </div>
-                          )}
+                          <div
+                            className="settings-accordion-panel"
+                            id={`settings-accordion-panel-${section.id}`}
+                            role="region"
+                            aria-labelledby={`settings-trigger-${section.id}`}
+                            hidden={!open}
+                          >
+                            {open && renderPanel(section.id)}
+                          </div>
                         </div>
                       );
                     })}
