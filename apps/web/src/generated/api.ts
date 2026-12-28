@@ -978,6 +978,205 @@ export interface ErrorInfoOut {
   request_id: string;
 }
 
+/** ExpenseCategoryCreate */
+export interface ExpenseCategoryCreate {
+  /** Bucket */
+  bucket: "needs" | "wants" | "loan" | "investment" | "excluded";
+  /** Color */
+  color?: string | null;
+  /** Monthly Budget Paise */
+  monthly_budget_paise?: number | null;
+  /**
+   * Name
+   * @minLength 1
+   * @maxLength 80
+   */
+  name: string;
+  /**
+   * Sort Order
+   * @default 0
+   */
+  sort_order?: number;
+}
+
+/** ExpenseCategoryOut */
+export interface ExpenseCategoryOut {
+  /** Bucket */
+  bucket: string;
+  /** Color */
+  color?: string | null;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Monthly Budget Paise */
+  monthly_budget_paise?: number | null;
+  /** Name */
+  name: string;
+  /** Sort Order */
+  sort_order: number;
+}
+
+/** ExpenseCategorySummaryOut */
+export interface ExpenseCategorySummaryOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Bucket */
+  bucket: string;
+  /** Category Id */
+  category_id?: number | null;
+  /** Color */
+  color?: string | null;
+  /** Count */
+  count: number;
+  /** Name */
+  name: string;
+  /** Pct Of Spent */
+  pct_of_spent?: number | null;
+}
+
+/** ExpenseCategoryUpdate */
+export interface ExpenseCategoryUpdate {
+  /** Bucket */
+  bucket?: "needs" | "wants" | "loan" | "investment" | "excluded" | null;
+  /** Color */
+  color?: string | null;
+  /** Monthly Budget Paise */
+  monthly_budget_paise?: number | null;
+  /** Name */
+  name?: string | null;
+  /** Sort Order */
+  sort_order?: number | null;
+}
+
+/** ExpenseCreate */
+export interface ExpenseCreate {
+  /**
+   * Amount Paise
+   * @exclusiveMin 0
+   */
+  amount_paise: number;
+  /** Asset Id */
+  asset_id?: number | null;
+  /** Category Id */
+  category_id?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /** External Ref */
+  external_ref?: string | null;
+  /**
+   * Label
+   * @minLength 1
+   * @maxLength 200
+   */
+  label: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Owner */
+  owner?: string | null;
+  /**
+   * Payment Method
+   * @default "upi"
+   */
+  payment_method?:
+    | "upi"
+    | "bank"
+    | "cash"
+    | "credit_card"
+    | "debit_card"
+    | "other";
+  /**
+   * Source
+   * @default "web"
+   */
+  source?: "web" | "import" | "agent";
+}
+
+/** ExpenseOut */
+export interface ExpenseOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Asset Id */
+  asset_id?: number | null;
+  /** Category Id */
+  category_id?: number | null;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /** External Ref */
+  external_ref?: string | null;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Label */
+  label: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Owner */
+  owner?: string | null;
+  /** Payment Method */
+  payment_method: string;
+  /** Source */
+  source: string;
+}
+
+/** ExpensePageOut */
+export interface ExpensePageOut {
+  /** Items */
+  items: ExpenseOut[];
+  /** Next Cursor */
+  next_cursor?: string | null;
+}
+
+/** ExpenseUpdate */
+export interface ExpenseUpdate {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Asset Id */
+  asset_id?: number | null;
+  /** Category Id */
+  category_id?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /** Label */
+  label?: string | null;
+  /** Note */
+  note?: string | null;
+  /** On */
+  on?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Payment Method */
+  payment_method?:
+    | "upi"
+    | "bank"
+    | "cash"
+    | "credit_card"
+    | "debit_card"
+    | "other"
+    | null;
+}
+
 /** ExportActivity */
 export interface ExportActivity {
   /** Action */
@@ -2257,6 +2456,62 @@ export interface MetalRateOverride {
   platinum999_per_gram?: string | null;
   /** Silver999 Per Gram */
   silver999_per_gram?: string | null;
+}
+
+/** MoneyFlowSummaryOut */
+export interface MoneyFlowSummaryOut {
+  /** By Category */
+  by_category: ExpenseCategorySummaryOut[];
+  /** Cash In Hand Paise */
+  cash_in_hand_paise: number;
+  /** Cash In Hand Pct */
+  cash_in_hand_pct?: number | null;
+  /** Excluded Investment Paise */
+  excluded_investment_paise: number;
+  /** Excluded Loan Paise */
+  excluded_loan_paise: number;
+  /** Excluded Other Paise */
+  excluded_other_paise: number;
+  /** Expense Count */
+  expense_count: number;
+  /** Income Paise */
+  income_paise: number;
+  /** Insurance Paise */
+  insurance_paise: number;
+  /** Insurance Pct */
+  insurance_pct?: number | null;
+  /** Invested Paise */
+  invested_paise: number;
+  /** Invested Pct */
+  invested_pct?: number | null;
+  /** Loan Repayment Paise */
+  loan_repayment_paise: number;
+  /** Loan Repayment Pct */
+  loan_repayment_pct?: number | null;
+  /** Month */
+  month?: string | null;
+  /** Needs Paise */
+  needs_paise: number;
+  /** Needs Pct */
+  needs_pct?: number | null;
+  /** Owner */
+  owner?: string | null;
+  /** Scope */
+  scope: "month" | "all";
+  /** Spent Paise */
+  spent_paise: number;
+  /** Spent Pct */
+  spent_pct?: number | null;
+  /** Top Categories */
+  top_categories: ExpenseCategorySummaryOut[];
+  /** Total Expense Count */
+  total_expense_count: number;
+  /** Total Outflow Paise */
+  total_outflow_paise: number;
+  /** Wants Paise */
+  wants_paise: number;
+  /** Wants Pct */
+  wants_pct?: number | null;
 }
 
 /**

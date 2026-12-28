@@ -11,6 +11,7 @@ from wealthtracker.api.routes import (
     core,
     credit_cards,
     documents,
+    expenses,
     export_import,
     history,
     income,
@@ -35,6 +36,7 @@ router.include_router(account.router, responses=REST_ERROR_RESPONSES)
 router.include_router(core.router, responses=REST_ERROR_RESPONSES)
 router.include_router(cash_ledger.router, responses=REST_ERROR_RESPONSES)
 router.include_router(credit_cards.router, responses=REST_ERROR_RESPONSES)
+router.include_router(expenses.router, responses=REST_ERROR_RESPONSES)
 router.include_router(asset_images.router, responses=REST_ERROR_RESPONSES)
 router.include_router(documents.router, responses=REST_ERROR_RESPONSES)
 router.include_router(insurance.router, responses=REST_ERROR_RESPONSES)
