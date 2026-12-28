@@ -45,10 +45,16 @@ export function ReminderList({
   items,
   compact = false,
   onNavigate,
+  onDismiss,
+  onRestore,
+  busyKey = null,
 }: {
   items: ReminderNotification[];
   compact?: boolean;
   onNavigate?: () => void;
+  onDismiss?: (item: ReminderNotification) => void;
+  onRestore?: (item: ReminderNotification) => void;
+  busyKey?: string | null;
 }) {
   return (
     <ul className={`reminder-list${compact ? ' is-compact' : ''}`}>
@@ -57,6 +63,7 @@ export function ReminderList({
         const dueLabel = reminderDueLabel(item);
         const emphasized =
           item.overdue || item.kind === 'stale_valuation' || item.kind === 'valuation';
+        const isBusy = busyKey === item.item_key;
         const content = (
           <>
             <span
@@ -99,14 +106,42 @@ export function ReminderList({
             )}
           </>
         );
+        const hasAction = Boolean(onDismiss || onRestore);
         return (
-          <li className="reminder-item" key={item.id}>
+          <li
+            className={`reminder-item${hasAction ? ' reminder-item-with-action' : ''}`}
+            key={item.id}
+          >
             {href ? (
               <Link to={href} className="reminder-row" onClick={onNavigate}>
                 {content}
               </Link>
             ) : (
               <div className="reminder-row">{content}</div>
+            )}
+            {onDismiss && (
+              <button
+                type="button"
+                className="reminder-action-btn"
+                aria-label={`Dismiss ${item.title}`}
+                data-item-key={item.item_key}
+                disabled={isBusy}
+                onClick={() => onDismiss(item)}
+              >
+                {isBusy ? 'Dismissing…' : 'Dismiss'}
+              </button>
+            )}
+            {onRestore && (
+              <button
+                type="button"
+                className="reminder-action-btn"
+                aria-label={`Restore ${item.title}`}
+                data-item-key={item.item_key}
+                disabled={isBusy}
+                onClick={() => onRestore(item)}
+              >
+                {isBusy ? 'Restoring…' : 'Restore'}
+              </button>
             )}
           </li>
         );

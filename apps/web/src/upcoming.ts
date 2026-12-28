@@ -17,6 +17,7 @@ export type UpcomingSeverity = 'overdue' | 'soon' | 'normal';
 
 export interface UpcomingItemLike {
   kind: UpcomingKind;
+  source_type?: string;
   source_id: number;
   title: string;
   due_date: string;
@@ -91,6 +92,45 @@ export function upcomingItemId(
   item: Pick<UpcomingItemLike, 'kind' | 'source_id' | 'due_date'>,
 ): string {
   return `${item.kind}:${item.source_id}:${item.due_date}`;
+}
+
+export interface NotificationKeyInput {
+  kind: string;
+  source_type?: string | null;
+  source_id?: number | null;
+  due_date?: string | null;
+  period?: string | null;
+}
+
+/**
+ * Canonical dismissal key shared across badge counts, bell popover and Notifications page.
+ * Matches backend ``notification_item_key`` format: ``kind:entity_type:entity_id:due_date``.
+ */
+export function notificationItemKey(item: NotificationKeyInput): string {
+  const entityType = (item.source_type ?? '').trim() || defaultSourceType(item.kind);
+  const entityId = item.source_id ?? 0;
+  const datePart =
+    item.due_date && item.due_date.trim()
+      ? item.due_date.trim().slice(0, 10)
+      : item.period && item.period.trim()
+        ? item.period.trim()
+        : 'none';
+  return `${item.kind}:${entityType}:${entityId}:${datePart}`;
+}
+
+function defaultSourceType(kind: string): string {
+  if (kind === 'insurance_premium') return 'insurance_policy';
+  if (kind === 'valuation' || kind === 'stale_valuation') return 'asset';
+  return 'loan';
+}
+
+/** Filter out upcoming items whose canonical notification key has been dismissed. */
+export function filterDismissedUpcoming<T extends NotificationKeyInput>(
+  items: readonly T[],
+  dismissedKeys: ReadonlySet<string>,
+): T[] {
+  if (dismissedKeys.size === 0) return [...items];
+  return items.filter((item) => !dismissedKeys.has(notificationItemKey(item)));
 }
 
 /** Drop duplicate upcoming rows while preserving the first occurrence order. */

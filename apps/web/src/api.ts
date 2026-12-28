@@ -486,6 +486,8 @@ export type UpcomingKind = OpenApi.UpcomingKind;
 export type UpcomingItem = RequiredFields<OpenApi.UpcomingItemOut>;
 export type ReminderKind = OpenApi.ReminderKind;
 export type ReminderNotification = RequiredFields<OpenApi.NotificationOut>;
+export type NotificationDismissResult = RequiredFields<OpenApi.NotificationDismissOut>;
+export type NotificationDismissAllResult = RequiredFields<OpenApi.NotificationDismissAllOut>;
 export type MetalRates = RequiredFields<OpenApi.MetalRateOut>;
 export type MetalRateKey = keyof OpenApi.MetalRateOverride;
 export type MetalOverrideInput = OpenApi.MetalRateOverride;
@@ -890,8 +892,26 @@ export const api = {
     const query = days === undefined ? '' : `?days=${days}`;
     return request<UpcomingItem[]>(`/upcoming${query}`);
   },
-  listNotifications: (limit = 50) =>
-    request<ReminderNotification[]>(`/notifications?limit=${limit}`),
+  listNotifications: (limit = 50, includeDismissed = false) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (includeDismissed) query.set('include_dismissed', 'true');
+    return request<ReminderNotification[]>(`/notifications?${query.toString()}`);
+  },
+  dismissNotification: (key: string) =>
+    request<NotificationDismissResult>(
+      `/notifications/${encodeURIComponent(key)}/dismiss`,
+      { method: 'POST' },
+    ),
+  dismissAllNotifications: (itemKeys?: string[]) =>
+    request<NotificationDismissAllResult>('/notifications/dismiss-all', {
+      method: 'POST',
+      body: itemKeys ? ({ item_keys: itemKeys } satisfies OpenApi.NotificationDismissAllRequest) : undefined,
+    }),
+  restoreNotification: (key: string) =>
+    request<NotificationDismissResult>(
+      `/notifications/${encodeURIComponent(key)}/dismiss`,
+      { method: 'DELETE' },
+    ),
 
   // Metal rates
   latestMetalRates: () => request<MetalRates>('/metal-rates/latest'),

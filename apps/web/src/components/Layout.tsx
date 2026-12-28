@@ -20,6 +20,7 @@ import {
 } from '../scopeFilter';
 import {
   countUpcomingAttention,
+  filterDismissedUpcoming,
   UPCOMING_DAYS,
   upcomingBadgeAriaLabel,
   type UpcomingAttentionCounts,
@@ -74,19 +75,125 @@ function mobileClass(active: boolean): string {
   return `mnav-item${active ? ' current' : ''}`;
 }
 
-function NotificationsPanel({ onNavigate }: { onNavigate: () => void }) {
+function NotificationsPanel({
+  onNavigate,
+  onDismissChange,
+}: {
+  onNavigate: () => void;
+  onDismissChange: () => void;
+}) {
   const { data, loading, error, reload } = useApi<ReminderNotification[]>(
-    () => api.listNotifications(8),
+    () => api.listNotifications(100, true),
     [],
   );
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const viewAllRef = useRef<HTMLAnchorElement>(null);
+
+  const activeItems = (data ?? []).filter((item) => !item.dismissed);
+  const visibleItems = activeItems.slice(0, 8);
+  const hasDismissedItems = (data ?? []).some((item) => item.dismissed);
+
+  function focusNextAfterDismiss(dismissedKey: string) {
+    window.requestAnimationFrame(() => {
+      const buttons = Array.from(
+        panelRef.current?.querySelectorAll<HTMLButtonElement>(
+          '.reminder-action-btn:not([disabled])',
+        ) ?? [],
+      );
+      if (buttons.length === 0) {
+        viewAllRef.current?.focus();
+        return;
+      }
+      const remaining = buttons.filter((btn) => btn.dataset.itemKey !== dismissedKey);
+      if (remaining.length > 0) {
+        remaining[0].focus();
+      } else {
+        buttons[0].focus();
+      }
+    });
+  }
+
+  async function handleDismiss(item: ReminderNotification) {
+    if (busyKey || markingAll) return;
+    setBusyKey(item.item_key);
+    setActionError(null);
+    const currentIndex = visibleItems.findIndex((entry) => entry.item_key === item.item_key);
+    const nextCandidate = visibleItems[currentIndex + 1] ?? visibleItems[currentIndex - 1] ?? null;
+    try {
+      await api.dismissNotification(item.item_key);
+      await reload();
+      onDismissChange();
+      if (nextCandidate) {
+        window.requestAnimationFrame(() => {
+          const target = panelRef.current?.querySelector<HTMLButtonElement>(
+            `.reminder-action-btn[data-item-key="${CSS.escape(nextCandidate.item_key)}"]`,
+          );
+          if (target) target.focus();
+          else focusNextAfterDismiss(item.item_key);
+        });
+      } else {
+        window.requestAnimationFrame(() => {
+          viewAllRef.current?.focus();
+        });
+      }
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleMarkAllRead() {
+    if (markingAll || busyKey || activeItems.length === 0) return;
+    setMarkingAll(true);
+    setActionError(null);
+    try {
+      await api.dismissAllNotifications(activeItems.map((item) => item.item_key));
+      await reload();
+      onDismissChange();
+      window.requestAnimationFrame(() => {
+        viewAllRef.current?.focus();
+      });
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setMarkingAll(false);
+    }
+  }
+
   return (
-    <div className="popover-panel notif-panel" role="dialog" aria-label="Notifications">
+    <div
+      ref={panelRef}
+      className="popover-panel notif-panel"
+      role="dialog"
+      aria-label="Notifications"
+    >
       <div className="popover-head">
         <strong>Notifications</strong>
-        <Link to="/notifications" className="lnk small" onClick={onNavigate}>
-          View all
-        </Link>
+        <div className="popover-head-actions">
+          {activeItems.length > 0 && (
+            <button
+              type="button"
+              className="lnk-btn small popover-mark-all"
+              onClick={() => void handleMarkAllRead()}
+              disabled={markingAll || Boolean(busyKey)}
+            >
+              {markingAll ? 'Marking…' : 'Mark all as read'}
+            </button>
+          )}
+          <Link ref={viewAllRef} to="/notifications" className="lnk small" onClick={onNavigate}>
+            View all
+          </Link>
+        </div>
       </div>
+      {actionError && (
+        <p className="field-error popover-state" role="alert">
+          {actionError}
+        </p>
+      )}
       {loading && !data && (
         <p className="popover-state muted" role="status">
           Loading reminders…
@@ -100,7 +207,16 @@ function NotificationsPanel({ onNavigate }: { onNavigate: () => void }) {
           </button>
         </div>
       )}
-      {data && data.length === 0 && (
+      {data && activeItems.length === 0 && hasDismissedItems && (
+        <EmptyState title="All caught up">
+          You have dismissed all current notifications. Review or restore them on{' '}
+          <Link to="/notifications" className="lnk" onClick={onNavigate}>
+            Notifications
+          </Link>
+          .
+        </EmptyState>
+      )}
+      {data && activeItems.length === 0 && !hasDismissedItems && (
         <EmptyState title="No reminders yet">
           Daily reminders appear here at 08:00 IST. Upcoming EMIs, premiums and maturities
           are on the{' '}
@@ -110,8 +226,14 @@ function NotificationsPanel({ onNavigate }: { onNavigate: () => void }) {
           .
         </EmptyState>
       )}
-      {data && data.length > 0 && (
-        <ReminderList items={data} compact onNavigate={onNavigate} />
+      {visibleItems.length > 0 && (
+        <ReminderList
+          items={visibleItems}
+          compact
+          onNavigate={onNavigate}
+          onDismiss={(item) => void handleDismiss(item)}
+          busyKey={busyKey}
+        />
       )}
     </div>
   );
@@ -136,6 +258,7 @@ export function Layout() {
     next7: 0,
     next30: 0,
   });
+  const [badgeRevision, setBadgeRevision] = useState(0);
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const notifBtnRef = useRef<HTMLButtonElement>(null);
@@ -168,11 +291,16 @@ export function Layout() {
 
   useEffect(() => {
     let alive = true;
-    api
-      .listUpcoming(UPCOMING_DAYS)
-      .then((items) => {
+    Promise.all([
+      api.listUpcoming(UPCOMING_DAYS),
+      api.listNotifications(100, true).catch(() => [] as ReminderNotification[]),
+    ])
+      .then(([items, notifications]) => {
         if (!alive) return;
-        setDueCounts(countUpcomingAttention(items));
+        const dismissedKeys = new Set(
+          notifications.filter((item) => item.dismissed).map((item) => item.item_key),
+        );
+        setDueCounts(countUpcomingAttention(filterDismissedUpcoming(items, dismissedKeys)));
       })
       .catch(() => {
         // Keep the bell unobtrusive if offline or unauthenticated.
@@ -180,7 +308,7 @@ export function Layout() {
     return () => {
       alive = false;
     };
-  }, [location.pathname]);
+  }, [location.pathname, badgeRevision]);
 
   // Move focus to the new page content on client-side navigation and reset scroll.
   useEffect(() => {
@@ -459,7 +587,10 @@ export function Layout() {
                 )}
               </button>
               {notifOpen && (
-                <NotificationsPanel onNavigate={() => setNotifOpen(false)} />
+                <NotificationsPanel
+                  onNavigate={() => setNotifOpen(false)}
+                  onDismissChange={() => setBadgeRevision((n) => n + 1)}
+                />
               )}
             </div>
 
