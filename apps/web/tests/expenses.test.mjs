@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildCombinedExpenseRows,
   buildMoneyFlowSegments,
   canCreateExpenseCategory,
   expenseCategoryColor,
@@ -190,4 +191,263 @@ test('canCreateExpenseCategory checks non-empty unique names case-insensitively'
   assert.equal(canCreateExpenseCategory(categories, '  DINING OUT  '), false);
   assert.equal(canCreateExpenseCategory(categories, 'Grocery'), true);
   assert.equal(canCreateExpenseCategory(categories, 'Travel'), true);
+});
+
+function sampleExpense(overrides = {}) {
+  return {
+    id: 1,
+    household_id: 1,
+    on: '2026-12-10',
+    label: 'Groceries',
+    amount_paise: 150000,
+    category_id: 10,
+    owner: null,
+    payment_method: 'upi',
+    credit_card_id: null,
+    note: null,
+    source: 'manual',
+    external_ref: null,
+    asset_id: null,
+    created_at: '2026-12-10T10:00:00Z',
+    ...overrides,
+  };
+}
+
+function sampleLoanPayment(overrides = {}) {
+  return {
+    id: 100,
+    loanId: 7,
+    loanName: 'Home Loan',
+    on: '2026-12-10',
+    amount_paise: 2500000,
+    is_prepayment: false,
+    mode: 'Auto debit',
+    note: null,
+    ...overrides,
+  };
+}
+
+test('buildCombinedExpenseRows excludes future-dated loan payments', () => {
+  const rows = buildCombinedExpenseRows(
+    [sampleExpense({ id: 1, on: '2026-12-10' })],
+    [
+      sampleLoanPayment({ id: 10, on: '2026-12-10' }),
+      sampleLoanPayment({ id: 11, on: '2026-12-15' }),
+      sampleLoanPayment({ id: 12, on: '2026-12-16' }),
+    ],
+    { month: '2026-12', todayIso: '2026-12-15' },
+  );
+  assert.deepEqual(
+    rows.map((r) => `${r.kind}:${r.id}`),
+    ['loan_payment:11', 'loan_payment:10', 'expense:1'],
+  );
+});
+
+test('buildCombinedExpenseRows filters loan payments by month', () => {
+  const payments = [
+    sampleLoanPayment({ id: 1, on: '2026-11-30' }),
+    sampleLoanPayment({ id: 2, on: '2026-12-01' }),
+    sampleLoanPayment({ id: 3, on: '2026-12-15' }),
+  ];
+  const dec = buildCombinedExpenseRows([], payments, { month: '2026-12', todayIso: '2026-12-31' });
+  assert.deepEqual(
+    dec.map((r) => r.id),
+    [3, 2],
+  );
+  const all = buildCombinedExpenseRows([], payments, { month: null, todayIso: '2026-12-31' });
+  assert.deepEqual(
+    all.map((r) => r.id),
+    [3, 2, 1],
+  );
+});
+
+test('buildCombinedExpenseRows respects bucket filter for both loan and expense rows', () => {
+  const categoryBuckets = new Map([
+    [10, 'needs'],
+    [20, 'loan'],
+  ]);
+  const expenses = [
+    sampleExpense({ id: 1, category_id: 10, on: '2026-12-05' }),
+    sampleExpense({ id: 2, category_id: 20, on: '2026-12-06' }),
+  ];
+  const payments = [sampleLoanPayment({ id: 50, on: '2026-12-07' })];
+
+  const loanOnly = buildCombinedExpenseRows(expenses, payments, {
+    month: '2026-12',
+    todayIso: '2026-12-31',
+    bucket: 'loan',
+    categoryBuckets,
+  });
+  assert.deepEqual(
+    loanOnly.map((r) => `${r.kind}:${r.id}`),
+    ['loan_payment:50', 'expense:2'],
+  );
+
+  const needsOnly = buildCombinedExpenseRows(expenses, payments, {
+    month: '2026-12',
+    todayIso: '2026-12-31',
+    bucket: 'needs',
+    categoryBuckets,
+  });
+  assert.deepEqual(
+    needsOnly.map((r) => `${r.kind}:${r.id}`),
+    ['expense:1'],
+  );
+});
+
+test('buildCombinedExpenseRows excludes loan rows when categoryId or paymentMethod is set', () => {
+  const expenses = [sampleExpense({ id: 1, category_id: 10 })];
+  const payments = [sampleLoanPayment({ id: 20 })];
+
+  const byCategory = buildCombinedExpenseRows(expenses, payments, {
+    month: '2026-12',
+    todayIso: '2026-12-31',
+    categoryId: '10',
+  });
+  assert.deepEqual(
+    byCategory.map((r) => r.kind),
+    ['expense'],
+  );
+
+  const byPaymentMethod = buildCombinedExpenseRows(expenses, payments, {
+    month: '2026-12',
+    todayIso: '2026-12-31',
+    paymentMethod: 'upi',
+  });
+  assert.deepEqual(
+    byPaymentMethod.map((r) => r.kind),
+    ['expense'],
+  );
+});
+
+test('buildCombinedExpenseRows search matches loan name, note, and loan repayment', () => {
+  const payments = [
+    sampleLoanPayment({ id: 1, loanName: 'Home Loan', note: 'Regular EMI' }),
+    sampleLoanPayment({ id: 2, loanName: 'Car Loan', note: 'Bonus prepayment' }),
+  ];
+
+  assert.deepEqual(
+    buildCombinedExpenseRows([], payments, {
+      month: '2026-12',
+      todayIso: '2026-12-31',
+      search: 'home',
+    }).map((r) => r.id),
+    [1],
+  );
+  assert.deepEqual(
+    buildCombinedExpenseRows([], payments, {
+      month: '2026-12',
+      todayIso: '2026-12-31',
+      search: 'bonus',
+    }).map((r) => r.id),
+    [2],
+  );
+  assert.deepEqual(
+    buildCombinedExpenseRows([], payments, {
+      month: '2026-12',
+      todayIso: '2026-12-31',
+      search: 'loan repayment',
+    }).map((r) => r.id),
+    [2, 1],
+  );
+});
+
+test('buildCombinedExpenseRows sorts combined rows descending by (on, id)', () => {
+  const rows = buildCombinedExpenseRows(
+    [
+      sampleExpense({ id: 5, on: '2026-12-10' }),
+      sampleExpense({ id: 2, on: '2026-12-12' }),
+    ],
+    [
+      sampleLoanPayment({ id: 8, on: '2026-12-10' }),
+      sampleLoanPayment({ id: 1, on: '2026-12-12' }),
+      sampleLoanPayment({ id: 9, on: '2026-12-09' }),
+    ],
+    { month: '2026-12', todayIso: '2026-12-31' },
+  );
+  assert.deepEqual(
+    rows.map((r) => `${r.on}:${r.kind}:${r.id}`),
+    [
+      '2026-12-12:expense:2',
+      '2026-12-12:loan_payment:1',
+      '2026-12-10:loan_payment:8',
+      '2026-12-10:expense:5',
+      '2026-12-09:loan_payment:9',
+    ],
+  );
+});
+
+test('buildCombinedExpenseRows breaks (on, id) ties with expense before loan_payment', () => {
+  const rows = buildCombinedExpenseRows(
+    [sampleExpense({ id: 42, on: '2026-12-10' })],
+    [sampleLoanPayment({ id: 42, on: '2026-12-10' })],
+    { month: '2026-12', todayIso: '2026-12-31' },
+  );
+  assert.deepEqual(
+    rows.map((r) => `${r.kind}:${r.id}`),
+    ['expense:42', 'loan_payment:42'],
+  );
+});
+
+test('buildCombinedExpenseRows does not mutate input arrays', () => {
+  const expenses = [
+    sampleExpense({ id: 1, on: '2026-12-01' }),
+    sampleExpense({ id: 2, on: '2026-12-10' }),
+  ];
+  const payments = [
+    sampleLoanPayment({ id: 10, on: '2026-12-02' }),
+    sampleLoanPayment({ id: 11, on: '2026-12-11' }),
+  ];
+  const expensesSnapshot = expenses.map((e) => e.id);
+  const paymentsSnapshot = payments.map((p) => p.id);
+
+  buildCombinedExpenseRows(expenses, payments, { month: '2026-12', todayIso: '2026-12-31' });
+
+  assert.deepEqual(expenses.map((e) => e.id), expensesSnapshot);
+  assert.deepEqual(payments.map((p) => p.id), paymentsSnapshot);
+});
+
+test('buildCombinedExpenseRows includes uncategorized expenses when bucket is wants', () => {
+  const categoryBuckets = new Map([[10, 'wants']]);
+  const expenses = [
+    sampleExpense({ id: 1, category_id: 10, on: '2026-12-05' }),
+    sampleExpense({ id: 2, category_id: null, on: '2026-12-06' }),
+  ];
+  const payments = [sampleLoanPayment({ id: 50, on: '2026-12-07' })];
+
+  const rows = buildCombinedExpenseRows(expenses, payments, {
+    month: '2026-12',
+    todayIso: '2026-12-31',
+    bucket: 'wants',
+    categoryBuckets,
+  });
+  assert.deepEqual(
+    rows.map((r) => `${r.kind}:${r.id}`),
+    ['expense:2', 'expense:1'],
+  );
+});
+
+test('buildCombinedExpenseRows matches prepayment keyword without cross-field matches', () => {
+  const payments = [
+    sampleLoanPayment({ id: 1, loanName: 'Home Loan', note: 'Regular EMI', is_prepayment: false }),
+    sampleLoanPayment({ id: 2, loanName: 'Car Loan', note: 'Extra', is_prepayment: true }),
+  ];
+
+  assert.deepEqual(
+    buildCombinedExpenseRows([], payments, {
+      month: '2026-12',
+      todayIso: '2026-12-31',
+      search: 'prepayment',
+    }).map((r) => r.id),
+    [2],
+  );
+  // Must not match across concatenated "Home Loan" + "Regular EMI" boundary.
+  assert.deepEqual(
+    buildCombinedExpenseRows([], payments, {
+      month: '2026-12',
+      todayIso: '2026-12-31',
+      search: 'loan regular',
+    }).map((r) => r.id),
+    [],
+  );
 });

@@ -1,4 +1,4 @@
-import type { ExpenseBucket, ExpensePaymentMethod, MoneyFlowSummary } from './api';
+import type { Expense, ExpenseBucket, ExpensePaymentMethod, MoneyFlowSummary } from './api';
 
 export const EXPENSE_BUCKET_OPTIONS: readonly {
   value: ExpenseBucket;
@@ -211,4 +211,128 @@ export function canCreateExpenseCategory<T extends { name: string }>(
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) return false;
   return !categories.some((category) => category.name.trim().toLowerCase() === trimmed);
+}
+
+/** Recorded loan payment projected for display alongside regular expenses. */
+export interface LoanPaymentRowInput {
+  id: number;
+  loanId: number;
+  loanName: string;
+  on: string;
+  amount_paise: number;
+  is_prepayment: boolean;
+  mode: string | null;
+  note: string | null;
+}
+
+export type ExpenseTableRow =
+  | { kind: 'expense'; id: number; on: string; expense: Expense }
+  | {
+      kind: 'loan_payment';
+      id: number;
+      on: string;
+      loanId: number;
+      loanName: string;
+      amount_paise: number;
+      is_prepayment: boolean;
+      mode: string | null;
+      note: string | null;
+    };
+
+export interface CombinedExpenseRowOptions {
+  /** Active YYYY-MM filter, or null for All time. */
+  month: string | null;
+  /** Local ISO date (YYYY-MM-DD); loan payments dated after this are excluded. */
+  todayIso: string;
+  search?: string | null;
+  categoryId?: string | number | null;
+  bucket?: string | null;
+  paymentMethod?: string | null;
+  /** Optional map of category_id -> bucket for client-side expense bucket filtering. */
+  categoryBuckets?: ReadonlyMap<number, ExpenseBucket>;
+}
+
+/**
+ * Merge regular expenses with recorded loan payments for the Recent expenses table.
+ *
+ * Rules:
+ * - Only loan payments dated `<= todayIso` are included (future/scheduled entries excluded).
+ * - When `month` is set (`YYYY-MM`), only loan payments in that month are included.
+ * - When `categoryId` is set (a specific expense category), loan payment rows are excluded.
+ * - When `bucket` is set and not `'loan'`, loan payment rows are excluded. When
+ *   `categoryBuckets` is provided, expense rows are also filtered to match `bucket`.
+ * - When `paymentMethod` is set (non-empty), loan payment rows are excluded because
+ *   loan payment `mode` is free-form text rather than the normalized expense enum.
+ * - When `search` is set, loan payment rows match loan name, payment note, or
+ *   `'loan repayment'` case-insensitively.
+ * - Combined rows are sorted descending by `on`, then descending by `id`.
+ */
+export function buildCombinedExpenseRows(
+  expenses: readonly Expense[],
+  loanPayments: readonly LoanPaymentRowInput[],
+  options: CombinedExpenseRowOptions,
+): ExpenseTableRow[] {
+  const { month, todayIso, search, categoryId, bucket, paymentMethod, categoryBuckets } = options;
+
+  const hasCategoryFilter = categoryId !== null && categoryId !== undefined && String(categoryId).trim() !== '';
+  const normalizedBucket = bucket?.trim() || '';
+  const normalizedPaymentMethod = paymentMethod?.trim() || '';
+  const needle = search?.trim().toLowerCase() || '';
+
+  const filteredExpenses =
+    normalizedBucket && categoryBuckets
+      ? expenses.filter((expense) => {
+          const catBucket =
+            expense.category_id != null ? categoryBuckets.get(expense.category_id) : 'wants';
+          return catBucket === normalizedBucket;
+        })
+      : expenses;
+
+  const expenseRows: ExpenseTableRow[] = filteredExpenses.map((expense) => ({
+    kind: 'expense',
+    id: expense.id,
+    on: expense.on,
+    expense,
+  }));
+
+  const includeLoanRows =
+    !hasCategoryFilter &&
+    (!normalizedBucket || normalizedBucket === 'loan') &&
+    !normalizedPaymentMethod;
+
+  const loanRows: ExpenseTableRow[] = [];
+  if (includeLoanRows) {
+    const monthPrefix = month ? `${month}-` : null;
+    for (const payment of loanPayments) {
+      if (payment.on > todayIso) continue;
+      if (monthPrefix && !payment.on.startsWith(monthPrefix)) continue;
+      if (needle) {
+        const haystackFields = [
+          payment.loanName,
+          payment.note ?? '',
+          'loan repayment',
+          ...(payment.is_prepayment ? ['prepayment'] : []),
+        ];
+        if (!haystackFields.some((field) => field.toLowerCase().includes(needle))) continue;
+      }
+      loanRows.push({
+        kind: 'loan_payment',
+        id: payment.id,
+        on: payment.on,
+        loanId: payment.loanId,
+        loanName: payment.loanName,
+        amount_paise: payment.amount_paise,
+        is_prepayment: payment.is_prepayment,
+        mode: payment.mode,
+        note: payment.note,
+      });
+    }
+  }
+
+  return [...expenseRows, ...loanRows].sort((a, b) => {
+    if (a.on !== b.on) return b.on.localeCompare(a.on);
+    if (a.id !== b.id) return b.id - a.id;
+    if (a.kind === b.kind) return 0;
+    return a.kind === 'expense' ? -1 : 1;
+  });
 }
