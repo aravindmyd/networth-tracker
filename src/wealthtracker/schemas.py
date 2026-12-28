@@ -355,6 +355,7 @@ class NotificationOut(BaseModel):
     id: int
     occurred_at: datetime
     kind: ReminderKind
+    item_key: str
     title: str
     summary: str
     due_date: date | None = None
@@ -367,6 +368,23 @@ class NotificationOut(BaseModel):
     policy_id: int | None = None
     asset_id: int | None = None
     period: str | None = None
+    dismissed: bool = False
+    dismissed_at: datetime | None = None
+
+
+class NotificationDismissOut(BaseModel):
+    item_key: str
+    dismissed: bool
+    dismissed_at: datetime | None = None
+
+
+class NotificationDismissAllRequest(BaseModel):
+    item_keys: list[str] | None = None
+
+
+class NotificationDismissAllOut(BaseModel):
+    dismissed_count: int
+    item_keys: list[str]
 
 
 # --- Net worth ---

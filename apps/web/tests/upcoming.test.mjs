@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   countUpcomingAttention,
+  filterDismissedUpcoming,
   groupUpcomingItems,
+  notificationItemKey,
   selectUpcomingAttention,
   uniqueUpcomingItems,
   upcomingBadgeAriaLabel,
@@ -150,4 +152,61 @@ test('upcomingBadgeAriaLabel describes count and overdue state accessibly', () =
     upcomingBadgeAriaLabel({ total: 3, overdue: 1 }),
     'Notifications (3 due, 1 overdue)',
   );
+});
+
+test('notificationItemKey matches backend kind:entity_type:entity_id:due_date format', () => {
+  assert.equal(
+    notificationItemKey({
+      kind: 'emi',
+      source_type: 'loan',
+      source_id: 12,
+      due_date: '2027-01-05',
+    }),
+    'emi:loan:12:2027-01-05',
+  );
+  assert.equal(
+    notificationItemKey({
+      kind: 'insurance_premium',
+      source_id: 9,
+      due_date: '2027-02-01',
+    }),
+    'insurance_premium:insurance_policy:9:2027-02-01',
+  );
+  assert.equal(
+    notificationItemKey({
+      kind: 'stale_valuation',
+      source_type: 'asset',
+      source_id: 7,
+      due_date: null,
+      period: '2026-12',
+    }),
+    'stale_valuation:asset:7:2026-12',
+  );
+  assert.equal(
+    notificationItemKey({
+      kind: 'valuation',
+      source_id: 4,
+      due_date: null,
+      period: null,
+    }),
+    'valuation:asset:4:none',
+  );
+});
+
+test('filterDismissedUpcoming removes dismissed keys and keeps rescheduled due dates', () => {
+  const first = makeItem({ source_type: 'loan', source_id: 12, due_date: '2027-01-05' });
+  const rescheduled = makeItem({ source_type: 'loan', source_id: 12, due_date: '2027-01-12' });
+  const premium = makeItem({
+    kind: 'insurance_premium',
+    source_type: 'insurance_policy',
+    source_id: 3,
+    due_date: '2027-01-09',
+  });
+  const dismissed = new Set(['emi:loan:12:2027-01-05']);
+
+  assert.deepEqual(
+    filterDismissedUpcoming([first, rescheduled, premium], dismissed),
+    [rescheduled, premium],
+  );
+  assert.equal(filterDismissedUpcoming([first, premium], new Set()).length, 2);
 });

@@ -415,6 +415,28 @@ class ActivityEvent(Base):
     after_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
+class NotificationDismissal(Base):
+    """Per-user dismissal of a notification item key (kind + entity + due date)."""
+
+    __tablename__ = "notification_dismissals"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "item_key",
+            name="uq_notification_dismissals_user_item_key",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    item_key: Mapped[str] = mapped_column(String(200), index=True)
+    dismissed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
 class AgentToken(Base):
     __tablename__ = "agent_tokens"
 

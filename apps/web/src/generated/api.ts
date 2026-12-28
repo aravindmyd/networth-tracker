@@ -1993,6 +1993,30 @@ export interface NetWorthOut {
   xirr_asset_count?: number;
 }
 
+/** NotificationDismissAllOut */
+export interface NotificationDismissAllOut {
+  /** Dismissed Count */
+  dismissed_count: number;
+  /** Item Keys */
+  item_keys: string[];
+}
+
+/** NotificationDismissAllRequest */
+export interface NotificationDismissAllRequest {
+  /** Item Keys */
+  item_keys?: string[] | null;
+}
+
+/** NotificationDismissOut */
+export interface NotificationDismissOut {
+  /** Dismissed */
+  dismissed: boolean;
+  /** Dismissed At */
+  dismissed_at?: string | null;
+  /** Item Key */
+  item_key: string;
+}
+
 /** NotificationOut */
 export interface NotificationOut {
   /** Amount Paise */
@@ -2001,10 +2025,19 @@ export interface NotificationOut {
   asset_id?: number | null;
   /** Days Until */
   days_until?: number | null;
+  /**
+   * Dismissed
+   * @default false
+   */
+  dismissed?: boolean;
+  /** Dismissed At */
+  dismissed_at?: string | null;
   /** Due Date */
   due_date?: string | null;
   /** Id */
   id: number;
+  /** Item Key */
+  item_key: string;
   kind: ReminderKind;
   /** Loan Id */
   loan_id?: number | null;

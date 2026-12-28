@@ -17,11 +17,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.config import Settings
@@ -42,8 +42,15 @@ from wealthtracker.domain.valuations import (
     LEDGER_ONLY_CATEGORIES,
     LIVE_PRICED_CATEGORIES,
 )
-from wealthtracker.models import ActivityEvent, Asset, Household, User
-from wealthtracker.schemas import NotificationOut, ReminderKind, UpcomingItemOut, UpcomingKind
+from wealthtracker.models import ActivityEvent, Asset, Household, NotificationDismissal, User
+from wealthtracker.schemas import (
+    NotificationDismissAllOut,
+    NotificationDismissOut,
+    NotificationOut,
+    ReminderKind,
+    UpcomingItemOut,
+    UpcomingKind,
+)
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import upcoming as upcoming_service
 from wealthtracker.services.audit import record_activity
@@ -53,6 +60,61 @@ logger = logging.getLogger(__name__)
 
 EmailSender = Callable[..., Awaitable[EmailResult]]
 REMINDER_ACTION_PREFIX = "reminder."
+MAX_NOTIFICATION_KEY_LENGTH = 200
+
+
+def notification_item_key(
+    kind: ReminderKind | str,
+    source_type: str,
+    source_id: int | None,
+    due_date: date | str | None,
+    *,
+    period: str | None = None,
+) -> str:
+    """Stable key for dismissing a notification: kind:entity_type:entity_id:due_date.
+
+    Because the due date (or month period for valuation reminders) is part of the key,
+    changing a due date or advancing to the next period automatically re-surfaces the item.
+    """
+    kind_val = kind.value if isinstance(kind, ReminderKind) else str(kind)
+    entity_type = (source_type or "").strip() or "item"
+    entity_id = source_id if source_id is not None else 0
+    if isinstance(due_date, date):
+        date_part = due_date.isoformat()
+    elif isinstance(due_date, str) and due_date.strip():
+        date_part = due_date.strip()[:10]
+    elif isinstance(period, str) and period.strip():
+        date_part = period.strip()
+    else:
+        date_part = "none"
+    return f"{kind_val}:{entity_type}:{entity_id}:{date_part}"
+
+
+def validate_notification_key(key: str) -> str:
+    """Validate and normalize a client-supplied notification dismissal key."""
+    cleaned = key.strip()
+    if not cleaned:
+        raise ValueError("Notification key cannot be empty")
+    if len(cleaned) > MAX_NOTIFICATION_KEY_LENGTH:
+        raise ValueError("Notification key is too long")
+    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise ValueError("Notification key contains invalid characters")
+    return cleaned
+
+
+async def _load_user_dismissals(
+    session: AsyncSession, user_id: int | None
+) -> dict[str, datetime]:
+    if user_id is None:
+        return {}
+    rows = (
+        await session.execute(
+            select(NotificationDismissal.item_key, NotificationDismissal.dismissed_at).where(
+                NotificationDismissal.user_id == user_id
+            )
+        )
+    ).all()
+    return {item_key: dismissed_at for item_key, dismissed_at in rows}
 
 
 @dataclass(frozen=True)
@@ -723,8 +785,14 @@ async def list_notifications(
     limit: int = 50,
     today: date | None = None,
     stale_days: int = DEFAULT_STALE_VALUATION_DAYS,
+    user_id: int | None = None,
+    include_dismissed: bool = False,
 ) -> list[NotificationOut]:
-    """Return unresolved persisted reminder notifications for a household, newest first."""
+    """Return unresolved persisted reminder notifications for a household, newest first.
+
+    When ``user_id`` is provided, dismissed items are filtered out unless
+    ``include_dismissed`` is True (used by the Notifications history page).
+    """
     bounded = min(max(limit, 1), 200)
     timezone_name = await session.scalar(
         select(Household.timezone).where(Household.id == household_id)
@@ -733,6 +801,7 @@ async def list_notifications(
     events = await _load_reminder_events(session, household_id)
     snapshot = await _load_household_snapshot(session, household_id, as_of)
     upcoming_keys, assets_by_id = _resolution_context(snapshot)
+    dismissals = await _load_user_dismissals(session, user_id)
 
     notifications: list[NotificationOut] = []
     for event in events:
@@ -756,12 +825,22 @@ async def list_notifications(
             else None
         )
         source_type = str(after.get("source_type") or event.entity_type or "")
+        source_id = _optional_int(after.get("source_id"), event.entity_id)
         period_raw = after.get("period")
+        period = str(period_raw) if isinstance(period_raw, str) else None
+        item_key = notification_item_key(
+            kind, source_type, source_id, due_date, period=period
+        )
+        dismissed_at = dismissals.get(item_key)
+        is_dismissed = dismissed_at is not None
+        if is_dismissed and not include_dismissed:
+            continue
         notifications.append(
             NotificationOut(
                 id=event.id,
                 occurred_at=event.occurred_at,
                 kind=kind,
+                item_key=item_key,
                 title=str(after.get("title") or event.summary),
                 summary=event.summary,
                 due_date=due_date,
@@ -769,11 +848,123 @@ async def list_notifications(
                 overdue=overdue,
                 amount_paise=amount_paise,
                 source_type=source_type,
-                source_id=_optional_int(after.get("source_id"), event.entity_id),
+                source_id=source_id,
                 loan_id=_optional_int(after.get("loan_id")),
                 policy_id=_optional_int(after.get("policy_id")),
                 asset_id=_optional_int(after.get("asset_id")),
-                period=str(period_raw) if isinstance(period_raw, str) else None,
+                period=period,
+                dismissed=is_dismissed,
+                dismissed_at=dismissed_at,
             )
         )
     return notifications
+
+
+async def dismiss_notification(
+    session: AsyncSession,
+    user_id: int,
+    key: str,
+) -> NotificationDismissOut:
+    """Persist a per-user dismissal for ``key`` (idempotent)."""
+    item_key = validate_notification_key(key)
+    existing = await session.scalar(
+        select(NotificationDismissal).where(
+            NotificationDismissal.user_id == user_id,
+            NotificationDismissal.item_key == item_key,
+        )
+    )
+    if existing is not None:
+        return NotificationDismissOut(
+            item_key=item_key,
+            dismissed=True,
+            dismissed_at=existing.dismissed_at,
+        )
+    row = NotificationDismissal(
+        user_id=user_id,
+        item_key=item_key,
+        dismissed_at=datetime.now(UTC),
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return NotificationDismissOut(
+        item_key=item_key,
+        dismissed=True,
+        dismissed_at=row.dismissed_at,
+    )
+
+
+async def restore_notification(
+    session: AsyncSession,
+    user_id: int,
+    key: str,
+) -> NotificationDismissOut:
+    """Remove a per-user dismissal for ``key`` (idempotent)."""
+    item_key = validate_notification_key(key)
+    await session.execute(
+        delete(NotificationDismissal).where(
+            NotificationDismissal.user_id == user_id,
+            NotificationDismissal.item_key == item_key,
+        )
+    )
+    await session.commit()
+    return NotificationDismissOut(
+        item_key=item_key,
+        dismissed=False,
+        dismissed_at=None,
+    )
+
+
+async def dismiss_all_notifications(
+    session: AsyncSession,
+    household_id: int,
+    user_id: int,
+    *,
+    item_keys: list[str] | None = None,
+    today: date | None = None,
+    stale_days: int = DEFAULT_STALE_VALUATION_DAYS,
+) -> NotificationDismissAllOut:
+    """Dismiss either the supplied keys or all active unresolved notifications for the user."""
+    target_keys: list[str] = []
+    seen: set[str] = set()
+    if item_keys is not None:
+        for raw in item_keys:
+            cleaned = validate_notification_key(raw)
+            if cleaned not in seen:
+                seen.add(cleaned)
+                target_keys.append(cleaned)
+    else:
+        active = await list_notifications(
+            session,
+            household_id,
+            limit=200,
+            today=today,
+            stale_days=stale_days,
+            user_id=user_id,
+            include_dismissed=False,
+        )
+        for item in active:
+            if item.item_key not in seen:
+                seen.add(item.item_key)
+                target_keys.append(item.item_key)
+
+    existing_dismissals = await _load_user_dismissals(session, user_id)
+    now = datetime.now(UTC)
+    created = 0
+    for item_key in target_keys:
+        if item_key in existing_dismissals:
+            continue
+        session.add(
+            NotificationDismissal(
+                user_id=user_id,
+                item_key=item_key,
+                dismissed_at=now,
+            )
+        )
+        created += 1
+    if created > 0:
+        await session.commit()
+    return NotificationDismissAllOut(
+        dismissed_count=created,
+        item_keys=target_keys,
+    )

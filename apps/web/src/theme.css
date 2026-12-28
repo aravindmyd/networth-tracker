@@ -1231,6 +1231,16 @@ kbd {
   font-size: 13.5px;
 }
 
+.popover-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.popover-mark-all {
+  white-space: nowrap;
+}
+
 .popover-state {
   padding: 12px 0 2px;
 }
@@ -6794,6 +6804,48 @@ textarea.input[aria-invalid='true'] {
 
 .reminder-item:last-child {
   border-bottom-color: var(--border);
+}
+
+.reminder-item-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reminder-item-with-action .reminder-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.reminder-action-btn {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.reminder-action-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.reminder-action-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.notif-panel .reminder-action-btn {
+  padding: 4px 8px;
+  font-size: 12px;
 }
 
 .reminder-row {

@@ -5500,6 +5500,77 @@
         "title": "NetWorthOut",
         "type": "object"
       },
+      "NotificationDismissAllOut": {
+        "properties": {
+          "dismissed_count": {
+            "title": "Dismissed Count",
+            "type": "integer"
+          },
+          "item_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Item Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dismissed_count",
+          "item_keys"
+        ],
+        "title": "NotificationDismissAllOut",
+        "type": "object"
+      },
+      "NotificationDismissAllRequest": {
+        "properties": {
+          "item_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Keys"
+          }
+        },
+        "title": "NotificationDismissAllRequest",
+        "type": "object"
+      },
+      "NotificationDismissOut": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At"
+          },
+          "item_key": {
+            "title": "Item Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_key",
+          "dismissed"
+        ],
+        "title": "NotificationDismissOut",
+        "type": "object"
+      },
       "NotificationOut": {
         "properties": {
           "amount_paise": {
@@ -5535,6 +5606,23 @@
             ],
             "title": "Days Until"
           },
+          "dismissed": {
+            "default": false,
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At"
+          },
           "due_date": {
             "anyOf": [
               {
@@ -5550,6 +5638,10 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "item_key": {
+            "title": "Item Key",
+            "type": "string"
           },
           "kind": {
             "$ref": "#/components/schemas/ReminderKind"
@@ -5625,6 +5717,7 @@
           "id",
           "occurred_at",
           "kind",
+          "item_key",
           "title",
           "summary",
           "source_type"
@@ -12167,6 +12260,16 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_dismissed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Dismissed",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12196,6 +12299,136 @@
           }
         },
         "summary": "List Notifications",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/notifications/dismiss-all": {
+      "post": {
+        "operationId": "dismiss_all_notifications_api_v1_notifications_dismiss_all_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NotificationDismissAllRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDismissAllOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Dismiss All Notifications",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/notifications/{key}/dismiss": {
+      "delete": {
+        "operationId": "restore_notification_api_v1_notifications__key__dismiss_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDismissOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Restore Notification",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "post": {
+        "operationId": "dismiss_notification_api_v1_notifications__key__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDismissOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Dismiss Notification",
         "tags": [
           "notifications"
         ]
