@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field } from '../components/ui';
+import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput';
 import { completeAuthNavigation, isBackendNavigationPath, safeNextPath } from '../navigation';
 
 export default function RegisterPage() {
@@ -119,12 +120,10 @@ export default function RegisterPage() {
           <Field
             label="Password"
             htmlFor="register-password"
-            hint="8–20 characters. Avoid your name, email, or common passwords."
+            hint={PASSWORD_POLICY_HINT}
           >
-            <input
+            <PasswordInput
               id="register-password"
-              className="input"
-              type="password"
               autoComplete="new-password"
               maxLength={20}
               value={password}

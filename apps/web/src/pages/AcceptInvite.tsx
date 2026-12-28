@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field, Notice } from '../components/ui';
+import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput';
 import {
   inviteTokenFromLocation,
   stripInviteToken,
@@ -120,12 +121,10 @@ export default function AcceptInvitePage() {
               <Field
                 label="Password"
                 htmlFor="accept-password"
-                hint="8–20 characters. Avoid your name, email, or common passwords."
+                hint={PASSWORD_POLICY_HINT}
               >
-                <input
+                <PasswordInput
                   id="accept-password"
-                  className="input"
-                  type="password"
                   autoComplete="new-password"
                   maxLength={20}
                   value={password}
@@ -133,10 +132,9 @@ export default function AcceptInvitePage() {
                 />
               </Field>
               <Field label="Confirm password" htmlFor="accept-confirm-password">
-                <input
+                <PasswordInput
                   id="accept-confirm-password"
-                  className="input"
-                  type="password"
+                  labelForToggle="confirm password"
                   autoComplete="new-password"
                   maxLength={20}
                   value={confirmPassword}

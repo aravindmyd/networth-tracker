@@ -22,6 +22,7 @@ import {
 } from '../api';
 import { useAuth } from '../auth';
 import { ConfirmPanel } from '../components/ConfirmPanel';
+import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
 import { InstallAppCard } from '../components/InstallAppCard';
@@ -537,10 +538,9 @@ function ChangePasswordSection() {
       </p>
       <form className="form settings-form" onSubmit={handleSubmit} noValidate>
         <Field label="Current password" htmlFor="current-password">
-          <input
+          <PasswordInput
             id="current-password"
-            className="input"
-            type="password"
+            labelForToggle="current password"
             autoComplete="current-password"
             maxLength={128}
             value={currentPassword}
@@ -550,12 +550,11 @@ function ChangePasswordSection() {
         <Field
           label="New password"
           htmlFor="new-password"
-          hint="8–20 characters. Avoid your name, email, or common passwords."
+          hint={PASSWORD_POLICY_HINT}
         >
-          <input
+          <PasswordInput
             id="new-password"
-            className="input"
-            type="password"
+            labelForToggle="new password"
             autoComplete="new-password"
             maxLength={20}
             value={newPassword}
@@ -563,10 +562,9 @@ function ChangePasswordSection() {
           />
         </Field>
         <Field label="Confirm new password" htmlFor="confirm-password">
-          <input
+          <PasswordInput
             id="confirm-password"
-            className="input"
-            type="password"
+            labelForToggle="confirm new password"
             autoComplete="new-password"
             maxLength={20}
             value={confirmPassword}

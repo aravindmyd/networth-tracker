@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field } from '../components/ui';
+import { PasswordInput } from '../components/PasswordInput';
 import { completeAuthNavigation, isBackendNavigationPath, safeNextPath } from '../navigation';
 
 interface LocationState {
@@ -100,15 +101,9 @@ export default function LoginPage() {
               placeholder="you@example.com"
             />
           </Field>
-          <Field
-            label="Password"
-            htmlFor="login-password"
-            hint="Older shorter passwords still work. If yours is weak, change it in Settings → Change password after signing in."
-          >
-            <input
+          <Field label="Password" htmlFor="login-password">
+            <PasswordInput
               id="login-password"
-              className="input"
-              type="password"
               autoComplete="current-password"
               maxLength={128}
               value={password}

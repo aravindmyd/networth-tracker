@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ApiError, api, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Field, Notice } from '../components/ui';
+import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput';
 import { safeNextPath, stripQueryParam } from '../navigation';
 
 const INVALID_LINK_MESSAGE = 'This password reset link is invalid or has expired.';
@@ -135,12 +136,11 @@ export default function ResetPasswordPage() {
               <Field
                 label="New password"
                 htmlFor="reset-new-password"
-                hint="8–20 characters. Avoid your name, email, or common passwords."
+                hint={PASSWORD_POLICY_HINT}
               >
-                <input
+                <PasswordInput
                   id="reset-new-password"
-                  className="input"
-                  type="password"
+                  labelForToggle="new password"
                   autoComplete="new-password"
                   maxLength={20}
                   value={newPassword}
@@ -148,10 +148,9 @@ export default function ResetPasswordPage() {
                 />
               </Field>
               <Field label="Confirm new password" htmlFor="reset-confirm-password">
-                <input
+                <PasswordInput
                   id="reset-confirm-password"
-                  className="input"
-                  type="password"
+                  labelForToggle="confirm new password"
                   autoComplete="new-password"
                   maxLength={20}
                   value={confirmPassword}

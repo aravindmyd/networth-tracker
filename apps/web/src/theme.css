@@ -5275,6 +5275,52 @@ textarea.input[aria-invalid='true'] {
   margin-top: 2px;
 }
 
+.password-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input {
+  padding-right: 64px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 6px;
+  min-width: 48px;
+  min-height: 30px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--primary-dark);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  background: var(--primary-soft);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.password-capslock {
+  margin: 0;
+  color: var(--warning-text, #9a6700);
+  font-size: var(--text-xs);
+}
+
 .auth-alt {
   margin: 20px 0 0;
   padding-top: 16px;
