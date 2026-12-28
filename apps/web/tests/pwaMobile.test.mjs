@@ -160,7 +160,7 @@ test('mobile shell safe areas keep original padding values as non-zero fallbacks
   );
 });
 
-test('offline banner owns the top safe inset with or without the app-notices wrapper', () => {
+test('offline banner owns the top safe inset while sticky chrome stays below notices', () => {
   const normalized = normalize(css);
   assert.ok(
     normalized.includes(
@@ -169,16 +169,32 @@ test('offline banner owns the top safe inset with or without the app-notices wra
     'layout override should match direct offline banner and .app-notices wrapper',
   );
   assert.ok(
-    normalized.includes(
-      '.offline-banner + .layout .topbar, .app-notices:has(> .offline-banner) + .layout .topbar { position: static; }',
-    ),
-    'topbar override should match direct offline banner and .app-notices wrapper',
+    !normalized.includes('.offline-banner + .layout .topbar'),
+    'offline banner must not override topbar positioning for direct sibling layouts',
+  );
+  assert.ok(
+    !normalized.includes('.app-notices:has(> .offline-banner) + .layout .topbar'),
+    'offline banner must not override topbar positioning inside .app-notices layouts',
+  );
+
+  const topbar = ruleBlocks(/\.topbar\s*\{[^}]*\}/g);
+  expectRule(
+    topbar,
+    [
+      'position: sticky',
+      'top: var(--app-notices-height, 0px)',
+      'height: calc(var(--header-height) + var(--safe-top))',
+    ],
+    'topbar stays sticky below the notice stack and uses the shared safe-top value',
   );
 
   const sidebar = ruleBlocks(/\.sidebar\s*\{[^}]*\}/g);
   expectRule(
     sidebar,
-    ['padding: max(18px, var(--safe-top))'],
+    [
+      'top: var(--app-notices-height, 0px)',
+      'padding: max(18px, var(--safe-top))',
+    ],
     'sidebar top padding should honor the shared offline-banner safe-top override',
   );
 });

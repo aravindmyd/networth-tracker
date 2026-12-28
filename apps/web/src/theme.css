@@ -7148,15 +7148,11 @@ a.reminder-row:hover .reminder-title {
   gap: 8px;
 }
 
-/* The banner already reserves the status-bar inset above the shell. */
+/* The banner already reserves the status-bar inset above the shell;
+   the sticky topbar/sidebar stay offset below the notice stack. */
 .offline-banner + .layout,
 .app-notices:has(> .offline-banner) + .layout {
   --safe-top: 0px;
-}
-
-.offline-banner + .layout .topbar,
-.app-notices:has(> .offline-banner) + .layout .topbar {
-  position: static;
 }
 
 /* --- Asset image gallery + uploads --- */

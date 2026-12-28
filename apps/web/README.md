@@ -169,9 +169,10 @@ sheets, fixed panels and deep-link scroll offsets, leaving the layout unchanged 
 are zero. In `display-mode: standalone`, overscroll/pull-to-refresh is contained and text
 selection is disabled on shell chrome (`.sidebar`, `.topbar`, `.mnav`, buttons) while `.main`
 content and form controls stay selectable. When the offline banner is shown (directly or
-inside an `.app-notices` wrapper) it reserves the top inset itself, the top bar becomes
-static and the sidebar uses the shared `--safe-top` value, avoiding a double gap or overlap.
-Routing uses React Router's `BrowserRouter` with no popstate overrides, so the Android back
+inside an `.app-notices` wrapper) it reserves the top inset itself and resets the shared
+`--safe-top` value, so the sticky top bar and sidebar stay offset below the notice stack
+without a double gap or overlap. Routing uses React Router's `BrowserRouter` with no popstate
+overrides, so the Android back
 gesture/button follows browser history between sub-pages (asset and loan details return to
 their lists); open sheets and panels close on route change, Escape or backdrop.
 `npm run test:pwamobile` checks the metadata and CSS, and mobile E2E simulates portrait

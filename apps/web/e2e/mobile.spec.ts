@@ -232,7 +232,7 @@ test('PWA metadata and simulated safe areas keep chrome clear of notches', async
   }
 });
 
-test('offline banner shares the top safe inset with the topbar', async ({ page }) => {
+test('offline banner shares the top safe inset with the sticky topbar', async ({ page }) => {
   await page.goto('/assets');
   await expect(page.getByRole('heading', { name: 'Assets' })).toBeVisible();
   await page.waitForLoadState('networkidle');
@@ -241,46 +241,96 @@ test('offline banner shares the top safe inset with the topbar', async ({ page }
   await client.send('Emulation.setSafeAreaInsetsOverride', {
     insets: { top: 47, bottom: 34, left: 0, right: 0 },
   });
+  const waitForNoticeHeight = () =>
+    page.waitForFunction(() => {
+      const notices = document.querySelector<HTMLElement>('.app-notices');
+      if (!notices) return false;
+      return (
+        document.documentElement.style.getPropertyValue('--app-notices-height') ===
+        `${Math.ceil(notices.getBoundingClientRect().height)}px`
+      );
+    });
   try {
     await page.context().setOffline(true);
     await page.evaluate(() => window.dispatchEvent(new Event('wt:network-error')));
     const banner = page.locator('.offline-banner');
     await expect(banner).toBeVisible();
     await expect(banner).toContainText('Offline or server unreachable');
+    await waitForNoticeHeight();
 
-    const metrics = await page.evaluate(() => {
-      const read = (selector: string) => {
-        const element = document.querySelector<HTMLElement>(selector);
-        if (!element) return null;
-        const box = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        return {
-          top: box.top,
-          bottom: box.bottom,
-          height: box.height,
-          paddingTop: parseFloat(style.paddingTop),
-          position: style.position,
+    const measure = () =>
+      page.evaluate(() => {
+        const read = (selector: string) => {
+          const element = document.querySelector<HTMLElement>(selector);
+          if (!element) return null;
+          const box = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            top: box.top,
+            bottom: box.bottom,
+            height: box.height,
+            paddingTop: parseFloat(style.paddingTop),
+            position: style.position,
+          };
         };
-      };
-      return {
-        banner: read('.offline-banner'),
-        topbar: read('.topbar'),
-        brand: read('.topbar-brand'),
-      };
-    });
+        return {
+          viewportHeight: window.innerHeight,
+          viewportWidth: window.innerWidth,
+          banner: read('.offline-banner'),
+          notices: read('.app-notices'),
+          topbar: read('.topbar'),
+          brand: read('.topbar-brand'),
+          sidebar: read('.sidebar'),
+        };
+      });
 
-    expect(metrics.banner).not.toBeNull();
-    expect(metrics.topbar).not.toBeNull();
-    expect(metrics.brand).not.toBeNull();
-    expect(metrics.banner?.paddingTop).toBe(55);
-    expect(metrics.topbar?.paddingTop).toBe(8);
-    expect(metrics.topbar?.height).toBe(105);
-    expect(metrics.topbar?.position).toBe('static');
-    expect(Math.abs((metrics.topbar?.top ?? 0) - (metrics.banner?.bottom ?? 0))).toBeLessThan(
-      1.5,
+    const assertSharedInset = async (
+      label: string,
+      expectedTopbarHeight: number,
+      expectedTopbarPaddingTop: number,
+    ) => {
+      const metrics = await measure();
+      expect(metrics.banner, `${label}: banner`).not.toBeNull();
+      expect(metrics.notices, `${label}: notice stack`).not.toBeNull();
+      expect(metrics.topbar, `${label}: topbar`).not.toBeNull();
+      expect(metrics.brand, `${label}: brand`).not.toBeNull();
+      expect(metrics.banner?.paddingTop).toBe(55);
+      expect(metrics.topbar?.paddingTop).toBe(expectedTopbarPaddingTop);
+      expect(metrics.topbar?.height).toBe(expectedTopbarHeight);
+      expect(metrics.topbar?.position).toBe('sticky');
+      const noticesBottom = metrics.notices?.bottom ?? 0;
+      expect(metrics.topbar?.top ?? -1).toBeGreaterThanOrEqual(noticesBottom - 1.5);
+      expect(Math.abs((metrics.topbar?.top ?? 0) - noticesBottom)).toBeLessThan(2);
+      expect(metrics.topbar?.top ?? -1).toBeGreaterThanOrEqual(-1);
+      expect(metrics.topbar?.bottom ?? 0).toBeLessThanOrEqual(metrics.viewportHeight);
+      expect((metrics.brand?.top ?? 0) - (metrics.topbar?.top ?? 0)).toBeLessThan(30);
+      await assertNoHorizontalOverflow(page, label);
+      return metrics;
+    };
+
+    await assertSharedInset('mobile offline notice', 105, 8);
+
+    await page.evaluate(() => {
+      const spacer = document.createElement('div');
+      spacer.style.height = '1600px';
+      document.querySelector('main')?.appendChild(spacer);
+      window.scrollTo(0, 700);
+    });
+    await page.waitForFunction(() => window.scrollY > 500);
+    await page.waitForTimeout(100);
+    const scrolled = await assertSharedInset('mobile offline notice scrolled', 105, 8);
+    expect(scrolled.topbar?.top ?? -1).toBeGreaterThanOrEqual(
+      (scrolled.banner?.bottom ?? 0) - 1.5,
     );
-    expect((metrics.brand?.top ?? 0) - (metrics.topbar?.top ?? 0)).toBeLessThan(30);
-    await assertNoHorizontalOverflow(page, 'mobile offline safe-area assets');
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await waitForNoticeHeight();
+    const desktop = await assertSharedInset('desktop offline notice', 56, 0);
+    expect(desktop.sidebar).not.toBeNull();
+    expect(desktop.sidebar?.paddingTop).toBe(18);
+    expect(desktop.sidebar?.top ?? -1).toBeGreaterThanOrEqual(
+      (desktop.notices?.bottom ?? 0) - 1.5,
+    );
   } finally {
     await page.context().setOffline(false).catch(() => undefined);
     await page.evaluate(() => window.dispatchEvent(new Event('online'))).catch(() => undefined);
