@@ -88,5 +88,5 @@ export function xirrCoverageCaption(covered: boolean, flowCount: number): string
   const flows = `${flowCount} dated ${flowCount === 1 ? 'flow' : 'flows'}`;
   if (covered) return `annualised, money-weighted · ${flows}`;
   if (flowCount === 0) return 'no dated cash flows';
-  return `unavailable — no solution from ${flows}`;
+  return `unavailable: no solution from ${flows}`;
 }

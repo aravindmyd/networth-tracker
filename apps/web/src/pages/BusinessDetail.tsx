@@ -337,7 +337,7 @@ export default function BusinessDetailPage() {
   const overviewSummaries: Partial<Record<BusinessPanelId, string>> = {
     transactions:
       summary.transactions.length > 0
-        ? `${summary.transactions.length} recorded ${summary.transactions.length === 1 ? 'entry' : 'entries'} — add investments, profit or withdrawals.`
+        ? `${summary.transactions.length} recorded ${summary.transactions.length === 1 ? 'entry' : 'entries'}: add investments, profit or withdrawals.`
         : 'Record investments, profit earned and capital withdrawals.',
     profit:
       summary.monthly.length > 0
@@ -482,7 +482,7 @@ export default function BusinessDetailPage() {
 
               {memberFilter !== ALL_MEMBERS && memberRow && (
                 <p className="filter-summary">
-                  <strong>{memberRow.owner ?? 'Unassigned'}</strong> — capital balance{' '}
+                  <strong>{memberRow.owner ?? 'Unassigned'}</strong>: capital balance{' '}
                   {formatInr(memberRow.capital_balance_paise)} · profit earned{' '}
                   {formatInr(memberRow.profit_paise)} · XIRR {memberRow.xirr_pct ?? '—'}
                 </p>
@@ -1045,7 +1045,7 @@ function TransactionSheet({
           );
         } else if (kind === 'profit') {
           onDone(
-            `Profit of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel} — ${formatInr(parsed.reinvestedPaise)} reinvested, ${formatInr(parsed.amountPaise - parsed.reinvestedPaise)} taken out.`,
+            `Profit of ${formatInr(parsed.amountPaise)} recorded for ${ownerLabel}: ${formatInr(parsed.reinvestedPaise)} reinvested, ${formatInr(parsed.amountPaise - parsed.reinvestedPaise)} taken out.`,
           );
         } else {
           onDone(

@@ -139,8 +139,8 @@ async def test_notifications_mapping_order_and_tenant_isolation(client, session)
             household_id,
             action="reminder.emi",
             kind="emi",
-            title="Car loan — EMI #4",
-            summary="Car loan — EMI #4 due in 3 days (₹2,000)",
+            title="Car loan: EMI #4",
+            summary="Car loan: EMI #4 due in 3 days (₹2,000)",
             due_date=due,
             amount_paise=200_000,
             source_type="loan",
@@ -222,8 +222,8 @@ async def test_notifications_mapping_order_and_tenant_isolation(client, session)
     assert [row["kind"] for row in rows] == ["stale_valuation", "emi"]
     by_kind = {row["kind"]: row for row in rows}
     emi = by_kind["emi"]
-    assert emi["title"] == "Car loan — EMI #4"
-    assert emi["summary"] == "Car loan — EMI #4 due in 3 days (₹2,000)"
+    assert emi["title"] == "Car loan: EMI #4"
+    assert emi["summary"] == "Car loan: EMI #4 due in 3 days (₹2,000)"
     assert emi["due_date"] == due.isoformat()
     assert emi["days_until"] == 3
     assert emi["overdue"] is False
@@ -284,7 +284,7 @@ async def test_activity_feed_hides_system_reminder_events(client, session):
             actor="scheduler",
             source="system",
             action="reminder.emi",
-            summary="Car loan — EMI #4 due in 3 days",
+            summary="Car loan: EMI #4 due in 3 days",
             entity_type="loan",
             entity_id=12,
             after_json={"kind": "emi"},

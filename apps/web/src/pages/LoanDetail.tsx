@@ -395,7 +395,7 @@ export default function LoanDetailPage() {
         {schedule.length === 0 ? (
           <p className="muted schedule-note">
             {current.type === 'gold'
-              ? `Gold loan — bullet repayment${current.maturity_on ? `, closing ${formatDate(current.maturity_on)}` : ''}. There is no EMI schedule; pay interest or close the loan when settled.`
+              ? `Gold loan: bullet repayment${current.maturity_on ? `, closing ${formatDate(current.maturity_on)}` : ''}. There is no EMI schedule; pay interest or close the loan when settled.`
               : 'This is a bullet loan, so there is no instalment schedule. Pay the principal or close the loan when it is settled.'}
           </p>
         ) : remainingSchedule.length === 0 ? (

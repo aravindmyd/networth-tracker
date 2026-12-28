@@ -1080,7 +1080,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
     <section className="section" id="views">
       <h2 className="serif" tabIndex={-1}>Custom views</h2>
       <p className="section-intro muted">
-        Save a group of family members — for example you and your spouse — and pick it in the
+        Save a group of family members (for example you and your spouse) and pick it in the
         Viewing bar above every page to see their combined net worth, assets, loans and insurance.
         A member&apos;s own share and business capital are added together.
       </p>
@@ -1358,7 +1358,7 @@ function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] })
           return (
             <Field
               key={owner.id}
-              label={`${owner.name} — take-home (₹)`}
+              label={`${owner.name}: take-home (₹)`}
               htmlFor={`income-owner-${index}`}
               hint={hint}
             >

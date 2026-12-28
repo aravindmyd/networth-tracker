@@ -120,7 +120,7 @@ test('ownershipNotice preserves fractional partial/over remainders without hidin
 test('xirrCoverageCaption exposes solution and dated-flow coverage honestly', () => {
   assert.equal(xirrCoverageCaption(true, 4), 'annualised, money-weighted · 4 dated flows');
   assert.equal(xirrCoverageCaption(true, 1), 'annualised, money-weighted · 1 dated flow');
-  assert.equal(xirrCoverageCaption(false, 1), 'unavailable — no solution from 1 dated flow');
-  assert.equal(xirrCoverageCaption(false, 3), 'unavailable — no solution from 3 dated flows');
+  assert.equal(xirrCoverageCaption(false, 1), 'unavailable: no solution from 1 dated flow');
+  assert.equal(xirrCoverageCaption(false, 3), 'unavailable: no solution from 3 dated flows');
   assert.equal(xirrCoverageCaption(false, 0), 'no dated cash flows');
 });
