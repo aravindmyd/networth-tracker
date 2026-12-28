@@ -29,6 +29,7 @@ import {
   IconBusiness,
   IconChevronDown,
   IconChevronRight,
+  IconCreditCard,
   IconDashboard,
   IconHistory,
   IconInsurance,
@@ -56,6 +57,7 @@ const NAV_ICONS = {
   loans: IconLoans,
   insurance: IconInsurance,
   business: IconBusiness,
+  credit_cards: IconCreditCard,
   history: IconHistory,
   activity: IconList,
   notifications: IconBell,
@@ -843,6 +845,15 @@ export function Layout() {
           <Link to="/businesses" className="sheet-item" onClick={() => setMoreOpen(false)}>
             <span className="sheet-item-main">
               <IconBusiness size={17} /> Businesses
+            </span>
+          </Link>
+        </div>
+
+        <div className="sheet-section-label">Spending</div>
+        <div className="sheet-list">
+          <Link to="/credit-cards" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconCreditCard size={17} /> Credit cards
             </span>
           </Link>
         </div>

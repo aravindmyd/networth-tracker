@@ -56,12 +56,13 @@ test('stripQueryParam removes reset tokens from the URL', () => {
   );
 });
 
-test('sidebar navigation groups Home, Wealth, Records and Household links', () => {
+test('sidebar navigation groups Home, Wealth, Spending, Records and Household links', () => {
   assert.deepEqual(
     NAV_GROUPS.map((group) => [group.id, group.label]),
     [
       ['home', 'Home'],
       ['wealth', 'Wealth'],
+      ['spending', 'Spending'],
       ['records', 'Records'],
       ['household', 'Household'],
     ],
@@ -70,6 +71,7 @@ test('sidebar navigation groups Home, Wealth, Records and Household links', () =
     NAV_GROUPS.find((group) => group.id === id).items.map((item) => item.label);
   assert.deepEqual(labels('home'), ['Dashboard']);
   assert.deepEqual(labels('wealth'), ['Assets', 'Loans', 'Insurance', 'Businesses']);
+  assert.deepEqual(labels('spending'), ['Credit cards']);
   assert.deepEqual(labels('records'), ['History', 'Activity', 'Notifications']);
   assert.deepEqual(labels('household'), ['Members', 'Views', 'Settings']);
   for (const group of NAV_GROUPS) {
@@ -79,11 +81,9 @@ test('sidebar navigation groups Home, Wealth, Records and Household links', () =
       assert.ok(item.icon, `${item.label} needs an icon`);
     }
   }
-  assert.equal(
-    NAV_GROUPS[3].items[0].to,
-    '/settings#members',
-  );
-  assert.equal(NAV_GROUPS[3].items[1].to, '/settings#views');
+  const household = NAV_GROUPS.find((group) => group.id === 'household');
+  assert.equal(household.items[0].to, '/settings#members');
+  assert.equal(household.items[1].to, '/settings#views');
 });
 
 test('quick add entries target the create flows including snapshot ?new=1', () => {
@@ -123,6 +123,8 @@ test('isNavHrefActive distinguishes history, activity and settings sections', ()
   assert.equal(isNavHrefActive('/settings#members', at('/settings', '', '#views')), false);
   assert.equal(isNavHrefActive('/settings#views', at('/settings', '', '#views')), true);
   assert.equal(isNavHrefActive('/notifications', at('/notifications')), true);
+  assert.equal(isNavHrefActive('/credit-cards', at('/credit-cards')), true);
+  assert.equal(isNavHrefActive('/credit-cards', at('/assets')), false);
 });
 
 test('backend navigation detection', () => {

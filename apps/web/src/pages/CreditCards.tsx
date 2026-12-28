@@ -1,0 +1,2461 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  api,
+  errorMessage,
+  type Asset,
+  type CreditCard,
+  type CreditCardBill,
+  type CreditCardBillSplitInput,
+  type CreditCardBillStatus,
+  type CreditCardCreateInput,
+  type CreditCardStatus,
+  type CreditCardUpdateInput,
+  type Owner,
+} from '../api';
+import { ConfirmPanel } from '../components/ConfirmPanel';
+import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import {
+  IconCalendar,
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCreditCard,
+  IconEdit,
+  IconLock,
+  IconPlus,
+  IconTrash,
+  IconWallet,
+} from '../components/icons';
+import {
+  ActionMenu,
+  EmptyState,
+  ErrorBlock,
+  ErrorNote,
+  Field,
+  Loading,
+  Meter,
+  Notice,
+  PageHead,
+  StatCard,
+  Tabs,
+  type MenuAction,
+  type TabOption,
+} from '../components/ui';
+import {
+  deletePermanentlyActionLabel,
+  deletePermanentlyTitle,
+} from '../copy';
+import {
+  MONTH_NAMES,
+  billStatusLabel,
+  billUnpaidPaise,
+  cardDisplayName,
+  cardStatusLabel,
+  computeOwnPocketPaise,
+  defaultBillDates,
+  formatUtilization,
+  renewalMonthLabel,
+  shiftMonth,
+  utilizationPct,
+  utilizationTone,
+} from '../creditCards';
+import {
+  currentMonthKolkata,
+  daysUntil,
+  formatInr,
+  formatInrSummary,
+  formatMonth,
+  formatShortDate,
+  paiseToRupeesInput,
+  relativeDueLabel,
+  rupeesToPaise,
+  todayKolkata,
+} from '../format';
+import {
+  focusInvalidField,
+  invalidFieldProps,
+  type FieldErrors,
+} from '../formErrors';
+import { useOwnerFilter } from '../ownerFilter';
+import { tableColumnClass } from '../tableLayout';
+import { useApi } from '../useApi';
+
+type CreditCardsTab = 'bills' | 'cards' | 'waivers' | 'closed';
+
+interface RevealedPasswordState {
+  cardId: number;
+  value: string | null;
+}
+
+const PAID_VIA_SUGGESTIONS = [
+  'Bank app',
+  'UPI app',
+  'Bill-pay app',
+  'Auto-debit',
+  'Net banking',
+];
+
+function isBankAsset(asset: Asset): boolean {
+  return asset.category === 'cash' || asset.category === 'bank';
+}
+
+function dueBadge(bill: CreditCardBill): { text: string; overdue: boolean } | null {
+  if (bill.status === 'paid') return null;
+  const days = daysUntil(bill.due_date);
+  if (days === null) return null;
+  return { text: relativeDueLabel(days), overdue: days < 0 };
+}
+
+function billStatusPillClass(status: string, overdue: boolean): string {
+  if (status === 'paid') return 'status-pill status-active';
+  if (overdue) return 'status-pill status-overdue';
+  if (status === 'partial') return 'status-pill status-partial';
+  return 'status-pill status-muted';
+}
+
+export default function CreditCardsPage() {
+  const { owners } = useOwnerFilter();
+  const [tab, setTab] = useState<CreditCardsTab>('bills');
+  const [billingMonth, setBillingMonth] = useState<string>(() => currentMonthKolkata());
+  const [notice, setNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const [showAddCard, setShowAddCard] = useState(false);
+  const [editingCard, setEditingCard] = useState<CreditCard | null>(null);
+  const [billEditorTarget, setBillEditorTarget] = useState<{
+    card: CreditCard;
+    bill: CreditCardBill | null;
+  } | null>(null);
+  const [payTarget, setPayTarget] = useState<{
+    card: CreditCard;
+    bill: CreditCardBill;
+  } | null>(null);
+
+  const [confirmDeleteCard, setConfirmDeleteCard] = useState<CreditCard | null>(null);
+  const [confirmCloseCard, setConfirmCloseCard] = useState<CreditCard | null>(null);
+  const [confirmDeleteBill, setConfirmDeleteBill] = useState<{
+    card: CreditCard;
+    bill: CreditCardBill;
+  } | null>(null);
+
+  // Transient reveal state: never pre-fetched or cached in list state.
+  const [revealedPassword, setRevealedPassword] = useState<RevealedPasswordState | null>(null);
+  const [revealingCardId, setRevealingCardId] = useState<number | null>(null);
+  const revealSeqRef = useRef(0);
+
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const confirmTriggerRef = useRef<HTMLElement | null>(null);
+
+  function clearRevealedPassword() {
+    revealSeqRef.current += 1;
+    setRevealedPassword(null);
+    setRevealingCardId(null);
+  }
+
+  const {
+    data: cards,
+    loading: cardsLoading,
+    error: cardsError,
+    reload: reloadCards,
+  } = useApi(() => api.listCreditCards(), []);
+
+  const {
+    data: allBills,
+    loading: billsLoading,
+    error: billsError,
+    reload: reloadBills,
+  } = useApi(() => api.listCreditCardBills(), []);
+
+  const { data: assets } = useApi(() => api.listAssets('active'), []);
+
+  const bankAssets = useMemo(() => (assets ?? []).filter(isBankAsset), [assets]);
+
+  // Clear revealed statement password on unmount or tab change.
+  useEffect(() => {
+    clearRevealedPassword();
+  }, [tab]);
+
+  useEffect(() => {
+    return () => {
+      revealSeqRef.current += 1;
+      setRevealedPassword(null);
+    };
+  }, []);
+
+  const activeCards = useMemo(
+    () => (cards ?? []).filter((card) => card.status === 'active'),
+    [cards],
+  );
+  const closedCards = useMemo(
+    () => (cards ?? []).filter((card) => card.status === 'closed'),
+    [cards],
+  );
+  const cardsById = useMemo(() => {
+    const map = new Map<number, CreditCard>();
+    for (const card of cards ?? []) map.set(card.id, card);
+    return map;
+  }, [cards]);
+
+  const monthBills = useMemo(
+    () => (allBills ?? []).filter((bill) => bill.billing_month === billingMonth),
+    [allBills, billingMonth],
+  );
+  const monthBillsByCardId = useMemo(() => {
+    const map = new Map<number, CreditCardBill>();
+    for (const bill of monthBills) map.set(bill.credit_card_id, bill);
+    return map;
+  }, [monthBills]);
+
+  const billRows = useMemo(() => {
+    const seenCardIds = new Set<number>();
+    const rows: Array<{ card: CreditCard; bill: CreditCardBill | null }> = [];
+    for (const card of activeCards) {
+      seenCardIds.add(card.id);
+      rows.push({ card, bill: monthBillsByCardId.get(card.id) ?? null });
+    }
+    for (const bill of monthBills) {
+      if (seenCardIds.has(bill.credit_card_id)) continue;
+      const card = cardsById.get(bill.credit_card_id);
+      if (card) rows.push({ card, bill });
+    }
+    return rows.sort((a, b) => {
+      const aUnpaid = a.bill ? billUnpaidPaise(a.bill) > 0 : false;
+      const bUnpaid = b.bill ? billUnpaidPaise(b.bill) > 0 : false;
+      if (aUnpaid !== bUnpaid) return aUnpaid ? -1 : 1;
+      if (a.bill && b.bill) return a.bill.due_date.localeCompare(b.bill.due_date);
+      return a.card.due_day - b.card.due_day;
+    });
+  }, [activeCards, monthBills, monthBillsByCardId, cardsById]);
+
+  const selectedYear = billingMonth.slice(0, 4);
+  const ytdSpendByCard = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const bill of allBills ?? []) {
+      if (!bill.billing_month.startsWith(selectedYear)) continue;
+      if (bill.billing_month > billingMonth) continue;
+      map.set(
+        bill.credit_card_id,
+        (map.get(bill.credit_card_id) ?? 0) + bill.statement_amount_paise,
+      );
+    }
+    return map;
+  }, [allBills, selectedYear]);
+
+  const waiverCards = useMemo(
+    () =>
+      activeCards.filter(
+        (card) => card.annual_fee_paise > 0 || (card.fee_waiver_spend_paise ?? 0) > 0,
+      ),
+    [activeCards],
+  );
+
+  // Summary metrics
+  const unpaidBillsTotal = monthBills.reduce((sum, bill) => sum + billUnpaidPaise(bill), 0);
+  const pendingBillsCount = monthBills.filter((bill) => billUnpaidPaise(bill) > 0).length;
+  const ownPocketTotal = monthBills.reduce((sum, bill) => sum + bill.own_pocket_paise, 0);
+  const totalLimitPaise = activeCards.reduce(
+    (sum, card) => sum + (card.credit_limit_paise ?? 0),
+    0,
+  );
+  const unpaidOnLimitedCards = activeCards.reduce((sum, card) => {
+    if (!card.credit_limit_paise || card.credit_limit_paise <= 0) return sum;
+    const bill = monthBillsByCardId.get(card.id);
+    return sum + (bill ? billUnpaidPaise(bill) : 0);
+  }, 0);
+  const overallUtilPct = utilizationPct(unpaidOnLimitedCards, totalLimitPaise);
+  const overallUtilTone = utilizationTone(overallUtilPct);
+
+  const loading = (cardsLoading && !cards) || (billsLoading && !allBills);
+  const loadError = cardsError ?? billsError;
+
+  function reloadAll() {
+    reloadCards();
+    reloadBills();
+  }
+
+  function clearFeedback() {
+    setNotice(null);
+    setActionError(null);
+  }
+
+  function captureTrigger() {
+    confirmTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+
+  async function handleRevealPassword(card: CreditCard) {
+    if (revealedPassword?.cardId === card.id) {
+      clearRevealedPassword();
+      return;
+    }
+    if (revealingCardId !== null) return;
+    const seq = revealSeqRef.current + 1;
+    revealSeqRef.current = seq;
+    setRevealingCardId(card.id);
+    setActionError(null);
+    setRevealedPassword(null);
+    try {
+      const result = await api.revealStatementPassword(card.id);
+      if (revealSeqRef.current !== seq) return;
+      setRevealedPassword({ cardId: card.id, value: result.statement_password ?? null });
+    } catch (err) {
+      if (revealSeqRef.current !== seq) return;
+      setActionError(errorMessage(err));
+    } finally {
+      if (revealSeqRef.current === seq) {
+        setRevealingCardId(null);
+      }
+    }
+  }
+
+  async function handleToggleSplit(bill: CreditCardBill, splitId: number, current: boolean) {
+    const key = `split-${splitId}`;
+    if (busyKey !== null) return;
+    setBusyKey(key);
+    clearFeedback();
+    try {
+      await api.toggleCreditCardBillSplit(bill.id, splitId, !current);
+      setNotice(!current ? 'Split marked as reimbursed.' : 'Split marked as pending.');
+      reloadBills();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleConfirmDeleteCard(card: CreditCard) {
+    if (busyKey !== null) return;
+    setBusyKey(`del-card-${card.id}`);
+    clearFeedback();
+    try {
+      await api.deleteCreditCard(card.id);
+      setConfirmDeleteCard(null);
+      clearRevealedPassword();
+      setNotice(`${card.name} deleted permanently.`);
+      reloadAll();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleToggleCardStatus(card: CreditCard, nextStatus: CreditCardStatus) {
+    if (busyKey !== null) return;
+    setBusyKey(`status-card-${card.id}`);
+    clearFeedback();
+    try {
+      await api.updateCreditCard(card.id, { status: nextStatus });
+      setConfirmCloseCard(null);
+      clearRevealedPassword();
+      setNotice(
+        nextStatus === 'closed' ? `${card.name} moved to Closed.` : `${card.name} reopened.`,
+      );
+      reloadCards();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleConfirmDeleteBill(card: CreditCard, bill: CreditCardBill) {
+    if (busyKey !== null) return;
+    setBusyKey(`del-bill-${bill.id}`);
+    clearFeedback();
+    try {
+      await api.deleteCreditCardBill(bill.id);
+      setConfirmDeleteBill(null);
+      setNotice(`Bill for ${card.name} (${bill.billing_month}) deleted permanently.`);
+      reloadBills();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function cardRowActions(card: CreditCard): MenuAction[] {
+    const bill = monthBillsByCardId.get(card.id) ?? null;
+    const actions: MenuAction[] = [
+      {
+        label: 'Edit card',
+        icon: <IconEdit size={16} />,
+        onSelect: () => {
+          clearFeedback();
+          clearRevealedPassword();
+          setEditingCard(card);
+        },
+      },
+    ];
+    if (card.status === 'active') {
+      actions.push({
+        label: bill ? 'Edit bill' : 'Enter bill',
+        icon: <IconCalendar size={16} />,
+        onSelect: () => {
+          clearFeedback();
+          setBillEditorTarget({ card, bill });
+        },
+      });
+      actions.push({
+        label: 'Close card',
+        icon: <IconLock size={16} />,
+        onSelect: () => {
+          captureTrigger();
+          clearFeedback();
+          setConfirmCloseCard(card);
+        },
+      });
+    } else {
+      actions.push({
+        label: 'Reopen card',
+        icon: <IconCheck size={16} />,
+        onSelect: () => void handleToggleCardStatus(card, 'active'),
+      });
+    }
+    actions.push({
+      label: 'Delete card',
+      icon: <IconTrash size={16} />,
+      danger: true,
+      onSelect: () => {
+        captureTrigger();
+        clearFeedback();
+        setConfirmDeleteCard(card);
+      },
+    });
+    return actions;
+  }
+
+  function billRowActions(card: CreditCard, bill: CreditCardBill | null): MenuAction[] {
+    const actions: MenuAction[] = [
+      {
+        label: bill ? 'Edit bill' : 'Enter bill',
+        icon: <IconEdit size={16} />,
+        onSelect: () => {
+          clearFeedback();
+          setBillEditorTarget({ card, bill });
+        },
+      },
+      {
+        label: 'Edit card',
+        icon: <IconCreditCard size={16} />,
+        onSelect: () => {
+          clearFeedback();
+          setEditingCard(card);
+        },
+      },
+    ];
+    if (bill) {
+      actions.push({
+        label: 'Delete bill',
+        icon: <IconTrash size={16} />,
+        danger: true,
+        onSelect: () => {
+          captureTrigger();
+          clearFeedback();
+          setConfirmDeleteBill({ card, bill });
+        },
+      });
+    }
+    return actions;
+  }
+
+  const tabOptions: TabOption<CreditCardsTab>[] = [
+    { value: 'bills', label: `Bills due (${billRows.length})` },
+    { value: 'cards', label: `All cards (${activeCards.length})` },
+    { value: 'waivers', label: `Fee waivers (${waiverCards.length})` },
+    { value: 'closed', label: `Closed (${closedCards.length})` },
+  ];
+
+  const subtitleParts = cards
+    ? [
+        `${activeCards.length} active ${activeCards.length === 1 ? 'card' : 'cards'}`,
+        formatMonth(billingMonth),
+      ]
+    : [formatMonth(billingMonth)];
+
+  return (
+    <div className="page credit-cards-page">
+      <PageHead
+        title="Credit cards"
+        sub={subtitleParts.join(' · ')}
+        actions={
+          <div className="cc-header-actions">
+            <div className="cc-month-stepper" role="group" aria-label="Billing month">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Previous month"
+                onClick={() => setBillingMonth((current) => shiftMonth(current, -1))}
+              >
+                <IconChevronLeft size={16} />
+              </button>
+              <span className="cc-month-label fig" aria-live="polite">
+                {billingMonth}
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Next month"
+                onClick={() => setBillingMonth((current) => shiftMonth(current, 1))}
+              >
+                <IconChevronRight size={16} />
+              </button>
+            </div>
+            <button
+              ref={addButtonRef}
+              type="button"
+              className="btn"
+              onClick={() => {
+                clearFeedback();
+                clearRevealedPassword();
+                setShowAddCard(true);
+              }}
+            >
+              <IconPlus size={16} /> Add card
+            </button>
+          </div>
+        }
+      />
+
+      {notice && <Notice>{notice}</Notice>}
+      {actionError && <ErrorNote message={actionError} />}
+
+      {confirmDeleteCard && (
+        <ConfirmPanel
+          title={deletePermanentlyTitle(confirmDeleteCard.name)}
+          headingId="delete-credit-card-heading"
+          onCancel={() => setConfirmDeleteCard(null)}
+          busy={busyKey !== null}
+          returnFocusRef={confirmTriggerRef}
+        >
+          <p className="panel-intro">
+            This permanently deletes this card and all monthly bills and splits recorded for it.
+            This cannot be undone.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => void handleConfirmDeleteCard(confirmDeleteCard)}
+              disabled={busyKey !== null}
+            >
+              {busyKey === `del-card-${confirmDeleteCard.id}`
+                ? 'Deleting…'
+                : deletePermanentlyActionLabel('card')}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setConfirmDeleteCard(null)}
+              disabled={busyKey !== null}
+            >
+              Cancel
+            </button>
+          </div>
+        </ConfirmPanel>
+      )}
+
+      {confirmCloseCard && (
+        <ConfirmPanel
+          title={`Close ${confirmCloseCard.name}?`}
+          headingId="close-credit-card-heading"
+          onCancel={() => setConfirmCloseCard(null)}
+          busy={busyKey !== null}
+          returnFocusRef={confirmTriggerRef}
+          className="panel confirm-panel"
+        >
+          <p className="panel-intro">
+            Closed cards move to the Closed tab and are excluded from total credit limit and
+            future monthly prompts. Past bills remain intact.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handleToggleCardStatus(confirmCloseCard, 'closed')}
+              disabled={busyKey !== null}
+            >
+              {busyKey === `status-card-${confirmCloseCard.id}` ? 'Closing…' : 'Close card'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setConfirmCloseCard(null)}
+              disabled={busyKey !== null}
+            >
+              Cancel
+            </button>
+          </div>
+        </ConfirmPanel>
+      )}
+
+      {confirmDeleteBill && (
+        <ConfirmPanel
+          title={deletePermanentlyTitle(
+            `${confirmDeleteBill.card.name} bill (${confirmDeleteBill.bill.billing_month})`,
+          )}
+          headingId="delete-credit-card-bill-heading"
+          onCancel={() => setConfirmDeleteBill(null)}
+          busy={busyKey !== null}
+          returnFocusRef={confirmTriggerRef}
+        >
+          <p className="panel-intro">
+            This permanently deletes this monthly bill and its splits. This cannot be undone.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() =>
+                void handleConfirmDeleteBill(confirmDeleteBill.card, confirmDeleteBill.bill)
+              }
+              disabled={busyKey !== null}
+            >
+              {busyKey === `del-bill-${confirmDeleteBill.bill.id}`
+                ? 'Deleting…'
+                : deletePermanentlyActionLabel('bill')}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setConfirmDeleteBill(null)}
+              disabled={busyKey !== null}
+            >
+              Cancel
+            </button>
+          </div>
+        </ConfirmPanel>
+      )}
+
+      {loading ? (
+        <Loading label="Loading credit cards…" />
+      ) : loadError ? (
+        <ErrorBlock message={loadError} onRetry={reloadAll} />
+      ) : (
+        <>
+          <div
+            className="summary-cards summary-cards-4 cc-summary"
+            role="group"
+            aria-label="Credit card summary"
+          >
+            <StatCard
+              label="Unpaid bills"
+              value={formatInrSummary(unpaidBillsTotal)}
+              hint={
+                pendingBillsCount === 0
+                  ? 'All bills paid'
+                  : `${pendingBillsCount} ${pendingBillsCount === 1 ? 'bill' : 'bills'} pending`
+              }
+              icon={<IconCalendar size={20} />}
+              tone={unpaidBillsTotal > 0 ? 'red' : 'blue'}
+              hintTone={unpaidBillsTotal > 0 ? 'negative' : 'muted'}
+            />
+            <StatCard
+              label="Own pocket"
+              value={formatInrSummary(ownPocketTotal)}
+              hint={`Household share for ${billingMonth}`}
+              icon={<IconWallet size={20} />}
+              tone="blue"
+            />
+            <StatCard
+              label="Total limit"
+              value={formatInrSummary(totalLimitPaise)}
+              hint={`${activeCards.length} active ${activeCards.length === 1 ? 'card' : 'cards'}`}
+              icon={<IconCreditCard size={20} />}
+              tone="blue"
+            />
+            <StatCard
+              label="Utilization"
+              value={formatUtilization(overallUtilPct)}
+              hint={overallUtilTone.label}
+              icon={<IconCheck size={20} />}
+              tone={overallUtilTone.cardTone}
+              hintTone={overallUtilTone.hintTone}
+            />
+          </div>
+
+          <Tabs
+            label="Credit cards sections"
+            value={tab}
+            options={tabOptions}
+            onChange={setTab}
+          />
+
+          {tab === 'bills' && (
+            <>
+              {billRows.length === 0 ? (
+                <section className="card empty-card">
+                  <EmptyState
+                    title="No credit cards yet"
+                    action={{
+                      label: 'Add card',
+                      onClick: () => {
+                        clearFeedback();
+                        setShowAddCard(true);
+                      },
+                    }}
+                  >
+                    Add a credit card to track monthly statements, bill splits, due dates and
+                    annual fee waivers.
+                  </EmptyState>
+                </section>
+              ) : (
+                <>
+                  <div className="card desktop-only">
+                    <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="Monthly credit card bills">
+                      <table className="data-table cc-bills-table">
+                        <thead>
+                          <tr>
+                            <th className={tableColumnClass('text')}>Card</th>
+                            <th className={tableColumnClass('num')}>Stmt / Due</th>
+                            <th className={tableColumnClass('num')}>Statement</th>
+                            <th className={tableColumnClass('text')}>Splits</th>
+                            <th className={tableColumnClass('num')}>Own pocket</th>
+                            <th className={tableColumnClass('text')}>Paid via</th>
+                            <th className={tableColumnClass('text')}>Status</th>
+                            <th className={tableColumnClass('actions')}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {billRows.map(({ card, bill }) => {
+                            const badge = bill ? dueBadge(bill) : null;
+                            const unpaid = bill ? billUnpaidPaise(bill) : 0;
+                            const canMarkPaid = Boolean(bill && unpaid > 0);
+                            const defaultDates = defaultBillDates(card, billingMonth);
+                            return (
+                              <tr key={`${card.id}-${bill?.id ?? 'none'}`}>
+                                <td>
+                                  <div className="cell-title">{cardDisplayName(card)}</div>
+                                  {card.issuer && (
+                                    <div className="cell-sub muted">{card.issuer}</div>
+                                  )}
+                                </td>
+                                <td className="num">
+                                  {bill ? (
+                                    <>
+                                      <div>{formatShortDate(bill.due_date)}</div>
+                                      {bill.statement_date && (
+                                        <div className="cell-sub muted">
+                                          Stmt {formatShortDate(bill.statement_date)}
+                                        </div>
+                                      )}
+                                      {badge && (
+                                        <div
+                                          className={`cell-sub${badge.overdue ? ' upcoming-overdue-text' : ' muted'}`}
+                                        >
+                                          {badge.text}
+                                        </div>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <div className="muted">
+                                        {formatShortDate(defaultDates.dueDate)}
+                                      </div>
+                                      <div className="cell-sub muted">Estimated due</div>
+                                    </>
+                                  )}
+                                </td>
+                                <td className="num fig">
+                                  {bill ? (
+                                    <>
+                                      <div>{formatInr(bill.statement_amount_paise)}</div>
+                                      {bill.status === 'partial' && (
+                                        <div className="cell-sub muted">
+                                          Paid {formatInr(bill.paid_amount_paise)}
+                                        </div>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="muted">-</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {bill && bill.splits.length > 0 ? (
+                                    <div className="cc-splits-list">
+                                      {bill.splits.map((split) => (
+                                        <button
+                                          key={split.id}
+                                          type="button"
+                                          className={`cc-split-chip${split.reimbursed ? ' is-reimbursed' : ''}`}
+                                          aria-pressed={split.reimbursed}
+                                          disabled={busyKey !== null}
+                                          title={
+                                            split.reimbursed
+                                              ? 'Marked reimbursed. Click to mark pending.'
+                                              : 'Click to mark reimbursed.'
+                                          }
+                                          onClick={() =>
+                                            void handleToggleSplit(
+                                              bill,
+                                              split.id,
+                                              split.reimbursed,
+                                            )
+                                          }
+                                        >
+                                          <span>{split.member_label}</span>
+                                          <span className="fig">
+                                            {formatInrSummary(split.amount_paise)}
+                                          </span>
+                                          {split.reimbursed && (
+                                            <IconCheck size={12} />
+                                          )}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span className="muted">-</span>
+                                  )}
+                                </td>
+                                <td className="num fig">
+                                  {bill ? formatInr(bill.own_pocket_paise) : <span className="muted">-</span>}
+                                </td>
+                                <td>
+                                  {bill?.paid_via_app ? (
+                                    <span>{bill.paid_via_app}</span>
+                                  ) : (
+                                    <span className="muted">-</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {bill ? (
+                                    <span
+                                      className={billStatusPillClass(
+                                        bill.status,
+                                        Boolean(badge?.overdue),
+                                      )}
+                                    >
+                                      {badge?.overdue && bill.status !== 'paid'
+                                        ? 'Overdue'
+                                        : billStatusLabel(bill.status)}
+                                    </span>
+                                  ) : (
+                                    <span className="status-pill status-muted">No bill</span>
+                                  )}
+                                </td>
+                                <td className="cell-actions">
+                                  <div className="row-actions-inline">
+                                    {canMarkPaid && bill ? (
+                                      <button
+                                        type="button"
+                                        className="btn-outline btn-sm"
+                                        onClick={() => {
+                                          clearFeedback();
+                                          setPayTarget({ card, bill });
+                                        }}
+                                      >
+                                        Mark paid
+                                      </button>
+                                    ) : !bill ? (
+                                      <button
+                                        type="button"
+                                        className="btn-outline btn-sm"
+                                        onClick={() => {
+                                          clearFeedback();
+                                          setBillEditorTarget({ card, bill: null });
+                                        }}
+                                      >
+                                        Enter bill
+                                      </button>
+                                    ) : null}
+                                    <ActionMenu
+                                      label={`Actions for ${card.name}`}
+                                      actions={billRowActions(card, bill)}
+                                    />
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <ul className="mobile-card-list mobile-only">
+                    {billRows.map(({ card, bill }) => {
+                      const badge = bill ? dueBadge(bill) : null;
+                      const unpaid = bill ? billUnpaidPaise(bill) : 0;
+                      const canMarkPaid = Boolean(bill && unpaid > 0);
+                      const defaultDates = defaultBillDates(card, billingMonth);
+                      return (
+                        <li key={`${card.id}-${bill?.id ?? 'none'}`} className="mobile-card">
+                          <div className="mobile-card-row">
+                            <div className="mobile-card-main">
+                              <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                              <div className="mobile-card-meta">
+                                {card.issuer ? `${card.issuer} · ` : ''}
+                                Due {formatShortDate(bill?.due_date ?? defaultDates.dueDate)}
+                                {badge && (
+                                  <>
+                                    {' · '}
+                                    <span className={badge.overdue ? 'upcoming-overdue-text' : undefined}>
+                                      {badge.text}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="mobile-card-side">
+                              <div className="mobile-card-value fig">
+                                {bill ? formatInr(bill.statement_amount_paise) : '-'}
+                              </div>
+                              {bill && (
+                                <div className="mobile-card-change fig muted">
+                                  Own {formatInrSummary(bill.own_pocket_paise)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {bill && bill.splits.length > 0 && (
+                            <div className="cc-mobile-splits">
+                              {bill.splits.map((split) => (
+                                <button
+                                  key={split.id}
+                                  type="button"
+                                  className={`cc-split-chip${split.reimbursed ? ' is-reimbursed' : ''}`}
+                                  aria-pressed={split.reimbursed}
+                                  disabled={busyKey !== null}
+                                  onClick={() =>
+                                    void handleToggleSplit(bill, split.id, split.reimbursed)
+                                  }
+                                >
+                                  <span>{split.member_label}</span>
+                                  <span className="fig">
+                                    {formatInrSummary(split.amount_paise)}
+                                  </span>
+                                  {split.reimbursed && <IconCheck size={12} />}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="mobile-card-foot">
+                            <div className="cc-mobile-status">
+                              {bill ? (
+                                <span
+                                  className={billStatusPillClass(
+                                    bill.status,
+                                    Boolean(badge?.overdue),
+                                  )}
+                                >
+                                  {badge?.overdue && bill.status !== 'paid'
+                                    ? 'Overdue'
+                                    : billStatusLabel(bill.status)}
+                                </span>
+                              ) : (
+                                <span className="status-pill status-muted">No bill</span>
+                              )}
+                              {bill?.paid_via_app && (
+                                <span className="muted small">{bill.paid_via_app}</span>
+                              )}
+                            </div>
+                            <div className="mobile-card-actions">
+                              {canMarkPaid && bill ? (
+                                <button
+                                  type="button"
+                                  className="btn-outline btn-sm"
+                                  onClick={() => {
+                                    clearFeedback();
+                                    setPayTarget({ card, bill });
+                                  }}
+                                >
+                                  Mark paid
+                                </button>
+                              ) : !bill ? (
+                                <button
+                                  type="button"
+                                  className="btn-outline btn-sm"
+                                  onClick={() => {
+                                    clearFeedback();
+                                    setBillEditorTarget({ card, bill: null });
+                                  }}
+                                >
+                                  Enter bill
+                                </button>
+                              ) : null}
+                              <ActionMenu
+                                label={`Actions for ${card.name}`}
+                                actions={billRowActions(card, bill)}
+                              />
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
+
+          {tab === 'cards' && (
+            <>
+              {activeCards.length === 0 ? (
+                <section className="card empty-card">
+                  <EmptyState
+                    title="No active credit cards"
+                    action={{
+                      label: 'Add card',
+                      onClick: () => {
+                        clearFeedback();
+                        setShowAddCard(true);
+                      },
+                    }}
+                  >
+                    Add a card to keep track of credit limits, billing dates and annual fees.
+                  </EmptyState>
+                </section>
+              ) : (
+                <>
+                  <div className="card desktop-only">
+                    <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="All active credit cards">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th className={tableColumnClass('text')}>Card</th>
+                            <th className={tableColumnClass('text')}>Issuer</th>
+                            <th className={tableColumnClass('num')}>Limit</th>
+                            <th className={tableColumnClass('num')}>Stmt / Due day</th>
+                            <th className={tableColumnClass('text')}>Renewal</th>
+                            <th className={tableColumnClass('num')}>Annual fee</th>
+                            <th className={tableColumnClass('text')}>PDF password</th>
+                            <th className={tableColumnClass('text')}>Status</th>
+                            <th className={tableColumnClass('actions')}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activeCards.map((card) => {
+                            const isRevealed = revealedPassword?.cardId === card.id;
+                            return (
+                              <tr key={card.id}>
+                                <td>
+                                  <div className="cell-title">{cardDisplayName(card)}</div>
+                                  {card.owner && (
+                                    <div className="cell-sub muted">{card.owner}</div>
+                                  )}
+                                </td>
+                                <td>{card.issuer ?? <span className="muted">-</span>}</td>
+                                <td className="num fig">
+                                  {card.credit_limit_paise
+                                    ? formatInrSummary(card.credit_limit_paise)
+                                    : <span className="muted">-</span>}
+                                </td>
+                                <td className="num fig">
+                                  {card.statement_day
+                                    ? `${card.statement_day} / ${card.due_day}`
+                                    : String(card.due_day)}
+                                </td>
+                                <td>{renewalMonthLabel(card.fee_renewal_month)}</td>
+                                <td className="num fig">
+                                  {card.annual_fee_paise > 0
+                                    ? formatInrSummary(card.annual_fee_paise)
+                                    : 'Free'}
+                                </td>
+                                <td>
+                                  {card.has_statement_password ? (
+                                    <div className="cc-password-cell">
+                                      {isRevealed ? (
+                                        <>
+                                          <code className="cc-password-value">
+                                            {revealedPassword.value ?? '-'}
+                                          </code>
+                                          <button
+                                            type="button"
+                                            className="lnk-btn small"
+                                            aria-label={`Hide PDF password for ${card.name}`}
+                                            onClick={clearRevealedPassword}
+                                          >
+                                            Hide
+                                          </button>
+                                        </>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          className="lnk-btn small"
+                                          aria-label={`Reveal PDF password for ${card.name}`}
+                                          disabled={revealingCardId !== null}
+                                          onClick={() => void handleRevealPassword(card)}
+                                        >
+                                          {revealingCardId === card.id ? 'Loading…' : 'Reveal'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="muted">-</span>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className="status-pill status-active">
+                                    {cardStatusLabel(card.status)}
+                                  </span>
+                                </td>
+                                <td className="cell-actions">
+                                  <ActionMenu
+                                    label={`Actions for ${card.name}`}
+                                    actions={cardRowActions(card)}
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <ul className="mobile-card-list mobile-only">
+                    {activeCards.map((card) => {
+                      const isRevealed = revealedPassword?.cardId === card.id;
+                      return (
+                        <li key={card.id} className="mobile-card">
+                          <div className="mobile-card-row">
+                            <div className="mobile-card-main">
+                              <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                              <div className="mobile-card-meta">
+                                {[
+                                  card.issuer,
+                                  `Due day ${card.due_day}`,
+                                  card.fee_renewal_month
+                                    ? `Renewal ${renewalMonthLabel(card.fee_renewal_month)}`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            </div>
+                            <div className="mobile-card-side">
+                              <div className="mobile-card-value fig">
+                                {card.credit_limit_paise
+                                  ? formatInrSummary(card.credit_limit_paise)
+                                  : '-'}
+                              </div>
+                              <div className="mobile-card-change muted">
+                                {card.annual_fee_paise > 0
+                                  ? `${formatInrSummary(card.annual_fee_paise)}/yr`
+                                  : 'No annual fee'}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="mobile-card-foot">
+                            <div className="cc-password-cell">
+                              {card.has_statement_password ? (
+                                isRevealed ? (
+                                  <>
+                                    <code className="cc-password-value">
+                                      {revealedPassword.value ?? '-'}
+                                    </code>
+                                    <button
+                                      type="button"
+                                      className="lnk-btn small"
+                                      aria-label={`Hide PDF password for ${card.name}`}
+                                      onClick={clearRevealedPassword}
+                                    >
+                                      Hide
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="lnk-btn small"
+                                    aria-label={`Reveal PDF password for ${card.name}`}
+                                    disabled={revealingCardId !== null}
+                                    onClick={() => void handleRevealPassword(card)}
+                                  >
+                                    {revealingCardId === card.id
+                                      ? 'Loading…'
+                                      : 'Reveal PDF password'}
+                                  </button>
+                                )
+                              ) : (
+                                <span className="status-pill status-active">
+                                  {cardStatusLabel(card.status)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mobile-card-actions">
+                              <ActionMenu
+                                label={`Actions for ${card.name}`}
+                                actions={cardRowActions(card)}
+                              />
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
+
+          {tab === 'waivers' && (
+            <>
+              {waiverCards.length === 0 ? (
+                <section className="card empty-card">
+                  <EmptyState title="No annual fee cards">
+                    Cards with an annual fee or fee-waiver spend threshold appear here with
+                    year-to-date progress.
+                  </EmptyState>
+                </section>
+              ) : (
+                <>
+                  <div className="card desktop-only">
+                    <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="Annual fee waiver progress">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th className={tableColumnClass('text')}>Card</th>
+                            <th className={tableColumnClass('num')}>Annual fee</th>
+                            <th className={tableColumnClass('text')}>Renewal</th>
+                            <th className={tableColumnClass('num')}>Spend ({selectedYear})</th>
+                            <th className={tableColumnClass('num')}>Waiver target</th>
+                            <th className={tableColumnClass('text')}>Progress</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {waiverCards.map((card) => {
+                            const spent = ytdSpendByCard.get(card.id) ?? 0;
+                            const target = card.fee_waiver_spend_paise ?? 0;
+                            const pct = target > 0 ? Math.min(100, (spent / target) * 100) : null;
+                            const waived = target > 0 && spent >= target;
+                            return (
+                              <tr key={card.id}>
+                                <td>
+                                  <div className="cell-title">{cardDisplayName(card)}</div>
+                                  {card.issuer && (
+                                    <div className="cell-sub muted">{card.issuer}</div>
+                                  )}
+                                </td>
+                                <td className="num fig">
+                                  {formatInrSummary(card.annual_fee_paise)}
+                                </td>
+                                <td>{renewalMonthLabel(card.fee_renewal_month)}</td>
+                                <td className="num fig">{formatInrSummary(spent)}</td>
+                                <td className="num fig">
+                                  {target > 0 ? formatInrSummary(target) : <span className="muted">-</span>}
+                                </td>
+                                <td>
+                                  {pct !== null ? (
+                                    <div className="loan-progress">
+                                      <Meter
+                                        value={pct}
+                                        label={`${pct.toFixed(0)}% of waiver target`}
+                                      />
+                                      <span className="loan-progress-pct fig">
+                                        {waived ? 'Waived' : `${pct.toFixed(0)}%`}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="muted">No target set</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <ul className="mobile-card-list mobile-only">
+                    {waiverCards.map((card) => {
+                      const spent = ytdSpendByCard.get(card.id) ?? 0;
+                      const target = card.fee_waiver_spend_paise ?? 0;
+                      const pct = target > 0 ? Math.min(100, (spent / target) * 100) : null;
+                      const waived = target > 0 && spent >= target;
+                      return (
+                        <li key={card.id} className="mobile-card">
+                          <div className="mobile-card-row">
+                            <div className="mobile-card-main">
+                              <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                              <div className="mobile-card-meta">
+                                Fee {formatInrSummary(card.annual_fee_paise)}
+                                {card.fee_renewal_month
+                                  ? ` · Renewal ${renewalMonthLabel(card.fee_renewal_month)}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <div className="mobile-card-side">
+                              <div className="mobile-card-value fig">
+                                {formatInrSummary(spent)}
+                              </div>
+                              <div className="mobile-card-change muted fig">
+                                {target > 0
+                                  ? `of ${formatInrSummary(target)}`
+                                  : 'No target'}
+                              </div>
+                            </div>
+                          </div>
+                          {pct !== null && (
+                            <div className="loan-mobile-progress">
+                              <div className="loan-progress">
+                                <Meter
+                                  value={pct}
+                                  label={`${pct.toFixed(0)}% of waiver target`}
+                                />
+                                <span className="loan-progress-pct fig">
+                                  {waived ? 'Waived' : `${pct.toFixed(0)}%`}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
+
+          {tab === 'closed' && (
+            <>
+              {closedCards.length === 0 ? (
+                <section className="card empty-card">
+                  <EmptyState title="No closed cards">
+                    Cards you close move here so historical bills stay preserved.
+                  </EmptyState>
+                </section>
+              ) : (
+                <>
+                  <div className="card desktop-only">
+                    <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="Closed credit cards">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th className={tableColumnClass('text')}>Card</th>
+                            <th className={tableColumnClass('text')}>Issuer</th>
+                            <th className={tableColumnClass('num')}>Limit</th>
+                            <th className={tableColumnClass('text')}>Status</th>
+                            <th className={tableColumnClass('actions')}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {closedCards.map((card) => (
+                            <tr key={card.id}>
+                              <td>
+                                <div className="cell-title">{cardDisplayName(card)}</div>
+                                {card.owner && (
+                                  <div className="cell-sub muted">{card.owner}</div>
+                                )}
+                              </td>
+                              <td>{card.issuer ?? <span className="muted">-</span>}</td>
+                              <td className="num fig">
+                                {card.credit_limit_paise
+                                  ? formatInrSummary(card.credit_limit_paise)
+                                  : <span className="muted">-</span>}
+                              </td>
+                              <td>
+                                <span className="status-pill status-muted">Closed</span>
+                              </td>
+                              <td className="cell-actions">
+                                <ActionMenu
+                                  label={`Actions for ${card.name}`}
+                                  actions={cardRowActions(card)}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <ul className="mobile-card-list mobile-only">
+                    {closedCards.map((card) => (
+                      <li key={card.id} className="mobile-card">
+                        <div className="mobile-card-row">
+                          <div className="mobile-card-main">
+                            <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                            <div className="mobile-card-meta">
+                              {card.issuer ?? 'Closed card'}
+                            </div>
+                          </div>
+                          <div className="mobile-card-side">
+                            <span className="status-pill status-muted">Closed</span>
+                          </div>
+                        </div>
+                        <div className="mobile-card-foot">
+                          <span className="muted small">
+                            {card.credit_limit_paise
+                              ? `Limit ${formatInrSummary(card.credit_limit_paise)}`
+                              : 'No limit recorded'}
+                          </span>
+                          <div className="mobile-card-actions">
+                            <ActionMenu
+                              label={`Actions for ${card.name}`}
+                              actions={cardRowActions(card)}
+                            />
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {showAddCard && (
+        <CreditCardFormSheet
+          owners={owners}
+          returnFocusRef={addButtonRef}
+          onClose={() => setShowAddCard(false)}
+          onSaved={(saved) => {
+            setShowAddCard(false);
+            setNotice(`${saved.name} added.`);
+            reloadCards();
+          }}
+        />
+      )}
+
+      {editingCard && (
+        <CreditCardFormSheet
+          card={editingCard}
+          owners={owners}
+          returnFocusRef={addButtonRef}
+          onClose={() => setEditingCard(null)}
+          onSaved={(saved) => {
+            setEditingCard(null);
+            setNotice(`${saved.name} updated.`);
+            reloadCards();
+          }}
+        />
+      )}
+
+      {billEditorTarget && (
+        <BillFormSheet
+          card={billEditorTarget.card}
+          bill={billEditorTarget.bill}
+          billingMonth={billingMonth}
+          owners={owners}
+          bankAssets={bankAssets}
+          returnFocusRef={addButtonRef}
+          onClose={() => setBillEditorTarget(null)}
+          onSaved={(saved) => {
+            setBillEditorTarget(null);
+            setNotice(
+              `Bill saved for ${billEditorTarget.card.name} (${saved.billing_month}).`,
+            );
+            reloadBills();
+          }}
+        />
+      )}
+
+      {payTarget && (
+        <MarkPaidSheet
+          card={payTarget.card}
+          bill={payTarget.bill}
+          bankAssets={bankAssets}
+          returnFocusRef={addButtonRef}
+          onClose={() => setPayTarget(null)}
+          onSaved={(saved) => {
+            setPayTarget(null);
+            setNotice(
+              saved.status === 'paid'
+                ? `${payTarget.card.name} (${saved.billing_month}) marked paid.`
+                : `Partial payment recorded for ${payTarget.card.name} (${saved.billing_month}).`,
+            );
+            reloadBills();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+type CardFieldKey =
+  | 'name'
+  | 'last4'
+  | 'credit_limit'
+  | 'statement_day'
+  | 'due_day'
+  | 'annual_fee'
+  | 'fee_waiver_spend';
+
+function CreditCardFormSheet({
+  card,
+  owners,
+  returnFocusRef,
+  onClose,
+  onSaved,
+}: {
+  card?: CreditCard;
+  owners: Owner[];
+  returnFocusRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onSaved: (card: CreditCard) => void;
+}) {
+  const isEdit = Boolean(card);
+  const activeOwners = owners.filter((item) => item.active);
+  const [name, setName] = useState(card?.name ?? '');
+  const [issuer, setIssuer] = useState(card?.issuer ?? '');
+  const [last4, setLast4] = useState(card?.last4 ?? '');
+  const [owner, setOwner] = useState(card?.owner ?? '');
+  const [creditLimit, setCreditLimit] = useState(
+    card?.credit_limit_paise ? paiseToRupeesInput(card.credit_limit_paise) : '',
+  );
+  const [statementDay, setStatementDay] = useState(
+    card?.statement_day ? String(card.statement_day) : '',
+  );
+  const [dueDay, setDueDay] = useState(card?.due_day ? String(card.due_day) : '');
+  const [annualFee, setAnnualFee] = useState(
+    card && card.annual_fee_paise > 0 ? paiseToRupeesInput(card.annual_fee_paise) : '',
+  );
+  const [feeWaiverSpend, setFeeWaiverSpend] = useState(
+    card?.fee_waiver_spend_paise ? paiseToRupeesInput(card.fee_waiver_spend_paise) : '',
+  );
+  const [feeRenewalMonth, setFeeRenewalMonth] = useState(
+    card?.fee_renewal_month ? String(card.fee_renewal_month) : '',
+  );
+  const [statementPassword, setStatementPassword] = useState('');
+  const [removePassword, setRemovePassword] = useState(false);
+  const [notes, setNotes] = useState(card?.notes ?? '');
+  const [status, setStatus] = useState<CreditCardStatus>(card?.status ?? 'active');
+  const [errors, setErrors] = useState<FieldErrors<CardFieldKey>>({});
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const fieldIds: Record<CardFieldKey, string> = {
+    name: 'cc-name',
+    last4: 'cc-last4',
+    credit_limit: 'cc-limit',
+    statement_day: 'cc-stmt-day',
+    due_day: 'cc-due-day',
+    annual_fee: 'cc-annual-fee',
+    fee_waiver_spend: 'cc-waiver-spend',
+  };
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setServerError(null);
+    const nextErrors: FieldErrors<CardFieldKey> = {};
+
+    const trimmedName = name.trim();
+    if (!trimmedName) nextErrors.name = 'Enter a card name.';
+
+    const trimmedLast4 = last4.trim();
+    if (trimmedLast4 && !/^\d{4}$/.test(trimmedLast4)) {
+      nextErrors.last4 = 'Enter exactly 4 digits or leave blank.';
+    }
+
+    let limitPaise: number | null = null;
+    if (creditLimit.trim()) {
+      limitPaise = rupeesToPaise(creditLimit);
+      if (limitPaise === null || limitPaise < 0) {
+        nextErrors.credit_limit = 'Enter a valid non-negative amount.';
+      }
+    }
+
+    let stmtDayNum: number | null = null;
+    if (statementDay.trim()) {
+      const parsed = Number(statementDay.trim());
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 31) {
+        nextErrors.statement_day = 'Enter a day between 1 and 31.';
+      } else {
+        stmtDayNum = parsed;
+      }
+    }
+
+    const dueDayNum = Number(dueDay.trim());
+    if (!dueDay.trim() || !Number.isInteger(dueDayNum) || dueDayNum < 1 || dueDayNum > 31) {
+      nextErrors.due_day = 'Enter a due day between 1 and 31.';
+    }
+
+    let feePaise = 0;
+    if (annualFee.trim()) {
+      const parsed = rupeesToPaise(annualFee);
+      if (parsed === null || parsed < 0) {
+        nextErrors.annual_fee = 'Enter a valid non-negative amount.';
+      } else {
+        feePaise = parsed;
+      }
+    }
+
+    let waiverPaise: number | null = null;
+    if (feeWaiverSpend.trim()) {
+      waiverPaise = rupeesToPaise(feeWaiverSpend);
+      if (waiverPaise === null || waiverPaise < 0) {
+        nextErrors.fee_waiver_spend = 'Enter a valid non-negative amount.';
+      }
+    }
+
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusInvalidField(
+        nextErrors,
+        [
+          'name',
+          'last4',
+          'credit_limit',
+          'statement_day',
+          'due_day',
+          'annual_fee',
+          'fee_waiver_spend',
+        ],
+        fieldIds,
+      );
+      return;
+    }
+
+    const renewalNum = feeRenewalMonth ? Number(feeRenewalMonth) : null;
+    setBusy(true);
+    try {
+      if (isEdit && card) {
+        const payload: CreditCardUpdateInput = {
+          name: trimmedName,
+          issuer: issuer.trim() || null,
+          last4: trimmedLast4 || null,
+          owner: owner || null,
+          credit_limit_paise: limitPaise,
+          statement_day: stmtDayNum,
+          due_day: dueDayNum,
+          annual_fee_paise: feePaise,
+          fee_waiver_spend_paise: waiverPaise,
+          fee_renewal_month: renewalNum,
+          notes: notes.trim() || null,
+          status,
+        };
+        if (removePassword) {
+          payload.statement_password = null;
+        } else if (statementPassword.trim()) {
+          payload.statement_password = statementPassword;
+        }
+        onSaved(await api.updateCreditCard(card.id, payload));
+      } else {
+        const payload: CreditCardCreateInput = {
+          name: trimmedName,
+          issuer: issuer.trim() || null,
+          last4: trimmedLast4 || null,
+          owner: owner || null,
+          credit_limit_paise: limitPaise,
+          statement_day: stmtDayNum,
+          due_day: dueDayNum,
+          annual_fee_paise: feePaise,
+          fee_waiver_spend_paise: waiverPaise,
+          fee_renewal_month: renewalNum,
+          statement_password: statementPassword.trim() ? statementPassword : null,
+          notes: notes.trim() || null,
+          status,
+        };
+        onSaved(await api.createCreditCard(payload));
+      }
+    } catch (err) {
+      setServerError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FormSheet
+      open
+      title={isEdit ? 'Edit credit card' : 'Add credit card'}
+      intro="Never enter a full card number, CVV or PIN. Only last 4 digits and an optional encrypted PDF statement password are stored."
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      busy={busy}
+      submitLabel={isEdit ? 'Save changes' : 'Add card'}
+      busyLabel="Saving…"
+      returnFocusRef={returnFocusRef}
+      errorSummary={<FormErrorSummary errors={errors} serverError={serverError} />}
+    >
+      <div className="form-grid-2">
+        <Field label="Card name" htmlFor={fieldIds.name} error={errors.name}>
+          <input
+            id={fieldIds.name}
+            className="input"
+            type="text"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={120}
+            required
+            {...invalidFieldProps(fieldIds.name, errors.name)}
+          />
+        </Field>
+        <Field label="Issuer" htmlFor="cc-issuer">
+          <input
+            id="cc-issuer"
+            className="input"
+            type="text"
+            value={issuer}
+            onChange={(event) => setIssuer(event.target.value)}
+            maxLength={80}
+          />
+        </Field>
+      </div>
+
+      <div className="form-grid-2">
+        <Field label="Last 4 digits" htmlFor={fieldIds.last4} error={errors.last4}>
+          <input
+            id={fieldIds.last4}
+            className="input"
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            value={last4}
+            onChange={(event) => setLast4(event.target.value.replace(/\D/g, '').slice(0, 4))}
+            {...invalidFieldProps(fieldIds.last4, errors.last4)}
+          />
+        </Field>
+        <Field label="Primary holder" htmlFor="cc-owner">
+          <select
+            id="cc-owner"
+            className="input"
+            value={owner}
+            onChange={(event) => setOwner(event.target.value)}
+          >
+            <option value="">Unassigned</option>
+            {activeOwners.map((item) => (
+              <option key={item.id} value={item.name}>
+                {item.name}
+              </option>
+            ))}
+            {owner && !activeOwners.some((item) => item.name === owner) && (
+              <option value={owner}>{owner}</option>
+            )}
+          </select>
+        </Field>
+      </div>
+
+      <div className="form-grid-2">
+        <Field label="Credit limit (₹)" htmlFor={fieldIds.credit_limit} error={errors.credit_limit}>
+          <input
+            id={fieldIds.credit_limit}
+            className="input"
+            type="text"
+            inputMode="decimal"
+            value={creditLimit}
+            onChange={(event) => setCreditLimit(event.target.value)}
+            {...invalidFieldProps(fieldIds.credit_limit, errors.credit_limit)}
+          />
+        </Field>
+        <Field label="Status" htmlFor="cc-status">
+          <select
+            id="cc-status"
+            className="input"
+            value={status}
+            onChange={(event) => setStatus(event.target.value as CreditCardStatus)}
+          >
+            <option value="active">Active</option>
+            <option value="closed">Closed</option>
+          </select>
+        </Field>
+      </div>
+
+      <div className="form-grid-2">
+        <Field
+          label="Statement day (1 to 31)"
+          htmlFor={fieldIds.statement_day}
+          error={errors.statement_day}
+        >
+          <input
+            id={fieldIds.statement_day}
+            className="input"
+            type="number"
+            min={1}
+            max={31}
+            value={statementDay}
+            onChange={(event) => setStatementDay(event.target.value)}
+            {...invalidFieldProps(fieldIds.statement_day, errors.statement_day)}
+          />
+        </Field>
+        <Field label="Due day (1 to 31)" htmlFor={fieldIds.due_day} error={errors.due_day}>
+          <input
+            id={fieldIds.due_day}
+            className="input"
+            type="number"
+            min={1}
+            max={31}
+            required
+            value={dueDay}
+            onChange={(event) => setDueDay(event.target.value)}
+            {...invalidFieldProps(fieldIds.due_day, errors.due_day)}
+          />
+        </Field>
+      </div>
+
+      <div className="form-grid-2">
+        <Field label="Annual fee (₹)" htmlFor={fieldIds.annual_fee} error={errors.annual_fee}>
+          <input
+            id={fieldIds.annual_fee}
+            className="input"
+            type="text"
+            inputMode="decimal"
+            value={annualFee}
+            onChange={(event) => setAnnualFee(event.target.value)}
+            {...invalidFieldProps(fieldIds.annual_fee, errors.annual_fee)}
+          />
+        </Field>
+        <Field
+          label="Fee waiver spend (₹)"
+          htmlFor={fieldIds.fee_waiver_spend}
+          error={errors.fee_waiver_spend}
+        >
+          <input
+            id={fieldIds.fee_waiver_spend}
+            className="input"
+            type="text"
+            inputMode="decimal"
+            value={feeWaiverSpend}
+            onChange={(event) => setFeeWaiverSpend(event.target.value)}
+            {...invalidFieldProps(fieldIds.fee_waiver_spend, errors.fee_waiver_spend)}
+          />
+        </Field>
+      </div>
+
+      <div className="form-grid-2">
+        <Field label="Fee renewal month" htmlFor="cc-renewal-month">
+          <select
+            id="cc-renewal-month"
+            className="input"
+            value={feeRenewalMonth}
+            onChange={(event) => setFeeRenewalMonth(event.target.value)}
+          >
+            <option value="">Not set</option>
+            {MONTH_NAMES.map((label, index) => (
+              <option key={label} value={String(index + 1)}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field
+          label="Statement PDF password"
+          htmlFor="cc-stmt-password"
+          hint={
+            isEdit && card?.has_statement_password
+              ? 'Stored encrypted. Leave blank to keep the current password.'
+              : 'Optional. Encrypted at rest and revealed only on click.'
+          }
+        >
+          <input
+            id="cc-stmt-password"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            disabled={removePassword}
+            value={statementPassword}
+            onChange={(event) => setStatementPassword(event.target.value)}
+          />
+          {isEdit && card?.has_statement_password && (
+            <label className="cc-checkbox-label">
+              <input
+                type="checkbox"
+                checked={removePassword}
+                onChange={(event) => {
+                  setRemovePassword(event.target.checked);
+                  if (event.target.checked) setStatementPassword('');
+                }}
+              />
+              <span>Remove saved password</span>
+            </label>
+          )}
+        </Field>
+      </div>
+
+      <Field label="Notes" htmlFor="cc-notes">
+        <textarea
+          id="cc-notes"
+          className="input"
+          rows={2}
+          maxLength={500}
+          value={notes}
+          onChange={(event) => setNotes(event.target.value)}
+        />
+      </Field>
+    </FormSheet>
+  );
+}
+
+interface SplitDraftRow {
+  key: string;
+  memberLabel: string;
+  amount: string;
+  reimbursed: boolean;
+  note: string;
+}
+
+type BillFieldKey = 'statement_amount' | 'due_date' | 'paid_amount' | 'splits';
+
+function BillFormSheet({
+  card,
+  bill,
+  billingMonth,
+  owners,
+  bankAssets,
+  returnFocusRef,
+  onClose,
+  onSaved,
+}: {
+  card: CreditCard;
+  bill: CreditCardBill | null;
+  billingMonth: string;
+  owners: Owner[];
+  bankAssets: Asset[];
+  returnFocusRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onSaved: (bill: CreditCardBill) => void;
+}) {
+  const defaultDates = defaultBillDates(card, billingMonth);
+  const memberChoices = useMemo(() => {
+    const names = owners.filter((item) => item.active).map((item) => item.name);
+    if (!names.includes('Others')) names.push('Others');
+    return names;
+  }, [owners]);
+
+  const [statementAmount, setStatementAmount] = useState(
+    bill ? paiseToRupeesInput(bill.statement_amount_paise) : '',
+  );
+  const [statementDate, setStatementDate] = useState(
+    bill?.statement_date ?? defaultDates.statementDate ?? '',
+  );
+  const [dueDate, setDueDate] = useState(bill?.due_date ?? defaultDates.dueDate);
+  const [status, setStatus] = useState<CreditCardBillStatus>(bill?.status ?? 'unpaid');
+  const [paidAmount, setPaidAmount] = useState(
+    bill && bill.paid_amount_paise > 0 ? paiseToRupeesInput(bill.paid_amount_paise) : '',
+  );
+  const [paidOn, setPaidOn] = useState(bill?.paid_on ?? '');
+  const [paidViaApp, setPaidViaApp] = useState(bill?.paid_via_app ?? '');
+  const [paidFromAssetId, setPaidFromAssetId] = useState(
+    bill?.paid_from_asset_id ? String(bill.paid_from_asset_id) : '',
+  );
+  const [note, setNote] = useState(bill?.note ?? '');
+  const [splits, setSplits] = useState<SplitDraftRow[]>(() =>
+    (bill?.splits ?? []).map((split) => ({
+      key: `existing-${split.id}`,
+      memberLabel: split.member_label,
+      amount: paiseToRupeesInput(split.amount_paise),
+      reimbursed: split.reimbursed,
+      note: split.note ?? '',
+    })),
+  );
+  const [errors, setErrors] = useState<FieldErrors<BillFieldKey>>({});
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const statementPaisePreview = rupeesToPaise(statementAmount) ?? 0;
+  const splitPaisePreview = splits.map((row) => rupeesToPaise(row.amount) ?? 0);
+  const ownPocketPreview = computeOwnPocketPaise(statementPaisePreview, splitPaisePreview);
+
+  const fieldIds: Record<BillFieldKey, string> = {
+    statement_amount: 'bill-statement-amount',
+    due_date: 'bill-due-date',
+    paid_amount: 'bill-paid-amount',
+    splits: 'bill-splits-section',
+  };
+
+  function addSplitRow() {
+    setSplits((current) => [
+      ...current,
+      {
+        key: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        memberLabel: memberChoices[0] ?? 'Others',
+        amount: '',
+        reimbursed: false,
+        note: '',
+      },
+    ]);
+  }
+
+  function updateSplitRow(key: string, patch: Partial<SplitDraftRow>) {
+    setSplits((current) =>
+      current.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+    );
+  }
+
+  function removeSplitRow(key: string) {
+    setSplits((current) => current.filter((row) => row.key !== key));
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setServerError(null);
+    const nextErrors: FieldErrors<BillFieldKey> = {};
+
+    const stmtPaise = rupeesToPaise(statementAmount);
+    if (stmtPaise === null || stmtPaise < 0) {
+      nextErrors.statement_amount = 'Enter a valid non-negative statement amount.';
+    }
+
+    if (!dueDate) {
+      nextErrors.due_date = 'Enter a due date.';
+    }
+
+    let paidPaise: number | null = null;
+    if (paidAmount.trim()) {
+      paidPaise = rupeesToPaise(paidAmount);
+      if (paidPaise === null || paidPaise < 0) {
+        nextErrors.paid_amount = 'Enter a valid non-negative paid amount.';
+      }
+    }
+
+    const splitInputs: CreditCardBillSplitInput[] = [];
+    let splitTotal = 0;
+    for (const row of splits) {
+      const label = row.memberLabel.trim();
+      const amountPaise = rupeesToPaise(row.amount);
+      if (!label) {
+        nextErrors.splits = 'Every split row needs a family member or label.';
+        break;
+      }
+      if (amountPaise === null || amountPaise <= 0) {
+        nextErrors.splits = 'Every split row needs an amount greater than 0.';
+        break;
+      }
+      splitTotal += amountPaise;
+      splitInputs.push({
+        member_label: label,
+        amount_paise: amountPaise,
+        reimbursed: row.reimbursed,
+        note: row.note.trim() || null,
+      });
+    }
+
+    if (!nextErrors.splits && stmtPaise !== null && splitTotal > stmtPaise) {
+      nextErrors.splits = 'Split total cannot exceed the statement amount.';
+    }
+
+    if (!nextErrors.statement_amount && !nextErrors.paid_amount) {
+      const stmt = stmtPaise ?? 0;
+      const checkedStatus: CreditCardBillStatus = stmt === 0 ? 'paid' : status;
+      const paid = paidPaise ?? (checkedStatus === 'paid' ? stmt : 0);
+      if (checkedStatus === 'unpaid' && paid > 0) {
+        nextErrors.paid_amount = 'Choose Partial or Paid to record a paid amount.';
+      } else if (checkedStatus === 'partial' && (paid <= 0 || paid >= stmt)) {
+        nextErrors.paid_amount = 'Partial payments must be above 0 and below the statement amount.';
+      } else if (checkedStatus === 'paid' && paid < stmt) {
+        nextErrors.paid_amount = 'Paid bills need a paid amount equal to the statement amount.';
+      }
+    }
+
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusInvalidField(
+        nextErrors,
+        ['statement_amount', 'due_date', 'splits', 'paid_amount'],
+        fieldIds,
+      );
+      return;
+    }
+
+    const effectiveStmtPaise = stmtPaise ?? 0;
+    const effectiveStatus: CreditCardBillStatus =
+      effectiveStmtPaise === 0 ? 'paid' : status;
+
+    setBusy(true);
+    try {
+      const saved = await api.upsertCreditCardBill(card.id, billingMonth, {
+        statement_amount_paise: effectiveStmtPaise,
+        statement_date: statementDate || null,
+        due_date: dueDate || null,
+        status: effectiveStatus,
+        paid_amount_paise:
+          paidPaise !== null
+            ? paidPaise
+            : effectiveStatus === 'paid'
+              ? effectiveStmtPaise
+              : 0,
+        paid_on: paidOn || null,
+        paid_via_app: paidViaApp.trim() || null,
+        paid_from_asset_id: paidFromAssetId ? Number(paidFromAssetId) : null,
+        note: note.trim() || null,
+        splits: splitInputs,
+      });
+      onSaved(saved);
+    } catch (err) {
+      setServerError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FormSheet
+      open
+      title={bill ? `Edit bill: ${card.name}` : `Enter bill: ${card.name}`}
+      eyebrow={`Billing month ${billingMonth}`}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      busy={busy}
+      submitLabel="Save bill"
+      busyLabel="Saving…"
+      returnFocusRef={returnFocusRef}
+      errorSummary={<FormErrorSummary errors={errors} serverError={serverError} />}
+    >
+      <div className="form-grid-2">
+        <Field
+          label="Statement amount (₹)"
+          htmlFor={fieldIds.statement_amount}
+          error={errors.statement_amount}
+        >
+          <input
+            id={fieldIds.statement_amount}
+            className="input"
+            type="text"
+            inputMode="decimal"
+            required
+            value={statementAmount}
+            onChange={(event) => setStatementAmount(event.target.value)}
+            {...invalidFieldProps(fieldIds.statement_amount, errors.statement_amount)}
+          />
+        </Field>
+        <Field label="Status" htmlFor="bill-status">
+          <select
+            id="bill-status"
+            className="input"
+            value={status}
+            onChange={(event) => {
+              const nextStatus = event.target.value as CreditCardBillStatus;
+              setStatus(nextStatus);
+              if (nextStatus === 'unpaid') {
+                setPaidAmount('0');
+              } else if (nextStatus === 'paid') {
+                setPaidAmount(statementAmount);
+              }
+            }}
+          >
+            <option value="unpaid">Unpaid</option>
+            <option value="partial">Partial</option>
+            <option value="paid">Paid</option>
+          </select>
+        </Field>
+      </div>
+
+      <div className="form-grid-2">
+        <Field label="Statement date" htmlFor="bill-stmt-date">
+          <input
+            id="bill-stmt-date"
+            className="input"
+            type="date"
+            value={statementDate}
+            onChange={(event) => setStatementDate(event.target.value)}
+          />
+        </Field>
+        <Field label="Due date" htmlFor={fieldIds.due_date} error={errors.due_date}>
+          <input
+            id={fieldIds.due_date}
+            className="input"
+            type="date"
+            required
+            value={dueDate}
+            onChange={(event) => setDueDate(event.target.value)}
+            {...invalidFieldProps(fieldIds.due_date, errors.due_date)}
+          />
+        </Field>
+      </div>
+
+      <fieldset id={fieldIds.splits} className="cc-splits-fieldset" tabIndex={-1}>
+        <legend className="field-label">Bill splits</legend>
+        {errors.splits && (
+          <p className="hint field-error" role="alert">
+            {errors.splits}
+          </p>
+        )}
+        {splits.length === 0 ? (
+          <p className="hint">
+            No splits added. The full statement amount counts as Own pocket.
+          </p>
+        ) : (
+          <div className="cc-split-editor-rows">
+            {splits.map((row, index) => (
+              <div key={row.key} className="cc-split-editor-row">
+                <div className="cc-split-editor-grid">
+                  <select
+                    className="input"
+                    aria-label={`Split ${index + 1} member`}
+                    value={row.memberLabel}
+                    onChange={(event) =>
+                      updateSplitRow(row.key, { memberLabel: event.target.value })
+                    }
+                  >
+                    {memberChoices.map((choice) => (
+                      <option key={choice} value={choice}>
+                        {choice}
+                      </option>
+                    ))}
+                    {!memberChoices.includes(row.memberLabel) && row.memberLabel && (
+                      <option value={row.memberLabel}>{row.memberLabel}</option>
+                    )}
+                  </select>
+                  <input
+                    className="input"
+                    type="text"
+                    inputMode="decimal"
+                    aria-label={`Split ${index + 1} amount in rupees`}
+                    placeholder="Amount (₹)"
+                    value={row.amount}
+                    onChange={(event) =>
+                      updateSplitRow(row.key, { amount: event.target.value })
+                    }
+                  />
+                </div>
+                <div className="cc-split-editor-actions">
+                  <label className="cc-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={row.reimbursed}
+                      onChange={(event) =>
+                        updateSplitRow(row.key, { reimbursed: event.target.checked })
+                      }
+                    />
+                    <span>Reimbursed</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="lnk-btn small"
+                    aria-label={`Remove split ${index + 1}`}
+                    onClick={() => removeSplitRow(row.key)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="cc-split-editor-footer">
+          <button type="button" className="btn-quiet btn-sm" onClick={addSplitRow}>
+            <IconPlus size={14} /> Add split
+          </button>
+          <span
+            className={`cc-own-pocket-preview fig${ownPocketPreview < 0 ? ' upcoming-overdue-text' : ''}`}
+          >
+            Own pocket: {formatInr(ownPocketPreview)}
+          </span>
+        </div>
+      </fieldset>
+
+      <div className="form-grid-2">
+        <Field label="Paid amount (₹)" htmlFor={fieldIds.paid_amount} error={errors.paid_amount}>
+          <input
+            id={fieldIds.paid_amount}
+            className="input"
+            type="text"
+            inputMode="decimal"
+            value={paidAmount}
+            onChange={(event) => setPaidAmount(event.target.value)}
+            {...invalidFieldProps(fieldIds.paid_amount, errors.paid_amount)}
+          />
+        </Field>
+        <Field label="Paid on" htmlFor="bill-paid-on">
+          <input
+            id="bill-paid-on"
+            className="input"
+            type="date"
+            value={paidOn}
+            onChange={(event) => setPaidOn(event.target.value)}
+          />
+        </Field>
+      </div>
+
+      <div className="form-grid-2">
+        <Field label="Paid via app" htmlFor="bill-paid-via">
+          <input
+            id="bill-paid-via"
+            className="input"
+            type="text"
+            list="cc-paid-via-list"
+            maxLength={80}
+            value={paidViaApp}
+            onChange={(event) => setPaidViaApp(event.target.value)}
+          />
+          <datalist id="cc-paid-via-list">
+            {PAID_VIA_SUGGESTIONS.map((item) => (
+              <option key={item} value={item} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="Bank account (optional)" htmlFor="bill-bank-asset">
+          <select
+            id="bill-bank-asset"
+            className="input"
+            value={paidFromAssetId}
+            onChange={(event) => setPaidFromAssetId(event.target.value)}
+          >
+            <option value="">None linked</option>
+            {bankAssets.map((asset) => (
+              <option key={asset.id} value={String(asset.id)}>
+                {asset.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      <Field label="Note" htmlFor="bill-note">
+        <textarea
+          id="bill-note"
+          className="input"
+          rows={2}
+          maxLength={500}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </Field>
+    </FormSheet>
+  );
+}
+
+type PayFieldKey = 'paid_amount';
+
+function MarkPaidSheet({
+  card,
+  bill,
+  bankAssets,
+  returnFocusRef,
+  onClose,
+  onSaved,
+}: {
+  card: CreditCard;
+  bill: CreditCardBill;
+  bankAssets: Asset[];
+  returnFocusRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onSaved: (bill: CreditCardBill) => void;
+}) {
+  const remainingPaise = billUnpaidPaise(bill);
+  const [paidAmount, setPaidAmount] = useState(
+    paiseToRupeesInput(remainingPaise > 0 ? remainingPaise : bill.statement_amount_paise),
+  );
+  const [paidOn, setPaidOn] = useState(todayKolkata());
+  const [paidViaApp, setPaidViaApp] = useState(bill.paid_via_app ?? '');
+  const [paidFromAssetId, setPaidFromAssetId] = useState(
+    bill.paid_from_asset_id ? String(bill.paid_from_asset_id) : '',
+  );
+  const [errors, setErrors] = useState<FieldErrors<PayFieldKey>>({});
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const fieldIds: Record<PayFieldKey, string> = {
+    paid_amount: 'pay-amount',
+  };
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setServerError(null);
+    const nextErrors: FieldErrors<PayFieldKey> = {};
+    const amountPaise = rupeesToPaise(paidAmount);
+    if (amountPaise === null || amountPaise <= 0) {
+      nextErrors.paid_amount = 'Enter a payment amount greater than 0.';
+    } else if (amountPaise > remainingPaise) {
+      nextErrors.paid_amount = `Payment cannot exceed the remaining ${formatInr(remainingPaise)}.`;
+    }
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusInvalidField(nextErrors, ['paid_amount'], fieldIds);
+      return;
+    }
+
+    const cumulativePaidPaise = bill.paid_amount_paise + (amountPaise ?? 0);
+    setBusy(true);
+    try {
+      const saved = await api.markCreditCardBillPaid(bill.id, {
+        paid_amount_paise: cumulativePaidPaise,
+        paid_on: paidOn || null,
+        paid_via_app: paidViaApp.trim() || null,
+        paid_from_asset_id: paidFromAssetId ? Number(paidFromAssetId) : null,
+      });
+      onSaved(saved);
+    } catch (err) {
+      setServerError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FormSheet
+      open
+      title={`Mark paid: ${card.name}`}
+      eyebrow={`Billing month ${bill.billing_month} · Statement ${formatInr(bill.statement_amount_paise)}`}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      busy={busy}
+      submitLabel="Confirm payment"
+      busyLabel="Saving…"
+      returnFocusRef={returnFocusRef}
+      errorSummary={<FormErrorSummary errors={errors} serverError={serverError} />}
+    >
+      <div className="form-grid-2">
+        <Field
+          label="Payment amount (₹)"
+          htmlFor={fieldIds.paid_amount}
+          error={errors.paid_amount}
+          hint={
+            bill.paid_amount_paise > 0
+              ? `Already paid: ${formatInr(bill.paid_amount_paise)}`
+              : undefined
+          }
+        >
+          <input
+            id={fieldIds.paid_amount}
+            className="input"
+            type="text"
+            inputMode="decimal"
+            required
+            value={paidAmount}
+            onChange={(event) => setPaidAmount(event.target.value)}
+            {...invalidFieldProps(fieldIds.paid_amount, errors.paid_amount)}
+          />
+        </Field>
+        <Field label="Paid on" htmlFor="pay-on">
+          <input
+            id="pay-on"
+            className="input"
+            type="date"
+            value={paidOn}
+            onChange={(event) => setPaidOn(event.target.value)}
+          />
+        </Field>
+      </div>
+
+      <Field label="Paid via app" htmlFor="pay-via-app">
+        <input
+          id="pay-via-app"
+          className="input"
+          type="text"
+          list="cc-mark-paid-via-list"
+          maxLength={80}
+          value={paidViaApp}
+          onChange={(event) => setPaidViaApp(event.target.value)}
+        />
+        <datalist id="cc-mark-paid-via-list">
+          {PAID_VIA_SUGGESTIONS.map((item) => (
+            <option key={item} value={item} />
+          ))}
+        </datalist>
+      </Field>
+
+      <Field
+        label="Bank account (optional)"
+        htmlFor="pay-bank-asset"
+        hint="Optionally record which bank account paid this bill."
+      >
+        <select
+          id="pay-bank-asset"
+          className="input"
+          value={paidFromAssetId}
+          onChange={(event) => setPaidFromAssetId(event.target.value)}
+        >
+          <option value="">None linked</option>
+          {bankAssets.map((asset) => (
+            <option key={asset.id} value={String(asset.id)}>
+              {asset.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </FormSheet>
+  );
+}

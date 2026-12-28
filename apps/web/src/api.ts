@@ -503,6 +503,27 @@ export type CsvImportResult = ReplaceField<
   CsvImportIssue[]
 >;
 
+// Credit cards
+export type CreditCardStatus = 'active' | 'closed';
+export type CreditCard = ReplaceField<
+  RequiredFields<OpenApi.CreditCardOut>,
+  'status',
+  CreditCardStatus
+>;
+export type CreditCardCreateInput = OpenApi.CreditCardCreate;
+export type CreditCardUpdateInput = OpenApi.CreditCardUpdate;
+export type CreditCardStatementPassword = RequiredFields<OpenApi.CreditCardStatementPasswordOut>;
+export type CreditCardBillStatus = 'unpaid' | 'partial' | 'paid';
+export type CreditCardBillSplit = RequiredFields<OpenApi.CreditCardBillSplitOut>;
+export type CreditCardBillSplitInput = OpenApi.CreditCardBillSplitIn;
+export type CreditCardBill = ReplaceField<
+  ReplaceField<RequiredFields<OpenApi.CreditCardBillOut>, 'status', CreditCardBillStatus>,
+  'splits',
+  CreditCardBillSplit[]
+>;
+export type CreditCardBillUpsertInput = OpenApi.CreditCardBillUpsert;
+export type CreditCardBillMarkPaidInput = OpenApi.CreditCardBillMarkPaid;
+
 /** OAuth consent details endpoint returns a dict rather than a Pydantic model; keep explicit. */
 export interface OAuthConsentScopeDetail {
   scope: string;
@@ -915,6 +936,45 @@ export const api = {
       method: 'POST',
       body,
     }),
+
+  // Credit cards
+  listCreditCards: (status?: CreditCardStatus) => {
+    const query = status ? `?status=${encodeURIComponent(status)}` : '';
+    return request<CreditCard[]>(`/credit-cards${query}`);
+  },
+  createCreditCard: (body: CreditCardCreateInput) =>
+    request<CreditCard>('/credit-cards', { method: 'POST', body }),
+  updateCreditCard: (cardId: number, body: CreditCardUpdateInput) =>
+    request<CreditCard>(`/credit-cards/${cardId}`, { method: 'PATCH', body }),
+  deleteCreditCard: (cardId: number) =>
+    request<{ status: string }>(`/credit-cards/${cardId}`, { method: 'DELETE' }),
+  revealStatementPassword: (cardId: number) =>
+    request<CreditCardStatementPassword>(`/credit-cards/${cardId}/statement-password`),
+  listCreditCardBills: (params: { billing_month?: string; status?: CreditCardBillStatus } = {}) => {
+    const query = new URLSearchParams();
+    if (params.billing_month) query.set('billing_month', params.billing_month);
+    if (params.status) query.set('status', params.status);
+    const qs = query.toString();
+    return request<CreditCardBill[]>(`/credit-card-bills${qs ? `?${qs}` : ''}`);
+  },
+  upsertCreditCardBill: (
+    cardId: number,
+    billingMonth: string,
+    body: CreditCardBillUpsertInput,
+  ) =>
+    request<CreditCardBill>(
+      `/credit-cards/${cardId}/bills/${encodeURIComponent(billingMonth)}`,
+      { method: 'PUT', body },
+    ),
+  markCreditCardBillPaid: (billId: number, body: CreditCardBillMarkPaidInput) =>
+    request<CreditCardBill>(`/credit-card-bills/${billId}/pay`, { method: 'POST', body }),
+  toggleCreditCardBillSplit: (billId: number, splitId: number, reimbursed: boolean) =>
+    request<CreditCardBillSplit>(`/credit-card-bills/${billId}/splits/${splitId}`, {
+      method: 'PATCH',
+      body: { reimbursed } satisfies OpenApi.CreditCardBillSplitUpdate,
+    }),
+  deleteCreditCardBill: (billId: number) =>
+    request<{ status: string }>(`/credit-card-bills/${billId}`, { method: 'DELETE' }),
 
   // Income (per family member; owner = null is unassigned)
   listIncome: () => request<Income[]>('/income'),

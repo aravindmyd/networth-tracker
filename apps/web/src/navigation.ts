@@ -4,6 +4,7 @@ export type NavIconKey =
   | 'loans'
   | 'insurance'
   | 'business'
+  | 'credit_cards'
   | 'history'
   | 'activity'
   | 'notifications'
@@ -18,7 +19,7 @@ export interface NavItem {
 }
 
 export interface NavGroup {
-  id: 'home' | 'wealth' | 'records' | 'household';
+  id: 'home' | 'wealth' | 'spending' | 'records' | 'household';
   label: string;
   items: readonly NavItem[];
 }
@@ -38,6 +39,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { to: '/insurance', label: 'Insurance', icon: 'insurance' },
       { to: '/businesses', label: 'Businesses', icon: 'business' },
     ],
+  },
+  {
+    id: 'spending',
+    label: 'Spending',
+    items: [{ to: '/credit-cards', label: 'Credit cards', icon: 'credit_cards' }],
   },
   {
     id: 'records',
