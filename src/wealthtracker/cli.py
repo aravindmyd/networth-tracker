@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from wealthtracker import __version__
 from wealthtracker.config import Settings
 from wealthtracker.resources import resolve_migrations_dir
 
@@ -28,7 +29,7 @@ def _package_version() -> str:
     try:
         return version("wealth-tracker")
     except PackageNotFoundError:  # running from a source tree without installing metadata
-        return "0.1.0"
+        return __version__
 
 
 def _migrate(revision: str) -> None:

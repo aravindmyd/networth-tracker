@@ -539,9 +539,36 @@ The app ships in two forms:
    `__WT_BUILD_VERSION__` placeholder), manifest, offline page and all icons. Install the wheel in a clean venv and check
    `wealth-tracker migrate`, `wealth-tracker serve`, `/` and `/health` before releasing.
 
-Versioning is manual (`version` in `pyproject.toml`, `apps/web/package.json`, FastAPI
-`app = FastAPI(version=...)` and the changelog). Update [`CHANGELOG.md`](../CHANGELOG.md) in
-the PR that changes user-facing behavior.
+### Versioning and releases
+
+Wealth Tracker follows [Semantic Versioning](https://semver.org/) (`vMAJOR.MINOR.PATCH`):
+
+- **Patch (`v1.0.1`)**: bug fixes, copy/style tweaks, docs, and small refactors.
+- **Minor (`v1.1.0`)**: backwards-compatible features, new API endpoints, or database migrations.
+- **Major (`v2.0.0`)**: breaking API, backup-format, or configuration changes.
+- **Pre-release (`v1.1.0-rc.1`)**: publishes `:1.1.0-rc.1` and `:sha-*` without moving `:1.1` or `:latest`.
+
+Keep all release version files in sync with `scripts/bump_version.py` (`pyproject.toml`,
+`src/wealthtracker/__init__.py`, `apps/web/package.json`, `apps/web/package-lock.json`, and
+`apps/web/openapi.json`; `cli.py`, `main.py`, and `mcp/server.py` read `__version__`):
+
+```sh
+python3 scripts/bump_version.py 1.0.0
+python3 scripts/bump_version.py --check v1.0.0
+```
+
+Release steps:
+1. Run `python3 scripts/bump_version.py <X.Y.Z>` and move the relevant notes in
+   [`CHANGELOG.md`](../CHANGELOG.md) under `## [<X.Y.Z>] - YYYY-MM-DD`.
+2. Commit and merge the release PR to `main`.
+3. Create and push the matching annotated tag:
+   ```sh
+   git tag -a v1.0.0 -m "Release v1.0.0"
+   git push origin v1.0.0
+   ```
+4. `.github/workflows/publish.yml` verifies that the `v*` tag matches the version files and
+   automatically pushes `:X.Y.Z`, `:X.Y`, `:latest`, and `:sha-*` to GHCR and Docker Hub
+   (`aravindmdy/wealth-tracker`).
 
 ### Container publishing (GHCR + Docker Hub)
 
