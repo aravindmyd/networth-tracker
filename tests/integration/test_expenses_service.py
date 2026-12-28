@@ -619,12 +619,13 @@ async def test_update_expense_validation_leaves_row_unchanged(session):
 
     # Verify DB state is also unchanged after expiring the session
     hh_id = hh.id
+    cat_id = cat.id
     session.expire_all()
     rows = await list_expenses(session, hh_id)
     assert len(rows) == 1
     assert rows[0].on == date(2026, 5, 1)
     assert rows[0].label == "Original Label"
     assert rows[0].amount_paise == 100_000
-    assert rows[0].category_id == cat.id
+    assert rows[0].category_id == cat_id
     assert rows[0].payment_method == "upi"
     assert rows[0].note == "Original note"
