@@ -1,3 +1,3 @@
 """Wealth Tracker: private household net-worth ledger."""
 
-__version__ = "1.0.5"
+__version__ = "1.1.0"
