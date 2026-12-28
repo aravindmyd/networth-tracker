@@ -294,9 +294,9 @@ export function AssetImages({
                     className="btn-quiet btn-sm danger-text"
                     onClick={() => void handleDelete(image)}
                     disabled={deletingId === image.id}
-                    aria-label={`Delete ${image.original_name}`}
+                    aria-label={`Remove ${image.original_name}`}
                   >
-                    {deletingId === image.id ? 'Deleting…' : 'Delete'}
+                    {deletingId === image.id ? 'Removing…' : 'Remove'}
                   </button>
                 )}
               </div>

@@ -1,6 +1,12 @@
 import { Link } from 'react-router-dom';
 import type { ReminderKind, ReminderNotification } from '../api';
-import { formatDateTime, formatInr, formatMonth, formatShortDate } from '../format';
+import {
+  formatDateTime,
+  formatInr,
+  formatMonth,
+  formatShortDate,
+  relativeDueLabel,
+} from '../format';
 import { IconAssets, IconCalendar, IconCreditCard, IconInsurance } from './icons';
 
 export const REMINDER_KIND_LABELS: Record<ReminderKind, string> = {
@@ -32,13 +38,7 @@ function reminderDueLabel(item: ReminderNotification): string | null {
     return null;
   }
   if (item.days_until === null) return formatShortDate(item.due_date);
-  if (item.days_until < 0) {
-    const days = Math.abs(item.days_until);
-    return `Overdue by ${days} ${days === 1 ? 'day' : 'days'}`;
-  }
-  if (item.days_until === 0) return 'Due today';
-  if (item.days_until === 1) return 'Due tomorrow';
-  return `Due in ${item.days_until} days`;
+  return relativeDueLabel(item.days_until);
 }
 
 export function ReminderList({

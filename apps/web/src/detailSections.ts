@@ -117,7 +117,7 @@ export const LOAN_PANEL_META: Record<LoanPanelId, DetailCardMeta<LoanPanelId>> =
   details: {
     id: 'details',
     label: 'Loan details',
-    summary: 'Lender, principal, rate, tenure, owner and closure details.',
+    summary: 'Lender, principal, rate, tenure, family member and closure details.',
     action: 'View full details',
   },
   schedule: {

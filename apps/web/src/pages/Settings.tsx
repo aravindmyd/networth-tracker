@@ -58,6 +58,7 @@ import {
   paiseToRupeesInput,
   rupeesToPaise,
 } from '../format';
+import { removeActionLabel, removeTitle } from '../copy';
 import { isOwnerRole } from '../invite';
 import {
   canInstall,
@@ -646,8 +647,7 @@ function SessionsSection({
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const onSessionsChanged = () => {
@@ -659,10 +659,6 @@ function SessionsSection({
     window.addEventListener('wt:sessions-changed', onSessionsChanged);
     return () => window.removeEventListener('wt:sessions-changed', onSessionsChanged);
   }, [reload]);
-
-  useEffect(() => {
-    if (confirmId !== null) cancelRef.current?.focus();
-  }, [confirmId]);
 
   const sessions = (data ?? [])
     .map((session) => ({ session, status: sessionStatus(session) }))
@@ -684,8 +680,6 @@ function SessionsSection({
     if (revokingId !== null) return;
     setConfirmId(null);
     setActionError(null);
-    const trigger = triggerRef.current;
-    window.requestAnimationFrame(() => trigger?.focus());
   }
 
   async function handleRevoke(session: Session) {
@@ -781,10 +775,14 @@ function SessionsSection({
           </div>
 
           {confirmSession && (
-            <section className="panel session-confirm" aria-labelledby="session-confirm-title">
-              <h3 className="serif form-subhead" id="session-confirm-title">
-                Revoke session for {describeAgent(confirmSession.user_agent)}?
-              </h3>
+            <ConfirmPanel
+              title={`Revoke session for ${describeAgent(confirmSession.user_agent)}?`}
+              headingId="session-confirm-title"
+              headingLevel={3}
+              onCancel={cancelRevoke}
+              busy={revokingId !== null}
+              returnFocusRef={triggerRef}
+            >
               <p className="panel-intro">
                 That device will be signed out and will need to sign in again.
               </p>
@@ -792,14 +790,13 @@ function SessionsSection({
               <div className="form-actions">
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-danger"
                   onClick={() => void handleRevoke(confirmSession)}
                   disabled={revokingId !== null}
                 >
                   {revokingId === confirmSession.id ? 'Revoking…' : 'Revoke session'}
                 </button>
                 <button
-                  ref={cancelRef}
                   type="button"
                   className="btn-quiet"
                   onClick={cancelRevoke}
@@ -808,7 +805,7 @@ function SessionsSection({
                   Cancel
                 </button>
               </div>
-            </section>
+            </ConfirmPanel>
           )}
 
           <p className="hint session-hint">
@@ -932,7 +929,7 @@ function OwnersSection({ isOwner }: { isOwner: boolean }) {
           {isOwner ? (
             <form className="form settings-form" onSubmit={handleAdd} noValidate>
               <Field
-                label="Add family member"
+                label="Family member name"
                 htmlFor="owner-name"
                 hint="For example a spouse, parent, or Joint for shared ownership."
               >
@@ -1134,9 +1131,9 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
 
           {isOwner && confirmView && (
             <ConfirmPanel
-              title={`Remove view “${confirmView.name}”?`}
+              title={removeTitle(`view “${confirmView.name}”`)}
               headingLevel={3}
-              className="panel"
+              className="panel confirm-panel"
               onCancel={() => {
                 setConfirmId(null);
                 setRowError(null);
@@ -1155,7 +1152,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
                   onClick={() => void removeView(confirmView)}
                   disabled={rowBusy !== null}
                 >
-                  {rowBusy !== null ? 'Removing…' : 'Remove view'}
+                  {rowBusy !== null ? 'Removing…' : removeActionLabel('view')}
                 </button>
                 <button
                   type="button"
@@ -1175,7 +1172,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
           {isOwner ? (
           <form className="form settings-form views-form" onSubmit={handleSubmit} noValidate>
             <h3 className="serif form-subhead">
-              {editingId !== null ? 'Edit view' : 'Add a view'}
+              {editingId !== null ? 'Edit view' : 'Add view'}
             </h3>
             <Field
               label="View name"
@@ -1220,7 +1217,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
             {notice && <Notice>{notice}</Notice>}
             <div className="form-actions">
               <button type="submit" className="btn" disabled={busy}>
-                {busy ? 'Saving…' : editingId !== null ? 'Update view' : 'Add view'}
+                {busy ? 'Saving…' : editingId !== null ? 'Save changes' : 'Add view'}
               </button>
               {editingId !== null && (
                 <button type="button" className="btn-quiet" onClick={resetForm} disabled={busy}>

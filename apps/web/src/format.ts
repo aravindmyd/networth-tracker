@@ -126,7 +126,11 @@ export function addMonthsIso(dateISO: string, months: number): string {
   return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-/** DD/MM/YYYY from an ISO date ("2026-12-25") or a timestamp (rendered in Asia/Kolkata). */
+/**
+ * Compact DD/MM/YYYY date from an ISO date ("2026-12-25") or a timestamp (rendered in
+ * Asia/Kolkata). Used for detail metadata and inline confirmation or notice prose; tables,
+ * cards and due-date labels use formatShortDate.
+ */
 export function formatDate(value: string | null | undefined): string {
   if (!value) return '—';
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -161,7 +165,7 @@ export function formatDateTime(value: string | null | undefined): string {
   return `${get('day')}/${get('month')}/${get('year')}, ${get('hour')}:${get('minute')} IST`;
 }
 
-/** Short calendar date for compact tables, e.g. "05 Jan 2019". */
+/** Human-facing calendar date for tables, cards, due dates and reminders, e.g. "05 Jan 2019". */
 export function formatShortDate(value: string | null | undefined): string {
   if (!value) return '—';
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -235,16 +239,24 @@ export function daysUntil(dateISO: string): number | null {
   return Math.round((target - now) / 86_400_000);
 }
 
+/**
+ * Shared relative due wording from a day offset: "Overdue by 3 days", "Due today",
+ * "Due tomorrow", "Due in 9 days".
+ */
+export function relativeDueLabel(days: number): string {
+  if (days < -1) return `Overdue by ${Math.abs(days)} days`;
+  if (days === -1) return 'Overdue by 1 day';
+  if (days === 0) return 'Due today';
+  if (days === 1) return 'Due tomorrow';
+  return `Due in ${days} days`;
+}
+
 /** "Due in 9 days", "Due today", "Overdue by 3 days". */
 export function dueLabel(dateISO: string | null | undefined): string {
   if (!dateISO) return 'Not set';
   const days = daysUntil(dateISO);
   if (days === null) return 'Not set';
-  if (days > 1) return `Due in ${days} days`;
-  if (days === 1) return 'Due tomorrow';
-  if (days === 0) return 'Due today';
-  if (days === -1) return 'Overdue by 1 day';
-  return `Overdue by ${Math.abs(days)} days`;
+  return relativeDueLabel(days);
 }
 
 /**

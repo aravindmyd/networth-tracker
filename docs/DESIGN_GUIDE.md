@@ -114,8 +114,8 @@ blue/green/red fills; meaning and hue family stay unchanged.
 - Loan detail (`/loans/:id`): the compact summary strip shows remaining total, outstanding principal, loan type, monthly EMI, interest rate, tenure, owner and status. Tabs are **Overview** (Loan details), **Schedule** (Payment schedule), **Payments** (Record payment form plus payment history) and **Documents**. Active loans show **Record payment** as the single header primary action; **Edit loan**, **Prepayment**, **Close loan**, **Documents** and **Delete loan** (danger last) live in **More actions**. Record payment opens the Payments tab record form in one click, and old hashes (`#schedule`, `#payments`, `#documents`, `#record-payment`, `#prepayment`, `#close`, `#edit`, `#details`) still open the matching tab or sheet. Prepayment, Close loan and Edit loan use sheets; delete and close keep their confirmation flows. Both detail pages stack cleanly on mobile with no horizontal overflow.
 - Settings (`/settings` and `/settings#<section>`): desktop (>=1024px) shows a concise signed-in profile card with a details row beneath it (access role and household ID) above a two-column layout. The left sub-navigation groups links into **Household data** (Family members, Custom views, Monthly income, Metal rates, Import & export), **Account & security** (Household details, Members & access, Sessions, Change password, Agent access) and a conditional **App** group with an **Install app** section when installable. The active section renders in the right panel; sub-nav links expose `aria-current="page"`, selecting a section updates `/settings#<id>` and moves focus to the panel heading, and `/settings` without a hash opens **Household details** by default. Hash deep links (for example `/settings#views`, `/settings#members`, `/settings#import-export`, `/settings#agent`) open that section directly. Below 1024px the same groups (including the conditional **App** section) render as a searchable accordion with a **Search settings** input that filters by label, summary, action and group; opening a section updates the hash, expands only that section and moves focus to its heading, selecting the open section again collapses it and returns to `/settings`, and deep links (including cold loads) expand, scroll to and focus the right section. All existing settings functionality is unchanged and the layout stacks cleanly at 390px with no horizontal overflow.
 - Import & export workspace (Settings → **Import & export**): three tabs (`role="tablist"`, arrow/Home/End keyboard navigation) keep each task focused. **Backup** shows two side-by-side export choice cards with includes/not-included lists: **Full backup (with images & documents)** (complete archive, configured limits, orphan-upload warning, **Download full backup** preflight via `GET /api/v1/backup/full/status` then direct same-origin hidden-iframe download so the ZIP streams to disk without JS Blob memory buffering; server sends `X-Frame-Options: SAMEORIGIN` and production CSP `frame-ancestors 'self'` only on `/api/v1/backup/full` so post-preflight JSON/plain-text errors load in the iframe and surface as `role="alert"` notices) and **JSON backup (no media)** (lightweight ledger export with metadata only). **Restore** shows separate **Restore full backup (ZIP)** and **Import JSON backup (no media)** cards: full restore keeps the amber destructive warning, `REPLACE` + current-password confirmation, hidden file input with visible picker label, percentage upload progress (`aria-valuenow` → "Validating archive and restoring…"), inline field focus/`aria-invalid` errors and post-restore flash notice; JSON restore offers Merge/Replace radios, a replace warning/`replace` confirmation and reloads with a summary notice. **CSV tools** separates CSV export (module select + Download CSV) from CSV import (module/template, file picker, Preview CSV, row-level warnings/errors and Import N rows) without crowding backups. Non-owners see an explanatory note. Errors/success notices use `ErrorNote`/`Notice` live regions and the page works at 1440/1280/1024/768/390px with no horizontal overflow.
-- Document attachments: reusable `DocumentsPanel` on Asset detail, Loan detail and the Insurance policy **Documents** sheet/actions menu. Shows the same shared camera action ("Take photo with camera") alongside a **Choose documents** button labelled "Choose documents from device" (hidden input, multiple files, existing accepted types) with preview before upload (**Use photo**/**Retake** for camera captures, **Upload**/**Cancel** for picker selections), dynamic limits from `GET /api/v1/documents/config` (defaults 10 documents / 10 MB each / 100 MB batch), remaining count, upload `role="progressbar"` with `aria-valuenow`, `role="alert"` errors and `role="status"` notices, and a semantic document list with type/size/date/uploader metadata. Each row has a labelled Download button (fetch → blob with filename fallback) and Delete opens an inline confirmation group (`role="group"`) before removing; cancel restores focus to the row delete trigger, successful removal restores focus to the Documents heading, and stale list responses are ignored when the entity changes. Loading (including Try again retries), retryable error, empty and limit-reached states are explicit. Labels include the original filename; the picker/progress/rows wrap at 1440/1280/1024/768/390 with 40px mobile touch targets and no horizontal overflow. The panel never embeds document content inline and keeps the existing image gallery/panels unchanged.
-- Household members & invites (Settings → **Members & access**): owners see a single invite form (email + role select, default Member), a one-time link card after creation (read-only monospace field, Copy link with Copied/fallback error state, “I have saved it” dismiss), a household-users ledger (role/active tags, last sign-in/added metadata, role change, deactivate/reactivate, revoke sessions, “You” marker) and a pending-invites ledger with Revoke invite. Destructive/role actions use an inline accessible confirmation panel (`aria-labelledby`, focus moves to Cancel, errors in `role="alert"`), busy buttons disable during requests, and success notices are `role="status"`. The last active owner cannot be demoted/deactivated and own deactivation is disabled client-side with a title explanation; backend enforces the same rules. Members see a read-only “Members & access” note with no admin controls, and admin-only sections hide or replace forms/actions (Family members labels read-only, Custom views read-only, Metal rates read-only, Import & export note, Agent access shows only the member's own MCP OAuth grants). After an owner demotes their own account, the auth context refreshes so owner-only UI disappears immediately instead of showing stale controls; self-deactivation is disabled in the UI and rejected by the API. The invite link card follows the same one-time secret pattern as the agent-token card. The section stacks cleanly at 390px (invite grid becomes one column, member rows stack actions under metadata) with 40px+ touch targets and no horizontal overflow.
+- Document attachments: reusable `DocumentsPanel` on Asset detail, Loan detail and the Insurance policy **Documents** sheet/actions menu. Shows a visible file-picker label (hidden input, multiple files, accepted types), dynamic limits from `GET /api/v1/documents/config` (defaults 10 documents / 10 MB each / 100 MB batch), remaining count, upload `role="progressbar"` with `aria-valuenow`, `role="alert"` errors and `role="status"` notices, and a semantic document list with type/size/date/uploader metadata. Each row has a labelled Download button (fetch → blob with filename fallback) and Remove opens a compact `ConfirmPanel` (`role="group"`) before removing; Escape or Cancel restores focus to the row Remove trigger, successful removal restores focus to the Documents heading, and stale list responses are ignored when the entity changes. Loading (including Try again retries), retryable error, empty and limit-reached states are explicit. Labels include the original filename; the picker/progress/rows wrap at 1440/1280/1024/768/390 with 40px mobile touch targets and no horizontal overflow. The panel never embeds document content inline and keeps the existing image gallery/panels unchanged.
+- Household members & invites (Settings → **Members & access**): owners see a single invite form (email + role select, default Member), a one-time link card after creation (read-only monospace field, Copy link with Copied/fallback error state, “I have saved it” dismiss), a household-users ledger (role/active tags, last sign-in/added metadata, role change, deactivate/reactivate, revoke sessions, “You” marker) and a pending-invites ledger with Revoke invite. Destructive/role actions use the shared `ConfirmPanel` (focus moves to the heading, Escape cancels and restores focus to the trigger, errors in `role="alert"`), busy buttons disable during requests, and success notices are `role="status"`. The last active owner cannot be demoted/deactivated and own deactivation is disabled client-side with a title explanation; backend enforces the same rules. Members see a read-only “Members & access” note with no admin controls, and admin-only sections hide or replace forms/actions (Family members labels read-only, Custom views read-only, Metal rates read-only, Import & export note, Agent access shows only the member's own MCP OAuth grants). After an owner demotes their own account, the auth context refreshes so owner-only UI disappears immediately instead of showing stale controls; self-deactivation is disabled in the UI and rejected by the API. The invite link card follows the same one-time secret pattern as the agent-token card. The section stacks cleanly at 390px (invite grid becomes one column, member rows stack actions under metadata) with 40px+ touch targets and no horizontal overflow.
 - **Accept invitation** (`/accept-invite#token=…`): public auth page matching Login/Reset with name, new password and confirm password (policy hint), client validation, loading/error states (weak/mismatch/409 duplicate/invalid-expired link), and auto-login redirect to Dashboard; the one-time token is read from the URL fragment first (never sent to the server/proxy logs), with a legacy `?token=` query fallback only for pre-fix unmerged links, and both are scrubbed from the URL/history via `history.replaceState`; responses send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and the page adds a `no-referrer` meta tag.
 - Wide tables scroll inside labelled, keyboard-focusable regions. On mobile, inputs/selects/textarea, the search palette field and owner selector use 16px text; key touch targets (icon/topbar buttons, sheet close, pills, settings cards, small buttons, back/card links and `lnk-btn`) are at least 40px, and action-menu items are at least 44px. Inline text links follow their text size.
 
@@ -235,9 +235,9 @@ blue/green/red fills; meaning and hue family stay unchanged.
      non-active `—`).
    - **Asset ownership** is shown on the detail page (each owner's canonical share, or
      `Unassigned (not allocated to a family member)`). **Edit ownership** opens the edit panel
-     focused on the ownership editor. Existing single-owner assets keep a one-row Owner/Share
-     editor with an Unassigned option; multi-owner assets use Owner/Share rows with Add owner,
-     Remove, live total feedback and Make unassigned.
+     focused on the ownership editor. Existing single-owner assets keep a one-row Family
+     member/Share editor with an Unassigned option; multi-owner assets use Family member/Share
+     rows with Add family member, Remove, live total feedback and Make unassigned.
    - **Investment member sub-ledgers** (NPS/EPF/stocks/mutual funds, issue #39): the Investment
      account section adds a **By family member** bordered panel below the household stats/tally.
      Member tabs use `role="tablist"`/`role="tab"` roving tabindex (Left/Right/Up/Down,
@@ -268,8 +268,8 @@ blue/green/red fills; meaning and hue family stay unchanged.
      390px stacked layout without a new UI library.
 3. **Loans** — Remaining Total as the headline figure with Outstanding Principal beneath it,
    monthly EMI and active-loan summary; active/closed tabs; search and type filter; progress;
-   **Last Payment / Closed** date column (last payment for active loans, closing date for closed
-   loans); **Record Payment** dropdown. Loan detail uses the shared entity template: summary
+   **Last payment / Closed** date column (last payment for active loans, closing date for closed
+   loans); **Record payment** dropdown and row actions menu. Loan detail uses the shared entity template: summary
    strip, Overview / Schedule / Payments / Documents tabs, a Record payment primary action and
    a More actions menu for Edit loan, Prepayment, Close loan, Documents and Delete loan.
 4. **Insurance** — policy summary, category pills, annualised premium, next-due countdown,
@@ -306,18 +306,18 @@ blue/green/red fills; meaning and hue family stay unchanged.
 
 ## Loan payment UX
 
-**Record Payment** remains the primary row action on the Loans page. It opens a menu with:
+**Record payment** is the primary row action on the Loans page for active loans. It opens the
+Record payment sheet with three payment-type pills:
 
-- **Mark as Paid** — records the next scheduled EMI using its principal/interest split.
-- **Record Partial Payment** — records an amount received against the outstanding balance.
-- **Add Payment with Date** — records an amount and the date it was paid.
-- **View Payment History** — lists payments and prepayments for that loan.
+- **EMI due** records the next scheduled EMI using its principal/interest split.
+- **Partial / custom** records an amount against the outstanding balance without a payment date.
+- **Dated payment** records an amount and the date it was paid.
 
 Each option opens a focused dialog or bottom sheet; history there is read-only. The loan
 detail page keeps direct payment, prepayment, close and edit workflows behind one Record payment
 primary action and the More actions menu. Record payment is one click from the detail header
-or the Payments tab, and the Payments table supports editing/removing any recorded payment or
-prepayment on an active loan with inline confirmation/eligibility messaging.
+or the Payments tab, and the Payments table supports editing or removing any recorded payment or
+prepayment on an active loan with the shared inline `ConfirmPanel` confirmation and eligibility messaging.
 
 ### Gold loan payments
 
@@ -330,12 +330,12 @@ on the lower principal. Remaining Total = outstanding principal + accrued unpaid
 
 Used in the existing asset edit panel on Asset detail and Business detail (same component):
 
-- The **Ownership split** fieldset uses a visible `<legend>` and labelled fields (`Owner` /
-  `Share (%)` for a single row; `Owner 1`, `Share 1 (%)`, … for multiple rows) with
+- The **Ownership split** fieldset uses a visible `<legend>` and labelled fields (`Family member` /
+  `Share (%)` for a single row; `Family member 1`, `Share 1 (%)`, … for multiple rows) with
   `aria-describedby` pointing at a polite live total status. Rows have a `Remove` button with an
-  accessible `Remove owner N` label.
-- **Add owner** is enabled only when every current row has an owner and an unused active member
-  remains; it selects the first unused active member and prefills the remaining percentage
+  accessible `Remove family member N` label.
+- **Add family member** is enabled only when every current row has a family member selected and
+  an unused active member remains; it selects the first unused active member and prefills the remaining percentage
   (blank when the split is already 100%). Removing a row from a two-owner split resets the
   remaining owner to 100%; removing the last owner shows the valid single-row Unassigned state.
 - **Live total feedback** is `Total: N% — M% left to allocate`, `Total: 100% — fully allocated`
@@ -355,6 +355,50 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
   targets stay ≥40px and no horizontal overflow is introduced. Both desktop and 390px edit
   states pass axe WCAG 2.1 AA checks with zero violations.
 
+## Confirmations and copy rules
+
+- In-page destructive and important confirmations use the shared `ConfirmPanel` (business
+  transaction removal, ledger entry and payment removal, loan/policy deletion, asset archive,
+  close loan, custom view removal, member/agent/session revocation, document row removal and
+  monthly investment recording). `ConfirmPanel` focuses its heading on open, cancels on Escape
+  unless busy, disables actions while busy and restores focus to the trigger on close. Use the
+  default danger styling for irreversible actions; pass `className="panel confirm-panel"` for
+  neutral or reversible confirmations. Compact document row confirmations keep the same
+  `ConfirmPanel` contract with the `.document-confirm` layout class. Inside a `Sheet`, the
+  confirmation consumes Escape (including while busy) so the parent sheet never closes from a
+  confirmation keypress.
+- `Sheet` is reserved for blocking multi-step flows and focused record forms (Add/Edit sheets,
+  Record payment, transaction form, image preview and navigation sheets), not simple
+  confirmations. Typed `REPLACE`/`replace` confirmations and the sale acknowledgement checkbox
+  stay inside their blocking form flows.
+- Dates: `formatShortDate` (`29 Jan 2027`) for tables, cards, due-date labels and reminders;
+  `formatDate` (`29/01/2027`) for detail metadata, rate history rows and inline confirmation or
+  notice prose; `formatDateTime` for timestamps and the activity timeline; ISO `YYYY-MM-DD`
+  only in `<input type="date">` values. Relative due labels all come from `relativeDueLabel`:
+  `Overdue by N days`, `Due today`, `Due tomorrow`, `Due in N days`.
+  `tests/copyConsistency.test.mjs` rejects `formatDate` in table cells and checks the activity
+  timeline uses `formatDateTime`.
+- Buttons: use `Add <noun>` for creating household records (Add asset, Add loan, Add policy,
+  Add business, Add transaction, Add snapshot, Add family member, Add view, Add ledger entry);
+  reserve `Create` for account or access artifacts (Create account, Create invite, Create agent
+  token). Use `Save changes` for editing existing records and inline edit forms; use `Save
+  <noun>` for section-specific settings controls (Save income, Save metal rates, Save units &
+  NAV, Save monthly amount). Use `Remove` for detachable entries, attachments and saved views;
+  use `Delete <noun> permanently` only for irreversible records (loan, policy). Use `Archive`
+  only for assets. Use `View details` for read-only record links and `Open <panel>` for focused
+  working panels.
+- Confirmation titles are questions that name the action and object: `Delete <name> permanently?`,
+  `Remove view “<name>”?`, `Remove this transaction?`, `Remove this ledger entry?`,
+  `Remove this payment?`, `Remove this document?`, `Archive <name>?`, `Close <name>?`,
+  `Revoke session for <device>?`, `Revoke agent token “<name>”?`, `Deactivate <email>?` and
+  `Revoke invite for <email>?`. Destructive buttons name the outcome (`Delete loan permanently`,
+  `Remove transaction`, `Archive asset`).
+- Labels: use sentence case; say `Family member` (not Owner) for household people, including
+  the ownership editor and forms; show `₹` amounts without exposing `paise` in user-facing
+  labels; nav `Home` is the Dashboard tab and Settings sub-nav labels match panel headings.
+- Shared helpers for action labels and confirmation titles live in `apps/web/src/copy.ts`;
+  `tests/copyConsistency.test.mjs` guards the date, verb and confirmation conventions.
+
 ## Writing and data rules
 
 - Sentence case for labels and actions; actions name the outcome.
@@ -365,8 +409,6 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
   (`formatInr` / `formatInrFull`).
 - Money values and stat-card labels never clip or wrap mid-number. They use fixed-height
   two-line label rows and may wrap only after Indian group commas (`<wbr>` / `Money`).
-- Dates in tables use `DD Mon YYYY` (for example `29 Jan 2027`); dialogs and detail metadata
-  may use `DD/MM/YYYY`.
 - Green means a gain or positive change; red means a loss, negative return, overdue item or
   destructive action. Normal liabilities, outstanding loan balances and remaining totals are
   neutral text (not red). Never use colour as the only signal; include an arrow, sign or label.

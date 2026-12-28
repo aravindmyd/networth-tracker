@@ -47,10 +47,15 @@ import {
   rupeesToPaise,
 } from '../format';
 import {
+  deletePermanentlyActionLabel,
+  deletePermanentlyTitle,
+} from '../copy';
+import {
   POLICY_STATUS_FILTERS,
   annualPremium,
   filterPolicies,
   groupRenewalReminders,
+  policyDueStatus,
   type PolicyStatusFilter,
 } from '../insurance';
 import { tableColumnClass } from '../tableLayout';
@@ -73,15 +78,7 @@ import {
 type CategoryFilter = 'all' | PolicyCategory;
 
 function relativeDue(dateISO: string): { text: string; tone: 'normal' | 'soon' | 'overdue' } {
-  const days = daysUntil(dateISO);
-  if (days === null) return { text: '', tone: 'normal' };
-  if (days < 0) {
-    const n = Math.abs(days);
-    return { text: `overdue by ${n} ${n === 1 ? 'day' : 'days'}`, tone: 'overdue' };
-  }
-  if (days === 0) return { text: 'due today', tone: 'overdue' };
-  if (days <= 30) return { text: `in ${days} ${days === 1 ? 'day' : 'days'}`, tone: 'soon' };
-  return { text: `in ${days} days`, tone: 'normal' };
+  return policyDueStatus(daysUntil(dateISO));
 }
 
 export default function InsurancePage() {
@@ -351,7 +348,7 @@ export default function InsurancePage() {
 
       {confirmPolicy && (
         <ConfirmPanel
-          title={`Delete ${confirmPolicy.name} permanently?`}
+          title={deletePermanentlyTitle(confirmPolicy.name)}
           headingId="delete-policy-heading"
           onCancel={() => setConfirmPolicyId(null)}
           busy={busyId !== null}
@@ -368,7 +365,9 @@ export default function InsurancePage() {
               onClick={() => void removePolicy(confirmPolicy)}
               disabled={busyId !== null}
             >
-              {busyId === confirmPolicy.id ? 'Deleting…' : 'Delete policy permanently'}
+              {busyId === confirmPolicy.id
+                ? 'Deleting…'
+                : deletePermanentlyActionLabel('policy')}
             </button>
             <button
               type="button"

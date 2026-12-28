@@ -1022,7 +1022,7 @@ selector** across Dashboard, Assets, Loans and Insurance (persisted; owner- or v
 combined net worth for saved groups of members; `docs/OWNER_FILTER.md`, `docs/CUSTOM_VIEWS.md`), **Settings → Custom
 views** (create/edit/remove saved member groups, e.g. Me + Spouse), **Dashboard Businesses list opening the shared business page**,
 owner-filtered net worth, owner selection on assets/loans, an **Edit loan** panel
-(metadata always; terms until the first payment, with schedule rebuild), **edit / archive / restore assets** with **multi-owner split percentage editing on existing assets** (validated Owner/Share rows, add/remove, live total feedback, single/Unassigned flow, audit `asset.owners_updated`, immediate owner-filter/net-worth updates),
+(metadata always; terms until the first payment, with schedule rebuild), **edit / archive / restore assets** with **multi-owner split percentage editing on existing assets** (validated Family member/Share rows, add/remove, live total feedback, single/Unassigned flow, audit `asset.owners_updated`, immediate owner-filter/net-worth updates),
 **remove loans**, **real-estate cost fields + current rate per sq.ft. valuation/history** (area × rate → current value, registration/brokerage → total cost), **business capital-account
 ledger** (no valuation; investments, profit split into reinvested/taken out, capital withdrawals, bank-statement view
 with running balance and member/type/month filters, monthly profit history, per-member capital accounts, XIRR + simple

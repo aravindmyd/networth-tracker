@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useId,
   useRef,
   useState,
   type FormEvent,
@@ -21,6 +20,7 @@ import {
 } from '../invite';
 import { roleLabel } from '../labels';
 import { useApi } from '../useApi';
+import { ConfirmPanel } from './ConfirmPanel';
 import { ErrorBlock, ErrorNote, Field, Loading, Notice } from './ui';
 
 type ConfirmTarget =
@@ -127,13 +127,8 @@ function OwnerMembersAccess() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
+  const actionTriggerRef = useRef<HTMLElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
-  const confirmTitleId = useId();
-
-  useEffect(() => {
-    if (confirm) cancelRef.current?.focus();
-  }, [confirm]);
 
   useEffect(() => {
     if (!createdInvite) return;
@@ -405,9 +400,10 @@ function OwnerMembersAccess() {
                     <button
                       type="button"
                       className="lnk-btn"
-                      onClick={() =>
-                        askAction({ kind: 'role', user: member, role: nextRole })
-                      }
+                      onClick={(event) => {
+                        actionTriggerRef.current = event.currentTarget;
+                        askAction({ kind: 'role', user: member, role: nextRole });
+                      }}
                       disabled={
                         actionBusy !== null ||
                         (member.role === 'owner' && member.active && activeOwners <= 1)
@@ -429,7 +425,10 @@ function OwnerMembersAccess() {
                       <button
                         type="button"
                         className="lnk-btn"
-                        onClick={() => askAction({ kind: 'deactivate', user: member })}
+                        onClick={(event) => {
+                          actionTriggerRef.current = event.currentTarget;
+                          askAction({ kind: 'deactivate', user: member });
+                        }}
                         disabled={
                           actionBusy !== null ||
                           lastActiveOwner ||
@@ -450,7 +449,10 @@ function OwnerMembersAccess() {
                       <button
                         type="button"
                         className="lnk-btn"
-                        onClick={() => askAction({ kind: 'reactivate', user: member })}
+                        onClick={(event) => {
+                          actionTriggerRef.current = event.currentTarget;
+                          askAction({ kind: 'reactivate', user: member });
+                        }}
                         disabled={actionBusy !== null}
                         aria-label={`Reactivate ${member.email}`}
                       >
@@ -460,7 +462,10 @@ function OwnerMembersAccess() {
                     <button
                       type="button"
                       className="lnk-btn"
-                      onClick={() => askAction({ kind: 'revoke-sessions', user: member })}
+                      onClick={(event) => {
+                        actionTriggerRef.current = event.currentTarget;
+                        askAction({ kind: 'revoke-sessions', user: member });
+                      }}
                       disabled={actionBusy !== null}
                       aria-label={`Revoke sessions for ${member.email}`}
                     >
@@ -474,25 +479,25 @@ function OwnerMembersAccess() {
         )}
 
         {confirm && 'user' in confirm && (
-          <section
-            className="agent-confirm"
-            aria-labelledby={confirmTitleId}
-            aria-busy={actionBusy !== null}
+          <ConfirmPanel
+            title={confirmTitleFor(confirm)}
+            headingLevel={3}
+            onCancel={cancelConfirm}
+            busy={actionBusy !== null}
+            returnFocusRef={actionTriggerRef}
           >
-            <h3 id={confirmTitleId}>{confirmTitleFor(confirm)}</h3>
-            <p>{confirmDescriptionFor(confirm, currentUser?.id)}</p>
+            <p className="panel-intro">{confirmDescriptionFor(confirm, currentUser?.id)}</p>
             {actionError && <ErrorNote message={actionError} />}
             <div className="form-actions">
               <button
                 type="button"
-                className="btn-danger"
+                className="btn btn-danger"
                 onClick={() => void confirmAction()}
                 disabled={actionBusy !== null}
               >
                 {actionBusy !== null ? busyLabelFor(confirm) : confirmLabelFor(confirm)}
               </button>
               <button
-                ref={cancelRef}
                 type="button"
                 className="btn-quiet"
                 onClick={cancelConfirm}
@@ -501,7 +506,7 @@ function OwnerMembersAccess() {
                 Cancel
               </button>
             </div>
-          </section>
+          </ConfirmPanel>
         )}
       </div>
 
@@ -535,7 +540,10 @@ function OwnerMembersAccess() {
                   <button
                     type="button"
                     className="lnk-btn"
-                    onClick={() => askAction({ kind: 'revoke-invite', invite })}
+                    onClick={(event) => {
+                      actionTriggerRef.current = event.currentTarget;
+                      askAction({ kind: 'revoke-invite', invite });
+                    }}
                     disabled={actionBusy !== null}
                     aria-label={`Revoke invite for ${invite.email}`}
                   >
@@ -548,25 +556,25 @@ function OwnerMembersAccess() {
         )}
 
         {confirm && confirm.kind === 'revoke-invite' && (
-          <section
-            className="agent-confirm"
-            aria-labelledby={confirmTitleId}
-            aria-busy={actionBusy !== null}
+          <ConfirmPanel
+            title={confirmTitleFor(confirm)}
+            headingLevel={3}
+            onCancel={cancelConfirm}
+            busy={actionBusy !== null}
+            returnFocusRef={actionTriggerRef}
           >
-            <h3 id={confirmTitleId}>{confirmTitleFor(confirm)}</h3>
-            <p>{confirmDescriptionFor(confirm, currentUser?.id)}</p>
+            <p className="panel-intro">{confirmDescriptionFor(confirm, currentUser?.id)}</p>
             {actionError && <ErrorNote message={actionError} />}
             <div className="form-actions">
               <button
                 type="button"
-                className="btn-danger"
+                className="btn btn-danger"
                 onClick={() => void confirmAction()}
                 disabled={actionBusy !== null}
               >
                 {actionBusy !== null ? busyLabelFor(confirm) : confirmLabelFor(confirm)}
               </button>
               <button
-                ref={cancelRef}
                 type="button"
                 className="btn-quiet"
                 onClick={cancelConfirm}
@@ -575,7 +583,7 @@ function OwnerMembersAccess() {
                 Cancel
               </button>
             </div>
-          </section>
+          </ConfirmPanel>
         )}
       </div>
     </section>
