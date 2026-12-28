@@ -480,6 +480,9 @@ export function Layout() {
             <div className="sidebar-user">
               <div className="sidebar-name">{user.name}</div>
               <div className="sidebar-email">{user.email}</div>
+              <div className="sidebar-version" aria-label="App version">
+                v{__APP_VERSION__}
+              </div>
             </div>
           </div>
         )}
