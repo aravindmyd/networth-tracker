@@ -773,3 +773,147 @@ async def test_uncategorized_wants_excluded_buckets_and_zero_income_summary(
         "/api/v1/expenses/summary", params={"month": "2026-13"}
     )
     assert bad_summary_month.status_code == 400
+
+
+async def test_expenses_limit_bounds_validation(client: AsyncClient) -> None:
+    await _register_with_csrf(
+        client, household_name="Bounds House", name="Asha", email="bounds@example.com"
+    )
+
+    for bad_limit in (0, -1, 501):
+        resp = await client.get("/api/v1/expenses", params={"limit": bad_limit})
+        assert resp.status_code == 422, f"Expected 422 for limit={bad_limit}, got {resp.status_code}"
+
+    for ok_limit in (1, 500):
+        resp = await client.get("/api/v1/expenses", params={"limit": ok_limit})
+        assert resp.status_code == 200, f"Expected 200 for limit={ok_limit}, got {resp.status_code}"
+
+
+async def test_expenses_and_summary_view_id_scoping(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    headers_a = await _register_with_csrf(
+        client, household_name="View House A", name="Asha", email="viewa@example.com"
+    )
+    for name in ("Priya", "Vikram"):
+        added = await client.post("/api/v1/owners", json={"name": name}, headers=headers_a)
+        assert added.status_code == 200, added.text
+
+    view_resp = await client.post(
+        "/api/v1/views",
+        json={"name": "Asha + Priya", "members": ["Asha", "Priya"]},
+        headers=headers_a,
+    )
+    assert view_resp.status_code == 200, view_resp.text
+    view_a_id = view_resp.json()["id"]
+
+    # Income per owner in 2026-10
+    for owner, amount in (("Asha", 5_000_000), ("Priya", 3_000_000), ("Vikram", 2_000_000)):
+        inc = await client.put(
+            "/api/v1/income/2026-10",
+            json={"take_home_paise": amount, "owner": owner},
+            headers=headers_a,
+        )
+        assert inc.status_code == 200, inc.text
+
+    needs_cat = (
+        await client.post(
+            "/api/v1/expense-categories",
+            json={"name": "Groceries", "bucket": "needs"},
+            headers=headers_a,
+        )
+    ).json()
+    for owner, label, amount in (
+        ("Asha", "Asha Groceries", 100_000),
+        ("Priya", "Priya Groceries", 200_000),
+        ("Vikram", "Vikram Groceries", 400_000),
+    ):
+        exp = await client.post(
+            "/api/v1/expenses",
+            json={
+                "on": "2026-10-10",
+                "label": label,
+                "amount_paise": amount,
+                "category_id": needs_cat["id"],
+                "owner": owner,
+            },
+            headers=headers_a,
+        )
+        assert exp.status_code == 200, exp.text
+
+    # Multi-member investment with split owner_allocations (Asha 40%, Priya 30%, Vikram 30%)
+    mf = await client.post(
+        "/api/v1/assets",
+        json={
+            "category": "mutual_funds",
+            "name": "Family Index Fund",
+            "invested_paise": 0,
+            "current_value_paise": 0,
+            "owner_allocations": {"Asha": 40, "Priya": 30, "Vikram": 30},
+        },
+        headers=headers_a,
+    )
+    assert mf.status_code == 200, mf.text
+    inv_tx = await client.post(
+        f"/api/v1/assets/{mf.json()['id']}/investment-transactions",
+        json={
+            "kind": "investment",
+            "on": "2026-10-12",
+            "amount_paise": 1_000_000,
+        },
+        headers=headers_a,
+    )
+    assert inv_tx.status_code == 200, inv_tx.text
+
+    # List filtered by view_id includes only view members
+    list_res = await client.get(
+        "/api/v1/expenses", params={"month": "2026-10", "view_id": view_a_id}
+    )
+    assert list_res.status_code == 200, list_res.text
+    assert {item["label"] for item in list_res.json()["items"]} == {
+        "Asha Groceries",
+        "Priya Groceries",
+    }
+
+    # Summary filtered by view_id combines only view members (including split investment share)
+    summary_res = await client.get(
+        "/api/v1/expenses/summary", params={"month": "2026-10", "view_id": view_a_id}
+    )
+    assert summary_res.status_code == 200, summary_res.text
+    summary = summary_res.json()
+    assert summary["income_paise"] == 8_000_000
+    assert summary["needs_paise"] == 300_000
+    assert summary["spent_paise"] == 300_000
+    assert summary["invested_paise"] == 700_000
+    assert summary["total_outflow_paise"] == 1_000_000
+    assert summary["expense_count"] == 2
+    assert summary["cash_in_hand_paise"] == 7_000_000
+
+    # owner + view_id together rejected with 400
+    for path in ("/api/v1/expenses", "/api/v1/expenses/summary"):
+        both = await client.get(path, params={"owner": "Asha", "view_id": view_a_id})
+        assert both.status_code == 400, f"Expected 400 for {path} with owner+view_id"
+
+    # Unknown view_id rejected with 404
+    for path in ("/api/v1/expenses", "/api/v1/expenses/summary"):
+        missing = await client.get(path, params={"view_id": 999999})
+        assert missing.status_code == 404, f"Expected 404 for {path} with missing view_id"
+
+    # Cross-household view_id rejected with 404
+    house_b = Household(name="View House B")
+    session.add(house_b)
+    await session.flush()
+    user_b = User(
+        household_id=house_b.id,
+        email="viewb@example.com",
+        name="Bob",
+        password_hash=hash_password(PASSWORD),
+    )
+    session.add(user_b)
+    await session.commit()
+
+    await client.post("/api/v1/auth/logout", headers=headers_a)
+    await _login_with_csrf(client, "viewb@example.com", PASSWORD)
+    for path in ("/api/v1/expenses", "/api/v1/expenses/summary"):
+        cross = await client.get(path, params={"view_id": view_a_id})
+        assert cross.status_code == 404, f"Expected 404 for {path} with cross-household view_id"

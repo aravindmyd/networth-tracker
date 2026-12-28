@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_household, get_session
@@ -26,6 +26,11 @@ from wealthtracker.services import expenses as expenses_service
 from wealthtracker.services.errors import DomainError
 
 router = APIRouter(prefix="/api/v1", tags=["expenses"])
+
+
+def _reject_owner_and_view(owner: str | None, view_id: int | None) -> None:
+    if owner and owner.strip() and view_id is not None:
+        raise HTTPException(status_code=400, detail="use either owner or view_id, not both")
 
 
 # ---------------------------------------------------------------------------
@@ -97,11 +102,13 @@ async def update_expense_category(
 async def get_money_flow_summary(
     month: str | None = None,
     owner: str | None = None,
+    view_id: int | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> MoneyFlowSummaryOut:
+    _reject_owner_and_view(owner, view_id)
     summary = await expenses_service.compute_money_flow_summary(
-        session, household_id, month=month, owner=owner
+        session, household_id, month=month, owner=owner, view_id=view_id
     )
     return MoneyFlowSummaryOut.model_validate(summary)
 
@@ -119,14 +126,16 @@ async def list_expenses(
     category_id: int | None = None,
     bucket: ExpenseBucket | None = None,
     owner: str | None = None,
+    view_id: int | None = None,
     payment_method: ExpensePaymentMethod | None = None,
     credit_card_id: int | None = None,
     q: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=500),
     cursor: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> ExpensePageOut:
+    _reject_owner_and_view(owner, view_id)
     items, next_cursor = await expenses_service.list_expenses_page(
         session,
         household_id,
@@ -136,6 +145,7 @@ async def list_expenses(
         category_id=category_id,
         bucket=bucket,
         owner=owner,
+        view_id=view_id,
         payment_method=payment_method,
         credit_card_id=credit_card_id,
         q=q,

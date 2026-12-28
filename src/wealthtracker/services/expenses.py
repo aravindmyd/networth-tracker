@@ -7,7 +7,7 @@ import json
 from datetime import date
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,7 @@ from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
 from wealthtracker.services.income import validate_month
+from wealthtracker.services.views import view_members
 
 VALID_BUCKETS: frozenset[str] = frozenset({"needs", "wants", "loan", "investment", "excluded"})
 VALID_PAYMENT_METHODS: frozenset[str] = frozenset(
@@ -102,6 +103,24 @@ def _owner_share_pct(allocations: dict[str, Any] | None, owner_lower: str) -> fl
             except (TypeError, ValueError):
                 return 0.0
     return 0.0
+
+
+async def _resolve_owner_scope(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    owner: str | None = None,
+    view_id: int | None = None,
+) -> tuple[str, ...] | None:
+    """Resolve optional owner or custom view_id to lower-cased owner names (None = household)."""
+    if owner and owner.strip() and view_id is not None:
+        raise DomainError("use either owner or view_id, not both")
+    if view_id is not None:
+        members = await view_members(session, view_id, household_id)
+        return tuple(dict.fromkeys(name.strip().lower() for name in members if name.strip()))
+    if owner is not None and owner.strip():
+        return (owner.strip().lower(),)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +360,7 @@ def _build_expenses_query(
     category_id: int | None = None,
     bucket: str | None = None,
     owner: str | None = None,
+    owners: tuple[str, ...] | list[str] | None = None,
     payment_method: str | None = None,
     credit_card_id: int | None = None,
     q: str | None = None,
@@ -380,7 +400,13 @@ def _build_expenses_query(
         else:
             query = query.where(ExpenseCategory.bucket == clean_bucket)
 
-    if owner is not None and owner.strip():
+    if owners is not None:
+        owner_keys = [name.strip().lower() for name in owners if name.strip()]
+        if owner_keys:
+            query = query.where(func.lower(Expense.owner).in_(owner_keys))
+        else:
+            query = query.where(false())
+    elif owner is not None and owner.strip():
         query = query.where(func.lower(Expense.owner) == owner.strip().lower())
 
     if payment_method is not None:
@@ -439,8 +465,12 @@ async def list_expenses(
     date_to: date | None = None,
     credit_card_id: int | None = None,
     cursor: str | None = None,
+    view_id: int | None = None,
 ) -> list[Expense]:
     capped_limit = max(1, min(limit, 500))
+    owner_scope = await _resolve_owner_scope(
+        session, household_id, owner=owner, view_id=view_id
+    )
     query = _build_expenses_query(
         household_id,
         month=month,
@@ -448,7 +478,7 @@ async def list_expenses(
         date_to=date_to,
         category_id=category_id,
         bucket=bucket,
-        owner=owner,
+        owners=owner_scope,
         payment_method=payment_method,
         credit_card_id=credit_card_id,
         q=q,
@@ -467,6 +497,7 @@ async def list_expenses_page(
     category_id: int | None = None,
     bucket: str | None = None,
     owner: str | None = None,
+    view_id: int | None = None,
     payment_method: str | None = None,
     credit_card_id: int | None = None,
     q: str | None = None,
@@ -474,6 +505,9 @@ async def list_expenses_page(
     cursor: str | None = None,
 ) -> tuple[list[Expense], str | None]:
     capped_limit = max(1, min(limit, 500))
+    owner_scope = await _resolve_owner_scope(
+        session, household_id, owner=owner, view_id=view_id
+    )
     query = _build_expenses_query(
         household_id,
         month=month,
@@ -481,7 +515,7 @@ async def list_expenses_page(
         date_to=date_to,
         category_id=category_id,
         bucket=bucket,
-        owner=owner,
+        owners=owner_scope,
         payment_method=payment_method,
         credit_card_id=credit_card_id,
         q=q,
@@ -637,8 +671,8 @@ async def update_expense(
         "payment_method": row.payment_method,
     }
 
-    if on is not _UNSET:
-        row.on = on
+    # Validate and normalize ALL inputs before mutating any attribute on row.
+    next_on = row.on if on is _UNSET else on
 
     if label is not _UNSET:
         cleaned_label = label.strip()
@@ -646,12 +680,16 @@ async def update_expense(
             raise DomainError("Expense label is required")
         if len(cleaned_label) > 200:
             raise DomainError("Expense label must be at most 200 characters")
-        row.label = cleaned_label
+        next_label = cleaned_label
+    else:
+        next_label = row.label
 
     if amount_paise is not _UNSET:
         if amount_paise <= 0:
             raise DomainError("amount_paise must be greater than zero")
-        row.amount_paise = amount_paise
+        next_amount_paise = amount_paise
+    else:
+        next_amount_paise = row.amount_paise
 
     next_category_id = row.category_id if category_id is _UNSET else category_id
     next_asset_id = row.asset_id if asset_id is _UNSET else asset_id
@@ -663,18 +701,34 @@ async def update_expense(
         asset_id=None if asset_id is _UNSET else asset_id,
         credit_card_id=None if credit_card_id is _UNSET else credit_card_id,
     )
+
+    next_owner = (
+        row.owner
+        if owner is _UNSET
+        else await resolve_owner_name(session, household_id, owner)
+    )
+
+    next_payment_method = (
+        row.payment_method
+        if payment_method is _UNSET
+        else _validate_payment_method(payment_method)
+    )
+
+    next_note = (
+        row.note
+        if note is _UNSET
+        else _clean_optional_text(note, max_length=500, field="note")
+    )
+
+    row.on = next_on
+    row.label = next_label
+    row.amount_paise = next_amount_paise
     row.category_id = next_category_id
     row.asset_id = next_asset_id
     row.credit_card_id = next_credit_card_id
-
-    if owner is not _UNSET:
-        row.owner = await resolve_owner_name(session, household_id, owner)
-
-    if payment_method is not _UNSET:
-        row.payment_method = _validate_payment_method(payment_method)
-
-    if note is not _UNSET:
-        row.note = _clean_optional_text(note, max_length=500, field="note")
+    row.owner = next_owner
+    row.payment_method = next_payment_method
+    row.note = next_note
 
     if audit:
         await record_activity(
@@ -749,10 +803,13 @@ async def compute_money_flow_summary(
     household_id: int,
     month: str | None = None,
     owner: str | None = None,
+    view_id: int | None = None,
 ) -> dict[str, Any]:
     """Aggregate household Money Flow across income, loans, investments, insurance, and expenses."""
     date_bounds: tuple[date, date] | None = _month_bounds(month) if month is not None else None
-    owner_lower = owner.strip().lower() if owner and owner.strip() else None
+    owner_scope = await _resolve_owner_scope(
+        session, household_id, owner=owner, view_id=view_id
+    )
 
     # 1. Income from income_records
     income_q = select(func.coalesce(func.sum(IncomeRecord.take_home_paise), 0)).where(
@@ -760,8 +817,8 @@ async def compute_money_flow_summary(
     )
     if month is not None:
         income_q = income_q.where(IncomeRecord.month == month)
-    if owner_lower is not None:
-        income_q = income_q.where(func.lower(IncomeRecord.owner) == owner_lower)
+    if owner_scope is not None:
+        income_q = income_q.where(func.lower(IncomeRecord.owner).in_(owner_scope))
     income_paise = int((await session.scalar(income_q)) or 0)
 
     # 2. Loan repayment from loan_payments (regular + prepayments)
@@ -772,8 +829,8 @@ async def compute_money_flow_summary(
     )
     if date_bounds is not None:
         loan_q = loan_q.where(LoanPayment.on >= date_bounds[0], LoanPayment.on < date_bounds[1])
-    if owner_lower is not None:
-        loan_q = loan_q.where(func.lower(Loan.owner) == owner_lower)
+    if owner_scope is not None:
+        loan_q = loan_q.where(func.lower(Loan.owner).in_(owner_scope))
     loan_repayment_paise = int((await session.scalar(loan_q)) or 0)
 
     # 3. Invested from investment_transactions (kind='investment')
@@ -792,11 +849,14 @@ async def compute_money_flow_summary(
             InvestmentTransaction.on < date_bounds[1],
         )
     inv_rows = (await session.execute(inv_q)).all()
-    if owner_lower is None:
+    if owner_scope is None:
         invested_from_assets_paise = sum(int(amount) for amount, _ in inv_rows)
     else:
         invested_from_assets_paise = sum(
-            round(int(amount) * (_owner_share_pct(alloc, owner_lower) / 100.0))
+            round(
+                int(amount)
+                * (min(100.0, sum(_owner_share_pct(alloc, key) for key in owner_scope)) / 100.0)
+            )
             for amount, alloc in inv_rows
         )
 
@@ -813,8 +873,8 @@ async def compute_money_flow_summary(
             BusinessTransaction.on >= date_bounds[0],
             BusinessTransaction.on < date_bounds[1],
         )
-    if owner_lower is not None:
-        biz_q = biz_q.where(func.lower(BusinessTransaction.owner) == owner_lower)
+    if owner_scope is not None:
+        biz_q = biz_q.where(func.lower(BusinessTransaction.owner).in_(owner_scope))
     invested_from_business_paise = int((await session.scalar(biz_q)) or 0)
     invested_paise = invested_from_assets_paise + invested_from_business_paise
 
@@ -829,8 +889,8 @@ async def compute_money_flow_summary(
             PremiumPayment.on >= date_bounds[0],
             PremiumPayment.on < date_bounds[1],
         )
-    if owner_lower is not None:
-        ins_q = ins_q.where(func.lower(InsurancePolicy.owner) == owner_lower)
+    if owner_scope is not None:
+        ins_q = ins_q.where(func.lower(InsurancePolicy.owner).in_(owner_scope))
     insurance_paise = int((await session.scalar(ins_q)) or 0)
 
     # 5. Spent (needs + wants) from expenses, excluding loan/investment/excluded categories
@@ -853,8 +913,8 @@ async def compute_money_flow_summary(
     )
     if date_bounds is not None:
         exp_q = exp_q.where(Expense.on >= date_bounds[0], Expense.on < date_bounds[1])
-    if owner_lower is not None:
-        exp_q = exp_q.where(func.lower(Expense.owner) == owner_lower)
+    if owner_scope is not None:
+        exp_q = exp_q.where(func.lower(Expense.owner).in_(owner_scope))
 
     exp_rows = (await session.execute(exp_q)).all()
 
