@@ -402,10 +402,9 @@ def _build_expenses_query(
 
     if owners is not None:
         owner_keys = [name.strip().lower() for name in owners if name.strip()]
-        if owner_keys:
-            query = query.where(func.lower(Expense.owner).in_(owner_keys))
-        else:
-            query = query.where(false())
+        query = query.where(
+            func.lower(Expense.owner).in_(owner_keys) if owner_keys else false()
+        )
     elif owner is not None and owner.strip():
         query = query.where(func.lower(Expense.owner) == owner.strip().lower())
 
