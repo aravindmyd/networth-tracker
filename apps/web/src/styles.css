@@ -97,14 +97,6 @@ a {
   overflow-wrap: anywhere;
 }
 
-.d-only {
-  display: inline;
-}
-
-.m-only {
-  display: none;
-}
-
 .lnk {
   color: var(--ink);
   text-decoration: underline;
@@ -855,157 +847,11 @@ select.input:disabled {
   text-align: right;
 }
 
-/* --- Dashboard --- */
-
-.dash-hero {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  column-gap: 24px;
-  align-items: end;
-  padding-top: 56px;
-}
-
-.dash-hero-main {
-  grid-column: 1 / span 8;
-  min-width: 0;
-}
-
-.dash-hero-side {
-  grid-column: 9 / span 4;
-  min-width: 0;
-}
-
 .hero-figure {
   margin: 10px 0 0;
   font-size: clamp(2.75rem, 7.4vw, 6rem);
   line-height: 1;
   letter-spacing: -0.02em;
-}
-
-.hero-change {
-  margin: 18px 0 0;
-  font-size: 18px;
-  line-height: 1.45;
-}
-
-.hero-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 20px;
-  align-items: baseline;
-  padding: 12px 0;
-  border-top: 1px solid var(--rule);
-}
-
-.hero-row:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.hero-row:last-child {
-  padding-bottom: 0;
-}
-
-.hero-side-fig {
-  font-size: 28px;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.dash-ledger-section {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  column-gap: 24px;
-  align-items: start;
-}
-
-.dash-bs {
-  grid-column: 1 / span 8;
-  min-width: 0;
-}
-
-.dash-liab {
-  grid-column: 9 / span 4;
-  min-width: 0;
-  padding-top: 66px;
-}
-
-.bs-ledger {
-  margin-top: 24px;
-}
-
-.bs-row {
-  grid-template-columns: minmax(0, 1fr) 110px 160px 64px;
-  align-items: center;
-}
-
-.bs-head {
-  padding: 10px 0;
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--rule);
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.4;
-}
-
-.bs-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.bs-meter-d {
-  width: 100%;
-  align-self: center;
-}
-
-.bs-meter-m {
-  display: none;
-  margin-top: 6px;
-}
-
-.bs-total-label {
-  font-weight: 600;
-}
-
-.bs-row.total {
-  padding-top: 16px;
-}
-
-.bs-row .num {
-  white-space: nowrap;
-}
-
-.liab-head {
-  padding: 10px 0;
-  border-top: 1px solid var(--ink);
-  font-size: 14px;
-  line-height: 1.4;
-}
-
-.liab-row {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-}
-
-.liab-row.total {
-  padding-top: 16px;
-  padding-bottom: 14px;
-}
-
-.liab-note {
-  margin: 0 0 24px;
-  font-size: 14px;
-  line-height: 1.45;
-}
-
-.liab-row.total + .liab-note {
-  margin-top: 12px;
-}
-
-.liab-net {
-  font-size: 28px;
-  line-height: 1.2;
 }
 
 .chart-wrap {
@@ -1133,34 +979,6 @@ select.input:disabled {
   padding-bottom: 8px;
 }
 
-.dash-loan-types .liab-type-row {
-  padding: 8px 0;
-  font-size: 14px;
-}
-
-.bs-row.row-link:hover .bs-name > span:first-child,
-.liab-type-row:hover > span:first-child {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-thickness: 1px;
-}
-
-/* --- Assets --- */
-
-.asset-ledger,
-.loan-ledger,
-.insurance-ledger {
-  margin-top: 20px;
-}
-
-.asset-cols {
-  grid-template-columns: minmax(0, 1fr) 120px 160px;
-}
-
-.asset-cols .num {
-  white-space: nowrap;
-}
-
 /* --- Detail pages (asset & loan) --- */
 
 .detail-figure {
@@ -1199,34 +1017,6 @@ select.input:disabled {
   margin-top: 0;
 }
 
-/* --- Loans --- */
-
-.loan-cols {
-  grid-template-columns: minmax(0, 1.6fr) 120px 100px 130px 112px;
-}
-
-.loan-cols .col-progress {
-  align-self: center;
-  width: 100%;
-}
-
-.loan-cols .col-action {
-  text-align: right;
-  white-space: nowrap;
-}
-
-.loan-main-link {
-  min-width: 0;
-  color: inherit;
-  text-decoration: none;
-}
-
-.loan-main-link:hover .row-title {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-thickness: 1px;
-}
-
 .loan-progress {
   display: flex;
   align-items: center;
@@ -1243,10 +1033,6 @@ select.input:disabled {
   flex: 0 0 auto;
   color: var(--muted);
   font-size: 13px;
-}
-
-.loan-cols .num {
-  white-space: nowrap;
 }
 
 .loan-detail {
@@ -1335,38 +1121,9 @@ select.input:disabled {
   white-space: normal;
 }
 
-/* --- Insurance --- */
-
-.policy-cols {
-  grid-template-columns: minmax(0, 1fr) 110px 140px auto;
-  grid-template-areas: 'main premium due action';
-  column-gap: 20px;
-  align-items: center;
-  min-width: 0;
-}
-
-.ledger-head.policy-cols > span:nth-child(2),
-.ledger-head.policy-cols > span:nth-child(3) {
-  text-align: right;
-}
-
-.policy-main {
-  grid-area: main;
-}
-
 .policy-premium {
   grid-area: premium;
   text-align: right;
-}
-
-.policy-due {
-  grid-area: due;
-  text-align: right;
-}
-
-.policy-action {
-  grid-area: action;
-  justify-self: end;
 }
 
 /* --- Settings --- */
@@ -1490,24 +1247,6 @@ select.input:disabled {
   border-bottom: 1px solid var(--rule);
 }
 
-.owner-bar-label {
-  flex: 0 0 auto;
-}
-
-.owner-bar-tabs {
-  min-width: 0;
-}
-
-.owner-bar-tabs .tabs {
-  gap: 4px 18px;
-}
-
-.owner-bar-manage {
-  margin-left: auto;
-  font-size: 14px;
-  white-space: nowrap;
-}
-
 /* --- Custom views --- */
 
 .settings-form.views-form {
@@ -1547,15 +1286,6 @@ select.input:disabled {
 
 .section-sub {
   margin: 6px 0 0;
-}
-
-.dash-business-ledger {
-  margin-top: 18px;
-}
-
-.dash-business-cols {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
 }
 
 /* --- Business capital-account statement --- */

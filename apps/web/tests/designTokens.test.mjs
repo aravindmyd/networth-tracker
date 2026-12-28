@@ -134,3 +134,13 @@ test('page, pagehead, detail and settings containers do not shift the h1 with th
     }
   }
 });
+
+test('legacy styles.css stays shrunk and does not grow new rules', () => {
+  const legacyPath = new URL('../src/styles.css', import.meta.url);
+  const legacyCss = readFileSync(legacyPath, 'utf8');
+  const lines = legacyCss.split('\n').length;
+  assert.ok(
+    lines <= 1850,
+    `legacy styles.css grew to ${lines} lines (budget: 1850); add new styles in theme.css instead`,
+  );
+});
