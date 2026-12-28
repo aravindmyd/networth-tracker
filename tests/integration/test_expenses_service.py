@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
 
+from wealthtracker.domain.dates import business_today
 from wealthtracker.models import (
     ActivityEvent,
     Asset,
@@ -25,6 +26,7 @@ from wealthtracker.models import (
     PremiumPayment,
 )
 from wealthtracker.resources import resolve_migrations_dir
+from wealthtracker.schemas import LoanCreate, LoanType, PaymentCreate, PrepaymentCreate
 from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
 from wealthtracker.services.expenses import (
     compute_money_flow_summary,
@@ -35,6 +37,13 @@ from wealthtracker.services.expenses import (
     list_expenses,
     update_category,
     update_expense,
+)
+from wealthtracker.services.loans import (
+    create_loan,
+    household_today,
+    mark_next_emi_paid,
+    record_payment,
+    record_prepayment,
 )
 
 PREVIOUS_HEAD = "e7c4a9b2f1d6"
@@ -629,3 +638,100 @@ async def test_update_expense_validation_leaves_row_unchanged(session):
     assert rows[0].category_id == cat_id
     assert rows[0].payment_method == "upi"
     assert rows[0].note == "Original note"
+
+
+async def test_money_flow_excludes_opening_paid_and_future_loan_payments(session):
+    hh = await _seed_household(session, "Loan Paid Only HH")
+    session.add(Owner(household_id=hh.id, name="Alex"))
+    await session.flush()
+
+    today = await household_today(session, hh.id)
+    current_month = today.strftime("%Y-%m")
+    future_date = today + timedelta(days=10)
+    future_month = future_date.strftime("%Y-%m")
+
+    # Creating a loan with opening_paid_instalments must NOT inflate Money Flow.
+    loan = await create_loan(
+        session,
+        LoanCreate(
+            household_id=hh.id,
+            type=LoanType.personal,
+            name="Home Loan",
+            owner="Alex",
+            principal_paise=500_000_000,
+            annual_rate_pct="8.5",
+            tenure_months=120,
+            first_due_on=today - timedelta(days=90),
+            opening_paid_instalments=2,
+        ),
+    )
+
+    summary_month = await compute_money_flow_summary(session, hh.id, month=current_month)
+    summary_all = await compute_money_flow_summary(session, hh.id, month=None)
+    assert summary_month["loan_repayment_paise"] == 0
+    assert summary_all["loan_repayment_paise"] == 0
+
+    # Future-dated LoanPayment rows (e.g., imported/scheduled) must NOT count until due/paid.
+    session.add(
+        LoanPayment(
+            loan_id=loan.id,
+            on=future_date,
+            amount_paise=20_994_900,
+            principal_paise=15_000_000,
+            interest_paise=5_994_900,
+            is_prepayment=False,
+        )
+    )
+    await session.commit()
+
+    future_summary = await compute_money_flow_summary(session, hh.id, month=future_month)
+    all_summary = await compute_money_flow_summary(session, hh.id, month=None)
+    assert future_summary["loan_repayment_paise"] == 0
+    assert all_summary["loan_repayment_paise"] == 0
+
+
+async def test_money_flow_counts_recorded_loan_payments_and_prepayments(session):
+    hh = await _seed_household(session, "Loan Recorded HH")
+    session.add(Owner(household_id=hh.id, name="Alex"))
+    await session.flush()
+
+    pay_date = business_today()
+    current_month = pay_date.strftime("%Y-%m")
+
+    loan = await create_loan(
+        session,
+        LoanCreate(
+            household_id=hh.id,
+            type=LoanType.personal,
+            name="Car Loan",
+            owner="Alex",
+            principal_paise=100_000_000,
+            annual_rate_pct="9.0",
+            tenure_months=60,
+            first_due_on=pay_date - timedelta(days=30),
+            opening_paid_instalments=0,
+        ),
+    )
+
+    p1 = await record_payment(
+        session,
+        loan.id,
+        PaymentCreate(amount_paise=2_000_000, on=pay_date),
+        household_id=hh.id,
+    )
+    p2 = await mark_next_emi_paid(
+        session,
+        loan.id,
+        on=pay_date,
+        household_id=hh.id,
+    )
+    p3 = await record_prepayment(
+        session,
+        loan.id,
+        PrepaymentCreate(amount_paise=5_000_000, on=pay_date, mode="reduce_tenure"),
+        household_id=hh.id,
+    )
+
+    expected = p1.amount_paise + p2.amount_paise + p3.amount_paise
+    summary = await compute_money_flow_summary(session, hh.id, month=current_month)
+    assert summary["loan_repayment_paise"] == expected
