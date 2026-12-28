@@ -1535,3 +1535,129 @@ class CreditCardBillOut(BaseModel):
     own_pocket_paise: int
     splits: list[CreditCardBillSplitOut]
     created_at: datetime
+
+
+# --- Expenses & Money Flow ---
+
+
+ExpenseBucket = Literal["needs", "wants", "loan", "investment", "excluded"]
+ExpensePaymentMethod = Literal["upi", "bank", "cash", "credit_card", "debit_card", "other"]
+ExpenseSource = Literal["web", "import", "agent"]
+
+
+class ExpenseCategoryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    bucket: ExpenseBucket
+    color: str | None = Field(default=None, max_length=16)
+    monthly_budget_paise: int | None = Field(default=None, ge=0)
+    sort_order: int = 0
+
+
+class ExpenseCategoryUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    bucket: ExpenseBucket | None = None
+    color: str | None = Field(default=None, max_length=16)
+    monthly_budget_paise: int | None = Field(default=None, ge=0)
+    sort_order: int | None = None
+
+
+class ExpenseCategoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    household_id: int
+    name: str
+    bucket: str
+    color: str | None = None
+    monthly_budget_paise: int | None = None
+    sort_order: int
+    created_at: datetime
+
+
+class ExpenseCreate(BaseModel):
+    on: date
+    label: str = Field(min_length=1, max_length=200)
+    amount_paise: int = Field(gt=0)
+    category_id: int | None = None
+    owner: str | None = Field(default=None, max_length=80)
+    payment_method: ExpensePaymentMethod = "upi"
+    asset_id: int | None = None
+    credit_card_id: int | None = None
+    note: str | None = Field(default=None, max_length=500)
+    source: ExpenseSource = "web"
+    external_ref: str | None = Field(default=None, max_length=120)
+
+
+class ExpenseUpdate(BaseModel):
+    on: date | None = None
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+    amount_paise: int | None = Field(default=None, gt=0)
+    category_id: int | None = None
+    owner: str | None = Field(default=None, max_length=80)
+    payment_method: ExpensePaymentMethod | None = None
+    asset_id: int | None = None
+    credit_card_id: int | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ExpenseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    household_id: int
+    on: date
+    label: str
+    amount_paise: int
+    category_id: int | None = None
+    owner: str | None = None
+    payment_method: str
+    asset_id: int | None = None
+    credit_card_id: int | None = None
+    note: str | None = None
+    source: str
+    external_ref: str | None = None
+    created_at: datetime
+
+
+class ExpensePageOut(BaseModel):
+    items: list[ExpenseOut]
+    next_cursor: str | None = None
+
+
+class ExpenseCategorySummaryOut(BaseModel):
+    category_id: int | None = None
+    name: str
+    bucket: str
+    color: str | None = None
+    amount_paise: int
+    count: int
+    pct_of_spent: float | None = None
+
+
+class MoneyFlowSummaryOut(BaseModel):
+    month: str | None = None
+    scope: Literal["month", "all"]
+    owner: str | None = None
+    income_paise: int
+    needs_paise: int
+    wants_paise: int
+    spent_paise: int
+    insurance_paise: int
+    loan_repayment_paise: int
+    invested_paise: int
+    total_outflow_paise: int
+    cash_in_hand_paise: int
+    excluded_loan_paise: int
+    excluded_investment_paise: int
+    excluded_other_paise: int
+    expense_count: int
+    total_expense_count: int
+    needs_pct: float | None = None
+    wants_pct: float | None = None
+    spent_pct: float | None = None
+    insurance_pct: float | None = None
+    loan_repayment_pct: float | None = None
+    invested_pct: float | None = None
+    cash_in_hand_pct: float | None = None
+    by_category: list[ExpenseCategorySummaryOut]
+    top_categories: list[ExpenseCategorySummaryOut]

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from datetime import date
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.models import (
@@ -85,6 +88,10 @@ def _clean_optional_text(value: str | None, *, max_length: int, field: str) -> s
     return cleaned
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _owner_share_pct(allocations: dict[str, Any] | None, owner_lower: str) -> float:
     if not allocations:
         return 0.0
@@ -152,7 +159,11 @@ async def create_category(
         sort_order=sort_order,
     )
     session.add(row)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError(f"Expense category '{cleaned_name}' already exists") from exc
 
     if audit:
         await record_activity(
@@ -165,7 +176,11 @@ async def create_category(
             after={"name": row.name, "bucket": row.bucket},
         )
     if commit:
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise ConflictError(f"Expense category '{cleaned_name}' already exists") from exc
     else:
         await session.flush()
     return row
@@ -237,10 +252,14 @@ async def update_category(
             before=before,
             after={"name": row.name, "bucket": row.bucket},
         )
-    if commit:
-        await session.commit()
-    else:
-        await session.flush()
+    try:
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError(f"Expense category '{row.name}' already exists") from exc
     return row
 
 
@@ -288,6 +307,124 @@ async def _validate_expense_refs(
             raise NotFoundError("Credit card not found")
 
 
+def encode_expense_cursor(on: date, expense_id: int) -> str:
+    """Encode an opaque keyset cursor for expense listings ordered by (on DESC, id DESC)."""
+    payload = json.dumps({"on": on.isoformat(), "id": expense_id}, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(payload).decode().rstrip("=")
+
+
+def decode_expense_cursor(cursor: str) -> tuple[date, int]:
+    """Decode an opaque expense cursor, raising DomainError when invalid."""
+    raw = cursor.strip()
+    if not raw:
+        raise DomainError("invalid cursor")
+    padded = raw + "=" * (-len(raw) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(padded).decode())
+        if not isinstance(data, dict) or "on" not in data or "id" not in data:
+            raise ValueError("missing cursor keys")
+        expense_id = data["id"]
+        if not isinstance(expense_id, int) or isinstance(expense_id, bool) or expense_id <= 0:
+            raise ValueError("invalid cursor id")
+        cursor_on = date.fromisoformat(str(data["on"]))
+        return cursor_on, expense_id
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise DomainError("invalid cursor") from exc
+
+
+def _build_expenses_query(
+    household_id: int,
+    *,
+    month: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    category_id: int | None = None,
+    bucket: str | None = None,
+    owner: str | None = None,
+    payment_method: str | None = None,
+    credit_card_id: int | None = None,
+    q: str | None = None,
+    cursor: str | None = None,
+):
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise DomainError("date_from must be on or before date_to")
+
+    query = select(Expense).where(Expense.household_id == household_id)
+
+    if month is not None:
+        start, end = _month_bounds(month)
+        query = query.where(Expense.on >= start, Expense.on < end)
+
+    if date_from is not None:
+        query = query.where(Expense.on >= date_from)
+
+    if date_to is not None:
+        query = query.where(Expense.on <= date_to)
+
+    if category_id is not None:
+        query = query.where(Expense.category_id == category_id)
+
+    if bucket is not None:
+        clean_bucket = _validate_bucket(bucket)
+        query = query.outerjoin(
+            ExpenseCategory,
+            and_(
+                Expense.category_id == ExpenseCategory.id,
+                ExpenseCategory.household_id == household_id,
+            ),
+        )
+        if clean_bucket == "wants":
+            query = query.where(
+                or_(ExpenseCategory.bucket == "wants", Expense.category_id.is_(None))
+            )
+        else:
+            query = query.where(ExpenseCategory.bucket == clean_bucket)
+
+    if owner is not None and owner.strip():
+        query = query.where(func.lower(Expense.owner) == owner.strip().lower())
+
+    if payment_method is not None:
+        clean_method = _validate_payment_method(payment_method)
+        query = query.where(Expense.payment_method == clean_method)
+
+    if credit_card_id is not None:
+        query = query.where(Expense.credit_card_id == credit_card_id)
+
+    if q is not None and q.strip():
+        pattern = f"%{_escape_like(q.strip().lower())}%"
+        query = query.where(
+            or_(
+                func.lower(Expense.label).like(pattern, escape="\\"),
+                func.lower(func.coalesce(Expense.note, "")).like(pattern, escape="\\"),
+            )
+        )
+
+    if cursor is not None and cursor.strip():
+        cursor_on, cursor_id = decode_expense_cursor(cursor)
+        query = query.where(
+            or_(
+                Expense.on < cursor_on,
+                and_(Expense.on == cursor_on, Expense.id < cursor_id),
+            )
+        )
+
+    return query.order_by(Expense.on.desc(), Expense.id.desc())
+
+
+async def get_expense(
+    session: AsyncSession, household_id: int, expense_id: int
+) -> Expense:
+    row = await session.scalar(
+        select(Expense).where(
+            Expense.id == expense_id,
+            Expense.household_id == household_id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("Expense not found")
+    return row
+
+
 async def list_expenses(
     session: AsyncSession,
     household_id: int,
@@ -298,41 +435,65 @@ async def list_expenses(
     payment_method: str | None = None,
     q: str | None = None,
     limit: int = 50,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    credit_card_id: int | None = None,
+    cursor: str | None = None,
 ) -> list[Expense]:
-    query = select(Expense).where(Expense.household_id == household_id)
-
-    if month is not None:
-        start, end = _month_bounds(month)
-        query = query.where(Expense.on >= start, Expense.on < end)
-
-    if category_id is not None:
-        query = query.where(Expense.category_id == category_id)
-
-    if bucket is not None:
-        clean_bucket = _validate_bucket(bucket)
-        query = query.outerjoin(
-            ExpenseCategory, Expense.category_id == ExpenseCategory.id
-        ).where(ExpenseCategory.bucket == clean_bucket)
-
-    if owner is not None and owner.strip():
-        query = query.where(func.lower(Expense.owner) == owner.strip().lower())
-
-    if payment_method is not None:
-        clean_method = _validate_payment_method(payment_method)
-        query = query.where(Expense.payment_method == clean_method)
-
-    if q is not None and q.strip():
-        pattern = f"%{q.strip().lower()}%"
-        query = query.where(
-            or_(
-                func.lower(Expense.label).like(pattern),
-                func.lower(func.coalesce(Expense.note, "")).like(pattern),
-            )
-        )
-
     capped_limit = max(1, min(limit, 500))
-    query = query.order_by(Expense.on.desc(), Expense.id.desc()).limit(capped_limit)
+    query = _build_expenses_query(
+        household_id,
+        month=month,
+        date_from=date_from,
+        date_to=date_to,
+        category_id=category_id,
+        bucket=bucket,
+        owner=owner,
+        payment_method=payment_method,
+        credit_card_id=credit_card_id,
+        q=q,
+        cursor=cursor,
+    ).limit(capped_limit)
     return list((await session.execute(query)).scalars().all())
+
+
+async def list_expenses_page(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    month: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    category_id: int | None = None,
+    bucket: str | None = None,
+    owner: str | None = None,
+    payment_method: str | None = None,
+    credit_card_id: int | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> tuple[list[Expense], str | None]:
+    capped_limit = max(1, min(limit, 500))
+    query = _build_expenses_query(
+        household_id,
+        month=month,
+        date_from=date_from,
+        date_to=date_to,
+        category_id=category_id,
+        bucket=bucket,
+        owner=owner,
+        payment_method=payment_method,
+        credit_card_id=credit_card_id,
+        q=q,
+        cursor=cursor,
+    ).limit(capped_limit + 1)
+    rows = list((await session.execute(query)).scalars().all())
+    next_cursor: str | None = None
+    if len(rows) > capped_limit:
+        rows = rows[:capped_limit]
+        last = rows[-1]
+        next_cursor = encode_expense_cursor(last.on, last.id)
+    return rows, next_cursor
 
 
 async def create_expense(
@@ -404,7 +565,13 @@ async def create_expense(
         external_ref=clean_ref,
     )
     session.add(row)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError(
+            f"Expense with external_ref '{clean_ref}' already exists for source '{clean_source}'"
+        ) from exc
 
     if audit:
         await record_activity(
@@ -424,7 +591,13 @@ async def create_expense(
             },
         )
     if commit:
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise ConflictError(
+                f"Expense with external_ref '{clean_ref}' already exists for source '{clean_source}'"
+            ) from exc
     else:
         await session.flush()
     return row
@@ -669,7 +842,13 @@ async def compute_money_flow_summary(
             ExpenseCategory.bucket,
             ExpenseCategory.color,
         )
-        .outerjoin(ExpenseCategory, Expense.category_id == ExpenseCategory.id)
+        .outerjoin(
+            ExpenseCategory,
+            and_(
+                Expense.category_id == ExpenseCategory.id,
+                ExpenseCategory.household_id == household_id,
+            ),
+        )
         .where(Expense.household_id == household_id)
     )
     if date_bounds is not None:
