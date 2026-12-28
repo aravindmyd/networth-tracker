@@ -846,7 +846,10 @@ test('mobile camera capture, preview and upload for asset photos and documents',
   const asset = (await assetResponse.json()) as { id: number };
 
   await page.goto(`/assets/${asset.id}`);
-  await page.locator('.detail-card', { hasText: 'Media & documents' }).click();
+  await page
+    .getByRole('tablist', { name: 'Asset sections' })
+    .getByRole('tab', { name: 'Documents' })
+    .click();
   await expect(page.getByRole('heading', { name: 'Media & documents' })).toBeVisible();
 
   const imagesPanel = page.locator(`section[aria-labelledby="asset-images-${asset.id}"]`);
