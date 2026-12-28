@@ -679,16 +679,6 @@ input[type='search']::-webkit-search-cancel-button {
   accent-color: var(--primary);
 }
 
-.confirm-box {
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  font-size: 14px;
-}
-
-.confirm-box p {
-  margin: 0 0 12px;
-}
-
 .confirm-panel {
   border-color: var(--border);
   background: var(--surface-soft);
@@ -5155,10 +5145,6 @@ textarea.input[aria-invalid='true'] {
 
 .monthly-plan .hint {
   margin-top: 6px;
-}
-
-.monthly-confirm {
-  margin-top: 12px;
 }
 
 /* Dashboard chart wrapper etc. */

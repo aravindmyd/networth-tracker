@@ -435,12 +435,11 @@ export function ActionMenu({
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setOpen(false);
-        buttonRef.current?.focus();
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
     };
     const close = () => setOpen(false);
     const openedScrollX = window.scrollX;
@@ -494,6 +493,11 @@ export function ActionMenu({
     } else if (event.key === 'End') {
       event.preventDefault();
       items[items.length - 1].focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
     } else if (event.key === 'Tab') {
       event.preventDefault();
       const direction = event.shiftKey ? -1 : 1;
@@ -635,6 +639,7 @@ export function Sheet({
     const onKey = (event: KeyboardEvent) => {
       if (!isTopModal(modalToken)) return;
       if (event.key === 'Escape') {
+        if (event.defaultPrevented) return;
         event.preventDefault();
         if (!busyRef.current && !closeDisabledRef.current) onCloseRef.current();
         return;

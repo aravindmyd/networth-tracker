@@ -12,7 +12,7 @@ migration treats existing data. See `docs/LLD.md` for the surrounding system.
 | N1 | Retirement category | Remove "Retirement and FI"; add **NPS** and **EPF** as separate categories (not one combined category). Existing `retirement` assets are migrated to `nps` so no data is lost. |
 | N2 | Ledger entry types | **A** — monthly investment, redemption and value update (interest/market growth). Statement shows Date, Type, Amount, Invested, Value after and Note; the running value reconciles to the current value. |
 | N3 | Redemption | **A** — partial or full, any amount up to the value available on that date. Value drops by the redeemed amount; invested cost is reduced proportionally; realised gain/loss is tracked; contributions can continue afterwards. |
-| N4 | Monthly investment UX | **A** — manual "Add a ledger entry" form each month; date defaults to today and any non-future date works; entries can be edited or removed. The optional fixed monthly plan also supports manual one-click and scheduled monthly creation (N7). |
+| N4 | Monthly investment UX | **A**: manual "Add ledger entry" form each month; date defaults to today and any non-future date works; entries can be edited or removed. The optional fixed monthly plan also supports manual one-click and scheduled monthly creation (N7). |
 | N5 | Scope | **B** — **NPS, EPF, Stocks and Mutual funds** all use this ledger. Gold/silver, real estate, bank, cash, other and business do not. (Business keeps its own capital-account ledger in `docs/BUSINESS_LEDGER.md`.) |
 | N6 | Returns shown | **A** — current value, invested, gain, XIRR and simple return, plus a statement filtered by entry type and month. |
 | N7 | Recurring monthly automation (issue #25) | Automate the existing optional `monthly_investment_paise` plan. A daily 09:00 IST scheduler job creates one current-month contribution per active ledger asset per business month (Asia/Kolkata), using the existing `investment_transactions` row and an `activity_events` dedupe marker (no migration). Manual one-click/edits remain; an existing `"Monthly investment"` entry or a previously auto-processed month is never duplicated. Missed closed months are skipped, not backfilled. |
@@ -418,13 +418,13 @@ Example response (`GET /assets/{id}/investment`):
     units × NAV note and hide Edit for snapshot rows. The Add asset form (stocks/MF) adds
     optional Units and NAV per unit (₹) fields with live exact preview/read-only calculated
     current value; saved values persist through export/import/CSV.
-  - **Add a ledger entry** (active only): Entry type select (Investment (contribution) /
+  - **Add ledger entry** (active only): Entry type select (Investment (contribution) /
     Redemption (withdrawal) / Value update (interest / market growth)); amount label and hint
     change with type ("Investment amount", "Redemption amount", "New current value"); Date
     (defaults today, non-future enforced server-side); Note. Submit button labels: Add
     investment / Redeem / Update value. Client validates positive amounts and non-negative
     value updates; server errors (e.g. over-redemption) show inline.
-  - **Edit ledger entry** panel: same fields; changing type changes the amount label; Save entry
+  - **Edit ledger entry** panel: same fields; changing type changes the amount label; Save changes
     / Cancel. **Remove** confirmation panel. Removing/editing recalculates stats, the statement
     and the top-level asset value.
 - **Edit asset** for ledger categories: category is locked, acquired date and invested/current
@@ -499,7 +499,7 @@ For NPS/EPF/stocks/mutual funds, an optional fixed monthly amount can be saved o
   finds this month's matching entry). When recorded it shows `Recorded for <Month>: ₹X on
   <dd/mm/yyyy>` for a manual entry or `Auto-recorded for <Month>: ₹X on <dd/mm/yyyy>` for the
   scheduler, hides the quick button for the rest of the month, and changing the monthly amount
-  keeps the month marked recorded. The regular **Add a ledger entry** form remains available
+  keeps the month marked recorded. The regular **Add ledger entry** form remains available
   for extra or variable contributions; notes other than `"Monthly investment"` do not suppress
   the monthly plan. Editing/removing auto entries is allowed in the statement like any other
   investment: note edits away from `"Monthly investment"` or removal of the auto entry leave

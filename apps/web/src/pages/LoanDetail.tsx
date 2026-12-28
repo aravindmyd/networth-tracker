@@ -45,6 +45,7 @@ import {
   formatDate,
   formatInr,
   formatRateNumber,
+  formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
   todayISO,
@@ -527,7 +528,7 @@ export default function LoanDetailPage() {
                       <tbody>
                         {payments.map((payment) => (
                           <tr key={payment.id}>
-                            <td className="fig">{formatDate(payment.on)}</td>
+                            <td className="fig">{formatShortDate(payment.on)}</td>
                             <td>
                               {payment.is_prepayment
                                 ? 'Prepayment'
@@ -1578,7 +1579,7 @@ function ScheduleTable({ items }: { items: ScheduleItem[] }) {
           {items.map((item) => (
             <tr key={item.number}>
               <td className="fig muted">{item.number}</td>
-              <td className="fig">{item.due_on ? formatDate(item.due_on) : '—'}</td>
+              <td className="fig">{item.due_on ? formatShortDate(item.due_on) : '\u2014'}</td>
               <td className="num">{formatInr(item.emi_paise)}</td>
               <td className="num">{formatInr(item.principal_paise)}</td>
               <td className="num">{formatInr(item.interest_paise)}</td>

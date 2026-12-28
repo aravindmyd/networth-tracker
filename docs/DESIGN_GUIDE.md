@@ -364,16 +364,20 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
   unless busy, disables actions while busy and restores focus to the trigger on close. Use the
   default danger styling for irreversible actions; pass `className="panel confirm-panel"` for
   neutral or reversible confirmations. Compact document row confirmations keep the same
-  `ConfirmPanel` contract with the `.document-confirm` layout class.
+  `ConfirmPanel` contract with the `.document-confirm` layout class. Inside a `Sheet`, the
+  confirmation consumes Escape (including while busy) so the parent sheet never closes from a
+  confirmation keypress.
 - `Sheet` is reserved for blocking multi-step flows and focused record forms (Add/Edit sheets,
   Record payment, transaction form, image preview and navigation sheets), not simple
   confirmations. Typed `REPLACE`/`replace` confirmations and the sale acknowledgement checkbox
   stay inside their blocking form flows.
 - Dates: `formatShortDate` (`29 Jan 2027`) for tables, cards, due-date labels and reminders;
-  `formatDate` (`29/01/2027`) for detail metadata and inline confirmation or notice prose;
-  `formatDateTime` for timestamps; ISO `YYYY-MM-DD` only in `<input type="date">` values.
-  Relative due labels all come from `relativeDueLabel`: `Overdue by N days`, `Due today`,
-  `Due tomorrow`, `Due in N days`.
+  `formatDate` (`29/01/2027`) for detail metadata, rate history rows and inline confirmation or
+  notice prose; `formatDateTime` for timestamps and the activity timeline; ISO `YYYY-MM-DD`
+  only in `<input type="date">` values. Relative due labels all come from `relativeDueLabel`:
+  `Overdue by N days`, `Due today`, `Due tomorrow`, `Due in N days`.
+  `tests/copyConsistency.test.mjs` rejects `formatDate` in table cells and checks the activity
+  timeline uses `formatDateTime`.
 - Buttons: use `Add <noun>` for creating household records (Add asset, Add loan, Add policy,
   Add business, Add transaction, Add snapshot, Add family member, Add view, Add ledger entry);
   reserve `Create` for account or access artifacts (Create account, Create invite, Create agent

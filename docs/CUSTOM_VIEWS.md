@@ -110,8 +110,8 @@ viewId?)`, `listPolicies(status, owner?, viewId?)`.
 - `apps/web/src/components/Layout.tsx` — `OwnerBar` options: Household, active owners, then views
   (`view:<id>` values); `Manage views` link to `/settings#views`.
 - `apps/web/src/pages/Settings.tsx` — `CustomViewsSection` (`id="views"`): list of views with
-  members, Edit/Remove, add/edit form (`#view-name`, `.owner-check` checkboxes, Add view / Update
-  view / Cancel). Members are kept in owner order; inactive owners already in a view remain
+  members, Edit/Remove, add/edit form (`#view-name`, `.owner-check` checkboxes, Add view / Save
+  changes / Cancel). Members are kept in owner order; inactive owners already in a view remain
   selectable while editing. Hash navigation now scrolls to any section id (`#views`, `#agent`).
 - Dashboard subtitle: `Showing <view name>: <member> + <member> combined`; Businesses list meta
   says `<view> combined capital · open shared business page`; net-worth chart hidden under any

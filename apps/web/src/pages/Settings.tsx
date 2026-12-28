@@ -1133,7 +1133,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
             <ConfirmPanel
               title={removeTitle(`view “${confirmView.name}”`)}
               headingLevel={3}
-              className="panel"
+              className="panel confirm-panel"
               onCancel={() => {
                 setConfirmId(null);
                 setRowError(null);

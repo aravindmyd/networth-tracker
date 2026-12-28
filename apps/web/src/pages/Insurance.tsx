@@ -44,7 +44,6 @@ import {
   formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
-  relativeDueLabel,
   rupeesToPaise,
 } from '../format';
 import {
@@ -56,6 +55,7 @@ import {
   annualPremium,
   filterPolicies,
   groupRenewalReminders,
+  policyDueStatus,
   type PolicyStatusFilter,
 } from '../insurance';
 import { tableColumnClass } from '../tableLayout';
@@ -78,12 +78,7 @@ import {
 type CategoryFilter = 'all' | PolicyCategory;
 
 function relativeDue(dateISO: string): { text: string; tone: 'normal' | 'soon' | 'overdue' } {
-  const days = daysUntil(dateISO);
-  if (days === null) return { text: '', tone: 'normal' };
-  const text = relativeDueLabel(days);
-  if (days <= 0) return { text, tone: 'overdue' };
-  if (days <= 30) return { text, tone: 'soon' };
-  return { text, tone: 'normal' };
+  return policyDueStatus(daysUntil(dateISO));
 }
 
 export default function InsurancePage() {
@@ -872,7 +867,7 @@ export default function InsurancePage() {
                   onClick={() => void markPaid(selectedPolicy)}
                   disabled={busyId !== null || selectedPolicy.premium_paise <= 0}
                 >
-                  <IconCheck size={16} /> Mark premium paid
+                  <IconCheck size={16} /> Record premium paid
                 </button>
                 <button
                   type="button"

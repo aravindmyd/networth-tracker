@@ -301,7 +301,7 @@ For a business asset, the detail page shows:
   - **By family member**: rows per member with Capital balance, Invested, Profit earned,
     Reinvested, Taken out, Withdrawn, XIRR, Simple return and "View statement" (sets the member
     filter, resets type/month, scrolls up to Statement; shows "Showing" for the selected member).
-  - **Add a ledger entry** (active businesses only): Entry type (Investment (capital in) /
+  - **Add ledger entry** (active businesses only): Entry type (Investment (capital in) /
     Profit earned / Capital withdrawal (capital out)); Family member (active owners +
     Unassigned); amount (label switches between Investment amount / Total profit / Amount
     withdrawn); for profit a "Reinvested profit (₹)" field with a live "Taken out: ₹…" line
@@ -310,7 +310,7 @@ For a business asset, the detail page shows:
     errors are shown inline.
   - **Edit ledger entry**: opens in a panel above the add form; pre-fills all fields including
     reinvested; Entry type can change between all three kinds; reinvested field shown only for
-    profit; Save/Cancel.
+    profit; Save changes / Cancel.
   - **Remove**: confirmation panel; removing recalculates balances/totals; blocked with the
     server error if it would make a member negative.
 - The Asset add form hides "Current value (₹)" for business and labels the invested field

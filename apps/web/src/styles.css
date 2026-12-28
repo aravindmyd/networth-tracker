@@ -818,18 +818,6 @@ select.input:disabled {
   accent-color: var(--indigo);
 }
 
-.confirm-box {
-  margin-top: 2px;
-  padding-top: 14px;
-  border-top: 1px solid var(--ink);
-  font-size: 14px;
-}
-
-.confirm-box p {
-  margin: 0 0 12px;
-  max-width: 68ch;
-}
-
 .form-subhead {
   margin: 0;
   font-size: 22px;
@@ -1724,10 +1712,6 @@ select.input:disabled {
 
 .monthly-plan .hint {
   margin-top: 6px;
-}
-
-.monthly-confirm {
-  margin-top: 16px;
 }
 
 /* --- Responsive --- */

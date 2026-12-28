@@ -2119,7 +2119,7 @@ function BusinessPanel({
                 <tbody>
                   {statementRows.map(({ item, balanceAfter }) => (
                     <tr key={item.id}>
-                      <td className="fig">{formatDate(item.on)}</td>
+                      <td className="fig">{formatShortDate(item.on)}</td>
                       <td className="statement-entry">
                         <div>{businessKindLabel(item.kind)}</div>
                         {item.kind === 'profit' && (
@@ -3365,7 +3365,7 @@ function InvestmentPanel({
                       <tbody>
                         {unitsNavSnapshots.map((item) => (
                           <tr key={item.id}>
-                            <td className="fig">{formatDate(item.on)}</td>
+                            <td className="fig">{formatShortDate(item.on)}</td>
                             <td className="fig num">{item.units}</td>
                             <td className="fig num">
                               {formatNavPaiseRupees(item.nav_paise)}
@@ -3586,7 +3586,7 @@ function InvestmentPanel({
                                       : formatInr(0);
                                 return (
                                   <tr key={item.id}>
-                                    <td className="fig">{formatDate(item.on)}</td>
+                                    <td className="fig">{formatShortDate(item.on)}</td>
                                     <td className="statement-entry">
                                       <div>{investmentKindLabel(item.kind)}</div>
                                       {item.kind === 'value_update' && (
@@ -3914,7 +3914,7 @@ function InvestmentPanel({
                           : formatInr(0);
                     return (
                       <tr key={item.id}>
-                        <td className="fig">{formatDate(item.on)}</td>
+                        <td className="fig">{formatShortDate(item.on)}</td>
                         <td className="statement-entry">
                           <div>{investmentKindLabel(item.kind)}</div>
                           {item.kind === 'value_update' && (

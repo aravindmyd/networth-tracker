@@ -6,6 +6,7 @@ import {
   groupRenewalReminders,
   matchesPolicySearch,
   matchesPolicyStatus,
+  policyDueStatus,
   renewalGroupForDays,
 } from '../src/insurance.ts';
 
@@ -107,6 +108,16 @@ test('annualPremium multiplies by payment frequency', () => {
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'half_yearly' }), 2000);
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'semi_annual' }), 2000);
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'yearly' }), 1000);
+});
+
+test('policyDueStatus uses shared due wording with consistent tones', () => {
+  assert.deepEqual(policyDueStatus(null), { text: '', tone: 'normal' });
+  assert.deepEqual(policyDueStatus(-5), { text: 'Overdue by 5 days', tone: 'overdue' });
+  assert.deepEqual(policyDueStatus(-1), { text: 'Overdue by 1 day', tone: 'overdue' });
+  assert.deepEqual(policyDueStatus(0), { text: 'Due today', tone: 'overdue' });
+  assert.deepEqual(policyDueStatus(1), { text: 'Due tomorrow', tone: 'soon' });
+  assert.deepEqual(policyDueStatus(30), { text: 'Due in 30 days', tone: 'soon' });
+  assert.deepEqual(policyDueStatus(31), { text: 'Due in 31 days', tone: 'normal' });
 });
 
 test('renewalGroupForDays matches Dashboard Coming up buckets', () => {

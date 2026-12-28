@@ -45,7 +45,7 @@ Asset detail shows the current ownership (each canonical owner and percentage, o
 panel's **Ownership split** editor supports single or multiple owner rows with whole-number
 percentages, Add family member, Remove, live total/remaining/over-100 feedback, client validation and a
 single-row **Unassigned** option (plus Make unassigned for multi-owner splits); single-owner
-editing remains a one-row Owner/Share form.
+editing remains a one-row Family member/Share form.
 
 Backend updates use `PATCH /api/v1/assets/{id}` or the dedicated `GET/PATCH
 /api/v1/assets/{id}/owners` (`{owner_allocations: {...}}` or direct owner-name mapping). Empty

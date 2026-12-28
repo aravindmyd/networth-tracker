@@ -67,17 +67,23 @@ export function ConfirmPanel({
     };
   }, []);
 
+  useEffect(() => {
+    if (!busy) return;
+    headingRef.current?.focus({ preventScroll: true });
+  }, [busy]);
+
   function handleKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
-    if (event.key !== 'Escape' || event.defaultPrevented || busy) return;
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
     const target = event.target;
     if (
       target instanceof HTMLElement &&
-      target.closest('[role="dialog"], [role="menu"], [role="listbox"]')
+      target.closest('[role="menu"], [role="listbox"]')
     ) {
       return;
     }
     event.preventDefault();
-    onCancel();
+    event.stopPropagation();
+    if (!busy) onCancel();
   }
 
   const Heading = headingLevel === 3 ? 'h3' : 'h2';

@@ -1,5 +1,5 @@
 import type { Activity } from '../api';
-import { formatDate } from '../format';
+import { formatDateTime } from '../format';
 import { IconAssets, IconHistory, IconInsurance, IconLoans } from './icons';
 import { EmptyState } from './ui';
 
@@ -38,7 +38,7 @@ export function ActivityFeed({ items }: { items: Activity[] }) {
           <div className="activity-body">
             <div className="activity-summary">{item.summary}</div>
             <div className="activity-meta">
-              <span className="fig">{formatDate(item.occurred_at)}</span>
+              <span className="fig">{formatDateTime(item.occurred_at)}</span>
               {item.source === 'agent' ? (
                 <>
                   <span aria-hidden="true"> · </span>

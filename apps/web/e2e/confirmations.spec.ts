@@ -4,6 +4,10 @@ interface CreatedAsset {
   id: number;
 }
 
+interface CreatedPolicy {
+  id: number;
+}
+
 test('business transaction removal uses ConfirmPanel with Escape and focus restoration', async ({
   page,
 }) => {
@@ -100,4 +104,70 @@ test('document removal uses the shared row ConfirmPanel with Escape and focus re
   await row.getByRole('button', { name: `Confirm remove ${documentName}` }).click();
   await expect(page.locator('.notice')).toContainText(`${documentName} removed.`);
   await expect(page.getByText(documentName, { exact: true })).toHaveCount(0);
+});
+
+test('policy document sheet stays open when Escape cancels a nested confirmation', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const policyName = `E2E Docs Policy ${suffix}`;
+  const documentName = `policy-doc-${suffix}.txt`;
+  const policyResponse = await apiPost(page, '/api/v1/insurance-policies', {
+    category: 'life',
+    name: policyName,
+    owner: E2E_NAME,
+    premium_paise: 1_200_000,
+    frequency: 'annual',
+    next_due_on: '2090-01-15',
+  });
+  expect(policyResponse.ok(), await policyResponse.text()).toBeTruthy();
+  const policy = (await policyResponse.json()) as CreatedPolicy;
+
+  await page.goto('/insurance');
+  await expect(page.getByRole('heading', { name: 'Insurance' })).toBeVisible();
+  await page.getByRole('button', { name: `Actions for ${policyName}` }).first().click();
+  await page.getByRole('menuitem', { name: 'Documents' }).click();
+  const sheet = page.getByRole('dialog', { name: `${policyName} documents` });
+  await expect(sheet).toBeVisible();
+
+  const picker = sheet.locator('input[type="file"][accept*=".txt"]');
+  await picker.setInputFiles({
+    name: documentName,
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Nested confirmation E2E document.\n'),
+  });
+  const row = sheet.locator('.document-row', { hasText: documentName });
+  await expect(row).toBeVisible();
+  const removeButton = row.getByRole('button', { name: `Remove ${documentName}` });
+  await removeButton.click();
+
+  const heading = sheet.getByRole('heading', { name: 'Remove this document?' });
+  await expect(heading).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(heading).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await expect(removeButton).toBeFocused();
+
+  // While deleting, Escape must not cancel the confirmation or close the parent sheet.
+  let releaseDelete: () => void = () => undefined;
+  const deleteGate = new Promise<void>((resolve) => {
+    releaseDelete = resolve;
+  });
+  await page.route(`**/api/v1/insurance-policies/${policy.id}/documents/*`, async (route) => {
+    if (route.request().method() === 'DELETE') await deleteGate;
+    await route.continue();
+  });
+  await removeButton.click();
+  await expect(heading).toBeFocused();
+  const confirmButton = row.getByRole('button', { name: `Confirm remove ${documentName}` });
+  await confirmButton.click();
+  await expect(confirmButton).toBeDisabled();
+  await expect(row.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(heading).toBeVisible();
+  await expect(sheet).toBeVisible();
+  releaseDelete();
+  await expect(page.locator('.notice')).toContainText(`${documentName} removed.`);
+  await expect(sheet).toBeVisible();
+  await page.unroute(`**/api/v1/insurance-policies/${policy.id}/documents/*`);
 });

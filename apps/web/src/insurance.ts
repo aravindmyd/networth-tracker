@@ -1,6 +1,21 @@
 // Pure filtering, grouping and summary helpers for the Insurance page.
 
+import { relativeDueLabel } from './format.ts';
+
 export type PolicyStatusFilter = 'all' | 'overdue' | 'due_soon' | 'up_to_date';
+
+export interface PolicyDueStatus {
+  text: string;
+  tone: 'normal' | 'soon' | 'overdue';
+}
+
+export function policyDueStatus(days: number | null): PolicyDueStatus {
+  if (days === null) return { text: '', tone: 'normal' };
+  const text = relativeDueLabel(days);
+  if (days <= 0) return { text, tone: 'overdue' };
+  if (days <= 30) return { text, tone: 'soon' };
+  return { text, tone: 'normal' };
+}
 
 export const POLICY_STATUS_FILTERS: ReadonlyArray<{ value: PolicyStatusFilter; label: string }> = [
   { value: 'all', label: 'All statuses' },
