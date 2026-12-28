@@ -87,6 +87,9 @@ class AssetCreate(BaseModel):
     # Optional units + NAV tracking for stocks/mutual funds (both or neither).
     units: str | None = None
     nav_paise: str | None = None
+    # Optional generic quantity tracking for partial disposals.
+    quantity_total: str | None = None
+    quantity_unit: str | None = None
     valuation_on: date | None = None
     notes: str | None = None
     details: dict = Field(default_factory=dict)
@@ -130,6 +133,8 @@ class AssetOut(BaseModel):
     monthly_investment_paise: int = 0
     units: str | None = None
     nav_paise: str | None = None
+    quantity_total: str | None = None
+    quantity_unit: str | None = None
     status: str
     valuation_on: date | None
     notes: str | None
@@ -151,7 +156,7 @@ class AssetOut(BaseModel):
     current_value_available: bool = True
     valuation_message: str | None = None
 
-    @field_validator("units", "nav_paise", mode="before")
+    @field_validator("units", "nav_paise", "quantity_total", mode="before")
     @classmethod
     def _format_decimal_fields(cls, value: object) -> object:
         if isinstance(value, Decimal):
@@ -751,6 +756,8 @@ class AssetUpdate(BaseModel):
     monthly_investment_paise: int | None = None
     units: str | None = None
     nav_paise: str | None = None
+    quantity_total: str | None = None
+    quantity_unit: str | None = None
     valuation_on: date | None = None
     notes: str | None = None
     details: dict | None = None

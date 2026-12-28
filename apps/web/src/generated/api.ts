@@ -141,6 +141,10 @@ export interface AssetCreate {
   notes?: string | null;
   /** Owner Allocations */
   owner_allocations?: Record<string, number>;
+  /** Quantity Total */
+  quantity_total?: string | null;
+  /** Quantity Unit */
+  quantity_unit?: string | null;
   /** Units */
   units?: string | null;
   /** Valuation On */
@@ -214,6 +218,10 @@ export interface AssetOut {
   notes: string | null;
   /** Owner Allocations */
   owner_allocations: Record<string, any>;
+  /** Quantity Total */
+  quantity_total?: string | null;
+  /** Quantity Unit */
+  quantity_unit?: string | null;
   /** Status */
   status: string;
   /** Units */
@@ -269,6 +277,10 @@ export interface AssetUpdate {
   notes?: string | null;
   /** Owner Allocations */
   owner_allocations?: Record<string, number> | null;
+  /** Quantity Total */
+  quantity_total?: string | null;
+  /** Quantity Unit */
+  quantity_unit?: string | null;
   status?: AssetStatus | null;
   /** Units */
   units?: string | null;
