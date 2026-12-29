@@ -13,6 +13,7 @@ from typing import NewType
 Paise = NewType("Paise", int)
 
 ZERO: Paise = Paise(0)
+MAX_MONEY_PAISE = 2**63 - 1
 
 _RUPEE_SCALE = Decimal("100")
 _ONE = Decimal("1")

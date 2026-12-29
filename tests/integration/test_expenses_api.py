@@ -179,6 +179,178 @@ async def test_expense_categories_crud_and_validation(
     assert "expense_category.updated" in actions
 
 
+async def test_expense_category_rename_budget_loan_guard_delete_and_audit(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    headers = await _register_with_csrf(
+        client,
+        household_name="Category Lifecycle",
+        name="Asha",
+        email="category-lifecycle@example.com",
+    )
+
+    created = await client.post(
+        "/api/v1/expense-categories",
+        json={
+            "name": "Dining",
+            "bucket": "wants",
+            "monthly_budget_paise": 300_000,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    dining = created.json()
+
+    # Rename and case-insensitive duplicate handling.
+    renamed = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"name": "Dining Out"},
+        headers=headers,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Dining Out"
+    case_only = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"name": "DINING OUT"},
+        headers=headers,
+    )
+    assert case_only.status_code == 200, case_only.text
+    assert case_only.json()["name"] == "DINING OUT"
+    dup = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"name": "groceries"},
+        headers=headers,
+    )
+    assert dup.status_code == 409
+    assert "already exists" in dup.json()["error"]["message"]
+    whitespace = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"name": "   "},
+        headers=headers,
+    )
+    assert whitespace.status_code == 400
+
+    # Budget update, clear, zero, and bounds validation.
+    updated = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"monthly_budget_paise": 450_000},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["monthly_budget_paise"] == 450_000
+    cleared = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"monthly_budget_paise": None},
+        headers=headers,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["monthly_budget_paise"] is None
+    zero = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"monthly_budget_paise": 0},
+        headers=headers,
+    )
+    assert zero.status_code == 200, zero.text
+    assert zero.json()["monthly_budget_paise"] == 0
+    negative = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"monthly_budget_paise": -1},
+        headers=headers,
+    )
+    assert negative.status_code == 422
+    overflow = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"monthly_budget_paise": 2**63},
+        headers=headers,
+    )
+    assert overflow.status_code == 422
+
+    # Loan safeguard: blocked when expenses use the category, allowed when unused.
+    used_cat = (
+        await client.post(
+            "/api/v1/expense-categories",
+            json={"name": "Used Category", "bucket": "needs"},
+            headers=headers,
+        )
+    ).json()
+    expense = await client.post(
+        "/api/v1/expenses",
+        json={
+            "on": date(2026, 10, 1).isoformat(),
+            "label": "Used category expense",
+            "amount_paise": 12_500,
+            "category_id": used_cat["id"],
+        },
+        headers=headers,
+    )
+    assert expense.status_code == 200, expense.text
+    blocked_loan = await client.patch(
+        f"/api/v1/expense-categories/{used_cat['id']}",
+        json={"bucket": "loan"},
+        headers=headers,
+    )
+    assert blocked_loan.status_code == 400
+    assert "cannot be changed to Loan" in blocked_loan.json()["error"]["message"]
+    loan_ok = await client.patch(
+        f"/api/v1/expense-categories/{dining['id']}",
+        json={"bucket": "loan"},
+        headers=headers,
+    )
+    assert loan_ok.status_code == 200, loan_ok.text
+    assert loan_ok.json()["bucket"] == "loan"
+
+    # Deleting a category referenced by expenses returns 409 and leaves it intact.
+    used_delete = await client.delete(
+        f"/api/v1/expense-categories/{used_cat['id']}",
+        headers=headers,
+    )
+    assert used_delete.status_code == 409
+    assert "used by 1 expense" in used_delete.json()["error"]["message"]
+
+    # Deleting an unused default category works and GET does not reseed it.
+    defaults = (await client.get("/api/v1/expense-categories")).json()
+    entertainment = next(c for c in defaults if c["name"] == "Entertainment")
+    delete_unused = await client.delete(
+        f"/api/v1/expense-categories/{entertainment['id']}",
+        headers=headers,
+    )
+    assert delete_unused.status_code == 200, delete_unused.text
+    assert delete_unused.json() == {"status": "removed"}
+    after = (await client.get("/api/v1/expense-categories")).json()
+    assert entertainment["id"] not in {c["id"] for c in after}
+    assert "Entertainment" not in {c["name"] for c in after}
+
+    # Missing/cross-household delete returns 404.
+    missing = await client.delete(
+        "/api/v1/expense-categories/999999",
+        headers=headers,
+    )
+    assert missing.status_code == 404
+
+    # Audit event exists with the deleted entity metadata.
+    events = list(
+        (
+            await session.execute(
+                select(ActivityEvent).where(
+                    ActivityEvent.entity_type == "expense_category",
+                    ActivityEvent.entity_id == entertainment["id"],
+                    ActivityEvent.action == "expense_category.deleted",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(events) == 1
+    assert events[0].summary == "Deleted expense category 'Entertainment'"
+    activity = await client.get(
+        "/api/v1/activity",
+        params={"entity_type": "expense_category", "entity_id": entertainment["id"]},
+    )
+    assert activity.status_code == 200, activity.text
+    assert any(item["action"] == "expense_category.deleted" for item in activity.json())
+
+
 async def test_new_household_receives_default_expense_categories(
     client: AsyncClient,
 ) -> None:
@@ -678,6 +850,9 @@ async def test_expenses_cross_household_isolation(
             json={"bucket": "excluded"},
             headers=headers_b,
         )
+    ).status_code == 404
+    assert (
+        await client.delete(f"/api/v1/expense-categories/{cat_a['id']}", headers=headers_b)
     ).status_code == 404
 
     # Cannot reference A's category, asset, or card when creating an expense

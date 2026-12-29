@@ -53,7 +53,7 @@ from wealthtracker.domain.deposits import (
     normalize_deposit_details,
 )
 from wealthtracker.domain.investments import InvestmentEntry, replay
-from wealthtracker.domain.money import paise
+from wealthtracker.domain.money import MAX_MONEY_PAISE, paise
 from wealthtracker.domain.real_estate import (
     RealEstateValidationError,
     normalize_real_estate_details,
@@ -2392,6 +2392,8 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             _non_negative(
                 expense_category.monthly_budget_paise, f"{path}.monthly_budget_paise"
             )
+            if expense_category.monthly_budget_paise > MAX_MONEY_PAISE:
+                raise DomainError(f"{path}.monthly_budget_paise is too large")
 
     seen_expense_refs: set[tuple[str, str]] = set()
     for e_index, expense in enumerate(payload.expenses):

@@ -96,6 +96,16 @@ async def update_expense_category(
     )
 
 
+@router.delete("/expense-categories/{category_id}")
+async def delete_expense_category(
+    category_id: int,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    await expenses_service.delete_category(session, household_id, category_id)
+    return {"status": "removed"}
+
+
 # ---------------------------------------------------------------------------
 # Money Flow Summary (must be registered BEFORE /expenses/{expense_id})
 # ---------------------------------------------------------------------------

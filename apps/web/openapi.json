@@ -3121,6 +3121,7 @@
           "monthly_budget_paise": {
             "anyOf": [
               {
+                "maximum": 9.223372036854776e+18,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -3306,6 +3307,7 @@
           "monthly_budget_paise": {
             "anyOf": [
               {
+                "maximum": 9.223372036854776e+18,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -14753,6 +14755,50 @@
       }
     },
     "/api/v1/expense-categories/{category_id}": {
+      "delete": {
+        "operationId": "delete_expense_category_api_v1_expense_categories__category_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "category_id",
+            "required": true,
+            "schema": {
+              "title": "Category Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Delete Expense Category Api V1 Expense Categories  Category Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Delete Expense Category",
+        "tags": [
+          "expenses"
+        ]
+      },
       "patch": {
         "operationId": "update_expense_category_api_v1_expense_categories__category_id__patch",
         "parameters": [

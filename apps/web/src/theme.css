@@ -9798,6 +9798,110 @@ a.reminder-row:hover .reminder-title {
   font-size: var(--text-sm);
 }
 
+.exp-budget-panel {
+  margin-block-end: var(--space-4);
+}
+
+.exp-budget-intro {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+}
+
+.exp-budget-link {
+  align-self: center;
+  white-space: nowrap;
+}
+
+.exp-budget-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin-block-start: var(--space-3);
+}
+
+.exp-budget-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.exp-budget-row.is-over {
+  border-color: #f0c2c2;
+  background: var(--negative-soft);
+}
+
+.exp-budget-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.exp-budget-name {
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.exp-budget-amounts {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.exp-budget-track {
+  width: 100%;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+
+.exp-budget-row.is-over .exp-budget-track {
+  background: var(--surface);
+}
+
+.exp-budget-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+}
+
+.exp-budget-fill.is-over {
+  background: var(--negative);
+}
+
+.exp-budget-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.exp-budget-over {
+  color: var(--negative);
+  font-weight: 600;
+}
+
+.exp-budget-note {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 760px) {
+  .exp-budget-list {
+    grid-template-columns: 1fr;
+  }
+}
+
 .exp-calendar-panel {
   margin-block-end: var(--space-4);
 }
@@ -10210,6 +10314,7 @@ a.reminder-row:hover .reminder-title {
 .exp-cat-create input[type='text'] {
   flex: 1 1 12rem;
   width: auto;
+  min-width: 0;
 }
 
 .exp-cat-create select {
@@ -10217,32 +10322,120 @@ a.reminder-row:hover .reminder-title {
   min-width: 9rem;
 }
 
+.exp-cat-create .exp-cat-new-budget {
+  flex: 0 1 14rem;
+}
+
 .exp-cat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: var(--space-3);
+  align-items: start;
 }
 
 .exp-cat-row {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.exp-cat-row-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  min-width: 0;
 }
 
 .exp-cat-name {
+  min-width: 0;
   font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.exp-cat-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+
+.exp-cat-row-fields {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .exp-cat-select {
-  width: auto;
-  min-width: 8.5rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.exp-cat-budget-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.exp-cat-budget {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.exp-cat-rename-form,
+.exp-cat-budget-form {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.exp-cat-rename-form .field,
+.exp-cat-budget-form .field {
+  margin: 0;
+  min-width: 0;
+}
+
+.exp-cat-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.exp-cat-budget-hint {
+  margin: var(--space-1) 0 0;
+}
+
+.exp-cat-confirm {
+  margin: 0;
+}
+
+@media (max-width: 560px) {
+  .exp-cat-create {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .exp-cat-create input[type='text'],
+  .exp-cat-create select,
+  .exp-cat-create .exp-cat-new-budget,
+  .exp-cat-create .btn {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 .exp-manage-cats-link {

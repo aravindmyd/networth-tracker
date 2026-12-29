@@ -587,6 +587,18 @@ complete reference, including Compose/container/script variables, is
 **Income** `[built]`
 `GET /income` (all records: month, owner, take_home_paise), `GET /income/latest` (latest record per owner + unassigned), `PUT /income/{month}` `{take_home_paise, owner?}` (owner must be an existing family member or null).
 
+**Expenses & Money Flow** `[built]`
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/expense-categories` | list household categories (read-only, no default re-seeding) |
+| POST | `/expense-categories` | create category with optional non-negative `monthly_budget_paise`; case-insensitive unique name; audit `expense_category.created` |
+| PATCH | `/expense-categories/{id}` | rename or edit bucket/color/budget/sort order; omitted fields unchanged, `monthly_budget_paise: null` clears; loan-bucket guard for categories with expenses; audit `expense_category.updated` |
+| DELETE | `/expense-categories/{id}` | delete unused category (`{"status":"removed"}`, audit `expense_category.deleted`); 409 with reference count when expenses use it; 404 cross-household |
+| GET | `/expenses/summary?month=&owner=&view_id=` | Money Flow summary including `by_category` spending |
+| GET | `/expenses/calendar/totals` · `/expenses/calendar/entries` | calendar totals and cursor-paginated day entries |
+| GET/POST | `/expenses` | cursor-paginated list / create expense |
+| GET/PATCH/DELETE | `/expenses/{id}` | read, edit, or remove an expense |
+
 **History & activity** `[built]` (entity filters built; full date/actor/range filters `[planned]`)
 `GET /history` (snapshots), `POST /history/snapshots` (manual/auto upsert; locked months are not overwritten),
 `GET /activity?entity_type=&entity_id=&limit=` (excludes system `reminder.*` and `reminders.*` events; those remain in the DB for notifications/audit). Full date/actor filters `[planned]`.
