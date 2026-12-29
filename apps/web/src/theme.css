@@ -3891,6 +3891,34 @@ textarea.input[aria-invalid='true'] {
   margin-bottom: 16px;
 }
 
+.payment-split-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  padding: 10px 14px;
+}
+
+.payment-split-details summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.payment-split-details summary .muted {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.payment-split-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+}
+
 .sheet-calc {
   margin-top: -4px;
 }

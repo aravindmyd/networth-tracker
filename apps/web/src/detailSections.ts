@@ -129,7 +129,7 @@ export const LOAN_PANEL_META: Record<LoanPanelId, DetailCardMeta<LoanPanelId>> =
   'record-payment': {
     id: 'record-payment',
     label: 'Record payment',
-    summary: 'Record a scheduled EMI due, partial/custom amount or dated payment.',
+    summary: 'Record a scheduled EMI or a custom payment with date.',
     action: 'Record payment',
   },
   prepayment: {

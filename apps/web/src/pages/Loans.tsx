@@ -9,12 +9,12 @@ import {
   type LoanType,
 } from '../api';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { LoanPaymentForm } from '../components/LoanPaymentForm';
 import { scrollToTop } from '../focus';
 import {
   ActionMenu,
   EmptyState,
   ErrorBlock,
-  ErrorNote,
   Field,
   Loading,
   Meter,
@@ -36,11 +36,9 @@ import {
 } from '../components/icons';
 import {
   addMonthsIso,
-  formatDate,
   formatInr,
   formatInrSummary,
   formatShortDate,
-  paiseToRupeesInput,
   rupeesToPaise,
   todayISO,
 } from '../format';
@@ -56,7 +54,6 @@ import {
 } from '../formErrors';
 
 type LoanTab = 'active' | 'closed' | 'all';
-type PaymentMode = 'emi' | 'partial' | 'dated';
 type PaymentDialogView = 'record' | 'history';
 
 const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
@@ -591,81 +588,10 @@ function PaymentDialog({
   onDone: (message: string) => void;
 }) {
   const canMarkEmi = loan.status === 'active' && loan.tenure_months > 0 && loan.emi_paise > 0;
-  const [mode, setMode] = useState<PaymentMode>(canMarkEmi ? 'emi' : 'partial');
   const { data: payments, loading, error, reload } = useApi<LoanPayment[]>(
     () => (view === 'history' ? api.listLoanPayments(loan.id) : Promise.resolve([])),
     [loan.id, view],
   );
-  const [amount, setAmount] = useState('');
-  const [onDate, setOnDate] = useState(todayISO());
-  const [note, setNote] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const modeOptions: TabOption<PaymentMode>[] = [
-    ...(canMarkEmi ? [{ value: 'emi' as const, label: 'EMI due' }] : []),
-    { value: 'partial', label: 'Partial / custom' },
-    { value: 'dated', label: 'Dated payment' },
-  ];
-
-  function changeMode(next: PaymentMode) {
-    setMode(next);
-    setFormError(null);
-    if (next === 'dated' && !amount.trim() && loan.emi_paise > 0) {
-      setAmount(paiseToRupeesInput(loan.emi_paise));
-    }
-  }
-
-  async function handleMarkPaid() {
-    if (busy) return;
-    setBusy(true);
-    setFormError(null);
-    try {
-      const payment = await api.markEmiPaid(loan.id);
-      onDone(`EMI of ${formatInr(payment.amount_paise)} marked paid for ${loan.name}.`);
-    } catch (err) {
-      setFormError(errorMessage(err));
-      setBusy(false);
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    setFormError(null);
-    const amountPaise = rupeesToPaise(amount);
-    if (amountPaise === null || amountPaise <= 0) {
-      setFormError('Enter the payment amount in rupees, for example 25000.');
-      return;
-    }
-    if (amountPaise > loan.remaining_total_paise) {
-      setFormError(
-        `Amount cannot be more than the outstanding balance of ${formatInr(loan.remaining_total_paise)}.`,
-      );
-      return;
-    }
-    if (mode === 'dated' && !onDate) {
-      setFormError('Choose the date the payment was made.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.recordLoanPayment(loan.id, {
-        amount_paise: amountPaise,
-        ...(mode === 'dated' ? { on: onDate } : {}),
-        ...(note.trim() ? { note: note.trim() } : {}),
-      });
-      const dateText = mode === 'dated' ? ` on ${formatDate(onDate)}` : '';
-      onDone(
-        mode === 'partial'
-          ? `Partial payment of ${formatInr(amountPaise)} recorded for ${loan.name}.`
-          : `Payment of ${formatInr(amountPaise)} recorded for ${loan.name}${dateText}.`,
-      );
-    } catch (err) {
-      setFormError(errorMessage(err));
-      setBusy(false);
-    }
-  }
 
   if (view === 'history') {
     const ordered = [...(payments ?? [])].sort((a, b) => {
@@ -727,119 +653,23 @@ function PaymentDialog({
     );
   }
 
-  const isPartial = mode === 'partial';
-  const isGold = loan.type === 'gold';
   return (
-    <Sheet open title="Record payment" onClose={onClose}>
-      <Tabs
-        label="Payment type"
-        variant="pills"
-        className="payment-mode-tabs"
-        value={mode}
-        options={modeOptions}
-        onChange={changeMode}
+    <Sheet
+      open
+      title="Record payment"
+      subtitle={`${loan.name} · Outstanding ${formatInr(loan.remaining_total_paise)}`}
+      onClose={onClose}
+    >
+      <LoanPaymentForm
+        loan={loan}
+        canMarkEmi={canMarkEmi}
+        idPrefix="dialog-payment"
+        variant="sheet"
+        autoFocusAmount={!canMarkEmi}
+        onCancel={onClose}
+        onEmiPaid={onDone}
+        onCustomPaid={onDone}
       />
-
-      {mode === 'emi' ? (
-        <>
-          <p className="sheet-lede">
-            Record the next scheduled EMI of{' '}
-            <strong className="fig">{formatInr(loan.emi_paise)}</strong> for{' '}
-            <strong>{loan.name}</strong> as paid today, using the scheduled principal and interest
-            split. For a lump-sum principal prepayment, open the loan details.
-          </p>
-          <dl className="sheet-kv">
-            <div>
-              <dt>Loan</dt>
-              <dd>{loan.name}</dd>
-            </div>
-            <div>
-              <dt>EMI amount</dt>
-              <dd className="fig">{formatInr(loan.emi_paise)}</dd>
-            </div>
-            <div>
-              <dt>Date</dt>
-              <dd>{formatDate(todayISO())}</dd>
-            </div>
-          </dl>
-          {formError && <ErrorNote message={formError} />}
-          <div className="form-actions sheet-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleMarkPaid()}
-              disabled={busy}
-            >
-              {busy ? 'Recording…' : 'Confirm EMI paid'}
-            </button>
-            <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
-              Cancel
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <p className="sheet-lede">
-            {isPartial
-              ? isGold
-                ? `Record a custom payment against ${loan.name}. Interest accrued for the days since the last payment is cleared first; only the remainder reduces principal.`
-                : `Record a partial or custom payment against ${loan.name}. This is logged as a regular payment, separate from a lump-sum principal prepayment.`
-              : isGold
-                ? `Record a payment against ${loan.name} with the date it was made. Interest is calculated on the outstanding principal for the days since the last payment, paid first, and the rest reduces principal.`
-                : `Record a payment against ${loan.name} with the date it was made.`}
-          </p>
-          <form className="form" onSubmit={handleSubmit} noValidate>
-            <Field
-              label="Amount (₹)"
-              htmlFor="dialog-payment-amount"
-              hint={`Outstanding balance ${formatInr(loan.remaining_total_paise)}${loan.emi_paise > 0 ? ` · Monthly EMI ${formatInr(loan.emi_paise)}` : ''}`}
-            >
-              <input
-                id="dialog-payment-amount"
-                className="input fig"
-                type="text"
-                inputMode="decimal"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-                placeholder="e.g. 25000"
-                autoComplete="off"
-                data-autofocus
-              />
-            </Field>
-            {!isPartial && (
-              <Field label="Payment date" htmlFor="dialog-payment-date">
-                <input
-                  id="dialog-payment-date"
-                  className="input"
-                  type="date"
-                  value={onDate}
-                  onChange={(event) => setOnDate(event.target.value)}
-                />
-              </Field>
-            )}
-            <Field label="Note" htmlFor="dialog-payment-note" hint="Optional.">
-              <input
-                id="dialog-payment-note"
-                className="input"
-                type="text"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="e.g. Part payment via UPI"
-                autoComplete="off"
-              />
-            </Field>
-            {formError && <ErrorNote message={formError} />}
-            <div className="form-actions sheet-actions">
-              <button type="submit" className="btn" disabled={busy}>
-                {busy ? 'Recording…' : 'Record payment'}
-              </button>
-              <button type="button" className="btn-quiet" onClick={onClose} disabled={busy}>
-                Cancel
-              </button>
-            </div>
-          </form>
-        </>
-      )}
     </Sheet>
   );
 }
