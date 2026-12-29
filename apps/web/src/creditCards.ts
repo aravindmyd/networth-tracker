@@ -707,12 +707,10 @@ export function cardSortFromOption(value: string): SortState<CardSortKey> | null
 }
 
 export type OptionalCardColumnKey =
-  | 'issuer'
   | 'limit'
   | 'billingDays'
-  | 'renewal'
   | 'annualFee'
-  | 'status';
+  | 'pdfPassword';
 
 export interface CardColumnOption {
   key: OptionalCardColumnKey;
@@ -720,23 +718,19 @@ export interface CardColumnOption {
 }
 
 export const CARD_OPTIONAL_COLUMNS: readonly CardColumnOption[] = [
-  { key: 'issuer', label: 'Issuer' },
   { key: 'limit', label: 'Limit' },
   { key: 'billingDays', label: 'Stmt / Due day' },
-  { key: 'renewal', label: 'Renewal' },
   { key: 'annualFee', label: 'Annual fee' },
-  { key: 'status', label: 'Status' },
+  { key: 'pdfPassword', label: 'PDF password' },
 ];
 
 export type CardColumnVisibility = Record<OptionalCardColumnKey, boolean>;
 
 export const DEFAULT_CARD_COLUMN_VISIBILITY: CardColumnVisibility = {
-  issuer: true,
   limit: true,
   billingDays: true,
-  renewal: true,
   annualFee: true,
-  status: true,
+  pdfPassword: true,
 };
 
 export const CARD_COLUMNS_STORAGE_KEY = 'wt_cc_visible_columns_v1';

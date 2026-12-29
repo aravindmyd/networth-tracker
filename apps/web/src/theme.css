@@ -3184,7 +3184,9 @@ a.upcoming-row:hover .upcoming-title {
 
 .mobile-card-foot {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border-soft);
@@ -3207,6 +3209,12 @@ a.upcoming-row:hover .upcoming-title {
   margin-top: var(--space-3);
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-soft);
+}
+
+.mobile-card-foot .mobile-card-actions {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .mobile-card-actions .action-menu-wrap {
@@ -9539,7 +9547,8 @@ a.reminder-row:hover .reminder-title {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 @media (max-width: 768px) {
@@ -12064,6 +12073,10 @@ a.reminder-row:hover .reminder-title {
   margin: 0 0 8px;
 }
 
+.cc-cards-toolbar .cc-sort-field {
+  margin-right: auto;
+}
+
 .cc-default-card-bar {
   display: flex;
   align-items: center;
@@ -12185,15 +12198,10 @@ a.reminder-row:hover .reminder-title {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
-}
-
-.cc-mobile-password-row .btn-outline {
-  min-height: 40px;
-}
-
-.cc-password-toggle {
-  width: 100%;
-  justify-content: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
 }
 
 /* Centered card-stats modal (desktop) / full-height dialog (mobile) */
@@ -12474,8 +12482,51 @@ a.reminder-row:hover .reminder-title {
 }
 
 @media (max-width: 768px) {
+  .credit-cards-page .page-head {
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .credit-cards-page .cc-header-actions {
+    gap: 8px;
+  }
+
+  .credit-cards-page .cc-month-controls {
+    gap: 6px;
+  }
+
+  .credit-cards-page .cc-month-stepper {
+    min-height: 36px;
+  }
+
+  .credit-cards-page .cc-month-select,
+  .credit-cards-page .cc-year-select,
+  .credit-cards-page .cc-current-month-btn {
+    min-height: 36px;
+  }
+
+  .credit-cards-page .cc-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .credit-cards-page .cc-summary .stat-card {
+    padding: 10px 12px;
+  }
+
+  .credit-cards-page .cc-summary .stat-card-value {
+    font-size: 18px;
+  }
+
+  .credit-cards-page .cc-carryover-notice {
+    margin-bottom: 10px;
+    padding: 9px 12px;
+  }
+
   .cc-tabs {
-    gap: 2px 12px;
+    gap: 2px 14px;
+    margin-bottom: 10px;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -12487,6 +12538,11 @@ a.reminder-row:hover .reminder-title {
   .cc-tabs .tab {
     padding: 6px 0;
     font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .credit-cards-page .cc-sort-toolbar {
+    margin-bottom: 8px;
   }
 
   .cc-month-label {
