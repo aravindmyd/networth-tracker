@@ -490,3 +490,53 @@ test('Reload without a waiting worker falls back to an immediate single reload',
     await context.close();
   }
 });
+
+test('settings detects a waiting service worker on mount and activates it via Update now', async ({
+  browser,
+}) => {
+  const context = await openSignedInContext(browser);
+  let restoreServiceWorker: (() => void) | null = null;
+  try {
+    const page = await context.newPage();
+    let loads = 0;
+    page.on('load', () => {
+      loads += 1;
+    });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await waitForServiceWorkerControl(page);
+
+    const version = 'test-settings-update-now';
+    restoreServiceWorker = setBuiltServiceWorkerVersion(version);
+    await requestServiceWorkerUpdate(page);
+    await waitForWaitingWorker(page);
+
+    // A fresh settings load has no SW_UPDATE_AVAILABLE message; it detects registration.waiting.
+    await page.goto('/settings#app-updates');
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    const section = page.locator('#app-updates');
+    await expect(section).toBeVisible();
+    await expect(section.getByRole('status')).toContainText(
+      'Update available. A new app version is ready on this device.',
+    );
+    const updateButton = section.getByRole('button', { name: 'Update now' });
+    await expect(updateButton).toBeVisible();
+
+    const loadsBeforeReload = loads;
+    await markDocument(page, '__wtSettingsUpdateMarker');
+    await updateButton.click();
+    await waitForNewDocument(page, '__wtSettingsUpdateMarker');
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(loads).toBe(loadsBeforeReload + 1);
+    expect(await activeServiceWorkerVersion(page)).toBe(version);
+
+    const newCaches = await page.evaluate(() => caches.keys());
+    expect(newCaches).toContain(`wealth-tracker-shell-${version}`);
+    await expect(page.locator('#app-updates').getByRole('button', { name: 'Update now' })).toHaveCount(0);
+    await expect(page.locator('.update-banner')).toHaveCount(0);
+  } finally {
+    restoreServiceWorker?.();
+    await context.close();
+  }
+});

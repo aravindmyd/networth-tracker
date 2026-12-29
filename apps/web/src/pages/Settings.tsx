@@ -29,6 +29,7 @@ import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput
 import { TwoFactorSection } from '../components/TwoFactorSection';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
+import { AppUpdatesCard } from '../components/AppUpdatesCard';
 import { InstallAppCard } from '../components/InstallAppCard';
 import { MembersAccessSection } from '../components/MembersAccess';
 import {
@@ -37,6 +38,7 @@ import {
   IconDownload,
   IconHistory,
   IconHome,
+  IconInfo,
   IconKey,
   IconList,
   IconLock,
@@ -111,6 +113,7 @@ const SECTION_ICONS: Record<SettingsSectionId, SettingsIcon> = {
   'change-password': IconLock,
   agent: IconKey,
   'pwa-install': IconDownload,
+  'app-updates': IconInfo,
 };
 
 function metalToValues(rate: MetalRates | null): MetalValues {
@@ -399,6 +402,7 @@ export default function SettingsPage() {
         <InstallAppCard id="pwa-install" onDismiss={() => setInstallDismissed(true)} />
       );
     }
+    if (id === 'app-updates') return <AppUpdatesCard />;
     return null;
   }
 

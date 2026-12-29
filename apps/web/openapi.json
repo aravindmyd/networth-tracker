@@ -10967,6 +10967,20 @@
         ],
         "title": "ValuationOut",
         "type": "object"
+      },
+      "VersionOut": {
+        "description": "Public application version used by the Settings update check.",
+        "properties": {
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "VersionOut",
+        "type": "object"
       }
     }
   },
@@ -19201,6 +19215,35 @@
         "tags": [
           "asset-images"
         ]
+      }
+    },
+    "/api/v1/version": {
+      "get": {
+        "description": "Public package version for the in-app update check; security middleware marks it no-store.",
+        "operationId": "get_version_api_v1_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Get Version"
       }
     },
     "/api/v1/views": {

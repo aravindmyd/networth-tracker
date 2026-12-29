@@ -80,7 +80,7 @@ test('manage family members, custom views, income and metal override', async ({ 
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Household data' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Account & security' })).toBeVisible();
-  await expect(page.locator('.settings-nav-link')).toHaveCount(11);
+  await expect(page.locator('.settings-nav-link')).toHaveCount(12);
   const profile = page.locator('.settings-profile');
   await expect(profile).toContainText(E2E_NAME);
   await expect(profile).toContainText(E2E_EMAIL);
@@ -256,6 +256,7 @@ test('desktop settings sub-nav reaches every section in one click and manages fo
     ['sessions', 'Sessions'],
     ['change-password', 'Change password'],
     ['agent', 'Agent access'],
+    ['app-updates', 'App updates'],
   ] as const;
 
   await page.goto('/settings');

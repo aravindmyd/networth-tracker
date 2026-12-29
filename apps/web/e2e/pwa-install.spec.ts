@@ -46,12 +46,10 @@ test('install card is hidden on desktop without an install prompt', async ({ pag
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.locator('.install-group')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'App' })).toHaveCount(0);
-  await expect(
-    page
-      .getByRole('navigation', { name: 'Settings sections' })
-      .getByRole('link', { name: 'Install app' }),
-  ).toHaveCount(0);
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav.getByRole('heading', { name: 'App' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'App updates' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Install app' })).toHaveCount(0);
 });
 
 test('install card is hidden when running standalone', async ({ page }) => {

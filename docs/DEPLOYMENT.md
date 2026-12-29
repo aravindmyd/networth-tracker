@@ -384,6 +384,11 @@ release from Docker Hub; set `WT_IMAGE` in `.env` to use GHCR (or another mirror
 `WT_VERSION` to pin an image release such as `0.1.0` (no leading `v`) or track development
 with `WT_VERSION=main`.
 
+Server image updates always run on the host: the browser cannot pull or update its own
+container. After the new image is healthy, open **Settings → App → App updates** and use
+**Check for updates**, then **Update now** or **Reload** to load the updated web app (and
+activate a waiting service worker if present). See [CLIENT_UPDATES.md](CLIENT_UPDATES.md).
+
 **Source build (`docker-compose.build.yml` / `just up`):**
 
 ```bash

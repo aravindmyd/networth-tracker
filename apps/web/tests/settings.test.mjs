@@ -28,6 +28,7 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
     [...ids].sort(),
     [
       'agent',
+      'app-updates',
       'change-password',
       'expense-categories',
       'household',
@@ -54,13 +55,15 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   assert.equal(settingsSectionById('owners')?.label, 'Family members');
   assert.equal(settingsSectionById('import-export')?.label, 'Import & export');
   assert.equal(settingsSectionById('pwa-install')?.label, 'Install app');
+  assert.equal(settingsSectionById('app-updates')?.label, 'App updates');
+  assert.equal(settingsSectionById('app-updates')?.action, 'Check for updates');
   assert.equal(settingsSectionById('missing'), undefined);
   assert.equal(settingsSectionById(''), undefined);
   assert.ok(settingsSectionsByGroup('household-data').some((s) => s.id === 'import-export'));
   assert.ok(settingsSectionsByGroup('account-security').some((s) => s.id === 'change-password'));
   assert.deepEqual(
     settingsSectionsByGroup('app').map((section) => section.label),
-    ['Install app'],
+    ['Install app', 'App updates'],
   );
   assert.deepEqual(
     settingsSectionsByGroup('household-data').map((section) => section.label),
@@ -89,6 +92,7 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   assert.equal(resolveSettingsSectionId('owners'), 'owners');
   assert.equal(resolveSettingsSectionId('#unknown'), 'household');
   assert.equal(resolveSettingsSectionId('#pwa-install'), 'pwa-install');
+  assert.equal(resolveSettingsSectionId('#app-updates'), 'app-updates');
   assert.equal(resolveSettingsSectionId('#expense-categories'), 'expense-categories');
   assert.equal(settingsSectionById('expense-categories')?.label, 'Expense categories');
 });
@@ -119,6 +123,10 @@ test('settings search filters sections by label, summary, action and group', () 
   assert.deepEqual(
     filterSettingsSections('install').map((section) => section.id),
     ['pwa-install'],
+  );
+  assert.deepEqual(
+    filterSettingsSections('server version').map((section) => section.id),
+    ['app-updates'],
   );
 });
 

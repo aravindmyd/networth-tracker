@@ -10,6 +10,10 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
 - **Content type:** JSON for normal endpoints; CSV import endpoints take raw CSV with
   `Content-Type: text/csv; charset=utf-8`. Money is integer **paise**; dates are ISO
   `YYYY-MM-DD`; months are `YYYY-MM`.
+- **Public version endpoint:** `GET /api/v1/version` returns `{"version": "<package version>"}`
+  without authentication (still `Cache-Control: no-store` and normal security/request-id
+  headers). The Settings **App updates** section uses it for the in-app update check; it never
+  updates the server container. See [CLIENT_UPDATES.md](CLIENT_UPDATES.md).
 - **Auth:** browser session cookie `wt_session` (`HttpOnly`) set by register/login (and
   invite acceptance; invite links use the URL fragment `/accept-invite#token=…` so the token
   is never sent in HTTP requests or proxy access logs). Every unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) from a

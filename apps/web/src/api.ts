@@ -610,6 +610,8 @@ function documentBasePath(kind: DocumentEntityKind, entityId: number): string {
 // --- Endpoints ---
 
 export const api = {
+  version: () => request<OpenApi.VersionOut>('/version'),
+
   // Auth
   me: () => request<AuthOut>('/auth/me'),
   login: (body: OpenApi.LoginRequest) =>
