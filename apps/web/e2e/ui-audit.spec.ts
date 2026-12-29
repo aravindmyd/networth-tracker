@@ -47,6 +47,7 @@ test('capture UI audit screenshots across key routes at 1440px and 390px', async
     { slug: 'loan-detail-overview', path: `/loans/${loan.id}` },
     { slug: 'insurance', path: '/insurance' },
     { slug: 'businesses', path: '/businesses' },
+    { slug: 'goals', path: '/goals' },
     { slug: 'history', path: '/history' },
     { slug: 'activity', path: '/history?tab=activity' },
     { slug: 'notifications', path: '/notifications' },

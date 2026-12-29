@@ -97,22 +97,30 @@ For each goal evaluated on reference date `today` (in the household's configured
 ## 5. UI layout (aligned with `docs/DESIGN_GUIDE.md`)
 
 - **Sidebar:** Add `Goals` (`/goals`) inside the **`Wealth`** sidebar group (after `Businesses`), and add `Add goal` to the mobile quick-add sheet (`QUICK_ADD_ITEMS` -> `/goals?new=1`).
-- **Header:**
-  - Title `Goals`, subtitle `<Scope> · N active goals`.
-  - Status filter pills: `Active` | `Achieved` | `Paused` | `Archived` (default `Active`).
-  - Primary button `+ Add goal`.
-- **Summary cards (4 top-aligned `StatCard`s):**
-  1. `Target corpus` (blue; hint: `N active goals`)
-  2. `Funded` (green; `%` of target corpus)
-  3. `Remaining gap` (amber if `> 0`, green if `0`)
-  4. `Required / month` (blue; hint: `Simple monthly pace`)
-- **Goal list / cards:**
-  - Each row or card displays: goal name, optional owner chip, target date / `N mo left` (or `Past due` badge), linked assets/categories summary chips, horizontal **progress bar** (`0..100%` visual fill with exact `%` label), `Funded / Target` (`formatInr`), `Required / mo`, and row actions (`Edit`, `Remove`).
-  - Clicking `Remove` opens an inline **`ConfirmPanel`** before calling `DELETE /api/v1/goals/{id}`.
-- **Add / Edit goal sheet (`Sheet`):**
-  - Fields: `Name`, `Target amount`, `Target date` (optional), `Owner` (household members or `Shared`), `Status`, `Notes`.
-  - Links editor: add/remove rows choosing either a specific `Asset` or a `Category`, each with an `Allocation %` input (default `100%`). Shows inline validation if an asset exceeds `100%` across active goals.
-- **Empty state:** Clear `EmptyState` inviting the user to create their first goal with a `+ Add goal` action.
+- **Header:** Shared `PageHead` with title `Goals`, subtitle `<Scope> · N active goals`, and the primary `Add goal` button (`IconPlus`, focus-return target for the add sheet).
+- **Summary cards (4 top-aligned `StatCard`s in `.summary-cards summary-cards-4 goal-summary`):**
+  1. `Target corpus` (blue; value `formatInrSummary`, hint `N active goal(s)`, singular aware).
+  2. `Funded` (green; hint `<pct>% of target`).
+  3. `Remaining gap` (amber when `> 0`, green when `0`; hint `Across active goals` or `All targets funded`).
+  4. `Required / month` (blue; hint `Simple monthly pace`).
+  - Before summary data resolves, values show `…` with a hint of `Loading…`; if the summary request fails while the list succeeds, values show `…` with a hint of `Not available` so the list remains usable and zero values never flash.
+- **Status filter pills:** `Active` | `Achieved` | `Paused` | `Archived` (default `Active`) in a `.goal-filters` row below the summary cards. The pills use the shared `.pills`/`.pill` styles, wrap at narrow widths and keep 40px mobile targets.
+- **Overlap warning:** When the API returns `overlapping_asset_ids`, a `.notice notice-warn goal-overlap-notice` message appears after the filters and before the list. The warning explains the issue in text and uses the warning border, soft fill and text tokens.
+- **Goal list / cards:** A single-column stacked list (`ul.goal-list` with `article.goal-card` items) ordered by priority/sort order. Each card shows:
+  - Header: goal name (`h2`), owner or `Shared household` with icon, `Target <short date>` or `No target date` with icon, status pill (`Active`, `Achieved`, `Paused`, `Archived`), optional `Past due` pill, and 40x40 Edit and Remove icon buttons with accessible names that include the goal name.
+  - Progress: exact funded and target amounts (`Money` + `formatInr`), exact `% funded` text (including over-100%), and an 8px progress meter clamped to 0..100 for width with `role="progressbar"` and exact `aria-valuetext`.
+  - Metrics: `Remaining` (`Fully funded` in positive tone when zero), `Required / month` (`None` or `Not set` when unavailable), and `Time left` (`No deadline`, `0 months left` for past due, or `N months left`).
+  - Links footer: `Funded by` followed by asset or category chips with allocation percentages. Category links use title-case labels, missing assets read `Inactive or unavailable asset`, long names wrap inside chips, and goals without links show `Not linked to any assets yet`.
+- **States:** Initial load shows only `Loading goals…`; initial failure shows `ErrorBlock` with `Try again` (reloads both list and summary). Once loaded, summary cards and filters stay visible while a tab switch loads or errors; filtered empty states use a `.card.empty-card` wrapper and only the active tab offers the primary `Add goal` action. Other tabs offer `Show active goals`.
+- **Add / Edit goal sheet (`FormSheet` side sheet, `.goal-form`):** Fields use `.form-grid`: `Name` (full width), `Target amount (₹)`, `Target date`, `Owner` (active members plus an inactive fallback when editing an existing inactive owner), `Status`, and full-width `Notes`. Field-level validation lives in `apps/web/src/goals.ts` and covers required name, positive target amount, link target selection, whole-number allocation from 1 to 100 and duplicate link rows. Inline errors render under each field with `aria-invalid` and `aria-describedby`; `FormErrorSummary` shows a compact count or the server error, focus moves to the first invalid field, and server errors keep the sheet open with entered values retained.
+- **Funding links editor:** A labelled `Funding links` section with a hint, `Add link` button (disabled when no active assets exist) and one row per link (`Type`, `Asset` or `Category`, `Allocation %`, remove button). Desktop rows use a `96px minmax(0, 1fr) 88px 40px` grid with the remove button aligned to the input top; at `<= 560px` rows stack Type and Target full width with Allocation and Remove sharing the last row. Changing type resets that row's target and clears its target error.
+- **Remove confirmation:** Inline danger `ConfirmPanel` (`Remove this goal?`) with `Remove goal` and `Cancel`. Escape restores focus to the Remove trigger; a successful removal focuses the first remaining goal Edit button, or the header `Add goal` button when the list is empty.
+- **Responsive rules:**
+  - `<= 1024px`: summary cards use 2x2 columns (shared `.summary-cards-4` rule).
+  - `<= 768px`: summary labels keep a two-line min-height so values share a baseline; form grid fields stack to one column; card metrics stay 3 columns.
+  - `<= 560px`: funding link rows stack to two columns and three visual rows; `Add link` becomes full width.
+  - `<= 520px`: filter spacing tightens, card names use 16px, and metrics use 2 columns with `Time left` spanning full width.
+  - Reduced-motion preference disables progress and icon button transitions.
 
 ## 6. API routes
 

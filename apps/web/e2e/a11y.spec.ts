@@ -213,7 +213,7 @@ test('summary money values and labels never clip at 1440 to 390px', async ({ pag
   try {
     for (const width of [1440, 1050, 1044, 1030, 1025, 1024, 768, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const path of ['/', '/assets', '/loans', `/assets/${asset.id}`, `/loans/${loan.id}`]) {
+      for (const path of ['/', '/assets', '/loans', '/goals', `/assets/${asset.id}`, `/loans/${loan.id}`]) {
         await page.goto(path);
         await expect(page.getByRole('heading').first()).toBeVisible();
         await expect(page.locator('.stat-card-value, .detail-big').first()).toBeVisible();
