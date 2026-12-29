@@ -302,7 +302,7 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   await headerButton('Card').click();
   await expect(headerCell('Card')).toHaveAttribute('aria-sort', 'ascending');
   await expect(headerButton('Card')).toContainText('▲');
-  await expect(headerCell('Stmt date')).toHaveAttribute('aria-sort', 'none');
+  await expect(headerCell('Statement')).toHaveAttribute('aria-sort', 'none');
   expect(await ourOrder()).toEqual([
     nameFor('Alpha'),
     nameFor('Bravo'),
@@ -319,9 +319,9 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
     nameFor('Alpha'),
   ]);
 
-  // Sort by Stmt date.
-  await headerButton('Stmt date').click();
-  await expect(headerCell('Stmt date')).toHaveAttribute('aria-sort', 'ascending');
+  // Sort by Statement date.
+  await headerButton('Statement').click();
+  await expect(headerCell('Statement')).toHaveAttribute('aria-sort', 'ascending');
   await expect(headerCell('Card')).toHaveAttribute('aria-sort', 'none');
   expect(await ourOrder()).toEqual([
     nameFor('Delta'),
@@ -329,8 +329,8 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
     nameFor('Alpha'),
     nameFor('Charlie'),
   ]);
-  await headerButton('Stmt date').click();
-  await expect(headerCell('Stmt date')).toHaveAttribute('aria-sort', 'descending');
+  await headerButton('Statement').click();
+  await expect(headerCell('Statement')).toHaveAttribute('aria-sort', 'descending');
   expect(await ourOrder()).toEqual([
     nameFor('Charlie'),
     nameFor('Alpha'),
@@ -377,32 +377,26 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   // Due date urgency: urgent red styling for unpaid/partial < 7 days, never for paid.
   const rowFor = (token: string) =>
     table.locator('tbody tr').filter({ hasText: nameFor(token) });
-  const bravoDueCell = rowFor('Bravo').locator('td').nth(2);
+  const bravoDueCell = rowFor('Bravo').locator('td').nth(1);
   await expect(bravoDueCell).toContainText('Due in 3 days');
   await expect(bravoDueCell).toContainText(/\d{1,2} [A-Z][a-z]{2} \d{4}/);
   await expect(bravoDueCell.locator('div.cc-due-urgent').first()).toHaveCSS(
     'color',
     'rgb(184, 50, 50)',
   );
-  const deltaDueCell = rowFor('Delta').locator('td').nth(2);
+  const deltaDueCell = rowFor('Delta').locator('td').nth(1);
   await expect(deltaDueCell).toContainText('Overdue by 2 days');
   await expect(deltaDueCell.locator('div.cc-due-urgent').first()).toBeVisible();
-  const alphaDueCell = rowFor('Alpha').locator('td').nth(2);
+  const alphaDueCell = rowFor('Alpha').locator('td').nth(1);
   await expect(alphaDueCell).toContainText('Due in 10 days');
   await expect(alphaDueCell.locator('.cc-due-urgent')).toHaveCount(0);
-  const charlieDueCell = rowFor('Charlie').locator('td').nth(2);
+  const charlieDueCell = rowFor('Charlie').locator('td').nth(1);
   await expect(charlieDueCell).toContainText(shortDate(charlieDue));
   await expect(charlieDueCell.locator('.cc-due-urgent')).toHaveCount(0);
 
-  // Card name opens the redesigned stats modal on Spending history by default.
+  // Card name opens the redesigned stats modal directly (no duplicate icon button).
   const alphaButton = table.getByRole('button', { name: nameFor('Alpha'), exact: true });
-  const alphaStatsButton = table.getByRole('button', {
-    name: `View stats for ${nameFor('Alpha')}`,
-  });
-  await expect(alphaStatsButton).toBeVisible();
-  const alphaStatsBox = await alphaStatsButton.boundingBox();
-  expect(alphaStatsBox?.width ?? 0).toBeGreaterThanOrEqual(40);
-  expect(alphaStatsBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await expect(table.getByRole('button', { name: `View stats for ${nameFor('Alpha')}` })).toHaveCount(0);
   await alphaButton.click();
   const statsDialog = page.getByRole('dialog', { name: nameFor('Alpha') });
   await expect(statsDialog).toBeVisible();
@@ -515,30 +509,9 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
     nameFor('Delta'),
   ]);
 
-  // Status sort toggles direction; all active cards tie on Active and sort by name.
-  await allHeaderButton('Status').click();
-  await expect(allHeaderCell('Status')).toHaveAttribute('aria-sort', 'ascending');
-  await expect(allHeaderCell('Stmt / Due day')).toHaveAttribute('aria-sort', 'none');
-  await expect(allHeaderButton('Status')).toContainText('▲');
-  expect(await allOrder()).toEqual([
-    nameFor('Alpha'),
-    nameFor('Bravo'),
-    nameFor('Charlie'),
-    nameFor('Delta'),
-  ]);
-  await allHeaderButton('Status').click();
-  await expect(allHeaderCell('Status')).toHaveAttribute('aria-sort', 'descending');
-  await expect(allHeaderButton('Status')).toContainText('▼');
-  expect(await allOrder()).toEqual([
-    nameFor('Delta'),
-    nameFor('Charlie'),
-    nameFor('Bravo'),
-    nameFor('Alpha'),
-  ]);
-
   // Clear sort returns to the default card order on desktop too.
   await page.getByRole('button', { name: 'Clear sort' }).click();
-  await expect(allHeaderCell('Status')).toHaveAttribute('aria-sort', 'none');
+  await expect(allHeaderCell('Stmt / Due day')).toHaveAttribute('aria-sort', 'none');
   expect(await allOrder()).toEqual([
     nameFor('Alpha'),
     nameFor('Bravo'),
@@ -553,7 +526,7 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
 
   // Mobile urgency styling and stats sheet from a mobile card name.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: /^Bills due \(/ }).click();
+  await page.getByRole('button', { name: /^Bills \(/ }).click();
   const mobileList = page.locator('ul.mobile-card-list');
   await expect(mobileList).toBeVisible();
   const mobileBravo = mobileList.locator('li.mobile-card').filter({ hasText: nameFor('Bravo') });
@@ -1193,7 +1166,8 @@ test('visible Edit card actions update cards from All cards and Closed on deskto
   await assertNoHorizontalOverflow(page, 'edit card all cards desktop');
 
   const statsButton = row.getByRole('button', {
-    name: `View stats for ${accessibleName}`,
+    name: accessibleName,
+    exact: true,
   });
   await statsButton.click();
   const statsDialog = page.getByRole('dialog', { name: accessibleName });
@@ -1308,7 +1282,8 @@ test('edit card from the stats modal updates details and restores focus on deskt
   const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
   const row = allCardsRegion.locator('tbody tr').filter({ hasText: cardName });
   const statsTrigger = row.getByRole('button', {
-    name: `View stats for ${accessibleName}`,
+    name: accessibleName,
+    exact: true,
   });
   await statsTrigger.click();
   let statsDialog = page.getByRole('dialog', { name: accessibleName });
@@ -1382,7 +1357,8 @@ test('edit card from the stats modal updates details and restores focus on deskt
     .filter({ hasText: cardName });
   await expect(mobileCard).toBeVisible();
   const mobileStatsTrigger = mobileCard.getByRole('button', {
-    name: `View stats for ${accessibleName}`,
+    name: accessibleName,
+    exact: true,
   });
   await mobileStatsTrigger.click();
   let mobileStatsDialog = page.getByRole('dialog', { name: accessibleName });
@@ -1491,7 +1467,7 @@ test('card edit status changes and stats waiver removal restore focus after refr
   const waiverRegion = page.getByRole('region', { name: 'Annual fee waiver progress' });
   const waiverRow = waiverRegion.locator('tbody tr').filter({ hasText: cardName });
   await expect(waiverRow).toBeVisible();
-  await waiverRow.getByRole('button', { name: `View stats for ${cardName}` }).click();
+  await waiverRow.getByRole('button', { name: cardName, exact: true }).click();
   const statsDialog = page.getByRole('dialog', { name: cardName });
   await expect(statsDialog).toBeVisible();
   await statsDialog
@@ -1545,7 +1521,7 @@ test('closed card stats history and totals stop at the closure month', async ({ 
   await expect(closedRow).toBeVisible();
   await expect(closedRow).toContainText(closedLabel);
   await closedRow
-    .getByRole('button', { name: `View stats for ${cardName}` })
+    .getByRole('button', { name: cardName, exact: true })
     .click();
   const dialog = page.getByRole('dialog', { name: cardName });
   await expect(dialog).toBeVisible();
@@ -1566,7 +1542,7 @@ test('closed card stats history and totals stop at the closure month', async ({ 
     .filter({ hasText: cardName });
   await expect(mobileRow).toBeVisible();
   await expect(mobileRow).toContainText(E2E_NAME);
-  await mobileRow.getByRole('button', { name: `View stats for ${cardName}` }).click();
+  await mobileRow.getByRole('button', { name: cardName, exact: true }).click();
   const mobileDialog = page.getByRole('dialog', { name: cardName });
   await expect(mobileDialog).toBeVisible();
   const mobileHistoryRows = mobileDialog.locator('.cc-history-list li');
@@ -1910,13 +1886,7 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
   const nameButton = row.getByRole('button', { name: accessibleName, exact: true });
   await expect(nameButton).toBeVisible();
   await expect(nameButton).toContainText('••4821');
-  const statsButton = row.getByRole('button', {
-    name: `View stats for ${accessibleName}`,
-  });
-  await expect(statsButton).toBeVisible();
-  const statsBox = await statsButton.boundingBox();
-  expect(statsBox?.width ?? 0).toBeGreaterThanOrEqual(40);
-  expect(statsBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  const statsButton = nameButton;
 
   await row.getByRole('button', { name: `Actions for ${cardName}` }).click();
   await expect(page.getByRole('menuitem', { name: 'View stats' })).toBeVisible();
@@ -1994,7 +1964,7 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
     .locator('tbody tr')
     .filter({ hasText: cardName })
     .filter({ hasNotText: 'Carried over' })
-    .getByRole('button', { name: `View stats for ${accessibleName}` });
+    .getByRole('button', { name: accessibleName, exact: true });
   await expect(selectedMonthTrigger).toBeVisible();
   await expect(selectedMonthTrigger).toBeFocused();
   await page.getByRole('button', { name: 'Next month' }).click();
@@ -2057,7 +2027,7 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
   const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
   const emptyRow = allCardsRegion.locator('tbody tr').filter({ hasText: emptyCardName });
   await emptyRow
-    .getByRole('button', { name: `View stats for ${emptyCardName}` })
+    .getByRole('button', { name: emptyCardName, exact: true })
     .click();
   const emptyDialog = page.getByRole('dialog', { name: emptyCardName });
   await expect(emptyDialog).toBeVisible();
@@ -2068,7 +2038,7 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
 
   // Mobile: four page tabs on one row, full-height stats dialog and reset state.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: /^Bills due \(/ }).click();
+  await page.getByRole('button', { name: /^Bills \(/ }).click();
   const pageTabs = page.locator('.cc-tabs .tab');
   const pageTabBoxes = await pageTabs.evaluateAll((nodes) =>
     nodes.map((node) => {
@@ -2092,7 +2062,8 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
   await expect(mobileRow).toBeVisible();
   await expect(mobileRow).toContainText(formatInr(600_000));
   const mobileStatsButton = mobileRow.getByRole('button', {
-    name: `View stats for ${accessibleName}`,
+    name: accessibleName,
+    exact: true,
   });
   await mobileStatsButton.click();
   const mobileDialog = page.getByRole('dialog', { name: accessibleName });
@@ -2143,31 +2114,24 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
   await expect(mobileDialog).toHaveCount(0);
   await expect(mobileStatsButton).toBeFocused();
 
-  // Mobile All cards keeps the status pill, shows owner, and has a separate 40px password control.
-  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  // Mobile All cards moves password reveal into the row menu and omits redundant Active pill.
+  await page.getByRole('button', { name: /^Cards \(/ }).click();
   const mobileCardsList = page.locator('ul.mobile-card-list');
   const mobileCard = mobileCardsList.locator('li.mobile-card').filter({ hasText: cardName });
   await expect(mobileCard).toBeVisible();
   await expect(mobileCard).toContainText(E2E_NAME);
-  await expect(mobileCard.locator('.cc-mobile-status .status-pill')).toContainText('Active');
-  const passwordButton = mobileCard.getByRole('button', {
-    name: `Reveal PDF password for ${cardName}`,
-  });
-  await expect(passwordButton).toBeVisible();
-  const passwordBox = await passwordButton.boundingBox();
-  expect(passwordBox?.height ?? 0).toBeGreaterThanOrEqual(40);
-  await passwordButton.click();
+  await expect(mobileCard.locator('.cc-mobile-status .status-pill')).toHaveCount(0);
+  await mobileCard.getByRole('button', { name: `Actions for ${cardName}` }).click();
+  await page.getByRole('menuitem', { name: 'Reveal PDF password' }).click();
   await expect(mobileCard).toContainText('secret123');
-  await expect(mobileCard.locator('.cc-mobile-status .status-pill')).toContainText('Active');
   const hideButton = mobileCard.getByRole('button', {
     name: `Hide PDF password for ${cardName}`,
   });
-  const hideBox = await hideButton.boundingBox();
-  expect(hideBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await expect(hideButton).toBeVisible();
   await hideButton.click();
 
   // Mobile sort control includes Urgency default and can reset to it.
-  await page.getByRole('button', { name: /^Bills due \(/ }).click();
+  await page.getByRole('button', { name: /^Bills \(/ }).click();
   const billSort = page.locator('#cc-bill-sort');
   await expect(billSort).toBeVisible();
   await expect(billSort).toHaveValue('urgency');
@@ -2398,19 +2362,18 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
   const table = region.locator('table');
   await expect(table).toBeVisible();
 
-  // Middle Edit card placement: second column right after Card, Actions stays last.
+  // Streamlined 6-column All cards table: Card, Limit, Stmt / Due day, Annual fee, PDF password, Actions.
   const headers = table.locator('thead th');
+  await expect(headers).toHaveCount(6);
   await expect(headers.nth(0)).toContainText('Card');
-  await expect(headers.nth(1)).toHaveText('Edit');
   await expect(headers.last()).toHaveText('Actions');
   const alphaRow = table.locator('tbody tr').filter({ hasText: alpha.name });
-  await expect(
-    alphaRow.locator('td').nth(1).getByRole('button', { name: `Edit card ${alpha.name}` }),
-  ).toBeVisible();
+  await expect(alphaRow.locator('td').nth(0)).toContainText('SBI Card');
+  await expect(alphaRow.locator('td').nth(3)).toContainText('Renews Nov');
   await expect(alphaRow.locator('td.cell-actions')).toHaveCSS('display', 'table-cell');
   await expect(
     alphaRow.locator('td.cell-actions').getByRole('button', { name: `Edit card ${alpha.name}` }),
-  ).toHaveCount(0);
+  ).toBeVisible();
 
   const ourOrder = async () =>
     (await table.locator('tbody .cc-card-name-btn').allTextContents())
@@ -2420,10 +2383,10 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
     table.locator('thead').getByRole('button', { name: label, exact: true });
   const headerCell = (label: string) =>
     table.locator('thead th').filter({ hasText: label });
+  const desktopSort = page.locator('#cc-card-sort-desktop');
 
-  // Sort by Issuer, Limit, Renewal, Annual fee.
-  await headerButton('Issuer').click();
-  await expect(headerCell('Issuer')).toHaveAttribute('aria-sort', 'ascending');
+  // Sort by Issuer and Renewal via desktop sort control, Limit and Annual fee via headers.
+  await desktopSort.selectOption('issuer:asc');
   expect(await ourOrder()).toEqual([bravo.name, charlie.name, alpha.name]);
 
   await headerButton('Limit').click();
@@ -2433,8 +2396,7 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
   await expect(headerCell('Limit')).toHaveAttribute('aria-sort', 'descending');
   expect(await ourOrder()).toEqual([bravo.name, charlie.name, alpha.name]);
 
-  await headerButton('Renewal').click();
-  await expect(headerCell('Renewal')).toHaveAttribute('aria-sort', 'ascending');
+  await desktopSort.selectOption('renewal:asc');
   expect(await ourOrder()).toEqual([bravo.name, charlie.name, alpha.name]);
 
   await headerButton('Annual fee').click();
@@ -2444,31 +2406,31 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
   await expect(headerCell('Annual fee')).toHaveAttribute('aria-sort', 'descending');
   expect(await ourOrder()).toEqual([bravo.name, alpha.name, charlie.name]);
 
-  // Column visibility toggle hides optional columns and persists across reload.
-  const columnsBtn = page.getByRole('button', { name: 'Columns', exact: true });
+  // Column visibility toggle hides optional columns (including PDF password) and persists across reload.
+  const columnsBtn = page.getByRole('button', { name: /^Columns \(/ });
   await columnsBtn.click();
   const popover = page.getByRole('group', { name: 'Toggle table columns' });
   await expect(popover).toBeVisible();
-  await popover.getByLabel('Renewal').uncheck();
   await popover.getByLabel('Annual fee').uncheck();
+  await popover.getByLabel('PDF password').uncheck();
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
   await expect(columnsBtn).toBeFocused();
-  await expect(headerCell('Renewal')).toHaveCount(0);
   await expect(headerCell('Annual fee')).toHaveCount(0);
+  await expect(headerCell('PDF password')).toHaveCount(0);
   await expect(headerCell('Card')).toHaveCount(1);
   await expect(headerCell('Actions')).toHaveCount(1);
 
   await page.reload();
   await page.getByRole('button', { name: /^All cards \(/ }).click();
-  await expect(headerCell('Renewal')).toHaveCount(0);
   await expect(headerCell('Annual fee')).toHaveCount(0);
+  await expect(headerCell('PDF password')).toHaveCount(0);
 
   // Restore all columns via Show all.
   await columnsBtn.click();
   await popover.getByRole('button', { name: 'Show all' }).click();
-  await expect(headerCell('Renewal')).toHaveCount(1);
   await expect(headerCell('Annual fee')).toHaveCount(1);
+  await expect(headerCell('PDF password')).toHaveCount(1);
   await page.keyboard.press('Escape');
 
   // Global Show passwords / Hide passwords toggle reveals and clears all passwords safely.
@@ -2495,20 +2457,20 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
 
   await assertNoHorizontalOverflow(page, 'all cards batch b desktop');
 
-  // Closed table also places Edit card in the middle column.
+  // Closed table keeps Edit card inline inside Actions alongside the menu.
   await page.getByRole('button', { name: /^Closed \(/ }).click();
   const closedRegion = page.getByRole('region', { name: 'Closed credit cards' });
   const closedTable = closedRegion.locator('table');
-  await expect(closedTable.locator('thead th').nth(1)).toHaveText('Edit');
+  await expect(closedTable.locator('thead th')).toHaveCount(4);
   const closedRow = closedTable.locator('tbody tr').filter({ hasText: closedCard.name });
   await expect(
-    closedRow.locator('td').nth(1).getByRole('button', { name: `Edit card ${closedCard.name}` }),
+    closedRow.locator('td.cell-actions').getByRole('button', { name: `Edit card ${closedCard.name}` }),
   ).toBeVisible();
   await expect(closedRow.locator('td.cell-actions')).toHaveCSS('display', 'table-cell');
 
   // Mobile: sort select supports new options, global password toggle works, no overflow.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  await page.getByRole('button', { name: /^Cards \(/ }).click();
   const mobileSort = page.locator('#cc-card-sort');
   await mobileSort.selectOption('annualFee:desc');
   const mobileOrder = async () =>
@@ -2552,7 +2514,8 @@ for (const viewport of [
     });
 
     await page.goto('/credit-cards');
-    await page.getByRole('button', { name: /^All cards \(/ }).click();
+    const allCardsTabLabel = viewport.width <= 768 ? /^Cards \(/ : /^All cards \(/;
+    await page.getByRole('button', { name: allCardsTabLabel }).click();
 
     const defaultSelect = page.locator('#cc-default-card');
     await expect(defaultSelect).toBeVisible();

@@ -747,15 +747,19 @@ test('cardSortFromOption and CARD_SORT_OPTIONS support issuer, limit, renewal an
 });
 
 test('card column visibility persistence helpers handle valid, partial, corrupt and throwing storage', () => {
-  assert.equal(CARD_OPTIONAL_COLUMNS.length, 6);
+  assert.equal(CARD_OPTIONAL_COLUMNS.length, 4);
+  assert.deepEqual(
+    CARD_OPTIONAL_COLUMNS.map((column) => column.key),
+    ['limit', 'billingDays', 'annualFee', 'pdfPassword'],
+  );
   assert.deepEqual(parseCardColumnVisibility(null), DEFAULT_CARD_COLUMN_VISIBILITY);
   assert.deepEqual(parseCardColumnVisibility('not-json'), DEFAULT_CARD_COLUMN_VISIBILITY);
   assert.deepEqual(parseCardColumnVisibility('[]'), DEFAULT_CARD_COLUMN_VISIBILITY);
   assert.deepEqual(
-    parseCardColumnVisibility(JSON.stringify({ issuer: false, limit: 'bad', extra: false })),
+    parseCardColumnVisibility(JSON.stringify({ pdfPassword: false, limit: 'bad', issuer: false, extra: false })),
     {
       ...DEFAULT_CARD_COLUMN_VISIBILITY,
-      issuer: false,
+      pdfPassword: false,
     },
   );
 
@@ -764,7 +768,7 @@ test('card column visibility persistence helpers handle valid, partial, corrupt 
     getItem: (key) => (backing.has(key) ? backing.get(key) : null),
     setItem: (key, value) => backing.set(key, value),
   };
-  const updated = { ...DEFAULT_CARD_COLUMN_VISIBILITY, renewal: false, annualFee: false };
+  const updated = { ...DEFAULT_CARD_COLUMN_VISIBILITY, annualFee: false, pdfPassword: false };
   saveCardColumnVisibility(updated, mockStorage);
   assert.ok(backing.has(CARD_COLUMNS_STORAGE_KEY));
   assert.deepEqual(loadCardColumnVisibility(mockStorage), updated);
