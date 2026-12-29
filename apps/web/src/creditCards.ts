@@ -90,6 +90,60 @@ export function isValidBillingMonth(value: string): boolean {
   return BILLING_MONTH_RE.test(value);
 }
 
+const YEAR_PART_RE = /^\d{4}$/;
+const MONTH_PART_RE = /^(0[1-9]|1[0-2])$/;
+
+/**
+ * Sorted list of selectable billing years covering at least
+ * `min(2020, currentYear - 5, selectedYear)` through
+ * `max(currentYear + 2, selectedYear)` plus any years present in loaded bills.
+ */
+export function billingYearOptions(
+  currentMonth: string,
+  selectedMonth: string,
+  bills: readonly Pick<CreditCardBill, 'billing_month'>[] = [],
+): number[] {
+  const currentYear = Number(currentMonth.slice(0, 4));
+  const fallbackYear = Number.isInteger(currentYear) && currentYear > 0
+    ? currentYear
+    : new Date().getFullYear();
+  const parsedSelected = Number(selectedMonth.slice(0, 4));
+  const selectedYear = Number.isInteger(parsedSelected) && parsedSelected > 0
+    ? parsedSelected
+    : fallbackYear;
+
+  const minYear = Math.min(2020, fallbackYear - 5, selectedYear);
+  const maxYear = Math.max(fallbackYear + 2, selectedYear);
+
+  const years = new Set<number>();
+  for (let year = minYear; year <= maxYear; year += 1) {
+    years.add(year);
+  }
+  for (const bill of bills) {
+    const billYearRaw = bill.billing_month.slice(0, 4);
+    if (!YEAR_PART_RE.test(billYearRaw)) continue;
+    const billYear = Number(billYearRaw);
+    if (billYear > 0) years.add(billYear);
+  }
+  return [...years].sort((a, b) => a - b);
+}
+
+/** Update either the "year" ("YYYY") or "month" ("01".."12") part of a "YYYY-MM" string. */
+export function setBillingMonthPart(
+  billingMonth: string,
+  part: 'month' | 'year',
+  value: string,
+): string {
+  if (!isValidBillingMonth(billingMonth)) return billingMonth;
+  const [year, month] = billingMonth.split('-');
+  if (part === 'month') {
+    if (!MONTH_PART_RE.test(value)) return billingMonth;
+    return `${year}-${value}`;
+  }
+  if (!YEAR_PART_RE.test(value)) return billingMonth;
+  return `${value}-${month}`;
+}
+
 /**
  * Whether a card should appear in a month-scoped billing view ("YYYY-MM").
  * Active cards are always visible. Closed cards with a recorded `closed_on` date
@@ -653,12 +707,10 @@ export function cardSortFromOption(value: string): SortState<CardSortKey> | null
 }
 
 export type OptionalCardColumnKey =
-  | 'issuer'
   | 'limit'
   | 'billingDays'
-  | 'renewal'
   | 'annualFee'
-  | 'status';
+  | 'pdfPassword';
 
 export interface CardColumnOption {
   key: OptionalCardColumnKey;
@@ -666,23 +718,19 @@ export interface CardColumnOption {
 }
 
 export const CARD_OPTIONAL_COLUMNS: readonly CardColumnOption[] = [
-  { key: 'issuer', label: 'Issuer' },
   { key: 'limit', label: 'Limit' },
   { key: 'billingDays', label: 'Stmt / Due day' },
-  { key: 'renewal', label: 'Renewal' },
   { key: 'annualFee', label: 'Annual fee' },
-  { key: 'status', label: 'Status' },
+  { key: 'pdfPassword', label: 'PDF password' },
 ];
 
 export type CardColumnVisibility = Record<OptionalCardColumnKey, boolean>;
 
 export const DEFAULT_CARD_COLUMN_VISIBILITY: CardColumnVisibility = {
-  issuer: true,
   limit: true,
   billingDays: true,
-  renewal: true,
   annualFee: true,
-  status: true,
+  pdfPassword: true,
 };
 
 export const CARD_COLUMNS_STORAGE_KEY = 'wt_cc_visible_columns_v1';
