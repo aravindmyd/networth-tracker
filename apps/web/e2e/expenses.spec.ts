@@ -56,7 +56,7 @@ async function openAddExpenseDialog(page: import('@playwright/test').Page) {
   const isMobile = Boolean(viewport && viewport.width <= 768);
   const addButton = isMobile
     ? page.locator('.exp-fab')
-    : page.locator('.exp-day-add');
+    : page.locator('.exp-head-add');
   await addButton.click();
   const dialog = page.getByRole('dialog', { name: 'Add expense' });
   await expect(dialog).toBeVisible();
@@ -136,3 +136,52 @@ for (const viewport of [
     await assertNoHorizontalOverflow(page, `expenses auto-categorize ${viewport.name}`);
   });
 }
+
+test('mobile expenses calendar shows short month label, keeps FAB clear of day cells, and clears days 28-31 on scroll', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/expenses');
+  await expect(page.getByRole('heading', { name: 'Spending calendar' })).toBeVisible();
+
+  // Short month label is visible and not ellipsized/clipped.
+  const shortMonth = page.locator('.exp-calendar-toolbar .exp-month-label-short');
+  await expect(shortMonth).toBeVisible();
+  await expect(shortMonth).toHaveText(/^[A-Z][a-z]{2} \d{4}$/);
+  const labelClipped = await page
+    .locator('.exp-calendar-toolbar .exp-month-label')
+    .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+  expect(labelClipped).toBe(false);
+
+  // FAB stays inside the day tray header and does not overlap any calendar cell.
+  const fabBox = await page.locator('.exp-fab').boundingBox();
+  const trayBox = await page.locator('.exp-day-panel').boundingBox();
+  expect(fabBox).toBeTruthy();
+  expect(trayBox).toBeTruthy();
+  expect(fabBox!.y).toBeGreaterThanOrEqual(trayBox!.y - 1);
+
+  // Scrolling to bottom clears days 28-31 above the fixed day tray + bottom nav.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const trayAfterScroll = await page.locator('.exp-day-panel').boundingBox();
+  const bottomRowBoxes = await page
+    .locator('.exp-calendar-grid button[data-date]:not(.is-outside)')
+    .evaluateAll((buttons) =>
+      buttons
+        .filter((btn) => {
+          const day = Number(btn.getAttribute('data-date')?.slice(8, 10) ?? '0');
+          return day >= 27;
+        })
+        .map((btn) => {
+          const r = btn.getBoundingClientRect();
+          return { date: btn.getAttribute('data-date'), bottom: r.bottom, top: r.top, left: r.left, right: r.right };
+        }),
+    );
+  expect(bottomRowBoxes.length).toBeGreaterThan(0);
+  for (const box of bottomRowBoxes) {
+    expect(box.bottom, `day ${box.date} should clear fixed tray`).toBeLessThanOrEqual(
+      trayAfterScroll!.y + 1,
+    );
+  }
+
+  await assertNoHorizontalOverflow(page, 'mobile calendar ux-04');
+});

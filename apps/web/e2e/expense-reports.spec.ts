@@ -26,7 +26,7 @@ test('reports show empty states when no spending has been recorded', async ({ pa
   await page.getByRole('button', { name: 'Next month' }).click();
   await expect(page.getByText('No income or outflows recorded for this period yet.')).toBeVisible();
   await expect(page.getByText('No spending to chart')).toBeVisible();
-  await expect(page.getByText('No categories yet')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Top expense categories' })).toHaveCount(0);
 });
 
 for (const viewport of [
@@ -56,9 +56,21 @@ for (const viewport of [
     await sections.getByRole('button', { name: 'Reports' }).click();
     await expect(page.getByRole('heading', { name: 'Money flow' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Spending by category' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Top expense categories' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Spending calendar' })).toHaveCount(0);
+    const disclaimer = page.locator('details.exp-report-disclosure');
+    await expect(disclaimer).toBeVisible();
+    await expect(page.getByText(/paying a card bill does not automatically create an expense/i)).toBeHidden();
+    await disclaimer.locator('summary').click();
     await expect(page.getByText(/paying a card bill does not automatically create an expense/i)).toBeVisible();
+    await expect(page.locator('.exp-budget-link')).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Manage categories' })).toHaveAttribute('href', '/settings#expense-categories');
+    const breakdownTabs = page.getByRole('group', { name: 'Category breakdown view' });
+    await expect(breakdownTabs).toBeVisible();
+    await breakdownTabs.getByRole('button', { name: 'Bars' }).click();
+    await expect(page.locator('.exp-top-bars')).toBeVisible();
+    await breakdownTabs.getByRole('button', { name: 'Donut' }).click();
+    await expect(page.locator('.exp-donut-legend')).toBeVisible();
     await page.getByRole('button', { name: 'All time' }).click();
     await expect(page.getByRole('button', { name: 'All time' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByLabel('Select month')).toHaveCount(0);
@@ -145,7 +157,7 @@ for (const viewport of [
       periodScope.getByRole('button', { name: 'Selected month' }),
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(periodScope.getByRole('button', { name: 'This month' })).toHaveCount(0);
-    await expect(page.locator('.exp-month-label')).toHaveText(previousLabel);
+    await expect(page.locator('.exp-month-label-long')).toHaveText(previousLabel);
     await pageAdd.click();
     addDialog = page.getByRole('dialog', { name: 'Add expense' });
     const viewedMonthDate = await addDialog.locator('#exp-date').inputValue();

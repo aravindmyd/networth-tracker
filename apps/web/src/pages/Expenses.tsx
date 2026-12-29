@@ -73,8 +73,10 @@ import {
   formatCalendarDayTotal,
   formatExpenseCalendarDate,
   formatExpenseCalendarPeriodLabel,
+  formatExpenseCalendarPeriodShortLabel,
   formatExpenseCalendarShortDate,
   formatMonthLabel,
+  formatMonthShortLabel,
   formatPctOfIncome,
   isBusinessAsset,
   isExpenseBucket,
@@ -109,6 +111,7 @@ import { useApi } from '../useApi';
 
 type ScopeMode = 'month' | 'all';
 type ExpenseSection = 'expenses' | 'reports';
+type CategoryBreakdownView = 'donut' | 'bars';
 type ExpenseFieldKey = 'on' | 'label' | 'amount';
 
 const EXPENSE_FIELD_IDS: Record<ExpenseFieldKey, string> = {
@@ -184,6 +187,11 @@ const SECTION_OPTIONS: { value: ExpenseSection; label: string }[] = [
 const CALENDAR_VIEW_OPTIONS: { value: ExpenseCalendarView; label: string }[] = [
   { value: 'month', label: 'Month' },
   { value: 'week', label: 'Week' },
+];
+
+const BREAKDOWN_VIEW_OPTIONS: { value: CategoryBreakdownView; label: string }[] = [
+  { value: 'donut', label: 'Donut' },
+  { value: 'bars', label: 'Bars' },
 ];
 
 const WEEKDAY_LABELS = [
@@ -268,6 +276,7 @@ export default function ExpensesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [activeDonutId, setActiveDonutId] = useState<string | null>(null);
+  const [breakdownView, setBreakdownView] = useState<CategoryBreakdownView>('donut');
   const [createdCategories, setCreatedCategories] = useState<ExpenseCategory[]>([]);
 
   // Quick ledger modal for Income / Loan / Investment / Insurance
@@ -292,7 +301,6 @@ export default function ExpensesPage() {
   const quickRequestIdRef = useRef(0);
 
   const addBtnRef = useRef<HTMLButtonElement>(null);
-  const panelAddBtnRef = useRef<HTMLButtonElement>(null);
   const expFabRef = useRef<HTMLButtonElement>(null);
   const dayBodyRef = useRef<HTMLDivElement>(null);
   const dayPanelRef = useRef<HTMLElement>(null);
@@ -693,7 +701,7 @@ export default function ExpensesPage() {
     if (!cell || !panel) return;
     const rect = cell.getBoundingClientRect();
     const trayTop = panel.getBoundingClientRect().top;
-    const safeBottom = trayTop - 36;
+    const safeBottom = trayTop - 16;
     if (rect.bottom > safeBottom) {
       window.scrollBy({ top: rect.bottom - safeBottom, behavior: 'auto' });
     } else if (rect.top < 72) {
@@ -751,10 +759,10 @@ export default function ExpensesPage() {
   function currentAddTrigger(): HTMLElement | null {
     const mobile =
       typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches;
-    if (mobile) {
-      return expFabRef.current ?? panelAddBtnRef.current ?? addBtnRef.current;
+    if (mobile && section === 'expenses') {
+      return expFabRef.current ?? addBtnRef.current;
     }
-    return panelAddBtnRef.current ?? addBtnRef.current ?? expFabRef.current;
+    return addBtnRef.current ?? expFabRef.current;
   }
 
   function openCreateExpense(date: string = todayKolkata()) {
@@ -1278,6 +1286,12 @@ export default function ExpensesPage() {
         ? formatMonthLabel(month)
         : 'All time'
       : formatExpenseCalendarPeriodLabel(calendarView, selectedDate);
+  const shortPeriodLabel =
+    section === 'reports'
+      ? scopeMode === 'month'
+        ? formatMonthShortLabel(month)
+        : 'All time'
+      : formatExpenseCalendarPeriodShortLabel(calendarView, selectedDate);
   const totalExcluded =
     (summary?.excluded_loan_paise ?? 0) +
     (summary?.excluded_investment_paise ?? 0) +
@@ -1299,46 +1313,55 @@ export default function ExpensesPage() {
             : `${summary?.total_expense_count ?? 0} expenses on record`
         }`}
         actions={
-          section === 'reports' ? (
-            <div className="exp-head-controls">
-              <Tabs
-                label="Period scope"
-                value={scopeMode}
-                options={scopeOptions}
-                onChange={setScopeMode}
-                variant="pills"
-              />
-              {scopeMode === 'month' && (
-                <div className="exp-month-stepper" role="group" aria-label="Select month">
-                  <button
-                    type="button"
-                    className="btn-quiet"
-                    aria-label="Previous month"
-                    onClick={() => navigatePeriod(-1)}
-                  >
-                    <IconChevronLeft />
-                  </button>
-                  <span className="exp-month-label">{formatMonthLabel(month)}</span>
-                  <button
-                    type="button"
-                    className="btn-quiet"
-                    aria-label="Next month"
-                    onClick={() => navigatePeriod(1)}
-                  >
-                    <IconChevronRight />
-                  </button>
-                </div>
-              )}
-              <button
-                ref={addBtnRef}
-                className="btn"
-                type="button"
-                onClick={openReportExpense}
-              >
-                <IconPlus /> Add expense
-              </button>
-            </div>
-          ) : undefined
+          <div className="exp-head-controls">
+            {section === 'reports' && (
+              <>
+                <Tabs
+                  label="Period scope"
+                  value={scopeMode}
+                  options={scopeOptions}
+                  onChange={setScopeMode}
+                  variant="pills"
+                />
+                {scopeMode === 'month' && (
+                  <div className="exp-month-stepper" role="group" aria-label="Select month">
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      aria-label="Previous month"
+                      onClick={() => navigatePeriod(-1)}
+                    >
+                      <IconChevronLeft />
+                    </button>
+                    <span className="exp-month-label">
+                      <span className="exp-month-label-long">{formatMonthLabel(month)}</span>
+                      <span className="exp-month-label-short" aria-hidden="true">
+                        {shortPeriodLabel}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      aria-label="Next month"
+                      onClick={() => navigatePeriod(1)}
+                    >
+                      <IconChevronRight />
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+            <button
+              ref={addBtnRef}
+              className={`btn exp-head-add${section === 'expenses' ? ' is-calendar' : ''}`}
+              type="button"
+              onClick={() =>
+                section === 'reports' ? openReportExpense() : openCreateExpense(selectedDate)
+              }
+            >
+              <IconPlus /> Add expense
+            </button>
+          </div>
         }
       />
 
@@ -1391,7 +1414,12 @@ export default function ExpensesPage() {
                     >
                       <IconChevronLeft />
                     </button>
-                    <span className="exp-month-label">{periodLabel}</span>
+                    <span className="exp-month-label">
+                      <span className="exp-month-label-long">{periodLabel}</span>
+                      <span className="exp-month-label-short" aria-hidden="true">
+                        {shortPeriodLabel}
+                      </span>
+                    </span>
                     <button
                       type="button"
                       className="btn-quiet"
@@ -1615,13 +1643,13 @@ export default function ExpensesPage() {
                   </p>
                 </div>
                 <button
-                  ref={panelAddBtnRef}
+                  ref={expFabRef}
                   type="button"
-                  className="btn exp-day-add"
+                  className="exp-fab"
                   aria-label={`Add expense for ${formatShortDate(selectedDate)}`}
                   onClick={() => openCreateExpense(selectedDate)}
                 >
-                  <IconPlus /> Add expense
+                  <IconPlus size={20} />
                 </button>
                 <button
                   type="button"
@@ -1636,16 +1664,6 @@ export default function ExpensesPage() {
                   <IconChevronDown size={18} />
                 </button>
               </div>
-
-              <button
-                ref={expFabRef}
-                type="button"
-                className="exp-fab"
-                aria-label={`Add expense for ${formatShortDate(selectedDate)}`}
-                onClick={() => openCreateExpense(selectedDate)}
-              >
-                <IconPlus size={22} />
-              </button>
 
               <div className="exp-day-body" id="exp-day-body" ref={dayBodyRef}>
                 {calendarEntriesError && (
@@ -1664,14 +1682,6 @@ export default function ExpensesPage() {
                         hasActiveFilters
                           ? 'No expenses match these filters'
                           : 'No expenses on this day'
-                      }
-                      action={
-                        hasActiveFilters
-                          ? undefined
-                          : {
-                              label: 'Add expense',
-                              onClick: () => openCreateExpense(selectedDate),
-                            }
                       }
                       secondaryAction={
                         hasActiveFilters
@@ -1709,27 +1719,24 @@ export default function ExpensesPage() {
                                   {entry.loan_id != null ? (
                                     <Link
                                       to={`/loans/${entry.loan_id}`}
-                                      className="exp-day-label"
+                                      className="exp-day-label exp-day-loan-link"
                                     >
-                                      {entry.label}
+                                      <span>{entry.label}</span>
+                                      <span className="exp-loan-link-arrow" aria-hidden="true">
+                                        ↗
+                                      </span>
                                     </Link>
                                   ) : (
                                     <span className="exp-day-label">{entry.label}</span>
                                   )}
                                   <span className="tag exp-loan-tag">Loan payment</span>
                                 </div>
-                                <div className="exp-day-meta muted">
-                                  Paid on {formatShortDate(entry.on)}
-                                  {entry.note ? ` · ${entry.note}` : ''}
-                                </div>
+                                {entry.note && (
+                                  <div className="exp-day-meta muted">{entry.note}</div>
+                                )}
                               </div>
                               <div className="exp-day-end">
                                 <strong>{formatInr(entry.amount_paise)}</strong>
-                                {entry.loan_id != null && (
-                                  <Link to={`/loans/${entry.loan_id}`} className="btn-link">
-                                    View loan
-                                  </Link>
-                                )}
                               </div>
                             </li>
                           );
@@ -1951,14 +1958,19 @@ export default function ExpensesPage() {
             Manage categories
           </Link>
         </div>
-        <p className="muted exp-report-sources">
-          Income comes from income records. Spent includes Needs and Wants expenses (including
-          uncategorized expenses). Loan repayments come from recorded payments up to today;
-          investments and insurance come from their respective ledgers. Loan, investment and
-          excluded expense categories are excluded from Spent. Recorded credit-card purchases count
-          as expenses; paying a card bill does not automatically create an expense. If entered
-          manually, categorize the bill payment as excluded to avoid counting it twice.
-        </p>
+        <details className="exp-report-disclosure">
+          <summary className="exp-report-disclosure-summary">
+            How totals are calculated
+          </summary>
+          <p className="muted exp-report-sources">
+            Income comes from income records. Spent includes Needs and Wants expenses (including
+            uncategorized expenses). Loan repayments come from recorded payments up to today;
+            investments and insurance come from their respective ledgers. Loan, investment and
+            excluded expense categories are excluded from Spent. Recorded credit-card purchases count
+            as expenses; paying a card bill does not automatically create an expense. If entered
+            manually, categorize the bill payment as excluded to avoid counting it twice.
+          </p>
+        </details>
 
         {flowSegments.length > 0 ? (
           <>
@@ -2011,11 +2023,6 @@ export default function ExpensesPage() {
                 : 'Monthly targets are tracked one month at a time.'}
             </p>
           </div>
-          <Link to="/settings#expense-categories" className="btn-link exp-budget-link">
-            {scopeMode === 'month' && budgetSummary.rows.length > 0
-              ? 'Edit budgets'
-              : 'Set budgets'}
-          </Link>
         </div>
 
         {scopeMode === 'all' ? (
@@ -2111,93 +2118,104 @@ export default function ExpensesPage() {
         )}
       </section>
 
-      {/* Charts row */}
-      <div className="exp-charts">
-        <section className="panel">
-          <h2 className="serif">Spending by category</h2>
-          {donutSegments.length === 0 ? (
-            <EmptyState title="No spending to chart">
-              Add an expense in a Needs or Wants category to see the breakdown.
-            </EmptyState>
-          ) : (
-            <div className="exp-donut-wrap">
-              <DonutChart
-                segments={donutSegments}
-                centerValue={formatInrSummary(summary?.spent_paise ?? 0)}
-                centerLabel="Total spent"
-                ariaLabel="Spending by category"
-                externalActiveId={activeDonutId}
-                onSegmentAction={(seg) => {
-                  const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
-                  setFilterCategoryId((prev) => (prev === id ? '' : id));
-                  changeSection('expenses');
-                }}
-              />
-              <ul className="exp-donut-legend">
-                {donutSegments.map((seg) => (
-                  <li key={seg.id}>
-                    <button
-                      type="button"
-                      className={`exp-legend-btn${activeDonutId === seg.id ? ' active' : ''}`}
-                      onMouseEnter={() => setActiveDonutId(seg.id ?? null)}
-                      onMouseLeave={() => setActiveDonutId(null)}
-                      onFocus={() => setActiveDonutId(seg.id ?? null)}
-                      onBlur={() => setActiveDonutId(null)}
-                      onClick={() => {
-                        const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
-                        setFilterCategoryId((prev) => (prev === id ? '' : id));
-                        changeSection('expenses');
-                      }}
-                    >
-                      <span
-                        className="money-flow-dot"
-                        style={{ backgroundColor: seg.color }}
-                        aria-hidden="true"
-                      />
-                      <span className="exp-legend-label">{seg.label}</span>
-                      <span className="muted">{seg.shareLabel}</span>
-                      <strong>{formatInrSummary(seg.value)}</strong>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
+      {/* Category breakdown (single card with Donut / Bars toggle) */}
+      <section className="panel exp-breakdown-panel" aria-labelledby="exp-breakdown-heading">
+        <div className="exp-flow-head">
+          <h2 id="exp-breakdown-heading" className="serif">
+            Spending by category
+          </h2>
+          {(donutSegments.length > 0 || topCategories.length > 0) && (
+            <Tabs
+              label="Category breakdown view"
+              value={breakdownView}
+              options={BREAKDOWN_VIEW_OPTIONS}
+              onChange={setBreakdownView}
+              variant="pills"
+            />
           )}
-        </section>
-
-        <section className="panel">
-          <h2 className="serif">Top expense categories</h2>
-          {topCategories.length === 0 ? (
-            <EmptyState title="No categories yet">
-              Spending totals for your top 8 categories will appear here.
-            </EmptyState>
-          ) : (
-            <div className="exp-top-bars">
-              {topCategories.map((item, index) => {
-                const widthPct = topMax > 0 ? Math.max(2, (item.amount_paise / topMax) * 100) : 0;
-                const color = expenseCategoryColor(item.color, index);
-                return (
-                  <div className="exp-bar-row" key={item.category_id ?? 'uncategorized'}>
-                    <div className="exp-bar-row-head">
-                      <span className="exp-bar-label">{item.name}</span>
-                      <span className="muted">
-                        {formatInrSummary(item.amount_paise)}
-                        {item.pct_of_spent != null ? ` · ${item.pct_of_spent.toFixed(1)}%` : ''}
-                      </span>
-                    </div>
-                    <div className="exp-bar-track">
-                      <div
-                        className="exp-bar-fill"
-                        style={{ width: `${widthPct}%`, backgroundColor: color }}
-                      />
-                    </div>
+        </div>
+        {donutSegments.length === 0 ? (
+          <EmptyState title="No spending to chart">
+            Add an expense in a Needs or Wants category to see the breakdown.
+          </EmptyState>
+        ) : breakdownView === 'donut' ? (
+          <div className="exp-donut-wrap">
+            <DonutChart
+              segments={donutSegments}
+              centerValue={formatInrSummary(summary?.spent_paise ?? 0)}
+              centerLabel="Total spent"
+              ariaLabel="Spending by category"
+              externalActiveId={activeDonutId}
+              onSegmentAction={(seg) => {
+                const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
+                setFilterCategoryId((prev) => (prev === id ? '' : id));
+                changeSection('expenses');
+              }}
+            />
+            <ul className="exp-donut-legend">
+              {donutSegments.map((seg) => (
+                <li key={seg.id}>
+                  <button
+                    type="button"
+                    className={`exp-legend-btn${activeDonutId === seg.id ? ' active' : ''}`}
+                    onMouseEnter={() => setActiveDonutId(seg.id ?? null)}
+                    onMouseLeave={() => setActiveDonutId(null)}
+                    onFocus={() => setActiveDonutId(seg.id ?? null)}
+                    onBlur={() => setActiveDonutId(null)}
+                    onClick={() => {
+                      const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
+                      setFilterCategoryId((prev) => (prev === id ? '' : id));
+                      changeSection('expenses');
+                    }}
+                  >
+                    <span
+                      className="money-flow-dot"
+                      style={{ backgroundColor: seg.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="exp-legend-label">{seg.label}</span>
+                    <span className="muted">{seg.shareLabel}</span>
+                    <strong>{formatInrSummary(seg.value)}</strong>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <div className="exp-top-bars">
+            {topCategories.map((item, index) => {
+              const widthPct = topMax > 0 ? Math.max(2, (item.amount_paise / topMax) * 100) : 0;
+              const color = expenseCategoryColor(item.color, index);
+              return (
+                <button
+                  type="button"
+                  className="exp-bar-row exp-bar-row-btn"
+                  key={item.category_id ?? 'uncategorized'}
+                  onClick={() => {
+                    const id = item.category_id != null ? String(item.category_id) : '';
+                    setFilterCategoryId((prev) => (prev === id ? '' : id));
+                    changeSection('expenses');
+                  }}
+                >
+                  <div className="exp-bar-row-head">
+                    <span className="exp-bar-label">{item.name}</span>
+                    <span className="muted">
+                      {formatInrSummary(item.amount_paise)}
+                      {item.pct_of_spent != null ? ` · ${item.pct_of_spent.toFixed(1)}%` : ''}
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </div>
+                  <div className="exp-bar-track">
+                    <div
+                      className="exp-bar-fill"
+                      style={{ width: `${widthPct}%`, backgroundColor: color }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
             </>
           )}
         </div>
