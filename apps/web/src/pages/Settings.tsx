@@ -54,6 +54,7 @@ import {
   PageHead,
 } from '../components/ui';
 import { BUCKET_LABELS, EXPENSE_BUCKET_OPTIONS } from '../expenses';
+import { isBudgetTrackedBucket } from '../expenseBudgets';
 import {
   currentMonthKolkata,
   formatDate,
@@ -1464,6 +1465,35 @@ function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] })
   );
 }
 
+function validateExpenseCategoryName(
+  raw: string,
+  categories: readonly ExpenseCategory[],
+  excludeId?: number,
+): string | null {
+  const name = raw.trim();
+  if (!name) return 'Category name is required.';
+  if (name.length > 80) return 'Category name must be at most 80 characters.';
+  const duplicate = categories.some(
+    (category) =>
+      category.id !== excludeId &&
+      category.name.trim().toLowerCase() === name.toLowerCase(),
+  );
+  if (duplicate) return `Expense category "${name}" already exists.`;
+  return null;
+}
+
+function parseBudgetInput(raw: string): { paise: number | null; error: string | null } {
+  if (!raw.trim()) return { paise: null, error: null };
+  const paise = rupeesToPaise(raw);
+  if (paise === null) {
+    return { paise: null, error: 'Enter a valid rupee amount, for example 5000.' };
+  }
+  if (paise < 0) {
+    return { paise: null, error: 'Budget must be 0 or more.' };
+  }
+  return { paise, error: null };
+}
+
 function ExpenseCategoriesSection() {
   const { data, loading, error, reload } = useApi<ExpenseCategory[]>(
     () => api.listExpenseCategories(),
@@ -1471,26 +1501,96 @@ function ExpenseCategoriesSection() {
   );
   const [newName, setNewName] = useState('');
   const [newBucket, setNewBucket] = useState<ExpenseBucket>('needs');
+  const [newBudget, setNewBudget] = useState('');
   const [busyId, setBusyId] = useState<number | 'new' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [budgetEditId, setBudgetEditId] = useState<number | null>(null);
+  const [budgetValue, setBudgetValue] = useState('');
+  const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [budgetErrorId, setBudgetErrorId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [noticeFocusTick, setNoticeFocusTick] = useState(0);
+  const deleteTriggerRef = useRef<HTMLElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const budgetInputRef = useRef<HTMLInputElement | null>(null);
+  const renameTriggerRefs = useRef(new Map<number, HTMLButtonElement>());
+  const budgetTriggerRefs = useRef(new Map<number, HTMLButtonElement>());
+  const pendingEditorFocusRef = useRef<{ kind: 'rename' | 'budget'; id: number } | null>(null);
 
   const categories = data ?? [];
+  const confirmDelete = categories.find((category) => category.id === confirmDeleteId) ?? null;
+  const newBudgetEnabled = isBudgetTrackedBucket(newBucket);
+
+  useEffect(() => {
+    if (renamingId !== null) renameInputRef.current?.focus();
+  }, [renamingId]);
+
+  useEffect(() => {
+    if (budgetEditId !== null) budgetInputRef.current?.focus();
+  }, [budgetEditId]);
+
+  useEffect(() => {
+    if (noticeFocusTick === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById('expense-category-notice')?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [noticeFocusTick]);
+
+  useEffect(() => {
+    const pending = pendingEditorFocusRef.current;
+    if (!pending) return;
+    if (pending.kind === 'rename' && renamingId === null) {
+      pendingEditorFocusRef.current = null;
+      renameTriggerRefs.current.get(pending.id)?.focus();
+    } else if (pending.kind === 'budget' && budgetEditId === null) {
+      pendingEditorFocusRef.current = null;
+      budgetTriggerRefs.current.get(pending.id)?.focus();
+    }
+  }, [renamingId, budgetEditId]);
 
   async function handleAddCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const name = newName.trim();
-    if (!name || busyId !== null) return;
-    setBusyId('new');
+    if (busyId !== null) return;
     setNotice(null);
     setActionError(null);
+    setCreateError(null);
+
+    const name = newName.trim();
+    const nameError = validateExpenseCategoryName(name, categories);
+    if (nameError) {
+      setCreateError(nameError);
+      return;
+    }
+    let budgetPaise: number | null = null;
+    if (newBudgetEnabled) {
+      const budget = parseBudgetInput(newBudget);
+      if (budget.error) {
+        setCreateError(budget.error);
+        return;
+      }
+      budgetPaise = budget.paise;
+    }
+
+    setBusyId('new');
     try {
-      await api.createExpenseCategory({ name, bucket: newBucket });
+      await api.createExpenseCategory({
+        name,
+        bucket: newBucket,
+        monthly_budget_paise: budgetPaise,
+      });
       setNewName('');
+      setNewBudget('');
       setNotice(`Category "${name}" added as ${BUCKET_LABELS[newBucket]}.`);
       reload();
     } catch (err) {
-      setActionError(errorMessage(err));
+      setCreateError(errorMessage(err));
     } finally {
       setBusyId(null);
     }
@@ -1501,12 +1601,175 @@ function ExpenseCategoriesSection() {
     setBusyId(category.id);
     setNotice(null);
     setActionError(null);
+    pendingEditorFocusRef.current = null;
+    if (renamingId === category.id) {
+      setRenamingId(null);
+      setRenameError(null);
+    }
+    if (budgetEditId === category.id) {
+      setBudgetEditId(null);
+      setBudgetError(null);
+      setBudgetErrorId(null);
+    }
     try {
       await api.updateExpenseCategory(category.id, { bucket });
       setNotice(`Moved "${category.name}" to ${BUCKET_LABELS[bucket]}.`);
       reload();
     } catch (err) {
       setActionError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startRename(category: ExpenseCategory) {
+    pendingEditorFocusRef.current = null;
+    setRenamingId(category.id);
+    setRenameValue(category.name);
+    setRenameError(null);
+    setBudgetEditId(null);
+    setBudgetError(null);
+    setBudgetErrorId(null);
+    setConfirmDeleteId(null);
+    setDeleteError(null);
+    setNotice(null);
+    setActionError(null);
+  }
+
+  async function handleRename(event: FormEvent<HTMLFormElement>, category: ExpenseCategory) {
+    event.preventDefault();
+    if (busyId !== null) return;
+    setNotice(null);
+    setActionError(null);
+    setRenameError(null);
+    const nameError = validateExpenseCategoryName(renameValue, categories, category.id);
+    if (nameError) {
+      setRenameError(nameError);
+      return;
+    }
+    const name = renameValue.trim();
+    if (name === category.name) {
+      pendingEditorFocusRef.current = { kind: 'rename', id: category.id };
+      setRenamingId(null);
+      setRenameValue('');
+      return;
+    }
+    setBusyId(category.id);
+    try {
+      await api.updateExpenseCategory(category.id, { name });
+      setNotice(`Renamed "${category.name}" to "${name}".`);
+      pendingEditorFocusRef.current = { kind: 'rename', id: category.id };
+      setRenamingId(null);
+      setRenameValue('');
+      reload();
+    } catch (err) {
+      setRenameError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startBudgetEdit(category: ExpenseCategory) {
+    pendingEditorFocusRef.current = null;
+    setBudgetEditId(category.id);
+    setBudgetValue(
+      category.monthly_budget_paise !== null
+        ? paiseToRupeesInput(category.monthly_budget_paise)
+        : '',
+    );
+    setBudgetError(null);
+    setBudgetErrorId(null);
+    setRenamingId(null);
+    setRenameError(null);
+    setConfirmDeleteId(null);
+    setDeleteError(null);
+    setNotice(null);
+    setActionError(null);
+  }
+
+  async function saveBudget(category: ExpenseCategory, rawValue: string) {
+    if (busyId !== null) return;
+    setNotice(null);
+    setActionError(null);
+    setBudgetError(null);
+    setBudgetErrorId(null);
+    const parsed = parseBudgetInput(rawValue);
+    if (parsed.error) {
+      setBudgetError(parsed.error);
+      setBudgetErrorId(category.id);
+      return;
+    }
+    setBusyId(category.id);
+    try {
+      await api.updateExpenseCategory(category.id, { monthly_budget_paise: parsed.paise });
+      setNotice(
+        parsed.paise === null
+          ? `Cleared monthly budget for "${category.name}".`
+          : `Set monthly budget for "${category.name}" to ${formatInr(parsed.paise)}.`,
+      );
+      if (isBudgetTrackedBucket(category.bucket)) {
+        pendingEditorFocusRef.current = { kind: 'budget', id: category.id };
+      } else {
+        setNoticeFocusTick((tick) => tick + 1);
+      }
+      setBudgetEditId(null);
+      setBudgetValue('');
+      reload();
+    } catch (err) {
+      setBudgetError(errorMessage(err));
+      setBudgetErrorId(category.id);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleBudgetSubmit(
+    event: FormEvent<HTMLFormElement>,
+    category: ExpenseCategory,
+  ) {
+    event.preventDefault();
+    await saveBudget(category, budgetValue);
+  }
+
+  async function handleBudgetClear(category: ExpenseCategory) {
+    setBudgetValue('');
+    await saveBudget(category, '');
+  }
+
+  function startDelete(category: ExpenseCategory, trigger: HTMLElement) {
+    pendingEditorFocusRef.current = null;
+    deleteTriggerRef.current = trigger;
+    setConfirmDeleteId(category.id);
+    setDeleteError(null);
+    setRenamingId(null);
+    setRenameError(null);
+    setBudgetEditId(null);
+    setBudgetError(null);
+    setBudgetErrorId(null);
+    setNotice(null);
+    setActionError(null);
+  }
+
+  function cancelDelete() {
+    setConfirmDeleteId(null);
+    setDeleteError(null);
+  }
+
+  async function handleDelete(category: ExpenseCategory) {
+    if (busyId !== null) return;
+    setBusyId(category.id);
+    setNotice(null);
+    setActionError(null);
+    setDeleteError(null);
+    try {
+      await api.deleteExpenseCategory(category.id);
+      setNotice(`Deleted category "${category.name}".`);
+      setConfirmDeleteId(null);
+      setDeleteError(null);
+      setNoticeFocusTick((tick) => tick + 1);
+      reload();
+    } catch (err) {
+      setDeleteError(errorMessage(err));
     } finally {
       setBusyId(null);
     }
@@ -1519,9 +1782,10 @@ function ExpenseCategoriesSection() {
       </h2>
       <p className="section-intro muted">
         Classify categories so loans, investments, and transfers are never double-counted in Spent.
+        Set optional monthly budgets to track spending progress in Reports.
       </p>
 
-      <form className="exp-cat-create" onSubmit={handleAddCategory}>
+      <form className="exp-cat-create" onSubmit={handleAddCategory} noValidate>
         <input
           type="text"
           className="input"
@@ -1534,7 +1798,11 @@ function ExpenseCategoriesSection() {
         <select
           className="input"
           value={newBucket}
-          onChange={(event) => setNewBucket(event.target.value as ExpenseBucket)}
+          onChange={(event) => {
+            const bucket = event.target.value as ExpenseBucket;
+            setNewBucket(bucket);
+            if (!isBudgetTrackedBucket(bucket)) setNewBudget('');
+          }}
           aria-label="New category bucket"
         >
           {EXPENSE_BUCKET_OPTIONS.map((opt) => (
@@ -1543,6 +1811,16 @@ function ExpenseCategoriesSection() {
             </option>
           ))}
         </select>
+        <input
+          type="text"
+          className="input exp-cat-new-budget"
+          inputMode="decimal"
+          placeholder={newBudgetEnabled ? 'Monthly budget (₹, optional)' : 'Needs/Wants only'}
+          value={newBudget}
+          disabled={!newBudgetEnabled}
+          onChange={(event) => setNewBudget(event.target.value)}
+          aria-label="New category monthly budget (₹)"
+        />
         <button
           type="submit"
           className="btn"
@@ -1551,9 +1829,14 @@ function ExpenseCategoriesSection() {
           {busyId === 'new' ? 'Adding…' : 'Add category'}
         </button>
       </form>
+      <p className="hint exp-cat-budget-hint">
+        Optional monthly budgets apply to Needs and Wants categories only. Categories in excluded
+        buckets are not counted in Spent; any saved budget on them is preserved but ignored.
+      </p>
 
+      {createError && <ErrorNote message={createError} />}
       {actionError && <ErrorNote message={actionError} />}
-      {notice && <Notice>{notice}</Notice>}
+      {notice && <Notice id="expense-category-notice">{notice}</Notice>}
 
       {loading && data === null ? (
         <Loading label="Loading expense categories…" />
@@ -1563,26 +1846,245 @@ function ExpenseCategoriesSection() {
         <p className="muted">No expense categories yet.</p>
       ) : (
         <div className="exp-cat-grid" style={{ marginTop: 12 }}>
-          {categories.map((cat) => (
-            <div className="exp-cat-row" key={cat.id}>
-              <span className="exp-cat-name">{cat.name}</span>
-              <select
-                className="input exp-cat-select"
-                aria-label={`Bucket for ${cat.name}`}
-                value={cat.bucket}
-                disabled={busyId === cat.id}
-                onChange={(event) =>
-                  void handleBucketChange(cat, event.target.value as ExpenseBucket)
-                }
-              >
-                {EXPENSE_BUCKET_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
+          {categories.map((cat) => {
+            const isRenaming = renamingId === cat.id;
+            const budgetTracked = isBudgetTrackedBucket(cat.bucket);
+            const isEditingBudget = budgetEditId === cat.id && budgetTracked;
+            const isConfirmingDelete = confirmDeleteId === cat.id;
+            return (
+              <article className="exp-cat-row" key={cat.id}>
+                <div className="exp-cat-row-head">
+                  {isRenaming ? (
+                    <form
+                      className="exp-cat-rename-form"
+                      onSubmit={(event) => void handleRename(event, cat)}
+                      noValidate
+                    >
+                      <Field
+                        label={`New name for ${cat.name}`}
+                        htmlFor={`expense-category-rename-${cat.id}`}
+                        error={renameError}
+                      >
+                        <input
+                          ref={isRenaming ? renameInputRef : undefined}
+                          id={`expense-category-rename-${cat.id}`}
+                          className="input"
+                          type="text"
+                          maxLength={80}
+                          value={renameValue}
+                          disabled={busyId === cat.id}
+                          onChange={(event) => setRenameValue(event.target.value)}
+                        />
+                      </Field>
+                      <div className="exp-cat-inline-actions">
+                        <button type="submit" className="btn btn-sm" disabled={busyId !== null}>
+                          {busyId === cat.id ? 'Saving…' : 'Save name'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-quiet btn-sm"
+                          onClick={() => {
+                            pendingEditorFocusRef.current = { kind: 'rename', id: cat.id };
+                            setRenamingId(null);
+                            setRenameError(null);
+                          }}
+                          disabled={busyId === cat.id}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="exp-cat-name">{cat.name}</span>
+                      <div className="exp-cat-row-actions">
+                        <button
+                          type="button"
+                          ref={(element) => {
+                            if (element) renameTriggerRefs.current.set(cat.id, element);
+                            else renameTriggerRefs.current.delete(cat.id);
+                          }}
+                          className="lnk-btn"
+                          aria-label={`Rename ${cat.name}`}
+                          onClick={() => startRename(cat)}
+                          disabled={busyId !== null}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          className="lnk-btn danger-text"
+                          aria-label={`Delete ${cat.name}`}
+                          onClick={(event) => startDelete(cat, event.currentTarget)}
+                          disabled={busyId !== null}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="exp-cat-row-fields">
+                  <select
+                    className="input exp-cat-select"
+                    aria-label={`Bucket for ${cat.name}`}
+                    value={cat.bucket}
+                    disabled={busyId === cat.id}
+                    onChange={(event) =>
+                      void handleBucketChange(cat, event.target.value as ExpenseBucket)
+                    }
+                  >
+                    {EXPENSE_BUCKET_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {!budgetTracked ? (
+                    <>
+                      <div className="exp-cat-budget-summary">
+                        <span className="exp-cat-budget is-excluded">
+                          {cat.monthly_budget_paise !== null
+                            ? `Saved budget ${formatInr(
+                                cat.monthly_budget_paise,
+                              )} is ignored for ${
+                                BUCKET_LABELS[cat.bucket]
+                              } categories; budgets apply to Needs and Wants only.`
+                            : 'Budgets apply to Needs and Wants categories only.'}
+                        </span>
+                        {cat.monthly_budget_paise !== null && (
+                          <button
+                            type="button"
+                            className="lnk-btn"
+                            aria-label={`Clear saved budget for ${cat.name}`}
+                            onClick={() => void handleBudgetClear(cat)}
+                            disabled={busyId !== null}
+                          >
+                            Clear saved budget
+                          </button>
+                        )}
+                      </div>
+                      {budgetError && budgetErrorId === cat.id && (
+                        <ErrorNote message={budgetError} />
+                      )}
+                    </>
+                  ) : isEditingBudget ? (
+                    <form
+                      className="exp-cat-budget-form"
+                      onSubmit={(event) => void handleBudgetSubmit(event, cat)}
+                      noValidate
+                    >
+                      <Field
+                        label={`Monthly budget (₹) for ${cat.name}`}
+                        htmlFor={`expense-category-budget-${cat.id}`}
+                        error={budgetErrorId === cat.id ? budgetError : null}
+                      >
+                        <input
+                          ref={isEditingBudget ? budgetInputRef : undefined}
+                          id={`expense-category-budget-${cat.id}`}
+                          className="input"
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="Blank for no budget"
+                          value={budgetValue}
+                          disabled={busyId === cat.id}
+                          onChange={(event) => setBudgetValue(event.target.value)}
+                        />
+                      </Field>
+                      <div className="exp-cat-inline-actions">
+                        <button type="submit" className="btn btn-sm" disabled={busyId !== null}>
+                          {busyId === cat.id ? 'Saving…' : 'Save budget'}
+                        </button>
+                        {cat.monthly_budget_paise !== null && (
+                          <button
+                            type="button"
+                            className="btn-quiet btn-sm"
+                            onClick={() => void handleBudgetClear(cat)}
+                            disabled={busyId !== null}
+                          >
+                            Clear budget
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-quiet btn-sm"
+                          onClick={() => {
+                            pendingEditorFocusRef.current = { kind: 'budget', id: cat.id };
+                            setBudgetEditId(null);
+                            setBudgetError(null);
+                            setBudgetErrorId(null);
+                          }}
+                          disabled={busyId === cat.id}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="exp-cat-budget-summary">
+                      <span className="exp-cat-budget">
+                        {cat.monthly_budget_paise !== null
+                          ? `Monthly budget: ${formatInr(cat.monthly_budget_paise)}`
+                          : 'No monthly budget'}
+                      </span>
+                      <button
+                        type="button"
+                        ref={(element) => {
+                          if (element) budgetTriggerRefs.current.set(cat.id, element);
+                          else budgetTriggerRefs.current.delete(cat.id);
+                        }}
+                        className="lnk-btn"
+                        aria-label={`${
+                          cat.monthly_budget_paise !== null ? 'Edit' : 'Set'
+                        } budget for ${cat.name}`}
+                        onClick={() => startBudgetEdit(cat)}
+                        disabled={busyId !== null}
+                      >
+                        {cat.monthly_budget_paise !== null ? 'Edit budget' : 'Set budget'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {isConfirmingDelete && confirmDelete && (
+                  <ConfirmPanel
+                    title={`Delete expense category “${confirmDelete.name}”?`}
+                    headingLevel={3}
+                    className="panel confirm-panel confirm-panel-danger exp-cat-confirm"
+                    onCancel={cancelDelete}
+                    busy={busyId === confirmDelete.id}
+                    returnFocusRef={deleteTriggerRef}
+                  >
+                    <p className="panel-intro">
+                      This permanently removes the category. Categories still used by expenses
+                      cannot be deleted.
+                    </p>
+                    {deleteError && <ErrorNote message={deleteError} />}
+                    <div className="form-actions">
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={() => void handleDelete(confirmDelete)}
+                        disabled={busyId !== null}
+                      >
+                        {busyId === confirmDelete.id ? 'Deleting…' : 'Delete category'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-quiet"
+                        onClick={cancelDelete}
+                        disabled={busyId === confirmDelete.id}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </ConfirmPanel>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

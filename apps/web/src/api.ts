@@ -1063,6 +1063,8 @@ export const api = {
     request<ExpenseCategory>('/expense-categories', { method: 'POST', body }),
   updateExpenseCategory: (id: number, body: ExpenseCategoryUpdateInput) =>
     request<ExpenseCategory>(`/expense-categories/${id}`, { method: 'PATCH', body }),
+  deleteExpenseCategory: (id: number) =>
+    request<{ status: string }>(`/expense-categories/${id}`, { method: 'DELETE' }),
   moneyFlowSummary: (params: {
     month?: string | null;
     owner?: string | null;

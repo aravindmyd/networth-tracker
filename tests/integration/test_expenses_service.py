@@ -10,6 +10,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql.dml import Delete
 
 from wealthtracker.domain.dates import business_today
 from wealthtracker.models import (
@@ -34,6 +36,7 @@ from wealthtracker.services.expenses import (
     compute_money_flow_summary,
     create_category,
     create_expense,
+    delete_category,
     delete_expense,
     ensure_default_categories,
     list_categories,
@@ -184,6 +187,184 @@ async def test_category_crud_and_validation(session):
         .all()
     )
     assert actions == ["expense_category.created", "expense_category.updated"]
+
+
+async def test_category_rename_budget_loan_guard_delete_and_isolation(session):
+    hh1 = await _seed_household(session, "Category HH1")
+    hh2 = await _seed_household(session, "Category HH2")
+    await session.commit()
+
+    food = await create_category(session, hh1.id, name="Groceries", bucket="needs")
+    dining = await create_category(
+        session, hh1.id, name="Dining", bucket="wants", monthly_budget_paise=200_000
+    )
+
+    # Rename, case-only rename, and case-insensitive duplicate rejection.
+    renamed = await update_category(session, hh1.id, food.id, name="Food")
+    assert renamed.name == "Food"
+    with pytest.raises(ConflictError, match="already exists"):
+        await update_category(session, hh1.id, dining.id, name="fOoD")
+    same_case = await update_category(session, hh1.id, food.id, name="FOOD")
+    assert same_case.name == "FOOD"
+    with pytest.raises(DomainError):
+        await update_category(session, hh1.id, food.id, name="   ")
+
+    # Budget set, clear, negative/overflow rejection, and untouched when omitted.
+    budgeted = await update_category(session, hh1.id, dining.id, monthly_budget_paise=350_000)
+    assert budgeted.monthly_budget_paise == 350_000
+    still_budgeted = await update_category(session, hh1.id, dining.id, name="Dining Out")
+    assert still_budgeted.monthly_budget_paise == 350_000
+    cleared = await update_category(session, hh1.id, dining.id, monthly_budget_paise=None)
+    assert cleared.monthly_budget_paise is None
+    with pytest.raises(DomainError, match="non-negative"):
+        await update_category(session, hh1.id, dining.id, monthly_budget_paise=-1)
+    with pytest.raises(DomainError, match="too large"):
+        await update_category(session, hh1.id, dining.id, monthly_budget_paise=2**63)
+
+    # Loan safeguard: categories with expenses cannot move to Loan; empty ones can.
+    await create_expense(
+        session,
+        hh1.id,
+        on=date(2026, 10, 1),
+        label="Market run",
+        amount_paise=50_000,
+        category_id=food.id,
+    )
+    await create_expense(
+        session,
+        hh1.id,
+        on=date(2026, 10, 2),
+        label="Second run",
+        amount_paise=25_000,
+        category_id=food.id,
+    )
+    with pytest.raises(DomainError, match="cannot be changed to Loan"):
+        await update_category(session, hh1.id, food.id, bucket="loan")
+    loan_cat = await update_category(session, hh1.id, dining.id, bucket="loan")
+    assert loan_cat.bucket == "loan"
+
+    # Used category delete conflicts with the reference count and remains intact.
+    with pytest.raises(ConflictError, match="used by 2 expenses"):
+        await delete_category(session, hh1.id, food.id)
+    assert food.id in {c.id for c in await list_categories(session, hh1.id)}
+
+    # Cross-household delete is not found and cannot remove another household's row.
+    with pytest.raises(NotFoundError):
+        await delete_category(session, hh2.id, dining.id)
+
+    await delete_category(session, hh1.id, dining.id)
+    remaining = await list_categories(session, hh1.id)
+    assert [c.id for c in remaining] == [food.id]
+
+    deleted_events = (
+        (
+            await session.execute(
+                select(ActivityEvent)
+                .where(
+                    ActivityEvent.household_id == hh1.id,
+                    ActivityEvent.action == "expense_category.deleted",
+                )
+                .order_by(ActivityEvent.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(deleted_events) == 1
+    assert deleted_events[0].entity_type == "expense_category"
+    assert deleted_events[0].entity_id == dining.id
+    assert deleted_events[0].before_json["name"] == "Dining Out"
+
+
+async def test_delete_category_conditional_rowcount_fallback(session, monkeypatch):
+    hh = await _seed_household(session, "Delete Fallback HH")
+    await session.commit()
+    category = await create_category(session, hh.id, name="Retry Me", bucket="wants")
+
+    original_execute = session.execute
+
+    class _ZeroRowcountResult:
+        rowcount = 0
+
+    async def fake_execute(statement, *args, **kwargs):
+        if isinstance(statement, Delete):
+            return _ZeroRowcountResult()
+        return await original_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", fake_execute)
+    with pytest.raises(ConflictError, match="could not be deleted; retry"):
+        await delete_category(session, hh.id, category.id)
+    assert category.id in {c.id for c in await list_categories(session, hh.id)}
+
+
+async def test_delete_category_rowcount_zero_missing_row_raises_not_found(session, monkeypatch):
+    hh = await _seed_household(session, "Delete Missing Row HH")
+    await session.commit()
+    hh_id = hh.id
+    category = await create_category(session, hh_id, name="Vanishing Category", bucket="wants")
+    category_id = category.id
+    stale_category = (await list_categories(session, hh_id))[0]
+
+    original_execute = session.execute
+    original_scalar = session.scalar
+
+    class _ZeroRowcountResult:
+        rowcount = 0
+
+    async def fake_execute(statement, *args, **kwargs):
+        if isinstance(statement, Delete):
+            return _ZeroRowcountResult()
+        return await original_execute(statement, *args, **kwargs)
+
+    scalar_calls = 0
+
+    async def fake_scalar(statement, *args, **kwargs):
+        nonlocal scalar_calls
+        scalar_calls += 1
+        if scalar_calls == 1:
+            return stale_category
+        if scalar_calls == 2:
+            return None
+        return await original_scalar(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", fake_execute)
+    monkeypatch.setattr(session, "scalar", fake_scalar)
+    with pytest.raises(NotFoundError, match="Expense category not found"):
+        await delete_category(session, hh_id, category_id)
+    monkeypatch.undo()
+    assert category_id in {c.id for c in await list_categories(session, hh_id)}
+
+
+async def test_delete_category_integrity_error_uses_captured_name(session, monkeypatch):
+    hh = await _seed_household(session, "Delete FK Race HH")
+    await session.commit()
+    hh_id = hh.id
+    category = await create_category(session, hh_id, name="Racing Category", bucket="needs")
+    category_id = category.id
+
+    async def failing_commit():
+        raise IntegrityError("DELETE FROM expense_categories", {}, Exception("FK violation"))
+
+    monkeypatch.setattr(session, "commit", failing_commit)
+    with pytest.raises(ConflictError, match="Racing Category.*used by expenses"):
+        await delete_category(session, hh_id, category_id)
+    monkeypatch.undo()
+
+    remaining = await list_categories(session, hh_id)
+    assert category_id in {c.id for c in remaining}
+    deleted_events = (
+        (
+            await session.execute(
+                select(ActivityEvent).where(
+                    ActivityEvent.household_id == hh_id,
+                    ActivityEvent.action == "expense_category.deleted",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert deleted_events == []
 
 
 async def test_ensure_default_categories_is_idempotent_and_preserves_custom_categories(session):

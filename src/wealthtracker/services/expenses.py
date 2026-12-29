@@ -7,10 +7,11 @@ import json
 from datetime import date
 from typing import Any
 
-from sqlalchemy import and_, false, func, or_, select
+from sqlalchemy import and_, delete, exists, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.domain.money import MAX_MONEY_PAISE
 from wealthtracker.models import (
     Asset,
     BusinessTransaction,
@@ -99,6 +100,16 @@ def _clean_optional_text(value: str | None, *, max_length: int, field: str) -> s
     if len(cleaned) > max_length:
         raise DomainError(f"{field} must be at most {max_length} characters")
     return cleaned
+
+
+def _validate_monthly_budget(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if value < 0:
+        raise DomainError("monthly_budget_paise must be non-negative")
+    if value > MAX_MONEY_PAISE:
+        raise DomainError("monthly_budget_paise is too large")
+    return value
 
 
 def _escape_like(value: str) -> str:
@@ -213,8 +224,7 @@ async def create_category(
 
     clean_bucket = _validate_bucket(bucket)
     clean_color = _clean_optional_text(color, max_length=16, field="color")
-    if monthly_budget_paise is not None and monthly_budget_paise < 0:
-        raise DomainError("monthly_budget_paise must be non-negative")
+    clean_budget = _validate_monthly_budget(monthly_budget_paise)
 
     existing = await session.scalar(
         select(ExpenseCategory.id).where(
@@ -230,7 +240,7 @@ async def create_category(
         name=cleaned_name,
         bucket=clean_bucket,
         color=clean_color,
-        monthly_budget_paise=monthly_budget_paise,
+        monthly_budget_paise=clean_budget,
         sort_order=sort_order,
     )
     session.add(row)
@@ -248,7 +258,11 @@ async def create_category(
             entity_id=row.id,
             action="expense_category.created",
             summary=f"Created expense category '{row.name}' ({row.bucket})",
-            after={"name": row.name, "bucket": row.bucket},
+            after={
+                "name": row.name,
+                "bucket": row.bucket,
+                "monthly_budget_paise": row.monthly_budget_paise,
+            },
         )
     if commit:
         try:
@@ -283,7 +297,11 @@ async def update_category(
     if row is None:
         raise NotFoundError("Expense category not found")
 
-    before = {"name": row.name, "bucket": row.bucket}
+    before = {
+        "name": row.name,
+        "bucket": row.bucket,
+        "monthly_budget_paise": row.monthly_budget_paise,
+    }
 
     if name is not _UNSET:
         cleaned_name = name.strip()
@@ -318,9 +336,7 @@ async def update_category(
         row.color = _clean_optional_text(color, max_length=16, field="color")
 
     if monthly_budget_paise is not _UNSET:
-        if monthly_budget_paise is not None and monthly_budget_paise < 0:
-            raise DomainError("monthly_budget_paise must be non-negative")
-        row.monthly_budget_paise = monthly_budget_paise
+        row.monthly_budget_paise = _validate_monthly_budget(monthly_budget_paise)
 
     if sort_order is not _UNSET:
         row.sort_order = sort_order
@@ -334,7 +350,11 @@ async def update_category(
             action="expense_category.updated",
             summary=f"Updated expense category '{row.name}' ({row.bucket})",
             before=before,
-            after={"name": row.name, "bucket": row.bucket},
+            after={
+                "name": row.name,
+                "bucket": row.bucket,
+                "monthly_budget_paise": row.monthly_budget_paise,
+            },
         )
     try:
         if commit:
@@ -345,6 +365,107 @@ async def update_category(
         await session.rollback()
         raise ConflictError(f"Expense category '{row.name}' already exists") from exc
     return row
+
+
+async def delete_category(
+    session: AsyncSession,
+    household_id: int,
+    category_id: int,
+    *,
+    commit: bool = True,
+    audit: bool = True,
+) -> None:
+    row = await session.scalar(
+        select(ExpenseCategory).where(
+            ExpenseCategory.id == category_id,
+            ExpenseCategory.household_id == household_id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("Expense category not found")
+
+    # Capture plain values before any DELETE/rollback can expire the ORM instance.
+    category_name = row.name
+    category_bucket = row.bucket
+    category_budget = row.monthly_budget_paise
+    category_row_id = row.id
+
+    async def _expense_count() -> int:
+        return int(
+            (
+                await session.scalar(
+                    select(func.count())
+                    .select_from(Expense)
+                    .where(
+                        Expense.household_id == household_id,
+                        Expense.category_id == category_row_id,
+                    )
+                )
+            )
+            or 0
+        )
+
+    def _conflict_for_used(count: int) -> ConflictError:
+        noun = "expense" if count == 1 else "expenses"
+        return ConflictError(
+            f"Expense category '{category_name}' is used by {count} {noun}; "
+            "reassign or delete those expenses first"
+        )
+
+    # Atomic conditional delete closes the pre-check TOCTOU window on SQLite (where FKs are
+    # often disabled) and relies on the FK/IntegrityError fallback on PostgreSQL.
+    conditional_delete = delete(ExpenseCategory).where(
+        ExpenseCategory.id == category_row_id,
+        ExpenseCategory.household_id == household_id,
+        ~exists(
+            select(Expense.id).where(
+                Expense.category_id == ExpenseCategory.id,
+                Expense.household_id == household_id,
+            )
+        ),
+    )
+    try:
+        result = await session.execute(conditional_delete)
+        deleted = int(getattr(result, "rowcount", 0) or 0) > 0
+        if not deleted:
+            still_exists = await session.scalar(
+                select(ExpenseCategory.id).where(
+                    ExpenseCategory.id == category_row_id,
+                    ExpenseCategory.household_id == household_id,
+                )
+            )
+            if still_exists is None:
+                raise NotFoundError("Expense category not found")
+            expense_count = await _expense_count()
+            if expense_count > 0:
+                raise _conflict_for_used(expense_count)
+            raise ConflictError(
+                f"Expense category '{category_name}' could not be deleted; retry"
+            )
+
+        if audit:
+            await record_activity(
+                session,
+                household_id=household_id,
+                entity_type="expense_category",
+                entity_id=category_row_id,
+                action="expense_category.deleted",
+                summary=f"Deleted expense category '{category_name}'",
+                before={
+                    "name": category_name,
+                    "bucket": category_bucket,
+                    "monthly_budget_paise": category_budget,
+                },
+            )
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ConflictError(
+            f"Expense category '{category_name}' is used by expenses and cannot be deleted"
+        ) from exc
 
 
 # ---------------------------------------------------------------------------

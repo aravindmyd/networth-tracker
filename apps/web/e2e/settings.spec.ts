@@ -453,6 +453,7 @@ test('default expense categories are shown in settings and can be reclassified',
   await page.goto('/settings#expense-categories');
   const section = page.locator('#expense-categories');
   await expect(section).toBeVisible();
+  await expect(section.getByLabel('New category monthly budget (₹)')).toBeVisible();
 
   const defaults = [
     ['Housing', 'needs'],

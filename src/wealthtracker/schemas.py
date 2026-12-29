@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, field_v
 
 from wealthtracker.auth.passwords import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
 from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
+from wealthtracker.domain.money import MAX_MONEY_PAISE
 from wealthtracker.domain.units_nav import format_decimal_plain
 
 
@@ -1644,7 +1645,7 @@ class ExpenseCategoryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     bucket: ExpenseBucket
     color: str | None = Field(default=None, max_length=16)
-    monthly_budget_paise: int | None = Field(default=None, ge=0)
+    monthly_budget_paise: int | None = Field(default=None, ge=0, le=MAX_MONEY_PAISE)
     sort_order: int = 0
 
 
@@ -1652,7 +1653,7 @@ class ExpenseCategoryUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     bucket: ExpenseBucket | None = None
     color: str | None = Field(default=None, max_length=16)
-    monthly_budget_paise: int | None = Field(default=None, ge=0)
+    monthly_budget_paise: int | None = Field(default=None, ge=0, le=MAX_MONEY_PAISE)
     sort_order: int | None = None
 
 

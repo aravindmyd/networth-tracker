@@ -547,6 +547,20 @@ async def test_credit_card_import_validation_legacy_backups_and_atomicity(
     assert response.status_code == 400
     assert "bank or cash" in response.json()["detail"]
 
+    negative_budget = copy.deepcopy(backup)
+    negative_budget["expense_categories"][0]["monthly_budget_paise"] = -1
+    response = await post_replace(negative_budget)
+    assert response.status_code == 400
+    assert "monthly_budget_paise" in response.json()["detail"]
+    assert "cannot be negative" in response.json()["detail"]
+
+    oversized_budget = copy.deepcopy(backup)
+    oversized_budget["expense_categories"][0]["monthly_budget_paise"] = 2**63
+    response = await post_replace(oversized_budget)
+    assert response.status_code == 400
+    assert "monthly_budget_paise" in response.json()["detail"]
+    assert "too large" in response.json()["detail"]
+
     bad_expense_index = copy.deepcopy(backup)
     bad_expense_index["expenses"][0]["credit_card_index"] = 2
     response = await post_replace(bad_expense_index)
@@ -892,3 +906,91 @@ async def test_full_backup_round_trips_cards_bills_and_expenses(
     assert [row["label"] for row in expenses] == ["Groceries run"]
     assert expenses[0]["credit_card_id"] == restored_card["id"]
     assert expenses[0]["asset_id"] == restored_bank["id"]
+
+async def test_expense_category_budget_json_and_full_backup_round_trip(
+    client: AsyncClient, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(tmp_path / "uploads"))
+    await _seed_records(client)
+    headers = _csrf(client)
+
+    budgeted = await _post(
+        client,
+        "/api/v1/expense-categories",
+        {
+            "name": "Budgeted Category",
+            "bucket": "needs",
+            "monthly_budget_paise": 250_000,
+        },
+    )
+    cleared = await _post(
+        client,
+        "/api/v1/expense-categories",
+        {
+            "name": "Cleared Category",
+            "bucket": "wants",
+            "monthly_budget_paise": 100_000,
+        },
+    )
+    clear_response = await client.patch(
+        f"/api/v1/expense-categories/{cleared['id']}",
+        json={"monthly_budget_paise": None},
+        headers=headers,
+    )
+    assert clear_response.status_code == 200, clear_response.text
+    assert clear_response.json()["monthly_budget_paise"] is None
+
+    payload = await _export(client)
+    exported = {row["name"]: row for row in payload["expense_categories"]}
+    assert exported["Budgeted Category"]["monthly_budget_paise"] == 250_000
+    assert exported["Cleared Category"]["monthly_budget_paise"] is None
+
+    # Mutate the live row, then verify JSON replace restores the preserved/cleared snapshot.
+    mutated = await client.patch(
+        f"/api/v1/expense-categories/{budgeted['id']}",
+        json={"monthly_budget_paise": 900_000},
+        headers=headers,
+    )
+    assert mutated.status_code == 200, mutated.text
+    replaced = await client.post(
+        "/api/v1/import?mode=replace&confirm=replace", json=payload, headers=headers
+    )
+    assert replaced.status_code == 200, replaced.text
+    after_json = {
+        row["name"]: row for row in (await client.get("/api/v1/expense-categories")).json()
+    }
+    assert after_json["Budgeted Category"]["monthly_budget_paise"] == 250_000
+    assert after_json["Cleared Category"]["monthly_budget_paise"] is None
+
+    full_response = await client.get("/api/v1/backup/full")
+    assert full_response.status_code == 200, full_response.text
+    entries = _full_backup_entries(full_response.content)
+    backup_json = json.loads(entries["backup.json"])
+    backup_categories = {
+        row["name"]: row for row in backup_json["expense_categories"]
+    }
+    assert backup_categories["Budgeted Category"]["monthly_budget_paise"] == 250_000
+    assert backup_categories["Cleared Category"]["monthly_budget_paise"] is None
+
+    # Mutate both rows after the full backup, then restore and assert budgets come back.
+    for name, value in (("Budgeted Category", 777_000), ("Cleared Category", 50_000)):
+        row = after_json[name]
+        response = await client.patch(
+            f"/api/v1/expense-categories/{row['id']}",
+            json={"monthly_budget_paise": value},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+
+    restored = await client.post(
+        "/api/v1/restore/full",
+        files={"file": ("backup.zip", full_response.content, "application/zip")},
+        data={"confirmation": "REPLACE", "password": PASSWORD},
+        headers=headers,
+    )
+    assert restored.status_code == 200, restored.text
+    after_full = {
+        row["name"]: row for row in (await client.get("/api/v1/expense-categories")).json()
+    }
+    assert after_full["Budgeted Category"]["monthly_budget_paise"] == 250_000
+    assert after_full["Cleared Category"]["monthly_budget_paise"] is None

@@ -1063,6 +1063,50 @@ interest/balance, not recast), and both show busy/error/notice states with focus
 the edited row trigger or removal notice. Closed and legacy-locked rows show eligibility
 notes/disabled controls. JSON export/import validates base terms and snapshot structure.
 
+### Expense categories and monthly budgets
+
+Categories are household-scoped. `GET /api/v1/expense-categories` is read-only and never
+re-seeds deleted defaults; default categories are created only at registration or by the
+backfill migration. `POST /api/v1/expense-categories` creates a category with a trimmed name
+(1-80 characters, unique case-insensitively per household), `bucket` (`needs`, `wants`,
+`loan`, `investment`, or `excluded`), optional `color`, optional non-negative integer
+`monthly_budget_paise` (up to signed 64-bit max), and `sort_order`.
+`PATCH /api/v1/expense-categories/{id}` partially updates the same fields: omitted fields stay
+unchanged, `monthly_budget_paise: null` clears the budget, and explicit null for required
+fields is rejected. A case-only rename is allowed; colliding with another category's name in
+any case returns 409. A category referenced by expenses cannot be changed to the `loan`
+bucket (400).
+
+`DELETE /api/v1/expense-categories/{id}` deletes an unused category and returns
+`{"status":"removed"}` with audit event `expense_category.deleted`. If any household expense
+references it, the API returns 409 Conflict with a message such as
+`Expense category 'Dining' is used by 2 expenses; reassign or delete those expenses first`
+and leaves the category intact. Cross-household or missing IDs return 404.
+
+```sh
+# Rename, set a monthly budget, then clear it
+curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/expense-categories/12" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"name":"Dining Out","monthly_budget_paise":500000}'
+curl -sS -b /tmp/wt.cookies -X PATCH "$BASE/api/v1/expense-categories/12" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"monthly_budget_paise":null}'
+
+# Delete an unused category (used categories return 409)
+curl -sS -b /tmp/wt.cookies -X DELETE "$BASE/api/v1/expense-categories/12" \
+  -H "X-CSRF-Token: $CSRF"
+```
+
+In the web app, Settings > Expense categories supports inline rename, budget create/edit/clear
+in rupees for Needs and Wants categories, and delete confirmation. Budgets stored on excluded
+buckets (`loan`, `investment`, `excluded`) are preserved through API/import and bucket changes
+but marked as ignored in Settings (with an explicit clear action) because those buckets are not
+counted in Spent. The Expenses Reports tab shows a Category budgets panel for the selected
+month: spent/budget, percent used, remaining or over-budget state, uncategorized and unbudgeted
+spending notes, an excluded-budget note when relevant, and a link to
+`/settings#expense-categories`. `All time` explains that budgets are monthly instead of showing
+misleading progress.
+
 ### CSV templates and import
 
 Download a quoted, headers-only template for `assets`, `valuations`, `loans`, `loan_payments`,

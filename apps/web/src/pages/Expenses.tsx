@@ -76,6 +76,11 @@ import {
   type ExpenseCalendarView,
 } from '../expenses';
 import {
+  buildCategoryBudgetSummary,
+  formatBudgetPercent,
+  isBudgetTrackedBucket,
+} from '../expenseBudgets';
+import {
   formatInr,
   formatInrSummary,
   formatShortDate,
@@ -292,7 +297,12 @@ export default function ExpensesPage() {
     [activeMonth, effectiveOwner, scope.viewId, refreshTick],
   );
 
-  const { data: categoriesData } = useApi(
+  const {
+    data: categoriesData,
+    loading: categoriesLoading,
+    error: categoriesError,
+    reload: reloadCategories,
+  } = useApi(
     () => api.listExpenseCategories(),
     [refreshTick],
   );
@@ -1075,6 +1085,15 @@ export default function ExpensesPage() {
 
   const topCategories = summary?.top_categories ?? [];
   const topMax = topCategories.reduce((max, item) => Math.max(max, item.amount_paise), 0);
+  const budgetSummary = useMemo(
+    () => buildCategoryBudgetSummary(categories, summary?.by_category ?? []),
+    [categories, summary],
+  );
+  const hiddenExcludedBudgetCount = categories.filter(
+    (category) =>
+      category.monthly_budget_paise !== null &&
+      !isBudgetTrackedBucket(category.bucket),
+  ).length;
 
   const calendarWeeks = useMemo(() => {
     const weeks: string[][] = [];
@@ -1816,6 +1835,124 @@ export default function ExpensesPage() {
           </>
         ) : (
           <p className="muted">No income or outflows recorded for this period yet.</p>
+        )}
+      </section>
+
+      {/* Category budgets */}
+      <section
+        className="panel exp-budget-panel"
+        aria-labelledby="exp-category-budgets-heading"
+      >
+        <div className="exp-flow-head">
+          <div>
+            <h2 className="serif" id="exp-category-budgets-heading">
+              Category budgets
+            </h2>
+            <p className="muted exp-budget-intro">
+              {scopeMode === 'month'
+                ? `Needs and Wants targets compared with spending in ${formatMonthLabel(
+                    month,
+                  )}.`
+                : 'Monthly targets are tracked one month at a time.'}
+            </p>
+          </div>
+          <Link to="/settings#expense-categories" className="btn-link exp-budget-link">
+            {scopeMode === 'month' && budgetSummary.rows.length > 0
+              ? 'Edit budgets'
+              : 'Set budgets'}
+          </Link>
+        </div>
+
+        {scopeMode === 'all' ? (
+          <p className="muted exp-budget-note">
+            Category budgets are monthly, so progress is only shown for a single month.
+            Switch to This month to compare spending with each budget.
+          </p>
+        ) : categoriesLoading && categoriesData === null ? (
+          <Loading label="Loading category budgets…" />
+        ) : categoriesError && categoriesData === null ? (
+          <ErrorBlock message={categoriesError} onRetry={reloadCategories} />
+        ) : budgetSummary.rows.length === 0 ? (
+          <EmptyState
+            title={
+              hiddenExcludedBudgetCount > 0
+                ? 'No Needs or Wants budgets set'
+                : 'No category budgets set'
+            }
+            action={{
+              label: 'Set category budgets',
+              to: '/settings#expense-categories',
+            }}
+          >
+            {hiddenExcludedBudgetCount > 0
+              ? 'Budgets saved on excluded categories are not tracked because those buckets are not counted in Spent.'
+              : 'Add a monthly budget to any Needs or Wants category in Settings to track progress here.'}
+          </EmptyState>
+        ) : (
+          <>
+            <div className="exp-budget-list">
+              {budgetSummary.rows.map((row) => (
+                <div
+                  className={`exp-budget-row${row.overBudget ? ' is-over' : ''}`}
+                  key={row.categoryId}
+                >
+                  <div className="exp-budget-row-head">
+                    <span className="exp-budget-name">{row.name}</span>
+                    <span className="exp-budget-amounts fig">
+                      {formatInr(row.spentPaise)} of {formatInr(row.budgetPaise)}
+                    </span>
+                  </div>
+                  <div
+                    className="exp-budget-track"
+                    role="progressbar"
+                    aria-label={`${row.name} budget progress`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(row.barWidthPct)}
+                    aria-valuetext={`${formatInr(row.spentPaise)} of ${formatInr(
+                      row.budgetPaise,
+                    )} spent, ${formatBudgetPercent(row.percentUsed)} used${
+                      row.overBudget ? `, over by ${formatInr(row.overByPaise)}` : ''
+                    }`}
+                  >
+                    <div
+                      className={`exp-budget-fill${row.overBudget ? ' is-over' : ''}`}
+                      style={{ width: `${row.barWidthPct}%` }}
+                    />
+                  </div>
+                  <div className="exp-budget-meta">
+                    <span>{formatBudgetPercent(row.percentUsed)} used</span>
+                    <span className={row.overBudget ? 'exp-budget-over' : 'muted'}>
+                      {row.overBudget
+                        ? `Over by ${formatInr(row.overByPaise)}`
+                        : `${formatInr(row.remainingPaise)} remaining`}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {budgetSummary.unbudgetedPaise > 0 && (
+              <p className="muted exp-budget-note">
+                {formatInr(budgetSummary.unbudgetedPaise)} spent outside budgeted categories
+                {budgetSummary.uncategorizedPaise > 0
+                  ? `, including ${formatInr(budgetSummary.uncategorizedPaise)} uncategorized`
+                  : ''}
+                .
+              </p>
+            )}
+            {hiddenExcludedBudgetCount > 0 && (
+              <p className="muted exp-budget-note">
+                Budgets saved on excluded categories are not tracked because loan, investment
+                and excluded buckets are not counted in Spent.
+              </p>
+            )}
+            {(scope.owner || scope.viewId) && (
+              <p className="muted exp-budget-note">
+                Spending follows the selected owner or view. Budgets remain household category
+                targets.
+              </p>
+            )}
+          </>
         )}
       </section>
 
