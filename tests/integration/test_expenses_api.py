@@ -47,16 +47,22 @@ async def _login_with_csrf(client: AsyncClient, email: str, password: str) -> di
     return {"X-CSRF-Token": token}
 
 
+async def _category_by_name(client: AsyncClient, name: str) -> dict:
+    listed = await client.get("/api/v1/expense-categories")
+    assert listed.status_code == 200, listed.text
+    return next(c for c in listed.json() if c["name"] == name)
+
+
 async def test_expense_categories_crud_and_validation(
     client: AsyncClient, session: AsyncSession
 ) -> None:
     headers = await _register_with_csrf(client)
 
-    # Create categories
+    # Create categories (avoid seeded default names; defaults sort after sort_order 0)
     groceries = await client.post(
         "/api/v1/expense-categories",
         json={
-            "name": "Groceries",
+            "name": "Custom Groceries",
             "bucket": "needs",
             "color": "#22c55e",
             "monthly_budget_paise": 1_500_000,
@@ -66,7 +72,7 @@ async def test_expense_categories_crud_and_validation(
     )
     assert groceries.status_code == 200, groceries.text
     groceries_id = groceries.json()["id"]
-    assert groceries.json()["name"] == "Groceries"
+    assert groceries.json()["name"] == "Custom Groceries"
     assert groceries.json()["bucket"] == "needs"
     assert groceries.json()["color"] == "#22c55e"
     assert groceries.json()["monthly_budget_paise"] == 1_500_000
@@ -78,15 +84,15 @@ async def test_expense_categories_crud_and_validation(
     )
     assert dining.status_code == 200, dining.text
 
-    # List respects sort_order
+    # List respects sort_order, with created categories before higher-sorted defaults
     listed = await client.get("/api/v1/expense-categories")
     assert listed.status_code == 200, listed.text
-    assert [c["name"] for c in listed.json()] == ["Dining", "Groceries"]
+    assert [c["name"] for c in listed.json()][:2] == ["Dining", "Custom Groceries"]
 
     # Case-insensitive duplicate rejected with 409
     dup = await client.post(
         "/api/v1/expense-categories",
-        json={"name": "groceries", "bucket": "needs"},
+        json={"name": "custom groceries", "bucket": "needs"},
         headers=headers,
     )
     assert dup.status_code == 409
@@ -173,19 +179,68 @@ async def test_expense_categories_crud_and_validation(
     assert "expense_category.updated" in actions
 
 
+async def test_new_household_receives_default_expense_categories(
+    client: AsyncClient,
+) -> None:
+    headers = await _register_with_csrf(
+        client, household_name="Defaults House", name="Asha", email="defaults@example.com"
+    )
+
+    listed = await client.get("/api/v1/expense-categories")
+    assert listed.status_code == 200, listed.text
+    categories = listed.json()
+    by_name = {c["name"]: c for c in categories}
+    assert set(by_name) == {
+        "Housing",
+        "Groceries",
+        "Utilities",
+        "Transport",
+        "Health",
+        "Outside Food",
+        "Shopping",
+        "Entertainment",
+        "Investments",
+    }
+    assert {name: c["bucket"] for name, c in by_name.items()} == {
+        "Housing": "needs",
+        "Groceries": "needs",
+        "Utilities": "needs",
+        "Transport": "needs",
+        "Health": "needs",
+        "Outside Food": "wants",
+        "Shopping": "wants",
+        "Entertainment": "wants",
+        "Investments": "investment",
+    }
+    assert all(c["bucket"] != "loan" for c in categories)
+
+    # Renaming/reclassifying a default is preserved; listing again is read-only and does
+    # not re-create the old default name or change the category count.
+    groceries = by_name["Groceries"]
+    updated = await client.patch(
+        f"/api/v1/expense-categories/{groceries['id']}",
+        json={"bucket": "wants", "name": "Food"},
+        headers=headers,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["bucket"] == "wants"
+    assert updated.json()["name"] == "Food"
+    re_listed = (await client.get("/api/v1/expense-categories")).json()
+    assert len(re_listed) == len(categories)
+    re_names = {c["name"] for c in re_listed}
+    assert "Groceries" not in re_names
+    assert "Food" in re_names
+    re_updated = next(c for c in re_listed if c["id"] == groceries["id"])
+    assert re_updated["bucket"] == "wants"
+
+
 async def test_expenses_crud_filters_credit_card_and_cursor_pagination(
     client: AsyncClient,
 ) -> None:
     headers = await _register_with_csrf(client)
 
-    # Create category, bank asset, and credit card
-    cat_needs = (
-        await client.post(
-            "/api/v1/expense-categories",
-            json={"name": "Groceries", "bucket": "needs"},
-            headers=headers,
-        )
-    ).json()
+    # Use seeded default Groceries category; create a custom wants category, bank asset, and card
+    cat_needs = await _category_by_name(client, "Groceries")
     cat_wants = (
         await client.post(
             "/api/v1/expense-categories",
@@ -441,13 +496,7 @@ async def test_money_flow_summary_endpoint(client: AsyncClient, session: AsyncSe
     assert pay.status_code == 200, pay.text
 
     # Categories & expenses
-    needs_cat = (
-        await client.post(
-            "/api/v1/expense-categories",
-            json={"name": "Groceries", "bucket": "needs"},
-            headers=headers,
-        )
-    ).json()
+    needs_cat = await _category_by_name(client, "Groceries")
     wants_cat = (
         await client.post(
             "/api/v1/expense-categories",
@@ -607,7 +656,7 @@ async def test_expenses_cross_household_isolation(
     await client.post("/api/v1/auth/logout", headers=headers_a)
     headers_b = await _login_with_csrf(client, "bob@example.com", PASSWORD)
 
-    # Cannot see A's categories or expenses
+    # Cannot see A's categories or expenses (listing stays read-only for a directly-created B)
     assert (await client.get("/api/v1/expense-categories")).json() == []
     assert (await client.get("/api/v1/expenses")).json() == {"items": [], "next_cursor": None}
 
@@ -818,13 +867,7 @@ async def test_expenses_and_summary_view_id_scoping(
         )
         assert inc.status_code == 200, inc.text
 
-    needs_cat = (
-        await client.post(
-            "/api/v1/expense-categories",
-            json={"name": "Groceries", "bucket": "needs"},
-            headers=headers_a,
-        )
-    ).json()
+    needs_cat = await _category_by_name(client, "Groceries")
     for owner, label, amount in (
         ("Asha", "Asha Groceries", 100_000),
         ("Priya", "Priya Groceries", 200_000),

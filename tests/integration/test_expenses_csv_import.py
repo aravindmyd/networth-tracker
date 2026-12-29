@@ -50,10 +50,9 @@ async def _import(client: AsyncClient, headers: dict[str, str], body: bytes, dry
 
 async def test_expenses_csv_preview_commit_and_repeat_dedupe(client: AsyncClient) -> None:
     headers = await _register(client)
-    category = await client.post(
-        "/api/v1/expense-categories", json={"name": "Groceries", "bucket": "needs"}, headers=headers
-    )
-    assert category.status_code == 200, category.text
+    categories = (await client.get("/api/v1/expense-categories")).json()
+    category = next(c for c in categories if c["name"] == "Groceries")
+    assert category["bucket"] == "needs"
     body = _csv(
         [
             {
@@ -103,10 +102,9 @@ async def test_generated_expense_ref_skips_explicit_namespace_collision(client: 
 
 async def test_expenses_export_replace_restores_category_and_asset_link(client: AsyncClient) -> None:
     headers = await _register(client)
-    category = await client.post(
-        "/api/v1/expense-categories", json={"name": "Transport", "bucket": "needs"}, headers=headers
-    )
-    assert category.status_code == 200, category.text
+    categories = (await client.get("/api/v1/expense-categories")).json()
+    category = next(c for c in categories if c["name"] == "Transport")
+    assert category["bucket"] == "needs"
     asset = await client.post(
         "/api/v1/assets",
         json={
@@ -134,7 +132,7 @@ async def test_expenses_export_replace_restores_category_and_asset_link(client: 
         "/api/v1/expenses",
         json={
             "on": "2026-12-02", "label": "Bus pass", "amount_paise": 5000,
-            "category_id": category.json()["id"], "asset_id": asset.json()["id"],
+            "category_id": category["id"], "asset_id": asset.json()["id"],
             "credit_card_id": card.json()["id"], "payment_method": "credit_card",
             "source": "web", "external_ref": "bus-1",
         },
@@ -142,7 +140,9 @@ async def test_expenses_export_replace_restores_category_and_asset_link(client: 
     )
     assert expense.status_code == 200, expense.text
     backup = (await client.get("/api/v1/export")).json()
-    assert backup["expense_categories"][0]["name"] == "Transport"
+    backup_categories = {row["name"]: row for row in backup["expense_categories"]}
+    assert backup_categories["Transport"]["bucket"] == "needs"
+    assert backup_categories["Investments"]["bucket"] == "investment"
     assert backup["expenses"][0]["asset_index"] == 0
     assert backup["expenses"][0]["credit_card_name"] == "Daily Card"
     assert backup["expenses"][0]["credit_card_issuer"] is None
@@ -153,7 +153,8 @@ async def test_expenses_export_replace_restores_category_and_asset_link(client: 
     )
     assert replaced.status_code == 200, replaced.text
     restored = (await client.get("/api/v1/export")).json()
-    assert restored["expense_categories"][0]["name"] == "Transport"
+    restored_categories = {row["name"]: row for row in restored["expense_categories"]}
+    assert restored_categories["Transport"]["bucket"] == "needs"
     assert restored["expenses"][0]["category"] == "Transport"
     assert restored["expenses"][0]["asset_index"] == 0
     assert restored["expenses"][0]["credit_card_name"] == "Daily Card"
