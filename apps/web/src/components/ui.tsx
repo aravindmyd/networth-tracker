@@ -595,6 +595,7 @@ export function Sheet({
   returnFocusRef,
   bodyRef,
   closeDisabled = false,
+  initialFocus = 'default',
 }: {
   open: boolean;
   title: string;
@@ -615,6 +616,8 @@ export function Sheet({
   /** Scrollable body element ref for the stats variant. */
   bodyRef?: RefObject<HTMLDivElement | null>;
   closeDisabled?: boolean;
+  /** Move focus to the dialog heading instead of the first field/close button. */
+  initialFocus?: 'default' | 'heading';
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -679,7 +682,7 @@ export function Sheet({
     document.body.style.overflow = 'hidden';
     const root = sheetRef.current;
     if (!root?.contains(document.activeElement)) {
-      if (side || stats) {
+      if (side || stats || initialFocus === 'heading') {
         headingRef.current?.focus({ preventScroll: true });
       } else {
         const preferred = root?.querySelector<HTMLElement>('[data-autofocus]');
@@ -713,7 +716,7 @@ export function Sheet({
       restoreFocus(target);
       previousFocusRef.current = null;
     };
-  }, [open, side, stats]);
+  }, [open, side, stats, initialFocus]);
 
   if (!open) return null;
 
@@ -736,7 +739,11 @@ export function Sheet({
         <div className="sheet-head">
           <div className="sheet-head-title">
             {eyebrow && <p className="edit-panel-eyebrow">{eyebrow}</p>}
-            <h2 ref={headingRef} id={titleId} tabIndex={side || stats ? -1 : undefined}>
+            <h2
+              ref={headingRef}
+              id={titleId}
+              tabIndex={side || stats || initialFocus === 'heading' ? -1 : undefined}
+            >
               {title}
             </h2>
             {subtitle && <div className="sheet-head-subtitle">{subtitle}</div>}

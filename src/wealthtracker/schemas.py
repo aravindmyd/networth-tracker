@@ -1654,7 +1654,8 @@ class ExpenseCategoryCreate(BaseModel):
     bucket: ExpenseBucket
     color: str | None = Field(default=None, max_length=16)
     monthly_budget_paise: int | None = Field(default=None, ge=0, le=MAX_MONEY_PAISE)
-    sort_order: int = 0
+    # When omitted, the service appends the new category after existing ones.
+    sort_order: int | None = None
 
 
 class ExpenseCategoryUpdate(BaseModel):

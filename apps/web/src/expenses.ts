@@ -123,6 +123,11 @@ function isoFromUtc(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+/** True only for a real calendar date in YYYY-MM-DD form. */
+export function isValidIsoDate(iso: string): boolean {
+  return parseIsoDateParts(iso) !== null;
+}
+
 /** Add whole days to an ISO date without local-timezone drift. */
 export function addDaysIso(iso: string, delta: number): string {
   const parts = parseIsoDateParts(iso);
@@ -285,6 +290,31 @@ export function formatCompactInr(paise: number): string {
   if (rupees >= 1_00_000) return `${sign}₹${compactNumber(rupees / 1_00_000)}L`;
   if (rupees >= 1_000) return `${sign}₹${compactNumber(rupees / 1_000)}k`;
   return `${sign}₹${rupees}`;
+}
+
+/**
+ * Narrow calendar-cell label without the rupee glyph so 390px cells never ellipsize.
+ * The full formatted amount stays in the day button's aria-label and title.
+ */
+export function formatCalendarDayTotal(paise: number): string {
+  return formatCompactInr(paise).replace('₹', '');
+}
+
+/**
+ * Default expense date when opening Add expense from Reports. Monthly reports use today
+ * when viewing the current month, otherwise a date clamped inside the viewed month;
+ * All-time reports use today.
+ */
+export function reportExpenseDefaultDate(
+  scopeMode: 'month' | 'all',
+  viewedMonth: string,
+  selectedDate: string,
+  todayIso: string,
+): string {
+  if (scopeMode === 'all') return todayIso;
+  if (viewedMonth === todayIso.slice(0, 7)) return todayIso;
+  if (selectedDate.slice(0, 7) === viewedMonth) return selectedDate;
+  return `${viewedMonth}-01`;
 }
 
 /** Convert sparse API day totals into a lookup map keyed by YYYY-MM-DD. */

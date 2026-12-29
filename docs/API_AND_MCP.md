@@ -1074,7 +1074,10 @@ re-seeds deleted defaults; default categories are created only at registration o
 backfill migration. `POST /api/v1/expense-categories` creates a category with a trimmed name
 (1-80 characters, unique case-insensitively per household), `bucket` (`needs`, `wants`,
 `loan`, `investment`, or `excluded`), optional `color`, optional non-negative integer
-`monthly_budget_paise` (up to signed 64-bit max), and `sort_order`.
+`monthly_budget_paise` (up to signed 64-bit max), and optional `sort_order`. When
+`sort_order` is omitted on create, the new category is appended after existing categories
+using `max(sort_order) + 10`; an explicit `sort_order` (including `0`) and imported backup
+values are preserved verbatim. Lists order by `sort_order`, then case-insensitive name.
 `PATCH /api/v1/expense-categories/{id}` partially updates the same fields: omitted fields stay
 unchanged, `monthly_budget_paise: null` clears the budget, and explicit null for required
 fields is rejected. A case-only rename is allowed; colliding with another category's name in

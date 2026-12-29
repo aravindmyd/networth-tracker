@@ -11,6 +11,7 @@ import {
   expenseCategoryColor,
   filterEntriesForScope,
   filterExpenseCategories,
+  formatCalendarDayTotal,
   formatCompactInr,
   formatExpenseCalendarDate,
   formatExpenseCalendarPeriodLabel,
@@ -19,7 +20,9 @@ import {
   isBusinessAsset,
   isExpenseBucket,
   isExpensePaymentMethod,
+  isValidIsoDate,
   monthCalendarDatesIso,
+  reportExpenseDefaultDate,
   shiftExpenseCalendarAnchor,
   shiftMonthKey,
   sortEntriesByDateDesc,
@@ -128,6 +131,9 @@ test('calendar compact totals and totals map handle Indian units', () => {
   assert.equal(formatCompactInr(123456), '₹1.2k');
   assert.equal(formatCompactInr(12345678), '₹1.2L');
   assert.equal(formatCompactInr(1234567890), '₹1.2Cr');
+  assert.equal(formatCalendarDayTotal(3_750_000), '37.5k');
+  assert.equal(formatCalendarDayTotal(5_450_000), '54.5k');
+  assert.equal(formatCalendarDayTotal(12_500_000), '1.3L');
 
   const totals = buildCalendarTotalsMap([
     { on: '2026-12-01', total_paise: 1000 },
@@ -534,5 +540,33 @@ test('buildCombinedExpenseRows matches prepayment keyword without cross-field ma
       search: 'loan regular',
     }).map((r) => r.id),
     [],
+  );
+});
+
+
+test('isValidIsoDate validates real calendar dates only', () => {
+  assert.equal(isValidIsoDate('2026-12-29'), true);
+  assert.equal(isValidIsoDate('2024-02-29'), true);
+  assert.equal(isValidIsoDate('2026-02-30'), false);
+  assert.equal(isValidIsoDate('2026-13-01'), false);
+  assert.equal(isValidIsoDate(''), false);
+});
+
+test('reportExpenseDefaultDate keeps reports add-expense inside the viewed month', () => {
+  assert.equal(
+    reportExpenseDefaultDate('month', '2026-12', '2026-12-15', '2026-12-29'),
+    '2026-12-29',
+  );
+  assert.equal(
+    reportExpenseDefaultDate('month', '2026-11', '2026-11-29', '2026-12-29'),
+    '2026-11-29',
+  );
+  assert.equal(
+    reportExpenseDefaultDate('month', '2026-02', '2026-03-29', '2026-12-29'),
+    '2026-02-01',
+  );
+  assert.equal(
+    reportExpenseDefaultDate('all', '2026-11', '2026-11-29', '2026-12-29'),
+    '2026-12-29',
   );
 });

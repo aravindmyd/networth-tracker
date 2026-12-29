@@ -163,3 +163,26 @@ test('budget percent helpers clamp and format safely', () => {
   assert.equal(formatBudgetPercent(150), '150%');
   assert.equal(formatBudgetPercent(Number.POSITIVE_INFINITY), '0%');
 });
+
+
+test('buildCategoryBudgetSummary orders over-budget first, then Needs before Wants', () => {
+  const summary = buildCategoryBudgetSummary(
+    [
+      category(1, 'Wants over', 100_000, 'wants'),
+      category(2, 'Needs under', 1_000_000, 'needs'),
+      category(3, 'Needs over', 100_000, 'needs'),
+      category(4, 'Wants zero', 500_000, 'wants'),
+      category(5, 'Wants under', 1_000_000, 'wants'),
+    ],
+    [
+      { category_id: 1, amount_paise: 150_000 },
+      { category_id: 2, amount_paise: 250_000 },
+      { category_id: 3, amount_paise: 200_000 },
+      { category_id: 5, amount_paise: 500_000 },
+    ],
+  );
+  assert.deepEqual(
+    summary.rows.map((row) => row.name),
+    ['Needs over', 'Wants over', 'Needs under', 'Wants under', 'Wants zero'],
+  );
+});
