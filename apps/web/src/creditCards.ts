@@ -156,6 +156,13 @@ export function utilizationTone(pct: number | null): {
   return { cardTone: 'blue', hintTone: 'muted', label: 'Healthy (under 30%)' };
 }
 
+/** True when the card should appear in the Fee waivers tab. */
+export function cardHasFeeWaiver(
+  card: Pick<CreditCard, 'annual_fee_paise' | 'fee_waiver_spend_paise'>,
+): boolean {
+  return card.annual_fee_paise > 0 || (card.fee_waiver_spend_paise ?? 0) > 0;
+}
+
 /** Short label for renewal month (1..12). */
 export function renewalMonthLabel(month: number | null | undefined): string {
   if (!month || month < 1 || month > 12) return '-';

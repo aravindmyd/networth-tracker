@@ -120,7 +120,7 @@ Auto-computed on read (never stored stale):
 - **Card stats sheet:** Clicking a card name in Bills due, All cards, mobile cards, waivers, or Closed opens an accessible stats sheet with total spent across all bills, YTD and selected-month totals, bill count, paid vs outstanding amounts, average/last statement, splits/own-pocket totals, and card details (issuer, statement/due day, status including closed date, limit, annual fee). Action menus remain separate.
 - **Closed tab:** Shows `Closed <date>` when `closed_on` is recorded (desktop, mobile, and stats sheet). Reopening clears `closed_on`; closing again stamps the new business date.
 - **Expenses integration:** In the `/expenses` Add/Edit Expense sheet, the credit card select offers active cards only for new expenses. When editing a historical expense already linked to a closed card, that single linked closed card remains as an option marked `(closed)` so saving preserves the existing link.
-- **Fee waivers tab:** Annual fee, renewal month, billed spend YTD, progress toward waiver target.
+- **Fee waivers tab:** Annual fee, renewal month, billed spend YTD, progress toward waiver target, and a per-row/card `Edit` action (accessible name `Edit fee waiver for <card name>`) that opens the prefilled card editor with an `Annual fee and waiver` section. Saving reloads cards and bills so waiver progress stays current, shows the updated notice, and restores focus to the triggering Edit control; if the edit removes the card from the tab (fee and target cleared or card closed), focus falls back to the header `Add card` button.
 - **CSV import:** Optional generic CSV importer with column mapping and preview before saving.
 
 ## 6. Phased implementation plan (after freeze)

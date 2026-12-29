@@ -18,6 +18,12 @@ interface CardRow {
   closed_on: string | null;
 }
 
+interface WaiverCardRow extends CardRow {
+  annual_fee_paise: number;
+  fee_waiver_spend_paise: number | null;
+  fee_renewal_month: number | null;
+}
+
 interface ExpenseRow {
   id: number;
   label: string;
@@ -427,6 +433,164 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   await page.keyboard.press('Escape');
   await expect(mobileStatsDialog).toHaveCount(0);
   await expect(mobileAlphaButton).toBeFocused();
+});
+
+test('fee waivers can be edited on desktop and mobile with validation, focus and progress updates', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const billingMonth = today.slice(0, 7);
+  const suffix = uniqueSuffix();
+  const cardName = `CC Waiver ${suffix}`;
+  const card = await createCard(page, {
+    name: cardName,
+    issuer: 'Example Bank',
+    due_day: 12,
+    statement_day: 5,
+    annual_fee_paise: 200_000,
+    fee_waiver_spend_paise: 1_000_000,
+    fee_renewal_month: 3,
+  });
+  await upsertBill(page, card.id, billingMonth, {
+    statement_date: `${billingMonth}-05`,
+    due_date: addDaysIso(today, 5),
+    statement_amount_paise: 500_000,
+    status: 'unpaid',
+  });
+
+  await page.reload();
+  await page.getByRole('button', { name: /^Fee waivers \(/ }).click();
+  const desktopRegion = page.getByRole('region', { name: 'Annual fee waiver progress' });
+  const desktopRow = desktopRegion.locator('tbody tr').filter({ hasText: cardName });
+  await expect(desktopRow).toBeVisible();
+  await expect(desktopRow).toContainText(formatInr(200_000));
+  await expect(desktopRow).toContainText('Mar');
+  await expect(desktopRow).toContainText(formatInr(500_000));
+  await expect(desktopRow).toContainText(formatInr(1_000_000));
+  await expect(desktopRow).toContainText('50%');
+  await expect(desktopRow.getByRole('img', { name: '50% of waiver target' })).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'fee waivers desktop');
+
+  const desktopEdit = desktopRow.getByRole('button', {
+    name: `Edit fee waiver for ${cardName}`,
+  });
+  await expect(desktopEdit).toBeVisible();
+  await desktopEdit.click();
+  let dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole('heading', { name: 'Annual fee and waiver' }),
+  ).toBeVisible();
+  const annualFeeInput = dialog.locator('#cc-annual-fee');
+  const waiverSpendInput = dialog.locator('#cc-waiver-spend');
+  const renewalSelect = dialog.locator('#cc-renewal-month');
+  await expect(annualFeeInput).toHaveValue('2000');
+  await expect(waiverSpendInput).toHaveValue('10000');
+  await expect(renewalSelect).toHaveValue('3');
+  await assertNoHorizontalOverflow(page, 'fee waiver editor desktop');
+
+  // Client validation focuses the first invalid field and summarizes both errors.
+  await annualFeeInput.fill('abc');
+  await waiverSpendInput.fill('-5');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog.getByRole('alert').first()).toContainText(
+    'Fix the 2 highlighted fields before saving.',
+  );
+  await expect(annualFeeInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(waiverSpendInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(annualFeeInput).toBeFocused();
+  await expect(
+    dialog.getByText('Enter a valid non-negative amount.').first(),
+  ).toBeVisible();
+
+  // Cancel and Escape both return focus to the row's Edit control.
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(desktopEdit).toBeFocused();
+
+  await desktopEdit.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(desktopEdit).toBeFocused();
+
+  // Saving updates fee, renewal, target and waiver progress, and keeps focus on the row.
+  await desktopEdit.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await dialog.locator('#cc-annual-fee').fill('2500');
+  await dialog.locator('#cc-waiver-spend').fill('4000');
+  await dialog.locator('#cc-renewal-month').selectOption('6');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${cardName} updated.` }),
+  ).toBeVisible();
+  await expect(desktopRow).toContainText(formatInr(250_000));
+  await expect(desktopRow).toContainText('Jun');
+  await expect(desktopRow).toContainText(formatInr(400_000));
+  await expect(desktopRow).toContainText('Waived');
+  await expect(
+    desktopRow.getByRole('img', { name: '100% of waiver target' }),
+  ).toBeVisible();
+  await expect(desktopEdit).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'fee waivers desktop updated');
+
+  const cardsAfterDesktopSave = await apiGetJson<WaiverCardRow[]>(
+    page,
+    '/api/v1/credit-cards',
+  );
+  const savedDesktop = cardsAfterDesktopSave.find((item) => item.id === card.id);
+  expect(savedDesktop?.annual_fee_paise).toBe(250_000);
+  expect(savedDesktop?.fee_waiver_spend_paise).toBe(400_000);
+  expect(savedDesktop?.fee_renewal_month).toBe(6);
+
+  // Mobile card has the same Edit action with a 40px touch target.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileList = page.locator('ul.mobile-card-list');
+  const mobileCard = mobileList.locator('li.mobile-card').filter({ hasText: cardName });
+  await expect(mobileCard).toBeVisible();
+  await expect(mobileCard).toContainText(formatInr(250_000));
+  await expect(mobileCard).toContainText('Jun');
+  await expect(mobileCard).toContainText(formatInr(400_000));
+  await expect(mobileCard).toContainText('Waived');
+  await assertNoHorizontalOverflow(page, 'fee waivers mobile');
+
+  const mobileEdit = mobileCard.getByRole('button', {
+    name: `Edit fee waiver for ${cardName}`,
+  });
+  await expect(mobileEdit).toBeVisible();
+  const editBox = await mobileEdit.boundingBox();
+  expect(editBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await mobileEdit.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog).toBeVisible();
+  await dialog.locator('#cc-annual-fee').fill('3000');
+  await dialog.locator('#cc-waiver-spend').fill('10000');
+  await dialog.locator('#cc-renewal-month').selectOption('12');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(mobileCard).toContainText(formatInr(300_000));
+  await expect(mobileCard).toContainText('Dec');
+  await expect(mobileCard).toContainText('50%');
+  await expect(mobileCard.getByRole('img', { name: '50% of waiver target' })).toBeVisible();
+  await expect(mobileEdit).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'fee waivers mobile updated');
+
+  // Clearing both fee and target removes the row; focus falls back to Add card.
+  await mobileEdit.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await dialog.locator('#cc-annual-fee').fill('');
+  await dialog.locator('#cc-waiver-spend').fill('');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(desktopRow).toHaveCount(0);
+  await expect(mobileCard).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Add card', exact: true }),
+  ).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'fee waivers mobile empty');
 });
 
 test('closed cards record and display their closed date through the UI flow', async ({

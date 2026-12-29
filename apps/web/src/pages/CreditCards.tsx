@@ -54,6 +54,7 @@ import {
   billStatusLabel,
   billUnpaidPaise,
   cardDisplayName,
+  cardHasFeeWaiver,
   cardSpendingStats,
   cardStatusDisplayLabel,
   cardStatusLabel,
@@ -219,6 +220,8 @@ export default function CreditCardsPage() {
 
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const confirmTriggerRef = useRef<HTMLElement | null>(null);
+  const editCardFromWaiverRef = useRef(false);
+  const pendingWaiverRemovalFocusRef = useRef<number | null>(null);
 
   function clearRevealedPassword() {
     revealSeqRef.current += 1;
@@ -247,6 +250,7 @@ export default function CreditCardsPage() {
   // Clear revealed statement password on unmount or tab change.
   useEffect(() => {
     clearRevealedPassword();
+    pendingWaiverRemovalFocusRef.current = null;
   }, [tab]);
 
   useEffect(() => {
@@ -320,12 +324,21 @@ export default function CreditCardsPage() {
   }, [allBills, selectedYear]);
 
   const waiverCards = useMemo(
-    () =>
-      activeCards.filter(
-        (card) => card.annual_fee_paise > 0 || (card.fee_waiver_spend_paise ?? 0) > 0,
-      ),
+    () => activeCards.filter(cardHasFeeWaiver),
     [activeCards],
   );
+
+  // If a saved edit removes a card from the Fee waivers tab, the row (and its
+  // triggering Edit button) unmounts after cards reload. Move focus to a safe
+  // control once the refreshed data arrives instead of dropping it to <body>.
+  useEffect(() => {
+    const pendingId = pendingWaiverRemovalFocusRef.current;
+    if (pendingId === null) return;
+    pendingWaiverRemovalFocusRef.current = null;
+    const updated = cardsById.get(pendingId);
+    if (updated && updated.status === 'active' && cardHasFeeWaiver(updated)) return;
+    addButtonRef.current?.focus();
+  }, [cardsById]);
 
   // Summary metrics
   const unpaidBillsTotal = monthBills.reduce((sum, bill) => sum + billUnpaidPaise(bill), 0);
@@ -367,6 +380,14 @@ export default function CreditCardsPage() {
   function clearFeedback() {
     setNotice(null);
     setActionError(null);
+  }
+
+  function openCardEditor(card: CreditCard, fromWaivers = false) {
+    clearFeedback();
+    clearRevealedPassword();
+    pendingWaiverRemovalFocusRef.current = null;
+    editCardFromWaiverRef.current = fromWaivers;
+    setEditingCard(card);
   }
 
   function captureTrigger() {
@@ -473,11 +494,7 @@ export default function CreditCardsPage() {
       {
         label: 'Edit card',
         icon: <IconEdit size={16} />,
-        onSelect: () => {
-          clearFeedback();
-          clearRevealedPassword();
-          setEditingCard(card);
-        },
+        onSelect: () => openCardEditor(card),
       },
     ];
     if (card.status === 'active') {
@@ -531,10 +548,7 @@ export default function CreditCardsPage() {
       {
         label: 'Edit card',
         icon: <IconCreditCard size={16} />,
-        onSelect: () => {
-          clearFeedback();
-          setEditingCard(card);
-        },
+        onSelect: () => openCardEditor(card),
       },
     ];
     if (bill) {
@@ -1353,6 +1367,7 @@ export default function CreditCardsPage() {
                             <th className={tableColumnClass('num')}>Spend ({selectedYear})</th>
                             <th className={tableColumnClass('num')}>Waiver target</th>
                             <th className={tableColumnClass('text')}>Progress</th>
+                            <th className={tableColumnClass('actions')}>Actions</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1393,6 +1408,16 @@ export default function CreditCardsPage() {
                                   ) : (
                                     <span className="muted">No target set</span>
                                   )}
+                                </td>
+                                <td className="cell-actions">
+                                  <button
+                                    type="button"
+                                    className="btn-outline btn-sm"
+                                    aria-label={`Edit fee waiver for ${card.name}`}
+                                    onClick={() => openCardEditor(card, true)}
+                                  >
+                                    <IconEdit size={15} /> Edit
+                                  </button>
                                 </td>
                               </tr>
                             );
@@ -1446,6 +1471,16 @@ export default function CreditCardsPage() {
                               </div>
                             </div>
                           )}
+                          <div className="mobile-card-actions cc-waiver-actions">
+                            <button
+                              type="button"
+                              className="btn-outline btn-sm"
+                              aria-label={`Edit fee waiver for ${card.name}`}
+                              onClick={() => openCardEditor(card, true)}
+                            >
+                              <IconEdit size={15} /> Edit fee waiver
+                            </button>
+                          </div>
                         </li>
                       );
                     })}
@@ -1574,11 +1609,23 @@ export default function CreditCardsPage() {
           card={editingCard}
           owners={owners}
           returnFocusRef={addButtonRef}
-          onClose={() => setEditingCard(null)}
+          onClose={() => {
+            editCardFromWaiverRef.current = false;
+            setEditingCard(null);
+          }}
           onSaved={(saved) => {
+            const fromWaivers = editCardFromWaiverRef.current;
+            editCardFromWaiverRef.current = false;
             setEditingCard(null);
             setNotice(`${saved.name} updated.`);
-            reloadCards();
+            if (
+              fromWaivers &&
+              tab === 'waivers' &&
+              (saved.status !== 'active' || !cardHasFeeWaiver(saved))
+            ) {
+              pendingWaiverRemovalFocusRef.current = saved.id;
+            }
+            reloadAll();
           }}
         />
       )}
@@ -1978,236 +2025,251 @@ function CreditCardFormSheet({
       returnFocusRef={returnFocusRef}
       errorSummary={<FormErrorSummary errors={errors} serverError={serverError} />}
     >
-      <div className="form-grid-2">
-        <Field label="Card name" htmlFor={fieldIds.name} error={errors.name}>
-          <input
-            id={fieldIds.name}
-            className="input"
-            type="text"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={120}
-            required
-            {...invalidFieldProps(fieldIds.name, errors.name)}
-          />
-        </Field>
-        <Field label="Issuer" htmlFor="cc-issuer">
-          <select
-            id="cc-issuer"
-            className="input"
-            value={issuerSelect}
-            onChange={(event) => {
-              const next = event.target.value;
-              setIssuerSelect(next);
-              if (next !== OTHER_ISSUER_OPTION) {
-                setCustomIssuer('');
-              }
-            }}
-          >
-            <option value="">Choose issuer…</option>
-            {CREDIT_CARD_ISSUERS.map((bank) => (
-              <option key={bank} value={bank}>
-                {bank}
-              </option>
-            ))}
-            <option value={OTHER_ISSUER_OPTION}>Other</option>
-          </select>
-        </Field>
-      </div>
-
-      {issuerSelect === OTHER_ISSUER_OPTION && (
-        <Field label="Custom issuer" htmlFor="cc-issuer-custom">
-          <input
-            id="cc-issuer-custom"
-            className="input"
-            type="text"
-            value={customIssuer}
-            onChange={(event) => setCustomIssuer(event.target.value)}
-            maxLength={80}
-            placeholder="Enter bank or issuer name"
-          />
-        </Field>
-      )}
-
-      <div className="form-grid-2">
-        <Field label="Last 4 digits" htmlFor={fieldIds.last4} error={errors.last4}>
-          <input
-            id={fieldIds.last4}
-            className="input"
-            type="text"
-            inputMode="numeric"
-            maxLength={4}
-            value={last4}
-            onChange={(event) => setLast4(event.target.value.replace(/\D/g, '').slice(0, 4))}
-            {...invalidFieldProps(fieldIds.last4, errors.last4)}
-          />
-        </Field>
-        <Field label="Primary holder" htmlFor="cc-owner">
-          <select
-            id="cc-owner"
-            className="input"
-            value={owner}
-            onChange={(event) => setOwner(event.target.value)}
-          >
-            <option value="">Unassigned</option>
-            {activeOwners.map((item) => (
-              <option key={item.id} value={item.name}>
-                {item.name}
-              </option>
-            ))}
-            {owner && !activeOwners.some((item) => item.name === owner) && (
-              <option value={owner}>{owner}</option>
-            )}
-          </select>
-        </Field>
-      </div>
-
-      <div className="form-grid-2">
-        <Field label="Credit limit (₹)" htmlFor={fieldIds.credit_limit} error={errors.credit_limit}>
-          <input
-            id={fieldIds.credit_limit}
-            className="input"
-            type="text"
-            inputMode="decimal"
-            value={creditLimit}
-            onChange={(event) => setCreditLimit(event.target.value)}
-            {...invalidFieldProps(fieldIds.credit_limit, errors.credit_limit)}
-          />
-        </Field>
-        <Field label="Status" htmlFor="cc-status">
-          <select
-            id="cc-status"
-            className="input"
-            value={status}
-            onChange={(event) => setStatus(event.target.value as CreditCardStatus)}
-          >
-            <option value="active">Active</option>
-            <option value="closed">Closed</option>
-          </select>
-        </Field>
-      </div>
-
-      <div className="form-grid-2">
-        <Field
-          label="Statement day (1 to 31)"
-          htmlFor={fieldIds.statement_day}
-          error={errors.statement_day}
-        >
-          <input
-            id={fieldIds.statement_day}
-            className="input"
-            type="number"
-            min={1}
-            max={31}
-            value={statementDay}
-            onChange={(event) => setStatementDay(event.target.value)}
-            {...invalidFieldProps(fieldIds.statement_day, errors.statement_day)}
-          />
-        </Field>
-        <Field label="Due day (1 to 31)" htmlFor={fieldIds.due_day} error={errors.due_day}>
-          <input
-            id={fieldIds.due_day}
-            className="input"
-            type="number"
-            min={1}
-            max={31}
-            required
-            value={dueDay}
-            onChange={(event) => setDueDay(event.target.value)}
-            {...invalidFieldProps(fieldIds.due_day, errors.due_day)}
-          />
-        </Field>
-      </div>
-
-      <div className="form-grid-2">
-        <Field label="Annual fee (₹)" htmlFor={fieldIds.annual_fee} error={errors.annual_fee}>
-          <input
-            id={fieldIds.annual_fee}
-            className="input"
-            type="text"
-            inputMode="decimal"
-            value={annualFee}
-            onChange={(event) => setAnnualFee(event.target.value)}
-            {...invalidFieldProps(fieldIds.annual_fee, errors.annual_fee)}
-          />
-        </Field>
-        <Field
-          label="Fee waiver spend (₹)"
-          htmlFor={fieldIds.fee_waiver_spend}
-          error={errors.fee_waiver_spend}
-        >
-          <input
-            id={fieldIds.fee_waiver_spend}
-            className="input"
-            type="text"
-            inputMode="decimal"
-            value={feeWaiverSpend}
-            onChange={(event) => setFeeWaiverSpend(event.target.value)}
-            {...invalidFieldProps(fieldIds.fee_waiver_spend, errors.fee_waiver_spend)}
-          />
-        </Field>
-      </div>
-
-      <div className="form-grid-2">
-        <Field label="Fee renewal month" htmlFor="cc-renewal-month">
-          <select
-            id="cc-renewal-month"
-            className="input"
-            value={feeRenewalMonth}
-            onChange={(event) => setFeeRenewalMonth(event.target.value)}
-          >
-            <option value="">Not set</option>
-            {MONTH_NAMES.map((label, index) => (
-              <option key={label} value={String(index + 1)}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field
-          label="Statement PDF password"
-          htmlFor="cc-stmt-password"
-          hint={
-            isEdit && card?.has_statement_password
-              ? 'Stored encrypted. Leave blank to keep the current password.'
-              : 'Optional. Encrypted at rest and revealed only on click.'
-          }
-        >
-          <input
-            id="cc-stmt-password"
-            className="input"
-            type="password"
-            autoComplete="new-password"
-            disabled={removePassword}
-            value={statementPassword}
-            onChange={(event) => setStatementPassword(event.target.value)}
-          />
-          {isEdit && card?.has_statement_password && (
-            <label className="cc-checkbox-label">
+      <section className="edit-form-section" aria-labelledby="cc-details-section-title">
+        <div className="edit-form-section-head">
+          <h3 id="cc-details-section-title" className="serif form-subhead">
+            Card details
+          </h3>
+          <p className="hint">Name the card, choose its issuer, and set billing days.</p>
+        </div>
+        <div className="form-grid">
+          <Field label="Card name" htmlFor={fieldIds.name} error={errors.name}>
+            <input
+              id={fieldIds.name}
+              className="input"
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={120}
+              required
+              {...invalidFieldProps(fieldIds.name, errors.name)}
+            />
+          </Field>
+          <Field label="Issuer" htmlFor="cc-issuer">
+            <select
+              id="cc-issuer"
+              className="input"
+              value={issuerSelect}
+              onChange={(event) => {
+                const next = event.target.value;
+                setIssuerSelect(next);
+                if (next !== OTHER_ISSUER_OPTION) {
+                  setCustomIssuer('');
+                }
+              }}
+            >
+              <option value="">Choose issuer…</option>
+              {CREDIT_CARD_ISSUERS.map((bank) => (
+                <option key={bank} value={bank}>
+                  {bank}
+                </option>
+              ))}
+              <option value={OTHER_ISSUER_OPTION}>Other</option>
+            </select>
+          </Field>
+          {issuerSelect === OTHER_ISSUER_OPTION && (
+            <Field label="Custom issuer" htmlFor="cc-issuer-custom" className="span-2">
               <input
-                type="checkbox"
-                checked={removePassword}
-                onChange={(event) => {
-                  setRemovePassword(event.target.checked);
-                  if (event.target.checked) setStatementPassword('');
-                }}
+                id="cc-issuer-custom"
+                className="input"
+                type="text"
+                value={customIssuer}
+                onChange={(event) => setCustomIssuer(event.target.value)}
+                maxLength={80}
+                placeholder="Enter bank or issuer name"
               />
-              <span>Remove saved password</span>
-            </label>
+            </Field>
           )}
-        </Field>
-      </div>
+          <Field label="Last 4 digits" htmlFor={fieldIds.last4} error={errors.last4}>
+            <input
+              id={fieldIds.last4}
+              className="input"
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={last4}
+              onChange={(event) => setLast4(event.target.value.replace(/\D/g, '').slice(0, 4))}
+              {...invalidFieldProps(fieldIds.last4, errors.last4)}
+            />
+          </Field>
+          <Field label="Primary holder" htmlFor="cc-owner">
+            <select
+              id="cc-owner"
+              className="input"
+              value={owner}
+              onChange={(event) => setOwner(event.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {activeOwners.map((item) => (
+                <option key={item.id} value={item.name}>
+                  {item.name}
+                </option>
+              ))}
+              {owner && !activeOwners.some((item) => item.name === owner) && (
+                <option value={owner}>{owner}</option>
+              )}
+            </select>
+          </Field>
+          <Field label="Credit limit (₹)" htmlFor={fieldIds.credit_limit} error={errors.credit_limit}>
+            <input
+              id={fieldIds.credit_limit}
+              className="input"
+              type="text"
+              inputMode="decimal"
+              value={creditLimit}
+              onChange={(event) => setCreditLimit(event.target.value)}
+              {...invalidFieldProps(fieldIds.credit_limit, errors.credit_limit)}
+            />
+          </Field>
+          <Field label="Status" htmlFor="cc-status">
+            <select
+              id="cc-status"
+              className="input"
+              value={status}
+              onChange={(event) => setStatus(event.target.value as CreditCardStatus)}
+            >
+              <option value="active">Active</option>
+              <option value="closed">Closed</option>
+            </select>
+          </Field>
+          <Field
+            label="Statement day (1 to 31)"
+            htmlFor={fieldIds.statement_day}
+            error={errors.statement_day}
+          >
+            <input
+              id={fieldIds.statement_day}
+              className="input"
+              type="number"
+              min={1}
+              max={31}
+              value={statementDay}
+              onChange={(event) => setStatementDay(event.target.value)}
+              {...invalidFieldProps(fieldIds.statement_day, errors.statement_day)}
+            />
+          </Field>
+          <Field label="Due day (1 to 31)" htmlFor={fieldIds.due_day} error={errors.due_day}>
+            <input
+              id={fieldIds.due_day}
+              className="input"
+              type="number"
+              min={1}
+              max={31}
+              required
+              value={dueDay}
+              onChange={(event) => setDueDay(event.target.value)}
+              {...invalidFieldProps(fieldIds.due_day, errors.due_day)}
+            />
+          </Field>
+        </div>
+      </section>
 
-      <Field label="Notes" htmlFor="cc-notes">
-        <textarea
-          id="cc-notes"
-          className="input"
-          rows={2}
-          maxLength={500}
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
-        />
-      </Field>
+      <section className="edit-form-section" aria-labelledby="cc-fee-waiver-section-title">
+        <div className="edit-form-section-head">
+          <h3 id="cc-fee-waiver-section-title" className="serif form-subhead">
+            Annual fee and waiver
+          </h3>
+          <p className="hint">
+            Set the annual fee, the spend target needed to waive it, and the fee renewal month.
+          </p>
+        </div>
+        <div className="form-grid">
+          <Field label="Annual fee (₹)" htmlFor={fieldIds.annual_fee} error={errors.annual_fee}>
+            <input
+              id={fieldIds.annual_fee}
+              className="input"
+              type="text"
+              inputMode="decimal"
+              value={annualFee}
+              onChange={(event) => setAnnualFee(event.target.value)}
+              {...invalidFieldProps(fieldIds.annual_fee, errors.annual_fee)}
+            />
+          </Field>
+          <Field
+            label="Fee waiver spend (₹)"
+            htmlFor={fieldIds.fee_waiver_spend}
+            error={errors.fee_waiver_spend}
+          >
+            <input
+              id={fieldIds.fee_waiver_spend}
+              className="input"
+              type="text"
+              inputMode="decimal"
+              value={feeWaiverSpend}
+              onChange={(event) => setFeeWaiverSpend(event.target.value)}
+              {...invalidFieldProps(fieldIds.fee_waiver_spend, errors.fee_waiver_spend)}
+            />
+          </Field>
+          <Field label="Fee renewal month" htmlFor="cc-renewal-month">
+            <select
+              id="cc-renewal-month"
+              className="input"
+              value={feeRenewalMonth}
+              onChange={(event) => setFeeRenewalMonth(event.target.value)}
+            >
+              <option value="">Not set</option>
+              {MONTH_NAMES.map((label, index) => (
+                <option key={label} value={String(index + 1)}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      </section>
+
+      <section className="edit-form-section" aria-labelledby="cc-statement-section-title">
+        <div className="edit-form-section-head">
+          <h3 id="cc-statement-section-title" className="serif form-subhead">
+            Statement access and notes
+          </h3>
+          <p className="hint">Optional PDF password and any notes about this card.</p>
+        </div>
+        <div className="form-grid">
+          <Field
+            label="Statement PDF password"
+            htmlFor="cc-stmt-password"
+            hint={
+              isEdit && card?.has_statement_password
+                ? 'Stored encrypted. Leave blank to keep the current password.'
+                : 'Optional. Encrypted at rest and revealed only on click.'
+            }
+          >
+            <input
+              id="cc-stmt-password"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              disabled={removePassword}
+              value={statementPassword}
+              onChange={(event) => setStatementPassword(event.target.value)}
+            />
+            {isEdit && card?.has_statement_password && (
+              <label className="cc-checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={removePassword}
+                  onChange={(event) => {
+                    setRemovePassword(event.target.checked);
+                    if (event.target.checked) setStatementPassword('');
+                  }}
+                />
+                <span>Remove saved password</span>
+              </label>
+            )}
+          </Field>
+          <Field label="Notes" htmlFor="cc-notes" className="span-2">
+            <textarea
+              id="cc-notes"
+              className="input"
+              rows={2}
+              maxLength={500}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+            />
+          </Field>
+        </div>
+      </section>
     </FormSheet>
   );
 }

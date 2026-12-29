@@ -5,6 +5,7 @@ import {
   OTHER_ISSUER_OPTION,
   billDueUrgency,
   billStatusSortRank,
+  cardHasFeeWaiver,
   cardSpendingStats,
   cardStatusDisplayLabel,
   defaultCardOwner,
@@ -386,4 +387,27 @@ test('cardSpendingStats aggregates total, YTD, selected month, paid and outstand
   assert.equal(empty.averageStatementPaise, null);
   assert.equal(empty.lastBill, null);
   assert.equal(empty.hasSelectedMonthBill, false);
+});
+
+test('cardHasFeeWaiver keeps cards with an annual fee or waiver spend target', () => {
+  assert.equal(
+    cardHasFeeWaiver({ annual_fee_paise: 200000, fee_waiver_spend_paise: null }),
+    true,
+  );
+  assert.equal(
+    cardHasFeeWaiver({ annual_fee_paise: 0, fee_waiver_spend_paise: 100000 }),
+    true,
+  );
+  assert.equal(
+    cardHasFeeWaiver({ annual_fee_paise: 200000, fee_waiver_spend_paise: 100000 }),
+    true,
+  );
+  assert.equal(
+    cardHasFeeWaiver({ annual_fee_paise: 0, fee_waiver_spend_paise: 0 }),
+    false,
+  );
+  assert.equal(
+    cardHasFeeWaiver({ annual_fee_paise: 0, fee_waiver_spend_paise: null }),
+    false,
+  );
 });
