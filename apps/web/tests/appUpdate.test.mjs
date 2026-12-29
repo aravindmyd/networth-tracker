@@ -4,11 +4,14 @@ import {
   UPDATE_DISMISSED_VERSION_KEY,
   appUpdateStateAfterCheck,
   appUpdateStatusMessage,
+  compareSemver,
   createUpdateReloader,
   extractServerVersion,
+  extractVersionInfo,
   getReloadableWorker,
   getWaitingWorker,
   initialAppUpdateState,
+  isNewerVersion,
   postSkipWaitingMessage,
   readDismissedUpdateVersion,
   requestServiceWorkerVersion,
@@ -37,16 +40,50 @@ test('version comparison handles matches, differences, waiting workers and paylo
   assert.equal(versionsMatch('1.2.3', ' 1.2.3 '), true);
   assert.equal(versionsMatch('1.2.3', '1.2.4'), false);
   assert.equal(versionsMatch('', ''), false);
+  assert.equal(isNewerVersion('1.17.10', 'v1.17.12'), true);
+  assert.equal(isNewerVersion('1.17.10', '1.17.10'), false);
+  assert.equal(isNewerVersion('1.17.12', 'v1.17.10'), false);
+  assert.equal(isNewerVersion('1.17.10-rc.1', 'v1.17.10'), true);
+  assert.equal(compareSemver('invalid', '1.0.0'), null);
   assert.equal(resolveUpdateAvailability({ clientVersion: '1.2.3', serverVersion: '1.2.3' }), 'up-to-date');
   assert.equal(resolveUpdateAvailability({ clientVersion: '1.2.3', serverVersion: '1.2.4' }), 'update-available');
   assert.equal(
     resolveUpdateAvailability({ clientVersion: '1.2.3', serverVersion: '1.2.3', waitingWorker: true }),
     'update-available',
   );
+  assert.equal(
+    resolveUpdateAvailability({
+      clientVersion: '1.17.10',
+      serverVersion: '1.17.10',
+      releaseUpdateAvailable: true,
+    }),
+    'update-available',
+  );
   assert.equal(extractServerVersion({ version: ' 1.2.3 ' }), '1.2.3');
   assert.equal(extractServerVersion({ version: '   ' }), null);
   assert.equal(extractServerVersion({ version: 123 }), null);
   assert.equal(extractServerVersion(null), null);
+
+  assert.deepEqual(
+    extractVersionInfo({
+      version: '1.17.10',
+      latest_version: 'v1.17.12',
+      release_url: 'https://github.com/aravindmyd/networth-tracker/releases/tag/v1.17.12',
+      update_available: true,
+      release_check_status: 'ok',
+      checked_at: '2026-12-29T17:00:00Z',
+    }),
+    {
+      serverVersion: '1.17.10',
+      latestVersion: '1.17.12',
+      releaseUrl: 'https://github.com/aravindmyd/networth-tracker/releases/tag/v1.17.12',
+      updateAvailable: true,
+      releaseCheckStatus: 'ok',
+      releaseCheckError: null,
+      checkedAt: '2026-12-29T17:00:00Z',
+    },
+  );
+  assert.equal(extractVersionInfo({ version: '1.17.10', release_url: 'javascript:alert(1)' })?.releaseUrl, null);
 });
 
 test('update state helpers resolve checked, waiting and message states', () => {
@@ -99,6 +136,33 @@ test('update state helpers resolve checked, waiting and message states', () => {
   assert.equal(appUpdateStatusMessage({ ...waiting, status: 'checking' }, '1.2.3'), 'Checking for updates…');
   assert.equal(appUpdateStatusMessage({ ...waiting, status: 'error' }, '1.2.3'), '');
   assert.equal(appUpdateStatusMessage({ ...waiting, status: 'idle' }, '1.2.3'), '');
+
+  const newerRelease = appUpdateStateAfterCheck({
+    clientVersion: '1.17.10',
+    serverVersion: '1.17.10',
+    latestVersion: 'v1.17.12',
+    releaseUrl: 'https://github.com/aravindmyd/networth-tracker/releases/tag/v1.17.12',
+    releaseCheckStatus: 'ok',
+    releaseUpdateAvailable: true,
+  });
+  assert.equal(newerRelease.status, 'update-available');
+  assert.equal(newerRelease.latestVersion, '1.17.12');
+  assert.match(
+    appUpdateStatusMessage(newerRelease, '1.17.10'),
+    /New release available: 1\.17\.12.*1\.17\.10/,
+  );
+
+  const unavailable = appUpdateStateAfterCheck({
+    clientVersion: '1.17.10',
+    serverVersion: '1.17.10',
+    releaseCheckStatus: 'unavailable',
+    releaseCheckError: 'Release check rate-limited.',
+  });
+  assert.equal(unavailable.status, 'up-to-date');
+  assert.match(
+    appUpdateStatusMessage(unavailable, '1.17.10'),
+    /latest release check is unavailable.*rate-limited/i,
+  );
 });
 
 test('dismissed update versions persist per tab storage and tolerate unavailable storage', () => {

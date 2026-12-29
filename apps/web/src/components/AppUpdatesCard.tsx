@@ -4,9 +4,10 @@ import {
   appUpdateStateAfterCheck,
   appUpdateStatusMessage,
   createUpdateReloader,
-  extractServerVersion,
+  extractVersionInfo,
   getWaitingServiceWorker,
   initialAppUpdateState,
+  versionsMatch,
   watchServiceWorkerUpdates,
   type AppUpdateState,
 } from '../appUpdate';
@@ -14,7 +15,7 @@ import { ErrorBlock } from './ui';
 
 const CLIENT_VERSION = __APP_VERSION__;
 
-/** Settings section: compare client/server versions and apply waiting app updates. */
+/** Settings section: compare client/server versions, detect new releases, and apply waiting app updates. */
 export function AppUpdatesCard() {
   const [state, setState] = useState<AppUpdateState>(() => initialAppUpdateState());
   const [error, setError] = useState<string | null>(null);
@@ -47,17 +48,22 @@ export function AppUpdatesCard() {
     try {
       const [waiting, payload] = await Promise.all([
         getWaitingServiceWorker(),
-        api.version(),
+        api.version({ refresh: true }),
       ]);
-      const serverVersion = extractServerVersion(payload);
-      if (!serverVersion) {
+      const info = extractVersionInfo(payload);
+      if (!info) {
         throw new Error('The server did not return a version.');
       }
       setState(
         appUpdateStateAfterCheck({
           clientVersion: CLIENT_VERSION,
-          serverVersion,
+          serverVersion: info.serverVersion,
           waitingWorker: Boolean(waiting),
+          latestVersion: info.latestVersion,
+          releaseUrl: info.releaseUrl,
+          releaseCheckStatus: info.releaseCheckStatus,
+          releaseCheckError: info.releaseCheckError,
+          releaseUpdateAvailable: info.updateAvailable,
         }),
       );
     } catch (err) {
@@ -75,10 +81,22 @@ export function AppUpdatesCard() {
   }
 
   const checking = state.status === 'checking';
-  const canApply = state.status === 'update-available';
+  const serverDiffers =
+    state.serverVersion !== null && !versionsMatch(CLIENT_VERSION, state.serverVersion);
+  const canApply = state.waitingWorker || serverDiffers;
+  const hasNewRelease = Boolean(state.releaseUpdateAvailable && state.latestVersion);
   const statusMessage = appUpdateStatusMessage(state, CLIENT_VERSION);
   const serverVersion =
     state.serverVersion ?? (checking ? 'Checking…' : 'Not checked');
+  const latestVersion = checking
+    ? 'Checking…'
+    : state.latestVersion
+      ? state.latestVersion
+      : state.releaseCheckStatus === 'unavailable'
+        ? 'Unavailable'
+        : state.releaseCheckStatus === 'disabled'
+          ? 'Disabled'
+          : 'Not checked';
   const updateLabel = state.waitingWorker ? 'Update now' : 'Reload';
   const applyLabel = applying
     ? state.waitingWorker
@@ -92,8 +110,8 @@ export function AppUpdatesCard() {
         App updates
       </h2>
       <p className="section-intro muted">
-        Check the version this browser is running and whether the server has a newer app
-        version.
+        Check the version this browser is running, what the server reports, and whether a newer
+        release is available.
       </p>
 
       <div className="app-updates-card">
@@ -105,6 +123,10 @@ export function AppUpdatesCard() {
           <div className="app-updates-version">
             <dt>Server version</dt>
             <dd className="fig">{serverVersion}</dd>
+          </div>
+          <div className="app-updates-version">
+            <dt>Latest release</dt>
+            <dd className="fig">{latestVersion}</dd>
           </div>
         </dl>
 
@@ -131,6 +153,16 @@ export function AppUpdatesCard() {
             >
               {applyLabel}
             </button>
+          )}
+          {hasNewRelease && state.releaseUrl && (
+            <a
+              className="btn-outline app-updates-release-link"
+              href={state.releaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View release notes
+            </a>
           )}
         </div>
 

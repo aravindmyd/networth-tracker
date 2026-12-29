@@ -45,6 +45,7 @@ from wealthtracker.schemas import (
     ValuationOut,
     VersionOut,
 )
+from wealthtracker.services import app_updates as app_updates_service
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import loans as loans_service
@@ -75,9 +76,18 @@ def _reject_owner_and_view(owner: str | None, view_id: int | None) -> None:
 
 
 @router.get("/version", response_model=VersionOut)
-async def get_version() -> VersionOut:
-    """Public package version for the in-app update check; security middleware marks it no-store."""
-    return VersionOut(version=__version__)
+async def get_version(refresh: bool = False) -> VersionOut:
+    """Public package version and cached latest-release check; security middleware marks it no-store."""
+    result = await app_updates_service.fetch_latest_release(__version__, refresh=refresh)
+    return VersionOut(
+        version=__version__,
+        latest_version=result.latest_version,
+        release_url=result.release_url,
+        update_available=result.update_available,
+        release_check_status=result.release_check_status,
+        release_check_error=result.release_check_error,
+        checked_at=result.checked_at,
+    )
 
 
 @router.get("/networth", response_model=NetWorthOut)

@@ -1437,9 +1437,15 @@ class CsvImportResult(BaseModel):
 
 
 class VersionOut(BaseModel):
-    """Public application version used by the Settings update check."""
+    """Public application version and optional latest-release check metadata."""
 
     version: str
+    latest_version: str | None = None
+    release_url: str | None = None
+    update_available: bool = False
+    release_check_status: Literal["ok", "disabled", "unavailable"] | None = None
+    release_check_error: str | None = None
+    checked_at: str | None = None
 
 
 class ValidationIssueOut(BaseModel):

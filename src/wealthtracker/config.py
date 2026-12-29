@@ -16,6 +16,9 @@ _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_EMAIL_FROM = "wealth@example.com"
 DEFAULT_EMAIL_API_URL = "https://api.resend.com/emails"
+DEFAULT_UPDATE_CHECK_RELEASES_URL = (
+    "https://api.github.com/repos/aravindmyd/networth-tracker/releases/latest"
+)
 _LOG_FORMATS = frozenset({"text", "json"})
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -471,6 +474,15 @@ class Settings(BaseSettings):
                 validate_outbound_url(url, name=env_name, require_https=True)
             except ValueError as exc:
                 raise RuntimeError(f"In production {exc}") from exc
+        if self.update_check_enabled and self.update_check_releases_url.strip():
+            try:
+                validate_outbound_url(
+                    self.update_check_releases_url,
+                    name="WT_UPDATE_CHECK_RELEASES_URL",
+                    require_https=True,
+                )
+            except ValueError as exc:
+                raise RuntimeError(f"In production {exc}") from exc
 
     # Live metal-rate provider: "goodreturns" (Indian retail rates, default) or "spot"
     # (international spot converted with USD/INR; excludes Indian duty/GST/premiums).
@@ -536,6 +548,14 @@ class Settings(BaseSettings):
     email_from: str = DEFAULT_EMAIL_FROM
     email_api_url: str = DEFAULT_EMAIL_API_URL
     email_api_key: SecretStr = Field(default=SecretStr(""), repr=False)
+
+    # Latest-release update check for Settings -> App updates.
+    # Fetches the configured GitHub Releases API endpoint server-side with a short timeout
+    # and in-memory TTL cache. Set WT_UPDATE_CHECK_ENABLED=false or blank the URL to disable.
+    update_check_enabled: bool = True
+    update_check_releases_url: str = DEFAULT_UPDATE_CHECK_RELEASES_URL
+    update_check_timeout_seconds: float = Field(default=5.0, ge=0.5, le=15.0)
+    update_check_cache_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
 
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"
@@ -619,6 +639,18 @@ class Settings(BaseSettings):
         if not raw:
             return DEFAULT_EMAIL_API_URL
         return validate_outbound_url(raw, name="WT_EMAIL_API_URL")
+
+    @field_validator("update_check_releases_url", mode="before")
+    @classmethod
+    def _normalise_update_check_releases_url(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("WT_UPDATE_CHECK_RELEASES_URL must be an http(s) URL")
+        raw = value.strip()
+        if not raw:
+            return ""
+        return validate_outbound_url(raw, name="WT_UPDATE_CHECK_RELEASES_URL")
 
     @field_validator(
         "metal_rate_gold_url",
