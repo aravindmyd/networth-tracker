@@ -13,6 +13,7 @@ import {
   billSortFromOption,
   billSortOptionValue,
   billStatusSortRank,
+  billingYearOptions,
   cardAccessibleName,
   cardHasFeeWaiver,
   cardHistoryBills,
@@ -34,6 +35,7 @@ import {
   resolveDefaultCreditCardId,
   saveCardColumnVisibility,
   saveDefaultCreditCardId,
+  setBillingMonthPart,
   sortCreditCardBillRows,
   sortCreditCards,
   toggleSort,
@@ -830,4 +832,38 @@ test('resolveDefaultCreditCardId falls back to null when card is closed or missi
   assert.equal(resolveDefaultCreditCardId(cards, 2), null);
   assert.equal(resolveDefaultCreditCardId(cards, 999), null);
   assert.equal(resolveDefaultCreditCardId(cards, null), null);
+});
+
+test('billingYearOptions covers dynamic range and includes selected and historical bill years', () => {
+  const years = billingYearOptions('2026-12', '2026-12', []);
+  assert.equal(years[0], 2020);
+  assert.equal(years[years.length - 1], 2028);
+  assert.equal(years.length, 9);
+
+  const withHistorical = billingYearOptions('2026-12', '2019-03', [
+    { billing_month: '2015-08' },
+    { billing_month: '2030-01' },
+    { billing_month: '2026-11' },
+    { billing_month: 'invalid' },
+  ]);
+  assert.ok(withHistorical.includes(2015));
+  assert.ok(withHistorical.includes(2019));
+  assert.ok(withHistorical.includes(2020));
+  assert.ok(withHistorical.includes(2028));
+  assert.ok(withHistorical.includes(2030));
+  assert.deepEqual(
+    withHistorical,
+    [...withHistorical].sort((a, b) => a - b),
+  );
+  assert.equal(new Set(withHistorical).size, withHistorical.length);
+});
+
+test('setBillingMonthPart updates month or year safely', () => {
+  assert.equal(setBillingMonthPart('2026-12', 'month', '03'), '2026-03');
+  assert.equal(setBillingMonthPart('2026-12', 'year', '2024'), '2024-12');
+  assert.equal(setBillingMonthPart('2026-12', 'month', '13'), '2026-12');
+  assert.equal(setBillingMonthPart('2026-12', 'month', '00'), '2026-12');
+  assert.equal(setBillingMonthPart('2026-12', 'month', '3'), '2026-12');
+  assert.equal(setBillingMonthPart('2026-12', 'year', '24'), '2026-12');
+  assert.equal(setBillingMonthPart('bad-value', 'month', '03'), 'bad-value');
 });

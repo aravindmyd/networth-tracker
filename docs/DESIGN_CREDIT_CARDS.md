@@ -104,7 +104,7 @@ Auto-computed on read (never stored stale):
 ## 5. UI layout (aligned with `docs/DESIGN_GUIDE.md`)
 
 - **Sidebar:** Under `SPENDING` group -> `Credit cards` (`/credit-cards`).
-- **Header:** billing month stepper with human month label (`December 2026`), direct month/year picker (`<input type="month">`), `Current month` button (shown when viewing any month other than the current household month, restoring focus to the picker on activation), and `+ Add card`.
+- **Header:** billing month stepper with human month label (`December 2026`), separate Month (`January`–`December`) and Year dropdowns (dynamic year range plus any years present in loaded bills), `Current month` button (shown when viewing any month other than the current household month, restoring focus to the Month dropdown on activation), and `+ Add card`.
 - **Zero-card empty state:** when no cards exist, show only the header and a single onboarding empty state; zero-valued summary tiles and tabs are hidden, and no misleading `All bills paid` hint is shown.
 - **Summary cards (4 top-aligned `StatCard`s):**
   1. `Unpaid bills` (red if `> 0`, blue if `₹0`; hint: `N bills pending`, includes carried-over earlier-month bills; `No unpaid bills` when clear)

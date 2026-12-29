@@ -72,6 +72,7 @@ import {
   billSortOptionValue,
   billStatusLabel,
   billUnpaidPaise,
+  billingYearOptions,
   cardAccessibleName,
   cardDisplayName,
   cardHasFeeWaiver,
@@ -89,7 +90,6 @@ import {
   formatUtilization,
   isCardVisibleInMonth,
   isPresetIssuer,
-  isValidBillingMonth,
   loadCardColumnVisibility,
   loadDefaultCreditCardId,
   parseDefaultCreditCardId,
@@ -97,6 +97,7 @@ import {
   resolveDefaultCreditCardId,
   saveCardColumnVisibility,
   saveDefaultCreditCardId,
+  setBillingMonthPart,
   shiftMonth,
   sortCreditCardBillRows,
   sortCreditCards,
@@ -364,7 +365,7 @@ export default function CreditCardsPage() {
   const columnsPanelId = useId();
 
   const addButtonRef = useRef<HTMLButtonElement>(null);
-  const monthPickerRef = useRef<HTMLInputElement>(null);
+  const monthSelectRef = useRef<HTMLSelectElement>(null);
   const confirmTriggerRef = useRef<HTMLElement | null>(null);
   const editCardFromWaiverRef = useRef(false);
   const editCardFromStatsRef = useRef(false);
@@ -1022,6 +1023,11 @@ export default function CreditCardsPage() {
 
   const currentMonth = currentMonthKolkata();
   const isCurrentMonth = billingMonth === currentMonth;
+  const selectedMonthPart = billingMonth.slice(5, 7);
+  const yearOptions = useMemo(
+    () => billingYearOptions(currentMonth, billingMonth, allBills ?? []),
+    [allBills, billingMonth, currentMonth],
+  );
 
   const subtitleParts = cards
     ? [
@@ -1060,29 +1066,67 @@ export default function CreditCardsPage() {
                 </button>
               </div>
               <div className="cc-month-jump">
-                <label className="sr-only" htmlFor="cc-month-picker">
-                  Jump to month and year
+                <label className="sr-only" htmlFor="cc-month-select">
+                  Billing month
                 </label>
-                <input
-                  ref={monthPickerRef}
-                  id="cc-month-picker"
-                  type="month"
-                  className="input cc-month-input fig"
-                  value={billingMonth}
+                <select
+                  ref={monthSelectRef}
+                  id="cc-month-select"
+                  className="input cc-month-select"
+                  aria-label="Billing month"
+                  value={selectedMonthPart}
                   onChange={(event) => {
-                    const next = event.target.value;
-                    if (isValidBillingMonth(next)) {
+                    const next = setBillingMonthPart(
+                      billingMonth,
+                      'month',
+                      event.target.value,
+                    );
+                    if (next !== billingMonth) {
                       setBillingMonth(next);
                     }
                   }}
-                />
+                >
+                  {MONTH_NAMES.map((name, index) => {
+                    const value = String(index + 1).padStart(2, '0');
+                    return (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    );
+                  })}
+                </select>
+                <label className="sr-only" htmlFor="cc-year-select">
+                  Billing year
+                </label>
+                <select
+                  id="cc-year-select"
+                  className="input cc-year-select fig"
+                  aria-label="Billing year"
+                  value={selectedYear}
+                  onChange={(event) => {
+                    const next = setBillingMonthPart(
+                      billingMonth,
+                      'year',
+                      event.target.value,
+                    );
+                    if (next !== billingMonth) {
+                      setBillingMonth(next);
+                    }
+                  }}
+                >
+                  {yearOptions.map((year) => (
+                    <option key={year} value={String(year)}>
+                      {year}
+                    </option>
+                  ))}
+                </select>
                 {!isCurrentMonth && (
                   <button
                     type="button"
                     className="btn-outline btn-sm cc-current-month-btn"
                     onClick={() => {
                       setBillingMonth(currentMonth);
-                      monthPickerRef.current?.focus();
+                      monthSelectRef.current?.focus();
                     }}
                   >
                     Current month

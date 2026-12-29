@@ -2290,42 +2290,61 @@ test('closed cards stay visible in prior billing months and hide from closure mo
   ).toBeVisible();
 });
 
-test('month/year picker jumps directly and Current month returns with focus on desktop and mobile', async ({
+test('month and year dropdowns jump directly with Prev/Next and Current month focus restore on desktop and mobile', async ({
   page,
 }) => {
   await page.goto('/credit-cards');
   const today = await browserToday(page);
   const currentMonth = today.slice(0, 7);
-  const targetMonth = shiftMonthKey(currentMonth, -3);
+  const [currentYear, currentMonthPart] = currentMonth.split('-');
+  const targetMonth = shiftMonthKey(currentMonth, -14);
+  const [targetYear, targetMonthPart] = targetMonth.split('-');
+  const prevMonth = shiftMonthKey(targetMonth, -1);
 
-  const monthPicker = page.getByLabel('Jump to month and year');
+  const monthSelect = page.getByRole('combobox', { name: 'Billing month' });
+  const yearSelect = page.getByRole('combobox', { name: 'Billing year' });
+  const prevBtn = page.getByRole('button', { name: 'Previous month' });
+  const nextBtn = page.getByRole('button', { name: 'Next month' });
   const currentBtn = page.getByRole('button', { name: 'Current month' });
 
-  await expect(monthPicker).toBeVisible();
-  await expect(monthPicker).toHaveValue(currentMonth);
+  await expect(monthSelect).toBeVisible();
+  await expect(yearSelect).toBeVisible();
+  await expect(monthSelect).toHaveValue(currentMonthPart);
+  await expect(yearSelect).toHaveValue(currentYear);
   await expect(currentBtn).toHaveCount(0);
 
-  await monthPicker.fill(targetMonth);
+  await yearSelect.selectOption(targetYear);
+  await monthSelect.selectOption(targetMonthPart);
   await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
   await expect(currentBtn).toBeVisible();
   await assertNoHorizontalOverflow(page, 'credit cards desktop month picker');
 
+  await prevBtn.click();
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(prevMonth));
+  await nextBtn.click();
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
+
   await currentBtn.click();
   await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
-  await expect(monthPicker).toHaveValue(currentMonth);
-  await expect(monthPicker).toBeFocused();
+  await expect(monthSelect).toHaveValue(currentMonthPart);
+  await expect(yearSelect).toHaveValue(currentYear);
+  await expect(monthSelect).toBeFocused();
   await expect(currentBtn).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(monthPicker).toBeVisible();
-  await monthPicker.fill(targetMonth);
+  await expect(monthSelect).toBeVisible();
+  await expect(yearSelect).toBeVisible();
+  await yearSelect.selectOption(targetYear);
+  await monthSelect.selectOption(targetMonthPart);
   await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
   await expect(currentBtn).toBeVisible();
   await assertNoHorizontalOverflow(page, 'credit cards mobile month picker');
 
   await currentBtn.click();
   await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
-  await expect(monthPicker).toBeFocused();
+  await expect(monthSelect).toHaveValue(currentMonthPart);
+  await expect(yearSelect).toHaveValue(currentYear);
+  await expect(monthSelect).toBeFocused();
 });
 
 test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibility persistence, middle Edit card placement and global password toggle', async ({

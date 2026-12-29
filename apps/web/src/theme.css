@@ -9247,11 +9247,20 @@ a.reminder-row:hover .reminder-title {
   flex-wrap: wrap;
 }
 
-.cc-month-input {
+.cc-month-select,
+.cc-year-select {
   width: auto;
   min-height: 40px;
   padding: 0 var(--space-2);
   font-size: var(--text-sm);
+}
+
+.cc-month-select {
+  min-width: 7.5rem;
+}
+
+.cc-year-select {
+  min-width: 5.25rem;
 }
 
 .cc-current-month-btn {
@@ -9544,10 +9553,11 @@ a.reminder-row:hover .reminder-title {
   }
 
   .cc-month-jump {
-    flex: 1 1 auto;
+    flex: 1 1 100%;
   }
 
-  .cc-month-input {
+  .cc-month-select,
+  .cc-year-select {
     max-width: 100%;
   }
 
