@@ -41,6 +41,35 @@ for (const viewport of [
     expect(initialDayCount).toBeGreaterThanOrEqual(28);
     expect(initialDayCount % 7).toBe(0);
 
+    // Roving tabindex: only the selected day is in the calendar's page tab order.
+    await expect(page.locator('.exp-calendar-grid button[data-date][tabindex="0"]')).toHaveCount(1);
+    await expect(
+      page.locator('.exp-calendar-grid button[data-date][aria-pressed="true"]'),
+    ).toHaveAttribute('tabindex', '0');
+    await expect(
+      page.locator('.exp-calendar-grid button[data-date][tabindex="-1"]'),
+    ).toHaveCount(initialDayCount - 1);
+
+    // Selecting an adjacent-month day changes the month and restores keyboard focus.
+    let outsideDay = page.locator('.exp-calendar-grid button[data-date].is-outside').first();
+    if ((await outsideDay.count()) === 0) {
+      await page.getByRole('button', { name: 'Next month' }).click();
+      outsideDay = page.locator('.exp-calendar-grid button[data-date].is-outside').first();
+    }
+    const outsideDate = await outsideDay.getAttribute('data-date');
+    expect(outsideDate).toBeTruthy();
+    await outsideDay.click();
+    const restoredDay = page.locator(`button[data-date="${outsideDate}"]`);
+    await expect(restoredDay).toHaveAttribute('aria-pressed', 'true');
+    await expect(restoredDay).toHaveAttribute('tabindex', '0');
+    await expect(restoredDay).toBeFocused();
+    await expect(page.locator('.exp-calendar-grid button[data-date][tabindex="0"]')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(page.locator('button[data-date][aria-current="date"]')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
     // Navigate to the previous month and choose day 15 for isolated entries.
     await page.getByRole('button', { name: 'Previous month' }).click();
     const firstDate = await page
@@ -187,6 +216,31 @@ test('recorded loan payments appear on their payment date and are clearly marked
     `/loans/${loan.id}`,
   );
   await expect(loanRow.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+});
+
+test('hidden loan-bucket category names are not offered for inline creation', async ({
+  page,
+}) => {
+  const loanCategoryName = `Loan bucket ${uniqueSuffix()}`;
+  const categoryResponse = await apiPost(page, '/api/v1/expense-categories', {
+    name: loanCategoryName,
+    bucket: 'loan',
+  });
+  expect(categoryResponse.ok(), await categoryResponse.text()).toBeTruthy();
+
+  await page.goto('/expenses?new=1');
+  const add = page.getByRole('dialog', { name: 'Add expense' });
+  await expect(add).toBeVisible();
+  await add.locator('#exp-category').fill(loanCategoryName);
+  const categoryOptions = add
+    .getByRole('listbox', { name: 'Expense categories' })
+    .getByRole('option');
+  await expect(categoryOptions).toHaveCount(1);
+  await expect(categoryOptions.first()).toContainText('Uncategorized');
+  await expect(
+    add.getByRole('option', { name: `+ Add "${loanCategoryName}"` }),
+  ).toHaveCount(0);
+  await expect(add.getByText('No matching categories.')).toBeVisible();
 });
 
 test('calendar totals failure is explicit and retryable', async ({ page }) => {
