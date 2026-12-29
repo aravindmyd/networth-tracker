@@ -1066,8 +1066,10 @@ notes/disabled controls. JSON export/import validates base terms and snapshot st
 ### CSV templates and import
 
 Download a quoted, headers-only template for `assets`, `valuations`, `loans`, `loan_payments`,
-`insurance`, `premiums`, `income`, `owners`, `expenses`, `credit_cards` or
-`credit_card_bills`, then preview (`dry_run=true`, the default) and commit (`dry_run=false`):
+`insurance`, `premiums`, `income`, `owners`, `expenses`, `credit_cards`,
+`credit_card_bills`, `goals`, `business_transactions`, `investment_transactions`,
+`snapshots` or `custom_views`, then preview (`dry_run=true`, the default) and commit
+(`dry_run=false`):
 
 ```sh
 # Template download
@@ -1097,8 +1099,24 @@ duplicate names return row/column errors. Expenses resolve optional `asset_name`
 `credit_card_name` by unique household name with content/external_ref dedupe, and credit card
 bills resolve `card_name` and reject duplicate card-month bills; CSV card imports never
 include statement passwords (bill splits/`paid_from` links remain JSON-only). Payment/prepayment/premium dates cannot be in the
-future, and rows for the same parent within the CSV file must be non-decreasing. Full column tables, formats,
-limits and examples are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
+future, and rows for the same parent within the CSV file must be non-decreasing.
+`goals` carry a JSON `links` column (asset links resolve by case-insensitive unique household
+`asset_name` with `asset_id` as optional analysis/fallback; category links validate asset
+categories; `allocation_pct` 1–100; active-goal asset overlap sum ≤100%), upsert by
+case-insensitive name with full field overwrite and link replacement (warnings), and reject
+duplicate names within the file. `business_transactions` and `investment_transactions` resolve
+a unique active household `asset_name` of the matching category and append ledger entries
+through the existing services (business non-negative member capital and reinvested-profit
+bounds; investment redemption replay; optional paired `units`/`nav_paise` only for stocks/MF
+`value_update` rows with `round_half_up(units × nav_paise) == amount_paise`). `snapshots`
+upsert by `month` (duplicate months in the file are row errors; locked existing months are
+skipped with a warning; `net_worth_paise` is derived from assets minus liabilities when blank
+and must match when supplied). `custom_views` validate `name` and JSON-array `members`
+(existing household owners, canonicalized/deduplicated, at least one), skip existing
+case-insensitive names with a warning, and reject duplicate names within the file. Commit
+writes one `import.completed` audit event; row errors include `row`/`column`/`message`.
+Full column tables, formats, limits and examples are in
+[`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
 
 JSON exports/imports and the full-backup `backup.json` also carry `goals`,
 `expense_categories`/`expenses` (portable asset/card references) and `credit_cards`/
@@ -1107,9 +1125,10 @@ notes; encrypted/plaintext statement passwords are never exported). Replace mode
 expense and card bill split/bill/card rows in FK-safe order before assets; older backups
 missing these top-level fields remain importable, and legacy replace keeps only existing
 cards actually referenced by legacy expenses (all old bills/splits and unreferenced cards are
-still deleted). CSV exports additionally cover `expenses`,
-`credit_cards` and `credit_card_bills` with derived household names, `own_pocket_paise` and
-JSON `splits` (never statement password columns).
+still deleted). CSV exports additionally cover `goals` (JSON `links` with `asset_id`,
+`asset_name`, `category` and `allocation_pct`), `expenses`, `credit_cards` and
+`credit_card_bills` with derived household names, `own_pocket_paise` and JSON `splits`
+(never statement password columns).
 
 Normal JSON import (`POST /api/v1/import`, merge/replace) remains cookie + CSRF only; if its
 database commit raises/acknowledgement is ambiguous it returns generic 400 `Import completion

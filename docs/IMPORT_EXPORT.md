@@ -400,6 +400,7 @@ and derived/snapshot columns and are not the same layout as the CSV import templ
 | `snapshots` | `id, month, source, assets_paise, liabilities_paise, net_worth_paise, invested_paise, note, locked` |
 | `owners` | `id, name, active` |
 | `custom_views` | `id, name, members` |
+| `goals` | `id, name, target_amount_paise, target_date, owner, status, notes, sort_order, links` (`links` is a JSON array of portable link objects with `link_type`, `asset_id`, `asset_name`, `category` and `allocation_pct`; `asset_name` is the canonical household asset name and `asset_id` the local analysis id) |
 
 Example:
 
@@ -413,11 +414,12 @@ An unknown module returns `404`.
 
 ## CSV import
 
-CSV import supports eleven modules: `assets`, `valuations`, `loans`, `loan_payments`,
-`insurance`, `premiums`, `income`, `owners`, `expenses`, `credit_cards` and
-`credit_card_bills`. Each module offers a downloadable headers-only template whose column
-names follow the REST schemas and CSV export naming. The workflow is **download template →
-fill rows → preview (`dry_run=true`) → confirm import (`dry_run=false`)**.
+CSV import supports sixteen modules: `assets`, `valuations`, `loans`, `loan_payments`,
+`insurance`, `premiums`, `income`, `owners`, `expenses`, `credit_cards`,
+`credit_card_bills`, `goals`, `business_transactions`, `investment_transactions`,
+`snapshots` and `custom_views`. Each module offers a downloadable headers-only template whose
+column names follow the REST schemas and CSV export naming. The workflow is **download
+template → fill rows → preview (`dry_run=true`) → confirm import (`dry_run=false`)**.
 
 ### Endpoints
 
@@ -449,6 +451,11 @@ example data.
 | `expenses` | **on**, **label**, **amount_paise**, `category`, `owner`, `payment_method`, `asset_name`, `credit_card_name`, `note`, `external_ref` | `label` max 200, `amount_paise` positive integer paise; `payment_method` is `upi`, `bank`, `cash`, `credit_card`, `debit_card` or `other` (default `upi`). `category` must uniquely match an existing expense category in the household (loan-bucket categories remain accepted for historical rows), `owner` must be an existing family member or blank, and optional `asset_name`/`credit_card_name` must uniquely match records in the household. Blank `external_ref` rows derive a stable per-content dedupe key while explicit refs must be unique in the file; re-importing the same linked or unlinked row skips duplicates with a warning. |
 | `credit_cards` | **name**, **due_day**, `issuer`, `last4`, `owner`, `credit_limit_paise`, `statement_day`, `annual_fee_paise`, `fee_waiver_spend_paise`, `fee_renewal_month`, `notes`, `status` | `name` max 120 and must be unique in the household (case-insensitive); `due_day` 1–31, optional `statement_day` 1–31, `last4` exactly 4 digits, `fee_renewal_month` 1–12, `status` `active` or `closed` (default `active`), `owner` must already exist. Each row adds a new card without a statement password; statement passwords are never imported from CSV. |
 | `credit_card_bills` | **card_name**, **billing_month**, **statement_amount_paise**, `statement_date`, `due_date`, `paid_amount_paise`, `paid_on`, `paid_via_app`, `note` | `card_name` must uniquely match an existing card in the household, `billing_month` is `YYYY-MM`, and `statement_amount_paise` is non-negative integer paise; `paid_amount_paise` defaults to `0`, `due_date` defaults from the card billing cycle, and status derives from paid vs statement amount. Each card can have one bill per month; an existing bill is a row error rather than overwritten. CSV bills do not import splits or `paid_from_asset` links; use JSON backup/restore for full bill fidelity. |
+| `goals` | **name**, **target_amount_paise**, `target_date`, `owner`, `status`, `notes`, `sort_order`, `links` | `name` is trimmed (max 120) and `target_amount_paise` must be positive integer paise; `target_date` is an optional ISO date, `owner` is optional and must already exist in the household, `status` is one of `active`, `achieved`, `paused`, `archived` (default `active`), `notes` max 500, and `sort_order` defaults `0`. `links` is a JSON array (max 100 entries) of objects `{link_type, asset_name, asset_id, category, allocation_pct}` (`link_type` may be omitted when it can be inferred from `asset_name`/`asset_id` vs `category`). Asset links require `asset_name` (unique case-insensitive household asset, active/sold/archived all allowed) or fallback `asset_id` within the household; when both are present `asset_name` is authoritative (the exported `asset_id` is an analysis aid) and stale/cross-household ids are ignored. Category links require a valid asset category and cannot carry asset fields. `allocation_pct` defaults `100` and must be integer 1–100; duplicate targets within one goal are row errors. Links are validated by the goals service, including the active-goal explicit asset allocation sum <=100% overlap guard. Existing household goals with the same case-insensitive name are updated in place: all fields (including name casing) are overwritten and the link set is fully replaced (blank `links` clears all links), with a preview/commit warning; duplicate goal names within the file are row errors, and ambiguous legacy duplicate existing names are rejected. Imported goals use the same input rules as `POST/PATCH /goals`; updates do not emit individual `goal.updated` activity events (one `import.completed` event is written). |
+| `business_transactions` | **asset_name**, **kind**, **amount_paise**, `owner`, `on`, `reinvested_paise`, `note` | `asset_name` must uniquely match an active `business` asset in the current household (unknown, cross-household, non-business, inactive or ambiguous duplicate names are row errors). `kind` is `investment`, `profit` or `capital_withdrawal`; `amount_paise` is positive integer paise; `owner` is blank (Unassigned) or an existing household member; `on` defaults to today and cannot be in the future; `reinvested_paise` defaults `0`, is only allowed for `profit`, and cannot exceed `amount_paise`; `note` max 500. Rows append ledger entries in file order through the business ledger service, enforce non-negative member capital balances and re-sync the business asset's derived invested/capital value. There is no duplicate guard (re-importing appends duplicates). |
+| `investment_transactions` | **asset_name**, **kind**, **amount_paise**, `on`, `units`, `nav_paise`, `note` | `asset_name` must uniquely match an active NPS, EPF, stocks or mutual funds asset in the current household (unknown, cross-household, non-investment, inactive or ambiguous duplicate names are row errors). `kind` is `investment`, `redemption` or `value_update`; `on` defaults to today and cannot be in the future; `amount_paise` must be positive for investment/redemption and non-negative for value_update; `note` max 500. `units`/`nav_paise` are optional together (`positive decimal`, 6/4 decimal places) only for stocks/mutual funds `value_update` rows; their `round_half_up(units × nav_paise)` must equal `amount_paise`, and units/NAV on other kinds or NPS/EPF are row errors. Rows append entries through the investment ledger service: replay validates redemptions against available value, manual `value_update` is rejected while units/NAV tracking is active, and units/NAV value updates enforce chronological valuation-date rules. There is no duplicate guard (re-importing appends duplicates). |
+| `snapshots` | **month**, **assets_paise**, **liabilities_paise**, `source`, `net_worth_paise`, `invested_paise`, `note`, `locked` | `month` is `YYYY-MM`, `assets_paise` and `liabilities_paise` are non-negative integer paise; `source` max 20 defaults `manual`; `net_worth_paise` when blank is derived as `assets_paise - liabilities_paise` and when supplied must equal that difference (negative net worth is allowed); `invested_paise` defaults `0`; `note` max 500; `locked` accepts `true`/`false` (default `false`). Snapshots upsert by month like JSON merge: duplicate months within the file are row errors; an existing `locked` month is skipped with a warning and never overwritten; an existing unlocked month is updated in place (including its `locked` flag) with a warning; new months are inserted. |
+| `custom_views` | **name**, **members** | `name` is trimmed, max 80, and unique per household case-insensitively; `members` is a JSON array (max 100 entries) of existing household family member names (strings; blank entries ignored, canonical names resolved and deduplicated, at least one required after resolution). New views are created through the views service. Existing household views with the same case-insensitive name are skipped with a warning (members are not changed); duplicate view names within the file are row errors. |
 
 Optional columns may be omitted from the uploaded header; required columns must be present.
 Every header must be a known column of that module; unknown, duplicate or empty header names
@@ -466,6 +473,13 @@ Expenses likewise resolve optional `asset_name` and `credit_card_name` by unique
 name, and credit card bills resolve `card_name`; unknown, cross-household or ambiguous names
 are row errors on those columns. Names inside the same household should be unique when
 importing linked rows.
+
+Goals CSV uses a single `links` JSON column (not a separate module) so each goal row is
+self-contained for analysis and import; exported links include both the local `asset_id` and
+portable `asset_name`, plus `category` and `allocation_pct`. Business and investment ledger
+imports require a parent asset to already exist and never create assets; investment cost
+basis/current value and business invested/capital values are recalculated by their services.
+Snapshot and custom-view imports read their JSON/balance conventions as documented above.
 
 ### Request format and examples
 
@@ -529,7 +543,10 @@ all rows are committed in one transaction, and one `import.completed` activity e
 written with `module`, row count, counts by record type and warning count (no file contents or
 secrets). Count keys are `assets`, `valuations`, `loans`, `loan_payments`,
 `insurance_policies`, `premium_payments`, `income_records`, `owners`, `expenses`,
-`credit_cards` and `credit_card_bills`.
+`credit_cards`, `credit_card_bills`, `goals`, `business_transactions`,
+`investment_transactions`, `snapshots` and `custom_views`. Skipped rows (locked snapshots,
+existing custom views and deduped expenses) are not counted as imported and are reported as
+warnings.
 
 Example response (`dry_run=true` with one bad row):
 
@@ -589,28 +606,42 @@ Example response (`dry_run=true` with one bad row):
   card linkage and positive amounts, credit card unique name/owner/status/day/last4 rules,
   bill month/amount/card rules and single bill per card-month, real-estate
   area/rate/rate-history validation and rate-driven computed-vs-supplied current-value
-  consistency are enforced, and owner name uniqueness is enforced.
-  Rejected rows never partially create records. `tenure_months` is capped at 1,200 (100
+  consistency are enforced, and owner name uniqueness is enforced. Goals rows run through the
+  goals service (owner existence, valid asset/category links, duplicate link rejection and the
+  active-goal 100% asset allocation overlap guard). Business transaction rows run through the
+  business ledger service (active business asset, valid kind, positive amount, profit
+  reinvested bounds, non-negative member capital balances) and investment transaction rows run
+  through the investment ledger service (active investment asset, kind/date/amount and
+  redemption replay rules, units/NAV value-update rules). Snapshot balance equality, locked
+  month preservation and custom-view owner/member validation are enforced. Rejected rows
+  never partially create records. `tenure_months` is capped at 1,200 (100
   years) and total remaining CSV loan schedule rows are budgeted at 50,000 to avoid unbounded
   schedule generation in preview (gold/bullet loans and instalments already paid via
   `opening_paid_instalments` do not consume the budget). `amount_paise` in `loan_payments`
   and `premiums` must be positive; `active` and `is_prepayment` accept only `true`/`false`.
 - Duplicate handling: `assets`, `loans`, `insurance`, `valuations`, `loan_payments`,
-  `premiums`, `credit_cards` and `owners` append a new record for every valid row (owner names
-  and credit card names are unique per household, so existing or duplicate in-file names are
-  row errors instead). Assets, loans, insurance policies, credit cards, valuations, payments
-  and premiums have no general duplicate guard, so importing the same CSV twice duplicates
+  `premiums`, `credit_cards`, `owners`, `business_transactions` and
+  `investment_transactions` append a new record for every valid row (owner names, credit card
+  names and business/investment parent asset references are unique in practice, so existing
+  duplicate owner/card names and duplicate in-file names are row errors instead). Assets,
+  loans, insurance policies, credit cards, valuations, payments, premiums and ledger
+  transactions have no general duplicate guard, so importing the same CSV twice duplicates
   those records (re-importing payments applies balance/schedule side effects again, and
   premiums duplicate history (historical rows still do not advance `next_due_on`), so preview
-  first). `credit_card_bills` rejects a second bill for the same card and
-  `billing_month` instead of overwriting it. `expenses` use stable `external_ref` or content
-  dedupe keys: repeated rows are skipped with preview warnings and never duplicated, while
-  duplicate explicit `external_ref` values within the same file are row errors. `income`
-  upserts by `(month, owner)` like the income API: existing rows are updated and reported as
-  preview warnings; duplicate `(month, owner)` keys within the same file are row errors.
-  Imported assets/loans/policies always start `active`; status changes, schedules, snapshots,
-  custom views, card bill splits/payment-from links and business/investment ledger entries are
-  not imported via CSV (use JSON import for full-fidelity restore).
+  first). `credit_card_bills` rejects a second bill for the same card and `billing_month`
+  instead of overwriting it. `expenses` use stable `external_ref` or content dedupe keys:
+  repeated rows are skipped with preview warnings and never duplicated, while duplicate
+  explicit `external_ref` values within the same file are row errors. `income` upserts by
+  `(month, owner)` like the income API: existing rows are updated and reported as preview
+  warnings; duplicate `(month, owner)` keys within the same file are row errors. `goals`
+  upsert by case-insensitive name, overwrite all goal fields and replace the full link set
+  (warnings for updates; duplicate names within the file are row errors). `snapshots` upsert
+  by `month`: unlocked months update with a warning, locked months are skipped with a warning
+  and preserved, and duplicate months within the file are row errors. `custom_views` skip
+  existing case-insensitive view names with a warning (no member update) and reject duplicate
+  names within the file. Imported assets/loans/policies always start `active`; schedules,
+  card bill splits/payment-from links, file attachments and per-row audit events are not
+  imported via CSV (use JSON import for full-fidelity restore).
 - Limits: request body ≤ `WT_IMPORT_MAX_BYTES` (default 10 MiB; `413` before parsing), at
   most 5,000 data rows per CSV file (`400`), at most 64 fields per record (`400`), and the loan
   schedule budget above. Row-level errors are returned for every bad row in preview; commit
@@ -618,12 +649,12 @@ Example response (`dry_run=true` with one bad row):
 
 ### Not yet implemented
 
-The original Excel-spreadsheet importer (sheet-specific mapping) and CSV import for
-`business_transactions`, `investment_transactions`, `snapshots` and `custom_views` remain
-planned; see [`LLD.md`](LLD.md#15-build-status--roadmap). Loan schedules are generated or
-recast by the loan service rather than imported directly, and credit card bill splits /
-`paid_from_asset` links are only restored through JSON/full backup. Use JSON import for
-full-fidelity restore of all history, and CSV exports for analysis.
+The original Excel-spreadsheet importer (sheet-specific mapping) remains planned; see
+[`LLD.md`](LLD.md#15-build-status--roadmap). Loan schedules are generated or recast by the loan
+service rather than imported directly, and credit card bill splits / `paid_from_asset` links
+are only restored through JSON/full backup. Use JSON import for full-fidelity restore of all
+history (including goal link indexes, snapshot/ledger fidelity and card splits), and CSV
+exports/imports for spreadsheet workflows.
 
 ## JSON import
 
@@ -834,11 +865,12 @@ buried in one long page:
   and picks **Merge** or **Replace**; replace shows a warning and requires typing `replace`.
   JSON import restores ledger data only; binary images/documents are not restored. On success
   the page reloads and shows a summary notice.
-- **CSV tools:** **Export CSV** lists all 15 supported export modules (including expenses,
-  credit cards and credit card bills in addition to ledger/history/reference modules) and
-  downloads the chosen CSV. **Import CSV** supports all 11 supported modules (assets,
-  valuations, loans, loan payments, insurance, premiums, income, owners, expenses, credit
-  cards and credit card bills): choose a module, download its template, select a `.csv` file,
+- **CSV tools:** **Export CSV** lists all 16 supported export modules (including goals,
+  expenses, credit cards and credit card bills in addition to ledger/history/reference
+  modules) and downloads the chosen CSV. **Import CSV** supports all 16 supported modules
+  (assets, valuations, loans, loan payments, insurance, premiums, income, owners, expenses,
+  credit cards, credit card bills, goals, business transactions, investment transactions,
+  monthly snapshots and custom views): choose a module, download its template, select a `.csv` file,
   review the auto-matched column mapping, click **Preview CSV** to run the dry-run, review row
   counts, warnings and row-level errors, then click **Import N rows** to commit. The form
   resets after a successful import and shows busy, error and success feedback.

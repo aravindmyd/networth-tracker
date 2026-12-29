@@ -69,6 +69,19 @@ owner when the business has exactly one owner allocation; otherwise it is unassi
 edited later. If `invested_paise` is 0 no opening entry is created. `acquired_on` for a new
 business cannot be in the future.
 
+**CSV export/import:** CSV export module `business_transactions` writes
+`id, asset_id, asset_name, kind, owner, on, amount_paise, reinvested_paise, note`; the import
+template columns are `asset_name, kind, owner, on, amount_paise, reinvested_paise, note`
+(required: `asset_name`, `kind`, `amount_paise`). `asset_name` must uniquely match an active
+`business` asset in the household; `owner` must already exist or be blank; `on` defaults to
+today and cannot be in the future; `amount_paise` is positive; `reinvested_paise` defaults 0,
+is only allowed for `profit`, and cannot exceed `amount_paise`. Rows are appended in file order
+through the business ledger service, so per-member non-negative capital balances and
+reinvested-profit validation apply and the business asset's derived invested/capital value is
+re-synced after each row. Import is atomic with rolled-back dry-run preview, row/column errors,
+and one `import.completed` audit event; there is no duplicate guard (re-importing appends
+duplicates).
+
 ## 3. Calculations
 
 Core pure logic lives in:

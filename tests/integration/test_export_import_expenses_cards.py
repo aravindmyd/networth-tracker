@@ -252,6 +252,7 @@ async def test_export_json_and_csv_include_cards_bills_expenses_without_secrets(
         "snapshots",
         "owners",
         "custom_views",
+        "goals",
     )
     assert CSV_IMPORT_MODULES == (
         "assets",
@@ -265,6 +266,11 @@ async def test_export_json_and_csv_include_cards_bills_expenses_without_secrets(
         "expenses",
         "credit_cards",
         "credit_card_bills",
+        "goals",
+        "business_transactions",
+        "investment_transactions",
+        "snapshots",
+        "custom_views",
     )
 
     backup = await _export(client)

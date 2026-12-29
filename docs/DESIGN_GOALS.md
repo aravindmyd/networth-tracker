@@ -15,7 +15,7 @@ Provide a lightweight **Financial Goals** module inside Wealth Tracker so househ
 | **`custom_views` (Views)** | The `/goals` page respects the global header `owner` / `view_id` scope selector so households can filter goals and linked asset values by member or saved view. |
 | **`monthly_snapshots`** | Goal definitions remain current-state targets; historical net-worth snapshots are unchanged. Future trend charts can optionally compare goal targets against `monthly_snapshots` totals without altering snapshot storage. |
 | **`docs/DESIGN_GUIDE.md`** | Uses the existing design tokens, top-aligned `StatCard`s, progress bars, `Sheet` drawer for add/edit, and `ConfirmPanel` for destructive removal. |
-| **Activity log & Backup** | Records `goal.created`, `goal.updated`, and `goal.removed`. Full backup / JSON export includes `goals` and `goal_links`. |
+| **Activity log & Backup** | Records `goal.created`, `goal.updated`, and `goal.removed`. Full backup / JSON export includes `goals` and `goal_links`. CSV export uses the `goals` module with columns `id, name, target_amount_paise, target_date, owner, status, notes, sort_order, links`, where `links` is a compact JSON array of `{link_type, asset_id, asset_name, category, allocation_pct}`; CSV import template omits `id` and resolves asset links by portable case-insensitive `asset_name` (fallback `asset_id` within the household, `asset_name` authoritative), validates categories/allocation 1–100 and the active-goal asset overlap guard, upserts existing case-insensitive names with full link replacement, and writes one `import.completed` event. |
 
 ## 3. Data model (proposed Alembic migration)
 

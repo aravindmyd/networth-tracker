@@ -166,6 +166,7 @@ test('CSV tools list every supported export and import module with matching colu
       'snapshots',
       'owners',
       'custom_views',
+      'goals',
     ],
   );
   assert.deepEqual(
@@ -182,6 +183,11 @@ test('CSV tools list every supported export and import module with matching colu
       'expenses',
       'credit_cards',
       'credit_card_bills',
+      'goals',
+      'business_transactions',
+      'investment_transactions',
+      'snapshots',
+      'custom_views',
     ],
   );
   assert.deepEqual(CSV_COLUMNS.expenses, [
@@ -222,9 +228,73 @@ test('CSV tools list every supported export and import module with matching colu
     'note',
   ]);
   assert.deepEqual(CSV_REQUIRED_COLUMNS.expenses, ['on', 'label', 'amount_paise']);
+  assert.deepEqual(CSV_COLUMNS.goals, [
+    'name',
+    'target_amount_paise',
+    'target_date',
+    'owner',
+    'status',
+    'notes',
+    'sort_order',
+    'links',
+  ]);
+  assert.deepEqual(CSV_COLUMNS.business_transactions, [
+    'asset_name',
+    'kind',
+    'owner',
+    'on',
+    'amount_paise',
+    'reinvested_paise',
+    'note',
+  ]);
+  assert.deepEqual(CSV_COLUMNS.investment_transactions, [
+    'asset_name',
+    'kind',
+    'on',
+    'amount_paise',
+    'units',
+    'nav_paise',
+    'note',
+  ]);
+  assert.deepEqual(CSV_COLUMNS.snapshots, [
+    'month',
+    'source',
+    'assets_paise',
+    'liabilities_paise',
+    'net_worth_paise',
+    'invested_paise',
+    'note',
+    'locked',
+  ]);
+  assert.deepEqual(CSV_COLUMNS.custom_views, ['name', 'members']);
+  assert.deepEqual(CSV_REQUIRED_COLUMNS.goals, ['name', 'target_amount_paise']);
+  assert.deepEqual(CSV_REQUIRED_COLUMNS.business_transactions, [
+    'asset_name',
+    'kind',
+    'amount_paise',
+  ]);
+  assert.deepEqual(CSV_REQUIRED_COLUMNS.investment_transactions, [
+    'asset_name',
+    'kind',
+    'amount_paise',
+  ]);
+  assert.deepEqual(CSV_REQUIRED_COLUMNS.snapshots, [
+    'month',
+    'assets_paise',
+    'liabilities_paise',
+  ]);
+  assert.deepEqual(CSV_REQUIRED_COLUMNS.custom_views, ['name', 'members']);
   const billsHint = CSV_IMPORT_MODULES.find((option) => option.value === 'credit_card_bills').hint;
   assert.match(billsHint, /existing bill is a row error/);
   assert.doesNotMatch(billsHint, /are not changed/);
+  const goalsHint = CSV_IMPORT_MODULES.find((option) => option.value === 'goals').hint;
+  assert.match(goalsHint, /case-insensitive name are updated in place/);
+  assert.match(goalsHint, /links replaced/);
+  const snapshotHint = CSV_IMPORT_MODULES.find((option) => option.value === 'snapshots').hint;
+  assert.match(snapshotHint, /locked months are skipped with a warning/);
+  assert.match(snapshotHint, /duplicate months in the file are row errors/);
+  const viewHint = CSV_IMPORT_MODULES.find((option) => option.value === 'custom_views').hint;
+  assert.match(viewHint, /Existing views with the same name are skipped/);
   for (const option of CSV_IMPORT_MODULES) {
     assert.ok(CSV_COLUMNS[option.value].length > 0, option.value);
     assert.ok(option.hint.includes('Required'), option.value);

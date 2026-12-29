@@ -61,6 +61,14 @@ Frontend API helpers: `listViews`, `createView`, `updateView`, `deleteView`; `ne
 viewId?)`, `listAssets(status, owner?, category?, viewId?)`, `listLoans(status, owner?, type?,
 viewId?)`, `listPolicies(status, owner?, viewId?)`.
 
+CSV export module `custom_views` columns are `id, name, members` (`members` is a compact JSON
+array of canonical owner names). CSV import template columns are `name, members` (both
+required); `name` follows the same trim/max-80/case-insensitive-uniqueness rule, and `members`
+is a JSON array of existing household family member names (blank entries ignored, canonical
+names resolved/deduplicated, at least one required). New views are created atomically; an
+existing household view with the same case-insensitive name is skipped with a warning (members
+are not changed), otherwise duplicate names within the same file are row errors.
+
 ## 3. Combined calculations for selected members (`owners`)
 
 ### Net worth (`services/networth.py::compute_net_worth(..., owners=[...])`)
