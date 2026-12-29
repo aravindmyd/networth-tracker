@@ -2,9 +2,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { initInstallPrompt } from './installPrompt';
+import { initTheme } from './theme';
 import './styles.css';
 import './theme.css';
 
+initTheme();
 initInstallPrompt();
 
 const container = document.getElementById('root');

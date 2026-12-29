@@ -42,8 +42,11 @@ import {
   IconKey,
   IconList,
   IconLock,
+  IconMonitor,
+  IconMoon,
   IconSearch,
   IconSettings,
+  IconSun,
   IconUsers,
   IconWallet,
 } from '../components/icons';
@@ -86,6 +89,12 @@ import {
   settingsSectionById,
   type SettingsSectionId,
 } from '../settingsSections';
+import {
+  getThemeMode,
+  setThemeMode,
+  subscribeTheme,
+  type ThemeMode,
+} from '../theme';
 import { useApi } from '../useApi';
 
 const METAL_FIELDS: { key: MetalRateKey; label: string }[] = [
@@ -286,6 +295,46 @@ function SettingsProfile() {
   );
 }
 
+const THEME_OPTIONS: { value: ThemeMode; label: string; Icon: SettingsIcon }[] = [
+  { value: 'system', label: 'System', Icon: IconMonitor },
+  { value: 'light', label: 'Light', Icon: IconSun },
+  { value: 'dark', label: 'Dark', Icon: IconMoon },
+];
+
+function AppearanceSection() {
+  const mode = useSyncExternalStore(subscribeTheme, getThemeMode, () => 'system');
+  return (
+    <section className="settings-appearance" aria-labelledby="appearance-heading">
+      <div className="settings-appearance-copy">
+        <h2 id="appearance-heading" className="settings-appearance-title">
+          Appearance
+        </h2>
+        <p className="settings-appearance-desc muted">
+          Choose how Wealth Tracker looks on this device. System follows your OS setting.
+        </p>
+      </div>
+      <div className="theme-segmented" role="radiogroup" aria-labelledby="appearance-heading">
+        {THEME_OPTIONS.map(({ value, label, Icon }) => {
+          const selected = mode === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className={`theme-option${selected ? ' is-active' : ''}`}
+              onClick={() => setThemeMode(value)}
+            >
+              <Icon size={15} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export default function SettingsPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -421,6 +470,7 @@ export default function SettingsPage() {
         sub="Household data, backups and account security, organized into focused sections."
       />
       <SettingsProfile />
+      <AppearanceSection />
 
       {isMobile ? (
         <div className="settings-mobile">
