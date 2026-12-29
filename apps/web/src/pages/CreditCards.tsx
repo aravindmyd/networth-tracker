@@ -341,12 +341,13 @@ export default function CreditCardsPage() {
   const confirmTriggerRef = useRef<HTMLElement | null>(null);
   const editCardFromWaiverRef = useRef(false);
   const editCardFromStatsRef = useRef(false);
-  const pendingWaiverRemovalFocusRef = useRef<number | null>(null);
-  const pendingStatsFocusRef = useRef<{ cardId: number; month: string } | null>(null);
-  const pendingStatsEditFocusRef = useRef<{
+  const pendingCardEditFocusRef = useRef<{
     cardId: number;
-    status: CreditCardStatus;
+    origin: 'card' | 'waiver' | 'stats';
+    waitForReload: boolean;
+    baselineCards: CreditCard[] | null;
   } | null>(null);
+  const pendingStatsFocusRef = useRef<{ cardId: number; month: string } | null>(null);
   const pendingRemovedRowFocusRef = useRef<'cards' | 'bills' | null>(null);
 
   function clearRevealedPassword() {
@@ -376,7 +377,7 @@ export default function CreditCardsPage() {
   // Clear revealed statement password on unmount or tab change.
   useEffect(() => {
     clearRevealedPassword();
-    pendingWaiverRemovalFocusRef.current = null;
+    pendingCardEditFocusRef.current = null;
   }, [tab]);
 
   useEffect(() => {
@@ -468,18 +469,6 @@ export default function CreditCardsPage() {
     [activeCards],
   );
 
-  // If a saved edit removes a card from the Fee waivers tab, the row (and its
-  // triggering Edit button) unmounts after cards reload. Move focus to a safe
-  // control once the refreshed data arrives instead of dropping it to <body>.
-  useEffect(() => {
-    const pendingId = pendingWaiverRemovalFocusRef.current;
-    if (pendingId === null) return;
-    pendingWaiverRemovalFocusRef.current = null;
-    const updated = cardsById.get(pendingId);
-    if (updated && updated.status === 'active' && cardHasFeeWaiver(updated)) return;
-    addButtonRef.current?.focus();
-  }, [cardsById]);
-
   // "View month" in the stats modal closes the modal and may unmount the row
   // that originally opened it. Restore focus to the card's visible stats trigger
   // in the newly selected month; fall back to main content if none exists.
@@ -496,36 +485,50 @@ export default function CreditCardsPage() {
     target?.focus({ preventScroll: true });
   }, [billingMonth, statsCardId, billRows]);
 
-  // Editing from the stats modal closes that modal, so the original stats
-  // trigger may still be disconnected when the edit sheet closes (for example,
-  // after changing status). Once the saved card is reflected in the list,
-  // restore focus to a visible stats trigger or card Edit trigger, not a
-  // detached element.
+  // Restore focus after any card editor closes. Saved edits wait for the
+  // refreshed card list before choosing a visible target, because the row (and
+  // its triggering control) can move tabs or disappear from Fee waivers once
+  // the edit is reflected.
   useEffect(() => {
-    const pending = pendingStatsEditFocusRef.current;
+    const pending = pendingCardEditFocusRef.current;
     if (!pending || editingCard !== null) return;
+    if (pending.waitForReload && pending.baselineCards === cards) return;
     const updated = cardsById.get(pending.cardId);
-    if (!updated || updated.status !== pending.status) return;
-    pendingStatsEditFocusRef.current = null;
+    if (!updated) return;
     const isVisible = (element: HTMLElement) =>
       element.isConnected && element.getClientRects().length > 0;
-    const statsTrigger = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        `[data-cc-stats-card-id="${pending.cardId}"]`,
-      ),
-    ).find(isVisible);
-    const editTrigger = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        `[data-cc-edit-card-id="${pending.cardId}"]`,
-      ),
-    ).find(isVisible);
+    const findVisible = (selector: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(selector)).find(isVisible);
+    if (pending.origin === 'waiver') {
+      pendingCardEditFocusRef.current = null;
+      addButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (pending.origin === 'card') {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.isConnected &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        active.id !== 'main-content' &&
+        active.getClientRects().length > 0 &&
+        !active.closest('[role="dialog"]')
+      ) {
+        pendingCardEditFocusRef.current = null;
+        return;
+      }
+    }
+    pendingCardEditFocusRef.current = null;
+    const statsTrigger = findVisible(`[data-cc-stats-card-id="${pending.cardId}"]`);
+    const editTrigger = findVisible(`[data-cc-edit-card-id="${pending.cardId}"]`);
     const target =
       statsTrigger ??
       editTrigger ??
       addButtonRef.current ??
       document.getElementById('main-content');
     target?.focus({ preventScroll: true });
-  }, [cardsById, editingCard]);
+  }, [cards, cardsById, editingCard]);
 
   // When closing/deleting a row removes the element that originally opened the
   // confirmation, the modal briefly restores focus to the old trigger and the
@@ -628,7 +631,7 @@ export default function CreditCardsPage() {
   ) {
     clearFeedback();
     clearRevealedPassword();
-    pendingWaiverRemovalFocusRef.current = null;
+    pendingCardEditFocusRef.current = null;
     editCardFromWaiverRef.current = Boolean(options.fromWaivers);
     editCardFromStatsRef.current = Boolean(options.fromStats);
     setEditingCard(card);
@@ -2037,9 +2040,11 @@ export default function CreditCardsPage() {
             editCardFromWaiverRef.current = false;
             editCardFromStatsRef.current = false;
             if (fromStats) {
-              pendingStatsEditFocusRef.current = {
+              pendingCardEditFocusRef.current = {
                 cardId: editingCard.id,
-                status: editingCard.status,
+                origin: 'stats',
+                waitForReload: false,
+                baselineCards: null,
               };
             }
             setEditingCard(null);
@@ -2051,17 +2056,21 @@ export default function CreditCardsPage() {
             editCardFromStatsRef.current = false;
             setEditingCard(null);
             setNotice(`${saved.name} updated.`);
-            if (
+            const removedFromWaivers =
               fromWaivers &&
               tab === 'waivers' &&
-              (saved.status !== 'active' || !cardHasFeeWaiver(saved))
-            ) {
-              pendingWaiverRemovalFocusRef.current = saved.id;
-            }
-            if (fromStats) {
-              pendingStatsEditFocusRef.current = {
+              (saved.status !== 'active' || !cardHasFeeWaiver(saved));
+            const origin: 'card' | 'waiver' | 'stats' = fromStats
+              ? 'stats'
+              : removedFromWaivers
+                ? 'waiver'
+                : 'card';
+            if (!fromWaivers || removedFromWaivers) {
+              pendingCardEditFocusRef.current = {
                 cardId: saved.id,
-                status: saved.status,
+                origin,
+                waitForReload: true,
+                baselineCards: cards,
               };
             }
             reloadAll();
