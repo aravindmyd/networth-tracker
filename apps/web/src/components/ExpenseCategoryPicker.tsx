@@ -14,7 +14,13 @@ type PickerOption =
 
 export interface ExpenseCategoryPickerProps {
   id?: string;
+  /** Selectable/searchable categories. */
   categories: ExpenseCategory[];
+  /**
+   * All household categories, including hidden ones such as loan buckets, used only to
+   * prevent offering inline creation for an existing category name.
+   */
+  knownCategories?: ExpenseCategory[];
   value: string;
   onChange: (categoryId: string) => void;
   onCategoryCreated: (category: ExpenseCategory) => void;
@@ -24,6 +30,7 @@ export interface ExpenseCategoryPickerProps {
 export function ExpenseCategoryPicker({
   id,
   categories,
+  knownCategories,
   value,
   onChange,
   onCategoryCreated,
@@ -57,7 +64,7 @@ export function ExpenseCategoryPicker({
   );
 
   const trimmedQuery = query.trim();
-  const showCreate = canCreateExpenseCategory(categories, query);
+  const showCreate = canCreateExpenseCategory(knownCategories ?? categories, query);
 
   const options = useMemo<PickerOption[]>(() => {
     const items: PickerOption[] = [

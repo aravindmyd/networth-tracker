@@ -70,10 +70,16 @@ import {
   isExpensePaymentMethod,
   shiftExpenseCalendarAnchor,
   sumEntryAmounts,
-  todayIsoDate,
   type ExpenseCalendarView,
 } from '../expenses';
-import { formatInr, formatInrSummary, formatShortDate, paiseToRupeesInput, rupeesToPaise } from '../format';
+import {
+  formatInr,
+  formatInrSummary,
+  formatShortDate,
+  paiseToRupeesInput,
+  rupeesToPaise,
+  todayKolkata,
+} from '../format';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
@@ -102,6 +108,14 @@ type ExpenseDraftSource = {
   payment_method: string | null;
   credit_card_id: number | null;
   note: string | null;
+};
+
+type CalendarEntriesState = {
+  queryKey: string;
+  entries: ExpenseCalendarEntry[];
+  nextCursor: string | null;
+  error: string | null;
+  loaded: boolean;
 };
 
 type QuickLedgerModal = 'income' | 'loan' | 'investment' | 'insurance' | null;
@@ -158,7 +172,7 @@ const WEEKDAY_LABELS = [
 
 const emptyExpenseDraft = (
   defaultOwner: string,
-  date: string = todayIsoDate(),
+  date: string = todayKolkata(),
 ): ExpenseDraft => ({
   on: date,
   label: '',
@@ -190,7 +204,7 @@ export default function ExpensesPage() {
   const scope = useOwnerFilter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [scopeMode, setScopeMode] = useState<ScopeMode>('month');
-  const [selectedDate, setSelectedDate] = useState<string>(() => todayIsoDate());
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayKolkata());
   const month = selectedDate.slice(0, 7);
   const [calendarView, setCalendarView] = useState<ExpenseCalendarView>('month');
   const [section, setSection] = useState<ExpenseSection>('expenses');
@@ -203,11 +217,14 @@ export default function ExpensesPage() {
   const [filterPayment, setFilterPayment] = useState<string>('');
 
   // Calendar entries + cursor pagination
-  const [calendarEntries, setCalendarEntries] = useState<ExpenseCalendarEntry[]>([]);
-  const [calendarEntriesNextCursor, setCalendarEntriesNextCursor] = useState<string | null>(null);
-  const [loadingCalendarEntries, setLoadingCalendarEntries] = useState(false);
+  const [calendarEntriesState, setCalendarEntriesState] = useState<CalendarEntriesState>({
+    queryKey: '',
+    entries: [],
+    nextCursor: null,
+    error: null,
+    loaded: false,
+  });
   const [loadingMoreCalendarEntries, setLoadingMoreCalendarEntries] = useState(false);
-  const [calendarEntriesError, setCalendarEntriesError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const calendarEntriesRequestIdRef = useRef(0);
 
@@ -227,7 +244,7 @@ export default function ExpensesPage() {
   const [quickAssetId, setQuickAssetId] = useState('');
   const [quickLoanId, setQuickLoanId] = useState('');
   const [quickPolicyId, setQuickPolicyId] = useState('');
-  const [quickDate, setQuickDate] = useState(() => todayIsoDate());
+  const [quickDate, setQuickDate] = useState(() => todayKolkata());
   const [quickAmount, setQuickAmount] = useState('');
   const [quickNote, setQuickNote] = useState('');
   const [quickEdit, setQuickEdit] = useState<QuickEditTarget | null>(null);
@@ -242,6 +259,8 @@ export default function ExpensesPage() {
   const quickRequestIdRef = useRef(0);
 
   const addBtnRef = useRef<HTMLButtonElement>(null);
+  const calendarTableRef = useRef<HTMLTableElement>(null);
+  const pendingCalendarFocusDateRef = useRef<string | null>(null);
   const activeMonth = scopeMode === 'month' ? month : null;
   const effectiveOwner = scope.owner || null;
 
@@ -393,11 +412,21 @@ export default function ExpensesPage() {
     setNotice(null);
   }, [activeMonth, effectiveOwner, scope.viewId]);
 
-  const todayIso = todayIsoDate();
+  const todayIso = todayKolkata();
   const calendarRange = useMemo(
     () => buildExpenseCalendarRange(calendarView, selectedDate),
     [calendarView, selectedDate],
   );
+
+  // Restore focus to a day button after selecting an adjacent-month date remounts the grid.
+  useEffect(() => {
+    const pendingDate = pendingCalendarFocusDateRef.current;
+    if (!pendingDate) return;
+    pendingCalendarFocusDateRef.current = null;
+    calendarTableRef.current
+      ?.querySelector<HTMLButtonElement>(`button[data-date="${pendingDate}"]`)
+      ?.focus();
+  }, [selectedDate, calendarRange.monthKey]);
 
   const {
     data: calendarTotalsData,
@@ -436,19 +465,47 @@ export default function ExpensesPage() {
     [calendarTotalsData],
   );
 
+  const calendarEntriesQueryKey = useMemo(
+    () =>
+      JSON.stringify([
+        selectedDate,
+        filterCategoryId,
+        filterBucket,
+        filterPayment,
+        effectiveOwner,
+        scope.viewId,
+        debouncedSearch.trim(),
+        refreshTick,
+      ]),
+    [
+      selectedDate,
+      filterCategoryId,
+      filterBucket,
+      filterPayment,
+      effectiveOwner,
+      scope.viewId,
+      debouncedSearch,
+      refreshTick,
+    ],
+  );
+
   const loadCalendarEntries = useCallback(
     async (cursor: string | null) => {
       if (section !== 'expenses') return;
+      const queryKey = calendarEntriesQueryKey;
       const requestId = ++calendarEntriesRequestIdRef.current;
       if (cursor) {
         setLoadingMoreCalendarEntries(true);
       } else {
-        setLoadingCalendarEntries(true);
         setLoadingMoreCalendarEntries(false);
-        setCalendarEntries([]);
-        setCalendarEntriesNextCursor(null);
+        setCalendarEntriesState({
+          queryKey,
+          entries: [],
+          nextCursor: null,
+          error: null,
+          loaded: false,
+        });
       }
-      setCalendarEntriesError(null);
       try {
         const page = await api.expenseCalendarEntries({
           on: selectedDate,
@@ -462,20 +519,50 @@ export default function ExpensesPage() {
           cursor,
         });
         if (requestId !== calendarEntriesRequestIdRef.current) return;
-        setCalendarEntries((prev) => (cursor ? [...prev, ...page.items] : page.items));
-        setCalendarEntriesNextCursor(page.next_cursor ?? null);
+        setCalendarEntriesState((prev) => {
+          if (cursor) {
+            if (prev.queryKey !== queryKey) return prev;
+            return {
+              ...prev,
+              entries: [...prev.entries, ...page.items],
+              nextCursor: page.next_cursor ?? null,
+              error: null,
+              loaded: true,
+            };
+          }
+          return {
+            queryKey,
+            entries: page.items,
+            nextCursor: page.next_cursor ?? null,
+            error: null,
+            loaded: true,
+          };
+        });
       } catch (err) {
         if (requestId !== calendarEntriesRequestIdRef.current) return;
-        setCalendarEntriesError(errorMessage(err));
+        const message = errorMessage(err);
+        setCalendarEntriesState((prev) => {
+          if (cursor) {
+            if (prev.queryKey !== queryKey) return prev;
+            return { ...prev, error: message };
+          }
+          return {
+            queryKey,
+            entries: [],
+            nextCursor: null,
+            error: message,
+            loaded: true,
+          };
+        });
       } finally {
         if (requestId === calendarEntriesRequestIdRef.current) {
           if (cursor) setLoadingMoreCalendarEntries(false);
-          else setLoadingCalendarEntries(false);
         }
       }
     },
     [
       section,
+      calendarEntriesQueryKey,
       selectedDate,
       filterCategoryId,
       filterBucket,
@@ -489,7 +576,16 @@ export default function ExpensesPage() {
   useEffect(() => {
     if (section !== 'expenses') return;
     void loadCalendarEntries(null);
-  }, [loadCalendarEntries, section, refreshTick]);
+  }, [loadCalendarEntries, section]);
+
+  const calendarEntriesCurrent =
+    calendarEntriesState.loaded && calendarEntriesState.queryKey === calendarEntriesQueryKey;
+  const calendarEntries = calendarEntriesCurrent ? calendarEntriesState.entries : [];
+  const calendarEntriesNextCursor = calendarEntriesCurrent
+    ? calendarEntriesState.nextCursor
+    : null;
+  const calendarEntriesError = calendarEntriesCurrent ? calendarEntriesState.error : null;
+  const loadingCalendarEntries = section === 'expenses' && !calendarEntriesCurrent;
 
   // Open Add expense sheet when routed with ?new=1
   useEffect(() => {
@@ -498,7 +594,7 @@ export default function ExpensesPage() {
     setScopeMode('month');
     setActionError(null);
     setNotice(null);
-    const today = todayIsoDate();
+    const today = todayKolkata();
     setSelectedDate(today);
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', today));
     const next = new URLSearchParams(searchParams);
@@ -525,7 +621,7 @@ export default function ExpensesPage() {
     setActionError(null);
   }
 
-  function openCreateExpense(date: string = todayIsoDate()) {
+  function openCreateExpense(date: string = todayKolkata()) {
     setActionError(null);
     setNotice(null);
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', date));
@@ -545,6 +641,13 @@ export default function ExpensesPage() {
         delta,
       ),
     );
+  }
+
+  function selectCalendarDate(dateIso: string) {
+    if (dateIso.slice(0, 7) !== calendarRange.monthKey) {
+      pendingCalendarFocusDateRef.current = dateIso;
+    }
+    setSelectedDate(dateIso);
   }
 
   function changeSection(next: ExpenseSection) {
@@ -579,7 +682,7 @@ export default function ExpensesPage() {
     setQuickEdit(null);
     setQuickRemoveTarget(null);
     setQuickEntriesError(null);
-    setQuickDate(todayIsoDate());
+    setQuickDate(todayKolkata());
     setQuickAmount('');
     setQuickNote('');
     if (kind === 'income') {
@@ -597,7 +700,7 @@ export default function ExpensesPage() {
 
   function resetQuickFormFields() {
     setQuickEdit(null);
-    setQuickDate(todayIsoDate());
+    setQuickDate(todayKolkata());
     setQuickAmount('');
     setQuickNote('');
     setActionError(null);
@@ -1057,7 +1160,11 @@ export default function ExpensesPage() {
             )}
 
             <div className="exp-calendar-grid-wrap">
-              <table className="exp-calendar-grid" aria-label="Expense calendar">
+              <table
+                ref={calendarTableRef}
+                className="exp-calendar-grid"
+                aria-label="Expense calendar"
+              >
                 <thead>
                   <tr>
                     {WEEKDAY_LABELS.map((day) => (
@@ -1099,7 +1206,8 @@ export default function ExpensesPage() {
                               aria-pressed={isSelected}
                               aria-current={isToday ? 'date' : undefined}
                               aria-label={dayLabel}
-                              onClick={() => setSelectedDate(dateIso)}
+                              tabIndex={isSelected ? 0 : -1}
+                              onClick={() => selectCalendarDate(dateIso)}
                               onKeyDown={handleCalendarKeyDown}
                             >
                               <span className="exp-calendar-day-num" aria-hidden="true">
@@ -1597,6 +1705,7 @@ export default function ExpensesPage() {
                 categories={categories.filter(
                   (cat) => cat.bucket !== 'loan' || String(cat.id) === draft.category_id,
                 )}
+                knownCategories={categories}
                 value={draft.category_id}
                 onChange={(categoryId) => setDraft({ ...draft, category_id: categoryId })}
                 onCategoryCreated={handleCategoryCreated}
