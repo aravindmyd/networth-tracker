@@ -83,6 +83,28 @@ export function shiftMonth(month: string, delta: number): string {
   return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}`;
 }
 
+const BILLING_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** True when value is a valid "YYYY-MM" billing month string. */
+export function isValidBillingMonth(value: string): boolean {
+  return BILLING_MONTH_RE.test(value);
+}
+
+/**
+ * Whether a card should appear in a month-scoped billing view ("YYYY-MM").
+ * Active cards are always visible. Closed cards with a recorded `closed_on` date
+ * stay visible in billing months strictly prior to the closure month and are hidden
+ * from the closure month onward. Closed cards without `closed_on` are hidden.
+ */
+export function isCardVisibleInMonth(
+  card: Pick<CreditCard, 'status' | 'closed_on'>,
+  billingMonth: string,
+): boolean {
+  if (card.status !== 'closed') return true;
+  if (!card.closed_on) return false;
+  return billingMonth < card.closed_on.slice(0, 7);
+}
+
 /** Clamp a day-of-month (1..31) to the last valid day of the given year and 1-based month. */
 function clampedDateISO(year: number, month1Based: number, day: number): string {
   const lastDay = new Date(year, month1Based, 0).getDate();
