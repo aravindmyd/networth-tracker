@@ -55,7 +55,12 @@ import {
   StatCard,
   Tabs,
 } from '../components/ui';
-import { expenseCreditCardOptions } from '../creditCards';
+import {
+  expenseCreditCardOptions,
+  loadDefaultCreditCardId,
+  resolveDefaultCreditCardId,
+  saveDefaultCreditCardId,
+} from '../creditCards';
 import {
   EXPENSE_BUCKET_OPTIONS,
   EXPENSE_PAYMENT_OPTIONS,
@@ -77,6 +82,7 @@ import {
   isValidIsoDate,
   reportExpenseDefaultDate,
   shiftExpenseCalendarAnchor,
+  suggestExpenseCategoryId,
   sumEntryAmounts,
   type ExpenseCalendarView,
 } from '../expenses';
@@ -255,6 +261,8 @@ export default function ExpensesPage() {
   // Modals & status
   const [draft, setDraft] = useState<ExpenseDraft | null>(null);
   const [draftErrors, setDraftErrors] = useState<FieldErrors<ExpenseFieldKey>>({});
+  const [categoryAutoSelected, setCategoryAutoSelected] = useState(false);
+  const categoryTouchedRef = useRef(false);
   const [removeTarget, setRemoveTarget] = useState<ExpenseDraftSource | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -321,6 +329,10 @@ export default function ExpensesPage() {
     [refreshTick],
   );
   const { data: cardsData } = useApi(() => api.listCreditCards(), []);
+  const { data: recentExpensesData } = useApi(
+    () => api.listExpenses({ limit: 200 }),
+    [refreshTick],
+  );
   const { data: incomeData } = useApi(() => api.listIncome(), [refreshTick]);
   const { data: loansData } = useApi(() => api.listLoans('active'), []);
   const { data: assetsData } = useApi(() => api.listAssets('active'), []);
@@ -333,6 +345,14 @@ export default function ExpensesPage() {
     const extras = createdCategories.filter((cat) => !seen.has(cat.id));
     return extras.length > 0 ? [...base, ...extras] : base;
   }, [categoriesData, createdCategories]);
+  const selectableCategories = useMemo(
+    () => categories.filter((cat) => cat.bucket !== 'loan'),
+    [categories],
+  );
+  const recentExpenses = useMemo(
+    () => recentExpensesData?.items ?? [],
+    [recentExpensesData],
+  );
   const cards: CreditCard[] = cardsData ?? [];
   const loans: Loan[] = loansData ?? [];
   const assets: Asset[] = assetsData ?? [];
@@ -699,6 +719,8 @@ export default function ExpensesPage() {
     const today = todayKolkata();
     setSelectedDate(today);
     addTriggerRef.current = currentAddTrigger();
+    categoryTouchedRef.current = false;
+    setCategoryAutoSelected(false);
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', today));
     const next = new URLSearchParams(searchParams);
     next.delete('new');
@@ -713,6 +735,7 @@ export default function ExpensesPage() {
     if (busy) return;
     setDraft(null);
     setDraftErrors({});
+    setCategoryAutoSelected(false);
     setActionError(null);
   }
 
@@ -738,6 +761,8 @@ export default function ExpensesPage() {
     setActionError(null);
     setDraftErrors({});
     setNotice(null);
+    categoryTouchedRef.current = false;
+    setCategoryAutoSelected(false);
     addTriggerRef.current = currentAddTrigger();
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', date));
   }
@@ -746,7 +771,64 @@ export default function ExpensesPage() {
     setActionError(null);
     setDraftErrors({});
     setNotice(null);
+    categoryTouchedRef.current = true;
+    setCategoryAutoSelected(false);
     setDraft(draftFromExpense(expense));
+  }
+
+  function applyCategorySuggestion(currentDraft: ExpenseDraft, nextLabel: string) {
+    if (currentDraft.id || categoryTouchedRef.current) {
+      return { ...currentDraft, label: nextLabel };
+    }
+    const suggestedId = suggestExpenseCategoryId(
+      nextLabel,
+      selectableCategories,
+      recentExpenses,
+    );
+    if (suggestedId !== null) {
+      setCategoryAutoSelected(true);
+      return { ...currentDraft, label: nextLabel, category_id: String(suggestedId) };
+    }
+    if (categoryAutoSelected) {
+      setCategoryAutoSelected(false);
+      return { ...currentDraft, label: nextLabel, category_id: '' };
+    }
+    return { ...currentDraft, label: nextLabel };
+  }
+
+  // Re-evaluate auto-selection if categories or recent expenses arrive after the user started typing.
+  useEffect(() => {
+    if (!draft || draft.id || categoryTouchedRef.current || !draft.label.trim()) return;
+    if (draft.category_id && !categoryAutoSelected) return;
+    const suggestedId = suggestExpenseCategoryId(
+      draft.label,
+      selectableCategories,
+      recentExpenses,
+    );
+    if (suggestedId !== null) {
+      const nextId = String(suggestedId);
+      if (draft.category_id !== nextId) {
+        setCategoryAutoSelected(true);
+        setDraft((current) =>
+          current && !current.id && !categoryTouchedRef.current
+            ? { ...current, category_id: nextId }
+            : current,
+        );
+      }
+    }
+  }, [draft, categoryAutoSelected, selectableCategories, recentExpenses]);
+
+  function resolveActiveDefaultCardId(): string {
+    const saved = loadDefaultCreditCardId();
+    if (saved === null) return '';
+    const resolved = resolveDefaultCreditCardId(cards, saved);
+    if (resolved === null) {
+      if (cardsData !== null) {
+        saveDefaultCreditCardId(null);
+      }
+      return '';
+    }
+    return String(resolved);
   }
 
   function openReportExpense() {
@@ -931,6 +1013,7 @@ export default function ExpensesPage() {
         setDayTrayExpanded(true);
       }
       setDraft(null);
+      setCategoryAutoSelected(false);
       refreshAll();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -2152,7 +2235,14 @@ export default function ExpensesPage() {
                 maxLength={200}
                 placeholder="Groceries, electricity, dinner…"
                 value={draft.label}
-                onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+                onChange={(event) =>
+                  setDraft(applyCategorySuggestion(draft, event.target.value))
+                }
+                onBlur={() =>
+                  setDraft((current) =>
+                    current ? applyCategorySuggestion(current, current.label) : current,
+                  )
+                }
                 required
                 {...invalidFieldProps(EXPENSE_FIELD_IDS.label, draftErrors.label)}
               />
@@ -2181,10 +2271,23 @@ export default function ExpensesPage() {
                 )}
                 knownCategories={categories}
                 value={draft.category_id}
-                onChange={(categoryId) => setDraft({ ...draft, category_id: categoryId })}
-                onCategoryCreated={handleCategoryCreated}
+                onChange={(categoryId) => {
+                  categoryTouchedRef.current = true;
+                  setCategoryAutoSelected(false);
+                  setDraft({ ...draft, category_id: categoryId });
+                }}
+                onCategoryCreated={(created) => {
+                  categoryTouchedRef.current = true;
+                  setCategoryAutoSelected(false);
+                  handleCategoryCreated(created);
+                }}
                 disabled={busy}
               />
+              {categoryAutoSelected && draft.category_id && (
+                <p className="hint" aria-live="polite">
+                  Auto-selected from label
+                </p>
+              )}
             </Field>
             <Field label="Owner" htmlFor="exp-owner">
               <select
@@ -2214,10 +2317,16 @@ export default function ExpensesPage() {
                 value={draft.payment_method}
                 onChange={(event) => {
                   const method = event.target.value as ExpensePaymentMethod;
+                  let nextCardId = '';
+                  if (method === 'credit_card') {
+                    nextCardId =
+                      draft.credit_card_id ||
+                      (!draft.id ? resolveActiveDefaultCardId() : '');
+                  }
                   setDraft({
                     ...draft,
                     payment_method: method,
-                    credit_card_id: method === 'credit_card' ? draft.credit_card_id : '',
+                    credit_card_id: nextCardId,
                   });
                 }}
               >

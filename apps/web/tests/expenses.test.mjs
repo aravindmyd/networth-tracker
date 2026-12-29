@@ -27,6 +27,7 @@ import {
   shiftMonthKey,
   sortEntriesByDateDesc,
   startOfWeekIso,
+  suggestExpenseCategoryId,
   sumEntryAmounts,
   weekDatesIso,
 } from '../src/expenses.ts';
@@ -569,4 +570,60 @@ test('reportExpenseDefaultDate keeps reports add-expense inside the viewed month
     reportExpenseDefaultDate('all', '2026-11', '2026-11-29', '2026-12-29'),
     '2026-12-29',
   );
+});
+
+test('suggestExpenseCategoryId matches exact category names case-insensitively first', () => {
+  const categories = [
+    { id: 1, name: 'Groceries', bucket: 'needs' },
+    { id: 2, name: 'Outside Food', bucket: 'wants' },
+    { id: 3, name: 'Fuel', bucket: 'needs' },
+  ];
+  const history = [
+    { id: 10, on: '2026-12-20', label: 'groceries', category_id: 2 },
+    { id: 11, on: '2026-12-21', label: 'groceries', category_id: 2 },
+  ];
+  assert.equal(suggestExpenseCategoryId('Groceries', categories, history), 1);
+  assert.equal(suggestExpenseCategoryId('  fuel  ', categories, history), 3);
+  assert.equal(suggestExpenseCategoryId('OUTSIDE FOOD', categories, history), 2);
+  assert.equal(suggestExpenseCategoryId('   ', categories, history), null);
+  assert.equal(suggestExpenseCategoryId('Groceries', [], history), null);
+});
+
+test('suggestExpenseCategoryId uses exact expense history (most frequent, then most recent)', () => {
+  const categories = [
+    { id: 1, name: 'Groceries', bucket: 'needs' },
+    { id: 2, name: 'Outside Food', bucket: 'wants' },
+    { id: 3, name: 'Health', bucket: 'needs' },
+  ];
+  const history = [
+    { id: 1, on: '2026-12-01', label: 'Swiggy', category_id: 1 },
+    { id: 2, on: '2026-12-02', label: 'swiggy', category_id: 2 },
+    { id: 3, on: '2026-12-03', label: 'SWIGGY', category_id: 2 },
+    // Tie between category 1 and 3 -> pick most recent (category 3)
+    { id: 4, on: '2026-12-05', label: 'Apollo', category_id: 1 },
+    { id: 5, on: '2026-12-10', label: 'apollo', category_id: 3 },
+    // Deleted/unknown category should be ignored
+    { id: 6, on: '2026-12-12', label: 'Clinic', category_id: 999 },
+  ];
+  assert.equal(suggestExpenseCategoryId('swiggy', categories, history), 2);
+  assert.equal(suggestExpenseCategoryId('Apollo', categories, history), 3);
+  assert.equal(suggestExpenseCategoryId('Clinic', categories, history), null);
+});
+
+test('suggestExpenseCategoryId falls back to unambiguous whole-word token matches only', () => {
+  const categories = [
+    { id: 1, name: 'Groceries', bucket: 'needs' },
+    { id: 2, name: 'Fuel', bucket: 'needs' },
+    { id: 3, name: 'Outside Food', bucket: 'wants' },
+    { id: 4, name: 'TV', bucket: 'wants' },
+  ];
+  assert.equal(suggestExpenseCategoryId('Weekly groceries run', categories, []), 1);
+  assert.equal(suggestExpenseCategoryId('HP fuel station', categories, []), 2);
+  assert.equal(suggestExpenseCategoryId('Weekend outside food bill', categories, []), 3);
+  // Ambiguous (matches both Groceries and Fuel) -> null
+  assert.equal(suggestExpenseCategoryId('Groceries and fuel', categories, []), null);
+  // Short (<3 char) single-word category name should not match as a token
+  assert.equal(suggestExpenseCategoryId('Bought TV mount', categories, []), null);
+  // Substring inside another word should not match
+  assert.equal(suggestExpenseCategoryId('Refueled car', categories, []), null);
 });

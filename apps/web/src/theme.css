@@ -12026,6 +12026,31 @@ a.reminder-row:hover .reminder-title {
   margin: 0 0 8px;
 }
 
+.cc-default-card-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.cc-default-card-hint {
+  font-size: var(--text-xs, 12px);
+}
+
+.cc-card-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cc-default-badge {
+  font-size: 12px;
+  padding: 2px 7px;
+  line-height: 1.3;
+}
+
 .cc-cards-toolbar:empty {
   display: none;
 }
