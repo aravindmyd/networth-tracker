@@ -6,6 +6,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import {
@@ -21,7 +22,6 @@ import {
   type CreditCardUpdateInput,
   type Owner,
 } from '../api';
-import { ConfirmPanel } from '../components/ConfirmPanel';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import {
   IconCalendar,
@@ -247,6 +247,61 @@ function CardNameControl({
   );
 }
 
+function CardEditButton({
+  card,
+  onEdit,
+}: {
+  card: CreditCard;
+  onEdit: (card: CreditCard) => void;
+}) {
+  const accessibleName = cardAccessibleName(card);
+  return (
+    <button
+      type="button"
+      className="btn-outline btn-sm cc-edit-card-btn"
+      data-cc-edit-card-id={card.id}
+      aria-label={`Edit card ${accessibleName}`}
+      title={`Edit card ${accessibleName}`}
+      onClick={() => onEdit(card)}
+    >
+      <IconEdit size={15} /> Edit card
+    </button>
+  );
+}
+
+function ConfirmDialog({
+  title,
+  onCancel,
+  busy,
+  returnFocusRef,
+  danger = false,
+  error,
+  children,
+}: {
+  title: string;
+  onCancel: () => void;
+  busy: boolean;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  danger?: boolean;
+  error?: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <Sheet
+      open
+      title={title}
+      onClose={onCancel}
+      busy={busy}
+      returnFocusRef={returnFocusRef}
+      initialFocus="heading"
+      className={`confirm-dialog${danger ? ' confirm-dialog-danger' : ''}`}
+    >
+      {error && <ErrorNote message={error} />}
+      {children}
+    </Sheet>
+  );
+}
+
 export default function CreditCardsPage() {
   const { user } = useAuth();
   const { owners, defaultOwnerName } = useOwnerFilter();
@@ -285,8 +340,15 @@ export default function CreditCardsPage() {
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const confirmTriggerRef = useRef<HTMLElement | null>(null);
   const editCardFromWaiverRef = useRef(false);
-  const pendingWaiverRemovalFocusRef = useRef<number | null>(null);
+  const editCardFromStatsRef = useRef(false);
+  const pendingCardEditFocusRef = useRef<{
+    cardId: number;
+    origin: 'card' | 'waiver' | 'stats';
+    waitForReload: boolean;
+    baselineCards: CreditCard[] | null;
+  } | null>(null);
   const pendingStatsFocusRef = useRef<{ cardId: number; month: string } | null>(null);
+  const pendingRemovedRowFocusRef = useRef<'cards' | 'bills' | null>(null);
 
   function clearRevealedPassword() {
     revealSeqRef.current += 1;
@@ -315,7 +377,7 @@ export default function CreditCardsPage() {
   // Clear revealed statement password on unmount or tab change.
   useEffect(() => {
     clearRevealedPassword();
-    pendingWaiverRemovalFocusRef.current = null;
+    pendingCardEditFocusRef.current = null;
   }, [tab]);
 
   useEffect(() => {
@@ -407,18 +469,6 @@ export default function CreditCardsPage() {
     [activeCards],
   );
 
-  // If a saved edit removes a card from the Fee waivers tab, the row (and its
-  // triggering Edit button) unmounts after cards reload. Move focus to a safe
-  // control once the refreshed data arrives instead of dropping it to <body>.
-  useEffect(() => {
-    const pendingId = pendingWaiverRemovalFocusRef.current;
-    if (pendingId === null) return;
-    pendingWaiverRemovalFocusRef.current = null;
-    const updated = cardsById.get(pendingId);
-    if (updated && updated.status === 'active' && cardHasFeeWaiver(updated)) return;
-    addButtonRef.current?.focus();
-  }, [cardsById]);
-
   // "View month" in the stats modal closes the modal and may unmount the row
   // that originally opened it. Restore focus to the card's visible stats trigger
   // in the newly selected month; fall back to main content if none exists.
@@ -434,6 +484,85 @@ export default function CreditCardsPage() {
     const target = candidates[0] ?? document.getElementById('main-content');
     target?.focus({ preventScroll: true });
   }, [billingMonth, statsCardId, billRows]);
+
+  // Restore focus after any card editor closes. Saved edits wait for the
+  // refreshed card list before choosing a visible target, because the row (and
+  // its triggering control) can move tabs or disappear from Fee waivers once
+  // the edit is reflected.
+  useEffect(() => {
+    const pending = pendingCardEditFocusRef.current;
+    if (!pending || editingCard !== null) return;
+    if (pending.waitForReload && pending.baselineCards === cards) return;
+    const updated = cardsById.get(pending.cardId);
+    if (!updated) return;
+    const isVisible = (element: HTMLElement) =>
+      element.isConnected && element.getClientRects().length > 0;
+    const findVisible = (selector: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(selector)).find(isVisible);
+    if (pending.origin === 'waiver') {
+      pendingCardEditFocusRef.current = null;
+      addButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (pending.origin === 'card') {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.isConnected &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        active.id !== 'main-content' &&
+        active.getClientRects().length > 0 &&
+        !active.closest('[role="dialog"]')
+      ) {
+        pendingCardEditFocusRef.current = null;
+        return;
+      }
+    }
+    pendingCardEditFocusRef.current = null;
+    const statsTrigger = findVisible(`[data-cc-stats-card-id="${pending.cardId}"]`);
+    const editTrigger = findVisible(`[data-cc-edit-card-id="${pending.cardId}"]`);
+    const target =
+      statsTrigger ??
+      editTrigger ??
+      addButtonRef.current ??
+      document.getElementById('main-content');
+    target?.focus({ preventScroll: true });
+  }, [cards, cardsById, editingCard]);
+
+  // When closing/deleting a row removes the element that originally opened the
+  // confirmation, the modal briefly restores focus to the old trigger and the
+  // refreshed list then unmounts it. Move focus to main content once the list
+  // updates instead of leaving it on <body>.
+  useEffect(() => {
+    if (pendingRemovedRowFocusRef.current !== 'cards') return;
+    pendingRemovedRowFocusRef.current = null;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.isConnected &&
+      active !== document.body &&
+      active.getClientRects().length > 0
+    ) {
+      return;
+    }
+    document.getElementById('main-content')?.focus({ preventScroll: true });
+  }, [cardsById]);
+
+  useEffect(() => {
+    if (pendingRemovedRowFocusRef.current !== 'bills') return;
+    pendingRemovedRowFocusRef.current = null;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.isConnected &&
+      active !== document.body &&
+      active.getClientRects().length > 0
+    ) {
+      return;
+    }
+    document.getElementById('main-content')?.focus({ preventScroll: true });
+  }, [allBills]);
 
   // Summary metrics. Unpaid bills and pending count include carried-over bills
   // from earlier billing months, and utilization covers all outstanding balances
@@ -496,12 +625,21 @@ export default function CreditCardsPage() {
     setActionError(null);
   }
 
-  function openCardEditor(card: CreditCard, fromWaivers = false) {
+  function openCardEditor(
+    card: CreditCard,
+    options: { fromWaivers?: boolean; fromStats?: boolean } = {},
+  ) {
     clearFeedback();
     clearRevealedPassword();
-    pendingWaiverRemovalFocusRef.current = null;
-    editCardFromWaiverRef.current = fromWaivers;
+    pendingCardEditFocusRef.current = null;
+    editCardFromWaiverRef.current = Boolean(options.fromWaivers);
+    editCardFromStatsRef.current = Boolean(options.fromStats);
     setEditingCard(card);
+  }
+
+  function openCardEditorFromStats(card: CreditCard) {
+    setStatsCardId(null);
+    openCardEditor(card, { fromStats: true });
   }
 
   function captureTrigger() {
@@ -556,6 +694,7 @@ export default function CreditCardsPage() {
     clearFeedback();
     try {
       await api.deleteCreditCard(card.id);
+      pendingRemovedRowFocusRef.current = 'cards';
       setConfirmDeleteCard(null);
       clearRevealedPassword();
       setNotice(`${card.name} deleted permanently.`);
@@ -573,12 +712,13 @@ export default function CreditCardsPage() {
     clearFeedback();
     try {
       await api.updateCreditCard(card.id, { status: nextStatus });
+      pendingRemovedRowFocusRef.current = 'cards';
       setConfirmCloseCard(null);
       clearRevealedPassword();
       setNotice(
         nextStatus === 'closed' ? `${card.name} moved to Closed.` : `${card.name} reopened.`,
       );
-      reloadCards();
+      reloadAll();
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
@@ -592,6 +732,7 @@ export default function CreditCardsPage() {
     clearFeedback();
     try {
       await api.deleteCreditCardBill(bill.id);
+      pendingRemovedRowFocusRef.current = 'bills';
       setConfirmDeleteBill(null);
       setNotice(`Bill for ${card.name} (${formatMonth(bill.billing_month)}) deleted permanently.`);
       reloadBills();
@@ -749,15 +890,21 @@ export default function CreditCardsPage() {
       />
 
       {notice && <Notice>{notice}</Notice>}
-      {actionError && <ErrorNote message={actionError} />}
+      {actionError && !confirmDeleteCard && !confirmCloseCard && !confirmDeleteBill && (
+        <ErrorNote message={actionError} />
+      )}
 
       {confirmDeleteCard && (
-        <ConfirmPanel
+        <ConfirmDialog
           title={deletePermanentlyTitle(confirmDeleteCard.name)}
-          headingId="delete-credit-card-heading"
-          onCancel={() => setConfirmDeleteCard(null)}
+          onCancel={() => {
+            setActionError(null);
+            setConfirmDeleteCard(null);
+          }}
           busy={busyKey !== null}
           returnFocusRef={confirmTriggerRef}
+          danger
+          error={actionError}
         >
           <p className="panel-intro">
             This permanently deletes this card and all monthly bills and splits recorded for it.
@@ -777,23 +924,28 @@ export default function CreditCardsPage() {
             <button
               type="button"
               className="btn-quiet"
-              onClick={() => setConfirmDeleteCard(null)}
+              onClick={() => {
+                setActionError(null);
+                setConfirmDeleteCard(null);
+              }}
               disabled={busyKey !== null}
             >
               Cancel
             </button>
           </div>
-        </ConfirmPanel>
+        </ConfirmDialog>
       )}
 
       {confirmCloseCard && (
-        <ConfirmPanel
+        <ConfirmDialog
           title={`Close ${confirmCloseCard.name}?`}
-          headingId="close-credit-card-heading"
-          onCancel={() => setConfirmCloseCard(null)}
+          onCancel={() => {
+            setActionError(null);
+            setConfirmCloseCard(null);
+          }}
           busy={busyKey !== null}
           returnFocusRef={confirmTriggerRef}
-          className="panel confirm-panel"
+          error={actionError}
         >
           <p className="panel-intro">
             Closed cards move to the Closed tab and are excluded from total credit limit and
@@ -811,24 +963,31 @@ export default function CreditCardsPage() {
             <button
               type="button"
               className="btn-quiet"
-              onClick={() => setConfirmCloseCard(null)}
+              onClick={() => {
+                setActionError(null);
+                setConfirmCloseCard(null);
+              }}
               disabled={busyKey !== null}
             >
               Cancel
             </button>
           </div>
-        </ConfirmPanel>
+        </ConfirmDialog>
       )}
 
       {confirmDeleteBill && (
-        <ConfirmPanel
+        <ConfirmDialog
           title={deletePermanentlyTitle(
             `${confirmDeleteBill.card.name} bill (${formatMonth(confirmDeleteBill.bill.billing_month)})`,
           )}
-          headingId="delete-credit-card-bill-heading"
-          onCancel={() => setConfirmDeleteBill(null)}
+          onCancel={() => {
+            setActionError(null);
+            setConfirmDeleteBill(null);
+          }}
           busy={busyKey !== null}
           returnFocusRef={confirmTriggerRef}
+          danger
+          error={actionError}
         >
           <p className="panel-intro">
             This permanently deletes this monthly bill and its splits. This cannot be undone.
@@ -849,13 +1008,16 @@ export default function CreditCardsPage() {
             <button
               type="button"
               className="btn-quiet"
-              onClick={() => setConfirmDeleteBill(null)}
+              onClick={() => {
+                setActionError(null);
+                setConfirmDeleteBill(null);
+              }}
               disabled={busyKey !== null}
             >
               Cancel
             </button>
           </div>
-        </ConfirmPanel>
+        </ConfirmDialog>
       )}
 
       {loading ? (
@@ -1495,10 +1657,13 @@ export default function CreditCardsPage() {
                                   </span>
                                 </td>
                                 <td className="cell-actions">
-                                  <ActionMenu
-                                    label={`Actions for ${card.name}`}
-                                    actions={cardRowActions(card)}
-                                  />
+                                  <div className="row-actions-inline">
+                                    <CardEditButton card={card} onEdit={openCardEditor} />
+                                    <ActionMenu
+                                      label={`Actions for ${card.name}`}
+                                      actions={cardRowActions(card)}
+                                    />
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -1551,6 +1716,7 @@ export default function CreditCardsPage() {
                               </span>
                             </div>
                             <div className="mobile-card-actions">
+                              <CardEditButton card={card} onEdit={openCardEditor} />
                               <ActionMenu
                                 label={`Actions for ${card.name}`}
                                 actions={cardRowActions(card)}
@@ -1666,7 +1832,7 @@ export default function CreditCardsPage() {
                                     type="button"
                                     className="btn-outline btn-sm"
                                     aria-label={`Edit fee waiver for ${card.name}`}
-                                    onClick={() => openCardEditor(card, true)}
+                                    onClick={() => openCardEditor(card, { fromWaivers: true })}
                                   >
                                     <IconEdit size={15} /> Edit
                                   </button>
@@ -1728,7 +1894,7 @@ export default function CreditCardsPage() {
                               type="button"
                               className="btn-outline btn-sm"
                               aria-label={`Edit fee waiver for ${card.name}`}
-                              onClick={() => openCardEditor(card, true)}
+                              onClick={() => openCardEditor(card, { fromWaivers: true })}
                             >
                               <IconEdit size={15} /> Edit fee waiver
                             </button>
@@ -1789,10 +1955,13 @@ export default function CreditCardsPage() {
                                 </span>
                               </td>
                               <td className="cell-actions">
-                                <ActionMenu
-                                  label={`Actions for ${card.name}`}
-                                  actions={cardRowActions(card)}
-                                />
+                                <div className="row-actions-inline">
+                                  <CardEditButton card={card} onEdit={openCardEditor} />
+                                  <ActionMenu
+                                    label={`Actions for ${card.name}`}
+                                    actions={cardRowActions(card)}
+                                  />
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -1830,6 +1999,7 @@ export default function CreditCardsPage() {
                               : 'No limit recorded'}
                           </span>
                           <div className="mobile-card-actions">
+                            <CardEditButton card={card} onEdit={openCardEditor} />
                             <ActionMenu
                               label={`Actions for ${card.name}`}
                               actions={cardRowActions(card)}
@@ -1866,20 +2036,42 @@ export default function CreditCardsPage() {
           owners={owners}
           returnFocusRef={addButtonRef}
           onClose={() => {
+            const fromStats = editCardFromStatsRef.current;
             editCardFromWaiverRef.current = false;
+            editCardFromStatsRef.current = false;
+            if (fromStats) {
+              pendingCardEditFocusRef.current = {
+                cardId: editingCard.id,
+                origin: 'stats',
+                waitForReload: false,
+                baselineCards: null,
+              };
+            }
             setEditingCard(null);
           }}
           onSaved={(saved) => {
             const fromWaivers = editCardFromWaiverRef.current;
+            const fromStats = editCardFromStatsRef.current;
             editCardFromWaiverRef.current = false;
+            editCardFromStatsRef.current = false;
             setEditingCard(null);
             setNotice(`${saved.name} updated.`);
-            if (
+            const removedFromWaivers =
               fromWaivers &&
               tab === 'waivers' &&
-              (saved.status !== 'active' || !cardHasFeeWaiver(saved))
-            ) {
-              pendingWaiverRemovalFocusRef.current = saved.id;
+              (saved.status !== 'active' || !cardHasFeeWaiver(saved));
+            const origin: 'card' | 'waiver' | 'stats' = fromStats
+              ? 'stats'
+              : removedFromWaivers
+                ? 'waiver'
+                : 'card';
+            if (!fromWaivers || removedFromWaivers) {
+              pendingCardEditFocusRef.current = {
+                cardId: saved.id,
+                origin,
+                waitForReload: true,
+                baselineCards: cards,
+              };
             }
             reloadAll();
           }}
@@ -1940,6 +2132,7 @@ export default function CreditCardsPage() {
             clearFeedback();
             setBillEditorTarget({ card, bill: null });
           }}
+          onEdit={openCardEditorFromStats}
         />
       )}
     </div>
@@ -1969,6 +2162,7 @@ function CardStatsSheet({
   onClose,
   onSelectMonth,
   onEnterBill,
+  onEdit,
 }: {
   card: CreditCard;
   bills: CreditCardBill[];
@@ -1976,6 +2170,7 @@ function CardStatsSheet({
   onClose: () => void;
   onSelectMonth: (month: string) => void;
   onEnterBill: (card: CreditCard) => void;
+  onEdit: (card: CreditCard) => void;
 }) {
   const [activeTab, setActiveTab] = useState<CardStatsTab>('history');
   const baseId = useId();
@@ -2092,6 +2287,17 @@ function CardStatsSheet({
       subtitle={headerSubtitle}
       tabs={tabs}
       bodyRef={bodyRef}
+      headerActions={
+        <button
+          type="button"
+          className="btn-outline btn-sm cc-stats-edit-btn"
+          aria-label={`Edit card ${cardAccessibleName(card)}`}
+          title={`Edit card ${cardAccessibleName(card)}`}
+          onClick={() => onEdit(card)}
+        >
+          <IconEdit size={15} /> Edit card
+        </button>
+      }
     >
       <div
         id={`${baseId}-panel-history`}

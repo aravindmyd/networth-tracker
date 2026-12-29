@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   BASE_URL,
   E2E_NAME,
@@ -74,6 +74,38 @@ function shiftMonthKey(monthKey: string, delta: number): string {
   const [year, month] = monthKey.split('-').map(Number);
   const date = new Date(Date.UTC(year, month - 1 + delta, 1));
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+async function expectModalBackdrop(
+  dialog: Locator,
+  label: string,
+): Promise<void> {
+  const backdrop = dialog.locator('xpath=parent::*');
+  await expect(backdrop).toHaveClass(/sheet-backdrop/);
+  const metrics = await backdrop.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const style = window.getComputedStyle(element);
+    return {
+      position: style.position,
+      top: rect.top,
+      left: rect.left,
+      width: rect.width,
+      height: rect.height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    };
+  });
+  expect(metrics.position, `${label} backdrop position`).toBe('fixed');
+  expect(metrics.top, `${label} backdrop top`).toBeLessThanOrEqual(1);
+  expect(metrics.left, `${label} backdrop left`).toBeLessThanOrEqual(1);
+  expect(
+    metrics.width,
+    `${label} backdrop width`,
+  ).toBeGreaterThanOrEqual(metrics.viewportWidth - 2);
+  expect(
+    metrics.height,
+    `${label} backdrop height`,
+  ).toBeGreaterThanOrEqual(metrics.viewportHeight - 2);
 }
 
 const SHORT_MONTHS = [
@@ -732,8 +764,13 @@ test('closed cards record and display their closed date through the UI flow', as
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: `Actions for ${cardName}` }).click();
   await page.getByRole('menuitem', { name: 'Close card' }).click();
-  await expect(page.getByRole('heading', { name: `Close ${cardName}?` })).toBeVisible();
-  await page.locator('.confirm-panel').getByRole('button', { name: 'Close card' }).click();
+  const closeDialog = page.getByRole('dialog', { name: `Close ${cardName}?` });
+  await expect(closeDialog).toBeVisible();
+  await expect(
+    closeDialog.getByRole('heading', { name: `Close ${cardName}?` }),
+  ).toBeFocused();
+  await closeDialog.getByRole('button', { name: 'Close card' }).click();
+  await expect(closeDialog).toHaveCount(0);
   await expect(page.getByText(`${cardName} moved to Closed.`)).toBeVisible();
 
   const cardsAfterClose = await apiGetJson<CardRow[]>(page, '/api/v1/credit-cards');
@@ -777,6 +814,697 @@ test('closed cards record and display their closed date through the UI flow', as
   const reopenedCard = cardsAfterReopen.find((item) => item.id === card.id);
   expect(reopenedCard?.status).toBe('active');
   expect(reopenedCard?.closed_on).toBeNull();
+});
+
+test('close card confirmation is a centered modal with cancel, escape, busy state and focus restore', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const suffix = uniqueSuffix();
+  const desktopName = `CC Close Modal ${suffix}`;
+  const desktopCard = await createCard(page, {
+    name: desktopName,
+    issuer: 'Modal Bank',
+    due_day: 9,
+    statement_day: 4,
+  });
+  const mobileName = `CC Close Mobile ${suffix}`;
+  const mobileCard = await createCard(page, {
+    name: mobileName,
+    issuer: 'Modal Bank',
+    due_day: 10,
+    statement_day: 5,
+  });
+
+  await page.reload();
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
+  const desktopRow = allCardsRegion.locator('tbody tr').filter({ hasText: desktopName });
+  const desktopTrigger = desktopRow.getByRole('button', {
+    name: `Actions for ${desktopName}`,
+  });
+  await desktopTrigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+
+  const desktopTitle = `Close ${desktopName}?`;
+  let dialog = page.getByRole('dialog', { name: desktopTitle });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  const desktopHeading = dialog.getByRole('heading', { name: desktopTitle });
+  await expect(desktopHeading).toBeFocused();
+  await expect(dialog).toContainText(
+    'Closed cards move to the Closed tab and are excluded from total credit limit and future monthly prompts. Past bills remain intact.',
+  );
+  await expect(page.locator('.confirm-panel')).toHaveCount(0);
+  await expectModalBackdrop(dialog, 'desktop close confirmation');
+  const desktopBox = await dialog.boundingBox();
+  const desktopViewport = page.viewportSize();
+  expect(desktopBox).not.toBeNull();
+  expect(desktopViewport).not.toBeNull();
+  if (desktopBox && desktopViewport) {
+    expect(
+      Math.abs(desktopBox.x + desktopBox.width / 2 - desktopViewport.width / 2),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(desktopBox.y + desktopBox.height / 2 - desktopViewport.height / 2),
+    ).toBeLessThanOrEqual(2);
+    expect(desktopBox.y).toBeGreaterThan(120);
+  }
+  await assertNoHorizontalOverflow(page, 'close card modal desktop');
+
+  const cancelButton = dialog.getByRole('button', { name: 'Cancel' });
+  const desktopCancelBox = await cancelButton.boundingBox();
+  expect(desktopCancelBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await cancelButton.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(desktopTrigger).toBeFocused();
+
+  await desktopTrigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+  dialog = page.getByRole('dialog', { name: desktopTitle });
+  await expect(dialog.getByRole('heading', { name: desktopTitle })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(desktopTrigger).toBeFocused();
+
+  let releaseClose: () => void = () => undefined;
+  const closeGate = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
+  await page.route(new RegExp(`/api/v1/credit-cards/${desktopCard.id}$`), async (route) => {
+    if (route.request().method() === 'PATCH') await closeGate;
+    await route.continue();
+  });
+  await desktopTrigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+  dialog = page.getByRole('dialog', { name: desktopTitle });
+  await dialog.getByRole('button', { name: 'Close card' }).click();
+  const closingAction = dialog.getByRole('button', { name: 'Closing…' });
+  await expect(closingAction).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Close dialog' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  releaseClose();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${desktopName} moved to Closed.` }),
+  ).toBeVisible();
+  await expect(page.locator('#main-content')).toBeFocused();
+  const cardsAfterDesktopClose = await apiGetJson<CardRow[]>(
+    page,
+    '/api/v1/credit-cards',
+  );
+  const closedDesktop = cardsAfterDesktopClose.find((item) => item.id === desktopCard.id);
+  expect(closedDesktop?.status).toBe('closed');
+  expect(closedDesktop?.closed_on).toBe(today);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileList = page.locator('ul.mobile-card-list');
+  const mobileRow = mobileList.locator('li.mobile-card').filter({ hasText: mobileName });
+  const mobileTrigger = mobileRow.getByRole('button', {
+    name: `Actions for ${mobileName}`,
+  });
+  await mobileTrigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+  const mobileTitle = `Close ${mobileName}?`;
+  dialog = page.getByRole('dialog', { name: mobileTitle });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: mobileTitle })).toBeFocused();
+  await expect(page.locator('.confirm-panel')).toHaveCount(0);
+  await expectModalBackdrop(dialog, 'mobile close confirmation');
+  const mobileBox = await dialog.boundingBox();
+  expect(mobileBox).not.toBeNull();
+  if (mobileBox) {
+    expect(mobileBox.y).toBeGreaterThan(120);
+    expect(mobileBox.y + mobileBox.height).toBeLessThanOrEqual(845);
+    expect(mobileBox.width).toBeGreaterThanOrEqual(389);
+  }
+  const mobileAction = dialog.getByRole('button', { name: 'Close card' });
+  const mobileCancel = dialog.getByRole('button', { name: 'Cancel' });
+  expect((await mobileAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  expect((await mobileCancel.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await assertNoHorizontalOverflow(page, 'close card modal mobile');
+  await mobileCancel.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(mobileTrigger).toBeFocused();
+
+  await mobileTrigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+  dialog = page.getByRole('dialog', { name: mobileTitle });
+  await expect(dialog.getByRole('heading', { name: mobileTitle })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(mobileTrigger).toBeFocused();
+
+  await mobileTrigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+  dialog = page.getByRole('dialog', { name: mobileTitle });
+  await dialog.getByRole('button', { name: 'Close card' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${mobileName} moved to Closed.` }),
+  ).toBeVisible();
+  await expect(page.locator('#main-content')).toBeFocused();
+  const cardsAfterMobileClose = await apiGetJson<CardRow[]>(
+    page,
+    '/api/v1/credit-cards',
+  );
+  const closedMobile = cardsAfterMobileClose.find((item) => item.id === mobileCard.id);
+  expect(closedMobile?.status).toBe('closed');
+  expect(closedMobile?.closed_on).toBe(today);
+  await page.getByRole('button', { name: /^Closed \(/ }).click();
+  await expect(
+    page.locator('ul.mobile-card-list li.mobile-card').filter({ hasText: mobileName }),
+  ).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'close card modal mobile closed tab');
+});
+
+test('delete card and bill confirmations use modal dialogs with focus restore', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const billingMonth = today.slice(0, 7);
+  const suffix = uniqueSuffix();
+  const cardName = `CC Delete Modal ${suffix}`;
+  const card = await createCard(page, {
+    name: cardName,
+    issuer: 'Delete Bank',
+    due_day: 14,
+    statement_day: 6,
+  });
+  await upsertBill(page, card.id, billingMonth, {
+    statement_date: `${billingMonth}-06`,
+    due_date: addDaysIso(today, 8),
+    statement_amount_paise: 120_000,
+    status: 'unpaid',
+  });
+  await page.reload();
+
+  const billsTable = page.locator('table.cc-bills-table');
+  const billRow = billsTable.locator('tbody tr').filter({ hasText: cardName });
+  const billTrigger = billRow.getByRole('button', { name: `Actions for ${cardName}` });
+  await billTrigger.click();
+  await page.getByRole('menuitem', { name: 'Delete bill' }).click();
+  const billTitle = `Delete ${cardName} bill (${fullMonth(billingMonth)}) permanently?`;
+  let dialog = page.getByRole('dialog', { name: billTitle });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: billTitle })).toBeFocused();
+  await expect(dialog).toContainText('This permanently deletes this monthly bill and its splits.');
+  await expect(page.locator('.confirm-panel')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(billTrigger).toBeFocused();
+
+  await billTrigger.click();
+  await page.getByRole('menuitem', { name: 'Delete bill' }).click();
+  dialog = page.getByRole('dialog', { name: billTitle });
+  await expect(dialog.getByRole('button', { name: 'Delete bill permanently' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(billTrigger).toBeFocused();
+
+  await billTrigger.click();
+  await page.getByRole('menuitem', { name: 'Delete bill' }).click();
+  dialog = page.getByRole('dialog', { name: billTitle });
+  await dialog.getByRole('button', { name: 'Delete bill permanently' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({
+      hasText: `Bill for ${cardName} (${fullMonth(billingMonth)}) deleted permanently.`,
+    }),
+  ).toBeVisible();
+  await expect(page.locator('#main-content')).toBeFocused();
+
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
+  const cardRow = allCardsRegion.locator('tbody tr').filter({ hasText: cardName });
+  const cardTrigger = cardRow.getByRole('button', { name: `Actions for ${cardName}` });
+  await cardTrigger.click();
+  await page.getByRole('menuitem', { name: 'Delete card' }).click();
+  const cardTitle = `Delete ${cardName} permanently?`;
+  dialog = page.getByRole('dialog', { name: cardTitle });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: cardTitle })).toBeFocused();
+  await expect(dialog).toContainText(
+    'This permanently deletes this card and all monthly bills and splits recorded for it.',
+  );
+  await dialog.getByRole('button', { name: 'Delete card permanently' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${cardName} deleted permanently.` }),
+  ).toBeVisible();
+  await expect(page.locator('#main-content')).toBeFocused();
+  const cardsAfterDelete = await apiGetJson<CardRow[]>(page, '/api/v1/credit-cards');
+  expect(cardsAfterDelete.some((item) => item.id === card.id)).toBe(false);
+});
+
+test('close card modal dismisses via backdrop and keeps request errors inline', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const suffix = uniqueSuffix();
+  const cardName = `CC Close Error ${suffix}`;
+  const card = await createCard(page, {
+    name: cardName,
+    issuer: 'Error Bank',
+    due_day: 13,
+  });
+  await page.reload();
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
+  const row = allCardsRegion.locator('tbody tr').filter({ hasText: cardName });
+  const trigger = row.getByRole('button', { name: `Actions for ${cardName}` });
+  const dialogTitle = `Close ${cardName}?`;
+
+  await trigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+  let dialog = page.getByRole('dialog', { name: dialogTitle });
+  await expect(dialog).toBeVisible();
+  await page.locator('.sheet-backdrop').click({ position: { x: 5, y: 5 } });
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await page.route(new RegExp(`/api/v1/credit-cards/${card.id}$`), async (route) => {
+    if (route.request().method() === 'PATCH') {
+      await route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Simulated close failure.' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await trigger.click();
+  await page.getByRole('menuitem', { name: 'Close card' }).click();
+  dialog = page.getByRole('dialog', { name: dialogTitle });
+  await dialog.getByRole('button', { name: 'Close card' }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('alert')).toContainText('Simulated close failure.');
+  await expect
+    .poll(() => dialog.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test('visible Edit card actions update cards from All cards and Closed on desktop and mobile', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const suffix = uniqueSuffix();
+  const cardName = `CC Edit Card ${suffix}`;
+  const accessibleName = `${cardName}, ending in 4821`;
+  const card = await createCard(page, {
+    name: cardName,
+    issuer: 'HDFC Bank',
+    last4: '4821',
+    owner: E2E_NAME,
+    credit_limit_paise: 10_000_000,
+    statement_day: 5,
+    due_day: 12,
+    notes: 'Initial notes',
+  });
+  const closedName = `CC Edit Closed ${suffix}`;
+  const closedCard = await createCard(page, {
+    name: closedName,
+    issuer: 'Closed Bank',
+    owner: E2E_NAME,
+    due_day: 8,
+  });
+  await apiJson(page, 'PATCH', `/api/v1/credit-cards/${closedCard.id}`, {
+    status: 'closed',
+  });
+  await page.reload();
+
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
+  const row = allCardsRegion.locator('tbody tr').filter({ hasText: cardName });
+  await expect(row).toBeVisible();
+  const actionsTrigger = row.getByRole('button', { name: `Actions for ${cardName}` });
+  await actionsTrigger.click();
+  await expect(page.getByRole('menuitem', { name: 'Edit card' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actionsTrigger).toBeFocused();
+
+  const editButton = row.getByRole('button', {
+    name: `Edit card ${accessibleName}`,
+    exact: true,
+  });
+  await expect(editButton).toBeVisible();
+  expect((await editButton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await editButton.click();
+  let dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#cc-name')).toHaveValue(cardName);
+  await expect(dialog.locator('#cc-last4')).toHaveValue('4821');
+  await expect(dialog.locator('#cc-limit')).toHaveValue('100000');
+  await expect(dialog.locator('#cc-stmt-day')).toHaveValue('5');
+  await expect(dialog.locator('#cc-due-day')).toHaveValue('12');
+  await expect(dialog.locator('#cc-notes')).toHaveValue('Initial notes');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(editButton).toBeFocused();
+
+  await editButton.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(editButton).toBeFocused();
+
+  await editButton.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await dialog.locator('#cc-limit').fill('250000');
+  await dialog.locator('#cc-stmt-day').fill('7');
+  await dialog.locator('#cc-due-day').fill('20');
+  await dialog.locator('#cc-notes').fill('Updated notes');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${cardName} updated.` }),
+  ).toBeVisible();
+  await expect(row).toContainText(formatInrSummaryForE2e(25_000_000));
+  await expect(row).toContainText('7 / 20');
+  await expect(editButton).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'edit card all cards desktop');
+
+  const statsButton = row.getByRole('button', {
+    name: `View stats for ${accessibleName}`,
+  });
+  await statsButton.click();
+  const statsDialog = page.getByRole('dialog', { name: accessibleName });
+  await expect(statsDialog).toBeVisible();
+  await statsDialog.getByRole('tab', { name: 'Card details' }).click();
+  const details = statsDialog.locator('.cc-stats-panel:not([hidden])');
+  await expect(details).toContainText(formatInr(25_000_000));
+  await expect(
+    details.locator('.cc-detail-item').filter({ hasText: 'Statement day' }),
+  ).toContainText('7');
+  await expect(
+    details.locator('.cc-detail-item').filter({ hasText: 'Due day' }),
+  ).toContainText('20');
+  await expect(details).toContainText('Updated notes');
+  await page.keyboard.press('Escape');
+  await expect(statsButton).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileCard = page
+    .locator('ul.mobile-card-list li.mobile-card')
+    .filter({ hasText: cardName });
+  await expect(mobileCard).toBeVisible();
+  const mobileEdit = mobileCard.getByRole('button', {
+    name: `Edit card ${accessibleName}`,
+    exact: true,
+  });
+  await expect(mobileEdit).toBeVisible();
+  expect((await mobileEdit.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await mobileEdit.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog.locator('#cc-limit')).toHaveValue('250000');
+  await expect(dialog.locator('#cc-due-day')).toHaveValue('20');
+  await expect(dialog.locator('#cc-notes')).toHaveValue('Updated notes');
+  await dialog.locator('#cc-limit').fill('300000');
+  await dialog.locator('#cc-due-day').fill('25');
+  await dialog.locator('#cc-notes').fill('Mobile notes');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${cardName} updated.` }),
+  ).toBeVisible();
+  await expect(mobileCard).toContainText(formatInrSummaryForE2e(30_000_000));
+  await expect(mobileCard).toContainText('Due day 25');
+  await expect(mobileEdit).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'edit card all cards mobile');
+  const cardsAfterMobileSave = await apiGetJson<
+    Array<CardRow & { credit_limit_paise: number | null; due_day: number; statement_day: number | null; notes: string | null }>
+  >(page, '/api/v1/credit-cards');
+  const savedCard = cardsAfterMobileSave.find((item) => item.id === card.id);
+  expect(savedCard?.credit_limit_paise).toBe(30_000_000);
+  expect(savedCard?.statement_day).toBe(7);
+  expect(savedCard?.due_day).toBe(25);
+  expect(savedCard?.notes).toBe('Mobile notes');
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: /^Closed \(/ }).click();
+  const closedRegion = page.getByRole('region', { name: 'Closed credit cards' });
+  const closedRow = closedRegion.locator('tbody tr').filter({ hasText: closedName });
+  const closedEdit = closedRow.getByRole('button', {
+    name: `Edit card ${closedName}`,
+    exact: true,
+  });
+  await expect(closedEdit).toBeVisible();
+  expect((await closedEdit.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await closedEdit.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog.locator('#cc-status')).toHaveValue('closed');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(closedEdit).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'edit card closed desktop');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileClosedCard = page
+    .locator('ul.mobile-card-list li.mobile-card')
+    .filter({ hasText: closedName });
+  const mobileClosedEdit = mobileClosedCard.getByRole('button', {
+    name: `Edit card ${closedName}`,
+    exact: true,
+  });
+  await expect(mobileClosedEdit).toBeVisible();
+  expect((await mobileClosedEdit.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await mobileClosedEdit.click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog.locator('#cc-status')).toHaveValue('closed');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(mobileClosedEdit).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'edit card closed mobile');
+});
+
+test('edit card from the stats modal updates details and restores focus on desktop and mobile', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const suffix = uniqueSuffix();
+  const cardName = `CC Stats Edit ${suffix}`;
+  const accessibleName = `${cardName}, ending in 9901`;
+  const card = await createCard(page, {
+    name: cardName,
+    issuer: 'ICICI Bank',
+    last4: '9901',
+    owner: E2E_NAME,
+    credit_limit_paise: 10_000_000,
+    statement_day: 5,
+    due_day: 12,
+    notes: 'Stats initial notes',
+  });
+  await page.reload();
+
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
+  const row = allCardsRegion.locator('tbody tr').filter({ hasText: cardName });
+  const statsTrigger = row.getByRole('button', {
+    name: `View stats for ${accessibleName}`,
+  });
+  await statsTrigger.click();
+  let statsDialog = page.getByRole('dialog', { name: accessibleName });
+  await expect(statsDialog).toBeVisible();
+  const statsEdit = statsDialog.getByRole('button', {
+    name: `Edit card ${accessibleName}`,
+    exact: true,
+  });
+  await expect(statsEdit).toBeVisible();
+  expect((await statsEdit.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await statsEdit.click();
+  await expect(statsDialog).toHaveCount(0);
+  let editDialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(editDialog).toBeVisible();
+  await expect(editDialog.locator('#cc-limit')).toHaveValue('100000');
+  await expect(editDialog.locator('#cc-due-day')).toHaveValue('12');
+  await expect(editDialog.locator('#cc-notes')).toHaveValue('Stats initial notes');
+  await editDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editDialog).toHaveCount(0);
+  await expect(statsDialog).toHaveCount(0);
+  await expect(statsTrigger).toBeFocused();
+
+  await statsTrigger.click();
+  statsDialog = page.getByRole('dialog', { name: accessibleName });
+  await statsDialog
+    .getByRole('button', { name: `Edit card ${accessibleName}`, exact: true })
+    .click();
+  editDialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(editDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(editDialog).toHaveCount(0);
+  await expect(statsDialog).toHaveCount(0);
+  await expect(statsTrigger).toBeFocused();
+
+  await statsTrigger.click();
+  statsDialog = page.getByRole('dialog', { name: accessibleName });
+  await statsDialog
+    .getByRole('button', { name: `Edit card ${accessibleName}`, exact: true })
+    .click();
+  editDialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await editDialog.locator('#cc-limit').fill('250000');
+  await editDialog.locator('#cc-due-day').fill('20');
+  await editDialog.locator('#cc-notes').fill('Stats updated notes');
+  await editDialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(editDialog).toHaveCount(0);
+  await expect(statsDialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${cardName} updated.` }),
+  ).toBeVisible();
+  await expect(statsTrigger).toBeFocused();
+  await expect(row).toContainText(formatInrSummaryForE2e(25_000_000));
+  await expect(row).toContainText('5 / 20');
+
+  await statsTrigger.click();
+  statsDialog = page.getByRole('dialog', { name: accessibleName });
+  await statsDialog.getByRole('tab', { name: 'Card details' }).click();
+  const desktopDetails = statsDialog.locator('.cc-stats-panel:not([hidden])');
+  await expect(desktopDetails).toContainText(formatInr(25_000_000));
+  await expect(
+    desktopDetails.locator('.cc-detail-item').filter({ hasText: 'Due day' }),
+  ).toContainText('20');
+  await expect(desktopDetails).toContainText('Stats updated notes');
+  await page.keyboard.press('Escape');
+  await expect(statsDialog).toHaveCount(0);
+  await expect(statsTrigger).toBeFocused();
+  await assertNoHorizontalOverflow(page, 'stats edit desktop');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileCard = page
+    .locator('ul.mobile-card-list li.mobile-card')
+    .filter({ hasText: cardName });
+  await expect(mobileCard).toBeVisible();
+  const mobileStatsTrigger = mobileCard.getByRole('button', {
+    name: `View stats for ${accessibleName}`,
+  });
+  await mobileStatsTrigger.click();
+  let mobileStatsDialog = page.getByRole('dialog', { name: accessibleName });
+  await expect(mobileStatsDialog).toBeVisible();
+  const mobileStatsEdit = mobileStatsDialog.getByRole('button', {
+    name: `Edit card ${accessibleName}`,
+    exact: true,
+  });
+  await expect(mobileStatsEdit).toBeVisible();
+  expect((await mobileStatsEdit.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await assertNoHorizontalOverflow(page, 'stats edit modal mobile');
+  await mobileStatsEdit.click();
+  await expect(mobileStatsDialog).toHaveCount(0);
+  editDialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(editDialog).toBeVisible();
+  await editDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editDialog).toHaveCount(0);
+  await expect(mobileStatsDialog).toHaveCount(0);
+  await expect(mobileStatsTrigger).toBeFocused();
+
+  await mobileStatsTrigger.click();
+  mobileStatsDialog = page.getByRole('dialog', { name: accessibleName });
+  await mobileStatsDialog
+    .getByRole('button', { name: `Edit card ${accessibleName}`, exact: true })
+    .click();
+  editDialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(editDialog.locator('#cc-limit')).toHaveValue('250000');
+  await expect(editDialog.locator('#cc-due-day')).toHaveValue('20');
+  await editDialog.locator('#cc-limit').fill('400000');
+  await editDialog.locator('#cc-due-day').fill('28');
+  await editDialog.locator('#cc-notes').fill('Mobile stats notes');
+  await editDialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(editDialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${cardName} updated.` }),
+  ).toBeVisible();
+  await expect(mobileStatsTrigger).toBeFocused();
+  await expect(mobileCard).toContainText(formatInrSummaryForE2e(40_000_000));
+  await expect(mobileCard).toContainText('Due day 28');
+  await assertNoHorizontalOverflow(page, 'stats edit mobile updated');
+
+  await mobileStatsTrigger.click();
+  mobileStatsDialog = page.getByRole('dialog', { name: accessibleName });
+  await mobileStatsDialog.getByRole('tab', { name: 'Card details' }).click();
+  const mobileDetails = mobileStatsDialog.locator('.cc-stats-panel:not([hidden])');
+  await expect(mobileDetails).toContainText(formatInr(40_000_000));
+  await expect(mobileDetails).toContainText('Mobile stats notes');
+  await page.keyboard.press('Escape');
+  await expect(mobileStatsDialog).toHaveCount(0);
+  await expect(mobileStatsTrigger).toBeFocused();
+  const cardsAfterEdit = await apiGetJson<
+    Array<CardRow & { credit_limit_paise: number | null; due_day: number; notes: string | null }>
+  >(page, '/api/v1/credit-cards');
+  const savedCard = cardsAfterEdit.find((item) => item.id === card.id);
+  expect(savedCard?.credit_limit_paise).toBe(40_000_000);
+  expect(savedCard?.due_day).toBe(28);
+  expect(savedCard?.notes).toBe('Mobile stats notes');
+});
+
+test('card edit status changes and stats waiver removal restore focus after refresh', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const suffix = uniqueSuffix();
+  const cardName = `CC Edit Focus ${suffix}`;
+  await createCard(page, {
+    name: cardName,
+    issuer: 'Focus Bank',
+    owner: E2E_NAME,
+    due_day: 11,
+    annual_fee_paise: 200_000,
+    fee_waiver_spend_paise: 1_000_000,
+    fee_renewal_month: 3,
+  });
+  await page.reload();
+
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
+  const activeRow = allCardsRegion.locator('tbody tr').filter({ hasText: cardName });
+  await activeRow
+    .getByRole('button', { name: `Edit card ${cardName}`, exact: true })
+    .click();
+  let dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await dialog.locator('#cc-status').selectOption('closed');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: `${cardName} updated.` })).toBeVisible();
+  await expect(activeRow).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add card', exact: true })).toBeFocused();
+
+  await page.getByRole('button', { name: /^Closed \(/ }).click();
+  const closedRegion = page.getByRole('region', { name: 'Closed credit cards' });
+  const closedRow = closedRegion.locator('tbody tr').filter({ hasText: cardName });
+  await closedRow
+    .getByRole('button', { name: `Edit card ${cardName}`, exact: true })
+    .click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(dialog.locator('#cc-status')).toHaveValue('closed');
+  await dialog.locator('#cc-status').selectOption('active');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(closedRow).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add card', exact: true })).toBeFocused();
+
+  await page.getByRole('button', { name: /^Fee waivers \(/ }).click();
+  const waiverRegion = page.getByRole('region', { name: 'Annual fee waiver progress' });
+  const waiverRow = waiverRegion.locator('tbody tr').filter({ hasText: cardName });
+  await expect(waiverRow).toBeVisible();
+  await waiverRow.getByRole('button', { name: `View stats for ${cardName}` }).click();
+  const statsDialog = page.getByRole('dialog', { name: cardName });
+  await expect(statsDialog).toBeVisible();
+  await statsDialog
+    .getByRole('button', { name: `Edit card ${cardName}`, exact: true })
+    .click();
+  dialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await dialog.locator('#cc-annual-fee').fill('');
+  await dialog.locator('#cc-waiver-spend').fill('');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: `${cardName} updated.` })).toBeVisible();
+  await expect(waiverRow).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add card', exact: true })).toBeFocused();
 });
 
 test('closed card stats history and totals stop at the closure month', async ({ page }) => {
