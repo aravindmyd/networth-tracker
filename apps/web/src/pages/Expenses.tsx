@@ -777,7 +777,9 @@ export default function ExpensesPage() {
   }
 
   function applyCategorySuggestion(currentDraft: ExpenseDraft, nextLabel: string) {
-    if (currentDraft.id || categoryTouchedRef.current) return currentDraft;
+    if (currentDraft.id || categoryTouchedRef.current) {
+      return { ...currentDraft, label: nextLabel };
+    }
     const suggestedId = suggestExpenseCategoryId(
       nextLabel,
       selectableCategories,
