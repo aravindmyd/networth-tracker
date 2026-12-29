@@ -121,6 +121,18 @@ export function buildCategoryBudgetSummary(
     }
   }
 
+  // Reports order budgets for decisions: over-budget first, then Needs before Wants,
+  // then highest percent used, with names as a deterministic tie-breaker.
+  const bucketRank = (bucket: ExpenseBucket) => (bucket === 'needs' ? 0 : 1);
+  rows.sort((a, b) => {
+    if (a.overBudget !== b.overBudget) return a.overBudget ? -1 : 1;
+    const bucketDiff = bucketRank(a.bucket) - bucketRank(b.bucket);
+    if (bucketDiff !== 0) return bucketDiff;
+    const percentDiff = b.percentUsed - a.percentUsed;
+    if (percentDiff !== 0) return percentDiff;
+    return a.name.localeCompare(b.name);
+  });
+
   return {
     rows,
     totalBudgetPaise,

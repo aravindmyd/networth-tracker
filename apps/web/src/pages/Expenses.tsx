@@ -29,7 +29,7 @@ import {
 import { DonutChart, type DonutSegment } from '../components/charts';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import { ExpenseCategoryPicker } from '../components/ExpenseCategoryPicker';
-import { FormSheet } from '../components/FormSheet';
+import { FormErrorSummary, FormSheet } from '../components/FormSheet';
 import {
   IconChevronDown,
   IconChevronLeft,
@@ -46,10 +46,12 @@ import {
 import {
   EmptyState,
   ErrorBlock,
+  ErrorNote,
   Field,
   Loading,
   Notice,
   PageHead,
+  Sheet,
   StatCard,
   Tabs,
 } from '../components/ui';
@@ -63,7 +65,7 @@ import {
   buildMoneyFlowSegments,
   expenseCategoryColor,
   filterEntriesForScope,
-  formatCompactInr,
+  formatCalendarDayTotal,
   formatExpenseCalendarDate,
   formatExpenseCalendarPeriodLabel,
   formatExpenseCalendarShortDate,
@@ -72,6 +74,8 @@ import {
   isBusinessAsset,
   isExpenseBucket,
   isExpensePaymentMethod,
+  isValidIsoDate,
+  reportExpenseDefaultDate,
   shiftExpenseCalendarAnchor,
   sumEntryAmounts,
   type ExpenseCalendarView,
@@ -89,11 +93,23 @@ import {
   rupeesToPaise,
   todayKolkata,
 } from '../format';
+import {
+  focusInvalidField,
+  invalidFieldProps,
+  type FieldErrors,
+} from '../formErrors';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type ScopeMode = 'month' | 'all';
 type ExpenseSection = 'expenses' | 'reports';
+type ExpenseFieldKey = 'on' | 'label' | 'amount';
+
+const EXPENSE_FIELD_IDS: Record<ExpenseFieldKey, string> = {
+  on: 'exp-date',
+  label: 'exp-label',
+  amount: 'exp-amount',
+};
 
 type ExpenseDraft = {
   id?: number;
@@ -153,11 +169,6 @@ const BUSINESS_KIND_LABELS: Record<string, string> = {
   profit: 'Profit',
   capital_withdrawal: 'Withdrawal',
 };
-
-const SCOPE_OPTIONS: { value: ScopeMode; label: string }[] = [
-  { value: 'month', label: 'This month' },
-  { value: 'all', label: 'All time' },
-];
 
 const SECTION_OPTIONS: { value: ExpenseSection; label: string }[] = [
   { value: 'expenses', label: 'Expenses' },
@@ -243,6 +254,7 @@ export default function ExpensesPage() {
 
   // Modals & status
   const [draft, setDraft] = useState<ExpenseDraft | null>(null);
+  const [draftErrors, setDraftErrors] = useState<FieldErrors<ExpenseFieldKey>>({});
   const [removeTarget, setRemoveTarget] = useState<ExpenseDraftSource | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -277,6 +289,7 @@ export default function ExpensesPage() {
   const dayBodyRef = useRef<HTMLDivElement>(null);
   const dayPanelRef = useRef<HTMLElement>(null);
   const addTriggerRef = useRef<HTMLElement | null>(null);
+  const removeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const previousSectionRef = useRef<ExpenseSection>('expenses');
   const calendarTableRef = useRef<HTMLTableElement>(null);
   const pendingCalendarFocusDateRef = useRef<string | null>(null);
@@ -456,6 +469,16 @@ export default function ExpensesPage() {
   }, [section, search, debouncedSearch, filterCategoryId, filterBucket, filterPayment]);
 
   const todayIso = todayKolkata();
+  const scopeOptions = useMemo<{ value: ScopeMode; label: string }[]>(
+    () => [
+      {
+        value: 'month',
+        label: month === todayIso.slice(0, 7) ? 'This month' : 'Selected month',
+      },
+      { value: 'all', label: 'All time' },
+    ],
+    [month, todayIso],
+  );
   const calendarRange = useMemo(
     () => buildExpenseCalendarRange(calendarView, selectedDate),
     [calendarView, selectedDate],
@@ -689,6 +712,7 @@ export default function ExpensesPage() {
   function closeExpenseSheet() {
     if (busy) return;
     setDraft(null);
+    setDraftErrors({});
     setActionError(null);
   }
 
@@ -712,6 +736,7 @@ export default function ExpensesPage() {
 
   function openCreateExpense(date: string = todayKolkata()) {
     setActionError(null);
+    setDraftErrors({});
     setNotice(null);
     addTriggerRef.current = currentAddTrigger();
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', date));
@@ -719,8 +744,15 @@ export default function ExpensesPage() {
 
   function openEditExpense(expense: ExpenseDraftSource) {
     setActionError(null);
+    setDraftErrors({});
     setNotice(null);
     setDraft(draftFromExpense(expense));
+  }
+
+  function openReportExpense() {
+    openCreateExpense(
+      reportExpenseDefaultDate(scopeMode, month, selectedDate, todayIso),
+    );
   }
 
   function navigatePeriod(delta: number) {
@@ -835,15 +867,44 @@ export default function ExpensesPage() {
 
   async function saveExpense(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft) return;
-    const amountPaise = rupeesToPaise(draft.amount);
-    if (!draft.on || !draft.label.trim() || amountPaise === null || amountPaise <= 0) {
-      setActionError('Enter a date, label, and amount greater than zero.');
+    if (!draft || busy) return;
+    setActionError(null);
+    const nextErrors: FieldErrors<ExpenseFieldKey> = {};
+
+    if (!draft.on.trim()) {
+      nextErrors.on = 'Enter a date.';
+    } else if (!isValidIsoDate(draft.on)) {
+      nextErrors.on = 'Enter a valid date.';
+    }
+
+    const label = draft.label.trim();
+    if (!label) {
+      nextErrors.label = 'Enter a label.';
+    }
+
+    const amountText = draft.amount.trim();
+    let amountPaise: number | null = null;
+    if (!amountText) {
+      nextErrors.amount = 'Enter an amount.';
+    } else {
+      amountPaise = rupeesToPaise(amountText);
+      if (amountPaise === null) {
+        nextErrors.amount = 'Enter a valid amount.';
+      } else if (amountPaise <= 0) {
+        nextErrors.amount = 'Enter an amount greater than 0.';
+      }
+    }
+
+    setDraftErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusInvalidField(nextErrors, ['on', 'label', 'amount'], EXPENSE_FIELD_IDS);
       return;
     }
+    if (amountPaise === null) return;
+
     const body: ExpenseCreateInput = {
-      on: draft.on,
-      label: draft.label.trim(),
+      on: draft.on.trim(),
+      label,
       amount_paise: amountPaise,
       category_id: draft.category_id ? Number(draft.category_id) : null,
       owner: draft.owner || null,
@@ -892,6 +953,12 @@ export default function ExpensesPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function cancelRemoveExpense() {
+    if (busy) return;
+    setRemoveTarget(null);
+    setActionError(null);
   }
 
   function handleCategoryCreated(created: ExpenseCategory) {
@@ -1154,7 +1221,7 @@ export default function ExpensesPage() {
               <Tabs
                 label="Period scope"
                 value={scopeMode}
-                options={SCOPE_OPTIONS}
+                options={scopeOptions}
                 onChange={setScopeMode}
                 variant="pills"
               />
@@ -1183,7 +1250,7 @@ export default function ExpensesPage() {
                 ref={addBtnRef}
                 className="btn"
                 type="button"
-                onClick={() => openCreateExpense(todayIso)}
+                onClick={openReportExpense}
               >
                 <IconPlus /> Add expense
               </button>
@@ -1193,7 +1260,9 @@ export default function ExpensesPage() {
       />
 
       {notice && <Notice>{notice}</Notice>}
-      {actionError && !draft && !quickModal && <ErrorBlock message={actionError} />}
+      {actionError && !draft && !quickModal && !removeTarget && (
+        <ErrorBlock message={actionError} />
+      )}
       <Tabs
         label="Expense sections"
         value={section}
@@ -1392,6 +1461,7 @@ export default function ExpensesPage() {
                                 aria-pressed={isSelected}
                                 aria-current={isToday ? 'date' : undefined}
                                 aria-label={dayLabel}
+                                title={dayLabel}
                                 tabIndex={isSelected ? 0 : -1}
                                 onClick={() => selectCalendarDate(dateIso)}
                                 onKeyDown={handleCalendarKeyDown}
@@ -1401,7 +1471,7 @@ export default function ExpensesPage() {
                                 </span>
                                 {hasTotal && (
                                   <span className="exp-calendar-day-total" aria-hidden="true">
-                                    {formatCompactInr(dayTotal)}
+                                    {formatCalendarDayTotal(dayTotal)}
                                   </span>
                                 )}
                               </button>
@@ -1627,7 +1697,8 @@ export default function ExpensesPage() {
                                   type="button"
                                   className="btn-quiet exp-icon-btn is-danger"
                                   aria-label={`Remove ${entry.label}`}
-                                  onClick={() => {
+                                  onClick={(event) => {
+                                    removeTriggerRef.current = event.currentTarget;
                                     setActionError(null);
                                     setRemoveTarget(entry);
                                   }}
@@ -1704,7 +1775,7 @@ export default function ExpensesPage() {
               className="btn-link exp-stat-action"
               onClick={() => openQuickModal('income')}
             >
-              {scopeMode === 'all' ? `Edit ${formatMonthLabel(month)}` : 'Manage'}
+              {scopeMode === 'all' ? 'Edit income' : 'Manage'}
             </button>
           }
           value={loadingSummary ? '…' : formatInrSummary(summary?.income_paise ?? 0)}
@@ -1867,7 +1938,7 @@ export default function ExpensesPage() {
         {scopeMode === 'all' ? (
           <p className="muted exp-budget-note">
             Category budgets are monthly, so progress is only shown for a single month.
-            Switch to This month to compare spending with each budget.
+            Switch to the monthly view to compare spending with each budget.
           </p>
         ) : categoriesLoading && categoriesData === null ? (
           <Loading label="Loading category budgets…" />
@@ -2058,23 +2129,24 @@ export default function ExpensesPage() {
         busy={busy}
         submitLabel={draft?.id ? 'Save changes' : 'Add expense'}
         returnFocusRef={addTriggerRef}
+        errorSummary={<FormErrorSummary errors={draftErrors} serverError={actionError} />}
       >
-        {actionError && <p className="form-error" role="alert">{actionError}</p>}
         {draft && (
           <>
-            <Field label="Date" htmlFor="exp-date">
+            <Field label="Date" htmlFor={EXPENSE_FIELD_IDS.on} error={draftErrors.on}>
               <input
-                id="exp-date"
+                id={EXPENSE_FIELD_IDS.on}
                 className="input"
                 type="date"
                 value={draft.on}
                 onChange={(event) => setDraft({ ...draft, on: event.target.value })}
                 required
+                {...invalidFieldProps(EXPENSE_FIELD_IDS.on, draftErrors.on)}
               />
             </Field>
-            <Field label="Label" htmlFor="exp-label">
+            <Field label="Label" htmlFor={EXPENSE_FIELD_IDS.label} error={draftErrors.label}>
               <input
-                id="exp-label"
+                id={EXPENSE_FIELD_IDS.label}
                 className="input"
                 type="text"
                 maxLength={200}
@@ -2082,17 +2154,23 @@ export default function ExpensesPage() {
                 value={draft.label}
                 onChange={(event) => setDraft({ ...draft, label: event.target.value })}
                 required
+                {...invalidFieldProps(EXPENSE_FIELD_IDS.label, draftErrors.label)}
               />
             </Field>
-            <Field label="Amount (₹)" htmlFor="exp-amount">
+            <Field
+              label="Amount (₹)"
+              htmlFor={EXPENSE_FIELD_IDS.amount}
+              error={draftErrors.amount}
+            >
               <input
-                id="exp-amount"
+                id={EXPENSE_FIELD_IDS.amount}
                 className="input"
                 inputMode="decimal"
                 placeholder="0.00"
                 value={draft.amount}
                 onChange={(event) => setDraft({ ...draft, amount: event.target.value })}
                 required
+                {...invalidFieldProps(EXPENSE_FIELD_IDS.amount, draftErrors.amount)}
               />
             </Field>
             <Field label="Category" htmlFor="exp-category">
@@ -2665,39 +2743,42 @@ export default function ExpensesPage() {
         )}
       </FormSheet>
 
-      {removeTarget && (
-        <ConfirmPanel
-          title="Remove this expense?"
-          onCancel={() => {
-            setRemoveTarget(null);
-            setActionError(null);
-          }}
-          busy={busy}
-        >
-          <p>
-            Remove <strong>{removeTarget.label}</strong> ({formatInr(removeTarget.amount_paise)})
-            on {formatShortDate(removeTarget.on)}?
-          </p>
-          <div className="exp-confirm-actions">
-            <button
-              className="btn-danger"
-              type="button"
-              disabled={busy}
-              onClick={() => void confirmRemoveExpense()}
-            >
-              {busy ? 'Removing…' : 'Remove expense'}
-            </button>
-            <button
-              className="btn-quiet"
-              type="button"
-              disabled={busy}
-              onClick={() => setRemoveTarget(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        </ConfirmPanel>
-      )}
+      <Sheet
+        open={removeTarget !== null}
+        title="Remove this expense?"
+        onClose={cancelRemoveExpense}
+        busy={busy}
+        returnFocusRef={removeTriggerRef}
+        initialFocus="heading"
+      >
+        {removeTarget && (
+          <>
+            {actionError && <ErrorNote message={actionError} />}
+            <p>
+              Remove <strong>{removeTarget.label}</strong> ({formatInr(removeTarget.amount_paise)})
+              on {formatShortDate(removeTarget.on)}?
+            </p>
+            <div className="exp-confirm-actions">
+              <button
+                className="btn-danger"
+                type="button"
+                disabled={busy}
+                onClick={() => void confirmRemoveExpense()}
+              >
+                {busy ? 'Removing…' : 'Remove expense'}
+              </button>
+              <button
+                className="btn-quiet"
+                type="button"
+                disabled={busy}
+                onClick={cancelRemoveExpense}
+              >
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
+      </Sheet>
     </div>
   );
 }

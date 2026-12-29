@@ -994,3 +994,23 @@ async def test_money_flow_counts_recorded_loan_payments_and_prepayments(session)
     expected = p1.amount_paise + p2.amount_paise + p3.amount_paise
     summary = await compute_money_flow_summary(session, hh.id, month=current_month)
     assert summary["loan_repayment_paise"] == expected
+
+
+async def test_create_category_appends_after_existing_and_preserves_explicit_order(session):
+    hh = await _seed_household(session, "Append Category HH")
+    await ensure_default_categories(session, hh.id)
+    defaults = await list_categories(session, hh.id)
+    max_default = max(row.sort_order for row in defaults)
+
+    appended = await create_category(session, hh.id, name="Appended", bucket="wants")
+    assert appended.sort_order == max_default + 10
+
+    explicit = await create_category(
+        session, hh.id, name="Explicit Zero", bucket="needs", sort_order=0
+    )
+    assert explicit.sort_order == 0
+
+    ordered = await list_categories(session, hh.id)
+    assert ordered[0].name == "Explicit Zero"
+    assert ordered[-1].name == "Appended"
+    assert [row.name for row in ordered].index("Investments") < [row.name for row in ordered].index("Appended")

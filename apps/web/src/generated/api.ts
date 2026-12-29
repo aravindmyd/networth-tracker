@@ -1048,11 +1048,8 @@ export interface ExpenseCategoryCreate {
    * @maxLength 80
    */
   name: string;
-  /**
-   * Sort Order
-   * @default 0
-   */
-  sort_order?: number;
+  /** Sort Order */
+  sort_order?: number | null;
 }
 
 /** ExpenseCategoryOut */

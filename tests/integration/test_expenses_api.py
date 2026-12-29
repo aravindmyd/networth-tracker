@@ -58,7 +58,7 @@ async def test_expense_categories_crud_and_validation(
 ) -> None:
     headers = await _register_with_csrf(client)
 
-    # Create categories (avoid seeded default names; defaults sort after sort_order 0)
+    # Create categories with explicit sort_order values (avoid seeded default names)
     groceries = await client.post(
         "/api/v1/expense-categories",
         json={
@@ -177,6 +177,49 @@ async def test_expense_categories_crud_and_validation(
     )
     assert "expense_category.created" in actions
     assert "expense_category.updated" in actions
+
+
+async def test_new_categories_append_after_defaults_and_preserve_explicit_sort_order(
+    client: AsyncClient,
+) -> None:
+    headers = await _register_with_csrf(client)
+    listed = (await client.get("/api/v1/expense-categories")).json()
+    defaults = [c for c in listed if c["name"] in {
+        "Housing", "Groceries", "Utilities", "Transport", "Health",
+        "Outside Food", "Shopping", "Entertainment", "Investments",
+    }]
+    assert len(defaults) == 9
+    max_default = max(c["sort_order"] for c in defaults)
+
+    appended = await client.post(
+        "/api/v1/expense-categories",
+        json={"name": "Appended Wants", "bucket": "wants"},
+        headers=headers,
+    )
+    assert appended.status_code == 200, appended.text
+    assert appended.json()["sort_order"] == max_default + 10
+
+    appended_again = await client.post(
+        "/api/v1/expense-categories",
+        json={"name": "Appended Second", "bucket": "needs"},
+        headers=headers,
+    )
+    assert appended_again.status_code == 200, appended_again.text
+    assert appended_again.json()["sort_order"] == max_default + 20
+
+    pinned = await client.post(
+        "/api/v1/expense-categories",
+        json={"name": "Pinned First", "bucket": "needs", "sort_order": 0},
+        headers=headers,
+    )
+    assert pinned.status_code == 200, pinned.text
+    assert pinned.json()["sort_order"] == 0
+
+    ordered = (await client.get("/api/v1/expense-categories")).json()
+    names = [c["name"] for c in ordered]
+    assert names[0] == "Pinned First"
+    assert names[-2:] == ["Appended Wants", "Appended Second"]
+    assert names.index("Investments") < names.index("Appended Wants")
 
 
 async def test_expense_category_rename_budget_loan_guard_delete_and_audit(

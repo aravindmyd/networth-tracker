@@ -3150,9 +3150,15 @@
             "type": "string"
           },
           "sort_order": {
-            "default": 0,
-            "title": "Sort Order",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
           }
         },
         "required": [

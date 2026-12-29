@@ -498,3 +498,40 @@ test('category budgets explain owner and custom view spending scope', async ({ p
   await scopeSelect.selectOption('__household');
   await expect(panel).not.toContainText('Spending follows the selected owner or view.');
 });
+
+
+test('newly created categories append after defaults in settings and the expense picker', async ({
+  page,
+}) => {
+  const name = `Appended Category ${uniqueSuffix()}`;
+  await page.goto('/settings#expense-categories');
+  const section = page.locator('#expense-categories');
+  await expect(section).toBeVisible();
+  await section.getByLabel('New category name').fill(name);
+  await section.getByLabel('New category bucket').selectOption('wants');
+  await section.getByRole('button', { name: 'Add category' }).click();
+  await expect(section.locator('.notice')).toContainText(
+    `Category "${name}" added as Wants.`,
+  );
+
+  const settingsNames = await section
+    .locator('.exp-cat-row .exp-cat-name')
+    .allTextContents();
+  expect(settingsNames.at(-1)).toBe(name);
+  expect(settingsNames.indexOf('Investments')).toBeLessThan(
+    settingsNames.indexOf(name),
+  );
+
+  await page.goto('/expenses');
+  await page.getByRole('button', { name: /^Add expense for / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add expense' });
+  await expect(dialog).toBeVisible();
+  await dialog.locator('#exp-category').click();
+  const options = await dialog.locator('.exp-cat-picker-option').allTextContents();
+  const newIndex = options.findIndex((option) => option.includes(name));
+  expect(newIndex).toBeGreaterThan(-1);
+  expect(options.findIndex((option) => option.includes('Housing'))).toBeLessThan(newIndex);
+  expect(options.findIndex((option) => option.includes('Investments'))).toBeLessThan(
+    newIndex,
+  );
+});

@@ -22,6 +22,49 @@ async function browserToday(page: import('@playwright/test').Page): Promise<stri
 }
 
 
+function shiftMonthKeyValue(monthKey: string, delta: number): string {
+  const [year, month] = monthKey.split('-').map(Number);
+  const total = year * 12 + (month - 1) + delta;
+  const nextYear = Math.floor(total / 12);
+  const nextMonth = (total % 12) + 1;
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+}
+
+function firstWeekDates(monthKey: string): [string, string, string] {
+  const [year, month] = monthKey.split('-').map(Number);
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const offset = (first.getUTCDay() + 6) % 7;
+  const monday = 1 + ((7 - offset) % 7);
+  const iso = (day: number) => `${monthKey}-${String(day).padStart(2, '0')}`;
+  return [iso(monday), iso(monday + 2), iso(monday + 4)];
+}
+
+async function expectInViewportAndHitTestable(
+  page: import('@playwright/test').Page,
+  locator: import('@playwright/test').Locator,
+): Promise<void> {
+  await expect(locator).toBeVisible();
+  const box = await locator.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box).toBeTruthy();
+  expect(viewport).toBeTruthy();
+  expect(box!.x).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.y).toBeGreaterThanOrEqual(-0.5);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width + 0.5);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height + 0.5);
+  const hitTestable = await locator.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const target = document.elementFromPoint(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2,
+    );
+    return Boolean(
+      target && (target === element || (target instanceof Node && element.contains(target))),
+    );
+  });
+  expect(hitTestable).toBe(true);
+}
+
 async function seedExpense(
   page: import('@playwright/test').Page,
   options: { on: string; label: string; amountPaise: number; note?: string },
@@ -180,10 +223,76 @@ for (const viewport of [
     await expect(editDialog).toBeHidden();
     await expect(firstRow).toContainText('₹300');
 
-    await page.getByRole('button', { name: `Remove ${firstLabel}` }).click();
-    await expect(page.getByRole('heading', { name: 'Remove this expense?' })).toBeVisible();
-    await page.getByRole('button', { name: 'Remove expense' }).click();
-    await expect(page.getByRole('heading', { name: 'Remove this expense?' })).toHaveCount(0);
+    const removeButton = page.getByRole('button', { name: `Remove ${firstLabel}` });
+    await removeButton.click();
+    const removeDialog = page.getByRole('dialog', { name: 'Remove this expense?' });
+    await expect(removeDialog).toBeVisible();
+    const removeHeading = removeDialog.getByRole('heading', {
+      name: 'Remove this expense?',
+    });
+    await expect(removeHeading).toBeVisible();
+    await expect(removeHeading).toBeFocused();
+    const removeConfirm = removeDialog.getByRole('button', { name: 'Remove expense' });
+    const removeCancel = removeDialog.getByRole('button', { name: 'Cancel' });
+    const removeClose = removeDialog.getByRole('button', { name: 'Close dialog' });
+    await expectInViewportAndHitTestable(page, removeConfirm);
+    await expectInViewportAndHitTestable(page, removeCancel);
+
+    // Forward Tab from the programmatically focused heading enters the dialog.
+    await page.keyboard.press('Tab');
+    await expect(removeClose).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(removeDialog).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
+
+    // Shift+Tab from the heading wraps to the last focusable instead of escaping.
+    await removeButton.click();
+    await expect(removeDialog).toBeVisible();
+    await expect(removeHeading).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(removeCancel).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(removeClose).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(removeDialog).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
+
+    // Failed deletion stays inside the dialog, focuses the error, and still cancels cleanly.
+    await page.route('**/api/v1/expenses/*', async (route) => {
+      if (route.request().method() !== 'DELETE') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Delete failed' }),
+      });
+    });
+    await removeButton.click();
+    await expect(removeDialog).toBeVisible();
+    await removeConfirm.click();
+    await expect(removeDialog).toBeVisible();
+    const removeError = removeDialog.getByRole('alert');
+    await expect(removeError).toContainText('Delete failed');
+    await expect(removeError).toBeFocused();
+    await removeCancel.click();
+    await expect(removeDialog).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
+
+    await removeButton.click();
+    await expect(removeDialog).toBeVisible();
+    await removeConfirm.click();
+    await expect(removeError).toContainText('Delete failed');
+    await page.keyboard.press('Escape');
+    await expect(removeDialog).toHaveCount(0);
+    await expect(removeButton).toBeFocused();
+    await page.unroute('**/api/v1/expenses/*');
+
+    await removeButton.click();
+    await expect(removeDialog).toBeVisible();
+    await removeConfirm.click();
+    await expect(removeDialog).toHaveCount(0);
     await expect(firstRow).toHaveCount(0);
 
     // Today returns the anchor to the current date.
@@ -728,3 +837,204 @@ test('calendar totals loading keeps the grid interactive without claiming zero s
   await expect(page.locator('.exp-day-total')).not.toContainText('Loading total…');
   await assertNoHorizontalOverflow(page, 'desktop loading totals');
 });
+
+
+test('mobile calendar day totals stay compact and unclipped in month and week views', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const today = await browserToday(page);
+  const targetMonth = shiftMonthKeyValue(today.slice(0, 7), 2);
+  const [firstDate, secondDate, thirdDate] = firstWeekDates(targetMonth);
+  const amounts = [3_750_000, 5_450_000, 12_500_000];
+  const expectedLabels = ['37.5k', '54.5k', '1.3L'];
+  const dates = [firstDate, secondDate, thirdDate];
+  for (const [index, date] of dates.entries()) {
+    await seedExpense(page, {
+      on: date,
+      label: `Compact total ${index} ${uniqueSuffix()}`,
+      amountPaise: amounts[index],
+    });
+  }
+
+  await page.goto('/expenses');
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await expect(page.locator(`button[data-date="${firstDate}"]`)).toBeVisible();
+
+  const assertCompactTotals = async (label: string) => {
+    const metrics = await page
+      .locator('.exp-calendar-grid .exp-calendar-day-total')
+      .evaluateAll((elements) =>
+        elements.map((element) => ({
+          text: element.textContent ?? '',
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+          textOverflow: getComputedStyle(element).textOverflow,
+        })),
+      );
+    expect(metrics.length, label).toBeGreaterThanOrEqual(3);
+    for (const metric of metrics) {
+      expect(metric.text, label).not.toContain('…');
+      expect(metric.textOverflow, label).not.toBe('ellipsis');
+      expect(metric.scrollWidth, label).toBeLessThanOrEqual(metric.clientWidth + 1);
+    }
+  };
+
+  for (const [index, date] of dates.entries()) {
+    const dayButton = page.locator(`button[data-date="${date}"]`);
+    await expect(dayButton.locator('.exp-calendar-day-total')).toHaveText(
+      expectedLabels[index],
+    );
+    expect(await dayButton.getAttribute('title')).toContain(formatInr(amounts[index]));
+    expect(await dayButton.getAttribute('aria-label')).toContain(formatInr(amounts[index]));
+  }
+  await assertCompactTotals('month view');
+
+  await page.locator(`button[data-date="${firstDate}"]`).click();
+  await page
+    .getByRole('group', { name: 'Calendar view' })
+    .getByRole('button', { name: 'Week', exact: true })
+    .click();
+  await expect(page.locator('.exp-calendar-grid button[data-date]')).toHaveCount(7);
+  for (const [index, date] of dates.entries()) {
+    await expect(
+      page.locator(`button[data-date="${date}"] .exp-calendar-day-total`),
+    ).toHaveText(expectedLabels[index]);
+  }
+  await assertCompactTotals('week view');
+  await assertNoHorizontalOverflow(page, 'mobile compact day totals');
+});
+
+test('mobile expense month arrows and category picker chevron meet touch target sizes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/expenses');
+  await expect(page.getByRole('heading', { name: 'Spending calendar' })).toBeVisible();
+
+  const previous = page.getByRole('button', { name: 'Previous month' });
+  const next = page.getByRole('button', { name: 'Next month' });
+  const previousBox = await previous.boundingBox();
+  const nextBox = await next.boundingBox();
+  expect(previousBox).toBeTruthy();
+  expect(nextBox).toBeTruthy();
+  expect(previousBox!.width).toBeGreaterThanOrEqual(40);
+  expect(previousBox!.height).toBeGreaterThanOrEqual(40);
+  expect(nextBox!.width).toBeGreaterThanOrEqual(40);
+  expect(nextBox!.height).toBeGreaterThanOrEqual(40);
+  expect(previousBox!.x + previousBox!.width).toBeLessThanOrEqual(nextBox!.x + 0.5);
+  await expectInViewportAndHitTestable(page, previous);
+  await expectInViewportAndHitTestable(page, next);
+
+  await page.getByRole('button', { name: /^Add expense for / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add expense' });
+  await expect(dialog).toBeVisible();
+  const toggle = dialog.locator('.exp-cat-picker-toggle');
+  const input = dialog.locator('#exp-category');
+  await expect(toggle).toBeVisible();
+  const toggleBox = await toggle.boundingBox();
+  const inputBox = await input.boundingBox();
+  expect(toggleBox).toBeTruthy();
+  expect(inputBox).toBeTruthy();
+  expect(toggleBox!.width).toBeGreaterThanOrEqual(40);
+  expect(toggleBox!.height).toBeGreaterThanOrEqual(40);
+  await expectInViewportAndHitTestable(page, toggle);
+  expect(toggleBox!.x).toBeGreaterThanOrEqual(inputBox!.x - 0.5);
+  expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(
+    inputBox!.x + inputBox!.width + 0.5,
+  );
+  const inputPaddingRight = await input.evaluate((element) =>
+    parseFloat(getComputedStyle(element).paddingRight),
+  );
+  expect(inputPaddingRight).toBeGreaterThanOrEqual(toggleBox!.width - 2);
+});
+
+for (const viewport of [
+  { name: 'desktop', width: 1440, height: 1000 },
+  { name: 'mobile', width: 390, height: 844 },
+]) {
+  test(`expense add and edit validation highlights fields and preserves values on ${viewport.name}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const label = `Validation lunch ${viewport.name} ${uniqueSuffix()}`;
+    await page.goto('/expenses');
+    await expect(page.getByRole('heading', { name: 'Spending calendar' })).toBeVisible();
+    await page.getByRole('button', { name: /^Add expense for / }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add expense' });
+    await expect(dialog).toBeVisible();
+    const submit = dialog.getByRole('button', { name: 'Add expense' });
+
+    await submit.click();
+    await expect(dialog.getByText('Fix the 2 highlighted fields before saving.')).toBeVisible();
+    await expect(dialog.locator('#exp-date')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#exp-label')).toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#exp-label')).toHaveAttribute(
+      'aria-describedby',
+      'exp-label-error',
+    );
+    await expect(dialog.locator('#exp-amount')).toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#exp-label-error')).toHaveText('Enter a label.');
+    await expect(dialog.locator('#exp-amount-error')).toHaveText('Enter an amount.');
+    await expect(dialog.locator('#exp-label')).toBeFocused();
+
+    await dialog.locator('#exp-label').fill(label);
+    await dialog.locator('#exp-amount').fill('0');
+    await submit.click();
+    await expect(dialog.getByText('Fix the highlighted field before saving.')).toBeVisible();
+    await expect(dialog.locator('#exp-label')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#exp-amount')).toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#exp-amount-error')).toHaveText(
+      'Enter an amount greater than 0.',
+    );
+    await expect(dialog.locator('#exp-amount')).toBeFocused();
+
+    await dialog.locator('#exp-amount').fill('abc');
+    await submit.click();
+    await expect(dialog.locator('#exp-amount-error')).toHaveText('Enter a valid amount.');
+
+    await dialog.locator('#exp-amount').fill('250');
+    await dialog.locator('#exp-category').fill('Groceries');
+    await dialog.getByRole('option', { name: /Groceries/ }).click();
+    await expect(dialog.locator('#exp-category')).toHaveValue('Groceries (Needs)');
+
+    await page.route('**/api/v1/expenses', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Server rejected expense' }),
+      });
+    });
+    await submit.click();
+    await expect(dialog.getByText('Server rejected expense')).toBeVisible();
+    await expect(dialog.locator('#exp-label')).toHaveValue(label);
+    await expect(dialog.locator('#exp-amount')).toHaveValue('250');
+    await expect(dialog.locator('#exp-category')).toHaveValue('Groceries (Needs)');
+    await page.unroute('**/api/v1/expenses');
+
+    await submit.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Expense added.')).toBeVisible();
+
+    await page.getByRole('button', { name: `Edit ${label}` }).click();
+    const editDialog = page.getByRole('dialog', { name: 'Edit expense' });
+    await expect(editDialog).toBeVisible();
+    await editDialog.locator('#exp-label').fill('');
+    await editDialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(
+      editDialog.getByText('Fix the highlighted field before saving.'),
+    ).toBeVisible();
+    await expect(editDialog.locator('#exp-label')).toHaveAttribute('aria-invalid', 'true');
+    await expect(editDialog.locator('#exp-label-error')).toHaveText('Enter a label.');
+    await expect(editDialog.locator('#exp-label')).toBeFocused();
+    await expect(editDialog.locator('#exp-amount')).toHaveValue('250');
+    await page.keyboard.press('Escape');
+    await expect(editDialog).toBeHidden();
+    await assertNoHorizontalOverflow(page, `${viewport.name} expense validation`);
+  });
+}

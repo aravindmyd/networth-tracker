@@ -212,7 +212,7 @@ async def create_category(
     bucket: str,
     color: str | None = None,
     monthly_budget_paise: int | None = None,
-    sort_order: int = 0,
+    sort_order: int | None = None,
     commit: bool = True,
     audit: bool = True,
 ) -> ExpenseCategory:
@@ -235,13 +235,23 @@ async def create_category(
     if existing is not None:
         raise ConflictError(f"Expense category '{cleaned_name}' already exists")
 
+    if sort_order is None:
+        max_sort_order = await session.scalar(
+            select(func.max(ExpenseCategory.sort_order)).where(
+                ExpenseCategory.household_id == household_id
+            )
+        )
+        effective_sort_order = (max_sort_order if max_sort_order is not None else 0) + 10
+    else:
+        effective_sort_order = sort_order
+
     row = ExpenseCategory(
         household_id=household_id,
         name=cleaned_name,
         bucket=clean_bucket,
         color=clean_color,
         monthly_budget_paise=clean_budget,
-        sort_order=sort_order,
+        sort_order=effective_sort_order,
     )
     session.add(row)
     try:
