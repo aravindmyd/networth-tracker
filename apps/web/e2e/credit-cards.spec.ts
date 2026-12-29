@@ -76,10 +76,71 @@ function shiftMonthKey(monthKey: string, delta: number): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
 function shortDate(iso: string): string {
   const [year, month, day] = iso.split('-').map(Number);
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${day} ${months[month - 1]} ${year}`;
+  return `${day} ${SHORT_MONTHS[month - 1]} ${year}`;
+}
+
+function shortMonth(monthKey: string): string {
+  const [year, month] = monthKey.split('-').map(Number);
+  return `${SHORT_MONTHS[month - 1]} ${year}`;
+}
+
+const FULL_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function fullMonth(monthKey: string): string {
+  const [year, month] = monthKey.split('-').map(Number);
+  return `${FULL_MONTHS[month - 1]} ${year}`;
+}
+
+interface ApiCreditCard {
+  id: number;
+  name: string;
+  status: string;
+  credit_limit_paise: number | null;
+}
+
+interface ApiCreditCardBill {
+  id: number;
+  credit_card_id: number;
+  billing_month: string;
+  due_date: string;
+  statement_amount_paise: number;
+  paid_amount_paise: number;
+  status: string;
+}
+
+function unpaidPaise(bill: ApiCreditCardBill): number {
+  if (bill.status === 'paid') return 0;
+  return Math.max(0, bill.statement_amount_paise - bill.paid_amount_paise);
 }
 
 async function createCard(
@@ -301,26 +362,69 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   await expect(charlieDueCell).toContainText(shortDate(charlieDue));
   await expect(charlieDueCell.locator('.cc-due-urgent')).toHaveCount(0);
 
-  // Card name opens the accessible stats sheet with totals and card details.
+  // Card name opens the redesigned stats modal on Spending history by default.
   const alphaButton = table.getByRole('button', { name: nameFor('Alpha'), exact: true });
+  const alphaStatsButton = table.getByRole('button', {
+    name: `View stats for ${nameFor('Alpha')}`,
+  });
+  await expect(alphaStatsButton).toBeVisible();
+  const alphaStatsBox = await alphaStatsButton.boundingBox();
+  expect(alphaStatsBox?.width ?? 0).toBeGreaterThanOrEqual(40);
+  expect(alphaStatsBox?.height ?? 0).toBeGreaterThanOrEqual(40);
   await alphaButton.click();
   const statsDialog = page.getByRole('dialog', { name: nameFor('Alpha') });
   await expect(statsDialog).toBeVisible();
   await expect(statsDialog.getByRole('heading', { name: nameFor('Alpha') })).toBeFocused();
+  const statsTabs = statsDialog.getByRole('tablist', { name: 'Card stats sections' });
+  await expect(statsTabs.getByRole('tab', { name: 'Spending history' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(statsTabs.getByRole('tab', { name: 'Card details' })).toHaveAttribute(
+    'aria-selected',
+    'false',
+  );
+  const totalBilled = statsDialog.locator('.cc-stats-total');
+  await expect(totalBilled).toContainText('Total billed');
+  await expect(totalBilled).toContainText(formatInr(400_000));
+  await expect(totalBilled).toContainText('Sum of monthly statement amounts');
   const statItem = (label: string) =>
     statsDialog
       .locator('.cc-stats-item')
       .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) });
-  await expect(statItem('Total spent')).toContainText(formatInr(400_000));
-  await expect(statItem('Total spent')).toContainText('2 bills');
-  await expect(statItem('Selected month')).toContainText(formatInr(250_000));
+  // Hide the duplicate YTD tile only when every bill falls in the selected year.
+  const alphaSelectedYear = billingMonth.slice(0, 4);
+  const alphaYtdPaise =
+    (previousMonth.startsWith(alphaSelectedYear) ? 150_000 : 0) + 250_000;
+  if (alphaYtdPaise === 400_000) {
+    await expect(statItem('YTD')).toHaveCount(0);
+  } else {
+    await expect(statItem(`YTD ${alphaSelectedYear}`)).toContainText(
+      formatInr(alphaYtdPaise),
+    );
+  }
+  await expect(statItem('Average statement')).toContainText(formatInr(200_000));
   await expect(statItem('Paid')).toContainText(formatInr(150_000));
   await expect(statItem('Outstanding')).toContainText(formatInr(250_000));
-  await expect(statItem('Average statement')).toContainText(formatInr(200_000));
-  const details = statsDialog.locator('.cc-stats-section').filter({ hasText: 'Card details' });
+  const historyRows = statsDialog.locator('.cc-history-table tbody tr');
+  await expect(historyRows).toHaveCount(2);
+  await expect(historyRows.nth(0)).toContainText(shortMonth(billingMonth));
+  await expect(historyRows.nth(1)).toContainText(shortMonth(previousMonth));
+  await expect(historyRows.nth(0)).toContainText(formatInr(250_000));
+  await expect(statsDialog).not.toContainText('Total spent');
+
+  // Card details tab keeps static card info and has no PDF password reveal.
+  await statsTabs.getByRole('tab', { name: 'Card details' }).click();
+  await expect(statsTabs.getByRole('tab', { name: 'Card details' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const details = statsDialog.locator('.cc-stats-panel:not([hidden])');
   await expect(details).toContainText('Example Bank');
   await expect(details).toContainText('Statement day');
   await expect(details).toContainText('Active');
+  await expect(details).toContainText('Fee waiver target');
+  await expect(statsDialog).not.toContainText('PDF password');
   await assertNoHorizontalOverflow(page, 'credit cards stats desktop');
   await page.keyboard.press('Escape');
   await expect(statsDialog).toHaveCount(0);
@@ -400,6 +504,16 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
     nameFor('Alpha'),
   ]);
 
+  // Clear sort returns to the default card order on desktop too.
+  await page.getByRole('button', { name: 'Clear sort' }).click();
+  await expect(allHeaderCell('Status')).toHaveAttribute('aria-sort', 'none');
+  expect(await allOrder()).toEqual([
+    nameFor('Alpha'),
+    nameFor('Bravo'),
+    nameFor('Charlie'),
+    nameFor('Delta'),
+  ]);
+
   await allCardsTable.getByRole('button', { name: nameFor('Alpha'), exact: true }).click();
   const allStatsDialog = page.getByRole('dialog', { name: nameFor('Alpha') });
   await expect(allStatsDialog).toBeVisible();
@@ -429,6 +543,9 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   const mobileStatsDialog = page.getByRole('dialog', { name: nameFor('Alpha') });
   await expect(mobileStatsDialog).toBeVisible();
   await expect(mobileStatsDialog).toContainText(formatInr(400_000));
+  const mobileStatsBox = await mobileStatsDialog.boundingBox();
+  expect(mobileStatsBox?.width ?? 0).toBeGreaterThanOrEqual(389);
+  expect(mobileStatsBox?.height ?? 0).toBeGreaterThanOrEqual(800);
   await assertNoHorizontalOverflow(page, 'credit cards mobile stats');
   await page.keyboard.press('Escape');
   await expect(mobileStatsDialog).toHaveCount(0);
@@ -603,6 +720,7 @@ test('closed cards record and display their closed date through the UI flow', as
   const card = await createCard(page, {
     name: cardName,
     issuer: 'Closure Bank',
+    owner: E2E_NAME,
     due_day: 9,
     statement_day: 4,
   });
@@ -633,7 +751,13 @@ test('closed cards record and display their closed date through the UI flow', as
   await closedRegion.getByRole('button', { name: cardName, exact: true }).click();
   const statsDialog = page.getByRole('dialog', { name: cardName });
   await expect(statsDialog).toBeVisible();
-  const details = statsDialog.locator('.cc-stats-section').filter({ hasText: 'Card details' });
+  // Closed status is always visible in the sticky header, and empty history has no action.
+  await expect(statsDialog.locator('.sheet-head-subtitle')).toContainText(closedLabel);
+  await expect(statsDialog).toContainText('No bills recorded');
+  await expect(statsDialog).toContainText('No bills were recorded for this card.');
+  await expect(statsDialog.getByRole('button', { name: 'Enter bill' })).toHaveCount(0);
+  await statsDialog.getByRole('tab', { name: 'Card details' }).click();
+  const details = statsDialog.locator('.cc-stats-panel:not([hidden])');
   await expect(details).toContainText(closedLabel);
   await page.keyboard.press('Escape');
 
@@ -643,6 +767,7 @@ test('closed cards record and display their closed date through the UI flow', as
     .filter({ hasText: cardName });
   await expect(mobileClosed).toBeVisible();
   await expect(mobileClosed).toContainText(closedLabel);
+  await expect(mobileClosed).toContainText(E2E_NAME);
   await assertNoHorizontalOverflow(page, 'closed cards mobile');
 
   await mobileClosed.getByRole('button', { name: `Actions for ${cardName}` }).click();
@@ -652,6 +777,76 @@ test('closed cards record and display their closed date through the UI flow', as
   const reopenedCard = cardsAfterReopen.find((item) => item.id === card.id);
   expect(reopenedCard?.status).toBe('active');
   expect(reopenedCard?.closed_on).toBeNull();
+});
+
+test('closed card stats history and totals stop at the closure month', async ({ page }) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const billingMonth = today.slice(0, 7);
+  const nextMonth = shiftMonthKey(billingMonth, 1);
+  const suffix = uniqueSuffix();
+  const cardName = `Closed Cutoff ${suffix}`;
+  const card = await createCard(page, {
+    name: cardName,
+    issuer: 'Closure Bank',
+    owner: E2E_NAME,
+    due_day: 9,
+    statement_day: 4,
+  });
+  await upsertBill(page, card.id, billingMonth, {
+    statement_date: `${billingMonth}-04`,
+    due_date: addDaysIso(today, 5),
+    statement_amount_paise: 300_000,
+    paid_amount_paise: 300_000,
+    paid_on: today,
+    status: 'paid',
+  });
+  await apiJson(page, 'PATCH', `/api/v1/credit-cards/${card.id}`, { status: 'closed' });
+  await upsertBill(page, card.id, nextMonth, {
+    statement_date: `${nextMonth}-04`,
+    due_date: addDaysIso(today, 36),
+    statement_amount_paise: 500_000,
+    status: 'unpaid',
+  });
+
+  await page.reload();
+  await page.getByRole('button', { name: /^Closed \(/ }).click();
+  const closedRegion = page.getByRole('region', { name: 'Closed credit cards' });
+  const closedRow = closedRegion.locator('tbody tr').filter({ hasText: cardName });
+  const closedLabel = `Closed ${shortDate(today)}`;
+  await expect(closedRow).toBeVisible();
+  await expect(closedRow).toContainText(closedLabel);
+  await closedRow
+    .getByRole('button', { name: `View stats for ${cardName}` })
+    .click();
+  const dialog = page.getByRole('dialog', { name: cardName });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.sheet-head-subtitle')).toContainText(closedLabel);
+  const totalBilled = dialog.locator('.cc-stats-total');
+  await expect(totalBilled).toContainText(formatInr(300_000));
+  await expect(totalBilled).not.toContainText(formatInr(500_000));
+  const historyRows = dialog.locator('.cc-history-table tbody tr');
+  await expect(historyRows).toHaveCount(1);
+  await expect(historyRows.nth(0)).toContainText(shortMonth(billingMonth));
+  await expect(dialog).not.toContainText(shortMonth(nextMonth));
+  await expect(dialog).toContainText(`History ends at ${closedLabel}.`);
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileRow = page
+    .locator('ul.mobile-card-list li.mobile-card')
+    .filter({ hasText: cardName });
+  await expect(mobileRow).toBeVisible();
+  await expect(mobileRow).toContainText(E2E_NAME);
+  await mobileRow.getByRole('button', { name: `View stats for ${cardName}` }).click();
+  const mobileDialog = page.getByRole('dialog', { name: cardName });
+  await expect(mobileDialog).toBeVisible();
+  const mobileHistoryRows = mobileDialog.locator('.cc-history-list li');
+  await expect(mobileHistoryRows).toHaveCount(1);
+  await expect(mobileHistoryRows.nth(0)).toContainText(formatInr(300_000));
+  await expect(mobileDialog).not.toContainText(formatInr(500_000));
+  await expect(mobileDialog).toContainText(`History ends at ${closedLabel}.`);
+  await assertNoHorizontalOverflow(page, 'closed card stats mobile');
 });
 
 test('expense form hides closed cards for new entries and keeps a linked closed card when editing', async ({
@@ -732,4 +927,560 @@ test('expense form hides closed cards for new entries and keeps a linked closed 
   const saved = expensesAfterSave.items.find((item) => item.label === expenseLabel);
   expect(saved?.credit_card_id).toBe(closed.id);
   expect(saved?.amount_paise).toBe(20_000);
+});
+
+test('carry-over unpaid bills stay visible, counted, actionable and in utilization', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const billingMonth = today.slice(0, 7);
+  const previousMonth = shiftMonthKey(billingMonth, -1);
+  const earlierMonth = shiftMonthKey(billingMonth, -2);
+  const suffix = uniqueSuffix();
+  const prefix = `CC Carry ${suffix}`;
+  const cardA = await createCard(page, {
+    name: `${prefix} Alpha`,
+    issuer: 'Example Bank',
+    due_day: 20,
+    statement_day: 5,
+    credit_limit_paise: 10_000_000,
+  });
+  const cardB = await createCard(page, {
+    name: `${prefix} Bravo`,
+    issuer: 'Example Bank',
+    due_day: 20,
+    statement_day: 5,
+    credit_limit_paise: 10_000_000,
+  });
+
+  await upsertBill(page, cardA.id, earlierMonth, {
+    statement_date: `${earlierMonth}-05`,
+    due_date: `${earlierMonth}-20`,
+    statement_amount_paise: 30_000,
+    paid_amount_paise: 30_000,
+    paid_on: today,
+    status: 'paid',
+  });
+  await upsertBill(page, cardA.id, previousMonth, {
+    statement_date: `${previousMonth}-05`,
+    due_date: `${previousMonth}-20`,
+    statement_amount_paise: 452_000,
+    status: 'unpaid',
+  });
+  await upsertBill(page, cardB.id, earlierMonth, {
+    statement_date: `${earlierMonth}-05`,
+    due_date: `${earlierMonth}-20`,
+    statement_amount_paise: 200_000,
+    paid_amount_paise: 50_000,
+    status: 'partial',
+  });
+  await upsertBill(page, cardA.id, billingMonth, {
+    statement_date: `${billingMonth}-05`,
+    due_date: addDaysIso(today, 5),
+    statement_amount_paise: 100_000,
+    status: 'unpaid',
+  });
+  await upsertBill(page, cardB.id, billingMonth, {
+    statement_date: `${billingMonth}-05`,
+    due_date: `${billingMonth}-20`,
+    statement_amount_paise: 80_000,
+    paid_amount_paise: 80_000,
+    paid_on: today,
+    status: 'paid',
+  });
+
+  await page.reload();
+  const table = page.locator('table.cc-bills-table');
+  await expect(table).toBeVisible();
+  const rowFor = (token: string) =>
+    table.locator('tbody tr').filter({ hasText: `${prefix} ${token}` });
+  const priorRow = rowFor('Alpha').filter({
+    hasText: `Carried over from ${shortMonth(previousMonth)}`,
+  });
+  await expect(priorRow).toBeVisible();
+  await expect(priorRow).toContainText(formatInr(452_000));
+  await expect(priorRow).toContainText('Overdue');
+  const partialRow = rowFor('Bravo').filter({
+    hasText: `Carried over from ${shortMonth(earlierMonth)}`,
+  });
+  await expect(partialRow).toBeVisible();
+  await expect(partialRow).toContainText(formatInr(200_000));
+  await expect(partialRow).toContainText(`Paid ${formatInr(50_000)}`);
+  await expect(priorRow).toHaveCount(1);
+
+  const cards = await apiGetJson<ApiCreditCard[]>(page, '/api/v1/credit-cards');
+  const bills = await apiGetJson<ApiCreditCardBill[]>(page, '/api/v1/credit-card-bills');
+  const carried = bills.filter(
+    (bill) =>
+      bill.billing_month < billingMonth &&
+      bill.status !== 'paid' &&
+      unpaidPaise(bill) > 0,
+  );
+  const carriedTotal = carried.reduce((sum, bill) => sum + unpaidPaise(bill), 0);
+  const notice = page.locator('.cc-carryover-notice');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText(formatInrSummaryForE2e(carriedTotal));
+  await expect(notice).toContainText(shortMonth(previousMonth));
+  const displayedBills = bills.filter((bill) => bill.billing_month <= billingMonth);
+  const expectedPending = displayedBills.filter((bill) => unpaidPaise(bill) > 0).length;
+  const expectedUnpaid = displayedBills.reduce((sum, bill) => sum + unpaidPaise(bill), 0);
+  expect(carried.length).toBeGreaterThanOrEqual(2);
+
+  const summary = page.getByRole('group', { name: 'Credit card summary' });
+  const unpaidTile = summary.locator('.stat-card').filter({ hasText: 'Unpaid bills' });
+  await expect(unpaidTile).toContainText(formatInrSummaryForE2e(expectedUnpaid));
+  await expect(unpaidTile).toContainText(`${expectedPending} bills pending`);
+  await expect(
+    page.getByRole('button', { name: `Bills due (${expectedPending})` }),
+  ).toBeVisible();
+  await expect(unpaidTile).toContainText(`${carried.length} carried over`);
+
+  const activeCards = cards.filter((card) => card.status === 'active');
+  const totalLimit = activeCards.reduce(
+    (sum, card) => sum + (card.credit_limit_paise ?? 0),
+    0,
+  );
+  const limitedIds = new Set(
+    activeCards
+      .filter((card) => (card.credit_limit_paise ?? 0) > 0)
+      .map((card) => card.id),
+  );
+  const outstandingLimited = bills
+    .filter((bill) => limitedIds.has(bill.credit_card_id) && bill.billing_month <= billingMonth)
+    .reduce((sum, bill) => sum + unpaidPaise(bill), 0);
+  const expectedUtil = `${((outstandingLimited / totalLimit) * 100).toFixed(1)}%`;
+  const utilizationTile = summary.locator('.stat-card').filter({ hasText: 'Utilization' });
+  await expect(utilizationTile).toContainText(expectedUtil);
+  await expect(utilizationTile).toContainText('All outstanding');
+
+  // Carried-over bill is actionable: mark it paid and it leaves the carry-over list.
+  await priorRow.getByRole('button', { name: 'Mark paid' }).click();
+  const payDialog = page.getByRole('dialog', { name: `Mark paid: ${cardA.name}` });
+  await expect(payDialog).toBeVisible();
+  await expect(payDialog).toContainText(`Billing month ${fullMonth(previousMonth)}`);
+  await payDialog.getByRole('button', { name: 'Confirm payment' }).click();
+  await expect(payDialog).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: `${cardA.name} (${fullMonth(previousMonth)}) marked paid.` }),
+  ).toBeVisible();
+  const billsAfter = await apiGetJson<ApiCreditCardBill[]>(page, '/api/v1/credit-card-bills');
+  const paidBill = billsAfter.find(
+    (bill) => bill.credit_card_id === cardA.id && bill.billing_month === previousMonth,
+  );
+  expect(paidBill?.status).toBe('paid');
+  await expect(
+    table
+      .locator('tbody tr')
+      .filter({ hasText: cardA.name })
+      .filter({ hasText: `Carried over from ${shortMonth(previousMonth)}` }),
+  ).toHaveCount(0);
+
+  // Mobile shows the remaining carry-over row with the source month in its meta.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileList = page.locator('ul.mobile-card-list');
+  await expect(mobileList).toBeVisible();
+  const mobilePartial = mobileList
+    .locator('li.mobile-card')
+    .filter({ hasText: cardB.name })
+    .filter({ hasText: `Carried over from ${shortMonth(earlierMonth)}` });
+  await expect(mobilePartial).toBeVisible();
+  await expect(mobilePartial).toContainText(formatInr(200_000));
+  await assertNoHorizontalOverflow(page, 'credit cards carry-over mobile');
+});
+
+function formatInrSummaryForE2e(paise: number): string {
+  const rupees = Math.floor((Math.abs(Math.trunc(paise)) + 50) / 100);
+  const sign = paise < 0 && rupees !== 0 ? '-' : '';
+  const digits = String(rupees);
+  if (digits.length <= 3) return `${sign}₹${digits}`;
+  const head = digits.slice(0, -3);
+  const tail = digits.slice(-3);
+  const groups: string[] = [];
+  let rest = head;
+  while (rest.length > 0) {
+    groups.push(rest.slice(-2));
+    rest = rest.slice(0, -2);
+  }
+  groups.reverse();
+  return `${sign}₹${[...groups, tail].join(',')}`;
+}
+
+test('stats modal has tabs, history, details, focus, keyboard and mobile layout', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const billingMonth = today.slice(0, 7);
+  const previousMonth = shiftMonthKey(billingMonth, -1);
+  const lastYearMonth = shiftMonthKey(billingMonth, -12);
+  const suffix = uniqueSuffix();
+  const cardName = `CC Stats ${suffix}`;
+  const accessibleName = `${cardName}, ending in 4821`;
+  const selectedYear = billingMonth.slice(0, 4);
+  const fixtureBills = [
+    { month: lastYearMonth, statementPaise: 300_000 },
+    { month: previousMonth, statementPaise: 300_000 },
+    { month: billingMonth, statementPaise: 600_000 },
+  ];
+  const expectedYtdPaise = fixtureBills
+    .filter(
+      (bill) => bill.month.startsWith(selectedYear) && bill.month <= billingMonth,
+    )
+    .reduce((sum, bill) => sum + bill.statementPaise, 0);
+  const card = await createCard(page, {
+    name: cardName,
+    issuer: 'HDFC Bank',
+    last4: '4821',
+    owner: E2E_NAME,
+    credit_limit_paise: 10_000_000,
+    statement_day: 5,
+    due_day: 12,
+    annual_fee_paise: 500_000,
+    fee_waiver_spend_paise: 1_000_000,
+    fee_renewal_month: 8,
+    statement_password: 'secret123',
+    notes: 'Rewards card notes',
+  });
+  const emptyCardName = `CC Empty ${suffix}`;
+  await createCard(page, {
+    name: emptyCardName,
+    issuer: 'Example Bank',
+    owner: E2E_NAME,
+    due_day: 7,
+  });
+
+  await upsertBill(page, card.id, lastYearMonth, {
+    statement_date: `${lastYearMonth}-05`,
+    due_date: `${lastYearMonth}-20`,
+    statement_amount_paise: 300_000,
+    paid_amount_paise: 300_000,
+    paid_on: today,
+    status: 'paid',
+  });
+  await upsertBill(page, card.id, previousMonth, {
+    statement_date: `${previousMonth}-05`,
+    due_date: `${previousMonth}-20`,
+    statement_amount_paise: 300_000,
+    paid_amount_paise: 150_000,
+    status: 'partial',
+  });
+  await upsertBill(page, card.id, billingMonth, {
+    statement_date: `${billingMonth}-05`,
+    due_date: addDaysIso(today, 10),
+    statement_amount_paise: 600_000,
+    status: 'unpaid',
+  });
+
+  await page.reload();
+  const table = page.locator('table.cc-bills-table');
+  await expect(table).toBeVisible();
+  const row = table
+    .locator('tbody tr')
+    .filter({ hasText: cardName })
+    .filter({ hasNotText: 'Carried over' });
+  const nameButton = row.getByRole('button', { name: accessibleName, exact: true });
+  await expect(nameButton).toBeVisible();
+  await expect(nameButton).toContainText('••4821');
+  const statsButton = row.getByRole('button', {
+    name: `View stats for ${accessibleName}`,
+  });
+  await expect(statsButton).toBeVisible();
+  const statsBox = await statsButton.boundingBox();
+  expect(statsBox?.width ?? 0).toBeGreaterThanOrEqual(40);
+  expect(statsBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+
+  await row.getByRole('button', { name: `Actions for ${cardName}` }).click();
+  await expect(page.getByRole('menuitem', { name: 'View stats' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await statsButton.click();
+  const dialog = page.getByRole('dialog', { name: accessibleName });
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole('heading', { name: accessibleName }),
+  ).toBeFocused();
+  // Shift+Tab from the initially focused heading must stay inside the dialog.
+  await page.keyboard.press('Shift+Tab');
+  expect(
+    await dialog.evaluate((element) => element.contains(document.activeElement)),
+  ).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(
+    await dialog.evaluate((element) => element.contains(document.activeElement)),
+  ).toBe(true);
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox?.width ?? 0).toBeGreaterThanOrEqual(640);
+  expect(dialogBox?.width ?? 0).toBeLessThanOrEqual(721);
+  expect(dialogBox?.height ?? 0).toBeLessThanOrEqual(801);
+  const subtitle = dialog.locator('.sheet-head-subtitle');
+  await expect(subtitle).toContainText('Active');
+  await expect(subtitle).toContainText(`Owner: ${E2E_NAME}`);
+  await expect(subtitle).toContainText('HDFC Bank');
+
+  const tabs = dialog.getByRole('tablist', { name: 'Card stats sections' });
+  const historyTab = tabs.getByRole('tab', { name: 'Spending history' });
+  const detailsTab = tabs.getByRole('tab', { name: 'Card details' });
+  await expect(historyTab).toHaveAttribute('aria-selected', 'true');
+  await expect(detailsTab).toHaveAttribute('aria-selected', 'false');
+  await expect(historyTab).toHaveAttribute('tabindex', '0');
+  await expect(detailsTab).toHaveAttribute('tabindex', '-1');
+  await expect(historyTab).toHaveAttribute('aria-controls', /.+/);
+
+  const totalBilled = dialog.locator('.cc-stats-total');
+  await expect(totalBilled).toContainText('Total billed');
+  await expect(totalBilled).toContainText(formatInr(1_200_000));
+  await expect(totalBilled).toContainText('Sum of monthly statement amounts across 3 bills');
+  const statItem = (label: string) =>
+    dialog
+      .locator('.cc-stats-item')
+      .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) });
+  await expect(statItem(`YTD ${selectedYear}`)).toContainText(
+    formatInr(expectedYtdPaise),
+  );
+  await expect(statItem('Average statement')).toContainText(formatInr(400_000));
+  await expect(statItem('Paid')).toContainText(formatInr(450_000));
+  await expect(statItem('Outstanding')).toContainText(formatInr(750_000));
+  await expect(statItem('Splits')).toContainText(formatInr(0));
+  await expect(statItem('Own pocket')).toContainText(formatInr(1_200_000));
+
+  const historyRows = dialog.locator('.cc-history-table tbody tr');
+  await expect(historyRows).toHaveCount(3);
+  await expect(historyRows.nth(0)).toContainText(shortMonth(billingMonth));
+  await expect(historyRows.nth(0)).toContainText(formatInr(600_000));
+  await expect(historyRows.nth(0)).toContainText('Unpaid');
+  await expect(historyRows.nth(1)).toContainText(shortMonth(previousMonth));
+  await expect(historyRows.nth(1)).toContainText('Overdue');
+  await expect(historyRows.nth(1)).toContainText(`Paid ${formatInr(150_000)}`);
+  await expect(historyRows.nth(2)).toContainText(shortMonth(lastYearMonth));
+  await expect(historyRows.nth(2)).toContainText('Paid');
+
+  // Selecting a month updates the page billing month and closes the modal.
+  await historyRows
+    .nth(1)
+    .getByRole('button', { name: `View ${fullMonth(previousMonth)} bill` })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(previousMonth));
+  const selectedMonthTrigger = table
+    .locator('tbody tr')
+    .filter({ hasText: cardName })
+    .filter({ hasNotText: 'Carried over' })
+    .getByRole('button', { name: `View stats for ${accessibleName}` });
+  await expect(selectedMonthTrigger).toBeVisible();
+  await expect(selectedMonthTrigger).toBeFocused();
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(billingMonth));
+
+  // Keyboard tabs: roving tabindex, arrow/Home/End and tab scroll reset.
+  await statsButton.click();
+  await expect(dialog).toBeVisible();
+  await expect(historyTab).toHaveAttribute('aria-selected', 'true');
+  await historyTab.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(detailsTab).toBeFocused();
+  await expect(detailsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(historyTab).toHaveAttribute('tabindex', '-1');
+  await page.keyboard.press('Home');
+  await expect(historyTab).toBeFocused();
+  await expect(historyTab).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('End');
+  await expect(detailsTab).toBeFocused();
+  await expect(detailsTab).toHaveAttribute('aria-selected', 'true');
+  await dialog.locator('.sheet-stats-body').evaluate((element) => {
+    element.scrollTop = 120;
+  });
+  await historyTab.click();
+  await expect(historyTab).toHaveAttribute('aria-selected', 'true');
+  expect(
+    await dialog.locator('.sheet-stats-body').evaluate((element) => element.scrollTop),
+  ).toBe(0);
+
+  await detailsTab.click();
+  const detailsPanel = dialog.locator('.cc-stats-panel:not([hidden])');
+  await expect(detailsPanel).toContainText('HDFC Bank');
+  await expect(detailsPanel).toContainText(E2E_NAME);
+  await expect(detailsPanel).toContainText('Active');
+  await expect(detailsPanel).toContainText(formatInr(10_000_000));
+  await expect(detailsPanel).toContainText('Statement day');
+  await expect(detailsPanel).toContainText('Due day');
+  await expect(detailsPanel).toContainText(formatInr(500_000));
+  const renewalYear =
+    Number(billingMonth.slice(0, 4)) + (8 < Number(billingMonth.slice(5, 7)) ? 1 : 0);
+  await expect(detailsPanel).toContainText(`August ${renewalYear}`);
+  await expect(detailsPanel).toContainText(formatInr(1_000_000));
+  await expect(detailsPanel).toContainText('Rewards card notes');
+  await expect(dialog).not.toContainText('PDF password');
+  await assertNoHorizontalOverflow(page, 'stats modal desktop');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(statsButton).toBeFocused();
+
+  // Reopening resets the tab to Spending history.
+  await statsButton.click();
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole('tab', { name: 'Spending history' }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+
+  // Zero-bill active card shows a focused empty state with Enter bill.
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const allCardsRegion = page.getByRole('region', { name: 'All active credit cards' });
+  const emptyRow = allCardsRegion.locator('tbody tr').filter({ hasText: emptyCardName });
+  await emptyRow
+    .getByRole('button', { name: `View stats for ${emptyCardName}` })
+    .click();
+  const emptyDialog = page.getByRole('dialog', { name: emptyCardName });
+  await expect(emptyDialog).toBeVisible();
+  await expect(emptyDialog).toContainText('No bills recorded yet');
+  await emptyDialog.getByRole('button', { name: 'Enter bill' }).click();
+  await expect(page.getByRole('dialog', { name: `Enter bill: ${emptyCardName}` })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Mobile: four page tabs on one row, full-height stats dialog and reset state.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: /^Bills due \(/ }).click();
+  const pageTabs = page.locator('.cc-tabs .tab');
+  const pageTabBoxes = await pageTabs.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return { y: Math.round(rect.top), width: rect.width };
+    }),
+  );
+  expect(pageTabBoxes.length).toBe(4);
+  expect(new Set(pageTabBoxes.map((box) => box.y)).size).toBe(1);
+  const tabsScroll = await page.locator('.cc-tabs').evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(tabsScroll.scrollWidth).toBeLessThanOrEqual(tabsScroll.clientWidth + 1);
+
+  const mobileList = page.locator('ul.mobile-card-list');
+  const mobileRow = mobileList
+    .locator('li.mobile-card')
+    .filter({ hasText: cardName })
+    .filter({ hasNotText: 'Carried over' });
+  await expect(mobileRow).toBeVisible();
+  await expect(mobileRow).toContainText(formatInr(600_000));
+  const mobileStatsButton = mobileRow.getByRole('button', {
+    name: `View stats for ${accessibleName}`,
+  });
+  await mobileStatsButton.click();
+  const mobileDialog = page.getByRole('dialog', { name: accessibleName });
+  await expect(mobileDialog).toBeVisible();
+  const mobileDialogBox = await mobileDialog.boundingBox();
+  expect(mobileDialogBox?.width ?? 0).toBeGreaterThanOrEqual(389);
+  expect(mobileDialogBox?.height ?? 0).toBeGreaterThanOrEqual(840);
+  const mobileTabBoxes = await mobileDialog
+    .getByRole('tab')
+    .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+  expect(mobileTabBoxes.length).toBe(2);
+  expect(new Set(mobileTabBoxes).size).toBe(1);
+  await expect(
+    mobileDialog.getByRole('tab', { name: 'Spending history' }),
+  ).toHaveAttribute('aria-selected', 'true');
+  const mobileStatsGrid = mobileDialog.locator('.cc-stats-grid');
+  const gridColumns = await mobileStatsGrid.evaluate(
+    (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
+  );
+  expect(gridColumns).toBe(2);
+  const outstandingBox = await mobileDialog
+    .locator('.cc-stats-item')
+    .filter({ hasText: 'Outstanding' })
+    .boundingBox();
+  expect(outstandingBox?.y ?? 9999).toBeLessThan(844);
+  await expect(mobileDialog.locator('.cc-history-list')).toBeVisible();
+  await expect(mobileDialog.locator('.cc-history-table')).toBeHidden();
+  const mobileHistoryRows = mobileDialog.locator('.cc-history-list li');
+  await expect(mobileHistoryRows).toHaveCount(3);
+  await expect(mobileHistoryRows.nth(0)).toContainText(shortMonth(billingMonth));
+  await mobileDialog.getByRole('tab', { name: 'Card details' }).click();
+  await expect(mobileDialog.locator('.cc-stats-panel:not([hidden])')).toContainText(
+    'Rewards card notes',
+  );
+  await mobileDialog.locator('.sheet-stats-body').evaluate((element) => {
+    element.scrollTop = 100;
+  });
+  await mobileDialog.getByRole('tab', { name: 'Spending history' }).click();
+  expect(
+    await mobileDialog.locator('.sheet-stats-body').evaluate((element) => element.scrollTop),
+  ).toBe(0);
+  await assertNoHorizontalOverflow(page, 'stats modal mobile');
+  const closeButton = mobileDialog.getByRole('button', { name: 'Close dialog' });
+  const closeBox = await closeButton.boundingBox();
+  expect(closeBox?.width ?? 0).toBeGreaterThanOrEqual(40);
+  expect(closeBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await closeButton.click();
+  await expect(mobileDialog).toHaveCount(0);
+  await expect(mobileStatsButton).toBeFocused();
+
+  // Mobile All cards keeps the status pill, shows owner, and has a separate 40px password control.
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const mobileCardsList = page.locator('ul.mobile-card-list');
+  const mobileCard = mobileCardsList.locator('li.mobile-card').filter({ hasText: cardName });
+  await expect(mobileCard).toBeVisible();
+  await expect(mobileCard).toContainText(E2E_NAME);
+  await expect(mobileCard.locator('.cc-mobile-status .status-pill')).toContainText('Active');
+  const passwordButton = mobileCard.getByRole('button', {
+    name: `Reveal PDF password for ${cardName}`,
+  });
+  await expect(passwordButton).toBeVisible();
+  const passwordBox = await passwordButton.boundingBox();
+  expect(passwordBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await passwordButton.click();
+  await expect(mobileCard).toContainText('secret123');
+  await expect(mobileCard.locator('.cc-mobile-status .status-pill')).toContainText('Active');
+  const hideButton = mobileCard.getByRole('button', {
+    name: `Hide PDF password for ${cardName}`,
+  });
+  const hideBox = await hideButton.boundingBox();
+  expect(hideBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  await hideButton.click();
+
+  // Mobile sort control includes Urgency default and can reset to it.
+  await page.getByRole('button', { name: /^Bills due \(/ }).click();
+  const billSort = page.locator('#cc-bill-sort');
+  await expect(billSort).toBeVisible();
+  await expect(billSort).toHaveValue('urgency');
+  await expect(billSort.locator('option').first()).toHaveText('Urgency (default)');
+  await billSort.selectOption('due:desc');
+  await expect(page.getByRole('button', { name: 'Clear sort' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear sort' }).click();
+  await expect(billSort).toHaveValue('urgency');
+  await assertNoHorizontalOverflow(page, 'credit cards mobile sorting');
+});
+
+test('zero-card empty state hides zero tiles and tabs without claiming bills are paid', async ({
+  page,
+}) => {
+  await page.route('**/api/v1/credit-cards', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: '[]',
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/api/v1/credit-card-bills', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: '[]',
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto('/credit-cards');
+  await expect(page.getByRole('heading', { name: 'Credit cards' })).toBeVisible();
+  await expect(page.getByText('No credit cards yet')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Credit card summary' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(Bills due|All cards|Fee waivers|Closed) \(/ })).toHaveCount(0);
+  await expect(page.getByText('All bills paid')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add card', exact: true })).toHaveCount(2);
 });

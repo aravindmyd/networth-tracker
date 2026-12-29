@@ -184,7 +184,8 @@ export function formatShortDate(value: string | null | undefined): string {
   }
   const index = Number(month) - 1;
   const name = MONTHS[index];
-  return name ? `${day} ${name.slice(0, 3)} ${year}` : value;
+  const dayNumber = Number(day);
+  return name ? `${dayNumber} ${name.slice(0, 3)} ${year}` : value;
 }
 
 const MONTHS = [

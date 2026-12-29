@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react';
 import {
   api,
   errorMessage,
@@ -24,6 +33,7 @@ import {
   IconLock,
   IconPlus,
   IconTrash,
+  IconTrendingUp,
   IconWallet,
 } from '../components/icons';
 import {
@@ -47,18 +57,28 @@ import {
   deletePermanentlyTitle,
 } from '../copy';
 import {
+  BILL_SORT_OPTIONS,
+  CARD_SORT_OPTIONS,
   CREDIT_CARD_ISSUERS,
   MONTH_NAMES,
   OTHER_ISSUER_OPTION,
   billDueUrgency,
+  billSortFromOption,
+  billSortOptionValue,
   billStatusLabel,
   billUnpaidPaise,
+  cardAccessibleName,
   cardDisplayName,
   cardHasFeeWaiver,
+  cardHistoryBills,
+  cardSortFromOption,
+  cardSortOptionValue,
   cardSpendingStats,
   cardStatusDisplayLabel,
   cardStatusLabel,
+  carryOverUnpaidBills,
   computeOwnPocketPaise,
+  creditCardUtilization,
   defaultBillDates,
   defaultCardOwner,
   formatUtilization,
@@ -68,10 +88,11 @@ import {
   sortCreditCardBillRows,
   sortCreditCards,
   toggleSort,
-  utilizationPct,
+  unpaidBillTotals,
   utilizationTone,
   type BillSortKey,
   type CardSortKey,
+  type CreditCardBillRow,
   type SortState,
 } from '../creditCards';
 import {
@@ -79,6 +100,7 @@ import {
   formatInr,
   formatInrSummary,
   formatMonth,
+  formatMonthShort,
   formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -100,6 +122,8 @@ interface RevealedPasswordState {
   cardId: number;
   value: string | null;
 }
+
+type BillRow = CreditCardBillRow & { carryOver?: boolean };
 
 const PAID_VIA_SUGGESTIONS = [
   'Bank app',
@@ -170,16 +194,56 @@ function CardNameButton({
   card: CreditCard;
   onOpen: (card: CreditCard) => void;
 }) {
+  const accessibleName = cardAccessibleName(card);
   return (
     <button
       type="button"
       className="cc-card-name-btn"
       aria-haspopup="dialog"
-      title={`View spending stats for ${cardDisplayName(card)}`}
+      aria-label={accessibleName}
+      title={`View spending stats for ${accessibleName}`}
       onClick={() => onOpen(card)}
     >
       {cardDisplayName(card)}
     </button>
+  );
+}
+
+function CardStatsIconButton({
+  card,
+  onOpen,
+}: {
+  card: CreditCard;
+  onOpen: (card: CreditCard) => void;
+}) {
+  const accessibleName = cardAccessibleName(card);
+  return (
+    <button
+      type="button"
+      className="icon-btn cc-stats-btn"
+      data-cc-stats-card-id={card.id}
+      aria-haspopup="dialog"
+      aria-label={`View stats for ${accessibleName}`}
+      title={`View stats for ${accessibleName}`}
+      onClick={() => onOpen(card)}
+    >
+      <IconTrendingUp size={16} />
+    </button>
+  );
+}
+
+function CardNameControl({
+  card,
+  onOpen,
+}: {
+  card: CreditCard;
+  onOpen: (card: CreditCard) => void;
+}) {
+  return (
+    <span className="cc-card-name-control">
+      <CardNameButton card={card} onOpen={onOpen} />
+      <CardStatsIconButton card={card} onOpen={onOpen} />
+    </span>
   );
 }
 
@@ -222,6 +286,7 @@ export default function CreditCardsPage() {
   const confirmTriggerRef = useRef<HTMLElement | null>(null);
   const editCardFromWaiverRef = useRef(false);
   const pendingWaiverRemovalFocusRef = useRef<number | null>(null);
+  const pendingStatsFocusRef = useRef<{ cardId: number; month: string } | null>(null);
 
   function clearRevealedPassword() {
     revealSeqRef.current += 1;
@@ -284,9 +349,18 @@ export default function CreditCardsPage() {
     return map;
   }, [monthBills]);
 
-  const billRows = useMemo(() => {
+  const carryOverBills = useMemo(
+    () => carryOverUnpaidBills(allBills ?? [], cards ?? [], billingMonth),
+    [allBills, cards, billingMonth],
+  );
+
+  const billRows = useMemo<BillRow[]>(() => {
+    const rows: BillRow[] = [];
+    for (const bill of carryOverBills) {
+      const card = cardsById.get(bill.credit_card_id);
+      if (card) rows.push({ card, bill, carryOver: true });
+    }
     const seenCardIds = new Set<number>();
-    const rows: Array<{ card: CreditCard; bill: CreditCardBill | null }> = [];
     for (const card of activeCards) {
       seenCardIds.add(card.id);
       rows.push({ card, bill: monthBillsByCardId.get(card.id) ?? null });
@@ -297,7 +371,12 @@ export default function CreditCardsPage() {
       if (card) rows.push({ card, bill });
     }
     return rows;
-  }, [activeCards, monthBills, monthBillsByCardId, cardsById]);
+  }, [activeCards, carryOverBills, monthBills, monthBillsByCardId, cardsById]);
+
+  const carryOverRows = useMemo(
+    () => billRows.filter((row) => row.carryOver),
+    [billRows],
+  );
 
   const sortedBillRows = useMemo(
     () => sortCreditCardBillRows(billRows, billSort, billingMonth),
@@ -340,24 +419,59 @@ export default function CreditCardsPage() {
     addButtonRef.current?.focus();
   }, [cardsById]);
 
-  // Summary metrics
-  const unpaidBillsTotal = monthBills.reduce((sum, bill) => sum + billUnpaidPaise(bill), 0);
-  const pendingBillsCount = monthBills.filter((bill) => billUnpaidPaise(bill) > 0).length;
-  const ownPocketTotal = monthBills.reduce((sum, bill) => sum + bill.own_pocket_paise, 0);
-  const totalLimitPaise = activeCards.reduce(
-    (sum, card) => sum + (card.credit_limit_paise ?? 0),
-    0,
+  // "View month" in the stats modal closes the modal and may unmount the row
+  // that originally opened it. Restore focus to the card's visible stats trigger
+  // in the newly selected month; fall back to main content if none exists.
+  useEffect(() => {
+    const pending = pendingStatsFocusRef.current;
+    if (!pending || statsCardId !== null || billingMonth !== pending.month) return;
+    pendingStatsFocusRef.current = null;
+    const candidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        `[data-cc-stats-card-id="${pending.cardId}"]`,
+      ),
+    ).filter((element) => element.isConnected && element.getClientRects().length > 0);
+    const target = candidates[0] ?? document.getElementById('main-content');
+    target?.focus({ preventScroll: true });
+  }, [billingMonth, statsCardId, billRows]);
+
+  // Summary metrics. Unpaid bills and pending count include carried-over bills
+  // from earlier billing months, and utilization covers all outstanding balances
+  // on active cards up to the selected month.
+  const { unpaidTotalPaise: unpaidBillsTotal, pendingCount: pendingBillsCount } = useMemo(
+    () => unpaidBillTotals(billRows),
+    [billRows],
   );
-  const unpaidOnLimitedCards = activeCards.reduce((sum, card) => {
-    if (!card.credit_limit_paise || card.credit_limit_paise <= 0) return sum;
-    const bill = monthBillsByCardId.get(card.id);
-    return sum + (bill ? billUnpaidPaise(bill) : 0);
-  }, 0);
-  const overallUtilPct = utilizationPct(unpaidOnLimitedCards, totalLimitPaise);
+  const { unpaidTotalPaise: carryOverTotalPaise } = useMemo(
+    () => unpaidBillTotals(carryOverRows),
+    [carryOverRows],
+  );
+  const ownPocketTotal = monthBills.reduce((sum, bill) => sum + bill.own_pocket_paise, 0);
+  const utilization = useMemo(
+    () => creditCardUtilization(cards ?? [], allBills ?? [], billingMonth),
+    [cards, allBills, billingMonth],
+  );
+  const totalLimitPaise = utilization.totalLimitPaise;
+  const overallUtilPct = utilization.pct;
   const overallUtilTone = utilizationTone(overallUtilPct);
 
   const loading = (cardsLoading && !cards) || (billsLoading && !allBills);
   const loadError = cardsError ?? billsError;
+  const hasCards = (cards ?? []).length > 0;
+  const carryOverMonthLabels = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          carryOverRows
+            .map((row) => row.bill?.billing_month)
+            .filter((month): month is string => Boolean(month)),
+        ),
+      )
+        .sort((a, b) => b.localeCompare(a))
+        .map(formatMonthShort)
+        .join(', '),
+    [carryOverRows],
+  );
 
   function reloadAll() {
     reloadCards();
@@ -479,7 +593,7 @@ export default function CreditCardsPage() {
     try {
       await api.deleteCreditCardBill(bill.id);
       setConfirmDeleteBill(null);
-      setNotice(`Bill for ${card.name} (${bill.billing_month}) deleted permanently.`);
+      setNotice(`Bill for ${card.name} (${formatMonth(bill.billing_month)}) deleted permanently.`);
       reloadBills();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -491,6 +605,11 @@ export default function CreditCardsPage() {
   function cardRowActions(card: CreditCard): MenuAction[] {
     const bill = monthBillsByCardId.get(card.id) ?? null;
     const actions: MenuAction[] = [
+      {
+        label: 'View stats',
+        icon: <IconTrendingUp size={16} />,
+        onSelect: () => openCardStats(card),
+      },
       {
         label: 'Edit card',
         icon: <IconEdit size={16} />,
@@ -538,6 +657,11 @@ export default function CreditCardsPage() {
   function billRowActions(card: CreditCard, bill: CreditCardBill | null): MenuAction[] {
     const actions: MenuAction[] = [
       {
+        label: 'View stats',
+        icon: <IconTrendingUp size={16} />,
+        onSelect: () => openCardStats(card),
+      },
+      {
         label: bill ? 'Edit bill' : 'Enter bill',
         icon: <IconEdit size={16} />,
         onSelect: () => {
@@ -567,7 +691,7 @@ export default function CreditCardsPage() {
   }
 
   const tabOptions: TabOption<CreditCardsTab>[] = [
-    { value: 'bills', label: `Bills due (${billRows.length})` },
+    { value: 'bills', label: `Bills due (${pendingBillsCount})` },
     { value: 'cards', label: `All cards (${activeCards.length})` },
     { value: 'waivers', label: `Fee waivers (${waiverCards.length})` },
     { value: 'closed', label: `Closed (${closedCards.length})` },
@@ -597,7 +721,7 @@ export default function CreditCardsPage() {
                 <IconChevronLeft size={16} />
               </button>
               <span className="cc-month-label fig" aria-live="polite">
-                {billingMonth}
+                {formatMonth(billingMonth)}
               </span>
               <button
                 type="button"
@@ -699,7 +823,7 @@ export default function CreditCardsPage() {
       {confirmDeleteBill && (
         <ConfirmPanel
           title={deletePermanentlyTitle(
-            `${confirmDeleteBill.card.name} bill (${confirmDeleteBill.bill.billing_month})`,
+            `${confirmDeleteBill.card.name} bill (${formatMonth(confirmDeleteBill.bill.billing_month)})`,
           )}
           headingId="delete-credit-card-bill-heading"
           onCancel={() => setConfirmDeleteBill(null)}
@@ -738,6 +862,23 @@ export default function CreditCardsPage() {
         <Loading label="Loading credit cards…" />
       ) : loadError ? (
         <ErrorBlock message={loadError} onRetry={reloadAll} />
+      ) : !hasCards ? (
+        <section className="card empty-card">
+          <EmptyState
+            title="No credit cards yet"
+            action={{
+              label: 'Add card',
+              onClick: () => {
+                clearFeedback();
+                clearRevealedPassword();
+                setShowAddCard(true);
+              },
+            }}
+          >
+            Add a credit card to track monthly statements, bill splits, due dates and annual
+            fee waivers.
+          </EmptyState>
+        </section>
       ) : (
         <>
           <div
@@ -750,8 +891,12 @@ export default function CreditCardsPage() {
               value={formatInrSummary(unpaidBillsTotal)}
               hint={
                 pendingBillsCount === 0
-                  ? 'All bills paid'
-                  : `${pendingBillsCount} ${pendingBillsCount === 1 ? 'bill' : 'bills'} pending`
+                  ? 'No unpaid bills'
+                  : `${pendingBillsCount} ${pendingBillsCount === 1 ? 'bill' : 'bills'} pending${
+                      carryOverRows.length > 0
+                        ? ` · ${carryOverRows.length} carried over`
+                        : ''
+                    }`
               }
               icon={<IconCalendar size={20} />}
               tone={unpaidBillsTotal > 0 ? 'red' : 'blue'}
@@ -760,7 +905,7 @@ export default function CreditCardsPage() {
             <StatCard
               label="Own pocket"
               value={formatInrSummary(ownPocketTotal)}
-              hint={`Household share for ${billingMonth}`}
+              hint={`Household share for ${formatMonth(billingMonth)}`}
               icon={<IconWallet size={20} />}
               tone="blue"
             />
@@ -774,40 +919,98 @@ export default function CreditCardsPage() {
             <StatCard
               label="Utilization"
               value={formatUtilization(overallUtilPct)}
-              hint={overallUtilTone.label}
+              hint={`All outstanding · ${overallUtilTone.label}`}
               icon={<IconCheck size={20} />}
               tone={overallUtilTone.cardTone}
               hintTone={overallUtilTone.hintTone}
             />
           </div>
 
+          {carryOverRows.length > 0 && (
+            <div
+              className="cc-carryover-notice"
+              role="note"
+              aria-label="Carried-over unpaid bills"
+            >
+              <div className="cc-carryover-text">
+                <strong>
+                  {formatInrSummary(carryOverTotalPaise)} unpaid from earlier months
+                </strong>
+                <span>
+                  {carryOverRows.length}{' '}
+                  {carryOverRows.length === 1 ? 'bill' : 'bills'} from{' '}
+                  {carryOverMonthLabels} shown first in Bills due until paid.
+                </span>
+              </div>
+              {tab !== 'bills' && (
+                <button
+                  type="button"
+                  className="btn-outline btn-sm"
+                  onClick={() => setTab('bills')}
+                >
+                  Review bills
+                </button>
+              )}
+            </div>
+          )}
+
           <Tabs
             label="Credit cards sections"
             value={tab}
             options={tabOptions}
             onChange={setTab}
+            className="cc-tabs"
           />
 
           {tab === 'bills' && (
             <>
               {billRows.length === 0 ? (
                 <section className="card empty-card">
-                  <EmptyState
-                    title="No credit cards yet"
-                    action={{
-                      label: 'Add card',
-                      onClick: () => {
-                        clearFeedback();
-                        setShowAddCard(true);
-                      },
-                    }}
-                  >
-                    Add a credit card to track monthly statements, bill splits, due dates and
-                    annual fee waivers.
+                  <EmptyState title="No bills due">
+                    No active cards or bills recorded for {formatMonth(billingMonth)}.
                   </EmptyState>
                 </section>
               ) : (
                 <>
+                  <div className="cc-sort-toolbar desktop-only">
+                    {billSort && (
+                      <button
+                        type="button"
+                        className="btn-quiet btn-sm cc-clear-sort"
+                        onClick={() => setBillSort(null)}
+                      >
+                        Clear sort
+                      </button>
+                    )}
+                  </div>
+                  <div className="cc-sort-toolbar cc-mobile-sort">
+                    <label className="cc-sort-field" htmlFor="cc-bill-sort">
+                      <span>Sort bills</span>
+                      <select
+                        id="cc-bill-sort"
+                        className="input"
+                        value={billSortOptionValue(billSort)}
+                        onChange={(event) =>
+                          setBillSort(billSortFromOption(event.target.value))
+                        }
+                      >
+                        {BILL_SORT_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {billSort && (
+                      <button
+                        type="button"
+                        className="btn-quiet btn-sm cc-clear-sort"
+                        onClick={() => setBillSort(null)}
+                      >
+                        Clear sort
+                      </button>
+                    )}
+                  </div>
                   <div className="card desktop-only">
                     <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="Monthly credit card bills">
                       <table className="data-table cc-bills-table">
@@ -847,7 +1050,7 @@ export default function CreditCardsPage() {
                           </tr>
                         </thead>
                         <tbody>
-                          {sortedBillRows.map(({ card, bill }) => {
+                          {sortedBillRows.map(({ card, bill, carryOver }) => {
                             const badge = bill ? dueBadge(bill) : null;
                             const unpaid = bill ? billUnpaidPaise(bill) : 0;
                             const canMarkPaid = Boolean(bill && unpaid > 0);
@@ -856,10 +1059,15 @@ export default function CreditCardsPage() {
                               <tr key={`${card.id}-${bill?.id ?? 'none'}`}>
                                 <td>
                                   <div className="cell-title">
-                                    <CardNameButton card={card} onOpen={openCardStats} />
+                                    <CardNameControl card={card} onOpen={openCardStats} />
                                   </div>
                                   {card.issuer && (
                                     <div className="cell-sub muted">{card.issuer}</div>
+                                  )}
+                                  {carryOver && bill && (
+                                    <div className="cell-sub cc-carryover-tag">
+                                      Carried over from {formatMonthShort(bill.billing_month)}
+                                    </div>
                                   )}
                                 </td>
                                 <td className="num">
@@ -1009,7 +1217,7 @@ export default function CreditCardsPage() {
                   </div>
 
                   <ul className="mobile-card-list mobile-only">
-                    {sortedBillRows.map(({ card, bill }) => {
+                    {sortedBillRows.map(({ card, bill, carryOver }) => {
                       const badge = bill ? dueBadge(bill) : null;
                       const unpaid = bill ? billUnpaidPaise(bill) : 0;
                       const canMarkPaid = Boolean(bill && unpaid > 0);
@@ -1018,11 +1226,14 @@ export default function CreditCardsPage() {
                         <li key={`${card.id}-${bill?.id ?? 'none'}`} className="mobile-card">
                           <div className="mobile-card-row">
                             <div className="mobile-card-main">
-                              <div className="mobile-card-title">
-                                <CardNameButton card={card} onOpen={openCardStats} />
+                              <div className="mobile-card-title cc-mobile-title-row">
+                                <CardNameControl card={card} onOpen={openCardStats} />
                               </div>
                               <div className="mobile-card-meta">
                                 {card.issuer ? `${card.issuer} · ` : ''}
+                                {carryOver && bill
+                                  ? `Carried over from ${formatMonthShort(bill.billing_month)} · `
+                                  : ''}
                                 <span className={badge?.urgent ? 'cc-due-urgent' : undefined}>
                                   Due {formatShortDate(bill?.due_date ?? defaultDates.dueDate)}
                                   {badge ? ` · ${badge.text}` : ''}
@@ -1142,6 +1353,45 @@ export default function CreditCardsPage() {
                 </section>
               ) : (
                 <>
+                  <div className="cc-sort-toolbar desktop-only">
+                    {cardSort && (
+                      <button
+                        type="button"
+                        className="btn-quiet btn-sm cc-clear-sort"
+                        onClick={() => setCardSort(null)}
+                      >
+                        Clear sort
+                      </button>
+                    )}
+                  </div>
+                  <div className="cc-sort-toolbar cc-mobile-sort">
+                    <label className="cc-sort-field" htmlFor="cc-card-sort">
+                      <span>Sort cards</span>
+                      <select
+                        id="cc-card-sort"
+                        className="input"
+                        value={cardSortOptionValue(cardSort)}
+                        onChange={(event) =>
+                          setCardSort(cardSortFromOption(event.target.value))
+                        }
+                      >
+                        {CARD_SORT_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {cardSort && (
+                      <button
+                        type="button"
+                        className="btn-quiet btn-sm cc-clear-sort"
+                        onClick={() => setCardSort(null)}
+                      >
+                        Clear sort
+                      </button>
+                    )}
+                  </div>
                   <div className="card desktop-only">
                     <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="All active credit cards">
                       <table className="data-table">
@@ -1181,7 +1431,7 @@ export default function CreditCardsPage() {
                               <tr key={card.id}>
                                 <td>
                                   <div className="cell-title">
-                                    <CardNameButton card={card} onOpen={openCardStats} />
+                                    <CardNameControl card={card} onOpen={openCardStats} />
                                   </div>
                                   {card.owner && (
                                     <div className="cell-sub muted">{card.owner}</div>
@@ -1265,12 +1515,13 @@ export default function CreditCardsPage() {
                         <li key={card.id} className="mobile-card">
                           <div className="mobile-card-row">
                             <div className="mobile-card-main">
-                              <div className="mobile-card-title">
-                                <CardNameButton card={card} onOpen={openCardStats} />
+                              <div className="mobile-card-title cc-mobile-title-row">
+                                <CardNameControl card={card} onOpen={openCardStats} />
                               </div>
                               <div className="mobile-card-meta">
                                 {[
                                   card.issuer,
+                                  card.owner,
                                   `Due day ${card.due_day}`,
                                   card.fee_renewal_month
                                     ? `Renewal ${renewalMonthLabel(card.fee_renewal_month)}`
@@ -1294,40 +1545,10 @@ export default function CreditCardsPage() {
                             </div>
                           </div>
                           <div className="mobile-card-foot">
-                            <div className="cc-password-cell">
-                              {card.has_statement_password ? (
-                                isRevealed ? (
-                                  <>
-                                    <code className="cc-password-value">
-                                      {revealedPassword.value ?? '-'}
-                                    </code>
-                                    <button
-                                      type="button"
-                                      className="lnk-btn small"
-                                      aria-label={`Hide PDF password for ${card.name}`}
-                                      onClick={clearRevealedPassword}
-                                    >
-                                      Hide
-                                    </button>
-                                  </>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="lnk-btn small"
-                                    aria-label={`Reveal PDF password for ${card.name}`}
-                                    disabled={revealingCardId !== null}
-                                    onClick={() => void handleRevealPassword(card)}
-                                  >
-                                    {revealingCardId === card.id
-                                      ? 'Loading…'
-                                      : 'Reveal PDF password'}
-                                  </button>
-                                )
-                              ) : (
-                                <span className="status-pill status-active">
-                                  {cardStatusLabel(card.status)}
-                                </span>
-                              )}
+                            <div className="cc-mobile-status">
+                              <span className="status-pill status-active">
+                                {cardStatusLabel(card.status)}
+                              </span>
                             </div>
                             <div className="mobile-card-actions">
                               <ActionMenu
@@ -1336,6 +1557,37 @@ export default function CreditCardsPage() {
                               />
                             </div>
                           </div>
+                          {card.has_statement_password && (
+                            <div className="cc-mobile-password-row">
+                              {isRevealed ? (
+                                <>
+                                  <code className="cc-password-value">
+                                    {revealedPassword.value ?? '-'}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    className="btn-outline btn-sm"
+                                    aria-label={`Hide PDF password for ${card.name}`}
+                                    onClick={clearRevealedPassword}
+                                  >
+                                    Hide
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn-outline btn-sm cc-password-toggle"
+                                  aria-label={`Reveal PDF password for ${card.name}`}
+                                  disabled={revealingCardId !== null}
+                                  onClick={() => void handleRevealPassword(card)}
+                                >
+                                  {revealingCardId === card.id
+                                    ? 'Loading…'
+                                    : 'Reveal PDF password'}
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </li>
                       );
                     })}
@@ -1380,7 +1632,7 @@ export default function CreditCardsPage() {
                               <tr key={card.id}>
                                 <td>
                                   <div className="cell-title">
-                                    <CardNameButton card={card} onOpen={openCardStats} />
+                                    <CardNameControl card={card} onOpen={openCardStats} />
                                   </div>
                                   {card.issuer && (
                                     <div className="cell-sub muted">{card.issuer}</div>
@@ -1437,8 +1689,8 @@ export default function CreditCardsPage() {
                         <li key={card.id} className="mobile-card">
                           <div className="mobile-card-row">
                             <div className="mobile-card-main">
-                              <div className="mobile-card-title">
-                                <CardNameButton card={card} onOpen={openCardStats} />
+                              <div className="mobile-card-title cc-mobile-title-row">
+                                <CardNameControl card={card} onOpen={openCardStats} />
                               </div>
                               <div className="mobile-card-meta">
                                 Fee {formatInrSummary(card.annual_fee_paise)}
@@ -1517,7 +1769,7 @@ export default function CreditCardsPage() {
                             <tr key={card.id}>
                               <td>
                                 <div className="cell-title">
-                                  <CardNameButton card={card} onOpen={openCardStats} />
+                                  <CardNameControl card={card} onOpen={openCardStats} />
                                 </div>
                                 {card.owner && (
                                   <div className="cell-sub muted">{card.owner}</div>
@@ -1554,13 +1806,17 @@ export default function CreditCardsPage() {
                       <li key={card.id} className="mobile-card">
                         <div className="mobile-card-row">
                           <div className="mobile-card-main">
-                            <div className="mobile-card-title">
-                              <CardNameButton card={card} onOpen={openCardStats} />
+                            <div className="mobile-card-title cc-mobile-title-row">
+                              <CardNameControl card={card} onOpen={openCardStats} />
                             </div>
                             <div className="mobile-card-meta">
-                              {[card.issuer ?? 'Closed card', cardStatusDisplayLabel(card)].join(
-                                ' · ',
-                              )}
+                              {[
+                                card.issuer ?? 'Closed card',
+                                card.owner,
+                                cardStatusDisplayLabel(card),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           </div>
                           <div className="mobile-card-side">
@@ -1634,7 +1890,7 @@ export default function CreditCardsPage() {
         <BillFormSheet
           card={billEditorTarget.card}
           bill={billEditorTarget.bill}
-          billingMonth={billingMonth}
+          billingMonth={billEditorTarget.bill?.billing_month ?? billingMonth}
           owners={owners}
           bankAssets={bankAssets}
           returnFocusRef={addButtonRef}
@@ -1642,7 +1898,7 @@ export default function CreditCardsPage() {
           onSaved={(saved) => {
             setBillEditorTarget(null);
             setNotice(
-              `Bill saved for ${billEditorTarget.card.name} (${saved.billing_month}).`,
+              `Bill saved for ${billEditorTarget.card.name} (${formatMonth(saved.billing_month)}).`,
             );
             reloadBills();
           }}
@@ -1660,8 +1916,8 @@ export default function CreditCardsPage() {
             setPayTarget(null);
             setNotice(
               saved.status === 'paid'
-                ? `${payTarget.card.name} (${saved.billing_month}) marked paid.`
-                : `Partial payment recorded for ${payTarget.card.name} (${saved.billing_month}).`,
+                ? `${payTarget.card.name} (${formatMonth(saved.billing_month)}) marked paid.`
+                : `Partial payment recorded for ${payTarget.card.name} (${formatMonth(saved.billing_month)}).`,
             );
             reloadBills();
           }}
@@ -1674,10 +1930,36 @@ export default function CreditCardsPage() {
           bills={allBills ?? []}
           billingMonth={billingMonth}
           onClose={() => setStatsCardId(null)}
+          onSelectMonth={(month) => {
+            pendingStatsFocusRef.current = { cardId: statsCard.id, month };
+            setBillingMonth(month);
+            setStatsCardId(null);
+          }}
+          onEnterBill={(card) => {
+            setStatsCardId(null);
+            clearFeedback();
+            setBillEditorTarget({ card, bill: null });
+          }}
         />
       )}
     </div>
   );
+}
+
+type CardStatsTab = 'history' | 'details';
+
+const CARD_STATS_TABS: readonly { value: CardStatsTab; label: string }[] = [
+  { value: 'history', label: 'Spending history' },
+  { value: 'details', label: 'Card details' },
+];
+
+function renewalDetailLabel(month: number | null, referenceMonth: string): string {
+  if (!month || month < 1 || month > 12) return '-';
+  const year = Number(referenceMonth.slice(0, 4));
+  const currentMonth = Number(referenceMonth.slice(5, 7));
+  if (!year || !currentMonth) return MONTH_NAMES[month - 1];
+  const targetYear = month < currentMonth ? year + 1 : year;
+  return `${MONTH_NAMES[month - 1]} ${targetYear}`;
 }
 
 function CardStatsSheet({
@@ -1685,134 +1967,388 @@ function CardStatsSheet({
   bills,
   billingMonth,
   onClose,
+  onSelectMonth,
+  onEnterBill,
 }: {
   card: CreditCard;
   bills: CreditCardBill[];
   billingMonth: string;
   onClose: () => void;
+  onSelectMonth: (month: string) => void;
+  onEnterBill: (card: CreditCard) => void;
 }) {
-  const stats = cardSpendingStats(card.id, bills, billingMonth);
+  const [activeTab, setActiveTab] = useState<CardStatsTab>('history');
+  const baseId = useId();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<CardStatsTab, HTMLButtonElement | null>>({
+    history: null,
+    details: null,
+  });
+
+  const historyBills = useMemo(() => cardHistoryBills(card, bills), [card, bills]);
+  const stats = useMemo(
+    () => cardSpendingStats(card.id, historyBills, billingMonth),
+    [card.id, historyBills, billingMonth],
+  );
   const selectedYear = billingMonth.slice(0, 4);
+  const showYtd = stats.billCount > 0 && stats.ytdStatementPaise !== stats.totalStatementPaise;
+  const isClosed = card.status === 'closed';
+  const statusLabel = cardStatusDisplayLabel(card);
+
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [activeTab]);
+
+  function handleTabKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let nextIndex = index;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % CARD_STATS_TABS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + CARD_STATS_TABS.length) % CARD_STATS_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = CARD_STATS_TABS.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const next = CARD_STATS_TABS[nextIndex];
+    setActiveTab(next.value);
+    tabRefs.current[next.value]?.focus();
+  }
+
+  function renderStatusPill(bill: CreditCardBill) {
+    const badge = dueBadge(bill);
+    const overdue = Boolean(badge?.overdue) && bill.status !== 'paid';
+    return (
+      <span className={billStatusPillClass(bill.status, Boolean(badge?.overdue))}>
+        {overdue ? 'Overdue' : billStatusLabel(bill.status)}
+      </span>
+    );
+  }
+
+  function renderPaidInfo(bill: CreditCardBill) {
+    if (bill.status === 'partial') {
+      return <div className="cell-sub muted">Paid {formatInr(bill.paid_amount_paise)}</div>;
+    }
+    if (bill.status === 'paid') {
+      return (
+        <div className="cell-sub muted">
+          {bill.paid_on ? `Paid ${formatShortDate(bill.paid_on)}` : 'Paid in full'}
+        </div>
+      );
+    }
+    return null;
+  }
+
+  const tabs = (
+    <div className="stats-tabs" role="tablist" aria-label="Card stats sections">
+      {CARD_STATS_TABS.map((item, index) => {
+        const selected = activeTab === item.value;
+        return (
+          <button
+            key={item.value}
+            ref={(element) => {
+              tabRefs.current[item.value] = element;
+            }}
+            type="button"
+            id={`${baseId}-tab-${item.value}`}
+            role="tab"
+            className={`stats-tab${selected ? ' current' : ''}`}
+            aria-selected={selected}
+            aria-controls={`${baseId}-panel-${item.value}`}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => setActiveTab(item.value)}
+            onKeyDown={(event) => handleTabKeyDown(event, index)}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const headerSubtitle = (
+    <>
+      <span className={`status-pill ${isClosed ? 'status-muted' : 'status-active'}`}>
+        {statusLabel}
+      </span>
+      <span>Owner: {card.owner ?? 'Unassigned'}</span>
+      {card.issuer && <span>{card.issuer}</span>}
+    </>
+  );
+
   return (
     <Sheet
       open
-      title={cardDisplayName(card)}
+      title={cardAccessibleName(card)}
       eyebrow="Card stats"
-      variant="side"
+      variant="stats"
       onClose={onClose}
-      intro={`Spending across ${stats.billCount} ${stats.billCount === 1 ? 'bill' : 'bills'} and card details.`}
+      subtitle={headerSubtitle}
+      tabs={tabs}
+      bodyRef={bodyRef}
     >
-      <section className="cc-stats-section" aria-label="Card spending summary">
-        <h3 className="cc-stats-heading">Spending</h3>
-        <div className="cc-stats-grid">
-          <div className="cc-stats-item">
-            <span className="cc-stats-label">Total spent</span>
-            <strong className="cc-stats-value fig">
-              {formatInr(stats.totalStatementPaise)}
-            </strong>
-            <span className="cc-stats-hint">
-              {stats.billCount} {stats.billCount === 1 ? 'bill' : 'bills'}
-            </span>
+      <div
+        id={`${baseId}-panel-history`}
+        role="tabpanel"
+        aria-labelledby={`${baseId}-tab-history`}
+        tabIndex={0}
+        hidden={activeTab !== 'history'}
+        className="cc-stats-panel"
+      >
+        {stats.billCount === 0 ? (
+          <div className="cc-stats-empty">
+            <EmptyState
+              title={isClosed ? 'No bills recorded' : 'No bills recorded yet'}
+              action={
+                isClosed
+                  ? undefined
+                  : { label: 'Enter bill', onClick: () => onEnterBill(card) }
+              }
+            >
+              {isClosed
+                ? 'No bills were recorded for this card.'
+                : 'Enter a monthly statement to start tracking spending for this card.'}
+            </EmptyState>
           </div>
-          <div className="cc-stats-item">
-            <span className="cc-stats-label">YTD {selectedYear}</span>
-            <strong className="cc-stats-value fig">{formatInr(stats.ytdStatementPaise)}</strong>
-            <span className="cc-stats-hint">Bills up to {billingMonth}</span>
-          </div>
-          <div className="cc-stats-item">
-            <span className="cc-stats-label">Selected month ({billingMonth})</span>
-            <strong className="cc-stats-value fig">
-              {stats.hasSelectedMonthBill
-                ? formatInr(stats.selectedMonthStatementPaise)
-                : 'No bill'}
-            </strong>
-            <span className="cc-stats-hint">
-              {stats.hasSelectedMonthBill ? 'Statement amount' : 'No statement recorded'}
-            </span>
-          </div>
-          <div className="cc-stats-item">
-            <span className="cc-stats-label">Paid</span>
-            <strong className="cc-stats-value fig">{formatInr(stats.paidAmountPaise)}</strong>
-            <span className="cc-stats-hint">
-              {stats.paidBillCount} {stats.paidBillCount === 1 ? 'bill' : 'bills'} paid
-            </span>
-          </div>
-          <div className="cc-stats-item">
-            <span className="cc-stats-label">Outstanding</span>
-            <strong className="cc-stats-value fig">{formatInr(stats.outstandingPaise)}</strong>
-            <span className="cc-stats-hint">
-              {stats.unpaidBillCount}{' '}
-              {stats.unpaidBillCount === 1 ? 'bill' : 'bills'} unpaid or partial
-            </span>
-          </div>
-          <div className="cc-stats-item">
-            <span className="cc-stats-label">Average statement</span>
-            <strong className="cc-stats-value fig">
-              {stats.averageStatementPaise !== null
-                ? formatInr(stats.averageStatementPaise)
-                : '-'}
-            </strong>
-            <span className="cc-stats-hint">
-              Last statement:{' '}
-              {stats.lastBill
-                ? `${formatInr(stats.lastBill.statement_amount_paise)} (${stats.lastBill.billing_month})`
-                : 'None'}
-            </span>
-          </div>
-        </div>
-      </section>
+        ) : (
+          <>
+            <section className="cc-stats-total" aria-label="Total billed">
+              <span className="cc-stats-total-label">Total billed</span>
+              <strong className="cc-stats-total-value fig">
+                {formatInr(stats.totalStatementPaise)}
+              </strong>
+              <p className="cc-stats-hint">
+                Sum of monthly statement amounts across {stats.billCount}{' '}
+                {stats.billCount === 1 ? 'bill' : 'bills'}; excludes bill payments and
+                logged expenses.
+              </p>
+            </section>
 
-      <section className="cc-stats-section" aria-label="Splits and own pocket">
-        <h3 className="cc-stats-heading">Splits and own pocket</h3>
-        <dl className="sheet-kv cc-stats-details">
-          <div>
-            <dt>Total splits</dt>
-            <dd>{formatInr(stats.splitsTotalPaise)}</dd>
-          </div>
-          <div>
-            <dt>Own pocket</dt>
-            <dd>{formatInr(stats.ownPocketTotalPaise)}</dd>
-          </div>
-        </dl>
-      </section>
+            <section className="cc-stats-section" aria-label="Spending summary">
+              <h3 className="cc-stats-heading">Summary</h3>
+              <div className="cc-stats-grid">
+                {showYtd && (
+                  <div className="cc-stats-item">
+                    <span className="cc-stats-label">YTD {selectedYear}</span>
+                    <strong className="cc-stats-value fig">
+                      {formatInr(stats.ytdStatementPaise)}
+                    </strong>
+                    <span className="cc-stats-hint">
+                      Bills through {formatMonthShort(billingMonth)}
+                    </span>
+                  </div>
+                )}
+                <div className="cc-stats-item">
+                  <span className="cc-stats-label">Average statement</span>
+                  <strong className="cc-stats-value fig">
+                    {stats.averageStatementPaise !== null
+                      ? formatInr(stats.averageStatementPaise)
+                      : '-'}
+                  </strong>
+                  <span className="cc-stats-hint">
+                    Across {stats.billCount} {stats.billCount === 1 ? 'bill' : 'bills'}
+                  </span>
+                </div>
+                <div className="cc-stats-item">
+                  <span className="cc-stats-label">Paid</span>
+                  <strong className="cc-stats-value fig">
+                    {formatInr(stats.paidAmountPaise)}
+                  </strong>
+                  <span className="cc-stats-hint">
+                    {stats.paidBillCount} {stats.paidBillCount === 1 ? 'bill' : 'bills'} paid
+                  </span>
+                </div>
+                <div className="cc-stats-item">
+                  <span className="cc-stats-label">Outstanding</span>
+                  <strong className="cc-stats-value fig">
+                    {formatInr(stats.outstandingPaise)}
+                  </strong>
+                  <span className="cc-stats-hint">
+                    {stats.unpaidBillCount}{' '}
+                    {stats.unpaidBillCount === 1 ? 'bill' : 'bills'} unpaid or partial
+                  </span>
+                </div>
+                <div className="cc-stats-item">
+                  <span className="cc-stats-label">Splits</span>
+                  <strong className="cc-stats-value fig">
+                    {formatInr(stats.splitsTotalPaise)}
+                  </strong>
+                  <span className="cc-stats-hint">Reimbursable shares</span>
+                </div>
+                <div className="cc-stats-item">
+                  <span className="cc-stats-label">Own pocket</span>
+                  <strong className="cc-stats-value fig">
+                    {formatInr(stats.ownPocketTotalPaise)}
+                  </strong>
+                  <span className="cc-stats-hint">After splits</span>
+                </div>
+              </div>
+            </section>
 
-      <section className="cc-stats-section" aria-label="Card details">
-        <h3 className="cc-stats-heading">Card details</h3>
-        <dl className="sheet-kv cc-stats-details">
-          <div>
-            <dt>Issuer</dt>
-            <dd>{card.issuer ?? '-'}</dd>
-          </div>
-          <div>
-            <dt>Owner</dt>
-            <dd>{card.owner ?? 'Unassigned'}</dd>
-          </div>
-          <div>
-            <dt>Statement day</dt>
-            <dd>{card.statement_day ?? '-'}</dd>
-          </div>
-          <div>
-            <dt>Due day</dt>
-            <dd>{card.due_day}</dd>
-          </div>
-          <div>
-            <dt>Status</dt>
-            <dd>{cardStatusDisplayLabel(card)}</dd>
-          </div>
-          <div>
-            <dt>Credit limit</dt>
-            <dd>
-              {card.credit_limit_paise ? formatInr(card.credit_limit_paise) : '-'}
-            </dd>
-          </div>
-          <div>
-            <dt>Annual fee</dt>
-            <dd>
-              {card.annual_fee_paise > 0 ? formatInr(card.annual_fee_paise) : 'None'}
-            </dd>
-          </div>
-        </dl>
-      </section>
+            <section
+              className="cc-stats-section"
+              aria-labelledby={`${baseId}-monthly-heading`}
+            >
+              <h3 id={`${baseId}-monthly-heading`} className="cc-stats-heading">
+                Monthly bills
+              </h3>
+              <p className="cc-history-note">
+                Newest first. Choose a month to view its bills on the Credit cards page.
+              </p>
+
+              <table className="data-table cc-history-table desktop-only">
+                <caption className="sr-only">
+                  Monthly statement history for {cardAccessibleName(card)}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col" className={tableColumnClass('text')}>
+                      Month
+                    </th>
+                    <th scope="col" className={tableColumnClass('num')}>
+                      Statement
+                    </th>
+                    <th scope="col" className={tableColumnClass('text')}>
+                      Status
+                    </th>
+                    <th scope="col" className={tableColumnClass('num')}>
+                      Own pocket
+                    </th>
+                    <th scope="col" className={tableColumnClass('actions')}>
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyBills.map((bill) => (
+                    <tr key={bill.id}>
+                      <th scope="row" className="cc-history-month">
+                        {formatMonthShort(bill.billing_month)}
+                      </th>
+                      <td className="num fig">
+                        {formatInr(bill.statement_amount_paise)}
+                      </td>
+                      <td>
+                        {renderStatusPill(bill)}
+                        {renderPaidInfo(bill)}
+                      </td>
+                      <td className="num fig">{formatInr(bill.own_pocket_paise)}</td>
+                      <td className="cell-actions">
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          aria-label={`View ${formatMonth(bill.billing_month)} bill`}
+                          onClick={() => onSelectMonth(bill.billing_month)}
+                        >
+                          View month
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <ul className="cc-history-list">
+                {historyBills.map((bill) => (
+                  <li key={bill.id}>
+                    <button
+                      type="button"
+                      className="cc-history-row"
+                      aria-label={`View ${formatMonth(bill.billing_month)} bill, statement ${formatInr(bill.statement_amount_paise)}, ${billStatusLabel(bill.status)}`}
+                      onClick={() => onSelectMonth(bill.billing_month)}
+                    >
+                      <span className="cc-history-row-main">
+                        <strong>{formatMonthShort(bill.billing_month)}</strong>
+                        <strong className="fig">
+                          {formatInr(bill.statement_amount_paise)}
+                        </strong>
+                      </span>
+                      <span className="cc-history-row-meta">
+                        {renderStatusPill(bill)}
+                        <span className="muted fig">
+                          Own {formatInrSummary(bill.own_pocket_paise)}
+                        </span>
+                        <span className="cc-history-view">View month</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {isClosed && (
+                <p className="cc-history-closed-note">
+                  History ends at {statusLabel}.
+                </p>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+
+      <div
+        id={`${baseId}-panel-details`}
+        role="tabpanel"
+        aria-labelledby={`${baseId}-tab-details`}
+        tabIndex={0}
+        hidden={activeTab !== 'details'}
+        className="cc-stats-panel"
+      >
+        <section className="cc-stats-section" aria-label="Card details">
+          <h3 className="cc-stats-heading">Card details</h3>
+          <dl className="cc-details-grid">
+            <div className="cc-detail-item">
+              <dt>Issuer</dt>
+              <dd>{card.issuer ?? '-'}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Owner</dt>
+              <dd>{card.owner ?? 'Unassigned'}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Status</dt>
+              <dd>{cardStatusDisplayLabel(card)}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Credit limit</dt>
+              <dd>{card.credit_limit_paise ? formatInr(card.credit_limit_paise) : '-'}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Statement day</dt>
+              <dd>{card.statement_day ?? '-'}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Due day</dt>
+              <dd>{card.due_day}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Annual fee</dt>
+              <dd>{card.annual_fee_paise > 0 ? formatInr(card.annual_fee_paise) : 'None'}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Fee renewal</dt>
+              <dd>{renewalDetailLabel(card.fee_renewal_month, billingMonth)}</dd>
+            </div>
+            <div className="cc-detail-item">
+              <dt>Fee waiver target</dt>
+              <dd>
+                {card.fee_waiver_spend_paise
+                  ? formatInr(card.fee_waiver_spend_paise)
+                  : 'Not set'}
+              </dd>
+            </div>
+            <div className="cc-detail-item cc-detail-notes">
+              <dt>Notes</dt>
+              <dd>{card.notes?.trim() || 'None'}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
     </Sheet>
   );
 }
@@ -2481,7 +3017,7 @@ function BillFormSheet({
     <FormSheet
       open
       title={bill ? `Edit bill: ${card.name}` : `Enter bill: ${card.name}`}
-      eyebrow={`Billing month ${billingMonth}`}
+      eyebrow={`Billing month ${formatMonth(billingMonth)}`}
       onClose={onClose}
       onSubmit={handleSubmit}
       busy={busy}
@@ -2776,7 +3312,7 @@ function MarkPaidSheet({
     <FormSheet
       open
       title={`Mark paid: ${card.name}`}
-      eyebrow={`Billing month ${bill.billing_month} · Statement ${formatInr(bill.statement_amount_paise)}`}
+      eyebrow={`Billing month ${formatMonth(bill.billing_month)} · Statement ${formatInr(bill.statement_amount_paise)}`}
       onClose={onClose}
       onSubmit={handleSubmit}
       busy={busy}
