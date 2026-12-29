@@ -19,6 +19,7 @@ export const CSV_MODULES: readonly CsvExportModuleOption[] = [
   { value: 'snapshots', label: 'Monthly snapshots' },
   { value: 'owners', label: 'Family members' },
   { value: 'custom_views', label: 'Custom views' },
+  { value: 'goals', label: 'Goals' },
 ];
 
 export const CSV_IMPORT_MODULES = [
@@ -77,6 +78,31 @@ export const CSV_IMPORT_MODULES = [
     label: 'Credit card bills',
     hint: 'Required columns: card_name, billing_month (YYYY-MM), statement_amount_paise. card_name must match an existing card. Optional: statement_date, due_date (defaults from the card due day), paid_amount_paise (default 0), paid_on, paid_via_app, note. Each card can have one bill per month; an existing bill is a row error and is not overwritten by import.',
   },
+  {
+    value: 'goals',
+    label: 'Goals',
+    hint: 'Required columns: name, target_amount_paise. Optional: target_date (YYYY-MM-DD), owner (must already exist), status (active, achieved, paused or archived; default active), notes, sort_order (default 0), links (JSON array of objects with link_type, asset_name or asset_id, category and allocation_pct 1-100; link_type may be inferred from the target). Existing goals with the same case-insensitive name are updated in place with links replaced; duplicate names in the file are row errors.',
+  },
+  {
+    value: 'business_transactions',
+    label: 'Business transactions',
+    hint: 'Required columns: asset_name, kind, amount_paise. asset_name must uniquely match an active business asset in this household. kind is investment, profit or capital_withdrawal; owner must already exist or be blank; on defaults to today and cannot be in the future; reinvested_paise defaults 0 and is only allowed for profit (at most amount_paise). Rows append ledger entries and enforce non-negative capital balances.',
+  },
+  {
+    value: 'investment_transactions',
+    label: 'Investment transactions',
+    hint: 'Required columns: asset_name, kind, amount_paise. asset_name must uniquely match an active NPS, EPF, stocks or mutual funds asset. kind is investment, redemption or value_update; on defaults to today and cannot be in the future; amount_paise is positive for investment/redemption and non-negative for value_update. units and nav_paise are optional together for stocks or mutual funds value_update rows only, and their rounded product must equal amount_paise. Rows append ledger entries with replay and value-update validation.',
+  },
+  {
+    value: 'snapshots',
+    label: 'Monthly snapshots',
+    hint: 'Required columns: month (YYYY-MM), assets_paise, liabilities_paise. Optional: source (default manual), net_worth_paise (derived as assets minus liabilities when blank; must match when supplied), invested_paise (default 0), note, locked (true or false; default false). Existing unlocked months are updated; existing locked months are skipped with a warning; duplicate months in the file are row errors.',
+  },
+  {
+    value: 'custom_views',
+    label: 'Custom views',
+    hint: 'Required columns: name, members. name must be unique per household (case-insensitive, max 80); members is a JSON array of existing household family member names (blank entries ignored, duplicates removed, at least one required). Existing views with the same name are skipped with a warning; duplicate names in the file are row errors.',
+  },
 ] as const;
 
 export type CsvImportModule = (typeof CSV_IMPORT_MODULES)[number]['value'];
@@ -93,6 +119,11 @@ export const CSV_COLUMNS: Record<CsvImportModule, readonly string[]> = {
   expenses: ['on', 'label', 'amount_paise', 'category', 'owner', 'payment_method', 'asset_name', 'credit_card_name', 'note', 'external_ref'],
   credit_cards: ['name', 'issuer', 'last4', 'owner', 'credit_limit_paise', 'statement_day', 'due_day', 'annual_fee_paise', 'fee_waiver_spend_paise', 'fee_renewal_month', 'notes', 'status'],
   credit_card_bills: ['card_name', 'billing_month', 'statement_date', 'due_date', 'statement_amount_paise', 'paid_amount_paise', 'paid_on', 'paid_via_app', 'note'],
+  goals: ['name', 'target_amount_paise', 'target_date', 'owner', 'status', 'notes', 'sort_order', 'links'],
+  business_transactions: ['asset_name', 'kind', 'owner', 'on', 'amount_paise', 'reinvested_paise', 'note'],
+  investment_transactions: ['asset_name', 'kind', 'on', 'amount_paise', 'units', 'nav_paise', 'note'],
+  snapshots: ['month', 'source', 'assets_paise', 'liabilities_paise', 'net_worth_paise', 'invested_paise', 'note', 'locked'],
+  custom_views: ['name', 'members'],
 };
 
 export const CSV_REQUIRED_COLUMNS: Record<CsvImportModule, readonly string[]> = {
@@ -103,4 +134,9 @@ export const CSV_REQUIRED_COLUMNS: Record<CsvImportModule, readonly string[]> = 
   expenses: ['on', 'label', 'amount_paise'],
   credit_cards: ['name', 'due_day'],
   credit_card_bills: ['card_name', 'billing_month', 'statement_amount_paise'],
+  goals: ['name', 'target_amount_paise'],
+  business_transactions: ['asset_name', 'kind', 'amount_paise'],
+  investment_transactions: ['asset_name', 'kind', 'amount_paise'],
+  snapshots: ['month', 'assets_paise', 'liabilities_paise'],
+  custom_views: ['name', 'members'],
 };

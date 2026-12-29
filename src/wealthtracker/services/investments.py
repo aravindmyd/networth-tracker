@@ -385,7 +385,13 @@ def _activity(kind: str, amount_paise: int, name: str) -> tuple[str, str]:
 
 
 async def add_investment_transaction(
-    session: AsyncSession, asset_id: int, household_id: int, payload: InvestmentTransactionCreate
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    payload: InvestmentTransactionCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
 ) -> InvestmentTransaction:
     asset = await _get_asset_for_update(session, asset_id, household_id)
     if asset.status != "active":
@@ -417,16 +423,20 @@ async def add_investment_transaction(
     session.add(transaction)
     await session.flush()
     await sync_investment_asset(session, asset)
-    action, summary = _activity(payload.kind, int(payload.amount_paise), asset.name)
-    await record_activity(
-        session,
-        household_id=household_id,
-        action=action,
-        summary=summary,
-        entity_type="asset",
-        entity_id=asset.id,
-    )
-    await session.commit()
+    if audit:
+        action, summary = _activity(payload.kind, int(payload.amount_paise), asset.name)
+        await record_activity(
+            session,
+            household_id=household_id,
+            action=action,
+            summary=summary,
+            entity_type="asset",
+            entity_id=asset.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return transaction
 
 

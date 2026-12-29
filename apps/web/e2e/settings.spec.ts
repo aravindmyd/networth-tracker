@@ -355,6 +355,7 @@ test('CSV tools list every supported module and run export, template and import 
     'snapshots',
     'owners',
     'custom_views',
+    'goals',
   ]);
   const importOptions = await page.locator('#csv-import-module option').evaluateAll((options) =>
     options.map((option) => (option as HTMLOptionElement).value),
@@ -371,6 +372,11 @@ test('CSV tools list every supported module and run export, template and import 
     'expenses',
     'credit_cards',
     'credit_card_bills',
+    'goals',
+    'business_transactions',
+    'investment_transactions',
+    'snapshots',
+    'custom_views',
   ]);
 
   await page.locator('#csv-export-module').selectOption('expenses');
@@ -405,6 +411,16 @@ test('CSV tools list every supported module and run export, template and import 
   );
   const templateCsv = readFileSync((await templateDownload.path())!, 'utf8');
   expect(templateCsv).toContain('"card_name","billing_month"');
+
+  await page.locator('#csv-import-module').selectOption('goals');
+  await expect(section).toContainText('Required columns: name, target_amount_paise.');
+  const goalsTemplatePromise = page.waitForEvent('download');
+  await section.getByRole('button', { name: 'Download template' }).click();
+  const goalsTemplate = await goalsTemplatePromise;
+  expect(goalsTemplate.suggestedFilename()).toBe('wealth-tracker-goals-template.csv');
+  expect(readFileSync((await goalsTemplate.path())!, 'utf8')).toContain(
+    '"name","target_amount_paise","target_date","owner","status","notes","sort_order","links"',
+  );
 
   await page.locator('#csv-import-module').selectOption('expenses');
   await expect(section).toContainText('Required columns: on, label, amount_paise.');

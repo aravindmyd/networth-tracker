@@ -339,6 +339,7 @@ async def test_export_json_and_csv(client, session):
         "snapshots",
         "owners",
         "custom_views",
+        "goals",
     )
     for module in CSV_EXPORT_MODULES:
         csv_response = await client.get(f"/api/v1/export/{module}.csv")

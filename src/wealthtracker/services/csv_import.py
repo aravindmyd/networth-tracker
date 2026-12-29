@@ -1,20 +1,23 @@
 """Household CSV import for ledger, reference and history modules.
 
 Supported modules are ``assets``, ``valuations``, ``loans``, ``loan_payments``, ``insurance``,
-``premiums``, ``income``, ``owners``, ``expenses``, ``credit_cards`` and ``credit_card_bills``. Each
-module has a downloadable, quoted CSV template whose headers follow the REST schemas and CSV export
-naming. Parsing is strict: UTF-8 (optional BOM), exact headers (unknown/duplicate headers
-rejected), no NUL bytes, balanced quotes, integer paise amounts, ISO dates and JSON-encoded nested
-fields. Empty lines are ignored; short or trailing rows are reported with row numbers.
+``premiums``, ``income``, ``owners``, ``expenses``, ``credit_cards``, ``credit_card_bills``,
+``goals``, ``business_transactions``, ``investment_transactions``, ``snapshots`` and
+``custom_views``. Each module has a downloadable, quoted CSV template whose headers follow the
+REST schemas and CSV export naming. Parsing is strict: UTF-8 (optional BOM), exact headers
+(unknown/duplicate headers rejected), no NUL bytes, balanced quotes, integer paise amounts, ISO
+dates and JSON-encoded nested fields. Empty lines are ignored; short or trailing rows are
+reported with row numbers.
 
 Preview/dry-run performs the same parsing and domain validation as commit inside a rolled-back
 savepoint and never persists rows or audit events. Commit runs every row in one transaction;
 any row error rolls the whole import back. Family members referenced by owner/owner_allocations
 must already exist in the household. History rows reference exactly one existing parent in the
 current household by its unique ``*_name`` (an unknown, cross-household or ambiguous duplicate
-name is rejected). Assets, loans, insurance policies, owners and history rows are appended as
-new records through the existing services; income rows upsert by ``(month, owner)`` like the
-existing income service.
+name is rejected). Assets, loans, insurance policies, owners, ledger transactions and goals are
+validated through the existing services; income rows upsert by ``(month, owner)``, goals upsert
+by case-insensitive name with full link replacement, snapshots upsert by month (locked months
+are skipped), and custom views skip existing case-insensitive names.
 """
 
 from __future__ import annotations
@@ -35,21 +38,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.amortization import MAX_LOAN_TENURE_MONTHS
 from wealthtracker.domain.dates import business_today
+from wealthtracker.domain.units_nav import (
+    UnitsNavError,
+    compute_units_nav_value_paise,
+    format_decimal_plain,
+    is_units_nav_category,
+    parse_units_nav_pair,
+)
 from wealthtracker.models import (
     Asset,
     CreditCard,
+    CustomView,
     Expense,
     ExpenseCategory,
+    Goal,
     IncomeRecord,
     InsurancePolicy,
     Loan,
+    MonthlySnapshot,
 )
 from wealthtracker.schemas import (
     AssetCategory,
     AssetCreate,
+    BusinessTransactionCreate,
     CreditCardCreate,
     CsvImportIssue,
     CsvImportResult,
+    CustomViewCreate,
+    GoalCreate,
+    GoalLinkIn,
+    GoalUpdate,
+    InvestmentTransactionCreate,
     LoanCreate,
     LoanType,
     OwnerCreate,
@@ -57,15 +76,19 @@ from wealthtracker.schemas import (
     PolicyCreate,
     PremiumCreate,
     PrepaymentCreate,
+    UnitsNavUpdate,
     ValuationCreate,
 )
 from wealthtracker.services import accounts as accounts_service
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import credit_cards as credit_cards_service
 from wealthtracker.services import expenses as expenses_service
+from wealthtracker.services import goals as goals_service
 from wealthtracker.services import income as income_service
 from wealthtracker.services import insurance as insurance_service
+from wealthtracker.services import investments as investments_service
 from wealthtracker.services import loans as loans_service
+from wealthtracker.services import views as views_service
 from wealthtracker.services.accounts import resolve_owner_name
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError, NotFoundError
@@ -82,6 +105,11 @@ CSV_IMPORT_MODULES = (
     "expenses",
     "credit_cards",
     "credit_card_bills",
+    "goals",
+    "business_transactions",
+    "investment_transactions",
+    "snapshots",
+    "custom_views",
 )
 MAX_CSV_IMPORT_ROWS = 5_000
 MAX_CSV_FIELDS_PER_ROW = 64
@@ -185,6 +213,45 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "paid_via_app",
         "note",
     ],
+    "goals": [
+        "name",
+        "target_amount_paise",
+        "target_date",
+        "owner",
+        "status",
+        "notes",
+        "sort_order",
+        "links",
+    ],
+    "business_transactions": [
+        "asset_name",
+        "kind",
+        "owner",
+        "on",
+        "amount_paise",
+        "reinvested_paise",
+        "note",
+    ],
+    "investment_transactions": [
+        "asset_name",
+        "kind",
+        "on",
+        "amount_paise",
+        "units",
+        "nav_paise",
+        "note",
+    ],
+    "snapshots": [
+        "month",
+        "source",
+        "assets_paise",
+        "liabilities_paise",
+        "net_worth_paise",
+        "invested_paise",
+        "note",
+        "locked",
+    ],
+    "custom_views": ["name", "members"],
 }
 
 CSV_IMPORT_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -199,6 +266,11 @@ CSV_IMPORT_REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "expenses": ("on", "label", "amount_paise"),
     "credit_cards": ("name", "due_day"),
     "credit_card_bills": ("card_name", "billing_month", "statement_amount_paise"),
+    "goals": ("name", "target_amount_paise"),
+    "business_transactions": ("asset_name", "kind", "amount_paise"),
+    "investment_transactions": ("asset_name", "kind", "amount_paise"),
+    "snapshots": ("month", "assets_paise", "liabilities_paise"),
+    "custom_views": ("name", "members"),
 }
 
 CSV_IMPORT_COUNT_KEYS = {
@@ -213,6 +285,11 @@ CSV_IMPORT_COUNT_KEYS = {
     "expenses": "expenses",
     "credit_cards": "credit_cards",
     "credit_card_bills": "credit_card_bills",
+    "goals": "goals",
+    "business_transactions": "business_transactions",
+    "investment_transactions": "investment_transactions",
+    "snapshots": "snapshots",
+    "custom_views": "custom_views",
 }
 
 _MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$", re.ASCII)
@@ -223,6 +300,11 @@ _POLICY_CATEGORIES = {"life", "health", "vehicle", "other"}
 _POLICY_FREQUENCIES = {"monthly", "quarterly", "half_yearly", "semi_annual", "annual", "yearly"}
 _LAST4_CSV_RE = re.compile(r"^[0-9]{4}$", re.ASCII)
 _CARD_STATUSES = {"active", "closed"}
+_GOAL_STATUSES = {"active", "achieved", "paused", "archived"}
+_BUSINESS_KINDS = {"investment", "profit", "capital_withdrawal"}
+_INVESTMENT_KINDS = {"investment", "redemption", "value_update"}
+_MAX_GOAL_LINKS = 100
+_MAX_VIEW_MEMBERS = 100
 _MAX_ERRORS_IN_DETAIL = 8
 
 Problem = tuple[str | None, str]
@@ -438,6 +520,34 @@ def _parse_json_object(raw: dict[str, str], column: str, problems: list[Problem]
     if not _json_numbers_finite(parsed):
         problems.append((column, "must contain only finite numbers"))
         return {}
+    return parsed
+
+
+def _parse_json_array(raw: dict[str, str], column: str, problems: list[Problem]) -> list[Any]:
+    text = raw.get(column, "").strip()
+    if not text:
+        return []
+    if not _json_within_depth(text, MAX_JSON_NESTING_DEPTH):
+        problems.append(
+            (column, f"JSON nesting is too deep (max {MAX_JSON_NESTING_DEPTH})")
+        )
+        return []
+    try:
+        parsed = json.loads(text, parse_constant=_reject_json_constant)
+    except RecursionError:
+        problems.append(
+            (column, f"JSON nesting is too deep (max {MAX_JSON_NESTING_DEPTH})")
+        )
+        return []
+    except (json.JSONDecodeError, ValueError):
+        problems.append((column, "must be a valid JSON array"))
+        return []
+    if not isinstance(parsed, list):
+        problems.append((column, "must be a JSON array"))
+        return []
+    if not _json_numbers_finite(parsed):
+        problems.append((column, "must contain only finite numbers"))
+        return []
     return parsed
 
 
@@ -951,6 +1061,468 @@ def _prepare_credit_card_bill(
     }, []
 
 
+def _parse_goal_links(
+    raw: dict[str, str], problems: list[Problem]
+) -> list[dict[str, Any]]:
+    items = _parse_json_array(raw, "links", problems)
+    if not items:
+        return []
+    if len(items) > _MAX_GOAL_LINKS:
+        problems.append(("links", f"too many links (max {_MAX_GOAL_LINKS})"))
+    allowed_keys = {"link_type", "asset_id", "asset_name", "category", "allocation_pct"}
+    links: list[dict[str, Any]] = []
+    seen_assets: set[int] = set()
+    seen_asset_names: set[str] = set()
+    seen_categories: set[str] = set()
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            problems.append(("links", f"link {index} must be a JSON object"))
+            continue
+        unknown = sorted(str(key) for key in item if key not in allowed_keys)
+        if unknown:
+            problems.append(
+                ("links", f"link {index} has unknown key(s): {', '.join(unknown)}")
+            )
+            continue
+        allocation_raw = item.get("allocation_pct", 100)
+        if isinstance(allocation_raw, bool) or not isinstance(allocation_raw, int):
+            problems.append(
+                ("links", f"link {index}: allocation_pct must be an integer")
+            )
+            allocation_pct = 100
+        elif not 1 <= allocation_raw <= 100:
+            problems.append(
+                ("links", f"link {index}: allocation_pct must be between 1 and 100")
+            )
+            allocation_pct = 100
+        else:
+            allocation_pct = allocation_raw
+
+        raw_category = item.get("category")
+        raw_asset_name = item.get("asset_name")
+        raw_asset_id = item.get("asset_id")
+        raw_link_type = item.get("link_type")
+        category_text: str | None = None
+        asset_name_text: str | None = None
+        asset_id_value: int | None = None
+        if raw_category is not None:
+            if not isinstance(raw_category, str):
+                problems.append(("links", f"link {index}: category must be a string"))
+            else:
+                category_text = raw_category.strip() or None
+        if raw_asset_name is not None:
+            if not isinstance(raw_asset_name, str):
+                problems.append(
+                    ("links", f"link {index}: asset_name must be a string")
+                )
+            else:
+                asset_name_text = raw_asset_name.strip() or None
+        if raw_asset_id is not None:
+            if isinstance(raw_asset_id, bool) or not isinstance(raw_asset_id, int):
+                problems.append(
+                    ("links", f"link {index}: asset_id must be an integer")
+                )
+            elif raw_asset_id < 1:
+                problems.append(
+                    ("links", f"link {index}: asset_id must be positive")
+                )
+            elif raw_asset_id > INT64_MAX:
+                problems.append(
+                    ("links", f"link {index}: asset_id is too large")
+                )
+            else:
+                asset_id_value = raw_asset_id
+
+        if raw_link_type is None or (
+            isinstance(raw_link_type, str) and not raw_link_type.strip()
+        ):
+            has_asset_target = asset_name_text is not None or asset_id_value is not None
+            has_category_target = category_text is not None
+            if has_asset_target and not has_category_target:
+                link_type = "asset"
+            elif has_category_target and not has_asset_target:
+                link_type = "category"
+            else:
+                problems.append(
+                    (
+                        "links",
+                        f"link {index}: link_type must be asset or category",
+                    )
+                )
+                continue
+        elif not isinstance(raw_link_type, str) or raw_link_type.strip() not in {
+            "asset",
+            "category",
+        }:
+            problems.append(
+                ("links", f"link {index}: link_type must be asset or category")
+            )
+            continue
+        else:
+            link_type = raw_link_type.strip()
+
+        if link_type == "asset":
+            if category_text is not None:
+                problems.append(
+                    ("links", f"link {index}: asset links cannot set category")
+                )
+                continue
+            if asset_name_text is None and asset_id_value is None:
+                if raw_asset_id is None:
+                    problems.append(
+                        ("links", f"link {index}: asset links require asset_name or asset_id")
+                    )
+                continue
+            if asset_name_text is not None:
+                if len(asset_name_text) > 160:
+                    problems.append(
+                        (
+                            "links",
+                            f"link {index}: asset_name must be at most 160 characters",
+                        )
+                    )
+                    continue
+                key = asset_name_text.lower()
+                if key in seen_asset_names:
+                    problems.append(
+                        ("links", f"link {index}: duplicate asset link target")
+                    )
+                    continue
+                seen_asset_names.add(key)
+            elif asset_id_value is not None:
+                if asset_id_value in seen_assets:
+                    problems.append(
+                        ("links", f"link {index}: duplicate asset link target")
+                    )
+                    continue
+                seen_assets.add(asset_id_value)
+            links.append(
+                {
+                    "link_type": "asset",
+                    "asset_name": asset_name_text,
+                    "asset_id": asset_id_value,
+                    "category": None,
+                    "allocation_pct": allocation_pct,
+                }
+            )
+        else:
+            if asset_name_text is not None or asset_id_value is not None:
+                problems.append(
+                    (
+                        "links",
+                        f"link {index}: category links cannot set asset_name or asset_id",
+                    )
+                )
+                continue
+            if category_text is None:
+                problems.append(
+                    ("links", f"link {index}: category links require category")
+                )
+                continue
+            try:
+                category_value = AssetCategory(category_text)
+            except ValueError:
+                problems.append(
+                    (
+                        "links",
+                        f"link {index}: unknown asset category {_short(category_text)!r}",
+                    )
+                )
+                continue
+            canonical_category = category_value.value
+            if canonical_category in seen_categories:
+                problems.append(
+                    ("links", f"link {index}: duplicate category link target")
+                )
+                continue
+            seen_categories.add(canonical_category)
+            links.append(
+                {
+                    "link_type": "category",
+                    "asset_name": None,
+                    "asset_id": None,
+                    "category": canonical_category,
+                    "allocation_pct": allocation_pct,
+                }
+            )
+    return links
+
+
+def _prepare_goal(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    name = _required_text(raw, "name", problems)
+    _check_length(name, "name", 120, problems)
+    target_amount = _parse_positive_int(
+        raw, "target_amount_paise", problems, required=True
+    )
+    target_date = _parse_date(raw, "target_date", problems)
+    owner = _optional_text(raw, "owner")
+    _check_length(owner, "owner", 80, problems)
+    status = _optional_text(raw, "status") or "active"
+    if status not in _GOAL_STATUSES:
+        problems.append(
+            ("status", "must be one of: active, achieved, paused, archived")
+        )
+    notes = _optional_text(raw, "notes")
+    _check_length(notes, "notes", 500, problems)
+    sort_order = _parse_int(
+        raw,
+        "sort_order",
+        problems,
+        default=0,
+        minimum=-(2**31),
+        maximum=2**31 - 1,
+    )
+    links = _parse_goal_links(raw, problems)
+    if problems:
+        return None, problems
+    return {
+        "name": name,
+        "target_amount_paise": target_amount,
+        "target_date": target_date,
+        "owner": owner,
+        "status": status,
+        "notes": notes,
+        "sort_order": sort_order,
+        "links": links,
+    }, []
+
+
+def _prepare_business_transaction(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    asset_name = _required_text(raw, "asset_name", problems)
+    _check_length(asset_name, "asset_name", 160, problems)
+    kind = _required_text(raw, "kind", problems)
+    if kind and kind not in _BUSINESS_KINDS:
+        problems.append(
+            ("kind", "must be one of: investment, profit, capital_withdrawal")
+        )
+    owner = _optional_text(raw, "owner")
+    _check_length(owner, "owner", 80, problems)
+    on_date = _parse_date(raw, "on", problems)
+    amount = _parse_positive_int(raw, "amount_paise", problems, required=True)
+    reinvested = _parse_int(
+        raw,
+        "reinvested_paise",
+        problems,
+        default=0,
+        minimum=0,
+        maximum=INT64_MAX,
+    )
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    if kind in _BUSINESS_KINDS and reinvested is not None:
+        if kind != "profit" and reinvested:
+            problems.append(
+                ("reinvested_paise", "reinvested_paise is only allowed for profit entries")
+            )
+        elif (
+            kind == "profit"
+            and amount is not None
+            and reinvested > amount
+        ):
+            problems.append(
+                ("reinvested_paise", "reinvested_paise cannot exceed amount_paise")
+            )
+    if problems:
+        return None, problems
+    return {
+        "asset_name": asset_name,
+        "kind": kind,
+        "owner": owner,
+        "on": on_date,
+        "amount_paise": amount,
+        "reinvested_paise": reinvested or 0,
+        "note": note,
+    }, []
+
+
+def _parse_units_nav_cell(
+    raw: dict[str, str], problems: list[Problem]
+) -> tuple[Decimal | None, Decimal | None]:
+    units_text = raw.get("units", "").strip()
+    nav_text = raw.get("nav_paise", "").strip()
+    try:
+        parsed = parse_units_nav_pair(units_text or None, nav_text or None)
+    except UnitsNavError as exc:
+        message = str(exc)
+        if message.startswith("nav_paise"):
+            column = "nav_paise"
+        elif "provided together" in message:
+            column = "units" if not units_text else "nav_paise"
+        else:
+            column = "units"
+        problems.append((column, message))
+        return None, None
+    if parsed is None:
+        return None, None
+    return parsed
+
+
+def _prepare_investment_transaction(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    asset_name = _required_text(raw, "asset_name", problems)
+    _check_length(asset_name, "asset_name", 160, problems)
+    kind = _required_text(raw, "kind", problems)
+    if kind and kind not in _INVESTMENT_KINDS:
+        problems.append(
+            ("kind", "must be one of: investment, redemption, value_update")
+        )
+    on_date = _parse_date(raw, "on", problems)
+    amount = _parse_int(
+        raw,
+        "amount_paise",
+        problems,
+        required=True,
+        minimum=0,
+        maximum=INT64_MAX,
+    )
+    if kind in {"investment", "redemption"} and amount == 0:
+        problems.append(("amount_paise", "must be positive"))
+    units, nav_paise = _parse_units_nav_cell(raw, problems)
+    if units is not None and nav_paise is not None:
+        if kind in _INVESTMENT_KINDS and kind != "value_update":
+            problems.append(
+                (
+                    "units",
+                    "units and nav_paise are only allowed for value_update entries",
+                )
+            )
+        elif kind == "value_update" and amount is not None:
+            computed = compute_units_nav_value_paise(units, nav_paise)
+            if amount != computed:
+                problems.append(
+                    (
+                        "amount_paise",
+                        "amount_paise must equal units × nav_paise "
+                        f"({computed} paise)",
+                    )
+                )
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    if problems:
+        return None, problems
+    return {
+        "asset_name": asset_name,
+        "kind": kind,
+        "on": on_date,
+        "amount_paise": amount,
+        "units": units,
+        "nav_paise": nav_paise,
+        "note": note,
+    }, []
+
+
+def _prepare_snapshot(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    month = _required_text(raw, "month", problems)
+    if month and not _MONTH_RE.fullmatch(month):
+        problems.append(("month", "must be in YYYY-MM format"))
+    source = _optional_text(raw, "source") or "manual"
+    _check_length(source, "source", 20, problems)
+    assets = _parse_int(
+        raw,
+        "assets_paise",
+        problems,
+        required=True,
+        minimum=0,
+        maximum=INT64_MAX,
+    )
+    liabilities = _parse_int(
+        raw,
+        "liabilities_paise",
+        problems,
+        required=True,
+        minimum=0,
+        maximum=INT64_MAX,
+    )
+    net_worth_text = raw.get("net_worth_paise", "").strip()
+    net_worth: int | None = None
+    if net_worth_text:
+        parsed_net = _parse_int(
+            raw, "net_worth_paise", problems, maximum=INT64_MAX
+        )
+        if parsed_net is not None:
+            net_worth = parsed_net
+    invested = _parse_int(
+        raw,
+        "invested_paise",
+        problems,
+        default=0,
+        minimum=0,
+        maximum=INT64_MAX,
+    )
+    note = _optional_text(raw, "note")
+    _check_length(note, "note", 500, problems)
+    locked = _parse_bool(raw, "locked", problems, default=False)
+    if assets is not None and liabilities is not None:
+        expected_net = assets - liabilities
+        if not net_worth_text:
+            net_worth = expected_net
+        elif net_worth is not None and net_worth != expected_net:
+            problems.append(
+                (
+                    "net_worth_paise",
+                    f"must equal assets_paise - liabilities_paise ({expected_net} paise)",
+                )
+            )
+    if problems:
+        return None, problems
+    return {
+        "month": month,
+        "source": source,
+        "assets_paise": assets,
+        "liabilities_paise": liabilities,
+        "net_worth_paise": net_worth,
+        "invested_paise": invested or 0,
+        "note": note,
+        "locked": locked,
+    }, []
+
+
+def _prepare_custom_view(
+    raw: dict[str, str], household_id: int  # noqa: ARG001 (uniform dispatcher signature)
+) -> tuple[dict[str, Any] | None, list[Problem]]:
+    problems: list[Problem] = []
+    name = _required_text(raw, "name", problems)
+    _check_length(name, "name", 80, problems)
+    members_raw = _parse_json_array(raw, "members", problems)
+    members: list[str] = []
+    if members_raw:
+        if len(members_raw) > _MAX_VIEW_MEMBERS:
+            problems.append(
+                ("members", f"too many members (max {_MAX_VIEW_MEMBERS})")
+            )
+        for index, item in enumerate(members_raw, start=1):
+            if not isinstance(item, str):
+                problems.append(
+                    ("members", f"member {index} must be a string")
+                )
+                continue
+            member = item.strip()
+            if not member:
+                continue
+            if len(member) > 80:
+                problems.append(
+                    ("members", f"member {index} must be at most 80 characters")
+                )
+                continue
+            members.append(member)
+    if not problems and not members:
+        problems.append(("members", "choose at least one family member"))
+    if problems:
+        return None, problems
+    return {"name": name, "members": members}, []
+
+
 def _prepare_row(
     module: str, raw: dict[str, str], household_id: int
 ) -> tuple[dict[str, Any] | None, list[Problem]]:
@@ -974,6 +1546,16 @@ def _prepare_row(
         return _prepare_credit_card(raw, household_id)
     if module == "credit_card_bills":
         return _prepare_credit_card_bill(raw, household_id)
+    if module == "goals":
+        return _prepare_goal(raw, household_id)
+    if module == "business_transactions":
+        return _prepare_business_transaction(raw, household_id)
+    if module == "investment_transactions":
+        return _prepare_investment_transaction(raw, household_id)
+    if module == "snapshots":
+        return _prepare_snapshot(raw, household_id)
+    if module == "custom_views":
+        return _prepare_custom_view(raw, household_id)
     return _prepare_income(raw, household_id)
 
 
@@ -1320,6 +1902,59 @@ async def _apply_loan_payment(
     sequence_dates[date_key] = effective_on
 
 
+def _business_error_column(message: str) -> str:
+    lowered = message.lower()
+    if "date" in lowered or "future" in lowered:
+        return "on"
+    if "reinvested" in lowered:
+        return "reinvested_paise"
+    if "kind" in lowered:
+        return "kind"
+    if "owner" in lowered:
+        return "owner"
+    if "amount" in lowered or "capital balance" in lowered:
+        return "amount_paise"
+    return "asset_name"
+
+
+def _investment_error_column(message: str) -> str:
+    lowered = message.lower()
+    if "date" in lowered or "future" in lowered:
+        return "on"
+    if "nav_paise" in lowered and "units" not in lowered:
+        return "nav_paise"
+    if "units" in lowered:
+        return "units"
+    if "kind" in lowered:
+        return "kind"
+    if "amount" in lowered or "redemption" in lowered:
+        return "amount_paise"
+    return "asset_name"
+
+
+def _goal_error_column(message: str) -> str:
+    lowered = message.lower()
+    # Link/overlap messages can embed existing goal/asset names containing any of the
+    # generic field words below (for example a goal named "Owner note date"), so classify
+    # link/allocation errors before owner/status/target/date/note tokens.
+    if any(
+        token in lowered
+        for token in ("link", "asset", "allocated", "allocation", "category")
+    ):
+        return "links"
+    if "owner" in lowered:
+        return "owner"
+    if "status" in lowered:
+        return "status"
+    if "date" in lowered:
+        return "target_date"
+    if "target" in lowered:
+        return "target_amount_paise"
+    if "note" in lowered:
+        return "notes"
+    return "name"
+
+
 async def _apply_row(
     session: AsyncSession,
     household_id: int,
@@ -1333,6 +1968,12 @@ async def _apply_row(
     schedule_state: dict[str, int],
     sequence_dates: dict[tuple[str, int], date],
     existing_expense_refs: set[str],
+    existing_goals: dict[str, list[Goal]],
+    seen_goal_names: set[str],
+    existing_snapshots: dict[str, MonthlySnapshot],
+    seen_snapshot_months: set[str],
+    existing_view_keys: set[str],
+    seen_view_keys: set[str],
 ) -> None:
     try:
         if module == "expenses":
@@ -1545,6 +2186,303 @@ async def _apply_row(
                 paid_via_app=prepared["paid_via_app"],
                 note=prepared["note"],
             )
+        elif module == "goals":
+            resolved_links: list[GoalLinkIn] = []
+            seen_targets: set[tuple[str, int | str]] = set()
+            for link in prepared["links"]:
+                if link["link_type"] == "asset":
+                    linked_asset: Asset | None = None
+                    if link["asset_name"] is not None:
+                        linked_asset = await _resolve_unique_named(
+                            session,
+                            Asset,
+                            household_id,
+                            "links",
+                            str(link["asset_name"]),
+                            "asset",
+                        )
+                    else:
+                        linked_asset = await session.scalar(
+                            select(Asset).where(
+                                Asset.id == link["asset_id"],
+                                Asset.household_id == household_id,
+                            )
+                        )
+                        if linked_asset is None:
+                            raise _RowFailure(
+                                "links",
+                                f"asset {link['asset_id']} was not found in this household",
+                            )
+                    target: tuple[str, int | str] = ("asset", linked_asset.id)
+                    if target in seen_targets:
+                        raise _RowFailure(
+                            "links",
+                            f"duplicate asset link for {_short(linked_asset.name)!r}",
+                        )
+                    seen_targets.add(target)
+                    resolved_links.append(
+                        GoalLinkIn(
+                            link_type="asset",
+                            asset_id=linked_asset.id,
+                            allocation_pct=int(link["allocation_pct"]),
+                        )
+                    )
+                else:
+                    category = str(link["category"])
+                    target = ("category", category)
+                    if target in seen_targets:
+                        raise _RowFailure(
+                            "links", f"duplicate category link for {category!r}"
+                        )
+                    seen_targets.add(target)
+                    resolved_links.append(
+                        GoalLinkIn(
+                            link_type="category",
+                            category=AssetCategory(category),
+                            allocation_pct=int(link["allocation_pct"]),
+                        )
+                    )
+            owner = await _resolve_owner(
+                session, household_id, prepared["owner"], "owner"
+            )
+            goal_key = _owner_key(str(prepared["name"]))
+            if goal_key in seen_goal_names:
+                raise _RowFailure(
+                    "name",
+                    f"duplicate goal name {_short(str(prepared['name']))!r} in CSV file",
+                )
+            existing_matches = existing_goals.get(goal_key, [])
+            if len(existing_matches) > 1:
+                raise _RowFailure(
+                    "name",
+                    f"goal name {_short(str(prepared['name']))!r} is ambiguous in this "
+                    "household (multiple matches)",
+                )
+            goal_fields: dict[str, Any] = {
+                "name": str(prepared["name"]),
+                "target_amount_paise": int(prepared["target_amount_paise"]),
+                "target_date": prepared["target_date"],
+                "owner": owner,
+                "status": str(prepared["status"]),
+                "notes": prepared["notes"],
+                "sort_order": int(prepared["sort_order"]),
+                "links": resolved_links,
+            }
+            try:
+                if existing_matches:
+                    await goals_service.update_goal(
+                        session,
+                        household_id,
+                        existing_matches[0].id,
+                        GoalUpdate(**goal_fields),
+                        commit=False,
+                        audit=False,
+                    )
+                    warnings.append(
+                        CsvImportIssue(
+                            row=row_number,
+                            column="name",
+                            message=(
+                                f"existing goal {_short(str(prepared['name']))!r} will "
+                                "be updated; its links will be replaced"
+                            ),
+                        )
+                    )
+                else:
+                    await goals_service.create_goal(
+                        session,
+                        household_id,
+                        GoalCreate(**goal_fields),
+                        commit=False,
+                        audit=False,
+                    )
+            except DomainError as exc:
+                raise _RowFailure(_goal_error_column(str(exc)), str(exc)) from exc
+            seen_goal_names.add(goal_key)
+        elif module == "business_transactions":
+            asset = await _resolve_unique_named(
+                session,
+                Asset,
+                household_id,
+                "asset_name",
+                str(prepared["asset_name"]),
+                "asset",
+            )
+            if asset.category != "business":
+                raise _RowFailure(
+                    "asset_name", "business transactions are only supported for business assets"
+                )
+            if asset.status != "active":
+                raise _RowFailure(
+                    "asset_name", "transactions can only be added to an active business"
+                )
+            owner = await _resolve_owner(
+                session, household_id, prepared["owner"], "owner"
+            )
+            try:
+                await assets_service.add_business_transaction(
+                    session,
+                    asset.id,
+                    household_id,
+                    BusinessTransactionCreate(
+                        kind=prepared["kind"],
+                        amount_paise=int(prepared["amount_paise"]),
+                        reinvested_paise=int(prepared["reinvested_paise"]),
+                        on=prepared["on"],
+                        note=prepared["note"],
+                        owner=owner,
+                    ),
+                    commit=False,
+                    audit=False,
+                )
+            except DomainError as exc:
+                raise _RowFailure(
+                    _business_error_column(str(exc)), str(exc)
+                ) from exc
+        elif module == "investment_transactions":
+            asset = await _resolve_unique_named(
+                session,
+                Asset,
+                household_id,
+                "asset_name",
+                str(prepared["asset_name"]),
+                "asset",
+            )
+            if not investments_service.is_investment_category(asset.category):
+                raise _RowFailure(
+                    "asset_name",
+                    "investment ledger is only available for NPS, EPF, stocks and mutual funds",
+                )
+            if asset.status != "active":
+                raise _RowFailure(
+                    "asset_name", "entries can only be added to an active investment"
+                )
+            units = prepared["units"]
+            nav_paise = prepared["nav_paise"]
+            try:
+                if units is not None and nav_paise is not None:
+                    if not is_units_nav_category(asset.category):
+                        raise _RowFailure(
+                            "units",
+                            "units and nav_paise are only allowed for stocks and mutual funds",
+                        )
+                    await investments_service.record_units_nav_update(
+                        session,
+                        asset.id,
+                        household_id,
+                        UnitsNavUpdate(
+                            units=format_decimal_plain(units) or "",
+                            nav_paise=format_decimal_plain(nav_paise) or "",
+                            on=prepared["on"],
+                            note=prepared["note"],
+                        ),
+                        commit=False,
+                        audit=False,
+                    )
+                else:
+                    await investments_service.add_investment_transaction(
+                        session,
+                        asset.id,
+                        household_id,
+                        InvestmentTransactionCreate(
+                            kind=prepared["kind"],
+                            amount_paise=int(prepared["amount_paise"]),
+                            on=prepared["on"],
+                            note=prepared["note"],
+                        ),
+                        commit=False,
+                        audit=False,
+                    )
+            except DomainError as exc:
+                raise _RowFailure(
+                    _investment_error_column(str(exc)), str(exc)
+                ) from exc
+        elif module == "snapshots":
+            month = str(prepared["month"])
+            if month in seen_snapshot_months:
+                raise _RowFailure(
+                    "month", f"duplicate snapshot month {month} in CSV file"
+                )
+            seen_snapshot_months.add(month)
+            existing_snapshot = existing_snapshots.get(month)
+            if existing_snapshot is not None and existing_snapshot.locked:
+                warnings.append(
+                    CsvImportIssue(
+                        row=row_number,
+                        column="month",
+                        message=(
+                            f"existing snapshot for {month} is locked; this row will be skipped"
+                        ),
+                    )
+                )
+                return
+            if existing_snapshot is not None:
+                existing_snapshot.source = str(prepared["source"])
+                existing_snapshot.assets_paise = int(prepared["assets_paise"])
+                existing_snapshot.liabilities_paise = int(prepared["liabilities_paise"])
+                existing_snapshot.net_worth_paise = int(prepared["net_worth_paise"])
+                existing_snapshot.invested_paise = int(prepared["invested_paise"])
+                existing_snapshot.note = prepared["note"]
+                existing_snapshot.locked = bool(prepared["locked"])
+                warnings.append(
+                    CsvImportIssue(
+                        row=row_number,
+                        column="month",
+                        message=f"existing snapshot for {month} will be updated",
+                    )
+                )
+            else:
+                snapshot = MonthlySnapshot(
+                    household_id=household_id,
+                    month=month,
+                    source=str(prepared["source"]),
+                    assets_paise=int(prepared["assets_paise"]),
+                    liabilities_paise=int(prepared["liabilities_paise"]),
+                    net_worth_paise=int(prepared["net_worth_paise"]),
+                    invested_paise=int(prepared["invested_paise"]),
+                    note=prepared["note"],
+                    locked=bool(prepared["locked"]),
+                )
+                session.add(snapshot)
+                existing_snapshots[month] = snapshot
+        elif module == "custom_views":
+            name = str(prepared["name"])
+            view_key = _owner_key(name)
+            if view_key in seen_view_keys:
+                raise _RowFailure(
+                    "name",
+                    f"duplicate custom view name {_short(name)!r} in CSV file",
+                )
+            seen_view_keys.add(view_key)
+            if view_key in existing_view_keys:
+                warnings.append(
+                    CsvImportIssue(
+                        row=row_number,
+                        column="name",
+                        message=(
+                            f"existing custom view {_short(name)!r} will be skipped"
+                        ),
+                    )
+                )
+                return
+            try:
+                await views_service.create_view(
+                    session,
+                    household_id,
+                    CustomViewCreate(name=name, members=list(prepared["members"])),
+                    commit=False,
+                    audit=False,
+                )
+            except DomainError as exc:
+                lowered = str(exc).lower()
+                # Owner/member resolution errors (for example "owner name is ambiguous")
+                # belong to the members column; only actual view-name errors use "name".
+                if lowered.startswith("view name") or "view with this name already exists" in lowered:
+                    column = "name"
+                else:
+                    column = "members"
+                raise _RowFailure(column, str(exc)) from exc
+            existing_view_keys.add(view_key)
         else:
             month = str(prepared["month"])
             owner = await _resolve_owner(session, household_id, prepared["owner"], "owner")
@@ -1767,6 +2705,47 @@ async def import_module_csv(
         for existing in existing_rows:
             existing_income_keys[(existing.month, _owner_key(existing.owner))] = existing
     seen_income_keys: set[tuple[str, str]] = set()
+    existing_goals: dict[str, list[Goal]] = {}
+    if module == "goals":
+        for stored_goal in (
+            (
+                await session.execute(
+                    select(Goal).where(Goal.household_id == household_id).order_by(Goal.id)
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            existing_goals.setdefault(_owner_key(stored_goal.name), []).append(stored_goal)
+    seen_goal_names: set[str] = set()
+    existing_snapshots: dict[str, MonthlySnapshot] = {}
+    if module == "snapshots":
+        for stored_snapshot in (
+            (
+                await session.execute(
+                    select(MonthlySnapshot).where(
+                        MonthlySnapshot.household_id == household_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            existing_snapshots[stored_snapshot.month] = stored_snapshot
+    seen_snapshot_months: set[str] = set()
+    existing_view_keys: set[str] = set()
+    if module == "custom_views":
+        existing_view_keys = {
+            _owner_key(name)
+            for name in (
+                await session.execute(
+                    select(CustomView.name).where(CustomView.household_id == household_id)
+                )
+            )
+            .scalars()
+            .all()
+        }
+    seen_view_keys: set[str] = set()
     schedule_state = {"lines": 0}
     sequence_dates: dict[tuple[str, int], date] = {}
 
@@ -1786,6 +2765,12 @@ async def import_module_csv(
                     schedule_state,
                     sequence_dates,
                     existing_expense_refs,
+                    existing_goals,
+                    seen_goal_names,
+                    existing_snapshots,
+                    seen_snapshot_months,
+                    existing_view_keys,
+                    seen_view_keys,
                 )
             except _RowFailure as exc:
                 errors.append(

@@ -450,6 +450,7 @@ CSV_EXPORT_MODULES = (
     "snapshots",
     "owners",
     "custom_views",
+    "goals",
 )
 
 _CSV_HEADERS: dict[str, list[str]] = {
@@ -606,6 +607,17 @@ _CSV_HEADERS: dict[str, list[str]] = {
     ],
     "owners": ["id", "name", "active"],
     "custom_views": ["id", "name", "members"],
+    "goals": [
+        "id",
+        "name",
+        "target_amount_paise",
+        "target_date",
+        "owner",
+        "status",
+        "notes",
+        "sort_order",
+        "links",
+    ],
 }
 
 
@@ -1696,6 +1708,58 @@ async def export_module_csv(
             ]
             for s in snapshots
         ]
+    elif module == "goals":
+        asset_names = await _household_names(session, Asset, household_id)
+        goals = (
+            await session.execute(
+                select(Goal)
+                .where(Goal.household_id == household_id)
+                .order_by(Goal.sort_order, func.lower(Goal.name), Goal.id)
+            )
+        ).scalars().all()
+        goal_ids = [goal.id for goal in goals]
+        links_by_goal: dict[int, list[GoalLink]] = {}
+        if goal_ids:
+            link_rows = (
+                await session.execute(
+                    select(GoalLink)
+                    .where(
+                        GoalLink.household_id == household_id,
+                        GoalLink.goal_id.in_(goal_ids),
+                    )
+                    .order_by(GoalLink.goal_id, GoalLink.id)
+                )
+            ).scalars().all()
+            for link in link_rows:
+                links_by_goal.setdefault(link.goal_id, []).append(link)
+        for goal in goals:
+            links = [
+                {
+                    "link_type": link.link_type,
+                    "asset_id": link.asset_id,
+                    "asset_name": (
+                        asset_names.get(link.asset_id, "")
+                        if link.asset_id is not None
+                        else None
+                    ),
+                    "category": link.category,
+                    "allocation_pct": int(link.allocation_pct),
+                }
+                for link in links_by_goal.get(goal.id, [])
+            ]
+            rows.append(
+                [
+                    goal.id,
+                    goal.name,
+                    int(goal.target_amount_paise),
+                    goal.target_date,
+                    goal.owner,
+                    goal.status,
+                    goal.notes,
+                    int(goal.sort_order),
+                    links,
+                ]
+            )
 
     return _to_csv(headers, rows)
 

@@ -500,6 +500,9 @@ async def create_goal(
     session: AsyncSession,
     household_id: int,
     payload: GoalCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
 ) -> dict[str, Any]:
     name = _clean_name(payload.name)
     target = _validate_target(payload.target_amount_paise)
@@ -521,21 +524,25 @@ async def create_goal(
     session.add(row)
     await session.flush()
     await _replace_links(session, household_id, row.id, links)
-    await record_activity(
-        session,
-        household_id=household_id,
-        entity_type="goal",
-        entity_id=row.id,
-        action="goal.created",
-        summary=f"Created goal '{row.name}' (target {row.target_amount_paise} paise)",
-        after={
-            "name": row.name,
-            "target_amount_paise": row.target_amount_paise,
-            "status": row.status,
-            "owner": row.owner,
-        },
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=household_id,
+            entity_type="goal",
+            entity_id=row.id,
+            action="goal.created",
+            summary=f"Created goal '{row.name}' (target {row.target_amount_paise} paise)",
+            after={
+                "name": row.name,
+                "target_amount_paise": row.target_amount_paise,
+                "status": row.status,
+                "owner": row.owner,
+            },
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return await get_goal(session, household_id, row.id)
 
 
@@ -544,6 +551,9 @@ async def update_goal(
     household_id: int,
     goal_id: int,
     payload: GoalUpdate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
 ) -> dict[str, Any]:
     row = await _goal_row(session, household_id, goal_id)
     fields = payload.model_fields_set
@@ -603,17 +613,21 @@ async def update_goal(
         "owner": row.owner,
         "status": row.status,
     }
-    await record_activity(
-        session,
-        household_id=household_id,
-        entity_type="goal",
-        entity_id=row.id,
-        action="goal.updated",
-        summary=f"Updated goal '{row.name}'",
-        before=before,
-        after=after,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=household_id,
+            entity_type="goal",
+            entity_id=row.id,
+            action="goal.updated",
+            summary=f"Updated goal '{row.name}'",
+            before=before,
+            after=after,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return await get_goal(session, household_id, row.id)
 
 

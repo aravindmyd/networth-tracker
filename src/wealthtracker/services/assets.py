@@ -1882,7 +1882,13 @@ async def list_valuations(
 
 
 async def add_business_transaction(
-    session: AsyncSession, asset_id: int, household_id: int, payload: BusinessTransactionCreate
+    session: AsyncSession,
+    asset_id: int,
+    household_id: int,
+    payload: BusinessTransactionCreate,
+    *,
+    commit: bool = True,
+    audit: bool = True,
 ) -> BusinessTransaction:
     """Record an investment, profit (reinvested / taken out) or capital withdrawal."""
     asset = await _get_asset(session, asset_id, household_id)
@@ -1920,17 +1926,21 @@ async def add_business_transaction(
     session.add(transaction)
     await session.flush()
     await _sync_business_asset(session, asset)
-    await record_activity(
-        session,
-        household_id=household_id,
-        action=_transaction_action(payload.kind),
-        summary=_transaction_summary(
-            payload.kind, owner, payload.amount_paise, reinvested, asset.name
-        ),
-        entity_type="asset",
-        entity_id=asset.id,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action=_transaction_action(payload.kind),
+            summary=_transaction_summary(
+                payload.kind, owner, payload.amount_paise, reinvested, asset.name
+            ),
+            entity_type="asset",
+            entity_id=asset.id,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return transaction
 
 

@@ -69,22 +69,28 @@ async def create_view(
     payload: CustomViewCreate,
     *,
     actor: str | None = None,
+    commit: bool = True,
+    audit: bool = True,
 ) -> CustomView:
     name = await _validated_name(session, household_id, payload.name)
     members = await _validated_members(session, household_id, payload.members)
     view = CustomView(household_id=household_id, name=name, members=members)
     session.add(view)
     await session.flush()
-    await record_activity(
-        session,
-        household_id=household_id,
-        action="view.created",
-        summary=f"Custom view {view.name} added ({', '.join(members)})",
-        entity_type="custom_view",
-        entity_id=view.id,
-        actor=actor,
-    )
-    await session.commit()
+    if audit:
+        await record_activity(
+            session,
+            household_id=household_id,
+            action="view.created",
+            summary=f"Custom view {view.name} added ({', '.join(members)})",
+            entity_type="custom_view",
+            entity_id=view.id,
+            actor=actor,
+        )
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return view
 
 

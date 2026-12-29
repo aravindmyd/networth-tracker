@@ -229,11 +229,21 @@ contributions/redemptions/gain differences and `reconciles`). An optional `owner
 matches case-insensitively and narrows only `members`/`member_count`/`xirr_member_count`;
 `household` and `reconciliation` always describe the full asset ownership split.
 
-**Import/export:** no export/import format changes. JSON backups keep assets'
-`owner_allocations` and nested `investment_transactions`, and CSV `investment_transactions`
-keeps its existing columns (no `member_ledgers`/per-member columns); member breakdowns are
-always recomputed from stored allocations and entries on read, so backups remain compatible and
-importing a backup derives the same member split.
+**Import/export:** JSON backups keep assets' `owner_allocations` and nested
+`investment_transactions`. CSV export module `investment_transactions` keeps columns
+`id, asset_id, asset_name, kind, on, amount_paise, units, nav_paise, note` (no
+`member_ledgers`/per-member columns). CSV import template columns are
+`asset_name, kind, on, amount_paise, units, nav_paise, note` (required: `asset_name`, `kind`,
+`amount_paise`): `asset_name` must uniquely match an active NPS/EPF/stocks/mutual-funds asset,
+`on` defaults to today and cannot be future, `amount_paise` is positive for
+investment/redemption and non-negative for value_update, and optional paired `units`/`nav_paise`
+(6/4 decimal places) are allowed only for stocks/mutual-funds `value_update` rows with
+`round_half_up(units × nav_paise) == amount_paise`. Rows append through the investment ledger
+service (replay redemption rules, value-update rules, units/NAV tracking date rules); preview
+is rolled back, commit is atomic with row/column errors and one `import.completed` audit event,
+and there is no duplicate guard. Member breakdowns are always recomputed from stored
+allocations and entries on read, so backups and CSV flows remain compatible and importing a
+backup derives the same member split.
 
 ### 3.5 Stocks/MF units + NAV tracking (issue #32, migration `c8f2a6d4e1b9`)
 
