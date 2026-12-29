@@ -364,7 +364,14 @@ export function billDueUrgency(
 }
 
 export type BillSortKey = 'card' | 'statement' | 'due' | 'status';
-export type CardSortKey = 'card' | 'billingDays' | 'status';
+export type CardSortKey =
+  | 'card'
+  | 'issuer'
+  | 'limit'
+  | 'billingDays'
+  | 'renewal'
+  | 'annualFee'
+  | 'status';
 
 export interface CreditCardBillRow {
   card: CreditCard;
@@ -483,11 +490,48 @@ function compareCardBillingDays(
   return 0;
 }
 
-/** Sort the All cards table by card name, statement/due day, or status. */
+function compareNullableStrings(
+  a: string | null | undefined,
+  b: string | null | undefined,
+  direction: SortDirection,
+): number {
+  const aVal = a?.trim() ?? '';
+  const bVal = b?.trim() ?? '';
+  if (!aVal && !bVal) return 0;
+  if (!aVal) return 1;
+  if (!bVal) return -1;
+  const dir = direction === 'asc' ? 1 : -1;
+  return aVal.localeCompare(bVal, 'en', { sensitivity: 'base', numeric: true }) * dir;
+}
+
+function compareNullableNumbers(
+  a: number | null | undefined,
+  b: number | null | undefined,
+  direction: SortDirection,
+): number {
+  const aMissing = a === null || a === undefined;
+  const bMissing = b === null || b === undefined;
+  if (aMissing && bMissing) return 0;
+  if (aMissing) return 1;
+  if (bMissing) return -1;
+  const dir = direction === 'asc' ? 1 : -1;
+  return (a - b) * dir;
+}
+
+/** Sort the All cards table by card name, issuer, limit, statement/due day, renewal, annual fee, or status. */
 export function sortCreditCards<
   T extends Pick<
     CreditCard,
-    'id' | 'name' | 'last4' | 'statement_day' | 'due_day' | 'status'
+    | 'id'
+    | 'name'
+    | 'last4'
+    | 'issuer'
+    | 'credit_limit_paise'
+    | 'statement_day'
+    | 'due_day'
+    | 'fee_renewal_month'
+    | 'annual_fee_paise'
+    | 'status'
   >,
 >(cards: readonly T[], sort: SortState<CardSortKey> | null): T[] {
   const result = [...cards];
@@ -496,20 +540,39 @@ export function sortCreditCards<
   const statusRank = (card: Pick<CreditCard, 'status'>) =>
     card.status === 'closed' ? 1 : 0;
   return result.sort((a, b) => {
+    let cmp = 0;
     switch (sort.key) {
       case 'card':
         return compareCardNames(a, b) * direction;
-      case 'billingDays': {
-        const cmp = compareCardBillingDays(a, b, sort.direction);
-        if (cmp !== 0) return cmp;
-        return compareCardNames(a, b) * direction;
-      }
-      case 'status': {
-        const cmp = (statusRank(a) - statusRank(b)) * direction;
-        if (cmp !== 0) return cmp;
-        return compareCardNames(a, b) * direction;
-      }
+      case 'issuer':
+        cmp = compareNullableStrings(a.issuer, b.issuer, sort.direction);
+        break;
+      case 'limit':
+        cmp = compareNullableNumbers(
+          a.credit_limit_paise,
+          b.credit_limit_paise,
+          sort.direction,
+        );
+        break;
+      case 'billingDays':
+        cmp = compareCardBillingDays(a, b, sort.direction);
+        break;
+      case 'renewal':
+        cmp = compareNullableNumbers(
+          a.fee_renewal_month,
+          b.fee_renewal_month,
+          sort.direction,
+        );
+        break;
+      case 'annualFee':
+        cmp = ((a.annual_fee_paise ?? 0) - (b.annual_fee_paise ?? 0)) * direction;
+        break;
+      case 'status':
+        cmp = (statusRank(a) - statusRank(b)) * direction;
+        break;
     }
+    if (cmp !== 0) return cmp;
+    return compareCardNames(a, b) * direction;
   });
 }
 
@@ -536,8 +599,16 @@ export const CARD_SORT_OPTIONS: readonly SortOption[] = [
   { value: 'default', label: 'Default order' },
   { value: 'card:asc', label: 'Card (A-Z)' },
   { value: 'card:desc', label: 'Card (Z-A)' },
+  { value: 'issuer:asc', label: 'Issuer (A-Z)' },
+  { value: 'issuer:desc', label: 'Issuer (Z-A)' },
+  { value: 'limit:desc', label: 'Limit (high to low)' },
+  { value: 'limit:asc', label: 'Limit (low to high)' },
   { value: 'billingDays:asc', label: 'Stmt / Due day (low to high)' },
   { value: 'billingDays:desc', label: 'Stmt / Due day (high to low)' },
+  { value: 'renewal:asc', label: 'Renewal month (Jan-Dec)' },
+  { value: 'renewal:desc', label: 'Renewal month (Dec-Jan)' },
+  { value: 'annualFee:asc', label: 'Annual fee (low to high)' },
+  { value: 'annualFee:desc', label: 'Annual fee (high to low)' },
   { value: 'status:asc', label: 'Status (active first)' },
   { value: 'status:desc', label: 'Status (closed first)' },
 ];
@@ -562,16 +633,116 @@ export function cardSortOptionValue(sort: SortState<CardSortKey> | null): string
   return sort ? `${sort.key}:${sort.direction}` : 'default';
 }
 
+const CARD_SORT_KEYS: ReadonlySet<string> = new Set<CardSortKey>([
+  'card',
+  'issuer',
+  'limit',
+  'billingDays',
+  'renewal',
+  'annualFee',
+  'status',
+]);
+
 export function cardSortFromOption(value: string): SortState<CardSortKey> | null {
   if (value === 'default') return null;
   const [key, direction] = value.split(':');
-  if (
-    (key === 'card' || key === 'billingDays' || key === 'status') &&
-    (direction === 'asc' || direction === 'desc')
-  ) {
-    return { key, direction };
+  if (CARD_SORT_KEYS.has(key) && (direction === 'asc' || direction === 'desc')) {
+    return { key: key as CardSortKey, direction };
   }
   return null;
+}
+
+export type OptionalCardColumnKey =
+  | 'issuer'
+  | 'limit'
+  | 'billingDays'
+  | 'renewal'
+  | 'annualFee'
+  | 'status';
+
+export interface CardColumnOption {
+  key: OptionalCardColumnKey;
+  label: string;
+}
+
+export const CARD_OPTIONAL_COLUMNS: readonly CardColumnOption[] = [
+  { key: 'issuer', label: 'Issuer' },
+  { key: 'limit', label: 'Limit' },
+  { key: 'billingDays', label: 'Stmt / Due day' },
+  { key: 'renewal', label: 'Renewal' },
+  { key: 'annualFee', label: 'Annual fee' },
+  { key: 'status', label: 'Status' },
+];
+
+export type CardColumnVisibility = Record<OptionalCardColumnKey, boolean>;
+
+export const DEFAULT_CARD_COLUMN_VISIBILITY: CardColumnVisibility = {
+  issuer: true,
+  limit: true,
+  billingDays: true,
+  renewal: true,
+  annualFee: true,
+  status: true,
+};
+
+export const CARD_COLUMNS_STORAGE_KEY = 'wt_cc_visible_columns_v1';
+
+/** Parse persisted column visibility JSON safely, defaulting unknown or missing keys to visible. */
+export function parseCardColumnVisibility(raw: string | null): CardColumnVisibility {
+  const result: CardColumnVisibility = { ...DEFAULT_CARD_COLUMN_VISIBILITY };
+  if (!raw) return result;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return result;
+    }
+    const record = parsed as Record<string, unknown>;
+    for (const column of CARD_OPTIONAL_COLUMNS) {
+      if (typeof record[column.key] === 'boolean') {
+        result[column.key] = record[column.key] as boolean;
+      }
+    }
+  } catch {
+    return { ...DEFAULT_CARD_COLUMN_VISIBILITY };
+  }
+  return result;
+}
+
+/** Load column visibility from storage safely (returns defaults when unavailable). */
+export function loadCardColumnVisibility(
+  storage?: Pick<Storage, 'getItem'> | null,
+): CardColumnVisibility {
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined'
+          ? window.localStorage
+          : null;
+    if (!target) return { ...DEFAULT_CARD_COLUMN_VISIBILITY };
+    return parseCardColumnVisibility(target.getItem(CARD_COLUMNS_STORAGE_KEY));
+  } catch {
+    return { ...DEFAULT_CARD_COLUMN_VISIBILITY };
+  }
+}
+
+/** Save column visibility to storage safely (ignores quota/privacy errors). */
+export function saveCardColumnVisibility(
+  visibility: CardColumnVisibility,
+  storage?: Pick<Storage, 'setItem'> | null,
+): void {
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined'
+          ? window.localStorage
+          : null;
+    if (!target) return;
+    target.setItem(CARD_COLUMNS_STORAGE_KEY, JSON.stringify(visibility));
+  } catch {
+    // Ignore storage errors (private browsing, disabled storage, quota exceeded).
+  }
 }
 
 /**
