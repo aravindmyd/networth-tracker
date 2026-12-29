@@ -109,7 +109,7 @@ archives still face compression-ratio limits:
 | Entry | Contents |
 |---|---|
 | `manifest.json` | Format `wealthtracker.full_backup`, `version: 1`, `created_at` UTC timestamp, `backup` ref (`path: "backup.json"`, format `wealthtracker.export`, version `1`, size, SHA-256), `entries` (every non-manifest file with path, kind `backup`/`asset_image`/`entity_document`, byte size, lowercase SHA-256), `media` mappings and optional `warnings` (e.g. count-only unreferenced upload omission; no filenames/paths) |
-| `backup.json` | Existing versioned household JSON export (same `format: "wealthtracker.export"`, `version: 1` shape as `GET /api/v1/export`; attachment metadata only, never binaries). Capped at `WT_IMPORT_MAX_BYTES` (default 10 MiB) on build/restore |
+| `backup.json` | Existing versioned household JSON export (same `format: "wealthtracker.export"`, `version: 1` shape as `GET /api/v1/export`, including goals, expense categories/expenses and credit cards/bills; attachment metadata only, never binaries or encrypted card statement passwords). Capped at `WT_IMPORT_MAX_BYTES` (default 10 MiB) on build/restore |
 | `uploads/<32-hex>.<jpg\|png\|webp>` | Asset image binary referenced by this household (original stored UUID filename) |
 | `uploads/documents/<32-hex>.<pdf\|jpg\|png\|webp\|txt>` | Entity document binary referenced by an asset, loan or insurance policy of this household |
 
@@ -229,10 +229,16 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
   consistent size/content type; image/document bytes are validated with the existing upload
   validators (magic bytes, declared/MIME match, size, safe plain text, allowlists); missing or
   orphan media and mismatched indices are rejected clearly.
-- Replace semantics: restores household settings, owners, custom views, assets/loans/policies
-  and all history, income, snapshots and activity summaries (JSON replace semantics); login
-  users, sessions, agent tokens, OAuth grants and global metal rates are untouched and other
-  households' ledgers/files are untouched. Image/document metadata rows are recreated with new
+- Replace semantics: restores household settings, owners, custom views, assets/loans/policies,
+  credit cards/bills/splits, goals, expense categories/expenses and all history, income,
+  snapshots and activity summaries (JSON replace semantics); login users, sessions, agent
+  tokens, OAuth grants and global metal rates are untouched and other households'
+  ledgers/files are untouched. All existing card bill splits, bills and cards are deleted
+  before assets; the only exception is an older backup that omits the `credit_cards` field,
+  where existing cards actually referenced by that legacy backup's expenses are retained so
+  legacy expense links still resolve (unreferenced cards and every old bill/split are still
+  deleted). Credit card statement passwords are never included in the
+  archive. Image/document metadata rows are recreated with new
   ids (preserving original name, content type, size, sort order, uploader and created time) and
   stored under new random UUID filenames; the UI shows them after reload.
 - **Threading/DB transaction boundary:** ZIP pre-scan/extraction, media validation and hashing,
@@ -319,6 +325,11 @@ Top-level shape (`format: "wealthtracker.export"`, `version: 1`):
 | `insurance_policies` | Policies, each with nested `premiums` and `documents` (metadata only) |
 | `income` | Monthly take-home records (`month`, `owner`, `take_home_paise`) |
 | `snapshots` | Monthly net-worth snapshots (`month`, `source`, balances, `locked`, `note`) |
+| `goals` | Financial goals (`name`, `target_amount_paise`, `target_date`, `owner`, `status`, `notes`, `sort_order`) with nested `links` (`link_type`, portable `asset_index`, `category`, `allocation_pct`) |
+| `expense_categories` | Expense categories (`name`, `bucket`, `color`, `monthly_budget_paise`, `sort_order`) |
+| `expenses` | Expenses (`on`, `label`, `amount_paise`, category name, `owner`, `payment_method`, portable `asset_index` and `credit_card_index` plus descriptive card name/issuer/last4, `note`, `source`, `external_ref`) |
+| `credit_cards` | Credit cards (`name`, `issuer`, `last4`, `owner`, `credit_limit_paise`, `statement_day`, `due_day`, `annual_fee_paise`, `fee_waiver_spend_paise`, `fee_renewal_month`, `notes`, `status`); encrypted/plaintext statement passwords are never exported |
+| `credit_card_bills` | Monthly credit card bills (`credit_card_index`, `billing_month`, statement/due dates, statement/paid amounts, `paid_on`, `paid_via_app`, portable `paid_from_asset_index`, `status`, `note`) with nested `splits` (`member_label`, `amount_paise`, `reimbursed`, `note`) |
 | `activity` | Reduced activity trail (`occurred_at`, `actor`, `source`, `action`, `summary`); entity references and `before_json`/`after_json` are not exported |
 | `exported_at` | UTC timestamp of the export |
 | `format` / `version` | Required file format identifier (`wealthtracker.export`) and schema version (`1`) |
@@ -364,9 +375,10 @@ history; old CSV files omitting them stay importable).
 
 
 `GET /api/v1/export/{module}.csv` returns a UTF-8 CSV with a header row. Nested values
-(`owner_allocations`, `details`, `collateral`, `due_rule`, `members`) are compact JSON strings.
-Text cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` to
-prevent spreadsheet formula injection.
+(`owner_allocations`, `details`, `collateral`, `due_rule`, `members`, `splits`) are compact JSON
+strings. Text cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with
+`'` to prevent spreadsheet formula injection. Credit card exports never include statement
+password columns, encrypted values or plaintext secrets.
 
 These exports are for spreadsheet analysis and manual backup; they include read-only `id`
 and derived/snapshot columns and are not the same layout as the CSV import templates below.
@@ -380,6 +392,9 @@ and derived/snapshot columns and are not the same layout as the CSV import templ
 | `insurance` | `id, category, name, owner, insurer, policy_no, covered, sum_insured_paise, premium_paise, frequency, next_due_on, status, due_rule` |
 | `premiums` | `id, policy_id, policy_name, on, amount_paise, period_covered, note` |
 | `income` | `id, month, owner, take_home_paise` |
+| `expenses` | `id, on, label, amount_paise, category_id, category_name, owner, payment_method, asset_id, asset_name, credit_card_id, credit_card_name, note, source, external_ref` (derived names are blank when the reference is absent or outside the household) |
+| `credit_cards` | `id, name, issuer, last4, owner, credit_limit_paise, statement_day, due_day, annual_fee_paise, fee_waiver_spend_paise, fee_renewal_month, notes, status` (no statement password or encrypted secret column) |
+| `credit_card_bills` | `id, credit_card_id, credit_card_name, billing_month, statement_date, due_date, statement_amount_paise, paid_amount_paise, paid_on, paid_via_app, paid_from_asset_id, paid_from_asset_name, status, note, own_pocket_paise, splits` (`splits` is JSON with `member_label`, `amount_paise`, `reimbursed`, `note`) |
 | `business_transactions` | `id, asset_id, asset_name, kind, owner, on, amount_paise, reinvested_paise, note` |
 | `investment_transactions` | `id, asset_id, asset_name, kind, on, amount_paise, units, nav_paise, note` (`units`/`nav_paise` are snapshot values for stocks/MF `value_update` rows, blank otherwise) |
 | `snapshots` | `id, month, source, assets_paise, liabilities_paise, net_worth_paise, invested_paise, note, locked` |
@@ -398,11 +413,11 @@ An unknown module returns `404`.
 
 ## CSV import
 
-CSV import supports eight modules: `assets`, `valuations`, `loans`, `loan_payments`,
-`insurance`, `premiums`, `income` and `owners`. Each module offers a downloadable
-headers-only template whose column names follow the REST schemas and CSV export naming. The
-workflow is **download template → fill rows → preview (`dry_run=true`) → confirm import
-(`dry_run=false`)**.
+CSV import supports eleven modules: `assets`, `valuations`, `loans`, `loan_payments`,
+`insurance`, `premiums`, `income`, `owners`, `expenses`, `credit_cards` and
+`credit_card_bills`. Each module offers a downloadable headers-only template whose column
+names follow the REST schemas and CSV export naming. The workflow is **download template →
+fill rows → preview (`dry_run=true`) → confirm import (`dry_run=false`)**.
 
 ### Endpoints
 
@@ -431,20 +446,26 @@ example data.
 | `premiums` | **policy_name**, **amount_paise**, `on`, `period_covered`, `note` | `policy_name` must uniquely match an **active** policy in the current household (cancelled/lapsed/matured policies reject premiums). `amount_paise` must be positive; `on` defaults to today and cannot be in the future; rows for the same policy within the CSV file must have non-decreasing dates. `period_covered` is max 120 and `note` max 500. Historical/backdated rows (`on < next_due_on` and `on < today`) append history without advancing `next_due_on`; current/early-today or overdue payments (`on >= next_due_on` or `on == today`) advance it like the REST endpoint. |
 | `income` | **month**, **take_home_paise**, `owner` | `month` is `YYYY-MM`; `owner` is blank for the unassigned bucket or a family member name. |
 | `owners` | **name**, `active` | `name` is required (max 80) and must be unique within the household (case-insensitive, including inactive owners); `active` is `true`/`false` (default `true`). Appends new family members; existing or in-file duplicate names are row errors. |
+| `expenses` | **on**, **label**, **amount_paise**, `category`, `owner`, `payment_method`, `asset_name`, `credit_card_name`, `note`, `external_ref` | `label` max 200, `amount_paise` positive integer paise; `payment_method` is `upi`, `bank`, `cash`, `credit_card`, `debit_card` or `other` (default `upi`). `category` must uniquely match an existing expense category in the household (loan-bucket categories remain accepted for historical rows), `owner` must be an existing family member or blank, and optional `asset_name`/`credit_card_name` must uniquely match records in the household. Blank `external_ref` rows derive a stable per-content dedupe key while explicit refs must be unique in the file; re-importing the same linked or unlinked row skips duplicates with a warning. |
+| `credit_cards` | **name**, **due_day**, `issuer`, `last4`, `owner`, `credit_limit_paise`, `statement_day`, `annual_fee_paise`, `fee_waiver_spend_paise`, `fee_renewal_month`, `notes`, `status` | `name` max 120 and must be unique in the household (case-insensitive); `due_day` 1–31, optional `statement_day` 1–31, `last4` exactly 4 digits, `fee_renewal_month` 1–12, `status` `active` or `closed` (default `active`), `owner` must already exist. Each row adds a new card without a statement password; statement passwords are never imported from CSV. |
+| `credit_card_bills` | **card_name**, **billing_month**, **statement_amount_paise**, `statement_date`, `due_date`, `paid_amount_paise`, `paid_on`, `paid_via_app`, `note` | `card_name` must uniquely match an existing card in the household, `billing_month` is `YYYY-MM`, and `statement_amount_paise` is non-negative integer paise; `paid_amount_paise` defaults to `0`, `due_date` defaults from the card billing cycle, and status derives from paid vs statement amount. Each card can have one bill per month; an existing bill is a row error rather than overwritten. CSV bills do not import splits or `paid_from_asset` links; use JSON backup/restore for full bill fidelity. |
 
 Optional columns may be omitted from the uploaded header; required columns must be present.
 Every header must be a known column of that module; unknown, duplicate or empty header names
 are rejected. Column order is flexible. Owner/owner-allocation names must match an existing
 family member in the household (case-insensitive; canonical spelling is stored). CSV import
-does not create family members through `assets`/`loans`/`insurance`/`income`; use the `owners`
-module, Settings → Family members or JSON import.
+does not create family members through `assets`/`loans`/`insurance`/`income`/`expenses`/
+`credit_cards`; use the `owners` module, Settings → Family members or JSON import.
 
 History modules (`valuations`, `loan_payments`, `premiums`) reference an existing parent by
 the exported name columns (`asset_name`, `loan_name`, `policy_name`). Matching is
 case-insensitive within the current household only; parent assets, loans and policies must be
 active. Unknown, cross-household, inactive, closed or ambiguous duplicate parent names are
 reported as row errors on that column; parent records are never created by a history import.
-Names inside the same household should be unique when importing history.
+Expenses likewise resolve optional `asset_name` and `credit_card_name` by unique household
+name, and credit card bills resolve `card_name`; unknown, cross-household or ambiguous names
+are row errors on those columns. Names inside the same household should be unique when
+importing linked rows.
 
 ### Request format and examples
 
@@ -507,7 +528,8 @@ returns `400` with the first errors (including row number and column) in `detail
 all rows are committed in one transaction, and one `import.completed` activity event is
 written with `module`, row count, counts by record type and warning count (no file contents or
 secrets). Count keys are `assets`, `valuations`, `loans`, `loan_payments`,
-`insurance_policies`, `premium_payments`, `income_records` and `owners`.
+`insurance_policies`, `premium_payments`, `income_records`, `owners`, `expenses`,
+`credit_cards` and `credit_card_bills`.
 
 Example response (`dry_run=true` with one bad row):
 
@@ -557,32 +579,38 @@ Example response (`dry_run=true` with one bad row):
   max 100 entries). Enum fields use the explicit lowercase
   values listed above. Text lengths follow the database/API limits.
 - Domain rules: rows are created through the existing asset, valuation, loan, payment/
-  prepayment, insurance, premium, income and owner services, so future-dated opening
-  investments, monthly-investment categories, loan schedule/EMI/gold-loan rules, owner
-  existence, income month rules, valuation eligibility (active assets only; out-of-order
-  history preserved), active-loan payment rules (dates <= business day, no future/out-of-order
-  payments, prepayments capped at outstanding principal), gold-loan interest allocation,
-  regular-loan prepayment recast, active-policy premium rules (dates <= business day,
-  historical rows do not advance `next_due_on`), real-estate area/rate/rate-history
-  validation and rate-driven computed-vs-supplied current-value consistency are enforced,
-  and owner name uniqueness is enforced.
+  prepayment, insurance, premium, income, owner, expense and credit-card services, so
+  future-dated opening investments, monthly-investment categories, loan schedule/EMI/gold-loan
+  rules, owner existence, income month rules, valuation eligibility (active assets only;
+  out-of-order history preserved), active-loan payment rules (dates <= business day, no
+  future/out-of-order payments, prepayments capped at outstanding principal), gold-loan
+  interest allocation, regular-loan prepayment recast, active-policy premium rules (dates <=
+  business day, historical rows do not advance `next_due_on`), expense category/owner/asset/
+  card linkage and positive amounts, credit card unique name/owner/status/day/last4 rules,
+  bill month/amount/card rules and single bill per card-month, real-estate
+  area/rate/rate-history validation and rate-driven computed-vs-supplied current-value
+  consistency are enforced, and owner name uniqueness is enforced.
   Rejected rows never partially create records. `tenure_months` is capped at 1,200 (100
   years) and total remaining CSV loan schedule rows are budgeted at 50,000 to avoid unbounded
   schedule generation in preview (gold/bullet loans and instalments already paid via
   `opening_paid_instalments` do not consume the budget). `amount_paise` in `loan_payments`
   and `premiums` must be positive; `active` and `is_prepayment` accept only `true`/`false`.
 - Duplicate handling: `assets`, `loans`, `insurance`, `valuations`, `loan_payments`,
-  `premiums` and `owners` append a new record for every valid row. Assets, loans, insurance
-  policies, valuations, payments and premiums have no unique constraint, so importing the same
-  CSV twice duplicates those records (re-importing payments applies balance/schedule side
-  effects again, and premiums duplicate history (historical rows still do not advance
-  `next_due_on`), so preview first. `owners` is the exception: names are unique per
-  household, so existing (including inactive) or duplicate in-file owner names are rejected as
-  row errors. `income` upserts by `(month, owner)` like the income API: existing rows are
-  updated and reported as preview warnings; duplicate `(month, owner)` keys within the same
-  file are row errors. Imported assets/loans/policies always start `active`; status changes,
-  schedules, snapshots, custom views, and business/investment ledger entries are not imported
-  via CSV (use JSON import for full-fidelity restore).
+  `premiums`, `credit_cards` and `owners` append a new record for every valid row (owner names
+  and credit card names are unique per household, so existing or duplicate in-file names are
+  row errors instead). Assets, loans, insurance policies, credit cards, valuations, payments
+  and premiums have no general duplicate guard, so importing the same CSV twice duplicates
+  those records (re-importing payments applies balance/schedule side effects again, and
+  premiums duplicate history (historical rows still do not advance `next_due_on`), so preview
+  first). `credit_card_bills` rejects a second bill for the same card and
+  `billing_month` instead of overwriting it. `expenses` use stable `external_ref` or content
+  dedupe keys: repeated rows are skipped with preview warnings and never duplicated, while
+  duplicate explicit `external_ref` values within the same file are row errors. `income`
+  upserts by `(month, owner)` like the income API: existing rows are updated and reported as
+  preview warnings; duplicate `(month, owner)` keys within the same file are row errors.
+  Imported assets/loans/policies always start `active`; status changes, schedules, snapshots,
+  custom views, card bill splits/payment-from links and business/investment ledger entries are
+  not imported via CSV (use JSON import for full-fidelity restore).
 - Limits: request body ≤ `WT_IMPORT_MAX_BYTES` (default 10 MiB; `413` before parsing), at
   most 5,000 data rows per CSV file (`400`), at most 64 fields per record (`400`), and the loan
   schedule budget above. Row-level errors are returned for every bad row in preview; commit
@@ -593,8 +621,9 @@ Example response (`dry_run=true` with one bad row):
 The original Excel-spreadsheet importer (sheet-specific mapping) and CSV import for
 `business_transactions`, `investment_transactions`, `snapshots` and `custom_views` remain
 planned; see [`LLD.md`](LLD.md#15-build-status--roadmap). Loan schedules are generated or
-recast by the loan service rather than imported directly. Use JSON import for full-fidelity
-restore of all history, and CSV exports for analysis.
+recast by the loan service rather than imported directly, and credit card bill splits /
+`paid_from_asset` links are only restored through JSON/full backup. Use JSON import for
+full-fidelity restore of all history, and CSV exports for analysis.
 
 ## JSON import
 
@@ -663,6 +692,9 @@ explicit; gold ignores the marker). Prepayments without snapshots restore as leg
 | Owners | Reused by case-insensitive name; missing names added | Replaced with imported owners |
 | Custom views | Existing view name skipped; new views added | Replaced with imported views |
 | Assets, loans, insurance policies and their history | Appended as new records (importing the same file twice duplicates them) | Current rows deleted, then imported rows restored |
+| Credit cards and credit card bills | Appended as new records (bills and splits belong to the newly imported cards) | All current card bill splits/bills/cards deleted before assets, then imported rows restored. For legacy backups omitting `credit_cards`, only existing cards actually referenced by the backup's expenses are retained; unreferenced cards and all old bills/splits are deleted |
+| Goals | Upserted by case-insensitive goal name; links replaced | Replaced |
+| Expense categories and expenses | Existing categories reused by name; duplicate expense `external_ref` rows skipped | Replaced (existing rows deleted before assets/categories are recreated) |
 | Income | Upserted by `(month, owner)` | Replaced |
 | Snapshots | Updated by month; existing locked snapshots are skipped | Replaced |
 | Activity | Existing history kept; adds `import.completed` | Existing activity replaced by exported activity summaries, then adds `import.completed` |
@@ -688,6 +720,10 @@ Response example:
     "assets": 5,
     "loans": 1,
     "insurance_policies": 1,
+    "credit_cards": 1,
+    "credit_card_bills": 2,
+    "credit_card_bill_splits": 2,
+    "expenses": 1,
     "income_records": 1,
     "snapshots": 1
   },
@@ -736,18 +772,38 @@ Response example:
   - `reinvested_paise ≤ amount_paise` for profit entries and zero for other business kinds;
   - positive amounts for investment/redemption ledger entries;
   - unique schedule item numbers per loan, unique snapshot months, unique income keys per
-    `(month, owner)`, unique owner/view names (case-insensitive);
-  - closed loans require `closed_on`; owner/view/asset/loan/policy names must be non-blank
-    and within database column lengths.
+    `(month, owner)`, unique owner/view names (case-insensitive), unique credit card bills per
+    `(credit_card_index, billing_month)`;
+  - credit card fields: non-blank name ≤120, optional issuer ≤80, exactly four ASCII digits
+    for `last4`, owner ≤80, non-negative credit limit/fee/waiver values, `statement_day` and
+    `due_day` 1–31, `fee_renewal_month` 1–12, status `active`/`closed`; any
+    `statement_password_enc`/plaintext password field is rejected by the strict schema and
+    never exported or imported;
+  - credit card bills: `credit_card_index` must reference `credit_cards`, `billing_month`
+    `YYYY-MM`, non-negative statement/paid amounts, status `unpaid`/`partial`/`paid`,
+    `paid_from_asset_index` (optional) must reference a `bank` or `cash` asset, split
+    `member_label` non-blank ≤80 and `amount_paise` positive with the split total not exceeding
+    the statement amount (≤100 splits per bill);
+  - expenses may reference a card by portable `credit_card_index` (preferred) and/or the
+    descriptive `credit_card_name`/issuer/last4 fields; older backups without
+    `credit_cards`/`credit_card_bills` or without `credit_card_index` import normally. In
+    merge mode legacy name references resolve against existing household cards first (then
+    cards carried in the backup); in replace mode new backups resolve against imported cards,
+    while older backups that omit `credit_cards` delete all existing bills/splits and all
+    unreferenced cards, retaining only existing cards actually referenced by legacy backup
+    expenses so those expense links still resolve;
+  - closed loans require `closed_on`; owner/view/asset/loan/policy/card names must be
+    non-blank and within database column lengths.
 - Auth, sessions, password hashes, agent tokens and global metal rates are never imported or
   deleted. Concurrent imports for the same household are serialized with a row lock on
   PostgreSQL (SQLite serializes writes at the database level).
 - Size limits: request body ≤ 10 MiB (`WT_IMPORT_MAX_BYTES`), total imported rows ≤ 100,000
-  (including distinct referenced owner names), and per-list caps (owners/views 1,000; assets
-  20,000; loans/policies 10,000; income 20,000; snapshots 5,000; activity 50,000; per-asset
-  owner allocations 100, images 50, documents 100, valuations 10,000, disposals 2,000,
-  ledger entries 50,000; per-loan schedule 5,000, payments 50,000, documents 100; per-policy
-  premiums 50,000, documents 100).
+  (including distinct referenced owner names and bill splits), and per-list caps (owners/views
+  1,000; assets 20,000; loans 10,000; insurance policies 10,000; credit cards 1,000; income
+  20,000; snapshots 5,000; goals 1,000; expense categories 500; expenses/credit card bills
+  50,000; activity 50,000; per-asset owner allocations 100, images 50, documents 100, valuations
+  10,000, disposals 2,000, ledger entries 50,000; per-loan schedule 5,000, payments 50,000,
+  documents 100; per-policy premiums 50,000, documents 100; per-credit-card-bill splits 100).
 - An `import.completed` audit event is written with the merged/replaced counts. Activity
   imported in replace mode contains only the summary fields listed above (entity references
   and diff payloads are not restored).
@@ -778,12 +834,14 @@ buried in one long page:
   and picks **Merge** or **Replace**; replace shows a warning and requires typing `replace`.
   JSON import restores ledger data only; binary images/documents are not restored. On success
   the page reloads and shows a summary notice.
-- **CSV tools:** **Export CSV** lets you choose a module and download its CSV.
-  **Import CSV** supports any of the eight supported modules (including valuations, loan
-  payments, premiums and family members): choose a module, download its template, select a
-  `.csv` file, click **Preview CSV** to run the dry-run, review row counts, warnings and
-  row-level errors, then click **Import N rows** to commit. The form resets after a successful
-  import and shows busy, error and success feedback.
+- **CSV tools:** **Export CSV** lists all 15 supported export modules (including expenses,
+  credit cards and credit card bills in addition to ledger/history/reference modules) and
+  downloads the chosen CSV. **Import CSV** supports all 11 supported modules (assets,
+  valuations, loans, loan payments, insurance, premiums, income, owners, expenses, credit
+  cards and credit card bills): choose a module, download its template, select a `.csv` file,
+  review the auto-matched column mapping, click **Preview CSV** to run the dry-run, review row
+  counts, warnings and row-level errors, then click **Import N rows** to commit. The form
+  resets after a successful import and shows busy, error and success feedback.
 
 The tab list uses standard keyboard Left/Right/Home/End navigation and the active panel is
 associated with its tab. Works at 1440/1280/1024/768/390px with accessible labels, hints, focus

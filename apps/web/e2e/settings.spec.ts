@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   apiGetJson,
   apiPost,
@@ -291,6 +292,143 @@ test('desktop settings sub-nav reaches every section in one click and manages fo
     'aria-current',
     'page',
   );
+});
+
+test('CSV tools list every supported module and run export, template and import flows', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const cardName = `CSV Card ${suffix}`;
+  const cardSecret = `CardSecret#${suffix}`;
+  const expenseLabel = `CSV Expense ${suffix}`;
+  const importedLabel = `CSV Import ${suffix}`;
+
+  const cardResponse = await apiPost(page, '/api/v1/credit-cards', {
+    name: cardName,
+    issuer: 'CSV Bank',
+    last4: '4321',
+    due_day: 12,
+    statement_day: 3,
+    statement_password: cardSecret,
+  });
+  expect(cardResponse.ok(), await cardResponse.text()).toBeTruthy();
+  const card = (await cardResponse.json()) as { id: number };
+  const categories = await apiGetJson<ExpenseCategoryRow[]>(
+    page,
+    '/api/v1/expense-categories',
+  );
+  const groceries = categories.find((category) => category.name === 'Groceries');
+  expect(groceries).toBeTruthy();
+
+  const expenseResponse = await apiPost(page, '/api/v1/expenses', {
+    on: '2026-12-05',
+    label: expenseLabel,
+    amount_paise: 12_345,
+    category_id: groceries!.id,
+    payment_method: 'credit_card',
+    credit_card_id: card.id,
+    external_ref: `csv-e2e-${suffix}`,
+  });
+  expect(expenseResponse.ok(), await expenseResponse.text()).toBeTruthy();
+
+  await page.goto('/settings#import-export');
+  const section = page.locator('#import-export');
+  await expect(section).toBeVisible();
+  await section.getByRole('tab', { name: /CSV tools/ }).click();
+
+  const exportOptions = await page.locator('#csv-export-module option').evaluateAll((options) =>
+    options.map((option) => (option as HTMLOptionElement).value),
+  );
+  expect(exportOptions).toEqual([
+    'assets',
+    'valuations',
+    'loans',
+    'loan_payments',
+    'insurance',
+    'premiums',
+    'income',
+    'expenses',
+    'credit_cards',
+    'credit_card_bills',
+    'business_transactions',
+    'investment_transactions',
+    'snapshots',
+    'owners',
+    'custom_views',
+  ]);
+  const importOptions = await page.locator('#csv-import-module option').evaluateAll((options) =>
+    options.map((option) => (option as HTMLOptionElement).value),
+  );
+  expect(importOptions).toEqual([
+    'assets',
+    'valuations',
+    'loans',
+    'loan_payments',
+    'insurance',
+    'premiums',
+    'income',
+    'owners',
+    'expenses',
+    'credit_cards',
+    'credit_card_bills',
+  ]);
+
+  await page.locator('#csv-export-module').selectOption('expenses');
+  const expenseDownloadPromise = page.waitForEvent('download');
+  await section.getByRole('button', { name: 'Download CSV' }).click();
+  const expenseDownload = await expenseDownloadPromise;
+  expect(expenseDownload.suggestedFilename()).toBe('wealth-tracker-expenses.csv');
+  const expenseCsv = readFileSync((await expenseDownload.path())!, 'utf8');
+  expect(expenseCsv).toContain('category_name');
+  expect(expenseCsv).toContain(expenseLabel);
+  expect(expenseCsv).toContain(cardName);
+
+  await page.locator('#csv-export-module').selectOption('credit_cards');
+  const cardDownloadPromise = page.waitForEvent('download');
+  await section.getByRole('button', { name: 'Download CSV' }).click();
+  const cardDownload = await cardDownloadPromise;
+  expect(cardDownload.suggestedFilename()).toBe('wealth-tracker-credit_cards.csv');
+  const cardCsv = readFileSync((await cardDownload.path())!, 'utf8');
+  expect(cardCsv).toContain(cardName);
+  expect(cardCsv).not.toContain(cardSecret);
+  expect(cardCsv).not.toContain('statement_password');
+
+  await page.locator('#csv-import-module').selectOption('credit_card_bills');
+  await expect(section).toContainText(
+    'Required columns: card_name, billing_month (YYYY-MM), statement_amount_paise.',
+  );
+  const templateDownloadPromise = page.waitForEvent('download');
+  await section.getByRole('button', { name: 'Download template' }).click();
+  const templateDownload = await templateDownloadPromise;
+  expect(templateDownload.suggestedFilename()).toBe(
+    'wealth-tracker-credit_card_bills-template.csv',
+  );
+  const templateCsv = readFileSync((await templateDownload.path())!, 'utf8');
+  expect(templateCsv).toContain('"card_name","billing_month"');
+
+  await page.locator('#csv-import-module').selectOption('expenses');
+  await expect(section).toContainText('Required columns: on, label, amount_paise.');
+  const importCsv = [
+    '"on","label","amount_paise","category","owner","payment_method","asset_name","credit_card_name","note","external_ref"',
+    `"2026-12-06","${importedLabel}","2200","Groceries","","credit_card","","${cardName}","from csv","ui-${suffix}"`,
+  ].join('\n');
+  await page.locator('#csv-import-file').setInputFiles({
+    name: 'expenses.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(`${importCsv}\n`),
+  });
+  await expect(page.locator('.csv-column-mapping')).toContainText('credit_card_name');
+  await section.getByRole('button', { name: 'Preview CSV' }).click();
+  await expect(section.locator('.csv-preview')).toContainText('Ready to import');
+  await section.getByRole('button', { name: 'Import 1 row' }).click();
+  await expect(section.locator('.notice')).toContainText('Imported 1 row(s) from CSV.');
+
+  const imported = await apiGetJson<{
+    items: { label: string; credit_card_id: number | null }[];
+  }>(page, `/api/v1/expenses?q=${encodeURIComponent(importedLabel)}`);
+  expect(imported.items).toHaveLength(1);
+  expect(imported.items[0].label).toBe(importedLabel);
+  expect(imported.items[0].credit_card_id).toBe(card.id);
 });
 
 test('default expense categories are shown in settings and can be reclassified', async ({

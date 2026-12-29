@@ -44,6 +44,7 @@ from wealthtracker.domain.amortization import (
     StoredPaymentSplit,
     infer_legacy_explicit_splits,
 )
+from wealthtracker.domain.credit_cards import compute_own_pocket_paise
 from wealthtracker.domain.dates import business_today
 from wealthtracker.domain.deposits import (
     DEPOSIT_CATEGORIES,
@@ -71,6 +72,8 @@ from wealthtracker.models import (
     AssetValuation,
     BusinessTransaction,
     CreditCard,
+    CreditCardBill,
+    CreditCardBillSplit,
     CustomView,
     Disposal,
     EntityDocument,
@@ -98,6 +101,9 @@ from wealthtracker.schemas import (
     ExportAsset,
     ExportAssetImage,
     ExportBusinessTransaction,
+    ExportCreditCard,
+    ExportCreditCardBill,
+    ExportCreditCardBillSplit,
     ExportCustomView,
     ExportDisposal,
     ExportDocument,
@@ -175,6 +181,8 @@ _LIST_LIMITS = {
     "goals": 1000,
     "expense_categories": 500,
     "expenses": 50000,
+    "credit_cards": 1000,
+    "credit_card_bills": 50000,
     "activity": 50000,
 }
 _PER_ASSET_LIMITS = {
@@ -189,6 +197,10 @@ _PER_ASSET_LIMITS = {
 _PER_LOAN_LIMITS = {"schedule": 5000, "payments": 50000, "documents": 100}
 _PER_POLICY_LIMITS = {"premiums": 50000, "documents": 100}
 _PER_GOAL_LIMITS = {"links": 100}
+_PER_CREDIT_CARD_BILL_LIMITS = {"splits": 100}
+_CREDIT_CARD_STATUSES = {"active", "closed"}
+_BILL_STATUSES = {"unpaid", "partial", "paid"}
+_BILL_PAID_FROM_CATEGORIES = {"bank", "cash"}
 _SAFE_RESTORED_MEDIA_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(?:jpg|png|webp|pdf|txt)$")
 
 
@@ -430,6 +442,9 @@ CSV_EXPORT_MODULES = (
     "insurance",
     "premiums",
     "income",
+    "expenses",
+    "credit_cards",
+    "credit_card_bills",
     "business_transactions",
     "investment_transactions",
     "snapshots",
@@ -506,6 +521,56 @@ _CSV_HEADERS: dict[str, list[str]] = {
     ],
     "premiums": ["id", "policy_id", "policy_name", "on", "amount_paise", "period_covered", "note"],
     "income": ["id", "month", "owner", "take_home_paise"],
+    "expenses": [
+        "id",
+        "on",
+        "label",
+        "amount_paise",
+        "category_id",
+        "category_name",
+        "owner",
+        "payment_method",
+        "asset_id",
+        "asset_name",
+        "credit_card_id",
+        "credit_card_name",
+        "note",
+        "source",
+        "external_ref",
+    ],
+    "credit_cards": [
+        "id",
+        "name",
+        "issuer",
+        "last4",
+        "owner",
+        "credit_limit_paise",
+        "statement_day",
+        "due_day",
+        "annual_fee_paise",
+        "fee_waiver_spend_paise",
+        "fee_renewal_month",
+        "notes",
+        "status",
+    ],
+    "credit_card_bills": [
+        "id",
+        "credit_card_id",
+        "credit_card_name",
+        "billing_month",
+        "statement_date",
+        "due_date",
+        "statement_amount_paise",
+        "paid_amount_paise",
+        "paid_on",
+        "paid_via_app",
+        "paid_from_asset_id",
+        "paid_from_asset_name",
+        "status",
+        "note",
+        "own_pocket_paise",
+        "splits",
+    ],
     "business_transactions": [
         "id",
         "asset_id",
@@ -952,8 +1017,38 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         .scalars()
         .all()
     )
+    credit_card_ids = [card.id for card in credit_cards]
+    credit_card_bills = (
+        list(
+            (
+                await session.execute(
+                    select(CreditCardBill)
+                    .where(
+                        CreditCardBill.household_id == household_id,
+                        CreditCardBill.credit_card_id.in_(credit_card_ids),
+                    )
+                    .order_by(
+                        CreditCardBill.credit_card_id,
+                        CreditCardBill.billing_month,
+                        CreditCardBill.id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if credit_card_ids
+        else []
+    )
+    bill_splits = await _rows_by_key(
+        session,
+        CreditCardBillSplit,
+        CreditCardBillSplit.bill_id,
+        [bill.id for bill in credit_card_bills],
+        [CreditCardBillSplit.id],
+    )
     category_names = {row.id: row.name for row in expense_category_rows}
-    asset_positions = {asset.id: position for position, asset in enumerate(assets)}
+    credit_card_positions = {card.id: index for index, card in enumerate(credit_cards)}
     credit_cards_by_id = {card.id: card for card in credit_cards}
     credit_card_names = {card.id: card.name for card in credit_cards}
     activity_rows = list(
@@ -995,6 +1090,66 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
         assets=export_assets,
         loans=export_loans,
         insurance_policies=export_policies,
+        credit_cards=[
+            ExportCreditCard(
+                name=card.name,
+                issuer=card.issuer,
+                last4=card.last4,
+                owner=card.owner,
+                credit_limit_paise=(
+                    int(card.credit_limit_paise)
+                    if card.credit_limit_paise is not None
+                    else None
+                ),
+                statement_day=(
+                    int(card.statement_day) if card.statement_day is not None else None
+                ),
+                due_day=int(card.due_day),
+                annual_fee_paise=int(card.annual_fee_paise or 0),
+                fee_waiver_spend_paise=(
+                    int(card.fee_waiver_spend_paise)
+                    if card.fee_waiver_spend_paise is not None
+                    else None
+                ),
+                fee_renewal_month=(
+                    int(card.fee_renewal_month)
+                    if card.fee_renewal_month is not None
+                    else None
+                ),
+                notes=card.notes,
+                status=card.status,
+            )
+            for card in credit_cards
+        ],
+        credit_card_bills=[
+            ExportCreditCardBill(
+                credit_card_index=credit_card_positions[bill.credit_card_id],
+                billing_month=bill.billing_month,
+                statement_date=bill.statement_date,
+                due_date=bill.due_date,
+                statement_amount_paise=int(bill.statement_amount_paise),
+                paid_amount_paise=int(bill.paid_amount_paise or 0),
+                paid_on=bill.paid_on,
+                paid_via_app=bill.paid_via_app,
+                paid_from_asset_index=(
+                    asset_positions.get(bill.paid_from_asset_id)
+                    if bill.paid_from_asset_id is not None
+                    else None
+                ),
+                status=bill.status,
+                note=bill.note,
+                splits=[
+                    ExportCreditCardBillSplit(
+                        member_label=split.member_label,
+                        amount_paise=int(split.amount_paise),
+                        reimbursed=bool(split.reimbursed),
+                        note=split.note,
+                    )
+                    for split in bill_splits.get(bill.id, [])
+                ],
+            )
+            for bill in credit_card_bills
+        ],
         income=[
             ExportIncome(month=row.month, owner=row.owner, take_home_paise=int(row.take_home_paise))
             for row in income_rows
@@ -1066,6 +1221,11 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 payment_method=row.payment_method,
                 asset_index=(
                     asset_positions.get(row.asset_id) if row.asset_id is not None else None
+                ),
+                credit_card_index=(
+                    credit_card_positions.get(row.credit_card_id)
+                    if row.credit_card_id is not None
+                    else None
                 ),
                 credit_card_name=(
                     credit_card_names.get(row.credit_card_id)
@@ -1344,6 +1504,124 @@ async def export_module_csv(
         rows = [
             [i.id, i.month, i.owner, int(i.take_home_paise)] for i in incomes
         ]
+    elif module == "expenses":
+        category_names = await _household_names(session, ExpenseCategory, household_id)
+        asset_names = await _household_names(session, Asset, household_id)
+        card_names = await _household_names(session, CreditCard, household_id)
+        expense_rows = (
+            await session.execute(
+                select(Expense)
+                .where(Expense.household_id == household_id)
+                .order_by(Expense.on, Expense.id)
+            )
+        ).scalars().all()
+        rows = [
+            [
+                e.id,
+                e.on,
+                e.label,
+                int(e.amount_paise),
+                e.category_id,
+                (
+                    category_names.get(e.category_id, "")
+                    if e.category_id is not None
+                    else ""
+                ),
+                e.owner,
+                e.payment_method,
+                e.asset_id,
+                asset_names.get(e.asset_id, "") if e.asset_id is not None else "",
+                e.credit_card_id,
+                card_names.get(e.credit_card_id, "") if e.credit_card_id is not None else "",
+                e.note,
+                e.source,
+                e.external_ref,
+            ]
+            for e in expense_rows
+        ]
+    elif module == "credit_cards":
+        cards = (
+            await session.execute(
+                select(CreditCard)
+                .where(CreditCard.household_id == household_id)
+                .order_by(CreditCard.id)
+            )
+        ).scalars().all()
+        rows = [
+            [
+                c.id,
+                c.name,
+                c.issuer,
+                c.last4,
+                c.owner,
+                c.credit_limit_paise,
+                c.statement_day,
+                c.due_day,
+                int(c.annual_fee_paise or 0),
+                c.fee_waiver_spend_paise,
+                c.fee_renewal_month,
+                c.notes,
+                c.status,
+            ]
+            for c in cards
+        ]
+    elif module == "credit_card_bills":
+        card_names = await _household_names(session, CreditCard, household_id)
+        asset_names = await _household_names(session, Asset, household_id)
+        bills = (
+            await session.execute(
+                select(CreditCardBill)
+                .where(CreditCardBill.household_id == household_id)
+                .order_by(
+                    CreditCardBill.credit_card_id,
+                    CreditCardBill.billing_month,
+                    CreditCardBill.id,
+                )
+            )
+        ).scalars().all()
+        splits_by_bill = await _rows_by_key(
+            session,
+            CreditCardBillSplit,
+            CreditCardBillSplit.bill_id,
+            [bill.id for bill in bills],
+            [CreditCardBillSplit.id],
+        )
+        rows = []
+        for bill in bills:
+            splits = splits_by_bill.get(bill.id, [])
+            split_payload = [
+                {
+                    "member_label": split.member_label,
+                    "amount_paise": int(split.amount_paise),
+                    "reimbursed": bool(split.reimbursed),
+                    "note": split.note,
+                }
+                for split in splits
+            ]
+            rows.append(
+                [
+                    bill.id,
+                    bill.credit_card_id,
+                    card_names.get(bill.credit_card_id, ""),
+                    bill.billing_month,
+                    bill.statement_date,
+                    bill.due_date,
+                    int(bill.statement_amount_paise),
+                    int(bill.paid_amount_paise or 0),
+                    bill.paid_on,
+                    bill.paid_via_app,
+                    bill.paid_from_asset_id,
+                    (
+                        asset_names.get(bill.paid_from_asset_id, "")
+                        if bill.paid_from_asset_id is not None
+                        else ""
+                    ),
+                    bill.status,
+                    bill.note,
+                    int(bill.statement_amount_paise) - sum(int(split.amount_paise) for split in splits),
+                    split_payload,
+                ]
+            )
     elif module == "business_transactions":
         asset_names = await _household_names(session, Asset, household_id)
         if asset_names:
@@ -1539,6 +1817,9 @@ def _validate_import_limits(payload: ExportPayload) -> None:
     for goal in payload.goals:
         if goal.owner and goal.owner.strip():
             referenced_owners.add(goal.owner.strip().lower())
+    for card in payload.credit_cards:
+        if card.owner and card.owner.strip():
+            referenced_owners.add(card.owner.strip().lower())
     if len(referenced_owners) > _LIST_LIMITS["owners"]:
         raise DomainError(
             f"owners: too many referenced family members (max {_LIST_LIMITS['owners']})"
@@ -1554,6 +1835,8 @@ def _validate_import_limits(payload: ExportPayload) -> None:
         + len(payload.goals)
         + len(payload.expense_categories)
         + len(payload.expenses)
+        + len(payload.credit_cards)
+        + len(payload.credit_card_bills)
         + len(payload.activity)
     )
     for asset in payload.assets:
@@ -1580,6 +1863,14 @@ def _validate_import_limits(payload: ExportPayload) -> None:
                 f"goal {goal.name!r}: too many links (max {_PER_GOAL_LIMITS['links']})"
             )
         total += len(goal.links)
+    for bill in payload.credit_card_bills:
+        for key, limit in _PER_CREDIT_CARD_BILL_LIMITS.items():
+            count = len(getattr(bill, key))
+            if count > limit:
+                raise DomainError(
+                    f"credit card bill {bill.billing_month!r}: too many {key} (max {limit})"
+                )
+            total += count
     if total > MAX_IMPORT_ROWS:
         raise DomainError(f"import has too many rows (max {MAX_IMPORT_ROWS})")
 
@@ -2060,6 +2351,12 @@ def _validate_import_payload(payload: ExportPayload) -> None:
             0 <= expense.asset_index < len(payload.assets)
         ):
             raise DomainError(f"{path}.asset_index must reference an entry in assets")
+        if expense.credit_card_index is not None and not (
+            0 <= expense.credit_card_index < len(payload.credit_cards)
+        ):
+            raise DomainError(
+                f"{path}.credit_card_index must reference an entry in credit_cards"
+            )
         if expense.external_ref is not None:
             _text(expense.external_ref, f"{path}.external_ref", 120)
             ref_key = (expense.source, expense.external_ref.strip())
@@ -2073,6 +2370,86 @@ def _validate_import_payload(payload: ExportPayload) -> None:
                 r"[0-9]{4}", expense.credit_card_last4, re.ASCII
             ):
                 raise DomainError(f"{path}.credit_card_last4 must contain four ASCII digits")
+
+    for cc_index, card in enumerate(payload.credit_cards):
+        path = f"credit_cards[{cc_index}]"
+        _text(card.name, f"{path}.name", 120)
+        _text(card.issuer, f"{path}.issuer", 80, required=False)
+        if card.last4 is not None and not re.fullmatch(
+            r"[0-9]{4}", card.last4, re.ASCII
+        ):
+            raise DomainError(f"{path}.last4 must contain four ASCII digits")
+        _text(card.owner, f"{path}.owner", MAX_OWNER_NAME_LENGTH, required=False)
+        if card.credit_limit_paise is not None:
+            _non_negative(card.credit_limit_paise, f"{path}.credit_limit_paise")
+            if card.credit_limit_paise > INT64_MAX:
+                raise DomainError(f"{path}.credit_limit_paise is too large")
+        if card.statement_day is not None and not 1 <= card.statement_day <= 31:
+            raise DomainError(f"{path}.statement_day must be between 1 and 31")
+        if not 1 <= card.due_day <= 31:
+            raise DomainError(f"{path}.due_day must be between 1 and 31")
+        _non_negative(card.annual_fee_paise, f"{path}.annual_fee_paise")
+        if card.annual_fee_paise > INT64_MAX:
+            raise DomainError(f"{path}.annual_fee_paise is too large")
+        if card.fee_waiver_spend_paise is not None:
+            _non_negative(card.fee_waiver_spend_paise, f"{path}.fee_waiver_spend_paise")
+            if card.fee_waiver_spend_paise > INT64_MAX:
+                raise DomainError(f"{path}.fee_waiver_spend_paise is too large")
+        if card.fee_renewal_month is not None and not 1 <= card.fee_renewal_month <= 12:
+            raise DomainError(f"{path}.fee_renewal_month must be between 1 and 12")
+        _text(card.notes, f"{path}.notes", 500, required=False)
+        if card.status not in _CREDIT_CARD_STATUSES:
+            raise DomainError(f"{path}.status: must be active or closed")
+
+    seen_bill_keys: set[tuple[int, str]] = set()
+    for b_index, bill in enumerate(payload.credit_card_bills):
+        path = f"credit_card_bills[{b_index}]"
+        if not 0 <= bill.credit_card_index < len(payload.credit_cards):
+            raise DomainError(
+                f"{path}.credit_card_index must reference an entry in credit_cards"
+            )
+        _month_value(bill.billing_month, f"{path}.billing_month")
+        bill_key = (bill.credit_card_index, bill.billing_month)
+        if bill_key in seen_bill_keys:
+            raise DomainError(
+                f"{path}: duplicate credit card bill for card "
+                f"{bill.credit_card_index} / {bill.billing_month}"
+            )
+        seen_bill_keys.add(bill_key)
+        for field in ("statement_amount_paise", "paid_amount_paise"):
+            value = getattr(bill, field)
+            _non_negative(value, f"{path}.{field}")
+            if value > INT64_MAX:
+                raise DomainError(f"{path}.{field} is too large")
+        if bill.paid_from_asset_index is not None:
+            if not 0 <= bill.paid_from_asset_index < len(payload.assets):
+                raise DomainError(
+                    f"{path}.paid_from_asset_index must reference an entry in assets"
+                )
+            if (
+                payload.assets[bill.paid_from_asset_index].category
+                not in _BILL_PAID_FROM_CATEGORIES
+            ):
+                raise DomainError(
+                    f"{path}.paid_from_asset_index must reference a bank or cash asset"
+                )
+        if bill.status not in _BILL_STATUSES:
+            raise DomainError(f"{path}.status: must be unpaid, partial or paid")
+        _text(bill.paid_via_app, f"{path}.paid_via_app", 80, required=False)
+        _text(bill.note, f"{path}.note", 500, required=False)
+        split_amounts: list[int] = []
+        for s_index, split in enumerate(bill.splits):
+            s_path = f"{path}.splits[{s_index}]"
+            _text(split.member_label, f"{s_path}.member_label", 80)
+            _positive(split.amount_paise, f"{s_path}.amount_paise")
+            if split.amount_paise > INT64_MAX:
+                raise DomainError(f"{s_path}.amount_paise is too large")
+            _text(split.note, f"{s_path}.note", 200, required=False)
+            split_amounts.append(split.amount_paise)
+        try:
+            compute_own_pocket_paise(bill.statement_amount_paise, split_amounts)
+        except ValueError as exc:
+            raise DomainError(f"{path}: {exc}") from exc
 
     for a_index, activity in enumerate(payload.activity):
         path = f"activity[{a_index}]"
@@ -2178,11 +2555,20 @@ async def _lock_household_entities(session: AsyncSession, household_id: int) -> 
         select(InsurancePolicy.id)
         .where(InsurancePolicy.household_id == household_id)
         .with_for_update(),
+        select(CreditCard.id).where(CreditCard.household_id == household_id).with_for_update(),
+        select(CreditCardBill.id)
+        .where(CreditCardBill.household_id == household_id)
+        .with_for_update(),
     ):
         (await session.execute(statement)).scalars().all()
 
 
-async def _delete_household_ledger(session: AsyncSession, household_id: int) -> None:
+async def _delete_household_ledger(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    preserve_credit_card_ids: set[int] | None = None,
+) -> None:
     """Delete all household ledger rows in FK-safe order (auth data is untouched)."""
     asset_ids = select(Asset.id).where(Asset.household_id == household_id)
     loan_ids = select(Loan.id).where(Loan.household_id == household_id)
@@ -2193,6 +2579,19 @@ async def _delete_household_ledger(session: AsyncSession, household_id: int) -> 
     await session.execute(
         delete(ExpenseCategory).where(ExpenseCategory.household_id == household_id)
     )
+    # Bills/splits are never preserved on replace; preserved legacy cards keep no old bills.
+    bill_ids = select(CreditCardBill.id).where(CreditCardBill.household_id == household_id)
+    await session.execute(
+        delete(CreditCardBillSplit).where(CreditCardBillSplit.bill_id.in_(bill_ids))
+    )
+    await session.execute(
+        delete(CreditCardBill).where(CreditCardBill.household_id == household_id)
+    )
+    preserved_ids = sorted(preserve_credit_card_ids or set())
+    card_delete = delete(CreditCard).where(CreditCard.household_id == household_id)
+    if preserved_ids:
+        card_delete = card_delete.where(CreditCard.id.not_in(preserved_ids))
+    await session.execute(card_delete)
     await session.execute(
         delete(EntityDocument).where(EntityDocument.household_id == household_id)
     )
@@ -2312,44 +2711,94 @@ async def import_payload(
     if household is None:
         raise NotFoundError("household not found")
 
-    credit_cards_by_reference: dict[tuple[str, str, str], list[CreditCard]] = {}
-    if any(expense.credit_card_name is not None for expense in payload.expenses):
-        cards = (
+    # New exports include credit_cards/credit_card_bills and reference cards portably by
+    # index. Older backups omit credit_cards: in replace mode all bills/splits are still
+    # deleted, and only existing cards actually referenced by the legacy backup's expenses
+    # are kept so those restored expenses still resolve.
+    legacy_replace = mode == "replace" and "credit_cards" not in payload.model_fields_set
+    payload_card_references: dict[tuple[str, str, str], list[int]] = {}
+    for card_index, payload_card in enumerate(payload.credit_cards):
+        reference = _credit_card_reference_key(
+            payload_card.name, payload_card.issuer, payload_card.last4
+        )
+        payload_card_references.setdefault(reference, []).append(card_index)
+
+    needs_legacy_card_refs = any(
+        expense.credit_card_index is None and expense.credit_card_name is not None
+        for expense in payload.expenses
+    )
+    existing_card_references: dict[tuple[str, str, str], list[CreditCard]] = {}
+    if needs_legacy_card_refs and (mode == "merge" or legacy_replace):
+        existing_cards = (
             await session.execute(
                 select(CreditCard).where(CreditCard.household_id == household_id)
             )
         ).scalars().all()
-        for card in cards:
-            reference = _credit_card_reference_key(card.name, card.issuer, card.last4)
-            credit_cards_by_reference.setdefault(reference, []).append(card)
-        missing_cards: set[str] = set()
-        ambiguous_cards: set[str] = set()
-        for expense in payload.expenses:
-            if expense.credit_card_name is None:
-                continue
+        for existing_card in existing_cards:
             reference = _credit_card_reference_key(
-                expense.credit_card_name,
-                expense.credit_card_issuer,
-                expense.credit_card_last4,
+                existing_card.name, existing_card.issuer, existing_card.last4
             )
-            matches = credit_cards_by_reference.get(reference, [])
-            display = expense.credit_card_name
-            if expense.credit_card_last4:
-                display += f" ••••{expense.credit_card_last4}"
-            if not matches:
-                missing_cards.add(display)
-            elif len(matches) > 1:
-                ambiguous_cards.add(display)
-        if missing_cards:
-            raise DomainError(
-                "expenses reference credit card(s) not found in this household: "
-                + ", ".join(sorted(missing_cards)[:8])
-            )
-        if ambiguous_cards:
-            raise DomainError(
-                "expenses reference ambiguous credit card(s); add a unique issuer or last4: "
-                + ", ".join(sorted(ambiguous_cards)[:8])
-            )
+            existing_card_references.setdefault(reference, []).append(existing_card)
+
+    expense_credit_card_targets: list[tuple[str, int] | None] = [
+        None for _ in payload.expenses
+    ]
+    missing_cards: set[str] = set()
+    ambiguous_cards: set[str] = set()
+    for e_index, expense in enumerate(payload.expenses):
+        if expense.credit_card_index is not None:
+            if not 0 <= expense.credit_card_index < len(payload.credit_cards):
+                raise DomainError(
+                    f"expenses[{e_index}].credit_card_index must reference "
+                    "an entry in credit_cards"
+                )
+            expense_credit_card_targets[e_index] = ("payload", expense.credit_card_index)
+            continue
+        if expense.credit_card_name is None:
+            continue
+        reference = _credit_card_reference_key(
+            expense.credit_card_name,
+            expense.credit_card_issuer,
+            expense.credit_card_last4,
+        )
+        payload_matches = [
+            ("payload", card_index)
+            for card_index in payload_card_references.get(reference, [])
+        ]
+        existing_matches = [
+            ("existing", card.id)
+            for card in existing_card_references.get(reference, [])
+        ]
+        if mode == "replace":
+            matches = existing_matches if legacy_replace else payload_matches
+        else:
+            # Preserve legacy merge behavior: resolve against existing household cards
+            # first; fall back to cards carried by the backup when none exist yet.
+            matches = existing_matches or payload_matches
+        display = expense.credit_card_name
+        if expense.credit_card_last4:
+            display += f" ••••{expense.credit_card_last4}"
+        if not matches:
+            missing_cards.add(display)
+        elif len(matches) > 1:
+            ambiguous_cards.add(display)
+        else:
+            expense_credit_card_targets[e_index] = matches[0]
+    if missing_cards:
+        raise DomainError(
+            "expenses reference credit card(s) not found in this household: "
+            + ", ".join(sorted(missing_cards)[:8])
+        )
+    if ambiguous_cards:
+        raise DomainError(
+            "expenses reference ambiguous credit card(s); add a unique issuer or last4: "
+            + ", ".join(sorted(ambiguous_cards)[:8])
+        )
+    preserved_legacy_card_ids: set[int] = set()
+    if legacy_replace:
+        for target in expense_credit_card_targets:
+            if target is not None and target[0] == "existing":
+                preserved_legacy_card_ids.add(target[1])
 
     existing_owners = (
         (
@@ -2532,6 +2981,16 @@ async def import_payload(
         policy.owner = canonical_owner(policy.owner, f"insurance_policies[{p_index}].owner")
         prepared_policies.append(policy)
 
+    # Credit cards: owner names are canonicalized; statement passwords are never imported.
+    prepared_cards: list[ExportCreditCard] = []
+    for cc_index, prepared_card in enumerate(payload.credit_cards):
+        if not prepared_card.name.strip():
+            raise DomainError(f"credit_cards[{cc_index}].name: name is required")
+        prepared_card.owner = canonical_owner(
+            prepared_card.owner, f"credit_cards[{cc_index}].owner"
+        )
+        prepared_cards.append(prepared_card)
+
     # Validate income & snapshots uniqueness.
     seen_income: set[tuple[str, str]] = set()
     for i_index, income_item in enumerate(payload.income):
@@ -2613,7 +3072,11 @@ async def import_payload(
                     session, household_id, uploads_dir=resolved_uploads_dir
                 )
             )
-            await _delete_household_ledger(session, household_id)
+            await _delete_household_ledger(
+                session,
+                household_id,
+                preserve_credit_card_ids=preserved_legacy_card_ids,
+            )
             household.name = payload.household.name.strip()
             household.timezone = payload.household.timezone.strip() or "Asia/Kolkata"
             household.financial_year_start_month = payload.household.financial_year_start_month
@@ -2769,6 +3232,67 @@ async def import_payload(
                     )
                 )
                 _row_count(imported, "investment_transactions")
+
+        # Credit cards and monthly bills (after assets so paid_from_asset_index resolves).
+        credit_card_ids_by_index: dict[int, int] = {}
+        for cc_index, card in enumerate(prepared_cards):
+            orm_card = CreditCard(
+                household_id=household_id,
+                name=card.name.strip(),
+                issuer=card.issuer.strip() if card.issuer and card.issuer.strip() else None,
+                last4=card.last4,
+                owner=card.owner,
+                credit_limit_paise=card.credit_limit_paise,
+                statement_day=card.statement_day,
+                due_day=card.due_day,
+                annual_fee_paise=card.annual_fee_paise,
+                fee_waiver_spend_paise=card.fee_waiver_spend_paise,
+                fee_renewal_month=card.fee_renewal_month,
+                statement_password_enc=None,
+                notes=card.notes.strip() if card.notes and card.notes.strip() else None,
+                status=card.status,
+            )
+            session.add(orm_card)
+            await session.flush()
+            credit_card_ids_by_index[cc_index] = orm_card.id
+            _row_count(imported, "credit_cards")
+        for bill in payload.credit_card_bills:
+            orm_bill = CreditCardBill(
+                household_id=household_id,
+                credit_card_id=credit_card_ids_by_index[bill.credit_card_index],
+                billing_month=bill.billing_month,
+                statement_date=bill.statement_date,
+                due_date=bill.due_date,
+                statement_amount_paise=bill.statement_amount_paise,
+                paid_amount_paise=bill.paid_amount_paise,
+                paid_on=bill.paid_on,
+                paid_via_app=(
+                    bill.paid_via_app.strip()
+                    if bill.paid_via_app and bill.paid_via_app.strip()
+                    else None
+                ),
+                paid_from_asset_id=(
+                    asset_ids_by_index[bill.paid_from_asset_index]
+                    if bill.paid_from_asset_index is not None
+                    else None
+                ),
+                status=bill.status,
+                note=bill.note.strip() if bill.note and bill.note.strip() else None,
+            )
+            session.add(orm_bill)
+            await session.flush()
+            _row_count(imported, "credit_card_bills")
+            for split in bill.splits:
+                session.add(
+                    CreditCardBillSplit(
+                        bill_id=orm_bill.id,
+                        member_label=split.member_label.strip(),
+                        amount_paise=split.amount_paise,
+                        reimbursed=split.reimbursed,
+                        note=split.note.strip() if split.note and split.note.strip() else None,
+                    )
+                )
+                _row_count(imported, "credit_card_bill_splits")
 
         # Loans, schedules and payments
         for l_index, loan in enumerate(prepared_loans):
@@ -2964,7 +3488,7 @@ async def import_payload(
         await session.flush()
         for category_key, category_row in pending_expense_categories:
             expense_category_ids[category_key] = category_row.id
-        for expense_item in payload.expenses:
+        for e_index, expense_item in enumerate(payload.expenses):
             external_ref = (
                 expense_item.external_ref.strip()
                 if expense_item.external_ref is not None
@@ -2976,6 +3500,13 @@ async def import_payload(
             ) in existing_expense_refs:
                 _row_count(skipped, "expenses")
                 continue
+            card_target = expense_credit_card_targets[e_index]
+            if card_target is None:
+                credit_card_id = None
+            elif card_target[0] == "payload":
+                credit_card_id = credit_card_ids_by_index[card_target[1]]
+            else:
+                credit_card_id = card_target[1]
             session.add(
                 Expense(
                     household_id=household_id,
@@ -2994,17 +3525,7 @@ async def import_payload(
                         if expense_item.asset_index is not None
                         else None
                     ),
-                    credit_card_id=(
-                        credit_cards_by_reference[
-                            _credit_card_reference_key(
-                                expense_item.credit_card_name,
-                                expense_item.credit_card_issuer,
-                                expense_item.credit_card_last4,
-                            )
-                        ][0].id
-                        if expense_item.credit_card_name is not None
-                        else None
-                    ),
+                    credit_card_id=credit_card_id,
                     note=expense_item.note,
                     source=expense_item.source,
                     external_ref=external_ref,

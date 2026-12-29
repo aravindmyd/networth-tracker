@@ -289,6 +289,8 @@ async def test_export_json_and_csv(client, session):
     assert backup["goals"][0]["links"] == [
         {"link_type": "asset", "asset_index": 0, "category": None, "allocation_pct": 50}
     ]
+    assert backup["credit_cards"] == []
+    assert backup["credit_card_bills"] == []
     assert "metal_rate" not in backup
     assert backup["activity"]
     assert set(backup) == {
@@ -306,6 +308,8 @@ async def test_export_json_and_csv(client, session):
         "goals",
         "expense_categories",
         "expenses",
+        "credit_cards",
+        "credit_card_bills",
         "activity",
     }
     assert set(backup["household"]) == {
@@ -319,6 +323,23 @@ async def test_export_json_and_csv(client, session):
     for secret_word in ("password_hash", "wt_session", "wt_csrf", "agent_tokens"):
         assert secret_word not in serialized
 
+    assert CSV_EXPORT_MODULES == (
+        "assets",
+        "valuations",
+        "loans",
+        "loan_payments",
+        "insurance",
+        "premiums",
+        "income",
+        "expenses",
+        "credit_cards",
+        "credit_card_bills",
+        "business_transactions",
+        "investment_transactions",
+        "snapshots",
+        "owners",
+        "custom_views",
+    )
     for module in CSV_EXPORT_MODULES:
         csv_response = await client.get(f"/api/v1/export/{module}.csv")
         assert csv_response.status_code == 200, (module, csv_response.text)
