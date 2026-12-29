@@ -1297,6 +1297,7 @@ class ExportCreditCard(TransferModel):
     fee_renewal_month: int | None = None
     notes: str | None = None
     status: str = "active"
+    closed_on: date | None = None
 
 
 class ExportCreditCardBill(TransferModel):
@@ -1571,6 +1572,7 @@ class CreditCardOut(BaseModel):
     has_statement_password: bool
     notes: str | None = None
     status: str
+    closed_on: date | None = None
     created_at: datetime
 
 

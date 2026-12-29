@@ -289,6 +289,7 @@ async def test_export_json_and_csv_include_cards_bills_expenses_without_secrets(
         "fee_renewal_month": 3,
         "notes": "Primary rewards card",
         "status": "active",
+        "closed_on": None,
     }
     assert "statement_password" not in json.dumps(backup)
     assert "statement_password_enc" not in json.dumps(backup)

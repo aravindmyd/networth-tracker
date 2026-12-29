@@ -1169,7 +1169,7 @@ Full column tables, formats, limits and examples are in
 JSON exports/imports and the full-backup `backup.json` also carry `goals`,
 `expense_categories`/`expenses` (portable asset/card references) and `credit_cards`/
 `credit_card_bills` (portable card/asset indexes, split labels/amounts/reimbursed flags and
-notes; encrypted/plaintext statement passwords are never exported). Replace mode deletes
+notes, plus optional `closed_on` on cards; encrypted/plaintext statement passwords are never exported). Replace mode deletes
 expense and card bill split/bill/card rows in FK-safe order before assets; older backups
 missing these top-level fields remain importable, and legacy replace keeps only existing
 cards actually referenced by legacy expenses (all old bills/splits and unreferenced cards are

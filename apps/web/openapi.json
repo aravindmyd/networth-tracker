@@ -2069,6 +2069,18 @@
             "title": "Annual Fee Paise",
             "type": "integer"
           },
+          "closed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed On"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -4169,6 +4181,18 @@
             "default": 0,
             "title": "Annual Fee Paise",
             "type": "integer"
+          },
+          "closed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed On"
           },
           "credit_limit_paise": {
             "anyOf": [

@@ -53,6 +53,7 @@ import {
   StatCard,
   Tabs,
 } from '../components/ui';
+import { expenseCreditCardOptions } from '../creditCards';
 import {
   EXPENSE_BUCKET_OPTIONS,
   EXPENSE_PAYMENT_OPTIONS,
@@ -2160,7 +2161,7 @@ export default function ExpensesPage() {
                   }
                 >
                   <option value="">No specific card</option>
-                  {cards.map((card) => (
+                  {expenseCreditCardOptions(cards, draft.credit_card_id).map((card) => (
                     <option key={card.id} value={card.id}>
                       {card.name}
                       {card.last4 ? ` · ••${card.last4}` : ''}

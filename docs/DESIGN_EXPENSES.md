@@ -22,7 +22,7 @@ Provide a native **Expenses & Money Flow** module inside Wealth Tracker so house
 1. **Loan payments, investments, and insurance premiums** recorded natively in Wealth Tracker always come from their authoritative ledgers.
 2. When importing historical expenses from another tracker/CSV, any category mapped to `loan` or `investment` can be flagged `excluded` so overlapping months never double-count against native Wealth Tracker entries.
 3. **Optional credit card tagging (no forced reconciliation):**
-   - When logging an expense, users can select `payment_method='credit_card'` and optionally choose a card from Credit Cards (`#299`). This is completely optional and never required.
+   - When logging an expense, users can select `payment_method='credit_card'` and optionally choose a card from Credit Cards (`#299`). This is completely optional and never required. New expenses only offer active cards; editing a historical expense linked to a closed card keeps that one closed option marked `(closed)` so saving does not clear the existing link.
    - Paying a monthly credit card bill is a **balance transfer**, never counted as an expense in Money Flow.
 4. **Transfers between own bank/cash accounts** are excluded from Spent.
 
