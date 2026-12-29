@@ -369,10 +369,13 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
   `ConfirmPanel` contract with the `.document-confirm` layout class. Inside a `Sheet`, the
   confirmation consumes Escape (including while busy) so the parent sheet never closes from a
   confirmation keypress.
-- `Sheet` is reserved for blocking multi-step flows and focused record forms (Add/Edit sheets,
-  Record payment, transaction form, image preview and navigation sheets), not simple
-  confirmations. Typed `REPLACE`/`replace` confirmations and the sale acknowledgement checkbox
-  stay inside their blocking form flows.
+- `Sheet` is reserved for blocking multi-step flows, focused record forms (Add/Edit sheets,
+  Record payment, transaction form, image preview and navigation sheets) and the Credit cards
+  close/delete confirmations, not simple inline confirmations elsewhere. Typed
+  `REPLACE`/`replace` confirmations and the sale acknowledgement checkbox stay inside their
+  blocking form flows. Credit cards close/delete confirmations use the default `Sheet` modal
+  variant (centered desktop overlay, mobile bottom sheet) with heading focus, focus trap, busy
+  lock and focus restoration instead of an inline `ConfirmPanel` at the page top.
 - Dates: `formatShortDate` (`29 Jan 2027`) for tables, cards, due-date labels and reminders;
   `formatDate` (`29/01/2027`) for detail metadata, rate history rows and inline confirmation or
   notice prose; `formatDateTime` for timestamps and the activity timeline; ISO `YYYY-MM-DD`
@@ -424,7 +427,7 @@ Used in the existing asset edit panel on Asset detail and Business detail (same 
   - `StatCard` (`.stat-card`): Top-aligned (`align-items: flex-start`) so sibling titles, values, and icon boxes share one horizontal baseline regardless of optional hint lines. Hero Net worth card uses centered alignment.
   - `Card` / `Panel` (`.card`, `.panel`): Use `--radius`, `--card-pad-y`, `--card-pad-x`, and `--border` tokens.
   - `Sheet` / `FormPanel`: Side sheet on desktop, full-height sheet on mobile, sticky action footer.
-  - `ConfirmPanel`: Single inline confirmation pattern with Escape cancellation and focus restoration (guarded by `tests/copyConsistency.test.mjs`).
+  - `ConfirmPanel`: Single inline confirmation pattern with Escape cancellation and focus restoration (guarded by `tests/copyConsistency.test.mjs`). Credit cards close/delete confirmations use the modal `Sheet` variant instead.
   - `Table` (`.data-table`): Keep `<td>` as `display: table-cell` (never `display: flex` on `.cell-actions`) so row borders stay aligned across all columns.
   - `Tabs` (`.tabs`, pill variant), `EmptyState`, and `Notice` / `ErrorNote`.
 - **Icon tone convention:** Neutral metrics and active counts use `blue`; liabilities, outstanding balances, losses, and overdue items use `red`; positive gains, returns, and healthy statuses use `green`.

@@ -596,6 +596,8 @@ export function Sheet({
   bodyRef,
   closeDisabled = false,
   initialFocus = 'default',
+  headerActions,
+  className,
 }: {
   open: boolean;
   title: string;
@@ -618,6 +620,10 @@ export function Sheet({
   closeDisabled?: boolean;
   /** Move focus to the dialog heading instead of the first field/close button. */
   initialFocus?: 'default' | 'heading';
+  /** Optional actions rendered in the dialog header beside the close button. */
+  headerActions?: ReactNode;
+  /** Extra class on the dialog surface. */
+  className?: string;
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -730,7 +736,7 @@ export function Sheet({
     >
       <div
         ref={sheetRef}
-        className={`sheet${side ? ' sheet-side' : ''}${stats ? ' sheet-stats' : ''}${size === 'wide' ? ' sheet-wide' : ''}`}
+        className={`sheet${side ? ' sheet-side' : ''}${stats ? ' sheet-stats' : ''}${size === 'wide' ? ' sheet-wide' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -748,16 +754,19 @@ export function Sheet({
             </h2>
             {subtitle && <div className="sheet-head-subtitle">{subtitle}</div>}
           </div>
-          <button
-            ref={closeRef}
-            type="button"
-            className="sheet-close"
-            aria-label="Close dialog"
-            disabled={busy || closeDisabled}
-            onClick={requestClose}
-          >
-            <IconClose size={18} />
-          </button>
+          <div className="sheet-head-actions">
+            {headerActions}
+            <button
+              ref={closeRef}
+              type="button"
+              className="sheet-close"
+              aria-label="Close dialog"
+              disabled={busy || closeDisabled}
+              onClick={requestClose}
+            >
+              <IconClose size={18} />
+            </button>
+          </div>
         </div>
         {side ? (
           <>
