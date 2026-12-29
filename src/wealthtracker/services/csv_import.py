@@ -201,6 +201,7 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "fee_renewal_month",
         "notes",
         "status",
+        "closed_on",
     ],
     "credit_card_bills": [
         "card_name",
@@ -1002,6 +1003,9 @@ def _prepare_credit_card(
     status = _optional_text(raw, "status") or "active"
     if status not in _CARD_STATUSES:
         problems.append(("status", "must be one of: active, closed"))
+    closed_on = _parse_date(raw, "closed_on", problems)
+    if closed_on is not None and status != "closed":
+        problems.append(("closed_on", "only closed cards can set closed_on"))
     if problems:
         return None, problems
     try:
@@ -1021,7 +1025,7 @@ def _prepare_credit_card(
         )
     except ValidationError as exc:
         return None, _validation_problems(exc)
-    return {"payload": payload}, []
+    return {"payload": payload, "closed_on": closed_on}, []
 
 
 def _prepare_credit_card_bill(
@@ -2156,7 +2160,15 @@ async def _apply_row(
                     "name",
                     f"credit card {_short(card_payload.name)!r} already exists in this household",
                 )
-            await credit_cards_service.add_imported_card(session, household_id, card_payload)
+            closed_on = prepared.get("closed_on")
+            if closed_on is None and card_payload.status == "closed":
+                closed_on = business_today()
+            await credit_cards_service.add_imported_card(
+                session,
+                household_id,
+                card_payload,
+                closed_on=closed_on,
+            )
         elif module == "credit_card_bills":
             card = await _resolve_unique_named(
                 session,

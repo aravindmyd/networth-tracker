@@ -3,8 +3,16 @@ import test from 'node:test';
 import {
   CREDIT_CARD_ISSUERS,
   OTHER_ISSUER_OPTION,
+  billDueUrgency,
+  billStatusSortRank,
+  cardSpendingStats,
+  cardStatusDisplayLabel,
   defaultCardOwner,
+  expenseCreditCardOptions,
   isPresetIssuer,
+  sortCreditCardBillRows,
+  sortCreditCards,
+  toggleSort,
 } from '../src/creditCards.ts';
 
 test('CREDIT_CARD_ISSUERS includes expected banks without duplicates', () => {
@@ -70,4 +78,312 @@ test('defaultCardOwner falls back to defaultOwnerName then first active owner', 
   assert.equal(defaultCardOwner(owners, null, ''), 'Priya');
   assert.equal(defaultCardOwner([{ name: 'Only Inactive', active: false }], 'Only Inactive'), '');
   assert.equal(defaultCardOwner([], 'Aravind', 'Priya'), '');
+});
+
+function makeCard(overrides = {}) {
+  return {
+    id: 1,
+    household_id: 1,
+    name: 'Alpha',
+    issuer: 'Example Bank',
+    last4: null,
+    owner: null,
+    credit_limit_paise: null,
+    statement_day: 5,
+    due_day: 15,
+    annual_fee_paise: 0,
+    fee_waiver_spend_paise: null,
+    fee_renewal_month: null,
+    has_statement_password: false,
+    notes: null,
+    status: 'active',
+    closed_on: null,
+    created_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeBill(overrides = {}) {
+  return {
+    id: 1,
+    household_id: 1,
+    credit_card_id: 1,
+    billing_month: '2026-12',
+    statement_date: '2026-12-05',
+    due_date: '2026-12-20',
+    statement_amount_paise: 10000,
+    paid_amount_paise: 0,
+    paid_on: null,
+    paid_via_app: null,
+    paid_from_asset_id: null,
+    status: 'unpaid',
+    note: null,
+    own_pocket_paise: 10000,
+    splits: [],
+    created_at: '2026-12-05T00:00:00Z',
+    ...overrides,
+  };
+}
+
+test('toggleSort toggles direction for the active column and starts ascending otherwise', () => {
+  assert.deepEqual(toggleSort(null, 'card'), { key: 'card', direction: 'asc' });
+  assert.deepEqual(toggleSort({ key: 'card', direction: 'asc' }, 'card'), {
+    key: 'card',
+    direction: 'desc',
+  });
+  assert.deepEqual(toggleSort({ key: 'card', direction: 'desc' }, 'due'), {
+    key: 'due',
+    direction: 'asc',
+  });
+});
+
+test('billDueUrgency marks unpaid and partial bills urgent below 7 days and never paid bills', () => {
+  assert.deepEqual(billDueUrgency(makeBill({ status: 'unpaid' }), 6), {
+    days: 6,
+    label: 'Due in 6 days',
+    overdue: false,
+    urgent: true,
+  });
+  assert.equal(billDueUrgency(makeBill({ status: 'unpaid' }), 7).urgent, false);
+  assert.equal(billDueUrgency(makeBill({ status: 'partial' }), 0).urgent, true);
+  assert.equal(billDueUrgency(makeBill({ status: 'partial' }), 0).label, 'Due today');
+  assert.deepEqual(billDueUrgency(makeBill({ status: 'unpaid' }), -2), {
+    days: -2,
+    label: 'Overdue by 2 days',
+    overdue: true,
+    urgent: true,
+  });
+  assert.deepEqual(billDueUrgency(makeBill({ status: 'paid' }), 1), {
+    days: 1,
+    label: null,
+    overdue: false,
+    urgent: false,
+  });
+  assert.deepEqual(billDueUrgency(makeBill({ status: 'paid' }), -4), {
+    days: -4,
+    label: null,
+    overdue: false,
+    urgent: false,
+  });
+  assert.deepEqual(billDueUrgency(makeBill({ status: 'unpaid' }), null), {
+    days: null,
+    label: null,
+    overdue: false,
+    urgent: false,
+  });
+});
+
+test('billStatusSortRank follows displayed status order without marking paid bills overdue', () => {
+  assert.equal(billStatusSortRank(null), 4);
+  assert.equal(billStatusSortRank(makeBill({ status: 'paid' }), -2), 3);
+  assert.equal(billStatusSortRank(makeBill({ status: 'unpaid' }), -1), 0);
+  assert.equal(billStatusSortRank(makeBill({ status: 'partial' }), -1), 0);
+  assert.equal(billStatusSortRank(makeBill({ status: 'partial' }), 3), 1);
+  assert.equal(billStatusSortRank(makeBill({ status: 'unpaid' }), 3), 2);
+  assert.equal(billStatusSortRank(makeBill({ status: 'unpaid' }), 7), 2);
+});
+
+test('sortCreditCardBillRows preserves default unpaid-first order until a header is chosen', () => {
+  const cards = [
+    makeCard({ id: 1, name: 'Alpha', due_day: 20 }),
+    makeCard({ id: 2, name: 'Bravo', due_day: 5 }),
+    makeCard({ id: 3, name: 'Charlie', due_day: 25 }),
+    makeCard({ id: 4, name: 'Delta', due_day: 15 }),
+  ];
+  const rows = [
+    { card: cards[0], bill: makeBill({ id: 1, credit_card_id: 1, due_date: '2099-01-10', statement_date: '2098-12-20', status: 'unpaid' }) },
+    { card: cards[1], bill: makeBill({ id: 2, credit_card_id: 2, due_date: '2000-01-05', statement_date: '1999-12-10', status: 'partial' }) },
+    { card: cards[2], bill: makeBill({ id: 3, credit_card_id: 3, due_date: '2099-01-01', statement_date: '2099-01-01', status: 'paid' }) },
+    { card: cards[3], bill: null },
+  ];
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, null, '2026-12').map((row) => row.card.name),
+    ['Bravo', 'Alpha', 'Delta', 'Charlie'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'card', direction: 'asc' }).map((row) => row.card.name),
+    ['Alpha', 'Bravo', 'Charlie', 'Delta'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'card', direction: 'desc' }).map((row) => row.card.name),
+    ['Delta', 'Charlie', 'Bravo', 'Alpha'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'statement', direction: 'asc' }).map((row) => row.card.name),
+    ['Bravo', 'Alpha', 'Charlie', 'Delta'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'statement', direction: 'desc' }).map((row) => row.card.name),
+    ['Charlie', 'Alpha', 'Bravo', 'Delta'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'due', direction: 'asc' }, '2026-12').map((row) => row.card.name),
+    ['Bravo', 'Delta', 'Charlie', 'Alpha'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'due', direction: 'desc' }, '2026-12').map((row) => row.card.name),
+    ['Alpha', 'Charlie', 'Delta', 'Bravo'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'status', direction: 'asc' }).map((row) => row.card.name),
+    ['Bravo', 'Alpha', 'Charlie', 'Delta'],
+  );
+  assert.deepEqual(
+    sortCreditCardBillRows(rows, { key: 'status', direction: 'desc' }).map((row) => row.card.name),
+    ['Delta', 'Charlie', 'Alpha', 'Bravo'],
+  );
+});
+
+test('sortCreditCards sorts by card name, statement/due day and status', () => {
+  const cards = [
+    makeCard({ id: 1, name: 'Alpha', statement_day: 20, due_day: 5, status: 'active' }),
+    makeCard({ id: 2, name: 'Bravo', statement_day: null, due_day: 10, status: 'closed' }),
+    makeCard({ id: 3, name: 'Charlie', statement_day: 5, due_day: 25, status: 'active' }),
+  ];
+  assert.deepEqual(sortCreditCards(cards, null).map((card) => card.name), [
+    'Alpha',
+    'Bravo',
+    'Charlie',
+  ]);
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'card', direction: 'desc' }).map((card) => card.name),
+    ['Charlie', 'Bravo', 'Alpha'],
+  );
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'billingDays', direction: 'asc' }).map((card) => card.name),
+    ['Charlie', 'Alpha', 'Bravo'],
+  );
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'billingDays', direction: 'desc' }).map((card) => card.name),
+    ['Alpha', 'Charlie', 'Bravo'],
+  );
+});
+
+test('sortCreditCards status ascending puts active cards before closed cards', () => {
+  const cards = [
+    makeCard({ id: 1, name: 'Alpha', status: 'closed' }),
+    makeCard({ id: 2, name: 'Bravo', status: 'active' }),
+    makeCard({ id: 3, name: 'Charlie', status: 'active' }),
+  ];
+  // Closed card status rank is 1; active rank is 0.
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'status', direction: 'asc' }).map((card) => card.name),
+    ['Bravo', 'Charlie', 'Alpha'],
+  );
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'status', direction: 'desc' }).map((card) => card.name),
+    ['Alpha', 'Charlie', 'Bravo'],
+  );
+});
+
+test('expenseCreditCardOptions keeps active cards and only the currently linked closed card', () => {
+  const cards = [
+    makeCard({ id: 1, name: 'Active One', status: 'active' }),
+    makeCard({ id: 2, name: 'Closed One', status: 'closed' }),
+    makeCard({ id: 3, name: 'Closed Two', status: 'closed' }),
+    makeCard({ id: 4, name: 'Active Two', status: 'active' }),
+  ];
+  assert.deepEqual(
+    expenseCreditCardOptions(cards, '').map((card) => card.name),
+    ['Active One', 'Active Two'],
+  );
+  assert.deepEqual(
+    expenseCreditCardOptions(cards, null).map((card) => card.name),
+    ['Active One', 'Active Two'],
+  );
+  assert.deepEqual(
+    expenseCreditCardOptions(cards, '2').map((card) => card.name),
+    ['Active One', 'Closed One', 'Active Two'],
+  );
+  assert.deepEqual(
+    expenseCreditCardOptions(cards, 3).map((card) => card.name),
+    ['Active One', 'Closed Two', 'Active Two'],
+  );
+  assert.deepEqual(
+    expenseCreditCardOptions(cards, 'not-a-number').map((card) => card.name),
+    ['Active One', 'Active Two'],
+  );
+  assert.deepEqual(
+    expenseCreditCardOptions(cards, 4).map((card) => card.name),
+    ['Active One', 'Active Two'],
+  );
+});
+
+test('cardStatusDisplayLabel includes the closed date when present', () => {
+  assert.equal(cardStatusDisplayLabel({ status: 'active', closed_on: null }), 'Active');
+  assert.equal(
+    cardStatusDisplayLabel({ status: 'closed', closed_on: '2026-12-29' }),
+    'Closed 29 Dec 2026',
+  );
+  assert.equal(cardStatusDisplayLabel({ status: 'closed', closed_on: null }), 'Closed');
+});
+
+test('cardSpendingStats aggregates total, YTD, selected month, paid and outstanding amounts', () => {
+  const bills = [
+    makeBill({
+      id: 1,
+      billing_month: '2025-12',
+      statement_date: '2025-12-05',
+      due_date: '2025-12-20',
+      statement_amount_paise: 5000,
+      paid_amount_paise: 5000,
+      status: 'paid',
+      own_pocket_paise: 5000,
+      splits: [],
+    }),
+    makeBill({
+      id: 2,
+      billing_month: '2026-11',
+      statement_date: '2026-11-05',
+      due_date: '2026-11-20',
+      statement_amount_paise: 10000,
+      paid_amount_paise: 4000,
+      status: 'partial',
+      own_pocket_paise: 8000,
+      splits: [{ id: 1, bill_id: 2, member_label: 'Others', amount_paise: 2000, reimbursed: false, note: null }],
+    }),
+    makeBill({
+      id: 3,
+      billing_month: '2026-12',
+      statement_date: '2026-12-05',
+      due_date: '2026-12-20',
+      statement_amount_paise: 20000,
+      paid_amount_paise: 20000,
+      status: 'paid',
+      own_pocket_paise: 17000,
+      splits: [{ id: 2, bill_id: 3, member_label: 'Others', amount_paise: 3000, reimbursed: true, note: null }],
+    }),
+    makeBill({
+      id: 4,
+      billing_month: '2027-01',
+      statement_date: '2027-01-05',
+      due_date: '2027-01-20',
+      statement_amount_paise: 4000,
+      paid_amount_paise: 0,
+      status: 'unpaid',
+      own_pocket_paise: 4000,
+      splits: [],
+    }),
+    makeBill({ id: 5, credit_card_id: 99, billing_month: '2026-12', statement_amount_paise: 999999 }),
+  ];
+  assert.deepEqual(cardSpendingStats(1, bills, '2026-12'), {
+    billCount: 4,
+    paidBillCount: 2,
+    unpaidBillCount: 2,
+    totalStatementPaise: 39000,
+    ytdStatementPaise: 30000,
+    selectedMonthStatementPaise: 20000,
+    hasSelectedMonthBill: true,
+    paidAmountPaise: 29000,
+    outstandingPaise: 10000,
+    averageStatementPaise: 9750,
+    splitsTotalPaise: 5000,
+    ownPocketTotalPaise: 34000,
+    lastBill: bills[3],
+  });
+  const empty = cardSpendingStats(42, bills, '2026-12');
+  assert.equal(empty.billCount, 0);
+  assert.equal(empty.averageStatementPaise, null);
+  assert.equal(empty.lastBill, null);
+  assert.equal(empty.hasSelectedMonthBill, false);
 });

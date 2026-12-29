@@ -9092,6 +9092,131 @@ a.reminder-row:hover .reminder-title {
   color: var(--warning);
 }
 
+.sort-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.data-table th.num .sort-header-btn {
+  justify-content: flex-end;
+}
+
+.sort-header-btn:hover,
+.sort-header-btn.is-active {
+  color: var(--primary);
+}
+
+.sort-header-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.sort-indicator {
+  font-size: var(--text-xs);
+  line-height: 1;
+  opacity: 0.65;
+}
+
+.sort-header-btn.is-active .sort-indicator {
+  opacity: 1;
+}
+
+.cc-card-name-btn {
+  display: inline;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.cc-card-name-btn:hover {
+  color: var(--primary-dark);
+  text-decoration: underline;
+}
+
+.cc-card-name-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.cc-due-urgent {
+  color: var(--negative);
+  font-weight: 600;
+}
+
+.cc-stats-section + .cc-stats-section {
+  margin-top: 20px;
+}
+
+.cc-stats-heading {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cc-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cc-stats-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+}
+
+.cc-stats-label,
+.cc-stats-hint {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cc-stats-value {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.cc-stats-details {
+  margin-bottom: 0;
+}
+
+.cc-stats-details dd {
+  overflow-wrap: anywhere;
+}
+
 .cc-splits-list,
 .cc-mobile-splits {
   display: flex;
@@ -9238,6 +9363,10 @@ a.reminder-row:hover .reminder-title {
   }
 
   .cc-split-editor-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cc-stats-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -693,6 +693,8 @@ export interface CreditCardOut {
   last4?: string | null;
   /** Annual Fee Paise */
   annual_fee_paise: number;
+  /** Closed On */
+  closed_on?: string | null;
   /**
    * Created At
    * @format date-time
@@ -1413,6 +1415,8 @@ export interface ExportCreditCard {
    * @default 0
    */
   annual_fee_paise?: number;
+  /** Closed On */
+  closed_on?: string | null;
   /** Credit Limit Paise */
   credit_limit_paise?: number | null;
   /** Due Day */

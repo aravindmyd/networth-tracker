@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.secrets import decrypt_statement_password, encrypt_statement_password
 from wealthtracker.domain.credit_cards import compute_due_date, compute_own_pocket_paise
+from wealthtracker.domain.dates import business_today
 from wealthtracker.models import Asset, CreditCard, CreditCardBill, CreditCardBillSplit
 from wealthtracker.schemas import (
     CashTransactionCreate,
@@ -69,6 +70,7 @@ def _card_to_out(card: CreditCard) -> CreditCardOut:
         has_statement_password=bool(card.statement_password_enc),
         notes=card.notes,
         status=card.status,
+        closed_on=card.closed_on,
         created_at=card.created_at,
     )
 
@@ -148,6 +150,8 @@ def _build_card(
     household_id: int,
     payload: CreditCardCreate,
     password_enc: str | None,
+    *,
+    closed_on: date | None = None,
 ) -> CreditCard:
     name = payload.name.strip()
     if not name:
@@ -167,6 +171,7 @@ def _build_card(
         statement_password_enc=password_enc,
         notes=_normalize_optional(payload.notes),
         status=payload.status,
+        closed_on=closed_on if payload.status == "closed" else None,
     )
 
 
@@ -181,7 +186,12 @@ async def create_card(
     if payload.statement_password:
         password_enc = encrypt_statement_password(payload.statement_password, secret_key)
 
-    card = _build_card(household_id, payload, password_enc)
+    card = _build_card(
+        household_id,
+        payload,
+        password_enc,
+        closed_on=business_today() if payload.status == "closed" else None,
+    )
     session.add(card)
     await session.flush()
     await record_activity(
@@ -201,9 +211,11 @@ async def add_imported_card(
     session: AsyncSession,
     household_id: int,
     payload: CreditCardCreate,
+    *,
+    closed_on: date | None = None,
 ) -> CreditCard:
-    """Append a card from a CSV import without committing or logging (caller owns the unit)."""
-    card = _build_card(household_id, payload, None)
+    """Append a card from an import without committing or logging (caller owns the unit)."""
+    card = _build_card(household_id, payload, None, closed_on=closed_on)
     session.add(card)
     await session.flush()
     return card
@@ -299,7 +311,12 @@ async def update_card(
     if "notes" in fields:
         card.notes = _normalize_optional(payload.notes)
     if "status" in fields and payload.status is not None:
-        card.status = payload.status
+        next_status = payload.status
+        if card.status != "closed" and next_status == "closed":
+            card.closed_on = business_today()
+        elif card.status == "closed" and next_status == "active":
+            card.closed_on = None
+        card.status = next_status
 
     await record_activity(
         session,

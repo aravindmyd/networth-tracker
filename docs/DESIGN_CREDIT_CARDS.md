@@ -42,6 +42,7 @@ All amounts are integer paise (`BigInteger`). All rows are scoped to `household_
 | `statement_password_enc` | `Text`, nullable | No | Encrypted at rest (key derived from `WT_SECRET_KEY`); never returned in list responses, logs, MCP, or unencrypted exports |
 | `notes` | `String(500)`, nullable | No | Optional card notes or reward summary |
 | `status` | `String(20)`, default `'active'` | Yes | `active`, `closed` |
+| `closed_on` | `Date`, nullable | No | Set to the business date (Asia/Kolkata) when moving `active` to `closed`; cleared on reopen; closing again records the new date. Existing closed rows may have no date. |
 | `created_at` | `DateTime(timezone=True)` | Yes | |
 
 ### Security rules for `statement_password_enc`
@@ -111,9 +112,14 @@ Auto-computed on read (never stored stale):
   4. `Utilization` (blue `< 30%`, amber `30-50%`, red `> 50%`)
 - **Tabs:** `Bills due` | `All cards` | `Fee waivers` | `Closed`
 - **Bills table (monthly workflow):**
-  - Columns: `Card`, `Stmt / Due`, `Statement`, `Splits` (chip per member/`Others` with reimbursed toggle), `Own pocket`, `Paid via`, `Status`, `Actions` (`Mark paid` / `Edit`).
+  - Columns: `Card`, `Stmt date`, `Due date`, `Statement`, `Splits` (chip per member/`Others` with reimbursed toggle), `Own pocket`, `Paid via`, `Status`, `Actions` (`Mark paid` / `Edit`).
+  - Sortable headers for `Card`, `Stmt date`, `Due date`, and `Status` use accessible buttons with `aria-sort`, ascending/descending toggles, and a visible sort indicator. Before a header is chosen the default order is unpaid/partial bills first, then due date. Status sorting groups Overdue, Partial, Unpaid, Paid, No bill; paid bills never count as overdue.
+  - The Due date is shown explicitly in the desktop table and mobile cards. Unpaid/partial bills due in fewer than 7 days (`daysUntil < 7`, including overdue and today) render with red `cc-due-urgent` styling plus a relative due label (for example `Due in 3 days`) so urgency is never conveyed by color alone. Paid bills are never marked urgent.
   - Inline or sheet editor lets you set statement amount, add/remove splits, choose `Paid via app`, optionally link a bank account, and mark `Paid`.
-- **All cards table:** `Card` (`name` + `••last4`), `Issuer`, `Limit`, `Stmt / Due day`, `Renewal`, `Annual fee`, `Status`, `Actions` (including click-to-reveal encrypted statement password when set).
+- **All cards table:** `Card` (`name` + `••last4`), `Issuer`, `Limit`, `Stmt / Due day`, `Renewal`, `Annual fee`, `Status`, `Actions` (including click-to-reveal encrypted statement password when set). Card name, Stmt / Due day, and Status headers are sortable using the same accessible pattern.
+- **Card stats sheet:** Clicking a card name in Bills due, All cards, mobile cards, waivers, or Closed opens an accessible stats sheet with total spent across all bills, YTD and selected-month totals, bill count, paid vs outstanding amounts, average/last statement, splits/own-pocket totals, and card details (issuer, statement/due day, status including closed date, limit, annual fee). Action menus remain separate.
+- **Closed tab:** Shows `Closed <date>` when `closed_on` is recorded (desktop, mobile, and stats sheet). Reopening clears `closed_on`; closing again stamps the new business date.
+- **Expenses integration:** In the `/expenses` Add/Edit Expense sheet, the credit card select offers active cards only for new expenses. When editing a historical expense already linked to a closed card, that single linked closed card remains as an option marked `(closed)` so saving preserves the existing link.
 - **Fee waivers tab:** Annual fee, renewal month, billed spend YTD, progress toward waiver target.
 - **CSV import:** Optional generic CSV importer with column mapping and preview before saving.
 

@@ -553,6 +553,7 @@ _CSV_HEADERS: dict[str, list[str]] = {
         "fee_renewal_month",
         "notes",
         "status",
+        "closed_on",
     ],
     "credit_card_bills": [
         "id",
@@ -1130,6 +1131,7 @@ async def build_export(session: AsyncSession, household_id: int) -> ExportPayloa
                 ),
                 notes=card.notes,
                 status=card.status,
+                closed_on=card.closed_on,
             )
             for card in credit_cards
         ],
@@ -1574,6 +1576,7 @@ async def export_module_csv(
                 c.fee_renewal_month,
                 c.notes,
                 c.status,
+                c.closed_on,
             ]
             for c in cards
         ]
@@ -2466,6 +2469,8 @@ def _validate_import_payload(payload: ExportPayload) -> None:
         _text(card.notes, f"{path}.notes", 500, required=False)
         if card.status not in _CREDIT_CARD_STATUSES:
             raise DomainError(f"{path}.status: must be active or closed")
+        if card.closed_on is not None and card.status != "closed":
+            raise DomainError(f"{path}.closed_on: only closed cards can set closed_on")
 
     seen_bill_keys: set[tuple[int, str]] = set()
     for b_index, bill in enumerate(payload.credit_card_bills):
@@ -3317,6 +3322,7 @@ async def import_payload(
                 statement_password_enc=None,
                 notes=card.notes.strip() if card.notes and card.notes.strip() else None,
                 status=card.status,
+                closed_on=card.closed_on if card.status == "closed" else None,
             )
             session.add(orm_card)
             await session.flush()

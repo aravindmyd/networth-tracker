@@ -36,6 +36,7 @@ import {
   Meter,
   Notice,
   PageHead,
+  Sheet,
   StatCard,
   Tabs,
   type MenuAction,
@@ -49,9 +50,12 @@ import {
   CREDIT_CARD_ISSUERS,
   MONTH_NAMES,
   OTHER_ISSUER_OPTION,
+  billDueUrgency,
   billStatusLabel,
   billUnpaidPaise,
   cardDisplayName,
+  cardSpendingStats,
+  cardStatusDisplayLabel,
   cardStatusLabel,
   computeOwnPocketPaise,
   defaultBillDates,
@@ -60,18 +64,22 @@ import {
   isPresetIssuer,
   renewalMonthLabel,
   shiftMonth,
+  sortCreditCardBillRows,
+  sortCreditCards,
+  toggleSort,
   utilizationPct,
   utilizationTone,
+  type BillSortKey,
+  type CardSortKey,
+  type SortState,
 } from '../creditCards';
 import {
   currentMonthKolkata,
-  daysUntil,
   formatInr,
   formatInrSummary,
   formatMonth,
   formatShortDate,
   paiseToRupeesInput,
-  relativeDueLabel,
   rupeesToPaise,
   todayKolkata,
 } from '../format';
@@ -104,11 +112,12 @@ function isBankAsset(asset: Asset): boolean {
   return asset.category === 'cash' || asset.category === 'bank';
 }
 
-function dueBadge(bill: CreditCardBill): { text: string; overdue: boolean } | null {
-  if (bill.status === 'paid') return null;
-  const days = daysUntil(bill.due_date);
-  if (days === null) return null;
-  return { text: relativeDueLabel(days), overdue: days < 0 };
+function dueBadge(
+  bill: CreditCardBill,
+): { text: string; overdue: boolean; urgent: boolean } | null {
+  const urgency = billDueUrgency(bill);
+  if (!urgency.label) return null;
+  return { text: urgency.label, overdue: urgency.overdue, urgent: urgency.urgent };
 }
 
 function billStatusPillClass(status: string, overdue: boolean): string {
@@ -116,6 +125,61 @@ function billStatusPillClass(status: string, overdue: boolean): string {
   if (overdue) return 'status-pill status-overdue';
   if (status === 'partial') return 'status-pill status-partial';
   return 'status-pill status-muted';
+}
+
+function SortableHeader<K extends string>({
+  label,
+  column,
+  sort,
+  align = 'text',
+  onSort,
+}: {
+  label: string;
+  column: K;
+  sort: SortState<K> | null;
+  align?: 'text' | 'num';
+  onSort: (key: K) => void;
+}) {
+  const active = sort?.key === column;
+  const ariaSort = active
+    ? sort.direction === 'asc'
+      ? 'ascending'
+      : 'descending'
+    : 'none';
+  return (
+    <th className={tableColumnClass(align)} aria-sort={ariaSort}>
+      <button
+        type="button"
+        className={`sort-header-btn${active ? ' is-active' : ''}`}
+        onClick={() => onSort(column)}
+      >
+        <span>{label}</span>
+        <span className="sort-indicator" aria-hidden="true">
+          {active ? (sort.direction === 'asc' ? '▲' : '▼') : '↕'}
+        </span>
+      </button>
+    </th>
+  );
+}
+
+function CardNameButton({
+  card,
+  onOpen,
+}: {
+  card: CreditCard;
+  onOpen: (card: CreditCard) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="cc-card-name-btn"
+      aria-haspopup="dialog"
+      title={`View spending stats for ${cardDisplayName(card)}`}
+      onClick={() => onOpen(card)}
+    >
+      {cardDisplayName(card)}
+    </button>
+  );
 }
 
 export default function CreditCardsPage() {
@@ -126,6 +190,9 @@ export default function CreditCardsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [billSort, setBillSort] = useState<SortState<BillSortKey> | null>(null);
+  const [cardSort, setCardSort] = useState<SortState<CardSortKey> | null>(null);
+  const [statsCardId, setStatsCardId] = useState<number | null>(null);
 
   const [showAddCard, setShowAddCard] = useState(false);
   const [editingCard, setEditingCard] = useState<CreditCard | null>(null);
@@ -225,14 +292,18 @@ export default function CreditCardsPage() {
       const card = cardsById.get(bill.credit_card_id);
       if (card) rows.push({ card, bill });
     }
-    return rows.sort((a, b) => {
-      const aUnpaid = a.bill ? billUnpaidPaise(a.bill) > 0 : false;
-      const bUnpaid = b.bill ? billUnpaidPaise(b.bill) > 0 : false;
-      if (aUnpaid !== bUnpaid) return aUnpaid ? -1 : 1;
-      if (a.bill && b.bill) return a.bill.due_date.localeCompare(b.bill.due_date);
-      return a.card.due_day - b.card.due_day;
-    });
+    return rows;
   }, [activeCards, monthBills, monthBillsByCardId, cardsById]);
+
+  const sortedBillRows = useMemo(
+    () => sortCreditCardBillRows(billRows, billSort, billingMonth),
+    [billRows, billSort, billingMonth],
+  );
+  const sortedActiveCards = useMemo(
+    () => sortCreditCards(activeCards, cardSort),
+    [activeCards, cardSort],
+  );
+  const statsCard = statsCardId !== null ? cardsById.get(statsCardId) ?? null : null;
 
   const selectedYear = billingMonth.slice(0, 4);
   const ytdSpendByCard = useMemo(() => {
@@ -278,6 +349,19 @@ export default function CreditCardsPage() {
   function reloadAll() {
     reloadCards();
     reloadBills();
+  }
+
+  function handleBillSort(key: BillSortKey) {
+    setBillSort((current) => toggleSort(current, key));
+  }
+
+  function handleCardSort(key: CardSortKey) {
+    setCardSort((current) => toggleSort(current, key));
+  }
+
+  function openCardStats(card: CreditCard) {
+    setActionError(null);
+    setStatsCardId(card.id);
   }
 
   function clearFeedback() {
@@ -715,18 +799,41 @@ export default function CreditCardsPage() {
                       <table className="data-table cc-bills-table">
                         <thead>
                           <tr>
-                            <th className={tableColumnClass('text')}>Card</th>
-                            <th className={tableColumnClass('num')}>Stmt / Due</th>
+                            <SortableHeader
+                              label="Card"
+                              column="card"
+                              sort={billSort}
+                              onSort={handleBillSort}
+                            />
+                            <SortableHeader
+                              label="Stmt date"
+                              column="statement"
+                              align="num"
+                              sort={billSort}
+                              onSort={handleBillSort}
+                            />
+                            <SortableHeader
+                              label="Due date"
+                              column="due"
+                              align="num"
+                              sort={billSort}
+                              onSort={handleBillSort}
+                            />
                             <th className={tableColumnClass('num')}>Statement</th>
                             <th className={tableColumnClass('text')}>Splits</th>
                             <th className={tableColumnClass('num')}>Own pocket</th>
                             <th className={tableColumnClass('text')}>Paid via</th>
-                            <th className={tableColumnClass('text')}>Status</th>
+                            <SortableHeader
+                              label="Status"
+                              column="status"
+                              sort={billSort}
+                              onSort={handleBillSort}
+                            />
                             <th className={tableColumnClass('actions')}>Actions</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {billRows.map(({ card, bill }) => {
+                          {sortedBillRows.map(({ card, bill }) => {
                             const badge = bill ? dueBadge(bill) : null;
                             const unpaid = bill ? billUnpaidPaise(bill) : 0;
                             const canMarkPaid = Boolean(bill && unpaid > 0);
@@ -734,23 +841,29 @@ export default function CreditCardsPage() {
                             return (
                               <tr key={`${card.id}-${bill?.id ?? 'none'}`}>
                                 <td>
-                                  <div className="cell-title">{cardDisplayName(card)}</div>
+                                  <div className="cell-title">
+                                    <CardNameButton card={card} onOpen={openCardStats} />
+                                  </div>
                                   {card.issuer && (
                                     <div className="cell-sub muted">{card.issuer}</div>
                                   )}
                                 </td>
                                 <td className="num">
+                                  {bill?.statement_date ? (
+                                    formatShortDate(bill.statement_date)
+                                  ) : (
+                                    <span className="muted">-</span>
+                                  )}
+                                </td>
+                                <td className="num">
                                   {bill ? (
                                     <>
-                                      <div>{formatShortDate(bill.due_date)}</div>
-                                      {bill.statement_date && (
-                                        <div className="cell-sub muted">
-                                          Stmt {formatShortDate(bill.statement_date)}
-                                        </div>
-                                      )}
+                                      <div className={badge?.urgent ? 'cc-due-urgent' : undefined}>
+                                        {formatShortDate(bill.due_date)}
+                                      </div>
                                       {badge && (
                                         <div
-                                          className={`cell-sub${badge.overdue ? ' upcoming-overdue-text' : ' muted'}`}
+                                          className={`cell-sub${badge.urgent ? ' cc-due-urgent' : ' muted'}`}
                                         >
                                           {badge.text}
                                         </div>
@@ -882,7 +995,7 @@ export default function CreditCardsPage() {
                   </div>
 
                   <ul className="mobile-card-list mobile-only">
-                    {billRows.map(({ card, bill }) => {
+                    {sortedBillRows.map(({ card, bill }) => {
                       const badge = bill ? dueBadge(bill) : null;
                       const unpaid = bill ? billUnpaidPaise(bill) : 0;
                       const canMarkPaid = Boolean(bill && unpaid > 0);
@@ -891,18 +1004,15 @@ export default function CreditCardsPage() {
                         <li key={`${card.id}-${bill?.id ?? 'none'}`} className="mobile-card">
                           <div className="mobile-card-row">
                             <div className="mobile-card-main">
-                              <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                              <div className="mobile-card-title">
+                                <CardNameButton card={card} onOpen={openCardStats} />
+                              </div>
                               <div className="mobile-card-meta">
                                 {card.issuer ? `${card.issuer} · ` : ''}
-                                Due {formatShortDate(bill?.due_date ?? defaultDates.dueDate)}
-                                {badge && (
-                                  <>
-                                    {' · '}
-                                    <span className={badge.overdue ? 'upcoming-overdue-text' : undefined}>
-                                      {badge.text}
-                                    </span>
-                                  </>
-                                )}
+                                <span className={badge?.urgent ? 'cc-due-urgent' : undefined}>
+                                  Due {formatShortDate(bill?.due_date ?? defaultDates.dueDate)}
+                                  {badge ? ` · ${badge.text}` : ''}
+                                </span>
                               </div>
                             </div>
                             <div className="mobile-card-side">
@@ -1023,33 +1133,53 @@ export default function CreditCardsPage() {
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th className={tableColumnClass('text')}>Card</th>
+                            <SortableHeader
+                              label="Card"
+                              column="card"
+                              sort={cardSort}
+                              onSort={handleCardSort}
+                            />
                             <th className={tableColumnClass('text')}>Issuer</th>
                             <th className={tableColumnClass('num')}>Limit</th>
-                            <th className={tableColumnClass('num')}>Stmt / Due day</th>
+                            <SortableHeader
+                              label="Stmt / Due day"
+                              column="billingDays"
+                              align="num"
+                              sort={cardSort}
+                              onSort={handleCardSort}
+                            />
                             <th className={tableColumnClass('text')}>Renewal</th>
                             <th className={tableColumnClass('num')}>Annual fee</th>
                             <th className={tableColumnClass('text')}>PDF password</th>
-                            <th className={tableColumnClass('text')}>Status</th>
+                            <SortableHeader
+                              label="Status"
+                              column="status"
+                              sort={cardSort}
+                              onSort={handleCardSort}
+                            />
                             <th className={tableColumnClass('actions')}>Actions</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {activeCards.map((card) => {
+                          {sortedActiveCards.map((card) => {
                             const isRevealed = revealedPassword?.cardId === card.id;
                             return (
                               <tr key={card.id}>
                                 <td>
-                                  <div className="cell-title">{cardDisplayName(card)}</div>
+                                  <div className="cell-title">
+                                    <CardNameButton card={card} onOpen={openCardStats} />
+                                  </div>
                                   {card.owner && (
                                     <div className="cell-sub muted">{card.owner}</div>
                                   )}
                                 </td>
                                 <td>{card.issuer ?? <span className="muted">-</span>}</td>
                                 <td className="num fig">
-                                  {card.credit_limit_paise
-                                    ? formatInrSummary(card.credit_limit_paise)
-                                    : <span className="muted">-</span>}
+                                  {card.credit_limit_paise ? (
+                                    formatInrSummary(card.credit_limit_paise)
+                                  ) : (
+                                    <span className="muted">-</span>
+                                  )}
                                 </td>
                                 <td className="num fig">
                                   {card.statement_day
@@ -1115,13 +1245,15 @@ export default function CreditCardsPage() {
                   </div>
 
                   <ul className="mobile-card-list mobile-only">
-                    {activeCards.map((card) => {
+                    {sortedActiveCards.map((card) => {
                       const isRevealed = revealedPassword?.cardId === card.id;
                       return (
                         <li key={card.id} className="mobile-card">
                           <div className="mobile-card-row">
                             <div className="mobile-card-main">
-                              <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                              <div className="mobile-card-title">
+                                <CardNameButton card={card} onOpen={openCardStats} />
+                              </div>
                               <div className="mobile-card-meta">
                                 {[
                                   card.issuer,
@@ -1232,7 +1364,9 @@ export default function CreditCardsPage() {
                             return (
                               <tr key={card.id}>
                                 <td>
-                                  <div className="cell-title">{cardDisplayName(card)}</div>
+                                  <div className="cell-title">
+                                    <CardNameButton card={card} onOpen={openCardStats} />
+                                  </div>
                                   {card.issuer && (
                                     <div className="cell-sub muted">{card.issuer}</div>
                                   )}
@@ -1278,7 +1412,9 @@ export default function CreditCardsPage() {
                         <li key={card.id} className="mobile-card">
                           <div className="mobile-card-row">
                             <div className="mobile-card-main">
-                              <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                              <div className="mobile-card-title">
+                                <CardNameButton card={card} onOpen={openCardStats} />
+                              </div>
                               <div className="mobile-card-meta">
                                 Fee {formatInrSummary(card.annual_fee_paise)}
                                 {card.fee_renewal_month
@@ -1345,19 +1481,25 @@ export default function CreditCardsPage() {
                           {closedCards.map((card) => (
                             <tr key={card.id}>
                               <td>
-                                <div className="cell-title">{cardDisplayName(card)}</div>
+                                <div className="cell-title">
+                                  <CardNameButton card={card} onOpen={openCardStats} />
+                                </div>
                                 {card.owner && (
                                   <div className="cell-sub muted">{card.owner}</div>
                                 )}
                               </td>
                               <td>{card.issuer ?? <span className="muted">-</span>}</td>
                               <td className="num fig">
-                                {card.credit_limit_paise
-                                  ? formatInrSummary(card.credit_limit_paise)
-                                  : <span className="muted">-</span>}
+                                {card.credit_limit_paise ? (
+                                  formatInrSummary(card.credit_limit_paise)
+                                ) : (
+                                  <span className="muted">-</span>
+                                )}
                               </td>
                               <td>
-                                <span className="status-pill status-muted">Closed</span>
+                                <span className="status-pill status-muted">
+                                  {cardStatusDisplayLabel(card)}
+                                </span>
                               </td>
                               <td className="cell-actions">
                                 <ActionMenu
@@ -1377,9 +1519,13 @@ export default function CreditCardsPage() {
                       <li key={card.id} className="mobile-card">
                         <div className="mobile-card-row">
                           <div className="mobile-card-main">
-                            <div className="mobile-card-title">{cardDisplayName(card)}</div>
+                            <div className="mobile-card-title">
+                              <CardNameButton card={card} onOpen={openCardStats} />
+                            </div>
                             <div className="mobile-card-meta">
-                              {card.issuer ?? 'Closed card'}
+                              {[card.issuer ?? 'Closed card', cardStatusDisplayLabel(card)].join(
+                                ' · ',
+                              )}
                             </div>
                           </div>
                           <div className="mobile-card-side">
@@ -1474,7 +1620,153 @@ export default function CreditCardsPage() {
           }}
         />
       )}
+
+      {statsCard && (
+        <CardStatsSheet
+          card={statsCard}
+          bills={allBills ?? []}
+          billingMonth={billingMonth}
+          onClose={() => setStatsCardId(null)}
+        />
+      )}
     </div>
+  );
+}
+
+function CardStatsSheet({
+  card,
+  bills,
+  billingMonth,
+  onClose,
+}: {
+  card: CreditCard;
+  bills: CreditCardBill[];
+  billingMonth: string;
+  onClose: () => void;
+}) {
+  const stats = cardSpendingStats(card.id, bills, billingMonth);
+  const selectedYear = billingMonth.slice(0, 4);
+  return (
+    <Sheet
+      open
+      title={cardDisplayName(card)}
+      eyebrow="Card stats"
+      variant="side"
+      onClose={onClose}
+      intro={`Spending across ${stats.billCount} ${stats.billCount === 1 ? 'bill' : 'bills'} and card details.`}
+    >
+      <section className="cc-stats-section" aria-label="Card spending summary">
+        <h3 className="cc-stats-heading">Spending</h3>
+        <div className="cc-stats-grid">
+          <div className="cc-stats-item">
+            <span className="cc-stats-label">Total spent</span>
+            <strong className="cc-stats-value fig">
+              {formatInr(stats.totalStatementPaise)}
+            </strong>
+            <span className="cc-stats-hint">
+              {stats.billCount} {stats.billCount === 1 ? 'bill' : 'bills'}
+            </span>
+          </div>
+          <div className="cc-stats-item">
+            <span className="cc-stats-label">YTD {selectedYear}</span>
+            <strong className="cc-stats-value fig">{formatInr(stats.ytdStatementPaise)}</strong>
+            <span className="cc-stats-hint">Bills up to {billingMonth}</span>
+          </div>
+          <div className="cc-stats-item">
+            <span className="cc-stats-label">Selected month ({billingMonth})</span>
+            <strong className="cc-stats-value fig">
+              {stats.hasSelectedMonthBill
+                ? formatInr(stats.selectedMonthStatementPaise)
+                : 'No bill'}
+            </strong>
+            <span className="cc-stats-hint">
+              {stats.hasSelectedMonthBill ? 'Statement amount' : 'No statement recorded'}
+            </span>
+          </div>
+          <div className="cc-stats-item">
+            <span className="cc-stats-label">Paid</span>
+            <strong className="cc-stats-value fig">{formatInr(stats.paidAmountPaise)}</strong>
+            <span className="cc-stats-hint">
+              {stats.paidBillCount} {stats.paidBillCount === 1 ? 'bill' : 'bills'} paid
+            </span>
+          </div>
+          <div className="cc-stats-item">
+            <span className="cc-stats-label">Outstanding</span>
+            <strong className="cc-stats-value fig">{formatInr(stats.outstandingPaise)}</strong>
+            <span className="cc-stats-hint">
+              {stats.unpaidBillCount}{' '}
+              {stats.unpaidBillCount === 1 ? 'bill' : 'bills'} unpaid or partial
+            </span>
+          </div>
+          <div className="cc-stats-item">
+            <span className="cc-stats-label">Average statement</span>
+            <strong className="cc-stats-value fig">
+              {stats.averageStatementPaise !== null
+                ? formatInr(stats.averageStatementPaise)
+                : '-'}
+            </strong>
+            <span className="cc-stats-hint">
+              Last statement:{' '}
+              {stats.lastBill
+                ? `${formatInr(stats.lastBill.statement_amount_paise)} (${stats.lastBill.billing_month})`
+                : 'None'}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section className="cc-stats-section" aria-label="Splits and own pocket">
+        <h3 className="cc-stats-heading">Splits and own pocket</h3>
+        <dl className="sheet-kv cc-stats-details">
+          <div>
+            <dt>Total splits</dt>
+            <dd>{formatInr(stats.splitsTotalPaise)}</dd>
+          </div>
+          <div>
+            <dt>Own pocket</dt>
+            <dd>{formatInr(stats.ownPocketTotalPaise)}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="cc-stats-section" aria-label="Card details">
+        <h3 className="cc-stats-heading">Card details</h3>
+        <dl className="sheet-kv cc-stats-details">
+          <div>
+            <dt>Issuer</dt>
+            <dd>{card.issuer ?? '-'}</dd>
+          </div>
+          <div>
+            <dt>Owner</dt>
+            <dd>{card.owner ?? 'Unassigned'}</dd>
+          </div>
+          <div>
+            <dt>Statement day</dt>
+            <dd>{card.statement_day ?? '-'}</dd>
+          </div>
+          <div>
+            <dt>Due day</dt>
+            <dd>{card.due_day}</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>{cardStatusDisplayLabel(card)}</dd>
+          </div>
+          <div>
+            <dt>Credit limit</dt>
+            <dd>
+              {card.credit_limit_paise ? formatInr(card.credit_limit_paise) : '-'}
+            </dd>
+          </div>
+          <div>
+            <dt>Annual fee</dt>
+            <dd>
+              {card.annual_fee_paise > 0 ? formatInr(card.annual_fee_paise) : 'None'}
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </Sheet>
   );
 }
 
