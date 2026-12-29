@@ -1620,7 +1620,7 @@ test('expense form hides closed cards for new entries and keeps a linked closed 
   await expect(historyRow).toContainText(closedName);
 
   // New expense: only active cards are offered.
-  await page.getByRole('button', { name: /^Add expense for / }).first().click();
+  await page.locator('.exp-head-add').click();
   const addDialog = page.getByRole('dialog', { name: 'Add expense' });
   await expect(addDialog).toBeVisible();
   await addDialog.locator('#exp-payment').selectOption('credit_card');
