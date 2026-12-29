@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, errorMessage, type ReminderNotification } from '../api';
 import { useAuth } from '../auth';
@@ -18,6 +18,7 @@ import {
   isScopeFilteredPath,
   SCOPED_PAGES_LABEL,
 } from '../scopeFilter';
+import { getResolvedTheme, subscribeTheme, toggleTheme } from '../theme';
 import {
   upcomingBadgeAriaLabel,
   type UpcomingAttentionCounts,
@@ -37,11 +38,13 @@ import {
   IconList,
   IconLoans,
   IconLogout,
+  IconMoon,
   IconMoreHorizontal,
   IconPlus,
   IconPiggyBank,
   IconSearch,
   IconSettings,
+  IconSun,
   IconTrendingUp,
   IconUsers,
   IconWallet,
@@ -262,6 +265,7 @@ export function Layout() {
     next30: 0,
   });
   const [badgeRevision, setBadgeRevision] = useState(0);
+  const resolvedTheme = useSyncExternalStore(subscribeTheme, getResolvedTheme, () => 'light');
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const notifBtnRef = useRef<HTMLButtonElement>(null);
@@ -563,6 +567,21 @@ export function Layout() {
           </button>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="topbar-icon theme-toggle"
+              aria-label={
+                resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+              }
+              title={
+                resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+              }
+              aria-pressed={resolvedTheme === 'dark'}
+              onClick={() => toggleTheme()}
+            >
+              {resolvedTheme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
+            </button>
+
             <button
               type="button"
               className="topbar-icon topbar-search-mobile"
