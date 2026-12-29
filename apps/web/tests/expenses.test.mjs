@@ -1,19 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addDaysIso,
+  addMonthsClampedIso,
+  buildCalendarTotalsMap,
   buildCombinedExpenseRows,
+  buildExpenseCalendarRange,
   buildMoneyFlowSegments,
   canCreateExpenseCategory,
   expenseCategoryColor,
   filterEntriesForScope,
   filterExpenseCategories,
+  formatCompactInr,
+  formatExpenseCalendarDate,
+  formatExpenseCalendarPeriodLabel,
   formatPctOfIncome,
   isBusinessAsset,
   isExpenseBucket,
   isExpensePaymentMethod,
+  monthCalendarDatesIso,
+  shiftExpenseCalendarAnchor,
   shiftMonthKey,
   sortEntriesByDateDesc,
+  startOfWeekIso,
   sumEntryAmounts,
+  weekDatesIso,
 } from '../src/expenses.ts';
 
 function baseSummary(overrides = {}) {
@@ -52,6 +63,78 @@ test('shiftMonthKey wraps year boundaries cleanly', () => {
   assert.equal(shiftMonthKey('2026-01', -1), '2025-12');
   assert.equal(shiftMonthKey('2026-12', 1), '2027-01');
   assert.equal(shiftMonthKey('2026-06', 2), '2026-08');
+});
+
+test('calendar date helpers do UTC-safe day and month arithmetic', () => {
+  assert.equal(addDaysIso('2026-12-31', 1), '2027-01-01');
+  assert.equal(addDaysIso('2024-03-01', -1), '2024-02-29');
+  assert.equal(addMonthsClampedIso('2026-01-31', 1), '2026-02-28');
+  assert.equal(addMonthsClampedIso('2024-01-31', 1), '2024-02-29');
+  assert.equal(addMonthsClampedIso('2026-03-31', -1), '2026-02-28');
+  assert.equal(addMonthsClampedIso('2026-12-29', 1), '2027-01-29');
+});
+
+test('week and month grids start on Monday and cover complete weeks', () => {
+  assert.equal(startOfWeekIso('2026-12-29'), '2026-12-28');
+  assert.equal(startOfWeekIso('2027-01-03'), '2026-12-28');
+  assert.deepEqual(weekDatesIso('2026-12-31'), [
+    '2026-12-28',
+    '2026-12-29',
+    '2026-12-30',
+    '2026-12-31',
+    '2027-01-01',
+    '2027-01-02',
+    '2027-01-03',
+  ]);
+
+  const december = monthCalendarDatesIso('2026-12');
+  assert.equal(december.length, 35);
+  assert.equal(december[0], '2026-11-30');
+  assert.equal(december.at(-1), '2027-01-03');
+  assert.ok(december.includes('2026-12-01'));
+  assert.ok(december.includes('2026-12-31'));
+  assert.ok(!december.includes('2027-01-04'));
+
+  const february = monthCalendarDatesIso('2027-02');
+  assert.equal(february.length % 7, 0);
+  assert.equal(february[0], '2027-02-01');
+  assert.equal(february.at(-1), '2027-02-28');
+  assert.deepEqual(monthCalendarDatesIso('2026-13'), []);
+});
+
+test('calendar ranges, navigation and labels follow the active view', () => {
+  const monthRange = buildExpenseCalendarRange('month', '2026-12-29');
+  assert.equal(monthRange.date_from, '2026-11-30');
+  assert.equal(monthRange.date_to, '2027-01-03');
+  assert.equal(monthRange.monthKey, '2026-12');
+
+  const weekRange = buildExpenseCalendarRange('week', '2026-12-31');
+  assert.deepEqual(weekRange.dates, weekDatesIso('2026-12-31'));
+  assert.equal(weekRange.date_from, '2026-12-28');
+  assert.equal(weekRange.date_to, '2027-01-03');
+
+  assert.equal(shiftExpenseCalendarAnchor('month', '2026-01-31', 1), '2026-02-28');
+  assert.equal(shiftExpenseCalendarAnchor('week', '2026-12-29', 1), '2027-01-05');
+  assert.equal(formatExpenseCalendarPeriodLabel('month', '2026-12-29'), 'December 2026');
+  assert.equal(formatExpenseCalendarPeriodLabel('week', '2026-12-29'), '28 Dec 2026 - 3 Jan 2027');
+  assert.match(formatExpenseCalendarDate('2026-12-29'), /29 December 2026/);
+});
+
+test('calendar compact totals and totals map handle Indian units', () => {
+  assert.equal(formatCompactInr(0), '₹0');
+  assert.equal(formatCompactInr(12345), '₹123');
+  assert.equal(formatCompactInr(123456), '₹1.2k');
+  assert.equal(formatCompactInr(12345678), '₹1.2L');
+  assert.equal(formatCompactInr(1234567890), '₹1.2Cr');
+
+  const totals = buildCalendarTotalsMap([
+    { on: '2026-12-01', total_paise: 1000 },
+    { on: '2026-12-01', total_paise: 500 },
+    { on: '2026-12-02', total_paise: 2000 },
+  ]);
+  assert.equal(totals.get('2026-12-01'), 1500);
+  assert.equal(totals.get('2026-12-02'), 2000);
+  assert.equal(totals.get('2026-12-03'), undefined);
 });
 
 test('buildMoneyFlowSegments produces proportional surplus segments', () => {

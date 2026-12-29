@@ -71,24 +71,31 @@ Unique constraint (nullable-safe): `(household_id, source, external_ref)` when `
   - `Credit cards` (`/credit-cards`) - Credit Card Manager (`#299`)
 - **Mobile bottom bar:** Add `Expense` as the top entry in the `+ Add` quick-add sheet for fast daily logging.
 - **Expenses page (`/expenses`):**
-  - The default Expenses tab retains the recent expense list and entry flow; Reports contains Money Flow, charts, and ledger actions. Period and household/owner scope remain shared when switching tabs. The list is the entry point for the planned calendar.
-  1. **Header:** Title `Expenses`, subtitle `<Scope> · <Month> · N expenses on record`, controls `< Month YYYY >` stepper + `This month` / `All time` toggle, primary button `+ Add expense`.
-  2. **5 Summary Cards (top-aligned `StatCard`):**
-     - `Income` (blue)
-     - `Spent` (amber/neutral, `%` of income, hint: `Needs + wants · excl. loans & investments`)
-     - `Loan repayment` (red, `%` of income)
-     - `Invested` (green, `%` of income)
-     - `Cash in hand` (green if `>= 0`, red `Overspent` if `< 0`, `%` of income)
-  3. **Money flow bar card:** Stacked proportional horizontal bar (`Needs` · `Wants` · `Loan repayment` · `Invested` · `Overspent`/`Surplus`) + collapsible **`Category mapping`** accordion to re-classify any category server-side with one click.
-  4. **Charts row (2-column desktop, stacked mobile):**
-     - `Spending by category` donut chart with percentage + amount legend
-     - `Top expense categories` horizontal bar chart (top 8 categories, compact `₹Xk` / `₹X.XL` axis)
-  5. **Recent expenses table:** `Date` (`formatShortDate`), `Label`, `Category`, `Payment` (UPI / bank / optional card), `Amount` (`formatInr`, right-aligned), row actions (`Edit`, `Remove` via `ConfirmPanel`). Filters: search, category, bucket, owner, payment method.
+  - Two tabs: **Expenses** (default, mobile-first daily logging) and **Reports** (summaries and analysis). The household/owner/view scope remains shared when switching tabs.
+  - **Expenses tab:**
+    1. **Calendar toolbar:** `Month` / `Week` view toggle, previous/next period, `Today`, primary `+ Add expense` button, and shared filters (search, category, bucket, payment method).
+    2. **Spending calendar:** accessible month grid (Monday to Sunday, including adjacent-month days) or seven-day week row. Each day shows its complete recorded spending total; loading, empty, and explicit error/retry states are handled without showing incomplete totals as complete.
+    3. **Selected-day panel:** long date heading, full day total, `Add expense` prefilled for that date, and cursor-paginated day entries. Expenses show category, payment method/card, owner, note, amount, `Edit` and `Remove` actions. Recorded paid loan payments appear on their payment date tagged **Loan payment** and link to the loan.
+    4. **Add/Edit expense sheet:** date, label, amount, searchable category picker with inline `+ Add "<name>"` (new categories default to Wants), owner, payment method, optional credit card and note. Manual expense entries cannot use the Loan bucket; loan spending comes only from recording payments on the Loans tab.
+  - **Reports tab:**
+    1. **Period controls:** `< Month YYYY >` stepper and `This month` / `All time` toggle; ledger actions remain available while loading or when summary fails.
+    2. **5 Summary Cards (top-aligned `StatCard`):**
+       - `Income` (blue)
+       - `Spent` (amber/neutral, `%` of income, hint: `Needs + wants · excl. loans & investments`)
+       - `Loan repayment` (red, `%` of income)
+       - `Invested` (green, `%` of income)
+       - `Cash in hand` (green if `>= 0`, red `Overspent` if `< 0`, `%` of income)
+    3. **Money flow bar card:** Stacked proportional horizontal bar (`Needs` · `Wants` · `Loan repayment` · `Invested` · `Overspent`/`Surplus`), source/exclusion explanation, `Manage categories` link to Settings, and quick ledger actions for income, loan payments, investments, and insurance premiums.
+    4. **Charts row (2-column desktop, stacked mobile):**
+       - `Spending by category` donut chart with percentage + amount legend; selecting a category returns to the Expenses calendar filtered to it.
+       - `Top expense categories` horizontal bar chart (top 8 categories, compact `₹Xk` / `₹X.XL` axis).
 
 ## 5. API, Backup & Scope integration
 
 - **REST (`/api/v1`):**
-  - `GET /expenses/summary?month=YYYY-MM&scope=month|all&owner=&view_id=`
+  - `GET /expenses/summary?month=YYYY-MM&owner=&view_id=`
+  - `GET /expenses/calendar/totals?date_from=&date_to=&...`
+  - `GET /expenses/calendar/entries?on=&limit=&cursor=&...`
   - `GET /expenses`, `POST /expenses`, `PATCH /expenses/{id}`, `DELETE /expenses/{id}` (cursor-paginated using the `#43` pattern)
   - `GET /expense-categories`, `POST /expense-categories`, `PATCH /expense-categories/{id}`
   - `POST /expenses/import/csv` (generic column-mapped CSV preview + commit with deduplication)
