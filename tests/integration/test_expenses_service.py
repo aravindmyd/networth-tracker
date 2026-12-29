@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date, timedelta
+from unittest.mock import patch
 
 import pytest
 from alembic import command
@@ -29,10 +30,12 @@ from wealthtracker.resources import resolve_migrations_dir
 from wealthtracker.schemas import LoanCreate, LoanType, PaymentCreate, PrepaymentCreate
 from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
 from wealthtracker.services.expenses import (
+    DEFAULT_EXPENSE_CATEGORIES,
     compute_money_flow_summary,
     create_category,
     create_expense,
     delete_expense,
+    ensure_default_categories,
     list_categories,
     list_expenses,
     update_category,
@@ -47,7 +50,7 @@ from wealthtracker.services.loans import (
 )
 
 PREVIOUS_HEAD = "e7c4a9b2f1d6"
-HEAD = "24e55c2c7add"
+HEAD = "5c9e2a7d4b18"
 
 
 def _alembic_config() -> Config:
@@ -181,6 +184,79 @@ async def test_category_crud_and_validation(session):
         .all()
     )
     assert actions == ["expense_category.created", "expense_category.updated"]
+
+
+async def test_ensure_default_categories_is_idempotent_and_preserves_custom_categories(session):
+    hh = await _seed_household(session, "Default Backfill HH")
+    await session.commit()
+
+    custom_groceries = await create_category(
+        session, hh.id, name="groceries", bucket="wants", sort_order=1
+    )
+    travel = await create_category(session, hh.id, name="Travel", bucket="excluded")
+
+    created = await ensure_default_categories(session, hh.id)
+    assert {c.name for c in created} == {
+        spec["name"] for spec in DEFAULT_EXPENSE_CATEGORIES if spec["name"] != "Groceries"
+    }
+
+    cats = await list_categories(session, hh.id)
+    by_name = {c.name.lower(): c for c in cats}
+    assert set(by_name) == {spec["name"].lower() for spec in DEFAULT_EXPENSE_CATEGORIES} | {
+        "travel"
+    }
+    assert by_name["groceries"].id == custom_groceries.id
+    assert by_name["groceries"].bucket == "wants"
+    assert by_name["travel"].id == travel.id
+    assert by_name["travel"].bucket == "excluded"
+    assert by_name["investments"].bucket == "investment"
+    assert all(c.bucket != "loan" for c in cats)
+    assert len(cats) == len(DEFAULT_EXPENSE_CATEGORIES) + 1
+
+    # Re-running the ensure (and listing categories again) creates no duplicates or updates.
+    assert await ensure_default_categories(session, hh.id) == []
+    relisted = await list_categories(session, hh.id)
+    assert [c.id for c in relisted] == [c.id for c in cats]
+
+
+async def test_list_categories_is_read_only_and_does_not_recreate_renamed_defaults(session):
+    hh = await _seed_household(session, "Read Only List HH")
+    hh_id = hh.id
+    await session.commit()
+
+    # Reading categories for a directly-created household does not seed defaults.
+    with patch.object(
+        session, "commit", side_effect=AssertionError("list_categories must not commit")
+    ):
+        assert await list_categories(session, hh_id) == []
+
+    await ensure_default_categories(session, hh_id)
+    categories = await list_categories(session, hh_id)
+    groceries = next(c for c in categories if c.name == "Groceries")
+    await update_category(session, hh_id, groceries.id, name="Food", bucket="wants")
+    stable_count = len(categories)
+
+    await create_category(
+        session, hh_id, name="Pending Custom", bucket="wants", commit=False
+    )
+    with patch.object(
+        session, "commit", side_effect=AssertionError("list_categories must not commit")
+    ):
+        listed = await list_categories(session, hh_id)
+    names = {c.name for c in listed}
+    assert "Groceries" not in names
+    assert "Food" in names
+    assert "Pending Custom" in names
+    assert len(listed) == stable_count + 1
+    assert next(c for c in listed if c.name == "Food").bucket == "wants"
+
+    # The pending insert was not committed by the read; rolling back removes it.
+    await session.rollback()
+    after_rollback = await list_categories(session, hh_id)
+    rollback_names = {c.name for c in after_rollback}
+    assert "Pending Custom" not in rollback_names
+    assert "Groceries" not in rollback_names
+    assert len(after_rollback) == stable_count
 
 
 async def test_expense_crud_filters_and_dedupe(session):

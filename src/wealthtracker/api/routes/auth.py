@@ -40,6 +40,7 @@ from wealthtracker.schemas import (
     UserOut,
 )
 from wealthtracker.services import accounts as accounts_service
+from wealthtracker.services import expenses as expenses_service
 from wealthtracker.services import invites as invites_service
 from wealthtracker.services import password_reset as password_reset_service
 from wealthtracker.services import totp as totp_service
@@ -103,6 +104,7 @@ async def register(
     household = Household(name=household_name)
     session.add(household)
     await session.flush()
+    await expenses_service.ensure_default_categories(session, household.id, commit=False)
     session.add(Owner(household_id=household.id, name=name))
     user = User(
         household_id=household.id,

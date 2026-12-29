@@ -64,6 +64,20 @@ All amounts are integer paise (`BigInteger`). All rows are scoped to `household_
 
 Unique constraint (nullable-safe): `(household_id, source, external_ref)` when `external_ref` is not null, so re-importing the same CSV never creates duplicates.
 
+### Default categories (`#349`)
+
+Every household starts with a useful set of editable categories:
+
+| Default category | Bucket | Counts in Spent? |
+| --- | --- | --- |
+| Housing, Groceries, Utilities, Transport, Health | `needs` | Yes |
+| Outside Food, Shopping, Entertainment | `wants` | Yes |
+| Investments | `investment` | No (excluded from Spent) |
+
+No default `loan` category is created because manual Loan-bucket expenses are disallowed; loan spending comes only from recorded payments on the Loans tab.
+
+New households receive defaults automatically during registration, and existing households are backfilled by the default-category Alembic migration. `GET /expense-categories` stays read-only. Seeding is idempotent, matches existing names case-insensitively, never overwrites custom names or bucket choices, and leaves existing custom categories untouched. Defaults are ordinary categories: buckets can be reclassified in Settings, and categories can be renamed or otherwise edited through the category API. `POST/PATCH /expense-categories` validation (including the manual Loan guard) is unchanged.
+
 ## 4. Navigation & UI layout (aligned with `docs/DESIGN_GUIDE.md`)
 
 - **Sidebar:** New group **`SPENDING`** between `WEALTH` and `RECORDS`:

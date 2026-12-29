@@ -32,6 +32,17 @@ from wealthtracker.services.loans import household_today
 from wealthtracker.services.views import view_members
 
 VALID_BUCKETS: frozenset[str] = frozenset({"needs", "wants", "loan", "investment", "excluded"})
+DEFAULT_EXPENSE_CATEGORIES: tuple[dict[str, Any], ...] = (
+    {"name": "Housing", "bucket": "needs", "sort_order": 10},
+    {"name": "Groceries", "bucket": "needs", "sort_order": 20},
+    {"name": "Utilities", "bucket": "needs", "sort_order": 30},
+    {"name": "Transport", "bucket": "needs", "sort_order": 40},
+    {"name": "Health", "bucket": "needs", "sort_order": 50},
+    {"name": "Outside Food", "bucket": "wants", "sort_order": 60},
+    {"name": "Shopping", "bucket": "wants", "sort_order": 70},
+    {"name": "Entertainment", "bucket": "wants", "sort_order": 80},
+    {"name": "Investments", "bucket": "investment", "sort_order": 90},
+)
 VALID_PAYMENT_METHODS: frozenset[str] = frozenset(
     {"upi", "bank", "cash", "credit_card", "debit_card", "other"}
 )
@@ -127,6 +138,50 @@ async def _resolve_owner_scope(
 # ---------------------------------------------------------------------------
 # Categories
 # ---------------------------------------------------------------------------
+
+
+async def ensure_default_categories(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    commit: bool = True,
+) -> list[ExpenseCategory]:
+    """Add any missing default categories without touching existing household categories.
+
+    Matching is case-insensitive so a pre-existing custom category (for example a user's
+    own ``groceries`` bucket choice) is preserved. Each insert uses a savepoint so a
+    concurrent request racing on the case-insensitive unique index is skipped rather than
+    failing the caller with a conflict.
+    """
+    existing_rows = (
+        await session.execute(
+            select(ExpenseCategory.name).where(ExpenseCategory.household_id == household_id)
+        )
+    ).scalars().all()
+    existing = {name.strip().lower() for name in existing_rows}
+    created: list[ExpenseCategory] = []
+    for spec in DEFAULT_EXPENSE_CATEGORIES:
+        key = str(spec["name"]).strip().lower()
+        if key in existing:
+            continue
+        row = ExpenseCategory(
+            household_id=household_id,
+            name=spec["name"],
+            bucket=spec["bucket"],
+            sort_order=spec["sort_order"],
+        )
+        try:
+            async with session.begin_nested():
+                session.add(row)
+                await session.flush()
+        except IntegrityError:
+            existing.add(key)
+            continue
+        existing.add(key)
+        created.append(row)
+    if commit and created:
+        await session.commit()
+    return created
 
 
 async def list_categories(session: AsyncSession, household_id: int) -> list[ExpenseCategory]:

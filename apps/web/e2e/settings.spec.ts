@@ -20,6 +20,13 @@ interface CustomViewRow {
   name: string;
 }
 
+interface ExpenseCategoryRow {
+  id: number;
+  name: string;
+  bucket: string;
+  sort_order: number;
+}
+
 interface NetWorthResponse {
   net_worth_paise: number;
 }
@@ -284,4 +291,45 @@ test('desktop settings sub-nav reaches every section in one click and manages fo
     'aria-current',
     'page',
   );
+});
+
+test('default expense categories are shown in settings and can be reclassified', async ({
+  page,
+}) => {
+  await page.goto('/settings#expense-categories');
+  const section = page.locator('#expense-categories');
+  await expect(section).toBeVisible();
+
+  const defaults = [
+    ['Housing', 'needs'],
+    ['Groceries', 'needs'],
+    ['Utilities', 'needs'],
+    ['Transport', 'needs'],
+    ['Health', 'needs'],
+    ['Outside Food', 'wants'],
+    ['Shopping', 'wants'],
+    ['Entertainment', 'wants'],
+    ['Investments', 'investment'],
+  ] as const;
+  for (const [name, bucket] of defaults) {
+    await expect(section.locator('.exp-cat-name', { hasText: new RegExp(`^${name}$`) })).toBeVisible();
+    await expect(section.getByLabel(`Bucket for ${name}`)).toHaveValue(bucket);
+  }
+
+  const categories = await apiGetJson<ExpenseCategoryRow[]>(
+    page,
+    '/api/v1/expense-categories',
+  );
+  for (const [name, bucket] of defaults) {
+    expect(categories.find((category) => category.name === name)?.bucket).toBe(bucket);
+  }
+  expect(categories.some((category) => category.name === 'Loan')).toBe(false);
+
+  const entertainment = section.getByLabel('Bucket for Entertainment');
+  await entertainment.selectOption('needs');
+  await expect(section.locator('.notice')).toContainText('Moved "Entertainment" to Needs.');
+  await expect(entertainment).toHaveValue('needs');
+  await entertainment.selectOption('wants');
+  await expect(section.locator('.notice')).toContainText('Moved "Entertainment" to Wants.');
+  await expect(entertainment).toHaveValue('wants');
 });
