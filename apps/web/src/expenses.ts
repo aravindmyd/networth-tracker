@@ -460,6 +460,125 @@ export function canCreateExpenseCategory<T extends { name: string }>(
   return !categories.some((category) => category.name.trim().toLowerCase() === trimmed);
 }
 
+export interface CategorySuggestionCandidate {
+  id: number;
+  name: string;
+  bucket?: ExpenseBucket;
+}
+
+export interface ExpenseHistoryEntry {
+  label: string;
+  category_id: number | null;
+  on?: string;
+  id?: number;
+}
+
+function tokenizeLabel(text: string): string[] {
+  return text
+    .trim()
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function containsTokenSequence(haystack: readonly string[], needle: readonly string[]): boolean {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let start = 0; start <= haystack.length - needle.length; start += 1) {
+    let matched = true;
+    for (let offset = 0; offset < needle.length; offset += 1) {
+      if (haystack[start + offset] !== needle[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+/**
+ * Infer an expense category ID from an entered label.
+ *
+ * Resolution order:
+ * 1. Exact case-insensitive match against existing category names.
+ * 2. Exact case-insensitive match against previously recorded household expenses
+ *    (picking the most frequent category, breaking ties by most recent date then id).
+ * 3. Unambiguous whole-word/token phrase match against a single category name.
+ */
+export function suggestExpenseCategoryId(
+  label: string,
+  categories: readonly CategorySuggestionCandidate[],
+  recentExpenses: readonly ExpenseHistoryEntry[] = [],
+): number | null {
+  const normalized = label.trim().toLowerCase();
+  if (!normalized || categories.length === 0) return null;
+
+  const eligibleById = new Map<number, CategorySuggestionCandidate>();
+  for (const cat of categories) {
+    eligibleById.set(cat.id, cat);
+  }
+
+  // 1. Exact case-insensitive match against category names.
+  for (const cat of categories) {
+    if (cat.name.trim().toLowerCase() === normalized) {
+      return cat.id;
+    }
+  }
+
+  // 2. Exact case-insensitive match against existing loaded expenses.
+  const stats = new Map<number, { count: number; latestOn: string; latestId: number }>();
+  for (const expense of recentExpenses) {
+    if (expense.category_id == null || !eligibleById.has(expense.category_id)) continue;
+    if (expense.label.trim().toLowerCase() !== normalized) continue;
+    const on = expense.on ?? '';
+    const id = expense.id ?? 0;
+    const existing = stats.get(expense.category_id);
+    if (!existing) {
+      stats.set(expense.category_id, { count: 1, latestOn: on, latestId: id });
+    } else {
+      existing.count += 1;
+      if (on > existing.latestOn || (on === existing.latestOn && id > existing.latestId)) {
+        existing.latestOn = on;
+        existing.latestId = id;
+      }
+    }
+  }
+  if (stats.size > 0) {
+    let bestId: number | null = null;
+    let best = { count: -1, latestOn: '', latestId: -1 };
+    for (const [catId, entry] of stats.entries()) {
+      const better =
+        entry.count > best.count ||
+        (entry.count === best.count && entry.latestOn > best.latestOn) ||
+        (entry.count === best.count &&
+          entry.latestOn === best.latestOn &&
+          entry.latestId > best.latestId);
+      if (better) {
+        best = entry;
+        bestId = catId;
+      }
+    }
+    if (bestId !== null) return bestId;
+  }
+
+  // 3. Unambiguous whole-word/token match fallback (avoid short 1-2 char false positives).
+  const labelTokens = tokenizeLabel(normalized);
+  if (labelTokens.length > 0) {
+    const matches: number[] = [];
+    for (const cat of categories) {
+      const catTokens = tokenizeLabel(cat.name);
+      if (catTokens.length === 0) continue;
+      if (catTokens.length === 1 && catTokens[0].length < 3) continue;
+      if (containsTokenSequence(labelTokens, catTokens)) {
+        matches.push(cat.id);
+      }
+    }
+    if (matches.length === 1) return matches[0];
+  }
+
+  return null;
+}
+
 /** Recorded loan payment projected for display alongside regular expenses. */
 export interface LoanPaymentRowInput {
   id: number;

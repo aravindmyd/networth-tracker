@@ -2509,3 +2509,62 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
   await expect(mobileList).not.toContainText(`pw-alpha-${suffix}`);
   await assertNoHorizontalOverflow(page, 'all cards batch b mobile');
 });
+
+for (const viewport of [
+  { name: 'desktop', width: 1440, height: 1000 },
+  { name: 'mobile', width: 390, height: 844 },
+]) {
+  test(`default credit card pre-selects in add expense and clears when closed on ${viewport.name}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const suffix = uniqueSuffix();
+    const cardA = await createCard(page, {
+      name: `Default Card ${suffix}`,
+      issuer: 'HDFC Bank',
+      due_day: 20,
+      owner: E2E_NAME,
+    });
+    const cardB = await createCard(page, {
+      name: `Backup Card ${suffix}`,
+      issuer: 'ICICI Bank',
+      due_day: 22,
+      owner: E2E_NAME,
+    });
+
+    await page.goto('/credit-cards');
+    await page.getByRole('button', { name: /^All cards \(/ }).click();
+
+    const defaultSelect = page.locator('#cc-default-card');
+    await expect(defaultSelect).toBeVisible();
+    await defaultSelect.selectOption(String(cardA.id));
+    await expect(defaultSelect).toHaveValue(String(cardA.id));
+    await expect(page.getByText(`${cardA.name} set as default credit card.`)).toBeVisible();
+    await assertNoHorizontalOverflow(page, `default card select ${viewport.name}`);
+
+    // Navigate to Expenses and confirm switching payment method to Credit card pre-selects cardA.
+    await page.goto('/expenses');
+    const isMobile = viewport.width <= 768;
+    const addButton = isMobile ? page.locator('.exp-fab') : page.locator('.exp-day-add');
+    await addButton.click();
+    const dialog = page.getByRole('dialog', { name: 'Add expense' });
+    await expect(dialog).toBeVisible();
+    await dialog.locator('#exp-payment').selectOption('credit_card');
+    await expect(dialog.locator('#exp-card')).toHaveValue(String(cardA.id));
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+
+    // Close the default card via API and verify Add expense gracefully falls back to empty.
+    await apiJson(page, 'PATCH', `/api/v1/credit-cards/${cardA.id}`, { status: 'closed' });
+    await page.goto('/expenses');
+    await addButton.click();
+    const dialogAfterClose = page.getByRole('dialog', { name: 'Add expense' });
+    await expect(dialogAfterClose).toBeVisible();
+    await dialogAfterClose.locator('#exp-payment').selectOption('credit_card');
+    await expect(dialogAfterClose.locator('#exp-card')).toHaveValue('');
+    // Backup active card remains selectable.
+    await expect(dialogAfterClose.locator(`#exp-card option[value="${cardB.id}"]`)).toHaveCount(1);
+    await dialogAfterClose.getByRole('button', { name: 'Cancel' }).click();
+    await assertNoHorizontalOverflow(page, `default card closed fallback ${viewport.name}`);
+  });
+}

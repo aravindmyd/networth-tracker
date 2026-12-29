@@ -91,8 +91,12 @@ import {
   isPresetIssuer,
   isValidBillingMonth,
   loadCardColumnVisibility,
+  loadDefaultCreditCardId,
+  parseDefaultCreditCardId,
   renewalMonthLabel,
+  resolveDefaultCreditCardId,
   saveCardColumnVisibility,
+  saveDefaultCreditCardId,
   shiftMonth,
   sortCreditCardBillRows,
   sortCreditCards,
@@ -350,6 +354,10 @@ export default function CreditCardsPage() {
   const [visibleColumns, setVisibleColumns] = useState<CardColumnVisibility>(() =>
     loadCardColumnVisibility(),
   );
+  // Persisted default active credit card pre-selected in Add expense.
+  const [defaultCardId, setDefaultCardId] = useState<number | null>(() =>
+    loadDefaultCreditCardId(),
+  );
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
   const columnsMenuRef = useRef<HTMLDivElement>(null);
   const columnsButtonRef = useRef<HTMLButtonElement>(null);
@@ -466,6 +474,32 @@ export default function CreditCardsPage() {
     () => (cards ?? []).filter((card) => card.status === 'active'),
     [cards],
   );
+  const resolvedDefaultCardId = useMemo(
+    () => resolveDefaultCreditCardId(cards ?? [], defaultCardId),
+    [cards, defaultCardId],
+  );
+
+  // Clear stale saved default card when loaded cards show it was closed or deleted.
+  useEffect(() => {
+    if (cards === null || defaultCardId === null) return;
+    if (resolvedDefaultCardId === null) {
+      setDefaultCardId(null);
+      saveDefaultCreditCardId(null);
+    }
+  }, [cards, defaultCardId, resolvedDefaultCardId]);
+
+  function handleDefaultCardChange(rawValue: string) {
+    const nextId = rawValue ? parseDefaultCreditCardId(rawValue) : null;
+    setDefaultCardId(nextId);
+    saveDefaultCreditCardId(nextId);
+    setActionError(null);
+    if (nextId !== null) {
+      const card = activeCards.find((item) => item.id === nextId);
+      setNotice(card ? `${card.name} set as default credit card.` : 'Default credit card updated.');
+    } else {
+      setNotice('Default credit card cleared.');
+    }
+  }
   const cardsWithPassword = useMemo(
     () => activeCards.filter((card) => card.has_statement_password),
     [activeCards],
@@ -834,6 +868,10 @@ export default function CreditCardsPage() {
     clearFeedback();
     try {
       await api.deleteCreditCard(card.id);
+      if (defaultCardId === card.id) {
+        setDefaultCardId(null);
+        saveDefaultCreditCardId(null);
+      }
       pendingRemovedRowFocusRef.current = 'cards';
       setConfirmDeleteCard(null);
       clearRevealedPassword();
@@ -852,6 +890,10 @@ export default function CreditCardsPage() {
     clearFeedback();
     try {
       await api.updateCreditCard(card.id, { status: nextStatus });
+      if (nextStatus === 'closed' && defaultCardId === card.id) {
+        setDefaultCardId(null);
+        saveDefaultCreditCardId(null);
+      }
       pendingRemovedRowFocusRef.current = 'cards';
       setConfirmCloseCard(null);
       clearRevealedPassword();
@@ -1565,6 +1607,11 @@ export default function CreditCardsPage() {
                             <div className="mobile-card-main">
                               <div className="mobile-card-title cc-mobile-title-row">
                                 <CardNameControl card={card} onOpen={openCardStats} />
+                                {resolvedDefaultCardId === card.id && (
+                                  <span className="status-pill status-active cc-default-badge">
+                                    Default
+                                  </span>
+                                )}
                               </div>
                               <div className="mobile-card-meta">
                                 {card.issuer ? `${card.issuer} · ` : ''}
@@ -1690,6 +1737,27 @@ export default function CreditCardsPage() {
                 </section>
               ) : (
                 <>
+                  <div className="cc-default-card-bar">
+                    <label className="cc-sort-field" htmlFor="cc-default-card">
+                      <span>Default card</span>
+                      <select
+                        id="cc-default-card"
+                        className="input"
+                        value={resolvedDefaultCardId ?? ''}
+                        onChange={(event) => handleDefaultCardChange(event.target.value)}
+                      >
+                        <option value="">None</option>
+                        {activeCards.map((card) => (
+                          <option key={card.id} value={card.id}>
+                            {cardDisplayName(card)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className="hint cc-default-card-hint">
+                      Pre-selected when adding a credit card expense
+                    </span>
+                  </div>
                   <div className="cc-cards-toolbar desktop-only">
                     {cardSort && (
                       <button
@@ -1888,8 +1956,13 @@ export default function CreditCardsPage() {
                             return (
                               <tr key={card.id}>
                                 <td>
-                                  <div className="cell-title">
+                                  <div className="cell-title cc-card-title-line">
                                     <CardNameControl card={card} onOpen={openCardStats} />
+                                    {resolvedDefaultCardId === card.id && (
+                                      <span className="status-pill status-active cc-default-badge">
+                                        Default
+                                      </span>
+                                    )}
                                   </div>
                                   {card.owner && (
                                     <div className="cell-sub muted">{card.owner}</div>
@@ -1993,6 +2066,11 @@ export default function CreditCardsPage() {
                             <div className="mobile-card-main">
                               <div className="mobile-card-title cc-mobile-title-row">
                                 <CardNameControl card={card} onOpen={openCardStats} />
+                                {resolvedDefaultCardId === card.id && (
+                                  <span className="status-pill status-active cc-default-badge">
+                                    Default
+                                  </span>
+                                )}
                               </div>
                               <div className="mobile-card-meta">
                                 {[
@@ -2168,6 +2246,11 @@ export default function CreditCardsPage() {
                             <div className="mobile-card-main">
                               <div className="mobile-card-title cc-mobile-title-row">
                                 <CardNameControl card={card} onOpen={openCardStats} />
+                                {resolvedDefaultCardId === card.id && (
+                                  <span className="status-pill status-active cc-default-badge">
+                                    Default
+                                  </span>
+                                )}
                               </div>
                               <div className="mobile-card-meta">
                                 Fee {formatInrSummary(card.annual_fee_paise)}

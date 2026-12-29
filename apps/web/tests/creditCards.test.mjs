@@ -7,6 +7,7 @@ import {
   CARD_SORT_OPTIONS,
   CREDIT_CARD_ISSUERS,
   DEFAULT_CARD_COLUMN_VISIBILITY,
+  DEFAULT_CREDIT_CARD_STORAGE_KEY,
   OTHER_ISSUER_OPTION,
   billDueUrgency,
   billSortFromOption,
@@ -27,8 +28,12 @@ import {
   isPresetIssuer,
   isValidBillingMonth,
   loadCardColumnVisibility,
+  loadDefaultCreditCardId,
   parseCardColumnVisibility,
+  parseDefaultCreditCardId,
+  resolveDefaultCreditCardId,
   saveCardColumnVisibility,
+  saveDefaultCreditCardId,
   sortCreditCardBillRows,
   sortCreditCards,
   toggleSort,
@@ -772,4 +777,57 @@ test('card column visibility persistence helpers handle valid, partial, corrupt 
   };
   assert.deepEqual(loadCardColumnVisibility(throwingStorage), DEFAULT_CARD_COLUMN_VISIBILITY);
   assert.doesNotThrow(() => saveCardColumnVisibility(updated, throwingStorage));
+});
+
+test('default credit card persistence helpers handle valid, invalid, clearing and throwing storage', () => {
+  assert.equal(parseDefaultCreditCardId(null), null);
+  assert.equal(parseDefaultCreditCardId(''), null);
+  assert.equal(parseDefaultCreditCardId('0'), null);
+  assert.equal(parseDefaultCreditCardId('-3'), null);
+  assert.equal(parseDefaultCreditCardId('abc'), null);
+  assert.equal(parseDefaultCreditCardId('12abc'), null);
+  assert.equal(parseDefaultCreditCardId('42'), 42);
+  assert.equal(parseDefaultCreditCardId(' 7 '), 7);
+
+  const backing = new Map();
+  const mockStorage = {
+    getItem: (key) => (backing.has(key) ? backing.get(key) : null),
+    setItem: (key, value) => backing.set(key, value),
+    removeItem: (key) => backing.delete(key),
+  };
+
+  assert.equal(loadDefaultCreditCardId(mockStorage), null);
+  saveDefaultCreditCardId(15, mockStorage);
+  assert.equal(backing.get(DEFAULT_CREDIT_CARD_STORAGE_KEY), '15');
+  assert.equal(loadDefaultCreditCardId(mockStorage), 15);
+
+  saveDefaultCreditCardId(null, mockStorage);
+  assert.equal(backing.has(DEFAULT_CREDIT_CARD_STORAGE_KEY), false);
+  assert.equal(loadDefaultCreditCardId(mockStorage), null);
+
+  const throwingStorage = {
+    getItem: () => {
+      throw new Error('storage blocked');
+    },
+    setItem: () => {
+      throw new Error('quota exceeded');
+    },
+    removeItem: () => {
+      throw new Error('storage blocked');
+    },
+  };
+  assert.equal(loadDefaultCreditCardId(throwingStorage), null);
+  assert.doesNotThrow(() => saveDefaultCreditCardId(15, throwingStorage));
+  assert.doesNotThrow(() => saveDefaultCreditCardId(null, throwingStorage));
+});
+
+test('resolveDefaultCreditCardId falls back to null when card is closed or missing', () => {
+  const cards = [
+    { id: 1, status: 'active' },
+    { id: 2, status: 'closed' },
+  ];
+  assert.equal(resolveDefaultCreditCardId(cards, 1), 1);
+  assert.equal(resolveDefaultCreditCardId(cards, 2), null);
+  assert.equal(resolveDefaultCreditCardId(cards, 999), null);
+  assert.equal(resolveDefaultCreditCardId(cards, null), null);
 });

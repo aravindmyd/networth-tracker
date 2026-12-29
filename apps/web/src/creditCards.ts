@@ -745,6 +745,71 @@ export function saveCardColumnVisibility(
   }
 }
 
+export const DEFAULT_CREDIT_CARD_STORAGE_KEY = 'wt_cc_default_card_id_v1';
+
+/** Parse a persisted default credit card ID safely. Returns null for empty or invalid values. */
+export function parseDefaultCreditCardId(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+/** Load the default credit card ID from storage safely (returns null when unavailable). */
+export function loadDefaultCreditCardId(
+  storage?: Pick<Storage, 'getItem'> | null,
+): number | null {
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined'
+          ? window.localStorage
+          : null;
+    if (!target) return null;
+    return parseDefaultCreditCardId(target.getItem(DEFAULT_CREDIT_CARD_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/** Save or clear the default credit card ID in storage safely (ignores quota/privacy errors). */
+export function saveDefaultCreditCardId(
+  cardId: number | null,
+  storage?: Pick<Storage, 'setItem' | 'removeItem'> | null,
+): void {
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined'
+          ? window.localStorage
+          : null;
+    if (!target) return;
+    if (cardId !== null && Number.isSafeInteger(cardId) && cardId > 0) {
+      target.setItem(DEFAULT_CREDIT_CARD_STORAGE_KEY, String(cardId));
+    } else {
+      target.removeItem(DEFAULT_CREDIT_CARD_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors (private browsing, disabled storage, quota exceeded).
+  }
+}
+
+/**
+ * Resolve a saved default credit card ID against loaded cards.
+ * Returns null when the card is missing, deleted, or no longer active.
+ */
+export function resolveDefaultCreditCardId<T extends Pick<CreditCard, 'id' | 'status'>>(
+  cards: readonly T[],
+  savedCardId: number | null,
+): number | null {
+  if (savedCardId === null) return null;
+  const match = cards.find((card) => card.id === savedCardId && card.status === 'active');
+  return match ? match.id : null;
+}
+
 /**
  * Cards offered in the expense form: active cards, plus only the currently linked
  * closed card when editing a historical expense so saving preserves its link.
