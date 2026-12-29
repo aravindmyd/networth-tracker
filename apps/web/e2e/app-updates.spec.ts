@@ -20,7 +20,7 @@ interface VersionReply {
 }
 
 async function mockVersion(page: Page, getReply: () => VersionReply) {
-  await page.route('**/api/v1/version', async (route) => {
+  await page.route('**/api/v1/version*', async (route) => {
     const reply = getReply();
     if (reply.delay) await reply.delay;
     await route.fulfill({
@@ -31,10 +31,18 @@ async function mockVersion(page: Page, getReply: () => VersionReply) {
   });
 }
 
-test('app updates checks versions with loading, up-to-date and update available states', async ({
+test('app updates checks versions with loading, up-to-date, new release and server mismatch states', async ({
   page,
 }) => {
-  let reply: VersionReply = { status: 200, body: { version: CLIENT_VERSION } };
+  let reply: VersionReply = {
+    status: 200,
+    body: {
+      version: CLIENT_VERSION,
+      latest_version: CLIENT_VERSION,
+      update_available: false,
+      release_check_status: 'ok',
+    },
+  };
   await mockVersion(page, () => reply);
 
   await page.goto('/settings#app-updates');
@@ -43,14 +51,25 @@ test('app updates checks versions with loading, up-to-date and update available 
   await expect(section.getByRole('heading', { name: 'App updates' })).toBeVisible();
   const clientRow = section.locator('.app-updates-version').filter({ hasText: 'Client version' });
   const serverRow = section.locator('.app-updates-version').filter({ hasText: 'Server version' });
+  const latestRow = section.locator('.app-updates-version').filter({ hasText: 'Latest release' });
   await expect(clientRow).toContainText(CLIENT_VERSION);
   await expect(serverRow).toContainText('Not checked');
+  await expect(latestRow).toContainText('Not checked');
 
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  reply = { status: 200, body: { version: CLIENT_VERSION }, delay: gate };
+  reply = {
+    status: 200,
+    body: {
+      version: CLIENT_VERSION,
+      latest_version: CLIENT_VERSION,
+      update_available: false,
+      release_check_status: 'ok',
+    },
+    delay: gate,
+  };
   await section.getByRole('button', { name: 'Check for updates' }).click();
   const checkingButton = section.getByRole('button', { name: 'Checking…' });
   await expect(checkingButton).toBeVisible();
@@ -61,14 +80,69 @@ test('app updates checks versions with loading, up-to-date and update available 
   await expect(section.getByRole('button', { name: 'Check for updates' })).toBeEnabled();
   await expect(section.getByRole('status')).toContainText('Wealth Tracker is up to date.');
   await expect(serverRow).toContainText(CLIENT_VERSION);
+  await expect(latestRow).toContainText(CLIENT_VERSION);
 
-  reply = { status: 200, body: { version: '9.9.9' } };
+  // Newer GitHub release available while client & server match.
+  reply = {
+    status: 200,
+    body: {
+      version: CLIENT_VERSION,
+      latest_version: '9.9.9',
+      release_url: 'https://github.com/aravindmyd/networth-tracker/releases/tag/v9.9.9',
+      update_available: true,
+      release_check_status: 'ok',
+    },
+  };
+  await section.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(section.getByRole('status')).toContainText(
+    `New release available: 9.9.9 (server is running ${CLIENT_VERSION}).`,
+  );
+  await expect(latestRow).toContainText('9.9.9');
+  await expect(section.getByRole('link', { name: 'View release notes' })).toHaveAttribute(
+    'href',
+    'https://github.com/aravindmyd/networth-tracker/releases/tag/v9.9.9',
+  );
+  await expect(section.getByRole('button', { name: 'Reload' })).toHaveCount(0);
+
+  // Server differs from browser client.
+  reply = {
+    status: 200,
+    body: {
+      version: '9.9.9',
+      latest_version: '9.9.9',
+      update_available: false,
+      release_check_status: 'ok',
+    },
+  };
   await section.getByRole('button', { name: 'Check for updates' }).click();
   await expect(section.getByRole('status')).toContainText(
     `Update available. The server is running 9.9.9, while this browser has ${CLIENT_VERSION}.`,
   );
   await expect(serverRow).toContainText('9.9.9');
   await expect(section.getByRole('button', { name: 'Reload' })).toBeVisible();
+});
+
+test('app updates shows graceful fallback when release check is unavailable', async ({ page }) => {
+  await mockVersion(page, () => ({
+    status: 200,
+    body: {
+      version: CLIENT_VERSION,
+      latest_version: null,
+      update_available: false,
+      release_check_status: 'unavailable',
+      release_check_error: 'Release check rate-limited.',
+    },
+  }));
+
+  await page.goto('/settings#app-updates');
+  const section = page.locator('#app-updates');
+  await section.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(section.locator('.app-updates-version').filter({ hasText: 'Latest release' })).toContainText(
+    'Unavailable',
+  );
+  await expect(section.getByRole('status')).toContainText(
+    'This browser matches the server, but the latest release check is unavailable. Release check rate-limited.',
+  );
 });
 
 test('app updates shows an accessible error and retries cleanly', async ({ page }) => {
@@ -87,7 +161,15 @@ test('app updates shows an accessible error and retries cleanly', async ({ page 
             detail: 'Version temporarily unavailable',
           },
         }
-      : { status: 200, body: { version: CLIENT_VERSION } },
+      : {
+          status: 200,
+          body: {
+            version: CLIENT_VERSION,
+            latest_version: CLIENT_VERSION,
+            update_available: false,
+            release_check_status: 'ok',
+          },
+        },
   );
 
   await page.goto('/settings#app-updates');

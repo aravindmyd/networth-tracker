@@ -3808,9 +3808,24 @@ export interface ValuationOut {
 
 /**
  * VersionOut
- * Public application version used by the Settings update check.
+ * Public application version and optional latest-release check metadata.
  */
 export interface VersionOut {
+  /** Checked At */
+  checked_at?: string | null;
+  /** Latest Version */
+  latest_version?: string | null;
+  /** Release Check Error */
+  release_check_error?: string | null;
+  /** Release Check Status */
+  release_check_status?: "ok" | "disabled" | "unavailable" | null;
+  /** Release Url */
+  release_url?: string | null;
+  /**
+   * Update Available
+   * @default false
+   */
+  update_available?: boolean;
   /** Version */
   version: string;
 }

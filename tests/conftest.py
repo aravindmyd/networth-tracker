@@ -42,15 +42,22 @@ _ISOLATED_ENV = (
     "WT_ERROR_TRACKING_TIMEOUT_SECONDS",
     "WT_ALERT_WEBHOOK_URL",
     "WT_ALERT_WEBHOOK_TIMEOUT_SECONDS",
+    "WT_UPDATE_CHECK_ENABLED",
+    "WT_UPDATE_CHECK_RELEASES_URL",
+    "WT_UPDATE_CHECK_TIMEOUT_SECONDS",
+    "WT_UPDATE_CHECK_CACHE_TTL_SECONDS",
 )
 
 # Root conftest is imported before test modules/subdirectory conftests (including module-level
 # Settings() instances), so scrub these immediately as well as per test.
 for _name in _ISOLATED_ENV:
     os.environ.pop(_name, None)
+# Never hit the real GitHub Releases API during automated tests.
+os.environ["WT_UPDATE_CHECK_ENABLED"] = "false"
 
 
 @pytest.fixture(autouse=True)
 def _isolate_external_settings(monkeypatch):
     for name in _ISOLATED_ENV:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("WT_UPDATE_CHECK_ENABLED", "false")

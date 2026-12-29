@@ -10999,8 +10999,73 @@
         "type": "object"
       },
       "VersionOut": {
-        "description": "Public application version used by the Settings update check.",
+        "description": "Public application version and optional latest-release check metadata.",
         "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "release_check_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Check Error"
+          },
+          "release_check_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "disabled",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Check Status"
+          },
+          "release_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Url"
+          },
+          "update_available": {
+            "default": false,
+            "title": "Update Available",
+            "type": "boolean"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -19249,8 +19314,20 @@
     },
     "/api/v1/version": {
       "get": {
-        "description": "Public package version for the in-app update check; security middleware marks it no-store.",
+        "description": "Public package version and cached latest-release check; security middleware marks it no-store.",
         "operationId": "get_version_api_v1_version_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
