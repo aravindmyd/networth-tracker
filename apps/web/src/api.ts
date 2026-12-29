@@ -556,6 +556,18 @@ export type ExpensePage = ReplaceField<
   Expense[]
 >;
 export type ExpenseCategorySummary = RequiredFields<OpenApi.ExpenseCategorySummaryOut>;
+export type ExpenseCalendarDay = RequiredFields<OpenApi.ExpenseCalendarDayOut>;
+export type ExpenseCalendarTotals = ReplaceField<
+  RequiredFields<OpenApi.ExpenseCalendarTotalsOut>,
+  'days',
+  ExpenseCalendarDay[]
+>;
+export type ExpenseCalendarEntry = RequiredFields<OpenApi.ExpenseCalendarEntryOut>;
+export type ExpenseCalendarEntryPage = ReplaceField<
+  RequiredFields<OpenApi.ExpenseCalendarPageOut>,
+  'items',
+  ExpenseCalendarEntry[]
+>;
 export type MoneyFlowSummary = ReplaceField<
   ReplaceField<
     RequiredFields<OpenApi.MoneyFlowSummaryOut>,
@@ -1051,10 +1063,15 @@ export const api = {
     request<ExpenseCategory>('/expense-categories', { method: 'POST', body }),
   updateExpenseCategory: (id: number, body: ExpenseCategoryUpdateInput) =>
     request<ExpenseCategory>(`/expense-categories/${id}`, { method: 'PATCH', body }),
-  moneyFlowSummary: (params: { month?: string | null; owner?: string | null } = {}) => {
+  moneyFlowSummary: (params: {
+    month?: string | null;
+    owner?: string | null;
+    viewId?: number | null;
+  } = {}) => {
     const query = new URLSearchParams();
     if (params.month) query.set('month', params.month);
     if (params.owner) query.set('owner', params.owner);
+    if (params.viewId) query.set('view_id', String(params.viewId));
     const qs = query.toString();
     return request<MoneyFlowSummary>(`/expenses/summary${qs ? `?${qs}` : ''}`);
   },
@@ -1065,6 +1082,7 @@ export const api = {
     category_id?: number | null;
     bucket?: ExpenseBucket | null;
     owner?: string | null;
+    view_id?: number | null;
     payment_method?: ExpensePaymentMethod | null;
     credit_card_id?: number | null;
     q?: string | null;
@@ -1078,6 +1096,7 @@ export const api = {
     if (params.category_id != null) query.set('category_id', String(params.category_id));
     if (params.bucket) query.set('bucket', params.bucket);
     if (params.owner) query.set('owner', params.owner);
+    if (params.view_id != null) query.set('view_id', String(params.view_id));
     if (params.payment_method) query.set('payment_method', params.payment_method);
     if (params.credit_card_id != null) query.set('credit_card_id', String(params.credit_card_id));
     if (params.q && params.q.trim()) query.set('q', params.q.trim());
@@ -1085,6 +1104,54 @@ export const api = {
     if (params.cursor) query.set('cursor', params.cursor);
     const qs = query.toString();
     return request<ExpensePage>(`/expenses${qs ? `?${qs}` : ''}`);
+  },
+  expenseCalendarTotals: (params: {
+    date_from: string;
+    date_to: string;
+    category_id?: number | null;
+    bucket?: ExpenseBucket | null;
+    owner?: string | null;
+    view_id?: number | null;
+    payment_method?: ExpensePaymentMethod | null;
+    credit_card_id?: number | null;
+    q?: string | null;
+  }) => {
+    const query = new URLSearchParams({
+      date_from: params.date_from,
+      date_to: params.date_to,
+    });
+    if (params.category_id != null) query.set('category_id', String(params.category_id));
+    if (params.bucket) query.set('bucket', params.bucket);
+    if (params.owner) query.set('owner', params.owner);
+    if (params.view_id != null) query.set('view_id', String(params.view_id));
+    if (params.payment_method) query.set('payment_method', params.payment_method);
+    if (params.credit_card_id != null) query.set('credit_card_id', String(params.credit_card_id));
+    if (params.q && params.q.trim()) query.set('q', params.q.trim());
+    return request<ExpenseCalendarTotals>(`/expenses/calendar/totals?${query.toString()}`);
+  },
+  expenseCalendarEntries: (params: {
+    on: string;
+    category_id?: number | null;
+    bucket?: ExpenseBucket | null;
+    owner?: string | null;
+    view_id?: number | null;
+    payment_method?: ExpensePaymentMethod | null;
+    credit_card_id?: number | null;
+    q?: string | null;
+    limit?: number;
+    cursor?: string | null;
+  }) => {
+    const query = new URLSearchParams({ on: params.on });
+    if (params.category_id != null) query.set('category_id', String(params.category_id));
+    if (params.bucket) query.set('bucket', params.bucket);
+    if (params.owner) query.set('owner', params.owner);
+    if (params.view_id != null) query.set('view_id', String(params.view_id));
+    if (params.payment_method) query.set('payment_method', params.payment_method);
+    if (params.credit_card_id != null) query.set('credit_card_id', String(params.credit_card_id));
+    if (params.q && params.q.trim()) query.set('q', params.q.trim());
+    if (params.limit != null) query.set('limit', String(params.limit));
+    if (params.cursor) query.set('cursor', params.cursor);
+    return request<ExpenseCalendarEntryPage>(`/expenses/calendar/entries?${query.toString()}`);
   },
   createExpense: (body: ExpenseCreateInput) =>
     request<Expense>('/expenses', { method: 'POST', body }),
