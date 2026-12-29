@@ -3804,3 +3804,12 @@ export interface ValuationOut {
   /** Value Paise */
   value_paise: number;
 }
+
+/**
+ * VersionOut
+ * Public application version used by the Settings update check.
+ */
+export interface VersionOut {
+  /** Version */
+  version: string;
+}

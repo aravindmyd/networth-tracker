@@ -5028,6 +5028,88 @@ textarea.input[aria-invalid='true'] {
   line-height: 1.45;
 }
 
+.app-updates-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 720px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.app-updates-versions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.app-updates-version {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+
+.app-updates-version dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.app-updates-version dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.app-updates-status {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.app-updates-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.app-updates-actions .btn,
+.app-updates-actions .btn-outline {
+  min-height: 40px;
+}
+
+.app-updates-host-note {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+  line-height: 1.5;
+}
+
+.app-updates-host-note code {
+  padding: 1px 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .install-sheet-intro {
   margin: 0 0 12px;
   font-size: 15px;
@@ -5062,6 +5144,24 @@ textarea.input[aria-invalid='true'] {
 
   .settings-profile {
     align-items: flex-start;
+  }
+
+  .app-updates-card {
+    padding: 14px;
+  }
+
+  .app-updates-versions {
+    grid-template-columns: 1fr;
+  }
+
+  .app-updates-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .app-updates-actions .btn,
+  .app-updates-actions .btn-outline {
+    width: 100%;
   }
 }
 

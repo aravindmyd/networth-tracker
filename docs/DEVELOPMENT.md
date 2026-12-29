@@ -241,6 +241,7 @@ npm run check:api:types  # verify only generated TS vs committed openapi.json (N
 npm run test:api      # snapshot/generated-contract/alias guard tests (Node)
 npm run test:navigation  # safe next-route navigation tests
 npm run test:sw      # service-worker cache/offline policy tests (Node)
+npm run test:appupdates  # in-app version comparison, SW update and reload helper tests (Node)
 npm run test:chart   # net-worth chart scale/nearest-point tests (Node)
 npm run test:donut   # allocation donut geometry/hit-test/placement + interaction state tests (Node)
 npm run test:realestate  # real-estate area × rate BigInt/limits/note/history tests (Node)
@@ -299,7 +300,8 @@ npm run preview      # serve dist on :4173 with proxy
 - PWA/offline changes live in `apps/web/public/` (`manifest.webmanifest`, `sw.js`,
   `offline.html`, `icons/`), `scripts/stamp-service-worker.mjs`,
   `src/components/OfflineNotice.tsx`, `src/components/UpdateBanner.tsx`,
-  `src/installPrompt.ts` and `src/components/InstallAppCard.tsx`. `npm run build` stamps the
+  `src/appUpdate.ts`, `src/components/AppUpdatesCard.tsx`, `src/installPrompt.ts` and
+  `src/components/InstallAppCard.tsx`. `npm run build` stamps the
   `__WT_BUILD_VERSION__`
   placeholder in `dist/sw.js` with a content hash of the built dist (including the SW
   template), so changed builds automatically produce new `sw.js` bytes and new
@@ -319,8 +321,11 @@ npm run preview      # serve dist on :4173 with proxy
   Reload and Dismiss actions, remembers dismissal per version in sessionStorage for the tab,
   and reloads once after sending `SKIP_WAITING` to a worker that is actually waiting/installing.
   If no waiting worker exists or posting fails, it reloads immediately; a `controllerchange`
-  from another tab updating also reloads an open banner once. `OfflineNotice` is shown for
-  `navigator.onLine === false` or API network failures and says figures may be out of date.
+  from another tab updating also reloads an open banner once. `Settings → App → App updates`
+  (`AppUpdatesCard`) reuses the same helpers to compare `__APP_VERSION__` with public
+  `GET /api/v1/version`, detect a waiting worker on mount, and reload once (with a shared reload
+  guard) after updating; see [`CLIENT_UPDATES.md`](CLIENT_UPDATES.md). `OfflineNotice` is shown
+  for `navigator.onLine === false` or API network failures and says figures may be out of date.
   `Set-Cookie` checks are defense-in-depth only (browsers hide it from SW responses); backend
   `no-store`/`private` headers are authoritative.
 

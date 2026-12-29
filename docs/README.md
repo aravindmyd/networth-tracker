@@ -36,6 +36,7 @@ This page indexes the detailed documentation.
 | Document | Contents |
 |---|---|
 | [OWNER_FILTER.md](OWNER_FILTER.md) | Global household/member filter and per-owner values |
+| [CLIENT_UPDATES.md](CLIENT_UPDATES.md) | Server image updates on the host, the in-app version check and service-worker reload flow |
 | [CUSTOM_VIEWS.md](CUSTOM_VIEWS.md) | Saved groups of family members and combined calculations |
 | [BUSINESS_LEDGER.md](BUSINESS_LEDGER.md) | Business capital-account ledger, profit splits, withdrawals, XIRR and statements |
 | [INVESTMENT_LEDGER.md](INVESTMENT_LEDGER.md) | NPS/EPF/stocks/mutual-fund contribution, redemption, value updates, monthly plan and derived per-member sub-ledgers |

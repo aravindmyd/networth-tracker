@@ -10,7 +10,8 @@ export type SettingsSectionId =
   | 'sessions'
   | 'change-password'
   | 'agent'
-  | 'pwa-install';
+  | 'pwa-install'
+  | 'app-updates';
 
 export type SettingsGroupId = 'household-data' | 'account-security' | 'app';
 
@@ -42,7 +43,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroupMeta[] = [
   {
     id: 'app',
     label: 'App',
-    description: 'Install Wealth Tracker on this device for quick access.',
+    description: 'Install Wealth Tracker on this device and check for app updates.',
   },
 ];
 
@@ -130,6 +131,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: 'Install app',
     summary: 'Add Wealth Tracker to this device for quick, full-screen access.',
     action: 'Install app',
+  },
+  {
+    id: 'app-updates',
+    group: 'app',
+    label: 'App updates',
+    summary: 'Check the web app and server versions, then reload after a server update.',
+    action: 'Check for updates',
   },
 ];
 

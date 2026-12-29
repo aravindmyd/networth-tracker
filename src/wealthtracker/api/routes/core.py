@@ -7,6 +7,7 @@ from pydantic import StrictInt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker import __version__
 from wealthtracker.api.deps import get_current_household, get_session
 from wealthtracker.config import Settings
 from wealthtracker.models import Asset, Loan, LoanScheduleItem
@@ -42,6 +43,7 @@ from wealthtracker.schemas import (
     UnitsNavUpdate,
     ValuationCreate,
     ValuationOut,
+    VersionOut,
 )
 from wealthtracker.services import assets as assets_service
 from wealthtracker.services import investments as investments_service
@@ -70,6 +72,12 @@ async def _get_loan(session: AsyncSession, loan_id: int, household_id: int) -> L
 def _reject_owner_and_view(owner: str | None, view_id: int | None) -> None:
     if owner and owner.strip() and view_id is not None:
         raise HTTPException(status_code=400, detail="use either owner or view_id, not both")
+
+
+@router.get("/version", response_model=VersionOut)
+async def get_version() -> VersionOut:
+    """Public package version for the in-app update check; security middleware marks it no-store."""
+    return VersionOut(version=__version__)
 
 
 @router.get("/networth", response_model=NetWorthOut)

@@ -1435,6 +1435,12 @@ class CsvImportResult(BaseModel):
     message: str
 
 
+class VersionOut(BaseModel):
+    """Public application version used by the Settings update check."""
+
+    version: str
+
+
 class ValidationIssueOut(BaseModel):
     """Sanitized Pydantic/FastAPI validation issue (never includes input or ctx)."""
 
