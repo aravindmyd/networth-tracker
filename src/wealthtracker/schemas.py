@@ -1265,12 +1265,52 @@ class ExportExpense(TransferModel):
     owner: str | None = None
     payment_method: str = "upi"
     asset_index: int | None = None
+    credit_card_index: int | None = None
     credit_card_name: str | None = None
     credit_card_issuer: str | None = None
     credit_card_last4: str | None = None
     note: str | None = None
     source: str = "web"
     external_ref: str | None = None
+
+
+class ExportCreditCardBillSplit(TransferModel):
+    member_label: str
+    amount_paise: int
+    reimbursed: bool = False
+    note: str | None = None
+
+
+class ExportCreditCard(TransferModel):
+    # Encrypted statement passwords (statement_password_enc) and plaintext passwords are
+    # intentionally never exported.
+    name: str
+    issuer: str | None = None
+    last4: str | None = None
+    owner: str | None = None
+    credit_limit_paise: int | None = None
+    statement_day: int | None = None
+    due_day: int
+    annual_fee_paise: int = 0
+    fee_waiver_spend_paise: int | None = None
+    fee_renewal_month: int | None = None
+    notes: str | None = None
+    status: str = "active"
+
+
+class ExportCreditCardBill(TransferModel):
+    credit_card_index: int
+    billing_month: str
+    statement_date: date | None = None
+    due_date: date
+    statement_amount_paise: int
+    paid_amount_paise: int = 0
+    paid_on: date | None = None
+    paid_via_app: str | None = None
+    paid_from_asset_index: int | None = None
+    status: str = "unpaid"
+    note: str | None = None
+    splits: list[ExportCreditCardBillSplit] = Field(default_factory=list)
 
 
 class ExportActivity(TransferModel):
@@ -1296,6 +1336,8 @@ class ExportPayload(TransferModel):
     goals: list[ExportGoal] = Field(default_factory=list)
     expense_categories: list[ExportExpenseCategory] = Field(default_factory=list)
     expenses: list[ExportExpense] = Field(default_factory=list)
+    credit_cards: list[ExportCreditCard] = Field(default_factory=list)
+    credit_card_bills: list[ExportCreditCardBill] = Field(default_factory=list)
     activity: list[ExportActivity] = Field(default_factory=list)
 
 

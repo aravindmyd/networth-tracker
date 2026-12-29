@@ -115,7 +115,7 @@ New households receive defaults automatically during registration, and existing 
   - `POST /expenses/import/csv` (generic column-mapped CSV preview + commit with deduplication)
 - **Household scope & views:** Respects the header `owner` / `view_id` scope selector.
 - **Activity log:** Records `expense.created`, `expense.updated`, `expense.removed`, `expense.imported`, `expense_category.updated`.
-- **Full backup / JSON export:** Includes `expense_categories` and `expenses`.
+- **Full backup / JSON export:** Includes `expense_categories` and `expenses` (with portable asset/credit-card indexes and descriptive card references). CSV export/import covers `expenses` with category/asset/card names and dedupe; JSON import restores categories and expenses in merge or replace mode.
 
 ### Calendar data API
 

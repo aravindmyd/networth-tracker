@@ -32,7 +32,7 @@ export const BACKUP_CHOICES: readonly BackupChoiceMeta[] = [
     summary:
       'Best for moving to a new instance or keeping a complete household backup. Includes the ledger plus every uploaded image and attached document. Login credentials and sessions are never included.',
     includes: [
-      'Household ledger: assets, loans, insurance, income, views and history',
+      'Household ledger: assets, loans, insurance, credit cards, expenses, goals, income, views and history',
       'Uploaded asset images',
       'Attached documents and files',
     ],
@@ -48,7 +48,7 @@ export const BACKUP_CHOICES: readonly BackupChoiceMeta[] = [
     summary:
       'Best for a quick, compact copy of the ledger or moving data without uploaded files. Uploaded images and documents are not included; their metadata stays in the JSON only.',
     includes: [
-      'Household ledger: assets, loans, insurance, income, views and history',
+      'Household ledger: assets, loans, insurance, credit cards, expenses, goals, income, views and history',
       'Portable, human-readable JSON file',
     ],
     excludes: [

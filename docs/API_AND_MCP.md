@@ -1066,8 +1066,8 @@ notes/disabled controls. JSON export/import validates base terms and snapshot st
 ### CSV templates and import
 
 Download a quoted, headers-only template for `assets`, `valuations`, `loans`, `loan_payments`,
-`insurance`, `premiums`, `income` or `owners`, then preview (`dry_run=true`, the default) and
-commit (`dry_run=false`):
+`insurance`, `premiums`, `income`, `owners`, `expenses`, `credit_cards` or
+`credit_card_bills`, then preview (`dry_run=true`, the default) and commit (`dry_run=false`):
 
 ```sh
 # Template download
@@ -1093,9 +1093,23 @@ Unknown modules return `404`, wrong content types return `415`, malformed header
 rows plus one `import.completed` audit event. History modules (`valuations`, `loan_payments`,
 `premiums`) reference an existing parent by unique household name in `asset_name`, `loan_name`
 or `policy_name`; parents must be active, and unknown, cross-household, inactive or ambiguous
-duplicate names return row/column errors. Payment/prepayment/premium dates cannot be in the
+duplicate names return row/column errors. Expenses resolve optional `asset_name` and
+`credit_card_name` by unique household name with content/external_ref dedupe, and credit card
+bills resolve `card_name` and reject duplicate card-month bills; CSV card imports never
+include statement passwords (bill splits/`paid_from` links remain JSON-only). Payment/prepayment/premium dates cannot be in the
 future, and rows for the same parent within the CSV file must be non-decreasing. Full column tables, formats,
 limits and examples are in [`IMPORT_EXPORT.md`](IMPORT_EXPORT.md#csv-import).
+
+JSON exports/imports and the full-backup `backup.json` also carry `goals`,
+`expense_categories`/`expenses` (portable asset/card references) and `credit_cards`/
+`credit_card_bills` (portable card/asset indexes, split labels/amounts/reimbursed flags and
+notes; encrypted/plaintext statement passwords are never exported). Replace mode deletes
+expense and card bill split/bill/card rows in FK-safe order before assets; older backups
+missing these top-level fields remain importable, and legacy replace keeps only existing
+cards actually referenced by legacy expenses (all old bills/splits and unreferenced cards are
+still deleted). CSV exports additionally cover `expenses`,
+`credit_cards` and `credit_card_bills` with derived household names, `own_pocket_paise` and
+JSON `splits` (never statement password columns).
 
 Normal JSON import (`POST /api/v1/import`, merge/replace) remains cookie + CSRF only; if its
 database commit raises/acknowledgement is ambiguous it returns generic 400 `Import completion
@@ -1142,7 +1156,8 @@ instance, all households, credentials and global metal rates).
 - Archive v1 contains `manifest.json` (`format: "wealthtracker.full_backup"`, `version: 1`,
   `created_at`, backup ref, entry paths/kinds/sizes/SHA-256, `media` mappings to
   `backup.json` asset/loan/policy/image/document indices and optional count-only `warnings`),
-  `backup.json` (existing `wealthtracker.export` v1 JSON, metadata-only inside JSON) and
+  `backup.json` (existing `wealthtracker.export` v1 JSON including goals, expenses and
+  credit cards/bills without statement passwords, metadata-only inside JSON) and
   `uploads/<uuid>.<ext>` / `uploads/documents/<uuid>.<ext>` binaries; all entries are stored
   (`ZIP_STORED`, compression ratio 1) so low configured ratio limits still round-trip.
   Credentials, password hashes, sessions, agent/OAuth tokens, other households and global

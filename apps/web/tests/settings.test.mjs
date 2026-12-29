@@ -14,6 +14,12 @@ import {
   TRANSFER_TABS,
   backupChoiceById,
 } from '../src/backupOptions.ts';
+import {
+  CSV_COLUMNS,
+  CSV_IMPORT_MODULES,
+  CSV_MODULES,
+  CSV_REQUIRED_COLUMNS,
+} from '../src/importExportModules.ts';
 
 test('settings overview keeps every settings area deep-linkable and grouped', () => {
   const ids = SETTINGS_SECTIONS.map((section) => section.id);
@@ -138,5 +144,92 @@ test('backup workspace offers clear full and JSON export choices', () => {
   for (const choice of BACKUP_CHOICES) {
     assert.ok(choice.summary.length > 0, choice.id);
     assert.ok(choice.badge.length > 0, choice.id);
+  }
+});
+
+test('CSV tools list every supported export and import module with matching columns', () => {
+  assert.deepEqual(
+    CSV_MODULES.map((option) => option.value),
+    [
+      'assets',
+      'valuations',
+      'loans',
+      'loan_payments',
+      'insurance',
+      'premiums',
+      'income',
+      'expenses',
+      'credit_cards',
+      'credit_card_bills',
+      'business_transactions',
+      'investment_transactions',
+      'snapshots',
+      'owners',
+      'custom_views',
+    ],
+  );
+  assert.deepEqual(
+    CSV_IMPORT_MODULES.map((option) => option.value),
+    [
+      'assets',
+      'valuations',
+      'loans',
+      'loan_payments',
+      'insurance',
+      'premiums',
+      'income',
+      'owners',
+      'expenses',
+      'credit_cards',
+      'credit_card_bills',
+    ],
+  );
+  assert.deepEqual(CSV_COLUMNS.expenses, [
+    'on',
+    'label',
+    'amount_paise',
+    'category',
+    'owner',
+    'payment_method',
+    'asset_name',
+    'credit_card_name',
+    'note',
+    'external_ref',
+  ]);
+  assert.deepEqual(CSV_COLUMNS.credit_cards, [
+    'name',
+    'issuer',
+    'last4',
+    'owner',
+    'credit_limit_paise',
+    'statement_day',
+    'due_day',
+    'annual_fee_paise',
+    'fee_waiver_spend_paise',
+    'fee_renewal_month',
+    'notes',
+    'status',
+  ]);
+  assert.deepEqual(CSV_COLUMNS.credit_card_bills, [
+    'card_name',
+    'billing_month',
+    'statement_date',
+    'due_date',
+    'statement_amount_paise',
+    'paid_amount_paise',
+    'paid_on',
+    'paid_via_app',
+    'note',
+  ]);
+  assert.deepEqual(CSV_REQUIRED_COLUMNS.expenses, ['on', 'label', 'amount_paise']);
+  const billsHint = CSV_IMPORT_MODULES.find((option) => option.value === 'credit_card_bills').hint;
+  assert.match(billsHint, /existing bill is a row error/);
+  assert.doesNotMatch(billsHint, /are not changed/);
+  for (const option of CSV_IMPORT_MODULES) {
+    assert.ok(CSV_COLUMNS[option.value].length > 0, option.value);
+    assert.ok(option.hint.includes('Required'), option.value);
+    for (const required of CSV_REQUIRED_COLUMNS[option.value]) {
+      assert.ok(CSV_COLUMNS[option.value].includes(required), `${option.value}:${required}`);
+    }
   }
 });

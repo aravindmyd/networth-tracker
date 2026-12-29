@@ -17,7 +17,7 @@ The core workflow is intentionally lightweight for monthly review: open the page
 | **Dashboard `Total liabilities`** | Opt-in household setting to include unpaid billed statement amounts in net-worth liabilities (default: off). |
 | **Cash Transaction Ledger (`#34`)** | Optional link when marking a bill paid to record a matching `withdrawal` entry in the selected bank account. |
 | **Expense Tracking (`#297`)** | Individual expenses may optionally tag `payment_method='credit_card'` and a `credit_card_id`. No forced reconciliation is required between individual swipes and monthly statements; paying a bill is never double-counted as an expense. |
-| **Activity log & Backup** | Logs `credit_card.created`, `credit_card.updated`, `credit_card_bill.saved`, `credit_card_bill.paid`. Encrypted statement passwords are excluded from activity logs, list responses, MCP responses, and unencrypted exports. |
+| **Activity log & Backup** | Logs `credit_card.created`, `credit_card.updated`, `credit_card_bill.saved`, `credit_card_bill.paid`. JSON/full-backup exports include `credit_cards` and `credit_card_bills` (with splits, reimbursed flags, notes and portable asset references); CSV exports cover both modules without password columns. Encrypted statement passwords are excluded from activity logs, list responses, MCP responses, and unencrypted exports. |
 
 ## 3. Data model (proposed Alembic migration)
 

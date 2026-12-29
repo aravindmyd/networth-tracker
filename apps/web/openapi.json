@@ -4160,6 +4160,262 @@
         "title": "ExportBusinessTransaction",
         "type": "object"
       },
+      "ExportCreditCard": {
+        "additionalProperties": false,
+        "properties": {
+          "annual_fee_paise": {
+            "default": 0,
+            "title": "Annual Fee Paise",
+            "type": "integer"
+          },
+          "credit_limit_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Limit Paise"
+          },
+          "due_day": {
+            "title": "Due Day",
+            "type": "integer"
+          },
+          "fee_renewal_month": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Renewal Month"
+          },
+          "fee_waiver_spend_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Waiver Spend Paise"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last4"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "statement_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement Day"
+          },
+          "status": {
+            "default": "active",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "due_day"
+        ],
+        "title": "ExportCreditCard",
+        "type": "object"
+      },
+      "ExportCreditCardBill": {
+        "additionalProperties": false,
+        "properties": {
+          "billing_month": {
+            "title": "Billing Month",
+            "type": "string"
+          },
+          "credit_card_index": {
+            "title": "Credit Card Index",
+            "type": "integer"
+          },
+          "due_date": {
+            "format": "date",
+            "title": "Due Date",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "paid_amount_paise": {
+            "default": 0,
+            "title": "Paid Amount Paise",
+            "type": "integer"
+          },
+          "paid_from_asset_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid From Asset Index"
+          },
+          "paid_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid On"
+          },
+          "paid_via_app": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Via App"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCreditCardBillSplit"
+            },
+            "title": "Splits",
+            "type": "array"
+          },
+          "statement_amount_paise": {
+            "title": "Statement Amount Paise",
+            "type": "integer"
+          },
+          "statement_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement Date"
+          },
+          "status": {
+            "default": "unpaid",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credit_card_index",
+          "billing_month",
+          "due_date",
+          "statement_amount_paise"
+        ],
+        "title": "ExportCreditCardBill",
+        "type": "object"
+      },
+      "ExportCreditCardBillSplit": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "member_label": {
+            "title": "Member Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reimbursed": {
+            "default": false,
+            "title": "Reimbursed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "member_label",
+          "amount_paise"
+        ],
+        "title": "ExportCreditCardBillSplit",
+        "type": "object"
+      },
       "ExportCustomView": {
         "additionalProperties": false,
         "properties": {
@@ -4363,6 +4619,17 @@
               }
             ],
             "title": "Category"
+          },
+          "credit_card_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Card Index"
           },
           "credit_card_issuer": {
             "anyOf": [
@@ -5303,6 +5570,20 @@
             "title": "Assets",
             "type": "array"
           },
+          "credit_card_bills": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCreditCardBill"
+            },
+            "title": "Credit Card Bills",
+            "type": "array"
+          },
+          "credit_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCreditCard"
+            },
+            "title": "Credit Cards",
+            "type": "array"
+          },
           "custom_views": {
             "items": {
               "$ref": "#/components/schemas/ExportCustomView"
@@ -5413,6 +5694,20 @@
               "$ref": "#/components/schemas/ExportAsset-Output"
             },
             "title": "Assets",
+            "type": "array"
+          },
+          "credit_card_bills": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCreditCardBill"
+            },
+            "title": "Credit Card Bills",
+            "type": "array"
+          },
+          "credit_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCreditCard"
+            },
+            "title": "Credit Cards",
             "type": "array"
           },
           "custom_views": {

@@ -1404,6 +1404,92 @@ export interface ExportBusinessTransaction {
   reinvested_paise?: number;
 }
 
+/** ExportCreditCard */
+export interface ExportCreditCard {
+  /** Last4 */
+  last4?: string | null;
+  /**
+   * Annual Fee Paise
+   * @default 0
+   */
+  annual_fee_paise?: number;
+  /** Credit Limit Paise */
+  credit_limit_paise?: number | null;
+  /** Due Day */
+  due_day: number;
+  /** Fee Renewal Month */
+  fee_renewal_month?: number | null;
+  /** Fee Waiver Spend Paise */
+  fee_waiver_spend_paise?: number | null;
+  /** Issuer */
+  issuer?: string | null;
+  /** Name */
+  name: string;
+  /** Notes */
+  notes?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Statement Day */
+  statement_day?: number | null;
+  /**
+   * Status
+   * @default "active"
+   */
+  status?: string;
+}
+
+/** ExportCreditCardBill */
+export interface ExportCreditCardBill {
+  /** Billing Month */
+  billing_month: string;
+  /** Credit Card Index */
+  credit_card_index: number;
+  /**
+   * Due Date
+   * @format date
+   */
+  due_date: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * Paid Amount Paise
+   * @default 0
+   */
+  paid_amount_paise?: number;
+  /** Paid From Asset Index */
+  paid_from_asset_index?: number | null;
+  /** Paid On */
+  paid_on?: string | null;
+  /** Paid Via App */
+  paid_via_app?: string | null;
+  /** Splits */
+  splits?: ExportCreditCardBillSplit[];
+  /** Statement Amount Paise */
+  statement_amount_paise: number;
+  /** Statement Date */
+  statement_date?: string | null;
+  /**
+   * Status
+   * @default "unpaid"
+   */
+  status?: string;
+}
+
+/** ExportCreditCardBillSplit */
+export interface ExportCreditCardBillSplit {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Member Label */
+  member_label: string;
+  /** Note */
+  note?: string | null;
+  /**
+   * Reimbursed
+   * @default false
+   */
+  reimbursed?: boolean;
+}
+
 /** ExportCustomView */
 export interface ExportCustomView {
   /** Members */
@@ -1492,6 +1578,8 @@ export interface ExportExpense {
   asset_index?: number | null;
   /** Category */
   category?: string | null;
+  /** Credit Card Index */
+  credit_card_index?: number | null;
   /** Credit Card Issuer */
   credit_card_issuer?: string | null;
   /** Credit Card Name */
@@ -1848,6 +1936,10 @@ export interface ExportPayloadInput {
   activity?: ExportActivity[];
   /** Assets */
   assets?: ExportAssetInput[];
+  /** Credit Card Bills */
+  credit_card_bills?: ExportCreditCardBill[];
+  /** Credit Cards */
+  credit_cards?: ExportCreditCard[];
   /** Custom Views */
   custom_views?: ExportCustomView[];
   /** Expense Categories */
@@ -1881,6 +1973,10 @@ export interface ExportPayloadOutput {
   activity?: ExportActivity[];
   /** Assets */
   assets?: ExportAssetOutput[];
+  /** Credit Card Bills */
+  credit_card_bills?: ExportCreditCardBill[];
+  /** Credit Cards */
+  credit_cards?: ExportCreditCard[];
   /** Custom Views */
   custom_views?: ExportCustomView[];
   /** Expense Categories */

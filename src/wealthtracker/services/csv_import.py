@@ -155,6 +155,8 @@ CSV_IMPORT_HEADERS: dict[str, list[str]] = {
         "category",
         "owner",
         "payment_method",
+        "asset_name",
+        "credit_card_name",
         "note",
         "external_ref",
     ],
@@ -832,6 +834,10 @@ def _prepare_expense(
     if payment_method not in expenses_service.VALID_PAYMENT_METHODS:
         allowed = ", ".join(sorted(expenses_service.VALID_PAYMENT_METHODS))
         problems.append(("payment_method", f"must be one of: {allowed}"))
+    asset_name = _optional_text(raw, "asset_name")
+    _check_length(asset_name, "asset_name", 160, problems)
+    credit_card_name = _optional_text(raw, "credit_card_name")
+    _check_length(credit_card_name, "credit_card_name", 120, problems)
     note = _optional_text(raw, "note")
     _check_length(note, "note", 500, problems)
     external_ref = _optional_text(raw, "external_ref")
@@ -845,6 +851,8 @@ def _prepare_expense(
         "category": category,
         "owner": owner,
         "payment_method": payment_method,
+        "asset_name": asset_name,
+        "credit_card_name": credit_card_name,
         "note": note,
         "external_ref": external_ref,
     }, []
@@ -1350,6 +1358,28 @@ async def _apply_row(
                 )
                 category_id = category.id
             owner = await _resolve_owner(session, household_id, prepared["owner"], "owner")
+            asset_id: int | None = None
+            if prepared["asset_name"] is not None:
+                asset = await _resolve_unique_named(
+                    session,
+                    Asset,
+                    household_id,
+                    "asset_name",
+                    str(prepared["asset_name"]),
+                    "asset",
+                )
+                asset_id = asset.id
+            credit_card_id: int | None = None
+            if prepared["credit_card_name"] is not None:
+                card = await _resolve_unique_named(
+                    session,
+                    CreditCard,
+                    household_id,
+                    "credit_card_name",
+                    str(prepared["credit_card_name"]),
+                    "credit card",
+                )
+                credit_card_id = card.id
             await expenses_service.create_expense(
                 session,
                 household_id,
@@ -1359,6 +1389,8 @@ async def _apply_row(
                 category_id=category_id,
                 owner=owner,
                 payment_method=str(prepared["payment_method"]),
+                asset_id=asset_id,
+                credit_card_id=credit_card_id,
                 note=prepared["note"],
                 source="import",
                 external_ref=dedupe_ref,
@@ -1585,18 +1617,24 @@ def _assign_expense_dedupe_refs(
             seen_explicit_refs.add(explicit)
             prepared["dedupe_ref"] = explicit
         else:
-            canonical = json.dumps(
-                [
-                    prepared["on"].isoformat(),
-                    prepared["label"],
-                    prepared["amount_paise"],
-                    (prepared["category"] or "").lower(),
-                    (prepared["owner"] or "").lower(),
-                    prepared["payment_method"],
-                    prepared["note"] or "",
-                ],
-                ensure_ascii=False,
-            )
+            canonical_parts: list[Any] = [
+                prepared["on"].isoformat(),
+                prepared["label"],
+                prepared["amount_paise"],
+                (prepared["category"] or "").lower(),
+                (prepared["owner"] or "").lower(),
+                prepared["payment_method"],
+                prepared["note"] or "",
+            ]
+            # Keep the historical hash unchanged for rows without asset/card links while
+            # differentiating linked expenses so re-imports stay idempotent per target.
+            if prepared.get("asset_name"):
+                canonical_parts.append(("asset", str(prepared["asset_name"]).lower()))
+            if prepared.get("credit_card_name"):
+                canonical_parts.append(
+                    ("credit_card", str(prepared["credit_card_name"]).lower())
+                )
+            canonical = json.dumps(canonical_parts, ensure_ascii=False)
             digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             occurrence = occurrences.get(digest, 0)
             candidate = f"csv:{digest}" if occurrence == 0 else f"csv:{digest}:{occurrence}"
