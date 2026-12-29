@@ -431,6 +431,9 @@ async def test_full_backup_round_trip_images_documents_isolation_and_security(
         assert result["imported"]["entity_documents"] == 3
         assert result["message"].startswith("Full backup restored:")
         assert "1 images" in result["message"] and "3 documents" in result["message"]
+        assert "0 credit cards" in result["message"]
+        assert "0 credit card bills" in result["message"]
+        assert "0 bill splits" in result["message"]
 
         assets_after = (await client.get("/api/v1/assets?status=all")).json()
         names = {row["name"] for row in assets_after}

@@ -284,8 +284,9 @@ directory before touching the live database or `WT_UPLOADS_DIR`:
   `orphan_upload_files` via config/status for the UI warning. `cleanup-uploads` can remove
   them.
 - Response: `ImportResult` with `mode: "replace"`, `household_updated: true`, counts in
-  `imported` (including `asset_images`/`entity_documents`), and a
-  `"Full backup restored: ..."` message.
+  `imported` (including `credit_cards`/`credit_card_bills`/`credit_card_bill_splits` and
+  `asset_images`/`entity_documents`), and a `"Full backup restored: ..."` message listing the
+  restored counts (same summary fields as JSON import plus images/documents).
 
 ## JSON export
 
@@ -759,9 +760,17 @@ Response example:
     "snapshots": 1
   },
   "skipped": {"custom_views": 1, "owners": 2},
-  "message": "Merge import complete: 5 assets, 1 loans, 1 policies, 1 income records, 1 snapshots."
+  "message": "Merge import complete: 5 assets, 1 loans, 1 policies, 1 credit cards, 2 credit card bills, 2 bill splits, 1 income records, 1 snapshots, 0 goals, 0 goal links, 0 expense categories, 1 expenses, 0 owners, 0 custom views, 0 loan schedule items, 0 loan payments, 0 premiums."
 }
 ```
+
+`message` is a human-readable single-line summary of restored counts. Core entity counts
+(assets, loans, policies, credit cards, credit card bills, bill splits, income records,
+snapshots, goals, goal links, expense categories, expenses, owners, custom views, loan
+schedule items, loan payments and premiums) are always listed, with `0` when nothing of
+that kind was imported. Nonzero history counts (valuations, disposals, business/investment
+transactions and activity events) are appended when present, and full backup restore also
+appends images and documents. The `imported` dictionary keys are unchanged.
 
 ### Validation and safety
 

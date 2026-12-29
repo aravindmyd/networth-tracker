@@ -444,8 +444,10 @@ complete reference, including Compose/container/script variables, is
   be confirmed; verify data before retrying` without file wording). Cancellation/`BaseException`
   around install/commit rolls back/cleans uncommitted files, preserves already-committed
   files, and staging is cleaned in `finally`. Records `import.completed` +
-  `household.full_restore_completed` in the same transaction; response `ImportResult` replace
-  with image/document counts and `Full backup restored:` message. UI (Settings → Import &
+  `household.full_restore_completed` in the same transaction (audit summary/imported subset
+  includes credit cards, bills and bill splits alongside assets, loans, policies and media);
+  response `ImportResult` replace counts restored entities including credit cards/bills and
+  media with a `Full backup restored:` message listing those counts. UI (Settings → Import &
   export) separates the full card from JSON-only/CSV cards: preflight `status` then direct
   same-origin download targeted at a hidden iframe (no JS Blob buffering; server sends
   `SAMEORIGIN` + CSP `frame-ancestors 'self'` only on `/api/v1/backup/full` success/error so
@@ -621,7 +623,7 @@ complete reference, including Compose/container/script variables, is
 | POST | `/restore/full` | Owner-only cookie+CSRF multipart (`file` ZIP, exact `confirmation=REPLACE`, current `password`; OpenAPI `openapi_extra` schema + error responses); auth/owner/rate-limit before body read + manual capped form parse (parser errors 400, semantic field errors 422); no open DB transaction during worker validation/staging/install; atomic replace restore with EOCD/Zip64 literal-65,535 + stream central-directory scan/manifest/backup caps/limits/zip-safety and bounded-retry ambiguous-commit handling (all commit exceptions preserve files unless probe positively confirms committed); audits `household.full_restore_completed`/`household.full_restore_failed` (unconfirmed outcome summary when applicable) |
 | GET | `/import/{module}/template.csv` | Authenticated CSV template (members allowed) for assets, valuations, loans, loan_payments, insurance, premiums, income, owners, expenses, credit_cards, credit_card_bills, goals, business_transactions, investment_transactions, snapshots or custom_views |
 | POST | `/import/{module}.csv?dry_run=true\|false` | Owner-only preview (`dry_run=true`, default, rolled-back validation) or atomically import a raw `text/csv` body; row errors report row/column, history rows resolve unique household parent names (`asset_name`/`loan_name`/`policy_name`), commit records `import.completed` |
-| POST | `/import?mode=merge\|replace&confirm=replace` | Owner-only import a JSON backup; merge is additive, replace requires `confirm=replace`; single transaction, validates everything first, records `import.completed`; attachments metadata-only/skipped; ambiguous commit failure returns generic 400 `Import completion could not be confirmed; verify data before retrying` (no full-backup/file wording) |
+| POST | `/import?mode=merge\|replace&confirm=replace` | Owner-only import a JSON backup; merge is additive, replace requires `confirm=replace`; single transaction, validates everything first, records `import.completed`; attachments metadata-only/skipped; `ImportResult.message` summarizes restored counts including credit cards/bills, bill splits, goals, expenses, owners, custom views, loan history and premiums; ambiguous commit failure returns generic 400 `Import completion could not be confirmed; verify data before retrying` (no full-backup/file wording) |
 
 **Agent tokens** `[built]` (cookie + CSRF management; bearer auth for domain `/api/v1` endpoints; existing `agent_tokens` table extended with nullable `created_by_user_id` FK/index by migration `f4b1c9d2e7a3` with active-owner backfill)
 | Method | Path | Purpose |

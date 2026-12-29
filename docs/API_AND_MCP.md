@@ -1181,9 +1181,11 @@ still deleted). CSV exports additionally cover `goals` (JSON `links` with `asset
 `credit_card_bills` with derived household names, `own_pocket_paise` and JSON `splits`
 (never statement password columns).
 
-Normal JSON import (`POST /api/v1/import`, merge/replace) remains cookie + CSRF only; if its
-database commit raises/acknowledgement is ambiguous it returns generic 400 `Import completion
-could not be confirmed; verify data before retrying` without full-backup/file wording.
+Normal JSON import (`POST /api/v1/import`, merge/replace) remains cookie + CSRF only; its
+`ImportResult.message` summarizes restored counts including credit cards/bills, bill splits,
+goals, expenses, owners, custom views, loan history and premiums. If its database commit
+raises/acknowledgement is ambiguous it returns generic 400 `Import completion could not be
+confirmed; verify data before retrying` without full-backup/file wording.
 
 ### Full household backup and restore (images + documents)
 
@@ -1280,8 +1282,10 @@ instance, all households, credentials and global metal rates).
   cleans spooled uploads/staging/uncommitted or newly installed files, preserving an
   already-committed result. Concurrent backups/restores contend for the worker thread pool and
   disk/CPU; SQLite/Postgres write serialization still applies. Returns `ImportResult`
-  (`mode: "replace"`, counts include `asset_images`/`entity_documents`, message
-  `Full backup restored: ...`).
+  (`mode: "replace"`, counts include `credit_cards`/`credit_card_bills`/
+  `credit_card_bill_splits` and `asset_images`/`entity_documents`, message
+  `Full backup restored: ...` with restored counts including credit cards/bills, bill splits
+  and image/document totals).
 
 ```sh
 # Download

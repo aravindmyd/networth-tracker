@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import hash_password
 from wealthtracker.models import (
+    ActivityEvent,
     CreditCard,
     CreditCardBill,
     CreditCardBillSplit,
@@ -384,6 +385,14 @@ async def test_credit_cards_bills_expenses_json_replace_and_merge_round_trip(
     assert result["imported"]["expenses"] == 1
     assert result["imported"]["expense_categories"] == len(original["expense_categories"])
     assert result["household_updated"] is True
+    replace_message = result["message"]
+    assert replace_message.startswith("Replace import complete: ")
+    assert "1 credit cards" in replace_message
+    assert "2 credit card bills" in replace_message
+    assert "2 bill splits" in replace_message
+    assert "1 expenses" in replace_message
+    assert "1 owners" in replace_message
+    assert "0 goals" in replace_message
 
     after_replace = await _export(client)
     assert _normalized(after_replace) == _normalized(original)
@@ -422,6 +431,12 @@ async def test_credit_cards_bills_expenses_json_replace_and_merge_round_trip(
     assert merge_result["imported"]["credit_card_bills"] == 2
     assert merge_result["imported"]["credit_card_bill_splits"] == 2
     assert "expenses" not in merge_result["imported"]
+    merge_message = merge_result["message"]
+    assert merge_message.startswith("Merge import complete: ")
+    assert "1 credit cards" in merge_message
+    assert "2 credit card bills" in merge_message
+    assert "2 bill splits" in merge_message
+    assert "0 expenses" in merge_message
     assert merge_result["skipped"]["expenses"] == 1
     assert merge_result["skipped"]["expense_categories"] == len(original["expense_categories"])
     assert merge_result["skipped"]["owners"] == 1
@@ -823,6 +838,10 @@ async def test_full_backup_legacy_restore_removes_stale_cards_and_all_bills(
     assert "credit_cards" not in result["imported"]
     assert "credit_card_bills" not in result["imported"]
     assert result["imported"]["expenses"] == 1
+    legacy_message = result["message"]
+    assert legacy_message.startswith("Full backup restored: ")
+    assert "0 credit cards, 0 credit card bills, 0 bill splits" in legacy_message
+    assert "1 expenses" in legacy_message
 
     cards = (await client.get("/api/v1/credit-cards")).json()
     assert [row["name"] for row in cards] == ["Everyday Card"]
@@ -840,7 +859,7 @@ async def test_full_backup_legacy_restore_removes_stale_cards_and_all_bills(
 
 
 async def test_full_backup_round_trips_cards_bills_and_expenses(
-    client: AsyncClient, tmp_path, monkeypatch
+    client: AsyncClient, session: AsyncSession, tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setenv("WT_UPLOADS_DIR", str(tmp_path / "uploads"))
     await _seed_records(client)
@@ -888,6 +907,30 @@ async def test_full_backup_round_trips_cards_bills_and_expenses(
     assert result["imported"]["credit_card_bills"] == 2
     assert result["imported"]["credit_card_bill_splits"] == 2
     assert result["imported"]["expenses"] == 1
+    backup_message = result["message"]
+    assert backup_message.startswith("Full backup restored: ")
+    assert "1 credit cards" in backup_message
+    assert "2 credit card bills" in backup_message
+    assert "2 bill splits" in backup_message
+    assert "1 expenses" in backup_message
+    assert "1 owners" in backup_message
+    assert "0 goals" in backup_message
+    assert "0 images" in backup_message
+    assert "0 documents" in backup_message
+    completed_audit = (
+        await session.execute(
+            select(ActivityEvent)
+            .where(ActivityEvent.action == "household.full_restore_completed")
+            .order_by(ActivityEvent.id.desc())
+            .limit(1)
+        )
+    ).scalar_one()
+    assert completed_audit.after_json is not None
+    audit_imported = completed_audit.after_json["imported"]
+    assert audit_imported["credit_cards"] == 1
+    assert audit_imported["credit_card_bills"] == 2
+    assert audit_imported["credit_card_bill_splits"] == 2
+    assert "1 credit cards, 2 credit card bills, 2 bill splits" in completed_audit.summary
 
     cards = (await client.get("/api/v1/credit-cards")).json()
     assert [card["name"] for card in cards] == ["Everyday Card"]
