@@ -2327,3 +2327,185 @@ test('month/year picker jumps directly and Current month returns with focus on d
   await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
   await expect(monthPicker).toBeFocused();
 });
+
+test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibility persistence, middle Edit card placement and global password toggle', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const suffix = uniqueSuffix();
+  const prefix = `CCB ${suffix}`;
+
+  const alpha = await createCard(page, {
+    name: `${prefix} Alpha`,
+    issuer: 'SBI Card',
+    due_day: 12,
+    statement_day: 2,
+    credit_limit_paise: 5_000_000,
+    fee_renewal_month: 11,
+    annual_fee_paise: 50_000,
+    statement_password: `pw-alpha-${suffix}`,
+  });
+  const bravo = await createCard(page, {
+    name: `${prefix} Bravo`,
+    issuer: 'Axis Bank',
+    due_day: 18,
+    statement_day: 6,
+    credit_limit_paise: 20_000_000,
+    fee_renewal_month: 3,
+    annual_fee_paise: 250_000,
+    statement_password: `pw-bravo-${suffix}`,
+  });
+  const charlie = await createCard(page, {
+    name: `${prefix} Charlie`,
+    issuer: 'HDFC Bank',
+    due_day: 25,
+    statement_day: 10,
+    credit_limit_paise: 10_000_000,
+    fee_renewal_month: 6,
+    annual_fee_paise: 0,
+  });
+  const closedCard = await createCard(page, {
+    name: `${prefix} Closed`,
+    issuer: 'Kotak Mahindra Bank',
+    due_day: 10,
+  });
+  await apiJson(page, 'PATCH', `/api/v1/credit-cards/${closedCard.id}`, {
+    status: 'closed',
+  });
+
+  await page.reload();
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const region = page.getByRole('region', { name: 'All active credit cards' });
+  const table = region.locator('table');
+  await expect(table).toBeVisible();
+
+  // Middle Edit card placement: second column right after Card, Actions stays last.
+  const headers = table.locator('thead th');
+  await expect(headers.nth(0)).toContainText('Card');
+  await expect(headers.nth(1)).toHaveText('Edit');
+  await expect(headers.last()).toHaveText('Actions');
+  const alphaRow = table.locator('tbody tr').filter({ hasText: alpha.name });
+  await expect(
+    alphaRow.locator('td').nth(1).getByRole('button', { name: `Edit card ${alpha.name}` }),
+  ).toBeVisible();
+  await expect(alphaRow.locator('td.cell-actions')).toHaveCSS('display', 'table-cell');
+  await expect(
+    alphaRow.locator('td.cell-actions').getByRole('button', { name: `Edit card ${alpha.name}` }),
+  ).toHaveCount(0);
+
+  const ourOrder = async () =>
+    (await table.locator('tbody .cc-card-name-btn').allTextContents())
+      .map((text) => text.trim())
+      .filter((text) => text.startsWith(prefix));
+  const headerButton = (label: string) =>
+    table.locator('thead').getByRole('button', { name: label, exact: true });
+  const headerCell = (label: string) =>
+    table.locator('thead th').filter({ hasText: label });
+
+  // Sort by Issuer, Limit, Renewal, Annual fee.
+  await headerButton('Issuer').click();
+  await expect(headerCell('Issuer')).toHaveAttribute('aria-sort', 'ascending');
+  expect(await ourOrder()).toEqual([bravo.name, charlie.name, alpha.name]);
+
+  await headerButton('Limit').click();
+  await expect(headerCell('Limit')).toHaveAttribute('aria-sort', 'ascending');
+  expect(await ourOrder()).toEqual([alpha.name, charlie.name, bravo.name]);
+  await headerButton('Limit').click();
+  await expect(headerCell('Limit')).toHaveAttribute('aria-sort', 'descending');
+  expect(await ourOrder()).toEqual([bravo.name, charlie.name, alpha.name]);
+
+  await headerButton('Renewal').click();
+  await expect(headerCell('Renewal')).toHaveAttribute('aria-sort', 'ascending');
+  expect(await ourOrder()).toEqual([bravo.name, charlie.name, alpha.name]);
+
+  await headerButton('Annual fee').click();
+  await expect(headerCell('Annual fee')).toHaveAttribute('aria-sort', 'ascending');
+  expect(await ourOrder()).toEqual([charlie.name, alpha.name, bravo.name]);
+  await headerButton('Annual fee').click();
+  await expect(headerCell('Annual fee')).toHaveAttribute('aria-sort', 'descending');
+  expect(await ourOrder()).toEqual([bravo.name, alpha.name, charlie.name]);
+
+  // Column visibility toggle hides optional columns and persists across reload.
+  const columnsBtn = page.getByRole('button', { name: 'Columns', exact: true });
+  await columnsBtn.click();
+  const popover = page.getByRole('group', { name: 'Toggle table columns' });
+  await expect(popover).toBeVisible();
+  await popover.getByLabel('Renewal').uncheck();
+  await popover.getByLabel('Annual fee').uncheck();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(columnsBtn).toBeFocused();
+  await expect(headerCell('Renewal')).toHaveCount(0);
+  await expect(headerCell('Annual fee')).toHaveCount(0);
+  await expect(headerCell('Card')).toHaveCount(1);
+  await expect(headerCell('Actions')).toHaveCount(1);
+
+  await page.reload();
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  await expect(headerCell('Renewal')).toHaveCount(0);
+  await expect(headerCell('Annual fee')).toHaveCount(0);
+
+  // Restore all columns via Show all.
+  await columnsBtn.click();
+  await popover.getByRole('button', { name: 'Show all' }).click();
+  await expect(headerCell('Renewal')).toHaveCount(1);
+  await expect(headerCell('Annual fee')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+
+  // Global Show passwords / Hide passwords toggle reveals and clears all passwords safely.
+  const showPwBtn = page
+    .locator('.cc-cards-toolbar.desktop-only')
+    .getByRole('button', { name: 'Show passwords' });
+  await expect(showPwBtn).toHaveAttribute('aria-pressed', 'false');
+  await showPwBtn.click();
+  const hidePwBtn = page
+    .locator('.cc-cards-toolbar.desktop-only')
+    .getByRole('button', { name: 'Hide passwords' });
+  await expect(hidePwBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(table).toContainText(`pw-alpha-${suffix}`);
+  await expect(table).toContainText(`pw-bravo-${suffix}`);
+
+  // Passwords are never persisted to localStorage.
+  const storedValues = await page.evaluate(() => JSON.stringify(window.localStorage));
+  expect(storedValues).not.toContain(`pw-alpha-${suffix}`);
+  expect(storedValues).not.toContain(`pw-bravo-${suffix}`);
+
+  await hidePwBtn.click();
+  await expect(table).not.toContainText(`pw-alpha-${suffix}`);
+  await expect(table).not.toContainText(`pw-bravo-${suffix}`);
+
+  await assertNoHorizontalOverflow(page, 'all cards batch b desktop');
+
+  // Closed table also places Edit card in the middle column.
+  await page.getByRole('button', { name: /^Closed \(/ }).click();
+  const closedRegion = page.getByRole('region', { name: 'Closed credit cards' });
+  const closedTable = closedRegion.locator('table');
+  await expect(closedTable.locator('thead th').nth(1)).toHaveText('Edit');
+  const closedRow = closedTable.locator('tbody tr').filter({ hasText: closedCard.name });
+  await expect(
+    closedRow.locator('td').nth(1).getByRole('button', { name: `Edit card ${closedCard.name}` }),
+  ).toBeVisible();
+  await expect(closedRow.locator('td.cell-actions')).toHaveCSS('display', 'table-cell');
+
+  // Mobile: sort select supports new options, global password toggle works, no overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  const mobileSort = page.locator('#cc-card-sort');
+  await mobileSort.selectOption('annualFee:desc');
+  const mobileOrder = async () =>
+    (await page.locator('ul.mobile-card-list .cc-card-name-btn').allTextContents())
+      .map((text) => text.trim())
+      .filter((text) => text.startsWith(prefix));
+  expect(await mobileOrder()).toEqual([bravo.name, alpha.name, charlie.name]);
+
+  const mobileShowPw = page
+    .locator('.cc-mobile-sort')
+    .getByRole('button', { name: 'Show passwords' });
+  await mobileShowPw.click();
+  const mobileList = page.locator('ul.mobile-card-list');
+  await expect(mobileList).toContainText(`pw-alpha-${suffix}`);
+  await expect(mobileList).toContainText(`pw-bravo-${suffix}`);
+  await page.locator('.cc-mobile-sort').getByRole('button', { name: 'Hide passwords' }).click();
+  await expect(mobileList).not.toContainText(`pw-alpha-${suffix}`);
+  await assertNoHorizontalOverflow(page, 'all cards batch b mobile');
+});

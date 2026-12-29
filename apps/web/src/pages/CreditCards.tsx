@@ -28,8 +28,11 @@ import {
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
+  IconColumns,
   IconCreditCard,
   IconEdit,
+  IconEye,
+  IconEyeOff,
   IconLock,
   IconPlus,
   IconTrash,
@@ -58,8 +61,10 @@ import {
 } from '../copy';
 import {
   BILL_SORT_OPTIONS,
+  CARD_OPTIONAL_COLUMNS,
   CARD_SORT_OPTIONS,
   CREDIT_CARD_ISSUERS,
+  DEFAULT_CARD_COLUMN_VISIBILITY,
   MONTH_NAMES,
   OTHER_ISSUER_OPTION,
   billDueUrgency,
@@ -85,7 +90,9 @@ import {
   isCardVisibleInMonth,
   isPresetIssuer,
   isValidBillingMonth,
+  loadCardColumnVisibility,
   renewalMonthLabel,
+  saveCardColumnVisibility,
   shiftMonth,
   sortCreditCardBillRows,
   sortCreditCards,
@@ -93,8 +100,10 @@ import {
   unpaidBillTotals,
   utilizationTone,
   type BillSortKey,
+  type CardColumnVisibility,
   type CardSortKey,
   type CreditCardBillRow,
+  type OptionalCardColumnKey,
   type SortState,
 } from '../creditCards';
 import {
@@ -119,11 +128,6 @@ import { tableColumnClass } from '../tableLayout';
 import { useApi } from '../useApi';
 
 type CreditCardsTab = 'bills' | 'cards' | 'waivers' | 'closed';
-
-interface RevealedPasswordState {
-  cardId: number;
-  value: string | null;
-}
 
 type BillRow = CreditCardBillRow & { carryOver?: boolean };
 
@@ -334,10 +338,22 @@ export default function CreditCardsPage() {
     bill: CreditCardBill;
   } | null>(null);
 
-  // Transient reveal state: never pre-fetched or cached in list state.
-  const [revealedPassword, setRevealedPassword] = useState<RevealedPasswordState | null>(null);
+  // Transient reveal state: never pre-fetched, logged, or persisted to storage.
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<number, string | null>>({});
   const [revealingCardId, setRevealingCardId] = useState<number | null>(null);
+  const [showAllPasswords, setShowAllPasswords] = useState(false);
+  const [revealingAllPasswords, setRevealingAllPasswords] = useState(false);
   const revealSeqRef = useRef(0);
+  const revealAllSeqRef = useRef(0);
+
+  // Persisted optional column visibility for the All cards desktop table.
+  const [visibleColumns, setVisibleColumns] = useState<CardColumnVisibility>(() =>
+    loadCardColumnVisibility(),
+  );
+  const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
+  const columnsMenuRef = useRef<HTMLDivElement>(null);
+  const columnsButtonRef = useRef<HTMLButtonElement>(null);
+  const columnsPanelId = useId();
 
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const monthPickerRef = useRef<HTMLInputElement>(null);
@@ -355,9 +371,63 @@ export default function CreditCardsPage() {
 
   function clearRevealedPassword() {
     revealSeqRef.current += 1;
-    setRevealedPassword(null);
+    revealAllSeqRef.current += 1;
+    setRevealedPasswords({});
     setRevealingCardId(null);
+    setShowAllPasswords(false);
+    setRevealingAllPasswords(false);
   }
+
+  function hideSinglePassword(cardId: number) {
+    setRevealedPasswords((current) => {
+      if (!(cardId in current)) return current;
+      const next = { ...current };
+      delete next[cardId];
+      if (Object.keys(next).length === 0) {
+        setShowAllPasswords(false);
+      }
+      return next;
+    });
+  }
+
+  function toggleCardColumn(key: OptionalCardColumnKey) {
+    setVisibleColumns((current) => {
+      const next = { ...current, [key]: !current[key] };
+      saveCardColumnVisibility(next);
+      return next;
+    });
+  }
+
+  function resetCardColumns() {
+    const next = { ...DEFAULT_CARD_COLUMN_VISIBILITY };
+    setVisibleColumns(next);
+    saveCardColumnVisibility(next);
+  }
+
+  useEffect(() => {
+    if (!columnsMenuOpen) return;
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        columnsMenuRef.current &&
+        event.target instanceof Node &&
+        !columnsMenuRef.current.contains(event.target)
+      ) {
+        setColumnsMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setColumnsMenuOpen(false);
+        columnsButtonRef.current?.focus();
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [columnsMenuOpen]);
 
   const {
     data: cards,
@@ -377,22 +447,31 @@ export default function CreditCardsPage() {
 
   const bankAssets = useMemo(() => (assets ?? []).filter(isBankAsset), [assets]);
 
-  // Clear revealed statement password on unmount or tab change.
+  // Clear revealed statement passwords on unmount or tab change.
   useEffect(() => {
     clearRevealedPassword();
+    setColumnsMenuOpen(false);
     pendingCardEditFocusRef.current = null;
   }, [tab]);
 
   useEffect(() => {
     return () => {
       revealSeqRef.current += 1;
-      setRevealedPassword(null);
+      revealAllSeqRef.current += 1;
+      setRevealedPasswords({});
     };
   }, []);
 
   const activeCards = useMemo(
     () => (cards ?? []).filter((card) => card.status === 'active'),
     [cards],
+  );
+  const cardsWithPassword = useMemo(
+    () => activeCards.filter((card) => card.has_statement_password),
+    [activeCards],
+  );
+  const hasAnyHiddenColumn = CARD_OPTIONAL_COLUMNS.some(
+    (column) => !visibleColumns[column.key],
   );
   const closedCards = useMemo(
     () => (cards ?? []).filter((card) => card.status === 'closed'),
@@ -663,26 +742,72 @@ export default function CreditCardsPage() {
   }
 
   async function handleRevealPassword(card: CreditCard) {
-    if (revealedPassword?.cardId === card.id) {
-      clearRevealedPassword();
+    if (card.id in revealedPasswords) {
+      hideSinglePassword(card.id);
       return;
     }
-    if (revealingCardId !== null) return;
+    if (revealingCardId !== null || revealingAllPasswords) return;
     const seq = revealSeqRef.current + 1;
     revealSeqRef.current = seq;
     setRevealingCardId(card.id);
     setActionError(null);
-    setRevealedPassword(null);
     try {
       const result = await api.revealStatementPassword(card.id);
       if (revealSeqRef.current !== seq) return;
-      setRevealedPassword({ cardId: card.id, value: result.statement_password ?? null });
+      setRevealedPasswords((current) => ({
+        ...current,
+        [card.id]: result.statement_password ?? null,
+      }));
     } catch (err) {
       if (revealSeqRef.current !== seq) return;
       setActionError(errorMessage(err));
     } finally {
       if (revealSeqRef.current === seq) {
         setRevealingCardId(null);
+      }
+    }
+  }
+
+  async function handleToggleAllPasswords() {
+    if (showAllPasswords) {
+      clearRevealedPassword();
+      return;
+    }
+    if (revealingAllPasswords || cardsWithPassword.length === 0) return;
+    const seq = revealAllSeqRef.current + 1;
+    revealAllSeqRef.current = seq;
+    revealSeqRef.current += 1;
+    setRevealingCardId(null);
+    setShowAllPasswords(true);
+    setRevealingAllPasswords(true);
+    setActionError(null);
+    try {
+      const results = await Promise.allSettled(
+        cardsWithPassword.map(async (card) => {
+          const result = await api.revealStatementPassword(card.id);
+          return { cardId: card.id, value: result.statement_password ?? null };
+        }),
+      );
+      if (revealAllSeqRef.current !== seq) return;
+      const next: Record<number, string | null> = {};
+      let firstError: string | null = null;
+      for (const outcome of results) {
+        if (outcome.status === 'fulfilled') {
+          next[outcome.value.cardId] = outcome.value.value;
+        } else if (firstError === null) {
+          firstError = errorMessage(outcome.reason);
+        }
+      }
+      setRevealedPasswords(next);
+      if (firstError !== null) {
+        setActionError(firstError);
+        if (Object.keys(next).length === 0) {
+          setShowAllPasswords(false);
+        }
+      }
+    } finally {
+      if (revealAllSeqRef.current === seq) {
+        setRevealingAllPasswords(false);
       }
     }
   }
@@ -1565,7 +1690,7 @@ export default function CreditCardsPage() {
                 </section>
               ) : (
                 <>
-                  <div className="cc-sort-toolbar desktop-only">
+                  <div className="cc-cards-toolbar desktop-only">
                     {cardSort && (
                       <button
                         type="button"
@@ -1575,6 +1700,71 @@ export default function CreditCardsPage() {
                         Clear sort
                       </button>
                     )}
+                    {cardsWithPassword.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-outline btn-sm cc-global-pw-toggle"
+                        aria-pressed={showAllPasswords}
+                        disabled={revealingAllPasswords}
+                        onClick={() => void handleToggleAllPasswords()}
+                      >
+                        {showAllPasswords ? (
+                          <IconEyeOff size={15} />
+                        ) : (
+                          <IconEye size={15} />
+                        )}{' '}
+                        {revealingAllPasswords
+                          ? 'Loading passwords…'
+                          : showAllPasswords
+                            ? 'Hide passwords'
+                            : 'Show passwords'}
+                      </button>
+                    )}
+                    <div className="cc-columns-control" ref={columnsMenuRef}>
+                      <button
+                        ref={columnsButtonRef}
+                        type="button"
+                        className={`btn-quiet btn-sm cc-columns-btn${columnsMenuOpen ? ' is-open' : ''}`}
+                        aria-expanded={columnsMenuOpen}
+                        aria-controls={columnsPanelId}
+                        onClick={() => setColumnsMenuOpen((open) => !open)}
+                      >
+                        <IconColumns size={15} /> Columns
+                      </button>
+                      {columnsMenuOpen && (
+                        <div
+                          id={columnsPanelId}
+                          className="cc-columns-popover"
+                          role="group"
+                          aria-label="Toggle table columns"
+                        >
+                          <div className="cc-columns-popover-head">
+                            <span>Visible columns</span>
+                            {hasAnyHiddenColumn && (
+                              <button
+                                type="button"
+                                className="lnk-btn small"
+                                onClick={resetCardColumns}
+                              >
+                                Show all
+                              </button>
+                            )}
+                          </div>
+                          <div className="cc-columns-list">
+                            {CARD_OPTIONAL_COLUMNS.map((column) => (
+                              <label key={column.key} className="cc-columns-option">
+                                <input
+                                  type="checkbox"
+                                  checked={visibleColumns[column.key]}
+                                  onChange={() => toggleCardColumn(column.key)}
+                                />
+                                <span>{column.label}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <div className="cc-sort-toolbar cc-mobile-sort">
                     <label className="cc-sort-field" htmlFor="cc-card-sort">
@@ -1594,6 +1784,26 @@ export default function CreditCardsPage() {
                         ))}
                       </select>
                     </label>
+                    {cardsWithPassword.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-outline btn-sm cc-global-pw-toggle"
+                        aria-pressed={showAllPasswords}
+                        disabled={revealingAllPasswords}
+                        onClick={() => void handleToggleAllPasswords()}
+                      >
+                        {showAllPasswords ? (
+                          <IconEyeOff size={15} />
+                        ) : (
+                          <IconEye size={15} />
+                        )}{' '}
+                        {revealingAllPasswords
+                          ? 'Loading passwords…'
+                          : showAllPasswords
+                            ? 'Hide passwords'
+                            : 'Show passwords'}
+                      </button>
+                    )}
                     {cardSort && (
                       <button
                         type="button"
@@ -1606,7 +1816,7 @@ export default function CreditCardsPage() {
                   </div>
                   <div className="card desktop-only">
                     <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="All active credit cards">
-                      <table className="data-table">
+                      <table className="data-table cc-cards-table">
                         <thead>
                           <tr>
                             <SortableHeader
@@ -1615,30 +1825,66 @@ export default function CreditCardsPage() {
                               sort={cardSort}
                               onSort={handleCardSort}
                             />
-                            <th className={tableColumnClass('text')}>Issuer</th>
-                            <th className={tableColumnClass('num')}>Limit</th>
-                            <SortableHeader
-                              label="Stmt / Due day"
-                              column="billingDays"
-                              align="num"
-                              sort={cardSort}
-                              onSort={handleCardSort}
-                            />
-                            <th className={tableColumnClass('text')}>Renewal</th>
-                            <th className={tableColumnClass('num')}>Annual fee</th>
+                            <th className={`${tableColumnClass('text')} cc-edit-col`}>Edit</th>
+                            {visibleColumns.issuer && (
+                              <SortableHeader
+                                label="Issuer"
+                                column="issuer"
+                                sort={cardSort}
+                                onSort={handleCardSort}
+                              />
+                            )}
+                            {visibleColumns.limit && (
+                              <SortableHeader
+                                label="Limit"
+                                column="limit"
+                                align="num"
+                                sort={cardSort}
+                                onSort={handleCardSort}
+                              />
+                            )}
+                            {visibleColumns.billingDays && (
+                              <SortableHeader
+                                label="Stmt / Due day"
+                                column="billingDays"
+                                align="num"
+                                sort={cardSort}
+                                onSort={handleCardSort}
+                              />
+                            )}
+                            {visibleColumns.renewal && (
+                              <SortableHeader
+                                label="Renewal"
+                                column="renewal"
+                                sort={cardSort}
+                                onSort={handleCardSort}
+                              />
+                            )}
+                            {visibleColumns.annualFee && (
+                              <SortableHeader
+                                label="Annual fee"
+                                column="annualFee"
+                                align="num"
+                                sort={cardSort}
+                                onSort={handleCardSort}
+                              />
+                            )}
                             <th className={tableColumnClass('text')}>PDF password</th>
-                            <SortableHeader
-                              label="Status"
-                              column="status"
-                              sort={cardSort}
-                              onSort={handleCardSort}
-                            />
+                            {visibleColumns.status && (
+                              <SortableHeader
+                                label="Status"
+                                column="status"
+                                sort={cardSort}
+                                onSort={handleCardSort}
+                              />
+                            )}
                             <th className={tableColumnClass('actions')}>Actions</th>
                           </tr>
                         </thead>
                         <tbody>
                           {sortedActiveCards.map((card) => {
-                            const isRevealed = revealedPassword?.cardId === card.id;
+                            const isRevealed = card.id in revealedPasswords;
+                            const revealedValue = isRevealed ? revealedPasswords[card.id] : null;
                             return (
                               <tr key={card.id}>
                                 <td>
@@ -1649,38 +1895,51 @@ export default function CreditCardsPage() {
                                     <div className="cell-sub muted">{card.owner}</div>
                                   )}
                                 </td>
-                                <td>{card.issuer ?? <span className="muted">-</span>}</td>
-                                <td className="num fig">
-                                  {card.credit_limit_paise ? (
-                                    formatInrSummary(card.credit_limit_paise)
-                                  ) : (
-                                    <span className="muted">-</span>
-                                  )}
+                                <td className="cc-edit-col">
+                                  <CardEditButton card={card} onEdit={openCardEditor} />
                                 </td>
-                                <td className="num fig">
-                                  {card.statement_day
-                                    ? `${card.statement_day} / ${card.due_day}`
-                                    : String(card.due_day)}
-                                </td>
-                                <td>{renewalMonthLabel(card.fee_renewal_month)}</td>
-                                <td className="num fig">
-                                  {card.annual_fee_paise > 0
-                                    ? formatInrSummary(card.annual_fee_paise)
-                                    : 'Free'}
-                                </td>
+                                {visibleColumns.issuer && (
+                                  <td>{card.issuer ?? <span className="muted">-</span>}</td>
+                                )}
+                                {visibleColumns.limit && (
+                                  <td className="num fig">
+                                    {card.credit_limit_paise ? (
+                                      formatInrSummary(card.credit_limit_paise)
+                                    ) : (
+                                      <span className="muted">-</span>
+                                    )}
+                                  </td>
+                                )}
+                                {visibleColumns.billingDays && (
+                                  <td className="num fig">
+                                    {card.statement_day
+                                      ? `${card.statement_day} / ${card.due_day}`
+                                      : String(card.due_day)}
+                                  </td>
+                                )}
+                                {visibleColumns.renewal && (
+                                  <td>{renewalMonthLabel(card.fee_renewal_month)}</td>
+                                )}
+                                {visibleColumns.annualFee && (
+                                  <td className="num fig">
+                                    {card.annual_fee_paise > 0
+                                      ? formatInrSummary(card.annual_fee_paise)
+                                      : 'Free'}
+                                  </td>
+                                )}
                                 <td>
                                   {card.has_statement_password ? (
                                     <div className="cc-password-cell">
                                       {isRevealed ? (
                                         <>
                                           <code className="cc-password-value">
-                                            {revealedPassword.value ?? '-'}
+                                            {revealedValue ?? '-'}
                                           </code>
                                           <button
                                             type="button"
                                             className="lnk-btn small"
                                             aria-label={`Hide PDF password for ${card.name}`}
-                                            onClick={clearRevealedPassword}
+                                            onClick={() => hideSinglePassword(card.id)}
                                           >
                                             Hide
                                           </button>
@@ -1690,10 +1949,12 @@ export default function CreditCardsPage() {
                                           type="button"
                                           className="lnk-btn small"
                                           aria-label={`Reveal PDF password for ${card.name}`}
-                                          disabled={revealingCardId !== null}
+                                          disabled={revealingCardId !== null || revealingAllPasswords}
                                           onClick={() => void handleRevealPassword(card)}
                                         >
-                                          {revealingCardId === card.id ? 'Loading…' : 'Reveal'}
+                                          {revealingCardId === card.id || revealingAllPasswords
+                                            ? 'Loading…'
+                                            : 'Reveal'}
                                         </button>
                                       )}
                                     </div>
@@ -1701,19 +1962,18 @@ export default function CreditCardsPage() {
                                     <span className="muted">-</span>
                                   )}
                                 </td>
-                                <td>
-                                  <span className="status-pill status-active">
-                                    {cardStatusLabel(card.status)}
-                                  </span>
-                                </td>
+                                {visibleColumns.status && (
+                                  <td>
+                                    <span className="status-pill status-active">
+                                      {cardStatusLabel(card.status)}
+                                    </span>
+                                  </td>
+                                )}
                                 <td className="cell-actions">
-                                  <div className="row-actions-inline">
-                                    <CardEditButton card={card} onEdit={openCardEditor} />
-                                    <ActionMenu
-                                      label={`Actions for ${card.name}`}
-                                      actions={cardRowActions(card)}
-                                    />
-                                  </div>
+                                  <ActionMenu
+                                    label={`Actions for ${card.name}`}
+                                    actions={cardRowActions(card)}
+                                  />
                                 </td>
                               </tr>
                             );
@@ -1725,7 +1985,8 @@ export default function CreditCardsPage() {
 
                   <ul className="mobile-card-list mobile-only">
                     {sortedActiveCards.map((card) => {
-                      const isRevealed = revealedPassword?.cardId === card.id;
+                      const isRevealed = card.id in revealedPasswords;
+                      const revealedValue = isRevealed ? revealedPasswords[card.id] : null;
                       return (
                         <li key={card.id} className="mobile-card">
                           <div className="mobile-card-row">
@@ -1778,13 +2039,13 @@ export default function CreditCardsPage() {
                               {isRevealed ? (
                                 <>
                                   <code className="cc-password-value">
-                                    {revealedPassword.value ?? '-'}
+                                    {revealedValue ?? '-'}
                                   </code>
                                   <button
                                     type="button"
                                     className="btn-outline btn-sm"
                                     aria-label={`Hide PDF password for ${card.name}`}
-                                    onClick={clearRevealedPassword}
+                                    onClick={() => hideSinglePassword(card.id)}
                                   >
                                     Hide
                                   </button>
@@ -1794,10 +2055,10 @@ export default function CreditCardsPage() {
                                   type="button"
                                   className="btn-outline btn-sm cc-password-toggle"
                                   aria-label={`Reveal PDF password for ${card.name}`}
-                                  disabled={revealingCardId !== null}
+                                  disabled={revealingCardId !== null || revealingAllPasswords}
                                   onClick={() => void handleRevealPassword(card)}
                                 >
-                                  {revealingCardId === card.id
+                                  {revealingCardId === card.id || revealingAllPasswords
                                     ? 'Loading…'
                                     : 'Reveal PDF password'}
                                 </button>
@@ -1974,6 +2235,7 @@ export default function CreditCardsPage() {
                         <thead>
                           <tr>
                             <th className={tableColumnClass('text')}>Card</th>
+                            <th className={`${tableColumnClass('text')} cc-edit-col`}>Edit</th>
                             <th className={tableColumnClass('text')}>Issuer</th>
                             <th className={tableColumnClass('num')}>Limit</th>
                             <th className={tableColumnClass('text')}>Status</th>
@@ -1991,6 +2253,9 @@ export default function CreditCardsPage() {
                                   <div className="cell-sub muted">{card.owner}</div>
                                 )}
                               </td>
+                              <td className="cc-edit-col">
+                                <CardEditButton card={card} onEdit={openCardEditor} />
+                              </td>
                               <td>{card.issuer ?? <span className="muted">-</span>}</td>
                               <td className="num fig">
                                 {card.credit_limit_paise ? (
@@ -2005,13 +2270,10 @@ export default function CreditCardsPage() {
                                 </span>
                               </td>
                               <td className="cell-actions">
-                                <div className="row-actions-inline">
-                                  <CardEditButton card={card} onEdit={openCardEditor} />
-                                  <ActionMenu
-                                    label={`Actions for ${card.name}`}
-                                    actions={cardRowActions(card)}
-                                  />
-                                </div>
+                                <ActionMenu
+                                  label={`Actions for ${card.name}`}
+                                  actions={cardRowActions(card)}
+                                />
                               </td>
                             </tr>
                           ))}

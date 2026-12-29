@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   BILL_SORT_OPTIONS,
+  CARD_COLUMNS_STORAGE_KEY,
+  CARD_OPTIONAL_COLUMNS,
   CARD_SORT_OPTIONS,
   CREDIT_CARD_ISSUERS,
+  DEFAULT_CARD_COLUMN_VISIBILITY,
   OTHER_ISSUER_OPTION,
   billDueUrgency,
   billSortFromOption,
@@ -23,6 +26,9 @@ import {
   isCardVisibleInMonth,
   isPresetIssuer,
   isValidBillingMonth,
+  loadCardColumnVisibility,
+  parseCardColumnVisibility,
+  saveCardColumnVisibility,
   sortCreditCardBillRows,
   sortCreditCards,
   toggleSort,
@@ -645,4 +651,125 @@ test('isCardVisibleInMonth keeps closed cards visible only in months prior to cl
 
   assert.equal(isCardVisibleInMonth(legacyClosed, '2026-11'), false);
   assert.equal(isCardVisibleInMonth(legacyClosed, '2026-12'), false);
+});
+
+test('sortCreditCards sorts by issuer, limit, renewal month and annual fee with nulls last', () => {
+  const cards = [
+    makeCard({
+      id: 1,
+      name: 'Alpha',
+      issuer: 'SBI Card',
+      credit_limit_paise: 5000000,
+      fee_renewal_month: 11,
+      annual_fee_paise: 50000,
+    }),
+    makeCard({
+      id: 2,
+      name: 'Bravo',
+      issuer: null,
+      credit_limit_paise: null,
+      fee_renewal_month: null,
+      annual_fee_paise: 0,
+    }),
+    makeCard({
+      id: 3,
+      name: 'Charlie',
+      issuer: 'Axis Bank',
+      credit_limit_paise: 20000000,
+      fee_renewal_month: 3,
+      annual_fee_paise: 250000,
+    }),
+    makeCard({
+      id: 4,
+      name: 'Delta',
+      issuer: 'HDFC Bank',
+      credit_limit_paise: 10000000,
+      fee_renewal_month: 6,
+      annual_fee_paise: 100000,
+    }),
+  ];
+
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'issuer', direction: 'asc' }).map((c) => c.name),
+    ['Charlie', 'Delta', 'Alpha', 'Bravo'],
+  );
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'issuer', direction: 'desc' }).map((c) => c.name),
+    ['Alpha', 'Delta', 'Charlie', 'Bravo'],
+  );
+
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'limit', direction: 'asc' }).map((c) => c.name),
+    ['Alpha', 'Delta', 'Charlie', 'Bravo'],
+  );
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'limit', direction: 'desc' }).map((c) => c.name),
+    ['Charlie', 'Delta', 'Alpha', 'Bravo'],
+  );
+
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'renewal', direction: 'asc' }).map((c) => c.name),
+    ['Charlie', 'Delta', 'Alpha', 'Bravo'],
+  );
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'renewal', direction: 'desc' }).map((c) => c.name),
+    ['Alpha', 'Delta', 'Charlie', 'Bravo'],
+  );
+
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'annualFee', direction: 'asc' }).map((c) => c.name),
+    ['Bravo', 'Alpha', 'Delta', 'Charlie'],
+  );
+  assert.deepEqual(
+    sortCreditCards(cards, { key: 'annualFee', direction: 'desc' }).map((c) => c.name),
+    ['Charlie', 'Delta', 'Alpha', 'Bravo'],
+  );
+});
+
+test('cardSortFromOption and CARD_SORT_OPTIONS support issuer, limit, renewal and annualFee', () => {
+  for (const opt of ['issuer:asc', 'limit:desc', 'renewal:asc', 'annualFee:desc']) {
+    assert.ok(
+      CARD_SORT_OPTIONS.some((option) => option.value === opt),
+      `missing option: ${opt}`,
+    );
+    const parsed = cardSortFromOption(opt);
+    assert.ok(parsed !== null);
+    assert.equal(cardSortOptionValue(parsed), opt);
+  }
+  assert.equal(cardSortFromOption('unknown:asc'), null);
+});
+
+test('card column visibility persistence helpers handle valid, partial, corrupt and throwing storage', () => {
+  assert.equal(CARD_OPTIONAL_COLUMNS.length, 6);
+  assert.deepEqual(parseCardColumnVisibility(null), DEFAULT_CARD_COLUMN_VISIBILITY);
+  assert.deepEqual(parseCardColumnVisibility('not-json'), DEFAULT_CARD_COLUMN_VISIBILITY);
+  assert.deepEqual(parseCardColumnVisibility('[]'), DEFAULT_CARD_COLUMN_VISIBILITY);
+  assert.deepEqual(
+    parseCardColumnVisibility(JSON.stringify({ issuer: false, limit: 'bad', extra: false })),
+    {
+      ...DEFAULT_CARD_COLUMN_VISIBILITY,
+      issuer: false,
+    },
+  );
+
+  const backing = new Map();
+  const mockStorage = {
+    getItem: (key) => (backing.has(key) ? backing.get(key) : null),
+    setItem: (key, value) => backing.set(key, value),
+  };
+  const updated = { ...DEFAULT_CARD_COLUMN_VISIBILITY, renewal: false, annualFee: false };
+  saveCardColumnVisibility(updated, mockStorage);
+  assert.ok(backing.has(CARD_COLUMNS_STORAGE_KEY));
+  assert.deepEqual(loadCardColumnVisibility(mockStorage), updated);
+
+  const throwingStorage = {
+    getItem: () => {
+      throw new Error('storage blocked');
+    },
+    setItem: () => {
+      throw new Error('quota exceeded');
+    },
+  };
+  assert.deepEqual(loadCardColumnVisibility(throwingStorage), DEFAULT_CARD_COLUMN_VISIBILITY);
+  assert.doesNotThrow(() => saveCardColumnVisibility(updated, throwingStorage));
 });
