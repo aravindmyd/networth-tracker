@@ -3213,6 +3213,10 @@ a.upcoming-row:hover .upcoming-title {
   margin-left: auto;
 }
 
+.cc-waiver-actions .btn-outline {
+  width: 100%;
+}
+
 .asset-mobile-card .mobile-card-actions {
   margin-top: var(--space-1);
   padding-top: 0;
