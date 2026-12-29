@@ -81,6 +81,16 @@ export function formatMonthLabel(monthKey: string): string {
   return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(date);
 }
 
+/** Compact month label for narrow mobile steppers, e.g. "Dec 2026". */
+export function formatMonthShortLabel(monthKey: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return monthKey;
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  if (monthIndex < 0 || monthIndex > 11) return monthKey;
+  return `${MONTH_SHORT[monthIndex]} ${year}`;
+}
+
 export type ExpenseCalendarView = 'month' | 'week';
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -243,6 +253,15 @@ export function formatExpenseCalendarPeriodLabel(
     return `${firstDay} ${MONTH_SHORT[firstMonth - 1]} - ${lastDay} ${MONTH_SHORT[lastMonth - 1]} ${firstYear}`;
   }
   return `${firstDay} ${MONTH_SHORT[firstMonth - 1]} ${firstYear} - ${lastDay} ${MONTH_SHORT[lastMonth - 1]} ${lastYear}`;
+}
+
+/** Compact period label for narrow mobile month/week steppers. */
+export function formatExpenseCalendarPeriodShortLabel(
+  view: ExpenseCalendarView,
+  anchorIso: string,
+): string {
+  if (view === 'month') return formatMonthShortLabel(anchorIso.slice(0, 7));
+  return formatExpenseCalendarPeriodLabel(view, anchorIso);
 }
 
 /** Long accessible heading for the selected day, e.g. "Tuesday, 29 December 2026". */

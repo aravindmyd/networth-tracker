@@ -160,7 +160,8 @@ for (const viewport of [
 
     const firstLabel = `Calendar lunch ${uniqueSuffix()}`;
     const firstCategory = `Calendar food ${uniqueSuffix()}`;
-    await page.getByRole('button', { name: /^Add expense for / }).click();
+    const isMobile = viewport.width <= 768;
+    await (isMobile ? page.locator('.exp-fab') : page.locator('.exp-head-add')).click();
     const addDialog = page.getByRole('dialog', { name: 'Add expense' });
     await expect(addDialog).toBeVisible();
     await expect(addDialog.locator('#exp-date')).toHaveValue(firstDate ?? '');
@@ -203,7 +204,7 @@ for (const viewport of [
     expect(nextDate).toBeTruthy();
     await page.locator(`button[data-date="${nextDate}"]`).click();
     const secondLabel = `Calendar coffee ${uniqueSuffix()}`;
-    await page.getByRole('button', { name: /^Add expense for / }).click();
+    await (isMobile ? page.locator('.exp-fab') : page.locator('.exp-head-add')).click();
     const secondDialog = page.getByRole('dialog', { name: 'Add expense' });
     await expect(secondDialog.locator('#exp-date')).toHaveValue(nextDate ?? '');
     await secondDialog.locator('#exp-label').fill(secondLabel);
@@ -336,10 +337,12 @@ test('recorded loan payments appear on their payment date and are clearly marked
   await expect(loanRow).toBeVisible();
   await expect(loanRow.getByText('Loan payment')).toBeVisible();
   await expect(loanRow).toContainText(formatInr(paymentAmount));
-  await expect(loanRow.getByRole('link', { name: 'View loan' })).toHaveAttribute(
+  await expect(loanRow.getByRole('link', { name: new RegExp(loanName) })).toHaveAttribute(
     'href',
     `/loans/${loan.id}`,
   );
+  await expect(loanRow.getByRole('link', { name: 'View loan' })).toHaveCount(0);
+  await expect(loanRow).not.toContainText(/Paid on /);
   await expect(loanRow.getByRole('button', { name: /^Edit / })).toHaveCount(0);
 });
 
@@ -439,9 +442,10 @@ test('desktop full-view workspace shows calendar beside selected-day list', asyn
   expect(cellMinHeight).toBeGreaterThanOrEqual(90);
 
   await expect(page.locator('.exp-day-panel .exp-day-row', { hasText: label })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Add expense for / })).toHaveCount(1);
-  await expect(page.locator('.exp-day-add')).toBeVisible();
+  await expect(page.locator('.exp-head-add')).toBeVisible();
+  await expect(page.locator('.exp-day-add')).toHaveCount(0);
   await expect(page.locator('.exp-fab')).toBeHidden();
+  await expect(page.getByRole('button', { name: /^Add expense$/ })).toHaveCount(1);
   await assertNoHorizontalOverflow(page, 'desktop split layout');
 });
 
@@ -466,8 +470,8 @@ test('desktop selecting a date prefills add expense without opening the sheet', 
   );
   await expect(page.locator('.exp-day-total')).toContainText(/spent|Total unavailable/);
 
-  const addButton = page.locator('.exp-day-add');
-  await expect(addButton).toHaveAttribute('aria-label', /^Add expense for /);
+  const addButton = page.locator('.exp-head-add');
+  await expect(addButton).toBeVisible();
   await addButton.click();
   const addDialog = page.getByRole('dialog', { name: 'Add expense' });
   await expect(addDialog).toBeVisible();
@@ -507,7 +511,7 @@ test('tablet layout stacks calendar and day panel without a floating add button'
   expect(boxes.day.top).toBeGreaterThanOrEqual(boxes.calendar.bottom - 1);
   expect(boxes.day.left).toBeCloseTo(boxes.calendar.left, 0);
   await expect(page.locator('.exp-fab')).toBeHidden();
-  await expect(page.locator('.exp-day-add')).toBeVisible();
+  await expect(page.locator('.exp-head-add')).toBeVisible();
   await expect(page.locator('.exp-tray-toggle')).toBeHidden();
   const dayPosition = await page
     .locator('.exp-day-panel')
@@ -556,7 +560,7 @@ test('mobile calendar uses compact cells, docked day tray and floating add butto
   const fab = page.locator('.exp-fab');
   await expect(fab).toBeVisible();
   await expect(fab).toHaveAttribute('aria-label', /^Add expense for /);
-  await expect(page.locator('.exp-day-add')).toBeHidden();
+  await expect(page.locator('.exp-head-add')).toBeHidden();
   await expect(page.getByRole('button', { name: /^Add expense for / })).toHaveCount(1);
 
   const todayButton = page.locator(`button[data-date="${today}"]`);
@@ -961,7 +965,8 @@ for (const viewport of [
     const label = `Validation lunch ${viewport.name} ${uniqueSuffix()}`;
     await page.goto('/expenses');
     await expect(page.getByRole('heading', { name: 'Spending calendar' })).toBeVisible();
-    await page.getByRole('button', { name: /^Add expense for / }).click();
+    const isMobile = viewport.width <= 768;
+    await (isMobile ? page.locator('.exp-fab') : page.locator('.exp-head-add')).click();
     const dialog = page.getByRole('dialog', { name: 'Add expense' });
     await expect(dialog).toBeVisible();
     const submit = dialog.getByRole('button', { name: 'Add expense' });

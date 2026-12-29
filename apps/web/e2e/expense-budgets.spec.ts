@@ -233,7 +233,8 @@ test('category budgets show progress, over-budget state and all-time explanation
       .click();
     await expect(page.getByRole('heading', { name: 'Category budgets' })).toBeVisible();
     const panel = page.locator('.exp-budget-panel');
-    await expect(panel.getByRole('link', { name: /budgets/i }).first()).toHaveAttribute(
+    await expect(panel.getByRole('link', { name: /budgets/i })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Manage categories' })).toHaveAttribute(
       'href',
       '/settings#expense-categories',
     );
@@ -523,7 +524,7 @@ test('newly created categories append after defaults in settings and the expense
   );
 
   await page.goto('/expenses');
-  await page.getByRole('button', { name: /^Add expense for / }).click();
+  await page.locator('.exp-head-add').click();
   const dialog = page.getByRole('dialog', { name: 'Add expense' });
   await expect(dialog).toBeVisible();
   await dialog.locator('#exp-category').click();

@@ -2545,7 +2545,7 @@ for (const viewport of [
     // Navigate to Expenses and confirm switching payment method to Credit card pre-selects cardA.
     await page.goto('/expenses');
     const isMobile = viewport.width <= 768;
-    const addButton = isMobile ? page.locator('.exp-fab') : page.locator('.exp-day-add');
+    const addButton = isMobile ? page.locator('.exp-fab') : page.locator('.exp-head-add');
     await addButton.click();
     const dialog = page.getByRole('dialog', { name: 'Add expense' });
     await expect(dialog).toBeVisible();
