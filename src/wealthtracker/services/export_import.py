@@ -2563,6 +2563,50 @@ def _row_count(imported: dict[str, int], key: str, amount: int = 1) -> None:
     imported[key] = imported.get(key, 0) + amount
 
 
+_MESSAGE_COUNT_FIELDS = (
+    ("assets", "assets"),
+    ("loans", "loans"),
+    ("insurance_policies", "policies"),
+    ("credit_cards", "credit cards"),
+    ("credit_card_bills", "credit card bills"),
+    ("credit_card_bill_splits", "bill splits"),
+    ("income_records", "income records"),
+    ("snapshots", "snapshots"),
+    ("goals", "goals"),
+    ("goal_links", "goal links"),
+    ("expense_categories", "expense categories"),
+    ("expenses", "expenses"),
+    ("owners", "owners"),
+    ("custom_views", "custom views"),
+    ("loan_schedule_items", "loan schedule items"),
+    ("loan_payments", "loan payments"),
+    ("premium_payments", "premiums"),
+)
+_OPTIONAL_MESSAGE_COUNT_FIELDS = (
+    ("valuations", "valuations"),
+    ("disposals", "disposals"),
+    ("business_transactions", "business transactions"),
+    ("investment_transactions", "investment transactions"),
+    ("activity_events", "activity events"),
+)
+
+
+def format_import_message(
+    prefix: str, imported: dict[str, int], *, include_media: bool = False
+) -> str:
+    """Build the concise user-facing completion message for JSON import/restore."""
+    parts = [f"{imported.get(key, 0)} {label}" for key, label in _MESSAGE_COUNT_FIELDS]
+    parts.extend(
+        f"{imported[key]} {label}"
+        for key, label in _OPTIONAL_MESSAGE_COUNT_FIELDS
+        if imported.get(key, 0)
+    )
+    if include_media:
+        parts.append(f"{imported.get('asset_images', 0)} images")
+        parts.append(f"{imported.get('entity_documents', 0)} documents")
+    return f"{prefix}: {', '.join(parts)}."
+
+
 def _resolved_payment_split_flags(loan: ExportLoan) -> list[bool]:
     """Resolve split_explicit flags, inferring them for older backups missing the field."""
     payments = loan.payments
@@ -3686,7 +3730,10 @@ async def import_payload(
                 summary=(
                     "Full household backup restored"
                     f": {imported.get('asset_images', 0)} images,"
-                    f" {imported.get('entity_documents', 0)} documents"
+                    f" {imported.get('entity_documents', 0)} documents,"
+                    f" {imported.get('credit_cards', 0)} credit cards,"
+                    f" {imported.get('credit_card_bills', 0)} credit card bills,"
+                    f" {imported.get('credit_card_bill_splits', 0)} bill splits"
                 ),
                 actor=actor,
                 source="web",
@@ -3697,6 +3744,9 @@ async def import_payload(
                             "assets",
                             "loans",
                             "insurance_policies",
+                            "credit_cards",
+                            "credit_card_bills",
+                            "credit_card_bill_splits",
                             "asset_images",
                             "entity_documents",
                         )
@@ -3771,13 +3821,7 @@ async def import_payload(
         raise pending_commit_exception
 
     mode_text = "Merge" if mode == "merge" else "Replace"
-    message = (
-        f"{mode_text} import complete: {imported.get('assets', 0)} assets, "
-        f"{imported.get('loans', 0)} loans, "
-        f"{imported.get('insurance_policies', 0)} policies, "
-        f"{imported.get('income_records', 0)} income records, "
-        f"{imported.get('snapshots', 0)} snapshots."
-    )
+    message = format_import_message(f"{mode_text} import complete", imported)
     return ImportResult(
         mode=mode,
         household_updated=household_updated,

@@ -435,6 +435,11 @@ async def test_replace_import_round_trip_and_merge(client):
     assert result["imported"]["goal_links"] == 1
     assert "metal_rates" not in result["imported"]
     assert result["imported"]["activity_events"] == len(original["activity"])
+    assert result["message"].startswith("Replace import complete: ")
+    assert "5 assets" in result["message"]
+    assert "0 credit cards, 0 credit card bills, 0 bill splits" in result["message"]
+    assert "1 goals, 1 goal links" in result["message"]
+    assert "2 owners" in result["message"]
 
     after_replace = await export_backup(client)
     assert normalized_backup(after_replace) == normalized_backup(original)
@@ -461,6 +466,11 @@ async def test_replace_import_round_trip_and_merge(client):
     assert merge_result["imported"]["snapshots"] == 1
     assert merge_result["skipped"]["custom_views"] == 1
     assert merge_result["skipped"]["owners"] == 2
+    assert merge_result["message"].startswith("Merge import complete: ")
+    assert "5 assets" in merge_result["message"]
+    assert "0 credit cards, 0 credit card bills, 0 bill splits" in merge_result["message"]
+    assert "1 custom views" in merge_result["message"]
+    assert "1 goals, 1 goal links" in merge_result["message"]
 
     owners = (await client.get("/api/v1/owners")).json()
     assert len(owners) == len(before_merge["owners"])  # no duplicate owners

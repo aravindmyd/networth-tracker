@@ -6,6 +6,10 @@ All notable changes to Wealth Tracker are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Import and restore completion messages include credit cards and bills (issue #372)**: JSON merge/replace `ImportResult.message` and full-backup restore messages now report restored credit cards, credit card bills, bill splits, goals, goal links, expense categories, expenses, owners, custom views, loan schedule items, loan payments and premiums, with `0` counts for core entities and nonzero valuation/disposal/ledger/activity totals appended when present, alongside the existing assets, loans, policies, income records, snapshots and full-backup images/documents. Full-backup `household.full_restore_completed` audit summary and imported subset now include credit cards, bills and bill splits. The `imported` dictionary keys are unchanged; no schema/migration or OpenAPI change. Added backend assertions for merge, replace, legacy zero-card restore and full-backup message/audit coverage and updated Import/Export, API/LLD docs.
+
 ## [1.0.0] - 2026-12-28
 
 First stable tagged release (`v1.0.0`), establishing Semantic Versioning and automated tag-to-version verification for Docker Hub and GHCR publishing.

@@ -1915,13 +1915,8 @@ async def restore_full_backup(
             household_updated=result.household_updated,
             imported=result.imported,
             skipped=result.skipped,
-            message=(
-                "Full backup restored: "
-                f"{result.imported.get('assets', 0)} assets, "
-                f"{result.imported.get('loans', 0)} loans, "
-                f"{result.imported.get('insurance_policies', 0)} policies, "
-                f"{result.imported.get('asset_images', 0)} images, "
-                f"{result.imported.get('entity_documents', 0)} documents."
+            message=export_import_service.format_import_message(
+                "Full backup restored", result.imported, include_media=True
             ),
         )
     finally:
