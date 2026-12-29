@@ -481,6 +481,8 @@ async def test_compute_money_flow_summary_and_zero_double_counting(session):
         amount_paise=3_000_000,
         category_id=c_loan.id,
         owner="Alex",
+        source="import",
+        allow_loan_category=True,
     )
     await create_expense(
         session,

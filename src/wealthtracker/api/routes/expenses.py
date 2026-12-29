@@ -12,6 +12,8 @@ from wealthtracker.api.deps import get_current_household, get_session
 from wealthtracker.models import Expense, ExpenseCategory
 from wealthtracker.schemas import (
     ExpenseBucket,
+    ExpenseCalendarPageOut,
+    ExpenseCalendarTotalsOut,
     ExpenseCategoryCreate,
     ExpenseCategoryOut,
     ExpenseCategoryUpdate,
@@ -22,6 +24,7 @@ from wealthtracker.schemas import (
     ExpenseUpdate,
     MoneyFlowSummaryOut,
 )
+from wealthtracker.services import expense_calendar
 from wealthtracker.services import expenses as expenses_service
 from wealthtracker.services.errors import DomainError
 
@@ -116,6 +119,53 @@ async def get_money_flow_summary(
 # ---------------------------------------------------------------------------
 # Expenses CRUD + cursor pagination
 # ---------------------------------------------------------------------------
+
+
+@router.get("/expenses/calendar/totals", response_model=ExpenseCalendarTotalsOut)
+async def get_calendar_totals(
+    date_from: date,
+    date_to: date,
+    category_id: int | None = None,
+    bucket: ExpenseBucket | None = None,
+    owner: str | None = None,
+    view_id: int | None = None,
+    payment_method: ExpensePaymentMethod | None = None,
+    credit_card_id: int | None = None,
+    q: str | None = None,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> ExpenseCalendarTotalsOut:
+    _reject_owner_and_view(owner, view_id)
+    days = await expense_calendar.calendar_totals(
+        session, household_id, date_from=date_from, date_to=date_to, category_id=category_id,
+        bucket=bucket, owner=owner, view_id=view_id, payment_method=payment_method,
+        credit_card_id=credit_card_id, q=q,
+    )
+    return ExpenseCalendarTotalsOut(days=days)
+
+
+@router.get("/expenses/calendar/entries", response_model=ExpenseCalendarPageOut)
+async def get_calendar_entries(
+    on: date,
+    category_id: int | None = None,
+    bucket: ExpenseBucket | None = None,
+    owner: str | None = None,
+    view_id: int | None = None,
+    payment_method: ExpensePaymentMethod | None = None,
+    credit_card_id: int | None = None,
+    q: str | None = None,
+    limit: int = Query(default=50, ge=1, le=500),
+    cursor: str | None = None,
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> ExpenseCalendarPageOut:
+    _reject_owner_and_view(owner, view_id)
+    items, next_cursor = await expense_calendar.calendar_entries(
+        session, household_id, on=on, category_id=category_id, bucket=bucket, owner=owner,
+        view_id=view_id, payment_method=payment_method, credit_card_id=credit_card_id,
+        q=q, limit=limit, cursor=cursor,
+    )
+    return ExpenseCalendarPageOut(items=items, next_cursor=next_cursor)
 
 
 @router.get("/expenses", response_model=ExpensePageOut)

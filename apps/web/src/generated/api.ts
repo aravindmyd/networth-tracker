@@ -978,6 +978,60 @@ export interface ErrorInfoOut {
   request_id: string;
 }
 
+/** ExpenseCalendarDayOut */
+export interface ExpenseCalendarDayOut {
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Total Paise */
+  total_paise: number;
+}
+
+/** ExpenseCalendarEntryOut */
+export interface ExpenseCalendarEntryOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Category Id */
+  category_id: number | null;
+  /** Credit Card Id */
+  credit_card_id: number | null;
+  /** Id */
+  id: number;
+  /** Kind */
+  kind: "expense" | "loan_payment";
+  /** Label */
+  label: string;
+  /** Loan Id */
+  loan_id: number | null;
+  /** Note */
+  note: string | null;
+  /**
+   * On
+   * @format date
+   */
+  on: string;
+  /** Owner */
+  owner: string | null;
+  /** Payment Method */
+  payment_method: string | null;
+}
+
+/** ExpenseCalendarPageOut */
+export interface ExpenseCalendarPageOut {
+  /** Items */
+  items: ExpenseCalendarEntryOut[];
+  /** Next Cursor */
+  next_cursor?: string | null;
+}
+
+/** ExpenseCalendarTotalsOut */
+export interface ExpenseCalendarTotalsOut {
+  /** Days */
+  days: ExpenseCalendarDayOut[];
+}
+
 /** ExpenseCategoryCreate */
 export interface ExpenseCategoryCreate {
   /** Bucket */
