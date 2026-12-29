@@ -1,0 +1,878 @@
+import {
+  apiPost,
+  assertNoHorizontalOverflow,
+  assertNoStatCardOverflow,
+  BASE_URL,
+  E2E_NAME,
+  expect,
+  getCsrfToken,
+  test,
+  uniqueSuffix,
+} from './support';
+
+interface CreatedId {
+  id: number;
+}
+
+interface GoalListItem {
+  id: number;
+  name: string;
+}
+
+async function createCashAsset(page: Parameters<typeof apiPost>[0], name: string, paise: number) {
+  const response = await apiPost(page, '/api/v1/assets', {
+    category: 'cash',
+    name,
+    invested_paise: paise,
+    current_value_paise: paise,
+    owner_allocations: { [E2E_NAME]: 100 },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return (await response.json()) as CreatedId;
+}
+
+async function createGoal(page: Parameters<typeof apiPost>[0], data: Record<string, unknown>) {
+  const response = await apiPost(page, '/api/v1/goals', data);
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return (await response.json()) as CreatedId;
+}
+
+async function cleanupGoals(page: Parameters<typeof apiPost>[0], names: string[]) {
+  if (names.length === 0) return;
+  const response = await page.request.get(`${BASE_URL}/api/v1/goals`);
+  if (!response.ok()) return;
+  const body = (await response.json()) as { items: GoalListItem[] };
+  const csrf = await getCsrfToken(page);
+  for (const goal of body.items) {
+    if (!names.includes(goal.name)) continue;
+    const deleted = await page.request.delete(`${BASE_URL}/api/v1/goals/${goal.id}`, {
+      headers: { 'X-CSRF-Token': csrf },
+    });
+    expect(deleted.ok() || deleted.status() === 404, await deleted.text()).toBeTruthy();
+  }
+}
+
+async function archiveAssets(page: Parameters<typeof apiPost>[0], ids: number[]) {
+  if (ids.length === 0) return;
+  const csrf = await getCsrfToken(page);
+  for (const id of ids) {
+    const archived = await page.request.patch(`${BASE_URL}/api/v1/assets/${id}`, {
+      headers: { 'X-CSRF-Token': csrf },
+      data: { status: 'archived' },
+    });
+    expect(archived.ok(), await archived.text()).toBeTruthy();
+  }
+}
+
+function statusGroup(page: Parameters<typeof apiPost>[0]) {
+  return page.getByRole('group', { name: 'Goal status' });
+}
+
+test('desktop create flow validates empty fields, builds a goal card and aligns cards', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Goal Asset ${suffix}`;
+  const goalName = `E2E Emergency Fund ${suffix}`;
+  const secondGoalName = `E2E Home Reserve ${suffix}`;
+  const goalNames = [goalName, secondGoalName];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 5_000_000);
+    assetIds.push(asset.id);
+
+    await page.goto('/goals');
+    await expect(page.getByRole('heading', { name: 'Goals', exact: true })).toBeVisible();
+    await expect(page.locator('.goal-summary .stat-card')).toHaveCount(4);
+    await expect(statusGroup(page).getByRole('button', { name: 'Active' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    const addGoal = page.locator('.pagehead').getByRole('button', { name: 'Add goal' });
+    await addGoal.click();
+    const dialog = page.getByRole('dialog', { name: 'Add goal' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Add goal', exact: true })).toBeFocused();
+
+    await dialog.getByRole('button', { name: 'Add goal' }).click();
+    await expect(dialog.locator('.form-error-summary')).toContainText('highlighted fields');
+    await expect(dialog.locator('#goal-name')).toBeFocused();
+    await expect(dialog.locator('#goal-name')).toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#goal-name')).toHaveAttribute(
+      'aria-describedby',
+      'goal-name-error',
+    );
+    await expect(dialog.locator('#goal-name-error')).toHaveText('Enter a goal name.');
+    await expect(dialog.locator('#goal-target')).toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#goal-target')).toHaveAttribute(
+      'aria-describedby',
+      'goal-target-error',
+    );
+    await expect(dialog.locator('#goal-target-error')).toHaveText(
+      'Enter a target amount greater than zero.',
+    );
+
+    await dialog.locator('#goal-name').fill(goalName);
+    await dialog.locator('#goal-target').fill('100000');
+    await dialog.locator('#goal-date').fill('2027-12-31');
+    await dialog.locator('#goal-owner').selectOption(E2E_NAME);
+    await dialog.locator('#goal-status').selectOption('active');
+    await dialog.getByRole('button', { name: 'Add link' }).click();
+    await expect(dialog.locator('.goal-link-row')).toHaveCount(1);
+    await dialog.locator('#goal-link-target-0').selectOption(String(asset.id));
+    await expect(dialog.locator('#goal-link-pct-0')).toHaveValue('100');
+    await dialog.getByRole('button', { name: 'Add goal' }).click();
+    await expect(dialog).toBeHidden();
+
+    await expect(page.locator('.notice')).toContainText('Goal added.');
+    const card = page.locator('.goal-card', { hasText: goalName });
+    await expect(card).toBeVisible();
+    await expect(card.locator('h2')).toHaveText(goalName);
+    await expect(card.locator('.status-pill')).toContainText('Active');
+    await expect(card.locator('.goal-meta')).toContainText('Target 31 Dec 2027');
+    await expect(card.locator('.goal-meta')).toContainText(E2E_NAME);
+    await expect(card.locator('.goal-amounts')).toContainText('₹50,000 of ₹1,00,000');
+    await expect(card.locator('.goal-progress-pct')).toHaveText('50.0% funded');
+    await expect(card.locator('.goal-metric').filter({ hasText: 'Remaining' })).toContainText(
+      '₹50,000',
+    );
+    await expect(card.locator('.goal-metric').filter({ hasText: 'Time left' })).toContainText(
+      /months left/,
+    );
+    await expect(card.locator('.goal-link-chip')).toContainText(assetName);
+    await expect(card.locator('.goal-link-chip')).toContainText('100%');
+
+    const summary = page.locator('.goal-summary');
+    await expect(summary.locator('.stat-card', { hasText: 'Target corpus' })).toContainText(
+      '₹1,00,000',
+    );
+    await expect(summary.locator('.stat-card', { hasText: 'Target corpus' })).toContainText(
+      '1 active goal',
+    );
+    await expect(summary.locator('.stat-card', { hasText: 'Funded' })).toContainText('50.0% of target');
+    await assertNoStatCardOverflow(page, 'desktop goals create');
+
+    await createGoal(page, {
+      name: secondGoalName,
+      target_amount_paise: 20_000_000,
+      status: 'active',
+      links: [],
+    });
+    await page.goto('/goals');
+    await expect(page.locator('.goal-card')).toHaveCount(2);
+    await expect(summary.locator('.stat-card', { hasText: 'Target corpus' })).toContainText(
+      '₹3,00,000',
+    );
+    await expect(summary.locator('.stat-card', { hasText: 'Target corpus' })).toContainText(
+      '2 active goals',
+    );
+    await assertNoStatCardOverflow(page, 'desktop goals two cards');
+
+    const layout = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll<HTMLElement>('.goal-card')].map((card) => {
+        const box = card.getBoundingClientRect();
+        const metrics = [...card.querySelectorAll<HTMLElement>('.goal-metric')].map((metric) => {
+          const rect = metric.getBoundingClientRect();
+          return { left: rect.left, width: rect.width };
+        });
+        return { left: box.left, top: box.top, width: box.width, metrics };
+      });
+      return cards;
+    });
+    expect(layout).toHaveLength(2);
+    expect(Math.abs(layout[0].left - layout[1].left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout[0].width - layout[1].width)).toBeLessThanOrEqual(1);
+    expect(layout[1].top).toBeGreaterThan(layout[0].top);
+    for (let index = 0; index < 3; index += 1) {
+      expect(Math.abs(layout[0].metrics[index].left - layout[1].metrics[index].left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(layout[0].metrics[index].width - layout[1].metrics[index].width)).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await cleanupGoals(page, goalNames);
+    await archiveAssets(page, assetIds);
+  }
+});
+
+test('goal form validates links inline and keeps values after a server error', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Validation Asset ${suffix}`;
+  const goalName = `E2E Validated Goal ${suffix}`;
+  const goalNames = [goalName];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 5_000_000);
+    assetIds.push(asset.id);
+
+    await page.goto('/goals');
+    await page.locator('.pagehead').getByRole('button', { name: 'Add goal' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add goal' });
+    await expect(dialog).toBeVisible();
+    await dialog.locator('#goal-name').fill(goalName);
+    await dialog.locator('#goal-target').fill('100000');
+    await dialog.getByRole('button', { name: 'Add link' }).click();
+    await dialog.locator('#goal-link-pct-0').fill('101');
+    await dialog.getByRole('button', { name: 'Add goal' }).click();
+
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.form-error-summary')).toContainText('2 highlighted fields');
+    await expect(dialog.locator('#goal-link-target-0')).toBeFocused();
+    await expect(dialog.locator('#goal-link-target-0')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    await expect(dialog.locator('#goal-link-target-0')).toHaveAttribute(
+      'aria-describedby',
+      'goal-link-target-0-error',
+    );
+    await expect(dialog.locator('#goal-link-target-0-error')).toHaveText(
+      'Choose an asset or category.',
+    );
+    await expect(dialog.locator('#goal-link-pct-0')).toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.locator('#goal-link-pct-0')).toHaveAttribute(
+      'aria-describedby',
+      'goal-link-pct-0-error',
+    );
+    await expect(dialog.locator('#goal-link-pct-0-error')).toHaveText(
+      'Enter a whole number from 1 to 100.',
+    );
+    await expect(dialog.locator('#goal-name')).toHaveValue(goalName);
+    await expect(dialog.locator('#goal-target')).toHaveValue('100000');
+    await expect(dialog.locator('#goal-link-pct-0')).toHaveValue('101');
+
+    await dialog.locator('#goal-link-target-0').selectOption(String(asset.id));
+    await dialog.locator('#goal-link-pct-0').fill('100');
+    await dialog.getByRole('button', { name: 'Add link' }).click();
+    await expect(dialog.locator('.goal-link-row')).toHaveCount(2);
+    await dialog.locator('#goal-link-target-1').selectOption(String(asset.id));
+    await dialog.getByRole('button', { name: 'Add goal' }).click();
+    await expect(dialog.locator('#goal-link-target-1')).toBeFocused();
+    await expect(dialog.locator('#goal-link-target-1-error')).toHaveText(
+      'Already linked in another row.',
+    );
+
+    await dialog.getByRole('button', { name: 'Remove funding link 2' }).click();
+    await expect(dialog.locator('.goal-link-row')).toHaveCount(1);
+    await expect(dialog.locator('#goal-link-target-1-error')).toHaveCount(0);
+
+    let serverFailed = false;
+    await page.route(/\/api\/v1\/goals$/, async (route) => {
+      if (route.request().method() !== 'POST' || serverFailed) {
+        await route.continue();
+        return;
+      }
+      serverFailed = true;
+      await route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Goal could not be saved.' }),
+      });
+    });
+    await dialog.getByRole('button', { name: 'Add goal' }).click();
+    await expect(dialog.locator('.form-error')).toHaveText('Goal could not be saved.');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('#goal-name')).toHaveValue(goalName);
+    await expect(dialog.locator('#goal-target')).toHaveValue('100000');
+    await expect(dialog.getByRole('button', { name: 'Add goal' })).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: 'Close dialog' })).toBeEnabled();
+    await page.unroute(/\/api\/v1\/goals$/);
+
+    await dialog.getByRole('button', { name: 'Add goal' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.notice')).toContainText('Goal added.');
+    await expect(page.locator('.goal-card', { hasText: goalName })).toBeVisible();
+  } finally {
+    await cleanupGoals(page, goalNames);
+    await archiveAssets(page, assetIds);
+  }
+});
+
+test('edit and remove update summary, restore focus and return to Add goal when empty', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Edit Asset ${suffix}`;
+  const goalAName = `E2E Goal A ${suffix}`;
+  const goalBName = `E2E Goal B ${suffix}`;
+  const goalNames = [goalAName, goalBName];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 5_000_000);
+    assetIds.push(asset.id);
+    await createGoal(page, {
+      name: goalAName,
+      target_amount_paise: 20_000_000,
+      status: 'active',
+      links: [{ link_type: 'asset', asset_id: asset.id, allocation_pct: 50 }],
+    });
+    await createGoal(page, {
+      name: goalBName,
+      target_amount_paise: 30_000_000,
+      status: 'active',
+      links: [],
+    });
+
+    await page.goto('/goals');
+    const summary = page.locator('.goal-summary');
+    await expect(summary.locator('.stat-card', { hasText: 'Target corpus' })).toContainText(
+      '₹5,00,000',
+    );
+    const cardA = page.locator('.goal-card', { hasText: goalAName });
+    await expect(cardA.locator('.goal-progress-pct')).toHaveText('12.5% funded');
+
+    await page.getByRole('button', { name: `Edit ${goalAName}` }).click();
+    const editDialog = page.getByRole('dialog', { name: 'Edit goal' });
+    await expect(editDialog).toBeVisible();
+    await expect(editDialog.locator('#goal-target')).toHaveValue('200000');
+    await expect(editDialog.locator('#goal-link-pct-0')).toHaveValue('50');
+    await editDialog.locator('#goal-target').fill('100000');
+    await editDialog.locator('#goal-link-pct-0').fill('100');
+    await editDialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(editDialog).toBeHidden();
+
+    await expect(page.locator('.notice')).toContainText('Goal updated.');
+    await expect(cardA.locator('.goal-amounts')).toContainText('₹50,000 of ₹1,00,000');
+    await expect(cardA.locator('.goal-progress-pct')).toHaveText('50.0% funded');
+    await expect(summary.locator('.stat-card', { hasText: 'Target corpus' })).toContainText(
+      '₹4,00,000',
+    );
+
+    const removeA = page.getByRole('button', { name: `Remove ${goalAName}` });
+    await removeA.click();
+    const confirmHeading = page.getByRole('heading', { name: 'Remove this goal?' });
+    await expect(confirmHeading).toBeFocused();
+    await expect(page.locator('.confirm-panel')).toContainText('This cannot be undone.');
+    await page.keyboard.press('Escape');
+    await expect(confirmHeading).toHaveCount(0);
+    await expect(removeA).toBeFocused();
+
+    await removeA.click();
+    await expect(confirmHeading).toBeFocused();
+    await page
+      .locator('.confirm-panel')
+      .getByRole('button', { name: 'Remove goal', exact: true })
+      .click();
+    await expect(page.locator('.notice')).toContainText('Goal removed.');
+    await expect(cardA).toHaveCount(0);
+    await expect(page.getByRole('button', { name: `Edit ${goalBName}` })).toBeFocused();
+
+    await page.getByRole('button', { name: `Remove ${goalBName}` }).click();
+    await expect(confirmHeading).toBeFocused();
+    await page
+      .locator('.confirm-panel')
+      .getByRole('button', { name: 'Remove goal', exact: true })
+      .click();
+    await expect(page.locator('.goal-card')).toHaveCount(0);
+    await expect(page.locator('.empty-card')).toContainText('No active goals yet');
+    await expect(
+      page.locator('.pagehead').getByRole('button', { name: 'Add goal' }),
+    ).toBeFocused();
+    await expect(summary.locator('.stat-card', { hasText: 'Target corpus' })).toContainText(
+      '₹0',
+    );
+  } finally {
+    await cleanupGoals(page, goalNames);
+    await archiveAssets(page, assetIds);
+  }
+});
+
+test('status filters, empty states, loading, retries and summary failures stay distinct', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const goalName = `E2E Filter Goal ${suffix}`;
+  const goalNames = [goalName];
+  const gates: { releaseList: (() => void) | null; releaseAchieved: (() => void) | null } = {
+    releaseList: null,
+    releaseAchieved: null,
+  };
+
+  try {
+    await createGoal(page, {
+      name: goalName,
+      target_amount_paise: 10_000_000,
+      status: 'active',
+      links: [],
+    });
+    await page.goto('/goals');
+    await expect(page.locator('.goal-card', { hasText: goalName })).toBeVisible();
+
+    await statusGroup(page).getByRole('button', { name: 'Achieved' }).click();
+    const emptyCard = page.locator('.card.empty-card');
+    await expect(emptyCard).toBeVisible();
+    await expect(emptyCard).toContainText('No achieved goals');
+    await expect(emptyCard.getByRole('button', { name: 'Add goal' })).toHaveCount(0);
+    await emptyCard.getByRole('button', { name: 'Show active goals' }).click();
+    await expect(statusGroup(page).getByRole('button', { name: 'Active' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.locator('.goal-card', { hasText: goalName })).toBeVisible();
+
+    await cleanupGoals(page, goalNames);
+    await page.goto('/goals');
+    await expect(page.locator('.card.empty-card')).toContainText('No active goals yet');
+    await expect(
+      page.locator('.card.empty-card').getByRole('button', { name: 'Add goal' }),
+    ).toBeVisible();
+
+    const listGate = new Promise<void>((resolve) => {
+      gates.releaseList = resolve;
+    });
+    await page.route(/\/api\/v1\/goals\?/, async (route) => {
+      await listGate;
+      await route.continue();
+    });
+    await page.goto('/goals', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Loading goals…')).toBeVisible();
+    await expect(page.locator('.stat-card')).toHaveCount(0);
+    gates.releaseList?.();
+    gates.releaseList = null;
+    await expect(page.locator('.goal-summary .stat-card')).toHaveCount(4);
+    await expect(page.locator('.card.empty-card')).toContainText('No active goals yet');
+    await page.unroute(/\/api\/v1\/goals\?/);
+
+    let listFailed = false;
+    await page.route(/\/api\/v1\/goals\?/, async (route) => {
+      if (listFailed) {
+        await route.continue();
+        return;
+      }
+      listFailed = true;
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Could not load goals.' }),
+      });
+    });
+    await page.goto('/goals');
+    await expect(page.getByText('Could not load goals.')).toBeVisible();
+    await expect(page.locator('.stat-card')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.locator('.goal-summary .stat-card')).toHaveCount(4);
+    await expect(page.locator('.card.empty-card')).toContainText('No active goals yet');
+    await page.unroute(/\/api\/v1\/goals\?/);
+
+    await createGoal(page, {
+      name: goalName,
+      target_amount_paise: 10_000_000,
+      status: 'active',
+      links: [],
+    });
+    let summaryFailed = false;
+    await page.route('**/api/v1/goals/summary**', async (route) => {
+      if (summaryFailed) {
+        await route.continue();
+        return;
+      }
+      summaryFailed = true;
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Summary unavailable.' }),
+      });
+    });
+    await page.goto('/goals');
+    await expect(page.locator('.goal-card', { hasText: goalName })).toBeVisible();
+    const summary = page.locator('.goal-summary');
+    await expect(summary.locator('.stat-card-value').first()).toHaveText('…');
+    await expect(summary.locator('.stat-card-hint').first()).toHaveText('Not available');
+    await page.unroute('**/api/v1/goals/summary**');
+
+    const achievedGate = new Promise<void>((resolve) => {
+      gates.releaseAchieved = resolve;
+    });
+    await page.route(/\/api\/v1\/goals\?status=achieved/, async (route) => {
+      await achievedGate;
+      await route.continue();
+    });
+    await statusGroup(page).getByRole('button', { name: 'Achieved' }).click();
+    await expect(page.getByText('Loading goals…')).toBeVisible();
+    await expect(page.locator('.goal-summary .stat-card')).toHaveCount(4);
+    await expect(statusGroup(page)).toBeVisible();
+    gates.releaseAchieved?.();
+    gates.releaseAchieved = null;
+    await expect(page.locator('.card.empty-card')).toContainText('No achieved goals');
+    await page.unroute(/\/api\/v1\/goals\?status=achieved/);
+  } finally {
+    gates.releaseList?.();
+    gates.releaseAchieved?.();
+    await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
+    await cleanupGoals(page, goalNames);
+  }
+});
+
+test('overlap warning explains category links across active goals', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Overlap Asset ${suffix}`;
+  const goalNamesToCreate = [`E2E Overlap A ${suffix}`, `E2E Overlap B ${suffix}`];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 10_000_000);
+    assetIds.push(asset.id);
+    for (const name of goalNamesToCreate) {
+      await createGoal(page, {
+        name,
+        target_amount_paise: 10_000_000,
+        status: 'active',
+        links: [{ link_type: 'category', category: 'cash', allocation_pct: 60 }],
+      });
+    }
+
+    await page.goto('/goals');
+    const warning = page.locator('.goal-overlap-notice');
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText(
+      'Some assets are linked to active goals above their total allocation. Review the linked goals to avoid double counting.',
+    );
+    await statusGroup(page).getByRole('button', { name: 'Achieved' }).click();
+    await expect(warning).toBeVisible();
+    await expect(page.locator('.card.empty-card')).toContainText('No achieved goals');
+  } finally {
+    await cleanupGoals(page, goalNamesToCreate);
+    await archiveAssets(page, assetIds);
+  }
+});
+
+test('mobile 390px layout keeps cards, long text and edit link rows aligned', async ({ page }) => {
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Very Long Cash Reserve Account Name ${suffix}`;
+  const goalName = `E2E Very Long Emergency Fund Goal Name ${suffix}`;
+  const goalNames = [goalName];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 5_000_000);
+    assetIds.push(asset.id);
+    await createGoal(page, {
+      name: goalName,
+      target_amount_paise: 10_000_000,
+      target_date: '2028-12-31',
+      status: 'active',
+      links: [{ link_type: 'asset', asset_id: asset.id, allocation_pct: 100 }],
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/goals');
+    await expect(page.getByRole('heading', { name: 'Goals', exact: true })).toBeVisible();
+    await expect(page.locator('.goal-summary .stat-card')).toHaveCount(4);
+    await expect(page.locator('.goal-card', { hasText: goalName })).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'mobile goals');
+    await assertNoStatCardOverflow(page, 'mobile goals 390px');
+
+    const grid = await page.evaluate(() => {
+      const columns = (selector: string) => {
+        const element = document.querySelector<HTMLElement>(selector);
+        if (!element) return [];
+        return getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).filter(Boolean);
+      };
+      const lastMetric = document.querySelector<HTMLElement>('.goal-metrics .goal-metric:last-child');
+      const lastStyle = lastMetric ? getComputedStyle(lastMetric) : null;
+      const cardName = document.querySelector<HTMLElement>('.goal-card-name');
+      const card = document.querySelector<HTMLElement>('.goal-card');
+      const title = document.querySelector<HTMLElement>('.goal-card-title');
+      const actions = document.querySelector<HTMLElement>('.goal-card-actions');
+      const chip = document.querySelector<HTMLElement>('.goal-link-chip');
+      const actionButtons = [...document.querySelectorAll<HTMLElement>('.goal-card-actions .goal-icon-btn')].map(
+        (button) => {
+          const box = button.getBoundingClientRect();
+          return { width: box.width, height: box.height };
+        },
+      );
+      const rect = (element: HTMLElement | null) => {
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
+      };
+      const titleRect = rect(title);
+      const actionsRect = rect(actions);
+      const overlap =
+        Boolean(titleRect && actionsRect) &&
+        !(
+          titleRect!.right <= actionsRect!.left ||
+          actionsRect!.right <= titleRect!.left ||
+          titleRect!.bottom <= actionsRect!.top ||
+          actionsRect!.bottom <= titleRect!.top
+        );
+      const nameLineHeight = cardName ? parseFloat(getComputedStyle(cardName).lineHeight) : 0;
+      const nameRect = rect(cardName);
+      const cardRect = rect(card);
+      const chipRect = rect(chip);
+      const pageElements = [...document.querySelectorAll<HTMLElement>('.goals-page *')].filter(
+        (element) => element.getClientRects().length > 0,
+      );
+      return {
+        summaryColumns: columns('.goal-summary'),
+        metricColumns: columns('.goal-metrics'),
+        lastMetricStart: lastStyle?.gridColumnStart ?? '',
+        lastMetricEnd: lastStyle?.gridColumnEnd ?? '',
+        actionButtons,
+        overlap,
+        nameWraps: Boolean(nameRect && nameLineHeight && nameRect.height > nameLineHeight * 1.5),
+        nameClipped: Boolean(cardName && cardName.scrollWidth > cardName.clientWidth + 1),
+        nameInsideCard: Boolean(cardRect && nameRect && nameRect.right <= cardRect.right + 1),
+        chipInsideCard: Boolean(cardRect && chipRect && chipRect.right <= cardRect.right + 1),
+        chipClipped: Boolean(chip && chip.scrollWidth > chip.clientWidth + 1),
+        offscreen: pageElements
+          .filter((element) => {
+            const box = element.getBoundingClientRect();
+            return box.right > window.innerWidth + 1 || box.left < -1;
+          })
+          .map((element) => `${element.tagName}.${element.className}`)
+          .slice(0, 5),
+      };
+    });
+
+    expect(grid.summaryColumns).toHaveLength(2);
+    expect(grid.metricColumns).toHaveLength(2);
+    expect(grid.lastMetricStart).toBe('1');
+    expect(grid.lastMetricEnd).toBe('-1');
+    expect(grid.actionButtons).toHaveLength(2);
+    for (const button of grid.actionButtons) {
+      expect(button.width).toBeGreaterThanOrEqual(40);
+      expect(button.height).toBeGreaterThanOrEqual(40);
+    }
+    expect(grid.overlap).toBe(false);
+    expect(grid.nameWraps).toBe(true);
+    expect(grid.nameClipped).toBe(false);
+    expect(grid.nameInsideCard).toBe(true);
+    expect(grid.chipInsideCard).toBe(true);
+    expect(grid.chipClipped).toBe(false);
+    expect(grid.offscreen).toEqual([]);
+
+    const headerAdd = page.locator('.pagehead').getByRole('button', { name: 'Add goal' });
+    await expect(headerAdd).toBeVisible();
+    const headerBox = await headerAdd.boundingBox();
+    expect(headerBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+
+    await page.getByRole('button', { name: `Edit ${goalName}` }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit goal' });
+    await expect(dialog).toBeVisible();
+    const dialogBox = await dialog.boundingBox();
+    expect(dialogBox).not.toBeNull();
+    expect(dialogBox!.width).toBeGreaterThanOrEqual(389);
+    expect(dialogBox!.height).toBeGreaterThanOrEqual(843);
+
+    const linksSection = dialog.locator('.goal-links-section');
+    await linksSection.scrollIntoViewIfNeeded();
+    await expect(linksSection).toBeVisible();
+
+    const linkRowMetrics = await dialog.locator('.goal-link-row').first().evaluate((row) => {
+      const fields = [...row.querySelectorAll<HTMLElement>('.field')];
+      const remove = row.querySelector<HTMLElement>('.goal-link-remove');
+      const pctInput = row.querySelector<HTMLElement>('#goal-link-pct-0');
+      const rowBox = row.getBoundingClientRect();
+      const box = (element: Element | null) => {
+        if (!element) return null;
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+      };
+      return {
+        fieldBoxes: fields.map((field) => box(field)!),
+        removeBox: box(remove),
+        pctInputBox: box(pctInput),
+        rowBox: { left: rowBox.left, right: rowBox.right, width: rowBox.width },
+        scrollWidth: row.scrollWidth,
+        clientWidth: row.clientWidth,
+        addLink: box(row.closest('.goal-links-section')?.querySelector('.goal-add-link') ?? null),
+      };
+    });
+
+    expect(linkRowMetrics.fieldBoxes).toHaveLength(3);
+    expect(linkRowMetrics.fieldBoxes[0].top).toBeLessThan(linkRowMetrics.fieldBoxes[1].top);
+    expect(linkRowMetrics.fieldBoxes[1].top).toBeLessThan(linkRowMetrics.fieldBoxes[2].top);
+    expect(linkRowMetrics.fieldBoxes[0].width).toBeCloseTo(linkRowMetrics.fieldBoxes[1].width, 0);
+    expect(linkRowMetrics.scrollWidth).toBeLessThanOrEqual(linkRowMetrics.clientWidth + 1);
+    expect(linkRowMetrics.removeBox).not.toBeNull();
+    expect(linkRowMetrics.pctInputBox).not.toBeNull();
+    expect(linkRowMetrics.removeBox!.width).toBeGreaterThanOrEqual(40);
+    expect(linkRowMetrics.removeBox!.height).toBeGreaterThanOrEqual(40);
+    expect(
+      Math.abs(linkRowMetrics.removeBox!.top - linkRowMetrics.pctInputBox!.top),
+    ).toBeLessThanOrEqual(2);
+    expect(linkRowMetrics.removeBox!.left).toBeGreaterThanOrEqual(
+      linkRowMetrics.pctInputBox!.right - 1,
+    );
+    for (const fieldBox of linkRowMetrics.fieldBoxes) {
+      expect(fieldBox.left).toBeGreaterThanOrEqual(linkRowMetrics.rowBox.left);
+      expect(fieldBox.right).toBeLessThanOrEqual(linkRowMetrics.rowBox.right + 1);
+    }
+    expect(linkRowMetrics.addLink).not.toBeNull();
+    expect(linkRowMetrics.addLink!.height).toBeGreaterThanOrEqual(40);
+
+    const inputHeights = await dialog
+      .locator(
+        '#goal-link-type-0, #goal-link-target-0, #goal-link-pct-0',
+      )
+      .evaluateAll((elements) =>
+        elements.map((element) => element.getBoundingClientRect().height),
+      );
+    expect(inputHeights).toHaveLength(3);
+    for (const height of inputHeights) expect(height).toBeGreaterThanOrEqual(40);
+
+    const footer = dialog.locator('.sheet-side-footer');
+    await expect(footer).toBeVisible();
+    const footerButtons = footer.locator('button');
+    await expect(footerButtons).toHaveCount(2);
+    for (const button of await footerButtons.all()) {
+      const box = await button.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.y + box!.height).toBeLessThanOrEqual(845);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+  } finally {
+    await cleanupGoals(page, goalNames);
+    await archiveAssets(page, assetIds);
+  }
+});
+
+test('tablet 768px uses 2x2 summary, 3-column metrics and 4-column link rows', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Tablet Asset ${suffix}`;
+  const goalName = `E2E Tablet Goal ${suffix}`;
+  const goalNames = [goalName];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 5_000_000);
+    assetIds.push(asset.id);
+    await createGoal(page, {
+      name: goalName,
+      target_amount_paise: 10_000_000,
+      status: 'active',
+      links: [{ link_type: 'asset', asset_id: asset.id, allocation_pct: 100 }],
+    });
+
+    await page.setViewportSize({ width: 768, height: 1000 });
+    await page.goto('/goals');
+    await expect(page.locator('.goal-summary .stat-card')).toHaveCount(4);
+    await expect(page.locator('.goal-card', { hasText: goalName })).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'tablet goals');
+    await assertNoStatCardOverflow(page, 'tablet goals 768px');
+
+    const layout = await page.evaluate(() => {
+      const columns = (selector: string) => {
+        const element = document.querySelector<HTMLElement>(selector);
+        return element
+          ? getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).filter(Boolean)
+          : [];
+      };
+      return {
+        summaryColumns: columns('.goal-summary'),
+        metricColumns: columns('.goal-metrics'),
+      };
+    });
+    expect(layout.summaryColumns).toHaveLength(2);
+    expect(layout.metricColumns).toHaveLength(3);
+
+    await page.getByRole('button', { name: `Edit ${goalName}` }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit goal' });
+    await expect(dialog).toBeVisible();
+    const formMetrics = await page.evaluate(() => {
+      const formGrid = document.querySelector<HTMLElement>('.goal-form .form-grid');
+      const name = document.querySelector<HTMLElement>('#goal-name')?.getBoundingClientRect();
+      const target = document.querySelector<HTMLElement>('#goal-target')?.getBoundingClientRect();
+      const row = document.querySelector<HTMLElement>('.goal-link-row');
+      const pctInput = document.querySelector<HTMLElement>('#goal-link-pct-0')?.getBoundingClientRect();
+      const remove = document
+        .querySelector<HTMLElement>('.goal-link-remove')
+        ?.getBoundingClientRect();
+      return {
+        formColumns: formGrid
+          ? getComputedStyle(formGrid).gridTemplateColumns.trim().split(/\s+/).filter(Boolean)
+          : [],
+        nameBottom: name?.bottom ?? 0,
+        targetTop: target?.top ?? 0,
+        rowColumns: row
+          ? getComputedStyle(row).gridTemplateColumns.trim().split(/\s+/).filter(Boolean)
+          : [],
+        pctTop: pctInput?.top ?? 0,
+        removeTop: remove?.top ?? 0,
+      };
+    });
+    expect(formMetrics.formColumns).toHaveLength(1);
+    expect(formMetrics.targetTop).toBeGreaterThanOrEqual(formMetrics.nameBottom);
+    expect(formMetrics.rowColumns).toHaveLength(4);
+    expect(Math.abs(formMetrics.removeTop - formMetrics.pctTop)).toBeLessThanOrEqual(2);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  } finally {
+    await cleanupGoals(page, goalNames);
+    await archiveAssets(page, assetIds);
+  }
+});
+
+test('keyboard order, progress semantics and ?new=1 focus restore work on Goals', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Keyboard Asset ${suffix}`;
+  const goalAName = `E2E Keyboard A ${suffix}`;
+  const goalBName = `E2E Keyboard B ${suffix}`;
+  const goalNames = [goalAName, goalBName];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 5_000_000);
+    assetIds.push(asset.id);
+    for (const name of [goalAName, goalBName]) {
+      await createGoal(page, {
+        name,
+        target_amount_paise: 10_000_000,
+        target_date: '2028-12-31',
+        status: 'active',
+        links: [{ link_type: 'asset', asset_id: asset.id, allocation_pct: 50 }],
+      });
+    }
+
+    await page.goto('/goals');
+    const progress = page.getByRole('progressbar', { name: `${goalAName} funding progress` });
+    await expect(progress).toHaveAttribute('aria-valuemin', '0');
+    await expect(progress).toHaveAttribute('aria-valuemax', '100');
+    await expect(progress).toHaveAttribute('aria-valuenow', '25');
+    await expect(progress).toHaveAttribute('aria-valuetext', '25.0% funded');
+
+    const editA = page.getByRole('button', { name: `Edit ${goalAName}` });
+    const removeA = page.getByRole('button', { name: `Remove ${goalAName}` });
+    const editB = page.getByRole('button', { name: `Edit ${goalBName}` });
+    const removeB = page.getByRole('button', { name: `Remove ${goalBName}` });
+    await editA.focus();
+    await expect(editA).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(removeA).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(editB).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(removeB).toBeFocused();
+
+    const headerAdd = page.locator('.pagehead').getByRole('button', { name: 'Add goal' });
+    await headerAdd.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Add goal' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Add goal', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(headerAdd).toBeFocused();
+
+    await page.goto('/goals?new=1');
+    const directDialog = page.getByRole('dialog', { name: 'Add goal' });
+    await expect(directDialog).toBeVisible();
+    await expect(
+      directDialog.getByRole('heading', { name: 'Add goal', exact: true }),
+    ).toBeFocused();
+    await expect(page).not.toHaveURL(/new=1/);
+    await page.keyboard.press('Escape');
+    await expect(directDialog).toBeHidden();
+    await expect(headerAdd).toBeFocused();
+  } finally {
+    await cleanupGoals(page, goalNames);
+    await archiveAssets(page, assetIds);
+  }
+});

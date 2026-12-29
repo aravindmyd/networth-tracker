@@ -1,25 +1,61 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, errorMessage, type Asset, type AssetCategory, type Goal, type GoalCreateInput, type GoalLinkIn, type GoalStatus } from '../api';
+import {
+  api,
+  errorMessage,
+  type Asset,
+  type AssetCategory,
+  type Goal,
+  type GoalCreateInput,
+  type GoalLinkIn,
+  type GoalStatus,
+} from '../api';
 import { ConfirmPanel } from '../components/ConfirmPanel';
-import { FormSheet } from '../components/FormSheet';
-import { IconCoins, IconEdit, IconPiggyBank, IconPlus, IconTrash } from '../components/icons';
-import { EmptyState, ErrorBlock, Field, Loading, Notice, PageHead, StatCard, Tabs } from '../components/ui';
-import { formatInr, formatInrSummary, paiseToRupeesInput, rupeesToPaise } from '../format';
+import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import {
+  IconCalendar,
+  IconCoins,
+  IconEdit,
+  IconPiggyBank,
+  IconPlus,
+  IconTrash,
+  IconUsers,
+} from '../components/icons';
+import {
+  EmptyState,
+  ErrorBlock,
+  Field,
+  Loading,
+  Money,
+  Notice,
+  PageHead,
+  StatCard,
+  Tabs,
+} from '../components/ui';
+import { focusInvalidField, invalidFieldProps, type FieldErrors } from '../formErrors';
+import {
+  formatInr,
+  formatInrSummary,
+  formatShortDate,
+  paiseToRupeesInput,
+  rupeesToPaise,
+} from '../format';
+import {
+  goalLinkLabel,
+  goalPaceView,
+  goalProgressBarValue,
+  goalProgressPctLabel,
+  goalRemainingView,
+  goalStatusClass,
+  goalStatusLabel,
+  goalTimeLeftView,
+  validateGoalDraft,
+  type GoalDraft,
+  type GoalDraftLink,
+} from '../goals';
+import { categoryLabel } from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
-
-type DraftLink = { link_type: 'asset' | 'category'; target: string; allocation_pct: string };
-type Draft = {
-  id?: number;
-  name: string;
-  target: string;
-  target_date: string;
-  owner: string;
-  status: GoalStatus;
-  notes: string;
-  links: DraftLink[];
-};
 
 const STATUS_OPTIONS = [
   { value: 'active', label: 'Active' },
@@ -28,11 +64,17 @@ const STATUS_OPTIONS = [
   { value: 'archived', label: 'Archived' },
 ] satisfies { value: GoalStatus; label: string }[];
 
-const emptyDraft = (): Draft => ({
-  name: '', target: '', target_date: '', owner: '', status: 'active', notes: '', links: [],
+const emptyDraft = (): GoalDraft => ({
+  name: '',
+  target: '',
+  target_date: '',
+  owner: '',
+  status: 'active',
+  notes: '',
+  links: [],
 });
 
-function draftFromGoal(goal: Goal): Draft {
+function draftFromGoal(goal: Goal): GoalDraft {
   return {
     id: goal.id,
     name: goal.name,
@@ -42,7 +84,7 @@ function draftFromGoal(goal: Goal): Draft {
     status: goal.status as GoalStatus,
     notes: goal.notes ?? '',
     links: goal.links.map((link) => ({
-      link_type: link.link_type as DraftLink['link_type'],
+      link_type: link.link_type as GoalDraftLink['link_type'],
       target: link.link_type === 'asset' ? String(link.asset_id) : (link.category ?? ''),
       allocation_pct: String(link.allocation_pct),
     })),
@@ -53,70 +95,178 @@ export default function GoalsPage() {
   const scope = useOwnerFilter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [status, setStatus] = useState<GoalStatus>('active');
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<GoalDraft | null>(null);
   const [removeTarget, setRemoveTarget] = useState<Goal | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<string>>({});
+  const [serverError, setServerError] = useState<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusAfterRemoveRef = useRef<number | null>(null);
   const { data: result, loading, error, reload } = useApi(
     () => api.listGoals(status, scope.owner, scope.viewId),
     [status, scope.owner, scope.viewId],
   );
-  const { data: summary, reload: reloadSummary } = useApi(
+  const {
+    data: summary,
+    error: summaryError,
+    reload: reloadSummary,
+  } = useApi(
     () => api.goalsSummary(scope.owner, scope.viewId),
     [scope.owner, scope.viewId],
   );
   const { data: assets } = useApi(() => api.listAssets('active'), []);
   const activeAssets = assets ?? [];
-  const categories = useMemo(
-    () => [...new Set(activeAssets.map((asset) => asset.category))].sort(),
+  const assetsById = useMemo(
+    () => new Map(activeAssets.map((asset) => [asset.id, asset])),
     [activeAssets],
   );
+  const categories = useMemo(
+    () =>
+      [...new Set(activeAssets.map((asset) => asset.category))].sort((a, b) =>
+        categoryLabel(a).localeCompare(categoryLabel(b)),
+      ),
+    [activeAssets],
+  );
+
+  function reloadAll() {
+    reload();
+    reloadSummary();
+  }
+
+  function clearFieldError(key: string) {
+    setFieldErrors((current) => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
+
+  function clearLinkErrors() {
+    setFieldErrors((current) => {
+      const next: FieldErrors<string> = {};
+      for (const [key, value] of Object.entries(current)) {
+        if (!key.startsWith('link-')) next[key] = value;
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (searchParams.get('new') !== '1') return;
     setActionError(null);
+    setFieldErrors({});
+    setServerError(null);
     setDraft({ ...emptyDraft(), owner: scope.defaultOwnerName || '' });
     const next = new URLSearchParams(searchParams);
     next.delete('new');
     setSearchParams(next, { replace: true });
   }, [scope.defaultOwnerName, searchParams, setSearchParams]);
 
+  useEffect(() => {
+    const removedId = pendingFocusAfterRemoveRef.current;
+    if (removedId === null || loading) return;
+    if (result?.items.some((goal) => goal.id === removedId)) return;
+    pendingFocusAfterRemoveRef.current = null;
+    window.requestAnimationFrame(() => {
+      const firstEdit = document.querySelector<HTMLElement>('.goal-card .goal-icon-btn');
+      (firstEdit ?? addRef.current)?.focus();
+    });
+  }, [result, loading]);
+
   function openCreate() {
     setActionError(null);
+    setFieldErrors({});
+    setServerError(null);
     setDraft({ ...emptyDraft(), owner: scope.defaultOwnerName || '' });
   }
 
   function openEdit(goal: Goal) {
     setActionError(null);
+    setFieldErrors({});
+    setServerError(null);
     setDraft(draftFromGoal(goal));
   }
 
-  function updateLink(index: number, patch: Partial<DraftLink>) {
-    setDraft((current) => current && ({
-      ...current,
-      links: current.links.map((link, i) => i === index
-        ? { ...link, ...patch, ...(patch.link_type ? { target: '' } : {}) }
-        : link),
-    }));
+  function updateLink(index: number, patch: Partial<GoalDraftLink>) {
+    setDraft(
+      (current) =>
+        current && {
+          ...current,
+          links: current.links.map((link, i) =>
+            i === index
+              ? { ...link, ...patch, ...(patch.link_type ? { target: '' } : {}) }
+              : link,
+          ),
+        },
+    );
+    if (patch.link_type !== undefined || patch.target !== undefined) {
+      clearFieldError(`link-${index}-target`);
+    }
+    if (patch.allocation_pct !== undefined) {
+      clearFieldError(`link-${index}-pct`);
+    }
+  }
+
+  function addLink() {
+    setDraft(
+      (current) =>
+        current && {
+          ...current,
+          links: [
+            ...current.links,
+            { link_type: 'asset', target: '', allocation_pct: '100' },
+          ],
+        },
+    );
+  }
+
+  function removeLink(index: number) {
+    setDraft(
+      (current) =>
+        current && {
+          ...current,
+          links: current.links.filter((_, i) => i !== index),
+        },
+    );
+    clearLinkErrors();
   }
 
   async function saveGoal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft) return;
+    const { errors, order } = validateGoalDraft(draft);
+    const fieldIds: Record<string, string> = {
+      name: 'goal-name',
+      target: 'goal-target',
+    };
+    draft.links.forEach((_, index) => {
+      fieldIds[`link-${index}-target`] = `goal-link-target-${index}`;
+      fieldIds[`link-${index}-pct`] = `goal-link-pct-${index}`;
+    });
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setServerError(null);
+      focusInvalidField(errors, order, fieldIds);
+      return;
+    }
     const amount = rupeesToPaise(draft.target);
-    if (!draft.name.trim() || amount === null || amount <= 0) {
-      setActionError('Enter a name and a target amount greater than zero.');
-      return;
-    }
-    if (draft.links.some((link) => !link.target || Number(link.allocation_pct) < 1 || Number(link.allocation_pct) > 100)) {
-      setActionError('Choose every funding link and enter an allocation from 1 to 100%.');
-      return;
-    }
-    const links: GoalLinkIn[] = draft.links.map((link) => link.link_type === 'asset'
-      ? { link_type: 'asset', asset_id: Number(link.target), allocation_pct: Number(link.allocation_pct) }
-      : { link_type: 'category', category: link.target as AssetCategory, allocation_pct: Number(link.allocation_pct) });
+    if (amount === null) return;
+    const links: GoalLinkIn[] = draft.links.map((link) =>
+      link.link_type === 'asset'
+        ? {
+            link_type: 'asset',
+            asset_id: Number(link.target),
+            allocation_pct: Number(link.allocation_pct),
+          }
+        : {
+            link_type: 'category',
+            category: link.target as AssetCategory,
+            allocation_pct: Number(link.allocation_pct),
+          },
+    );
     const body = {
       name: draft.name.trim(),
       target_amount_paise: amount,
@@ -126,17 +276,18 @@ export default function GoalsPage() {
       notes: draft.notes.trim() || null,
       links,
     } satisfies GoalCreateInput;
+    const editing = Boolean(draft.id);
     setBusy(true);
-    setActionError(null);
+    setFieldErrors({});
+    setServerError(null);
     try {
       if (draft.id) await api.updateGoal(draft.id, body);
       else await api.createGoal(body);
       setDraft(null);
-      setNotice(draft.id ? 'Goal updated.' : 'Goal added.');
-      reload();
-      reloadSummary();
+      setNotice(editing ? 'Goal updated.' : 'Goal added.');
+      reloadAll();
     } catch (err) {
-      setActionError(errorMessage(err));
+      setServerError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -144,14 +295,15 @@ export default function GoalsPage() {
 
   async function removeGoal() {
     if (!removeTarget) return;
+    const removedId = removeTarget.id;
     setBusy(true);
     setActionError(null);
     try {
-      await api.deleteGoal(removeTarget.id);
+      await api.deleteGoal(removedId);
+      pendingFocusAfterRemoveRef.current = removedId;
       setRemoveTarget(null);
       setNotice('Goal removed.');
-      reload();
-      reloadSummary();
+      reloadAll();
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
@@ -160,67 +312,526 @@ export default function GoalsPage() {
   }
 
   const rows = result?.items ?? [];
+  const summaryUnavailable = !summary && Boolean(summaryError);
+  const summaryHint = summaryUnavailable ? 'Not available' : 'Loading…';
+  const remainingTone: 'blue' | 'amber' | 'green' = !summary
+    ? 'blue'
+    : summary.total_remaining_paise > 0
+      ? 'amber'
+      : 'green';
+  const activeGoalCount = summary?.active_goal_count ?? 0;
+
   return (
-    <div className="page">
+    <div className="page goals-page">
       <PageHead
         title="Goals"
-        sub={`${scope.label} · ${summary?.active_goal_count ?? 0} active goals`}
-        actions={<button ref={addRef} className="btn" type="button" onClick={openCreate}><IconPlus /> Add goal</button>}
+        sub={`${scope.label} · ${activeGoalCount} active goals`}
+        actions={
+          <button ref={addRef} className="btn" type="button" onClick={openCreate}>
+            <IconPlus size={16} /> Add goal
+          </button>
+        }
       />
+
       {notice && <Notice>{notice}</Notice>}
       {actionError && !draft && <ErrorBlock message={actionError} />}
-      <div className="dash-stats">
-        <StatCard label="Target corpus" value={formatInrSummary(summary?.total_target_paise ?? 0)} hint="Active goals" icon={<IconPiggyBank />} />
-        <StatCard label="Funded" value={formatInrSummary(summary?.total_current_paise ?? 0)} hint={`${(summary?.funded_pct ?? 0).toFixed(1)}% of target`} icon={<IconCoins />} tone="green" />
-        <StatCard label="Remaining gap" value={formatInrSummary(summary?.total_remaining_paise ?? 0)} hint="Across active goals" icon={<IconCoins />} />
-        <StatCard label="Required / month" value={formatInrSummary(summary?.total_required_monthly_paise ?? 0)} hint="Simple monthly pace" icon={<IconCoins />} />
-      </div>
-      <Tabs label="Goal status" value={status} options={STATUS_OPTIONS} onChange={setStatus} variant="pills" />
-      {result?.overlapping_asset_ids.length ? (
-        <p className="notice notice-warn" role="status">Some assets are linked to active goals above their total allocation. Review the linked goals to avoid double counting.</p>
-      ) : null}
-      {loading ? <Loading label="Loading goals…" /> : error ? <ErrorBlock message={error} /> : rows.length === 0 ? (
-        <EmptyState title={status === 'active' ? 'No active goals yet' : `No ${status} goals`}>
-          Create a goal and link the assets that are funding it.
-          {status === 'active' && <button type="button" className="btn" onClick={openCreate}><IconPlus /> Add goal</button>}
-        </EmptyState>
-      ) : (
-        <div className="panel-list">
-          {rows.map((goal) => (
-            <article className="panel goal-card" key={goal.id}>
-              <div className="row-between gap-sm">
-                <div><h2 className="serif">{goal.name}</h2><p className="muted">{goal.owner || 'Shared household'}{goal.target_date ? ` · Target ${goal.target_date}` : ''}</p></div>
-                <div className="row gap-xs"><button className="btn-quiet" type="button" onClick={() => openEdit(goal)} aria-label={`Edit ${goal.name}`}><IconEdit /></button><button className="btn-quiet danger" type="button" onClick={() => { setActionError(null); setRemoveTarget(goal); }} aria-label={`Remove ${goal.name}`}><IconTrash /></button></div>
-              </div>
-              <div className="row-between gap-sm"><span>{formatInr(goal.current_paise)} / {formatInr(goal.target_amount_paise)}</span><strong>{goal.progress_pct.toFixed(1)}%</strong></div>
-              <progress className="goal-progress" max={100} value={Math.min(100, goal.progress_pct)} aria-label={`${goal.name} progress`} />
-              <p className="muted">{formatInr(goal.remaining_paise)} remaining{goal.past_due ? ' · Past due' : goal.required_monthly_paise != null ? ` · ${formatInr(goal.required_monthly_paise)} / month` : ''}</p>
-              {goal.links.length > 0 && <p className="muted">Linked: {goal.links.map((link) => link.link_type === 'asset' ? activeAssets.find((asset) => asset.id === link.asset_id)?.name ?? 'Asset' : link.category).join(' · ')}</p>}
-            </article>
-          ))}
-        </div>
+
+      {removeTarget && (
+        <ConfirmPanel
+          title="Remove this goal?"
+          onCancel={() => setRemoveTarget(null)}
+          busy={busy}
+        >
+          <p className="panel-intro">
+            Remove <strong>{removeTarget.name}</strong> and its funding links? This cannot be
+            undone.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy}
+              onClick={() => void removeGoal()}
+            >
+              {busy ? 'Removing…' : 'Remove goal'}
+            </button>
+            <button
+              type="button"
+              className="btn-quiet"
+              disabled={busy}
+              onClick={() => setRemoveTarget(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </ConfirmPanel>
       )}
 
-      <FormSheet open={draft !== null} title={draft?.id ? 'Edit goal' : 'Add goal'} onClose={() => !busy && setDraft(null)} onSubmit={saveGoal} busy={busy} submitLabel={draft?.id ? 'Save changes' : 'Add goal'} returnFocusRef={addRef}>
-        {actionError && <p className="form-error" role="alert">{actionError}</p>}
-        {draft && <>
-          <Field label="Name" htmlFor="goal-name"><input id="goal-name" className="input" value={draft.name} maxLength={120} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required /></Field>
-          <Field label="Target amount" htmlFor="goal-target"><input id="goal-target" className="input" inputMode="decimal" value={draft.target} onChange={(event) => setDraft({ ...draft, target: event.target.value })} required /></Field>
-          <Field label="Target date" htmlFor="goal-date"><input id="goal-date" className="input" type="date" value={draft.target_date} onChange={(event) => setDraft({ ...draft, target_date: event.target.value })} /></Field>
-          <Field label="Owner" htmlFor="goal-owner"><select id="goal-owner" className="input" value={draft.owner} onChange={(event) => setDraft({ ...draft, owner: event.target.value })}><option value="">Shared household</option>{scope.owners.filter((owner) => owner.active).map((owner) => <option key={owner.id} value={owner.name}>{owner.name}</option>)}</select></Field>
-          <Field label="Status" htmlFor="goal-status"><select id="goal-status" className="input" value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as GoalStatus })}>{STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
-          <Field label="Notes" htmlFor="goal-notes"><textarea id="goal-notes" className="input" rows={3} maxLength={500} value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></Field>
-          <div className="form-section"><div className="row-between"><h3 className="serif">Funding links</h3><button type="button" className="btn-quiet" onClick={() => setDraft({ ...draft, links: [...draft.links, { link_type: 'asset', target: '', allocation_pct: '100' }] })}><IconPlus /> Add link</button></div>
-            {draft.links.map((link, index) => <div className="goal-link-row" key={index}>
-              <Field label="Link type" htmlFor={`goal-link-type-${index}`}><select id={`goal-link-type-${index}`} className="input" value={link.link_type} onChange={(event) => updateLink(index, { link_type: event.target.value as DraftLink['link_type'] })}><option value="asset">Asset</option><option value="category">Category</option></select></Field>
-              <Field label={link.link_type === 'asset' ? 'Asset' : 'Category'} htmlFor={`goal-link-target-${index}`}><select id={`goal-link-target-${index}`} className="input" value={link.target} onChange={(event) => updateLink(index, { target: event.target.value })}><option value="">Choose…</option>{link.link_type === 'asset' ? activeAssets.map((asset: Asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>) : categories.map((category) => <option key={category} value={category}>{category.replaceAll('_', ' ')}</option>)}</select></Field>
-              <Field label="Allocation %" htmlFor={`goal-link-pct-${index}`}><input id={`goal-link-pct-${index}`} className="input" type="number" min="1" max="100" value={link.allocation_pct} onChange={(event) => updateLink(index, { allocation_pct: event.target.value })} /></Field>
-              <button type="button" className="btn-quiet danger" aria-label="Remove funding link" onClick={() => setDraft({ ...draft, links: draft.links.filter((_, i) => i !== index) })}><IconTrash /></button>
-            </div>)}
+      {!result && loading ? (
+        <Loading label="Loading goals…" />
+      ) : !result && error ? (
+        <ErrorBlock message={error} onRetry={reloadAll} />
+      ) : result ? (
+        <>
+          <div
+            className="summary-cards summary-cards-4 goal-summary"
+            role="group"
+            aria-label="Goal summary"
+          >
+            <StatCard
+              label="Target corpus"
+              value={summary ? formatInrSummary(summary.total_target_paise) : '…'}
+              hint={
+                summary
+                  ? `${summary.active_goal_count} active ${
+                      summary.active_goal_count === 1 ? 'goal' : 'goals'
+                    }`
+                  : summaryHint
+              }
+              icon={<IconPiggyBank size={20} />}
+            />
+            <StatCard
+              label="Funded"
+              value={summary ? formatInrSummary(summary.total_current_paise) : '…'}
+              hint={
+                summary
+                  ? `${(summary.funded_pct ?? 0).toFixed(1)}% of target`
+                  : summaryHint
+              }
+              icon={<IconCoins size={20} />}
+              tone="green"
+            />
+            <StatCard
+              label="Remaining gap"
+              value={summary ? formatInrSummary(summary.total_remaining_paise) : '…'}
+              hint={
+                summary
+                  ? summary.total_remaining_paise > 0
+                    ? 'Across active goals'
+                    : 'All targets funded'
+                  : summaryHint
+              }
+              icon={<IconCoins size={20} />}
+              tone={remainingTone}
+            />
+            <StatCard
+              label="Required / month"
+              value={summary ? formatInrSummary(summary.total_required_monthly_paise) : '…'}
+              hint={summary ? 'Simple monthly pace' : summaryHint}
+              icon={<IconCoins size={20} />}
+              tone="blue"
+            />
           </div>
-        </>}
+
+          <div className="goal-filters">
+            <Tabs
+              label="Goal status"
+              value={status}
+              options={STATUS_OPTIONS}
+              onChange={(value) => {
+                setActionError(null);
+                setStatus(value);
+              }}
+              variant="pills"
+            />
+          </div>
+
+          {result.overlapping_asset_ids.length > 0 && (
+            <p className="notice notice-warn goal-overlap-notice" role="status">
+              Some assets are linked to active goals above their total allocation. Review the
+              linked goals to avoid double counting.
+            </p>
+          )}
+
+          {loading ? (
+            <Loading label="Loading goals…" />
+          ) : error ? (
+            <ErrorBlock message={error} onRetry={reloadAll} />
+          ) : rows.length === 0 ? (
+            <div className="card empty-card">
+              <EmptyState
+                title={status === 'active' ? 'No active goals yet' : `No ${status} goals`}
+                action={
+                  status === 'active' ? { label: 'Add goal', onClick: openCreate } : undefined
+                }
+                secondaryAction={
+                  status !== 'active'
+                    ? { label: 'Show active goals', onClick: () => setStatus('active') }
+                    : undefined
+                }
+              >
+                {status === 'active'
+                  ? 'Create a goal and link the assets that are funding it.'
+                  : 'No goals in this status for the current scope. Show active goals to see current targets.'}
+              </EmptyState>
+            </div>
+          ) : (
+            <ul className="goal-list" aria-label="Goals">
+              {rows.map((goal) => {
+                const remaining = goalRemainingView(goal);
+                const pace = goalPaceView(goal);
+                const timeLeft = goalTimeLeftView(goal);
+                const barValue = goalProgressBarValue(goal);
+                const pctLabel = goalProgressPctLabel(goal);
+                return (
+                  <li key={goal.id}>
+                    <article
+                      className="goal-card"
+                      data-status={goal.status}
+                      aria-labelledby={`goal-name-${goal.id}`}
+                    >
+                      <div className="goal-card-head">
+                        <div className="goal-card-title">
+                          <h2
+                            id={`goal-name-${goal.id}`}
+                            className="serif goal-card-name"
+                          >
+                            {goal.name}
+                          </h2>
+                          <div className="goal-meta">
+                            <span className="goal-meta-item">
+                              <IconUsers size={14} />
+                              {goal.owner || 'Shared household'}
+                            </span>
+                            <span className="goal-meta-item">
+                              <IconCalendar size={14} />
+                              {goal.target_date
+                                ? `Target ${formatShortDate(goal.target_date)}`
+                                : 'No target date'}
+                            </span>
+                            <span className={`status-pill ${goalStatusClass(goal.status)}`}>
+                              {goalStatusLabel(goal.status)}
+                            </span>
+                            {goal.past_due && (
+                              <span className="status-pill status-overdue">Past due</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="goal-card-actions">
+                          <button
+                            type="button"
+                            className="goal-icon-btn"
+                            aria-label={`Edit ${goal.name}`}
+                            onClick={() => openEdit(goal)}
+                          >
+                            <IconEdit size={18} />
+                          </button>
+                          <button
+                            type="button"
+                            className="goal-icon-btn goal-icon-btn-danger"
+                            aria-label={`Remove ${goal.name}`}
+                            onClick={() => {
+                              setActionError(null);
+                              setRemoveTarget(goal);
+                            }}
+                          >
+                            <IconTrash size={18} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="goal-progress-head">
+                          <div className="goal-amounts fig">
+                            <strong>
+                              <Money value={formatInr(goal.current_paise)} />
+                            </strong>{' '}
+                            <span className="muted">
+                              of <Money value={formatInr(goal.target_amount_paise)} />
+                            </span>
+                          </div>
+                          <div className="goal-progress-pct">{pctLabel}</div>
+                        </div>
+                        <div
+                          className="meter goal-progress"
+                          role="progressbar"
+                          aria-label={`${goal.name} funding progress`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={barValue}
+                          aria-valuetext={pctLabel}
+                        >
+                          <i style={{ width: `${barValue}%` }} />
+                        </div>
+                      </div>
+
+                      <dl className="goal-metrics">
+                        <div className="goal-metric">
+                          <dt>Remaining</dt>
+                          <dd className={remaining.tone === 'default' ? undefined : 'is-positive'}>
+                            <Money value={remaining.text} />
+                          </dd>
+                        </div>
+                        <div className="goal-metric">
+                          <dt>Required / month</dt>
+                          <dd className={pace.tone === 'default' ? undefined : 'is-muted'}>
+                            <Money value={pace.text} />
+                          </dd>
+                        </div>
+                        <div className="goal-metric">
+                          <dt>Time left</dt>
+                          <dd className={timeLeft.tone === 'default' ? undefined : `is-${timeLeft.tone}`}>
+                            {timeLeft.text}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div className="goal-links">
+                        <span className="goal-links-label">Funded by</span>
+                        {goal.links.length > 0 ? (
+                          <ul className="goal-link-chips">
+                            {goal.links.map((link) => (
+                              <li className="goal-link-chip" key={link.id}>
+                                <span className="goal-link-chip-name">
+                                  {goalLinkLabel(link, assetsById)}
+                                </span>
+                                <span className="goal-link-chip-pct fig">
+                                  {link.allocation_pct}%
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="goal-links-empty">
+                            Not linked to any assets yet
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      ) : null}
+
+      <FormSheet
+        open={draft !== null}
+        title={draft?.id ? 'Edit goal' : 'Add goal'}
+        onClose={() => !busy && setDraft(null)}
+        onSubmit={saveGoal}
+        busy={busy}
+        submitLabel={draft?.id ? 'Save changes' : 'Add goal'}
+        busyLabel={draft?.id ? 'Saving…' : 'Adding…'}
+        errorSummary={<FormErrorSummary errors={fieldErrors} serverError={serverError} />}
+        className="goal-form"
+        returnFocusRef={addRef}
+      >
+        {draft && (
+          <>
+            <div className="form-grid">
+              <Field
+                label="Name"
+                htmlFor="goal-name"
+                error={fieldErrors.name}
+                className="span-2"
+              >
+                <input
+                  id="goal-name"
+                  className="input"
+                  maxLength={120}
+                  value={draft.name}
+                  onChange={(event) => {
+                    setDraft({ ...draft, name: event.target.value });
+                    clearFieldError('name');
+                  }}
+                  {...invalidFieldProps('goal-name', fieldErrors.name)}
+                />
+              </Field>
+              <Field
+                label="Target amount (₹)"
+                htmlFor="goal-target"
+                error={fieldErrors.target}
+              >
+                <input
+                  id="goal-target"
+                  className="input"
+                  inputMode="decimal"
+                  value={draft.target}
+                  onChange={(event) => {
+                    setDraft({ ...draft, target: event.target.value });
+                    clearFieldError('target');
+                  }}
+                  {...invalidFieldProps('goal-target', fieldErrors.target)}
+                />
+              </Field>
+              <Field label="Target date" htmlFor="goal-date">
+                <input
+                  id="goal-date"
+                  className="input"
+                  type="date"
+                  value={draft.target_date}
+                  onChange={(event) => setDraft({ ...draft, target_date: event.target.value })}
+                />
+              </Field>
+              <Field label="Owner" htmlFor="goal-owner">
+                <select
+                  id="goal-owner"
+                  className="input"
+                  value={draft.owner}
+                  onChange={(event) => setDraft({ ...draft, owner: event.target.value })}
+                >
+                  <option value="">Shared household</option>
+                  {draft.owner &&
+                    !scope.owners.some(
+                      (owner) => owner.active && owner.name === draft.owner,
+                    ) && <option value={draft.owner}>{draft.owner} (inactive)</option>}
+                  {scope.owners
+                    .filter((owner) => owner.active)
+                    .map((owner) => (
+                      <option key={owner.id} value={owner.name}>
+                        {owner.name}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field label="Status" htmlFor="goal-status">
+                <select
+                  id="goal-status"
+                  className="input"
+                  value={draft.status}
+                  onChange={(event) =>
+                    setDraft({ ...draft, status: event.target.value as GoalStatus })
+                  }
+                >
+                  {STATUS_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Notes" htmlFor="goal-notes" className="span-2">
+                <textarea
+                  id="goal-notes"
+                  className="input"
+                  rows={3}
+                  maxLength={500}
+                  value={draft.notes}
+                  onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                />
+              </Field>
+            </div>
+
+            <section className="goal-links-section" aria-labelledby="goal-links-title">
+              <div className="goal-links-head">
+                <div className="goal-links-heading">
+                  <h3 id="goal-links-title" className="serif goal-links-title">
+                    Funding links
+                  </h3>
+                  <p className="goal-links-hint">
+                    {activeAssets.length === 0
+                      ? 'Add an active asset first to create a funding link.'
+                      : 'Choose assets or categories and the share that counts toward this goal.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-quiet btn-sm goal-add-link"
+                  disabled={activeAssets.length === 0}
+                  onClick={() => {
+                    setServerError(null);
+                    addLink();
+                  }}
+                >
+                  <IconPlus size={16} /> Add link
+                </button>
+              </div>
+
+              {draft.links.length === 0 ? (
+                <p className="goal-link-empty-state">
+                  No funding links yet. Add an asset or category to track progress for this goal.
+                </p>
+              ) : (
+                <div className="goal-link-list">
+                  {draft.links.map((link, index) => (
+                    <div className="goal-link-row" key={index}>
+                      <Field label="Type" htmlFor={`goal-link-type-${index}`}>
+                        <select
+                          id={`goal-link-type-${index}`}
+                          className="input"
+                          value={link.link_type}
+                          onChange={(event) =>
+                            updateLink(index, {
+                              link_type: event.target.value as GoalDraftLink['link_type'],
+                            })
+                          }
+                        >
+                          <option value="asset">Asset</option>
+                          <option value="category">Category</option>
+                        </select>
+                      </Field>
+                      <Field
+                        label={link.link_type === 'asset' ? 'Asset' : 'Category'}
+                        htmlFor={`goal-link-target-${index}`}
+                        error={fieldErrors[`link-${index}-target`]}
+                      >
+                        <select
+                          id={`goal-link-target-${index}`}
+                          className="input"
+                          value={link.target}
+                          onChange={(event) =>
+                            updateLink(index, { target: event.target.value })
+                          }
+                          {...invalidFieldProps(
+                            `goal-link-target-${index}`,
+                            fieldErrors[`link-${index}-target`],
+                          )}
+                        >
+                          <option value="">Choose…</option>
+                          {link.link_type === 'asset'
+                            ? activeAssets.map((asset: Asset) => (
+                                <option key={asset.id} value={asset.id}>
+                                  {asset.name}
+                                </option>
+                              ))
+                            : categories.map((category) => (
+                                <option key={category} value={category}>
+                                  {categoryLabel(category)}
+                                </option>
+                              ))}
+                        </select>
+                      </Field>
+                      <Field
+                        label="Allocation %"
+                        htmlFor={`goal-link-pct-${index}`}
+                        error={fieldErrors[`link-${index}-pct`]}
+                      >
+                        <input
+                          id={`goal-link-pct-${index}`}
+                          className="input"
+                          type="number"
+                          min="1"
+                          max="100"
+                          step="1"
+                          inputMode="numeric"
+                          value={link.allocation_pct}
+                          onChange={(event) =>
+                            updateLink(index, { allocation_pct: event.target.value })
+                          }
+                          {...invalidFieldProps(
+                            `goal-link-pct-${index}`,
+                            fieldErrors[`link-${index}-pct`],
+                          )}
+                        />
+                      </Field>
+                      <button
+                        type="button"
+                        className="goal-icon-btn goal-icon-btn-danger goal-link-remove"
+                        aria-label={`Remove funding link ${index + 1}`}
+                        onClick={() => removeLink(index)}
+                      >
+                        <IconTrash size={18} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </FormSheet>
-      {removeTarget && <ConfirmPanel title="Remove this goal?" onCancel={() => setRemoveTarget(null)} busy={busy}><p>Remove <strong>{removeTarget.name}</strong> and its funding links?</p><div className="row gap-sm"><button className="btn-danger" type="button" disabled={busy} onClick={() => void removeGoal()}>{busy ? 'Removing…' : 'Remove goal'}</button><button className="btn-quiet" type="button" disabled={busy} onClick={() => setRemoveTarget(null)}>Cancel</button></div></ConfirmPanel>}
     </div>
   );
 }
