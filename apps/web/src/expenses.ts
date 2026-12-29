@@ -254,6 +254,23 @@ export function formatExpenseCalendarDate(iso: string): string {
   }).format(date);
 }
 
+/** Compact selected-day heading, e.g. "Tue, 15 Dec 2026" (no trailing comma after month). */
+export function formatExpenseCalendarShortDate(iso: string): string {
+  const parts = parseIsoDateParts(iso);
+  if (!parts) return iso;
+  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12));
+  const formatted = new Intl.DateTimeFormat('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    formatted.find((item) => item.type === type)?.value ?? '';
+  return `${part('weekday')}, ${part('day')} ${part('month')} ${part('year')}`.trim();
+}
+
 function compactNumber(value: number): string {
   const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);

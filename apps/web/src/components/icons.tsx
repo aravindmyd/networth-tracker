@@ -164,6 +164,14 @@ export function IconChevronLeft(props: IconProps) {
   );
 }
 
+export function IconFilter(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 6h16M7 12h10M10 18h4" />
+    </IconBase>
+  );
+}
+
 export function IconPlus(props: IconProps) {
   return (
     <IconBase {...props}>

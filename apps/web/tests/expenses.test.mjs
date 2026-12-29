@@ -14,6 +14,7 @@ import {
   formatCompactInr,
   formatExpenseCalendarDate,
   formatExpenseCalendarPeriodLabel,
+  formatExpenseCalendarShortDate,
   formatPctOfIncome,
   isBusinessAsset,
   isExpenseBucket,
@@ -118,6 +119,7 @@ test('calendar ranges, navigation and labels follow the active view', () => {
   assert.equal(formatExpenseCalendarPeriodLabel('month', '2026-12-29'), 'December 2026');
   assert.equal(formatExpenseCalendarPeriodLabel('week', '2026-12-29'), '28 Dec 2026 - 3 Jan 2027');
   assert.match(formatExpenseCalendarDate('2026-12-29'), /29 December 2026/);
+  assert.equal(formatExpenseCalendarShortDate('2026-12-15'), 'Tue, 15 Dec 2026');
 });
 
 test('calendar compact totals and totals map handle Indian units', () => {

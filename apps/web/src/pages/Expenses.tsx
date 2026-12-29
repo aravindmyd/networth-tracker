@@ -31,10 +31,12 @@ import { ConfirmPanel } from '../components/ConfirmPanel';
 import { ExpenseCategoryPicker } from '../components/ExpenseCategoryPicker';
 import { FormSheet } from '../components/FormSheet';
 import {
+  IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
   IconCoins,
   IconEdit,
+  IconFilter,
   IconLoans,
   IconPiggyBank,
   IconPlus,
@@ -63,6 +65,7 @@ import {
   formatCompactInr,
   formatExpenseCalendarDate,
   formatExpenseCalendarPeriodLabel,
+  formatExpenseCalendarShortDate,
   formatMonthLabel,
   formatPctOfIncome,
   isBusinessAsset,
@@ -215,6 +218,10 @@ export default function ExpensesPage() {
   const [filterCategoryId, setFilterCategoryId] = useState<string>('');
   const [filterBucket, setFilterBucket] = useState<string>('');
   const [filterPayment, setFilterPayment] = useState<string>('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [dayTrayExpanded, setDayTrayExpanded] = useState(false);
+  const [loadingMoreError, setLoadingMoreError] = useState<string | null>(null);
+  const [selectionAnnouncement, setSelectionAnnouncement] = useState('');
 
   // Calendar entries + cursor pagination
   const [calendarEntriesState, setCalendarEntriesState] = useState<CalendarEntriesState>({
@@ -259,6 +266,12 @@ export default function ExpensesPage() {
   const quickRequestIdRef = useRef(0);
 
   const addBtnRef = useRef<HTMLButtonElement>(null);
+  const panelAddBtnRef = useRef<HTMLButtonElement>(null);
+  const expFabRef = useRef<HTMLButtonElement>(null);
+  const dayBodyRef = useRef<HTMLDivElement>(null);
+  const dayPanelRef = useRef<HTMLElement>(null);
+  const addTriggerRef = useRef<HTMLElement | null>(null);
+  const previousSectionRef = useRef<ExpenseSection>('expenses');
   const calendarTableRef = useRef<HTMLTableElement>(null);
   const pendingCalendarFocusDateRef = useRef<string | null>(null);
   const activeMonth = scopeMode === 'month' ? month : null;
@@ -412,6 +425,25 @@ export default function ExpensesPage() {
     setNotice(null);
   }, [activeMonth, effectiveOwner, scope.viewId]);
 
+  useEffect(() => {
+    if (filterCategoryId || filterBucket || filterPayment) setFiltersOpen(true);
+  }, [filterCategoryId, filterBucket, filterPayment]);
+
+  useEffect(() => {
+    if (section === 'expenses' && previousSectionRef.current === 'reports') {
+      if (
+        search.trim() ||
+        debouncedSearch.trim() ||
+        filterCategoryId ||
+        filterBucket ||
+        filterPayment
+      ) {
+        setDayTrayExpanded(true);
+      }
+    }
+    previousSectionRef.current = section;
+  }, [section, search, debouncedSearch, filterCategoryId, filterBucket, filterPayment]);
+
   const todayIso = todayKolkata();
   const calendarRange = useMemo(
     () => buildExpenseCalendarRange(calendarView, selectedDate),
@@ -496,8 +528,10 @@ export default function ExpensesPage() {
       const requestId = ++calendarEntriesRequestIdRef.current;
       if (cursor) {
         setLoadingMoreCalendarEntries(true);
+        setLoadingMoreError(null);
       } else {
         setLoadingMoreCalendarEntries(false);
+        setLoadingMoreError(null);
         setCalendarEntriesState({
           queryKey,
           entries: [],
@@ -541,18 +575,16 @@ export default function ExpensesPage() {
       } catch (err) {
         if (requestId !== calendarEntriesRequestIdRef.current) return;
         const message = errorMessage(err);
-        setCalendarEntriesState((prev) => {
-          if (cursor) {
-            if (prev.queryKey !== queryKey) return prev;
-            return { ...prev, error: message };
-          }
-          return {
-            queryKey,
-            entries: [],
-            nextCursor: null,
-            error: message,
-            loaded: true,
-          };
+        if (cursor) {
+          setLoadingMoreError(message);
+          return;
+        }
+        setCalendarEntriesState({
+          queryKey,
+          entries: [],
+          nextCursor: null,
+          error: message,
+          loaded: true,
         });
       } finally {
         if (requestId === calendarEntriesRequestIdRef.current) {
@@ -578,6 +610,10 @@ export default function ExpensesPage() {
     void loadCalendarEntries(null);
   }, [loadCalendarEntries, section]);
 
+  useEffect(() => {
+    if (dayBodyRef.current) dayBodyRef.current.scrollTop = 0;
+  }, [selectedDate, calendarEntriesQueryKey]);
+
   const calendarEntriesCurrent =
     calendarEntriesState.loaded && calendarEntriesState.queryKey === calendarEntriesQueryKey;
   const calendarEntries = calendarEntriesCurrent ? calendarEntriesState.entries : [];
@@ -586,6 +622,38 @@ export default function ExpensesPage() {
     : null;
   const calendarEntriesError = calendarEntriesCurrent ? calendarEntriesState.error : null;
   const loadingCalendarEntries = section === 'expenses' && !calendarEntriesCurrent;
+
+  // Keep the selected calendar cell above the expanded mobile day tray.
+  useEffect(() => {
+    if (!dayTrayExpanded || draft !== null) return;
+    if (
+      typeof window === 'undefined' ||
+      !window.matchMedia('(max-width: 768px)').matches
+    ) {
+      return;
+    }
+    const cell = calendarTableRef.current?.querySelector<HTMLButtonElement>(
+      `button[data-date="${selectedDate}"]`,
+    );
+    const panel = dayPanelRef.current;
+    if (!cell || !panel) return;
+    const rect = cell.getBoundingClientRect();
+    const trayTop = panel.getBoundingClientRect().top;
+    const safeBottom = trayTop - 36;
+    if (rect.bottom > safeBottom) {
+      window.scrollBy({ top: rect.bottom - safeBottom, behavior: 'auto' });
+    } else if (rect.top < 72) {
+      window.scrollBy({ top: rect.top - 72, behavior: 'auto' });
+    }
+  }, [
+    selectedDate,
+    calendarView,
+    dayTrayExpanded,
+    draft,
+    loadingCalendarEntries,
+    calendarEntriesQueryKey,
+  ]);
+
 
   // Open Add expense sheet when routed with ?new=1
   useEffect(() => {
@@ -596,6 +664,7 @@ export default function ExpensesPage() {
     setNotice(null);
     const today = todayKolkata();
     setSelectedDate(today);
+    addTriggerRef.current = currentAddTrigger();
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', today));
     const next = new URLSearchParams(searchParams);
     next.delete('new');
@@ -621,9 +690,19 @@ export default function ExpensesPage() {
     setActionError(null);
   }
 
+  function currentAddTrigger(): HTMLElement | null {
+    const mobile =
+      typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches;
+    if (mobile) {
+      return expFabRef.current ?? panelAddBtnRef.current ?? addBtnRef.current;
+    }
+    return panelAddBtnRef.current ?? addBtnRef.current ?? expFabRef.current;
+  }
+
   function openCreateExpense(date: string = todayKolkata()) {
     setActionError(null);
     setNotice(null);
+    addTriggerRef.current = currentAddTrigger();
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', date));
   }
 
@@ -643,11 +722,39 @@ export default function ExpensesPage() {
     );
   }
 
+  function announceSelectedDay(dateIso: string) {
+    const totalText = loadingCalendarTotals
+      ? 'Loading total.'
+      : calendarTotalsError
+        ? 'Total unavailable.'
+        : `${formatInr(calendarTotalsMap.get(dateIso) ?? 0)} spent.`;
+    setSelectionAnnouncement(
+      `Selected ${formatExpenseCalendarDate(dateIso)}. ${totalText}`,
+    );
+  }
+
   function selectCalendarDate(dateIso: string) {
     if (dateIso.slice(0, 7) !== calendarRange.monthKey) {
       pendingCalendarFocusDateRef.current = dateIso;
     }
     setSelectedDate(dateIso);
+    setDayTrayExpanded(true);
+    announceSelectedDay(dateIso);
+  }
+
+  function selectToday() {
+    setSelectedDate(todayIso);
+    setDayTrayExpanded(true);
+    announceSelectedDay(todayIso);
+  }
+
+  function clearFilters() {
+    setSearch('');
+    setDebouncedSearch('');
+    setFilterCategoryId('');
+    setFilterBucket('');
+    setFilterPayment('');
+    setLoadingMoreError(null);
   }
 
   function changeSection(next: ExpenseSection) {
@@ -747,7 +854,10 @@ export default function ExpensesPage() {
         await api.createExpense(body);
         setNotice('Expense added.');
       }
-      if (section === 'expenses') setSelectedDate(savedOn);
+      if (section === 'expenses') {
+        setSelectedDate(savedOn);
+        setDayTrayExpanded(true);
+      }
       setDraft(null);
       refreshAll();
     } catch (err) {
@@ -976,6 +1086,20 @@ export default function ExpensesPage() {
   const selectedDayTotal = calendarTotalsMap.get(selectedDate) ?? 0;
   const calendarTotalsReady = !loadingCalendarTotals && !calendarTotalsError;
   const calendarHasSpending = calendarTotalsMap.size > 0;
+  const hasActiveFilters = Boolean(
+    search.trim() || filterCategoryId || filterBucket || filterPayment,
+  );
+  const activeFilterCount = [filterCategoryId, filterBucket, filterPayment].filter(
+    Boolean,
+  ).length;
+  const calendarEntriesComplete =
+    calendarEntriesCurrent &&
+    !loadingCalendarEntries &&
+    !calendarEntriesError &&
+    calendarEntriesNextCursor == null;
+  const entryCountLabel = `${calendarEntries.length} ${
+    calendarEntries.length === 1 ? 'entry' : 'entries'
+  }`;
 
   const isOverspent = (summary?.cash_in_hand_paise ?? 0) < 0;
   const periodLabel =
@@ -990,7 +1114,11 @@ export default function ExpensesPage() {
     (summary?.excluded_other_paise ?? 0);
 
   return (
-    <div className="page">
+    <div
+      className={`page exp-page${section === 'expenses' ? ' has-day-tray' : ''}${
+        section === 'expenses' && dayTrayExpanded ? ' is-tray-expanded' : ''
+      }`}
+    >
       <PageHead
         title="Expenses"
         sub={`${scope.label} · ${periodLabel} · ${
@@ -1001,88 +1129,46 @@ export default function ExpensesPage() {
             : `${summary?.total_expense_count ?? 0} expenses on record`
         }`}
         actions={
-          <div className="exp-head-controls">
-            {section === 'reports' ? (
-              <>
-                <Tabs
-                  label="Period scope"
-                  value={scopeMode}
-                  options={SCOPE_OPTIONS}
-                  onChange={setScopeMode}
-                  variant="pills"
-                />
-                {scopeMode === 'month' && (
-                  <div className="exp-month-stepper" role="group" aria-label="Select month">
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      aria-label="Previous month"
-                      onClick={() => navigatePeriod(-1)}
-                    >
-                      <IconChevronLeft />
-                    </button>
-                    <span className="exp-month-label">{formatMonthLabel(month)}</span>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      aria-label="Next month"
-                      onClick={() => navigatePeriod(1)}
-                    >
-                      <IconChevronRight />
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <Tabs
-                  label="Calendar view"
-                  value={calendarView}
-                  options={CALENDAR_VIEW_OPTIONS}
-                  onChange={setCalendarView}
-                  variant="pills"
-                />
-                <div
-                  className="exp-month-stepper"
-                  role="group"
-                  aria-label={calendarView === 'month' ? 'Select month' : 'Select week'}
-                >
+          section === 'reports' ? (
+            <div className="exp-head-controls">
+              <Tabs
+                label="Period scope"
+                value={scopeMode}
+                options={SCOPE_OPTIONS}
+                onChange={setScopeMode}
+                variant="pills"
+              />
+              {scopeMode === 'month' && (
+                <div className="exp-month-stepper" role="group" aria-label="Select month">
                   <button
                     type="button"
                     className="btn-quiet"
-                    aria-label={calendarView === 'month' ? 'Previous month' : 'Previous week'}
+                    aria-label="Previous month"
                     onClick={() => navigatePeriod(-1)}
                   >
                     <IconChevronLeft />
                   </button>
-                  <span className="exp-month-label">{periodLabel}</span>
+                  <span className="exp-month-label">{formatMonthLabel(month)}</span>
                   <button
                     type="button"
                     className="btn-quiet"
-                    aria-label={calendarView === 'month' ? 'Next month' : 'Next week'}
+                    aria-label="Next month"
                     onClick={() => navigatePeriod(1)}
                   >
                     <IconChevronRight />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  onClick={() => setSelectedDate(todayIso)}
-                >
-                  Today
-                </button>
-              </>
-            )}
-            <button
-              ref={addBtnRef}
-              className="btn"
-              type="button"
-              onClick={() => openCreateExpense(section === 'expenses' ? selectedDate : todayIso)}
-            >
-              <IconPlus /> Add expense
-            </button>
-          </div>
+              )}
+              <button
+                ref={addBtnRef}
+                className="btn"
+                type="button"
+                onClick={() => openCreateExpense(todayIso)}
+              >
+                <IconPlus /> Add expense
+              </button>
+            </div>
+          ) : undefined
         }
       />
 
@@ -1098,299 +1184,471 @@ export default function ExpensesPage() {
 
       {section === 'expenses' && (
         <>
-          <section className="panel exp-calendar-panel" aria-labelledby="exp-calendar-heading">
-            <div className="exp-calendar-toolbar">
-              <h2 id="exp-calendar-heading" className="serif">
-                Spending calendar
-              </h2>
+          <div className="sr-only" role="status" aria-live="polite">
+            {selectionAnnouncement}
+          </div>
+          <div className="exp-calendar-layout">
+            <section
+              className="panel exp-calendar-panel"
+              aria-labelledby="exp-calendar-heading"
+            >
+              <div className="exp-calendar-toolbar">
+                <h2 id="exp-calendar-heading" className="serif">
+                  Spending calendar
+                </h2>
+                <div className="exp-calendar-toolbar-controls">
+                  <Tabs
+                    label="Calendar view"
+                    value={calendarView}
+                    options={CALENDAR_VIEW_OPTIONS}
+                    onChange={setCalendarView}
+                    variant="pills"
+                  />
+                  <div
+                    className="exp-month-stepper"
+                    role="group"
+                    aria-label={calendarView === 'month' ? 'Select month' : 'Select week'}
+                  >
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      aria-label={
+                        calendarView === 'month' ? 'Previous month' : 'Previous week'
+                      }
+                      onClick={() => navigatePeriod(-1)}
+                    >
+                      <IconChevronLeft />
+                    </button>
+                    <span className="exp-month-label">{periodLabel}</span>
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      aria-label={calendarView === 'month' ? 'Next month' : 'Next week'}
+                      onClick={() => navigatePeriod(1)}
+                    >
+                      <IconChevronRight />
+                    </button>
+                  </div>
+                  <button type="button" className="btn-quiet" onClick={selectToday}>
+                    Today
+                  </button>
+                </div>
+              </div>
+
               <div className="exp-filters">
                 <input
                   type="search"
-                  className="input"
+                  className="input exp-filter-search"
                   placeholder="Search label or note"
                   aria-label="Search expenses"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
-                <select
-                  className="input"
-                  aria-label="Filter by category"
-                  value={filterCategoryId}
-                  onChange={(event) => setFilterCategoryId(event.target.value)}
+                <button
+                  type="button"
+                  className="btn-quiet exp-filters-toggle"
+                  aria-expanded={filtersOpen}
+                  aria-controls="exp-mobile-filters"
+                  aria-label={
+                    activeFilterCount > 0
+                      ? `Filters, ${activeFilterCount} active`
+                      : 'Filters'
+                  }
+                  onClick={() => setFiltersOpen((prev) => !prev)}
                 >
-                  <option value="">All categories</option>
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="input"
-                  aria-label="Filter by bucket"
-                  value={filterBucket}
-                  onChange={(event) => setFilterBucket(event.target.value)}
+                  <IconFilter />
+                  Filters
+                  {activeFilterCount > 0 && (
+                    <span className="exp-filter-count" aria-hidden="true">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+                <div
+                  id="exp-mobile-filters"
+                  className={`exp-filter-selects${filtersOpen ? ' is-open' : ''}`}
                 >
-                  <option value="">All buckets</option>
-                  {EXPENSE_BUCKET_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="input"
-                  aria-label="Filter by payment method"
-                  value={filterPayment}
-                  onChange={(event) => setFilterPayment(event.target.value)}
-                >
-                  <option value="">All payments</option>
-                  {EXPENSE_PAYMENT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {loadingCalendarTotals && <Loading label="Loading calendar totals…" />}
-            {calendarTotalsError && (
-              <ErrorBlock message={calendarTotalsError} onRetry={reloadCalendarTotals} />
-            )}
-
-            <div className="exp-calendar-grid-wrap">
-              <table
-                ref={calendarTableRef}
-                className="exp-calendar-grid"
-                aria-label="Expense calendar"
-              >
-                <thead>
-                  <tr>
-                    {WEEKDAY_LABELS.map((day) => (
-                      <th key={day.short} scope="col">
-                        <span aria-hidden="true">{day.short}</span>
-                        <span className="sr-only">{day.long}</span>
-                      </th>
+                  <select
+                    className="input"
+                    aria-label="Filter by category"
+                    value={filterCategoryId}
+                    onChange={(event) => setFilterCategoryId(event.target.value)}
+                  >
+                    <option value="">All categories</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {calendarWeeks.map((week, weekIndex) => (
-                    <tr key={`${calendarRange.date_from}-week-${weekIndex}`}>
-                      {week.map((dateIso) => {
-                        const inDisplayedMonth = dateIso.slice(0, 7) === calendarRange.monthKey;
-                        const isSelected = dateIso === selectedDate;
-                        const isToday = dateIso === todayIso;
-                        const dayTotal = calendarTotalsMap.get(dateIso);
-                        const hasTotal = calendarTotalsReady && dayTotal != null && dayTotal > 0;
-                        const totalText =
-                          calendarTotalsReady
+                  </select>
+                  <select
+                    className="input"
+                    aria-label="Filter by bucket"
+                    value={filterBucket}
+                    onChange={(event) => setFilterBucket(event.target.value)}
+                  >
+                    <option value="">All buckets</option>
+                    {EXPENSE_BUCKET_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="input"
+                    aria-label="Filter by payment method"
+                    value={filterPayment}
+                    onChange={(event) => setFilterPayment(event.target.value)}
+                  >
+                    <option value="">All payments</option>
+                    {EXPENSE_PAYMENT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className="btn-link exp-clear-filters"
+                    onClick={clearFilters}
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+
+              {loadingCalendarTotals && <Loading label="Loading calendar totals…" />}
+              {calendarTotalsError && (
+                <ErrorBlock message={calendarTotalsError} onRetry={reloadCalendarTotals} />
+              )}
+
+              <div className="exp-calendar-grid-wrap">
+                <table
+                  ref={calendarTableRef}
+                  className={`exp-calendar-grid${calendarView === 'week' ? ' is-week' : ''}`}
+                  aria-label="Expense calendar"
+                >
+                  <thead>
+                    <tr>
+                      {WEEKDAY_LABELS.map((day) => (
+                        <th key={day.short} scope="col">
+                          <span aria-hidden="true">{day.short}</span>
+                          <span className="sr-only">{day.long}</span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calendarWeeks.map((week, weekIndex) => (
+                      <tr key={`${calendarRange.date_from}-week-${weekIndex}`}>
+                        {week.map((dateIso) => {
+                          const inDisplayedMonth =
+                            dateIso.slice(0, 7) === calendarRange.monthKey;
+                          const isSelected = dateIso === selectedDate;
+                          const isToday = dateIso === todayIso;
+                          const dayTotal = calendarTotalsMap.get(dateIso);
+                          const hasTotal =
+                            calendarTotalsReady && dayTotal != null && dayTotal > 0;
+                          const totalText = calendarTotalsReady
                             ? dayTotal != null && dayTotal > 0
                               ? `${formatInr(dayTotal)} spent`
                               : 'no spending'
                             : 'total unavailable';
-                        const dayLabel = `${formatExpenseCalendarDate(dateIso)}, ${totalText}${
-                          isToday ? ', today' : ''
-                        }`;
-                        return (
-                          <td key={dateIso}>
-                            <button
-                              type="button"
-                              data-date={dateIso}
-                              className={`exp-calendar-day${
-                                isSelected ? ' is-selected' : ''
-                              }${isToday ? ' is-today' : ''}${
-                                !inDisplayedMonth ? ' is-outside' : ''
-                              }`}
-                              aria-pressed={isSelected}
-                              aria-current={isToday ? 'date' : undefined}
-                              aria-label={dayLabel}
-                              tabIndex={isSelected ? 0 : -1}
-                              onClick={() => selectCalendarDate(dateIso)}
-                              onKeyDown={handleCalendarKeyDown}
-                            >
-                              <span className="exp-calendar-day-num" aria-hidden="true">
-                                {Number(dateIso.slice(8, 10))}
-                              </span>
-                              {hasTotal && (
-                                <span className="exp-calendar-day-total" aria-hidden="true">
-                                  {formatCompactInr(dayTotal)}
+                          const dayLabel = `${formatExpenseCalendarDate(dateIso)}, ${totalText}${
+                            isToday ? ', today' : ''
+                          }`;
+                          return (
+                            <td key={dateIso}>
+                              <button
+                                type="button"
+                                data-date={dateIso}
+                                className={`exp-calendar-day${
+                                  isSelected ? ' is-selected' : ''
+                                }${isToday ? ' is-today' : ''}${
+                                  !inDisplayedMonth ? ' is-outside' : ''
+                                }`}
+                                aria-pressed={isSelected}
+                                aria-current={isToday ? 'date' : undefined}
+                                aria-label={dayLabel}
+                                tabIndex={isSelected ? 0 : -1}
+                                onClick={() => selectCalendarDate(dateIso)}
+                                onKeyDown={handleCalendarKeyDown}
+                              >
+                                <span className="exp-calendar-day-num" aria-hidden="true">
+                                  {Number(dateIso.slice(8, 10))}
                                 </span>
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {calendarTotalsReady && !calendarHasSpending && (
-              <p className="muted exp-calendar-empty-note">
-                No spending recorded in this period yet.
-              </p>
-            )}
-          </section>
-
-          <section className="panel exp-day-panel" id="expense-entries" aria-labelledby="exp-day-heading">
-            <div className="exp-day-head">
-              <div>
-                <p className="exp-day-kicker">Selected day</p>
-                <h2 id="exp-day-heading" className="serif">
-                  {formatExpenseCalendarDate(selectedDate)}
-                </h2>
-                <p className="muted exp-day-total">
-                  {loadingCalendarTotals
-                    ? 'Loading total…'
-                    : calendarTotalsError
-                      ? 'Total unavailable'
-                      : `${formatInr(selectedDayTotal)} spent`}
-                </p>
+                                {hasTotal && (
+                                  <span className="exp-calendar-day-total" aria-hidden="true">
+                                    {formatCompactInr(dayTotal)}
+                                  </span>
+                                )}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
+              {calendarTotalsReady && !calendarHasSpending && (
+                <p className="muted exp-calendar-empty-note">
+                  {hasActiveFilters
+                    ? 'No spending matches these filters in this period.'
+                    : 'No spending recorded in this period yet.'}
+                </p>
+              )}
+            </section>
+
+            <section
+              ref={dayPanelRef}
+              className={`panel exp-day-panel${dayTrayExpanded ? ' is-expanded' : ''}`}
+              id="expense-entries"
+              aria-labelledby="exp-day-heading"
+            >
+              <div className="exp-day-head">
+                <div className="exp-day-heading">
+                  <p className="exp-day-kicker">Selected day</p>
+                  <h2
+                    id="exp-day-heading"
+                    className="serif"
+                    aria-label={formatExpenseCalendarDate(selectedDate)}
+                  >
+                    <span className="exp-day-date-long" aria-hidden="true">
+                      {formatExpenseCalendarDate(selectedDate)}
+                    </span>
+                    <span className="exp-day-date-short" aria-hidden="true">
+                      {formatExpenseCalendarShortDate(selectedDate)}
+                    </span>
+                  </h2>
+                  <p className="muted exp-day-total">
+                    {loadingCalendarTotals ? (
+                      'Loading total…'
+                    ) : calendarTotalsError ? (
+                      'Total unavailable'
+                    ) : (
+                      <>
+                        <strong>{formatInr(selectedDayTotal)} spent</strong>
+                        {calendarEntriesComplete && calendarEntries.length > 0
+                          ? ` · ${entryCountLabel}`
+                          : ''}
+                      </>
+                    )}
+                    {calendarTotalsReady && selectedDayTotal > 0 && (
+                      <span className="exp-day-tap-hint"> · Tap to view</span>
+                    )}
+                  </p>
+                </div>
+                <button
+                  ref={panelAddBtnRef}
+                  type="button"
+                  className="btn exp-day-add"
+                  aria-label={`Add expense for ${formatShortDate(selectedDate)}`}
+                  onClick={() => openCreateExpense(selectedDate)}
+                >
+                  <IconPlus /> Add expense
+                </button>
+                <button
+                  type="button"
+                  className="btn-quiet exp-tray-toggle"
+                  aria-expanded={dayTrayExpanded}
+                  aria-controls="exp-day-body"
+                  aria-label={
+                    dayTrayExpanded ? 'Collapse selected day' : 'Expand selected day'
+                  }
+                  onClick={() => setDayTrayExpanded((prev) => !prev)}
+                >
+                  <IconChevronDown size={18} />
+                </button>
+              </div>
+
               <button
+                ref={expFabRef}
                 type="button"
-                className="btn"
+                className="exp-fab"
                 aria-label={`Add expense for ${formatShortDate(selectedDate)}`}
                 onClick={() => openCreateExpense(selectedDate)}
               >
-                <IconPlus /> Add expense
+                <IconPlus size={22} />
               </button>
-            </div>
 
-            {calendarEntriesError && (
-              <ErrorBlock
-                message={calendarEntriesError}
-                onRetry={() => void loadCalendarEntries(null)}
-              />
-            )}
-
-            {loadingCalendarEntries ? (
-              <Loading label="Loading day entries…" />
-            ) : calendarEntries.length === 0 && !calendarEntriesError ? (
-              <EmptyState
-                title="No expenses on this day"
-                action={{
-                  label: 'Add expense',
-                  onClick: () => openCreateExpense(selectedDate),
-                }}
-              >
-                <p>
-                  Add a spend for {formatShortDate(selectedDate)} or choose another day on the
-                  calendar.
-                </p>
-              </EmptyState>
-            ) : calendarEntries.length > 0 ? (
-              <>
-                <ul className="exp-day-list" aria-label="Day entries">
-                  {calendarEntries.map((entry) => {
-                    if (entry.kind === 'loan_payment') {
-                      return (
-                        <li
-                          key={`loan-payment-${entry.id}`}
-                          className="exp-day-row exp-day-row-loan"
-                        >
-                          <div className="exp-day-main">
-                            <div className="exp-day-top">
-                              {entry.loan_id != null ? (
-                                <Link
-                                  to={`/loans/${entry.loan_id}`}
-                                  className="exp-day-label"
-                                >
-                                  {entry.label}
-                                </Link>
-                              ) : (
-                                <span className="exp-day-label">{entry.label}</span>
-                              )}
-                              <span className="tag exp-loan-tag">Loan payment</span>
-                            </div>
-                            <div className="exp-day-meta muted">
-                              Paid on {formatShortDate(entry.on)}
-                              {entry.note ? ` · ${entry.note}` : ''}
-                            </div>
-                          </div>
-                          <div className="exp-day-end">
-                            <strong>{formatInr(entry.amount_paise)}</strong>
-                            {entry.loan_id != null && (
-                              <Link to={`/loans/${entry.loan_id}`} className="btn-link">
-                                View loan
-                              </Link>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    }
-                    const cat =
-                      entry.category_id != null ? categoryMap.get(entry.category_id) : null;
-                    const card =
-                      entry.credit_card_id != null ? cardMap.get(entry.credit_card_id) : null;
-                    const methodLabel = entry.payment_method
-                      ? (PAYMENT_METHOD_LABELS[
-                          entry.payment_method as ExpensePaymentMethod
-                        ] ?? entry.payment_method)
-                      : '—';
-                    return (
-                      <li key={`expense-${entry.id}`} className="exp-day-row">
-                        <div className="exp-day-main">
-                          <div className="exp-day-top">
-                            <span className="exp-day-label">{entry.label}</span>
-                            {cat ? (
-                              <span className="pill">{cat.name}</span>
-                            ) : (
-                              <span className="muted">Uncategorized</span>
-                            )}
-                          </div>
-                          <div className="exp-day-meta muted">
-                            {methodLabel}
-                            {card ? ` · ${card.name}` : ''}
-                            {entry.owner ? ` · ${entry.owner}` : ''}
-                            {entry.note ? ` · ${entry.note}` : ''}
-                          </div>
-                        </div>
-                        <div className="exp-day-end">
-                          <strong>{formatInr(entry.amount_paise)}</strong>
-                          <div className="exp-row-actions">
-                            <button
-                              type="button"
-                              className="btn-quiet exp-icon-btn"
-                              aria-label={`Edit ${entry.label}`}
-                              onClick={() => openEditExpense(entry)}
-                            >
-                              <IconEdit />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-quiet exp-icon-btn is-danger"
-                              aria-label={`Remove ${entry.label}`}
-                              onClick={() => {
-                                setActionError(null);
-                                setRemoveTarget(entry);
-                              }}
-                            >
-                              <IconTrash />
-                            </button>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {calendarEntriesNextCursor && (
-                  <div className="exp-load-more">
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      disabled={loadingMoreCalendarEntries}
-                      onClick={() => void loadCalendarEntries(calendarEntriesNextCursor)}
-                    >
-                      {loadingMoreCalendarEntries ? 'Loading…' : 'Load more'}
-                    </button>
-                  </div>
+              <div className="exp-day-body" id="exp-day-body" ref={dayBodyRef}>
+                {calendarEntriesError && (
+                  <ErrorBlock
+                    message={calendarEntriesError}
+                    onRetry={() => void loadCalendarEntries(null)}
+                  />
                 )}
-              </>
-            ) : null}
-          </section>
+
+                {loadingCalendarEntries ? (
+                  <Loading label="Loading day entries…" />
+                ) : calendarEntries.length === 0 && !calendarEntriesError ? (
+                  <div className="exp-day-empty-wrap">
+                    <EmptyState
+                      title={
+                        hasActiveFilters
+                          ? 'No expenses match these filters'
+                          : 'No expenses on this day'
+                      }
+                      action={
+                        hasActiveFilters
+                          ? undefined
+                          : {
+                              label: 'Add expense',
+                              onClick: () => openCreateExpense(selectedDate),
+                            }
+                      }
+                      secondaryAction={
+                        hasActiveFilters
+                          ? { label: 'Clear filters', onClick: clearFilters }
+                          : undefined
+                      }
+                    >
+                      {hasActiveFilters ? (
+                        <p>Clear filters or choose another day on the calendar.</p>
+                      ) : (
+                        <>
+                          <p className="exp-empty-copy-desktop">
+                            Add a spend for {formatShortDate(selectedDate)} or choose another
+                            day on the calendar.
+                          </p>
+                          <p className="exp-empty-copy-mobile">
+                            Tap + to add a spend for {formatShortDate(selectedDate)}.
+                          </p>
+                        </>
+                      )}
+                    </EmptyState>
+                  </div>
+                ) : calendarEntries.length > 0 ? (
+                  <>
+                    <ul className="exp-day-list" aria-label="Day entries">
+                      {calendarEntries.map((entry) => {
+                        if (entry.kind === 'loan_payment') {
+                          return (
+                            <li
+                              key={`loan-payment-${entry.id}`}
+                              className="exp-day-row exp-day-row-loan"
+                            >
+                              <div className="exp-day-main">
+                                <div className="exp-day-top">
+                                  {entry.loan_id != null ? (
+                                    <Link
+                                      to={`/loans/${entry.loan_id}`}
+                                      className="exp-day-label"
+                                    >
+                                      {entry.label}
+                                    </Link>
+                                  ) : (
+                                    <span className="exp-day-label">{entry.label}</span>
+                                  )}
+                                  <span className="tag exp-loan-tag">Loan payment</span>
+                                </div>
+                                <div className="exp-day-meta muted">
+                                  Paid on {formatShortDate(entry.on)}
+                                  {entry.note ? ` · ${entry.note}` : ''}
+                                </div>
+                              </div>
+                              <div className="exp-day-end">
+                                <strong>{formatInr(entry.amount_paise)}</strong>
+                                {entry.loan_id != null && (
+                                  <Link to={`/loans/${entry.loan_id}`} className="btn-link">
+                                    View loan
+                                  </Link>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        }
+                        const cat =
+                          entry.category_id != null
+                            ? categoryMap.get(entry.category_id)
+                            : null;
+                        const card =
+                          entry.credit_card_id != null
+                            ? cardMap.get(entry.credit_card_id)
+                            : null;
+                        const methodLabel = entry.payment_method
+                          ? (PAYMENT_METHOD_LABELS[
+                              entry.payment_method as ExpensePaymentMethod
+                            ] ?? entry.payment_method)
+                          : '—';
+                        return (
+                          <li key={`expense-${entry.id}`} className="exp-day-row">
+                            <div className="exp-day-main">
+                              <div className="exp-day-top">
+                                <span className="exp-day-label">{entry.label}</span>
+                                {cat ? (
+                                  <span className="pill">{cat.name}</span>
+                                ) : (
+                                  <span className="muted">Uncategorized</span>
+                                )}
+                              </div>
+                              <div className="exp-day-meta muted">
+                                {methodLabel}
+                                {card ? ` · ${card.name}` : ''}
+                                {entry.owner ? ` · ${entry.owner}` : ''}
+                                {entry.note ? ` · ${entry.note}` : ''}
+                              </div>
+                            </div>
+                            <div className="exp-day-end">
+                              <strong>{formatInr(entry.amount_paise)}</strong>
+                              <div className="exp-row-actions">
+                                <button
+                                  type="button"
+                                  className="btn-quiet exp-icon-btn"
+                                  aria-label={`Edit ${entry.label}`}
+                                  onClick={() => openEditExpense(entry)}
+                                >
+                                  <IconEdit />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-quiet exp-icon-btn is-danger"
+                                  aria-label={`Remove ${entry.label}`}
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setRemoveTarget(entry);
+                                  }}
+                                >
+                                  <IconTrash />
+                                </button>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {loadingMoreError && calendarEntriesNextCursor && (
+                      <div className="exp-load-more-error" role="alert">
+                        <span>Couldn't load more</span>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          onClick={() => void loadCalendarEntries(calendarEntriesNextCursor)}
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    )}
+                    {calendarEntriesNextCursor && (
+                      <div className="exp-load-more">
+                        <button
+                          type="button"
+                          className="btn-quiet"
+                          disabled={loadingMoreCalendarEntries}
+                          onClick={() => void loadCalendarEntries(calendarEntriesNextCursor)}
+                        >
+                          {loadingMoreCalendarEntries ? 'Loading…' : 'Load more'}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : null}
+              </div>
+            </section>
+          </div>
         </>
       )}
 
@@ -1661,7 +1919,7 @@ export default function ExpensesPage() {
         onSubmit={saveExpense}
         busy={busy}
         submitLabel={draft?.id ? 'Save changes' : 'Add expense'}
-        returnFocusRef={addBtnRef}
+        returnFocusRef={addTriggerRef}
       >
         {actionError && <p className="form-error" role="alert">{actionError}</p>}
         {draft && (
