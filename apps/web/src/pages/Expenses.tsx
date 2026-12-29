@@ -66,6 +66,7 @@ import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type ScopeMode = 'month' | 'all';
+type ExpenseSection = 'expenses' | 'reports';
 
 type ExpenseDraft = {
   id?: number;
@@ -111,6 +112,11 @@ const SCOPE_OPTIONS: { value: ScopeMode; label: string }[] = [
   { value: 'all', label: 'All time' },
 ];
 
+const SECTION_OPTIONS: { value: ExpenseSection; label: string }[] = [
+  { value: 'expenses', label: 'Expenses' },
+  { value: 'reports', label: 'Reports' },
+];
+
 const emptyExpenseDraft = (defaultOwner: string): ExpenseDraft => ({
   on: todayIsoDate(),
   label: '',
@@ -141,6 +147,7 @@ export default function ExpensesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [scopeMode, setScopeMode] = useState<ScopeMode>('month');
   const [month, setMonth] = useState<string>(() => currentMonthKey());
+  const [section, setSection] = useState<ExpenseSection>('expenses');
 
   // Filters
   const [search, setSearch] = useState('');
@@ -200,6 +207,7 @@ export default function ExpensesPage() {
     data: summary,
     loading: loadingSummary,
     error: summaryError,
+    reload: reloadSummary,
   } = useApi(
     () => api.moneyFlowSummary({ month: activeMonth, owner: effectiveOwner }),
     [activeMonth, effectiveOwner, refreshTick],
@@ -456,6 +464,7 @@ export default function ExpensesPage() {
   // Open Add expense sheet when routed with ?new=1
   useEffect(() => {
     if (searchParams.get('new') !== '1') return;
+    setSection('expenses');
     setActionError(null);
     setNotice(null);
     setDraft(emptyExpenseDraft(scope.defaultOwnerName || ''));
@@ -830,6 +839,8 @@ export default function ExpensesPage() {
         sub={`${scope.label} · ${periodLabel} · ${
           loadingSummary
             ? 'Loading…'
+            : summaryError
+            ? 'Summary unavailable'
             : `${summary?.total_expense_count ?? 0} expenses on record${
                 scopedLoanPaymentCount > 0
                   ? ` · ${scopedLoanPaymentCount} loan ${scopedLoanPaymentCount === 1 ? 'payment' : 'payments'}`
@@ -875,7 +886,35 @@ export default function ExpensesPage() {
 
       {notice && <Notice>{notice}</Notice>}
       {actionError && !draft && !quickModal && <ErrorBlock message={actionError} />}
-      {summaryError && <ErrorBlock message={summaryError} />}
+      <Tabs
+        label="Expense sections"
+        value={section}
+        options={SECTION_OPTIONS}
+        onChange={setSection}
+        className="exp-section-tabs"
+      />
+
+      {section === 'reports' && (
+        <div id="expense-reports">
+          {loadingSummary ? (
+            <Loading label="Loading reports…" />
+          ) : summaryError ? (
+            <>
+              <ErrorBlock message={summaryError} />
+              <button type="button" className="btn-quiet" onClick={reloadSummary}>Retry reports</button>
+            </>
+          ) : null}
+          {(loadingSummary || summaryError) && (
+            <div className="exp-report-actions" aria-label="Ledger actions">
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('income')}>Manage income</button>
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('loan')}>Add loan payment</button>
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('investment')}>Add investment</button>
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('insurance')}>Record premium</button>
+              <Link to="/settings#expense-categories" className="btn-link">Manage categories</Link>
+            </div>
+          )}
+          {!loadingSummary && !summaryError && summary && (
+            <>
 
       {/* 5 Money Flow StatCards */}
       <div className="exp-stats">
@@ -972,7 +1011,7 @@ export default function ExpensesPage() {
                 + Record premium
               </button>
               {totalExcluded > 0 ? (
-                <> · Excluded from Spent (already tracked): {formatInr(totalExcluded)}</>
+                <> · Excluded from Spent: {formatInr(totalExcluded)}</>
               ) : null}
             </p>
           </div>
@@ -980,6 +1019,14 @@ export default function ExpensesPage() {
             Manage categories
           </Link>
         </div>
+        <p className="muted exp-report-sources">
+          Income comes from income records. Spent includes Needs and Wants expenses (including
+          uncategorized expenses). Loan repayments come from recorded payments up to today;
+          investments and insurance come from their respective ledgers. Loan, investment and
+          excluded expense categories are excluded from Spent. Recorded credit-card purchases count
+          as expenses; paying a card bill does not automatically create an expense. If entered
+          manually, categorize the bill payment as excluded to avoid counting it twice.
+        </p>
 
         {flowSegments.length > 0 ? (
           <>
@@ -1033,6 +1080,7 @@ export default function ExpensesPage() {
                 onSegmentAction={(seg) => {
                   const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
                   setFilterCategoryId((prev) => (prev === id ? '' : id));
+                  setSection('expenses');
                 }}
               />
               <ul className="exp-donut-legend">
@@ -1048,6 +1096,7 @@ export default function ExpensesPage() {
                       onClick={() => {
                         const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
                         setFilterCategoryId((prev) => (prev === id ? '' : id));
+                        setSection('expenses');
                       }}
                     >
                       <span
@@ -1099,9 +1148,13 @@ export default function ExpensesPage() {
           )}
         </section>
       </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Recent expenses table */}
-      <section className="panel">
+      {section === 'expenses' && <section className="panel" id="expense-entries">
         <div className="exp-table-head">
           <h2 className="serif">Recent expenses</h2>
           <div className="exp-filters">
@@ -1292,7 +1345,7 @@ export default function ExpensesPage() {
             )}
           </>
         )}
-      </section>
+      </section>}
 
       {/* Add / Edit Expense FormSheet */}
       <FormSheet
