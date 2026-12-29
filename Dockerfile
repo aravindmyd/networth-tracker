@@ -9,7 +9,7 @@ COPY apps/web/ ./
 RUN npm run build
 
 # --- Stage 2: runtime ---------------------------------------------------------------------
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 # uv is pinned for reproducible installs.
 COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
