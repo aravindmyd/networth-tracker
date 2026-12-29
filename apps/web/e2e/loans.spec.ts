@@ -186,16 +186,31 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   await expect(page.getByRole('heading', { name: 'Record payment' })).toBeVisible();
   expect(paymentClicks).toBeLessThanOrEqual(2);
   const paymentTypes = page.getByRole('group', { name: 'Payment type' });
-  await expect(paymentTypes.getByRole('button', { name: 'EMI due' })).toHaveAttribute(
+  await expect(paymentTypes.getByRole('button')).toHaveCount(2);
+  await expect(paymentTypes.getByRole('button', { name: /^Scheduled EMI / })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  await paymentTypes.getByRole('button', { name: 'Partial / custom' }).click();
+  await expect(paymentTypes.getByRole('button', { name: 'Dated payment' })).toHaveCount(0);
+  await expect(paymentTypes.getByRole('button', { name: 'Partial / custom' })).toHaveCount(0);
+  const browserToday = await page.evaluate(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  });
+  await expect(page.locator('#pay-emi-date')).toBeVisible();
+  await expect(page.locator('#pay-emi-date')).toHaveValue(browserToday);
+  await paymentTypes.getByRole('button', { name: 'Custom payment' }).click();
   await expect(page.locator('#pay-amount')).toBeVisible();
-  await expect(page.locator('#pay-date')).toHaveCount(0);
-  await paymentTypes.getByRole('button', { name: 'Dated payment' }).click();
   await expect(page.locator('#pay-date')).toBeVisible();
-  await paymentTypes.getByRole('button', { name: 'EMI due' }).click();
+  await expect(page.locator('#pay-date')).toHaveValue(browserToday);
+  await expect(page.locator('#pay-principal')).not.toBeVisible();
+  await page.getByText('Customize principal / interest split').click();
+  await expect(page.locator('#pay-principal')).toBeVisible();
+  await expect(page.locator('#pay-interest')).toBeVisible();
+  await paymentTypes.getByRole('button', { name: /^Scheduled EMI / }).click();
   await page.getByRole('button', { name: 'Confirm EMI paid' }).click();
   await expect(page.locator('.notice').filter({ hasText: /EMI #1/ })).toContainText(
     'marked paid.',
@@ -261,5 +276,64 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
   expect(payments).toHaveLength(2);
   expect(payments.some((payment) => payment.is_prepayment && payment.amount_paise === 1_000_000)).toBe(
     true,
+  );
+});
+
+test('unified Record payment modal supports Scheduled EMI and Custom payment with date and P/I split', async ({
+  page,
+}) => {
+  const loanName = `E2E Unified Loan ${uniqueSuffix()}`;
+  await page.goto('/loans');
+  await page.getByRole('button', { name: 'Add loan' }).first().click();
+  const addDialog = page.getByRole('dialog', { name: 'Add loan' });
+  await addDialog.locator('#loan-type').selectOption('personal');
+  await addDialog.locator('#loan-name').fill(loanName);
+  await addDialog.locator('#loan-principal').fill('100000');
+  await addDialog.locator('#loan-rate').fill('12');
+  await addDialog.locator('#loan-tenure').fill('12');
+  await addDialog.getByRole('button', { name: 'Add loan' }).click();
+  await expect(addDialog).toBeHidden();
+
+  const row = page.locator('.loans-table tbody tr', { hasText: loanName });
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: `Record payment for ${loanName}` }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Record payment' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(new RegExp(`${loanName} · Outstanding`))).toBeVisible();
+
+  const paymentTypes = dialog.getByRole('group', { name: 'Payment type' });
+  await expect(paymentTypes.getByRole('button')).toHaveCount(2);
+  await expect(paymentTypes.getByRole('button', { name: /^Scheduled EMI / })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(paymentTypes.getByRole('button', { name: 'Dated payment' })).toHaveCount(0);
+
+  const browserToday = await page.evaluate(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  });
+  await expect(dialog.locator('#dialog-payment-emi-date')).toHaveValue(browserToday);
+
+  await paymentTypes.getByRole('button', { name: 'Custom payment' }).click();
+  await expect(dialog.locator('#dialog-payment-amount')).toBeVisible();
+  await expect(dialog.locator('#dialog-payment-date')).toHaveValue(browserToday);
+  await expect(dialog.locator('#dialog-payment-principal')).not.toBeVisible();
+
+  await dialog.locator('#dialog-payment-amount').fill('10000');
+  await dialog.locator('#dialog-payment-mode').selectOption('UPI');
+  await dialog.locator('#dialog-payment-note').fill('Part payment test');
+  await dialog.getByText('Customize principal / interest split').click();
+  await dialog.locator('#dialog-payment-principal').fill('9000');
+  await dialog.locator('#dialog-payment-interest').fill('1000');
+  await dialog.getByRole('button', { name: 'Record payment' }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.notice')).toContainText(
+    `Payment of ₹10,000 recorded for ${loanName}`,
   );
 });

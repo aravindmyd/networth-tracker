@@ -10,12 +10,12 @@ import {
   type LoanPaymentUpdateInput,
   type LoanType,
   type LoanUpdateInput,
-  type PaymentInput,
   type PrepaymentMode,
   type ScheduleItem,
 } from '../api';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { LoanPaymentForm } from '../components/LoanPaymentForm';
 import {
   ErrorBlock,
   ErrorNote,
@@ -24,9 +24,7 @@ import {
   Money,
   Notice,
   Sheet,
-  Tabs,
   type MenuAction,
-  type TabOption,
 } from '../components/ui';
 import { EntityPage, type EntityTab } from '../components/EntityPage';
 import {
@@ -1592,8 +1590,6 @@ function ScheduleTable({ items }: { items: ScheduleItem[] }) {
   );
 }
 
-type RecordPaymentMode = 'emi' | 'partial' | 'dated';
-
 function PaymentForm({
   loan,
   nextEmi,
@@ -1607,340 +1603,24 @@ function PaymentForm({
   onEmiPaid: (message: string) => void;
   onCancel: () => void;
 }) {
-  const canMarkEmi = Boolean(nextEmi);
-  const [entryMode, setEntryMode] = useState<RecordPaymentMode>(canMarkEmi ? 'emi' : 'partial');
-  const [amount, setAmount] = useState(loan.emi_paise > 0 ? paiseToRupeesInput(loan.emi_paise) : '');
-  const [principal, setPrincipal] = useState('');
-  const [interest, setInterest] = useState('');
-  const [mode, setMode] = useState('');
-  const [paymentDate, setPaymentDate] = useState(todayISO());
-  const [note, setNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const isGoldLoan = loan.type === 'gold';
-
-  const modeOptions: TabOption<RecordPaymentMode>[] = [
-    ...(canMarkEmi ? [{ value: 'emi' as const, label: 'EMI due' }] : []),
-    { value: 'partial', label: 'Partial / custom' },
-    { value: 'dated', label: 'Dated payment' },
-  ];
-
-  // Fall back to partial/custom if the final scheduled EMI was just paid.
-  useEffect(() => {
-    if (!canMarkEmi && entryMode === 'emi') {
-      setEntryMode('partial');
-    }
-  }, [canMarkEmi, entryMode]);
-
-  // Refresh the prefilled amount when the EMI or status changes (for example after a recast).
-  const prefillKey = `${loan.id}:${loan.emi_paise}:${loan.status}`;
-  useEffect(() => {
-    setAmount(loan.status === 'active' && loan.emi_paise > 0 ? paiseToRupeesInput(loan.emi_paise) : '');
-    setPrincipal('');
-    setInterest('');
-    setMode('');
-    setPaymentDate(todayISO());
-    setNote('');
-    setError(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefillKey]);
-
-  function changeEntryMode(next: RecordPaymentMode) {
-    setEntryMode(next);
-    setError(null);
-    setSuccess(null);
-    if (next === 'partial') {
-      setAmount('');
-    } else if (next === 'dated' && !amount.trim() && loan.emi_paise > 0) {
-      setAmount(paiseToRupeesInput(loan.emi_paise));
-    }
-  }
-
-  async function handleConfirmEmiPaid() {
-    if (!nextEmi || busy) return;
-    setBusy(true);
-    setError(null);
-    setSuccess(null);
-    try {
-      const payment = await api.markEmiPaid(loan.id);
-      const dueLabel = nextEmi.due_on ? ` (due ${formatDate(nextEmi.due_on)})` : '';
-      onEmiPaid(
-        `EMI #${nextEmi.number}${dueLabel} of ${formatInr(payment.amount_paise)} marked paid.`,
-      );
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    setSuccess(null);
-    const amountPaise = rupeesToPaise(amount);
-    if (amountPaise === null || amountPaise <= 0) {
-      setError('Enter the payment amount in rupees, for example 48117.');
-      return;
-    }
-    if (entryMode === 'dated' && !paymentDate) {
-      setError('Choose the date the payment was made.');
-      return;
-    }
-    const principalText = principal.trim();
-    const interestText = interest.trim();
-    let principalPaise: number | null = null;
-    let interestPaise: number | null = null;
-    if (!isGoldLoan) {
-      if (principalText !== '') {
-        principalPaise = rupeesToPaise(principalText);
-        if (principalPaise === null || principalPaise < 0) {
-          setError('Enter the principal part of the payment in rupees, for example 35000.');
-          return;
-        }
-      }
-      if (interestText !== '') {
-        interestPaise = rupeesToPaise(interestText);
-        if (interestPaise === null || interestPaise < 0) {
-          setError('Enter the interest part of the payment in rupees, for example 13117.');
-          return;
-        }
-      }
-      if ((principalPaise === null) !== (interestPaise === null)) {
-        setError(
-          'Enter both principal and interest to set a split, or leave both blank to use the schedule.',
-        );
-        return;
-      }
-      if (
-        principalPaise !== null &&
-        interestPaise !== null &&
-        principalPaise + interestPaise !== amountPaise
-      ) {
-        setError('Principal and interest should add up to the payment amount.');
-        return;
-      }
-    }
-
-    const body: PaymentInput = { amount_paise: amountPaise };
-    if (principalPaise !== null && interestPaise !== null) {
-      body.principal_paise = principalPaise;
-      body.interest_paise = interestPaise;
-    }
-    if (mode) body.mode = mode;
-    if (entryMode === 'dated' && paymentDate) body.on = paymentDate;
-    if (note.trim()) body.note = note.trim();
-
-    setBusy(true);
-    setError(null);
-    try {
-      await api.recordLoanPayment(loan.id, body);
-      setAmount(
-        entryMode === 'dated' && loan.emi_paise > 0 ? paiseToRupeesInput(loan.emi_paise) : '',
-      );
-      setPrincipal('');
-      setInterest('');
-      setMode('');
-      setPaymentDate(todayISO());
-      setNote('');
-      const dateText = entryMode === 'dated' && paymentDate ? ` on ${formatDate(paymentDate)}` : '';
-      setSuccess(
-        entryMode === 'partial'
-          ? `Partial payment of ${formatInr(amountPaise)} recorded.`
-          : `Payment of ${formatInr(amountPaise)} recorded${dateText}.`,
-      );
-      onChanged();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <section className="panel">
       <h2 className="serif" id="record-payment-heading" tabIndex={-1}>
         Record payment
       </h2>
       <p className="panel-intro">
-        {entryMode === 'emi'
-          ? 'Record the next scheduled EMI as paid today, using its scheduled principal and interest split. Use Prepayment for a lump-sum principal payment.'
-          : entryMode === 'partial'
-            ? 'Record a partial or custom payment amount against this loan. This is logged as a regular payment, separate from a lump-sum principal prepayment.'
-            : 'Record a payment with the date it was made. Use Prepayment for a lump-sum principal payment.'}
+        {loan.name} · Outstanding <span className="fig">{formatInr(loan.remaining_total_paise)}</span>
       </p>
-      <Tabs
-        label="Payment type"
-        variant="pills"
-        className="payment-mode-tabs"
-        value={entryMode}
-        options={modeOptions}
-        onChange={changeEntryMode}
+      <LoanPaymentForm
+        loan={loan}
+        nextEmi={nextEmi}
+        canMarkEmi={Boolean(nextEmi)}
+        idPrefix="pay"
+        variant="panel"
+        onCancel={onCancel}
+        onEmiPaid={onEmiPaid}
+        onCustomPaid={() => onChanged()}
       />
-
-      {entryMode === 'emi' && nextEmi ? (
-        <>
-          <dl className="sheet-kv">
-            <div>
-              <dt>Loan</dt>
-              <dd>{loan.name}</dd>
-            </div>
-            <div>
-              <dt>Instalment</dt>
-              <dd className="fig">EMI #{nextEmi.number}</dd>
-            </div>
-            {nextEmi.due_on && (
-              <div>
-                <dt>Due date</dt>
-                <dd>{formatDate(nextEmi.due_on)}</dd>
-              </div>
-            )}
-            <div>
-              <dt>Amount</dt>
-              <dd className="fig">{formatInr(nextEmi.emi_paise)}</dd>
-            </div>
-            <div>
-              <dt>Principal</dt>
-              <dd className="fig">{formatInr(nextEmi.principal_paise)}</dd>
-            </div>
-            <div>
-              <dt>Interest</dt>
-              <dd className="fig">{formatInr(nextEmi.interest_paise)}</dd>
-            </div>
-            <div>
-              <dt>Recorded on</dt>
-              <dd>{formatDate(todayISO())}</dd>
-            </div>
-          </dl>
-          {error && <ErrorNote message={error} />}
-          {success && <Notice>{success}</Notice>}
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleConfirmEmiPaid()}
-              disabled={busy}
-            >
-              {busy ? 'Recording…' : 'Confirm EMI paid'}
-            </button>
-            <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
-              Cancel
-            </button>
-          </div>
-        </>
-      ) : (
-        <form className="form" onSubmit={handleSubmit} noValidate>
-          <Field
-            label="Amount (₹)"
-            htmlFor="pay-amount"
-            hint={`Outstanding balance ${formatInr(loan.remaining_total_paise)}${loan.emi_paise > 0 ? ` · Monthly EMI ${formatInr(loan.emi_paise)}` : ''}`}
-          >
-            <input
-              id="pay-amount"
-              className="input fig"
-              type="text"
-              inputMode="decimal"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              placeholder="e.g. 25000"
-              autoComplete="off"
-            />
-          </Field>
-          {isGoldLoan ? (
-            <p className="hint form-hint">
-              Interest is calculated on the outstanding principal for the days since the last
-              payment (simple interest, actual days ÷ 365). The payment clears accrued interest
-              first; only the remainder reduces principal, and future interest is charged on that
-              lower principal.
-            </p>
-          ) : (
-            <>
-              <div className="form-grid form-grid-2">
-                <Field label="Principal part (₹)" htmlFor="pay-principal">
-                  <input
-                    id="pay-principal"
-                    className="input fig"
-                    type="text"
-                    inputMode="decimal"
-                    value={principal}
-                    onChange={(event) => setPrincipal(event.target.value)}
-                    placeholder="Optional"
-                    autoComplete="off"
-                  />
-                </Field>
-                <Field label="Interest part (₹)" htmlFor="pay-interest">
-                  <input
-                    id="pay-interest"
-                    className="input fig"
-                    type="text"
-                    inputMode="decimal"
-                    value={interest}
-                    onChange={(event) => setInterest(event.target.value)}
-                    placeholder="Optional"
-                    autoComplete="off"
-                  />
-                </Field>
-              </div>
-              <p className="hint form-hint">
-                {loan.tenure_months > 0
-                  ? 'Leave both split fields blank to use the scheduled split for the next instalment.'
-                  : 'For a bullet loan, enter principal and interest parts to split the payment; if left blank, the payment reduces principal first.'}
-              </p>
-            </>
-          )}
-          <div className={entryMode === 'dated' ? 'form-grid form-grid-2' : undefined}>
-            {entryMode === 'dated' && (
-              <Field label="Payment date" htmlFor="pay-date">
-                <input
-                  id="pay-date"
-                  className="input"
-                  type="date"
-                  value={paymentDate}
-                  onChange={(event) => setPaymentDate(event.target.value)}
-                />
-              </Field>
-            )}
-            <Field label="Payment mode" htmlFor="pay-mode">
-              <select
-                id="pay-mode"
-                className="input"
-                value={mode}
-                onChange={(event) => setMode(event.target.value)}
-              >
-                <option value="">Not specified</option>
-                <option value="UPI">UPI</option>
-                <option value="Bank transfer">Bank transfer</option>
-                <option value="Cash">Cash</option>
-                <option value="Cheque">Cheque</option>
-                <option value="Auto debit">Auto debit</option>
-              </select>
-            </Field>
-          </div>
-          <Field label="Note" htmlFor="pay-note">
-            <input
-              id="pay-note"
-              className="input"
-              type="text"
-              value={note}
-              maxLength={500}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="Optional"
-              autoComplete="off"
-            />
-          </Field>
-          {error && <ErrorNote message={error} />}
-          {success && <Notice>{success}</Notice>}
-          <div className="form-actions">
-            <button type="submit" className="btn" disabled={busy}>
-              {busy ? 'Recording payment…' : 'Record payment'}
-            </button>
-            <button type="button" className="btn-quiet" onClick={onCancel} disabled={busy}>
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
     </section>
   );
 }

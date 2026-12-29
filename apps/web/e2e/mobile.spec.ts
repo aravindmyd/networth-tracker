@@ -522,9 +522,18 @@ test('mobile dashboard, bottom nav, cards, action menus and dialogs', async ({ p
     name: 'Record payment',
   });
   await expect(paymentDialog).toBeVisible();
-  await expect(paymentDialog.getByRole('button', { name: 'EMI due' })).toBeVisible();
-  await expect(paymentDialog.getByRole('button', { name: 'Partial / custom' })).toBeVisible();
-  await expect(paymentDialog.getByRole('button', { name: 'Dated payment' })).toBeVisible();
+  const paymentTypes = paymentDialog.getByRole('group', { name: 'Payment type' });
+  await expect(paymentTypes.getByRole('button')).toHaveCount(2);
+  await expect(paymentTypes.getByRole('button', { name: /^Scheduled EMI / })).toBeVisible();
+  await expect(paymentTypes.getByRole('button', { name: 'Custom payment' })).toBeVisible();
+  await expect(paymentTypes.getByRole('button', { name: 'Dated payment' })).toHaveCount(0);
+  await expect(paymentDialog.locator('#dialog-payment-emi-date')).toBeVisible();
+  await paymentTypes.getByRole('button', { name: 'Custom payment' }).click();
+  await expect(paymentDialog.locator('#dialog-payment-amount')).toBeVisible();
+  await expect(paymentDialog.locator('#dialog-payment-date')).toBeVisible();
+  await paymentDialog.getByText('Customize principal / interest split').click();
+  await expect(paymentDialog.locator('#dialog-payment-principal')).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile loan payment modal');
   await page.keyboard.press('Escape');
   await expect(paymentDialog).toBeHidden();
   await expect(recordButton).toBeFocused();
