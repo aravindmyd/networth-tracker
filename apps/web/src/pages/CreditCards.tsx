@@ -82,7 +82,9 @@ import {
   defaultBillDates,
   defaultCardOwner,
   formatUtilization,
+  isCardVisibleInMonth,
   isPresetIssuer,
+  isValidBillingMonth,
   renewalMonthLabel,
   shiftMonth,
   sortCreditCardBillRows,
@@ -338,6 +340,7 @@ export default function CreditCardsPage() {
   const revealSeqRef = useRef(0);
 
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const monthPickerRef = useRef<HTMLInputElement>(null);
   const confirmTriggerRef = useRef<HTMLElement | null>(null);
   const editCardFromWaiverRef = useRef(false);
   const editCardFromStatsRef = useRef(false);
@@ -395,6 +398,10 @@ export default function CreditCardsPage() {
     () => (cards ?? []).filter((card) => card.status === 'closed'),
     [cards],
   );
+  const monthCards = useMemo(
+    () => (cards ?? []).filter((card) => isCardVisibleInMonth(card, billingMonth)),
+    [cards, billingMonth],
+  );
   const cardsById = useMemo(() => {
     const map = new Map<number, CreditCard>();
     for (const card of cards ?? []) map.set(card.id, card);
@@ -404,6 +411,14 @@ export default function CreditCardsPage() {
   const monthBills = useMemo(
     () => (allBills ?? []).filter((bill) => bill.billing_month === billingMonth),
     [allBills, billingMonth],
+  );
+  const visibleMonthBills = useMemo(
+    () =>
+      monthBills.filter((bill) => {
+        const card = cardsById.get(bill.credit_card_id);
+        return card ? isCardVisibleInMonth(card, billingMonth) : false;
+      }),
+    [monthBills, cardsById, billingMonth],
   );
   const monthBillsByCardId = useMemo(() => {
     const map = new Map<number, CreditCardBill>();
@@ -423,17 +438,17 @@ export default function CreditCardsPage() {
       if (card) rows.push({ card, bill, carryOver: true });
     }
     const seenCardIds = new Set<number>();
-    for (const card of activeCards) {
+    for (const card of monthCards) {
       seenCardIds.add(card.id);
       rows.push({ card, bill: monthBillsByCardId.get(card.id) ?? null });
     }
-    for (const bill of monthBills) {
+    for (const bill of visibleMonthBills) {
       if (seenCardIds.has(bill.credit_card_id)) continue;
       const card = cardsById.get(bill.credit_card_id);
       if (card) rows.push({ card, bill });
     }
     return rows;
-  }, [activeCards, carryOverBills, monthBills, monthBillsByCardId, cardsById]);
+  }, [monthCards, carryOverBills, visibleMonthBills, monthBillsByCardId, cardsById]);
 
   const carryOverRows = useMemo(
     () => billRows.filter((row) => row.carryOver),
@@ -575,7 +590,7 @@ export default function CreditCardsPage() {
     () => unpaidBillTotals(carryOverRows),
     [carryOverRows],
   );
-  const ownPocketTotal = monthBills.reduce((sum, bill) => sum + bill.own_pocket_paise, 0);
+  const ownPocketTotal = visibleMonthBills.reduce((sum, bill) => sum + bill.own_pocket_paise, 0);
   const utilization = useMemo(
     () => creditCardUtilization(cards ?? [], allBills ?? [], billingMonth),
     [cards, allBills, billingMonth],
@@ -838,6 +853,9 @@ export default function CreditCardsPage() {
     { value: 'closed', label: `Closed (${closedCards.length})` },
   ];
 
+  const currentMonth = currentMonthKolkata();
+  const isCurrentMonth = billingMonth === currentMonth;
+
   const subtitleParts = cards
     ? [
         `${activeCards.length} active ${activeCards.length === 1 ? 'card' : 'cards'}`,
@@ -852,26 +870,58 @@ export default function CreditCardsPage() {
         sub={subtitleParts.join(' · ')}
         actions={
           <div className="cc-header-actions">
-            <div className="cc-month-stepper" role="group" aria-label="Billing month">
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Previous month"
-                onClick={() => setBillingMonth((current) => shiftMonth(current, -1))}
-              >
-                <IconChevronLeft size={16} />
-              </button>
-              <span className="cc-month-label fig" aria-live="polite">
-                {formatMonth(billingMonth)}
-              </span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Next month"
-                onClick={() => setBillingMonth((current) => shiftMonth(current, 1))}
-              >
-                <IconChevronRight size={16} />
-              </button>
+            <div className="cc-month-controls" role="group" aria-label="Billing month">
+              <div className="cc-month-stepper">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Previous month"
+                  onClick={() => setBillingMonth((current) => shiftMonth(current, -1))}
+                >
+                  <IconChevronLeft size={16} />
+                </button>
+                <span className="cc-month-label fig" aria-live="polite">
+                  {formatMonth(billingMonth)}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Next month"
+                  onClick={() => setBillingMonth((current) => shiftMonth(current, 1))}
+                >
+                  <IconChevronRight size={16} />
+                </button>
+              </div>
+              <div className="cc-month-jump">
+                <label className="sr-only" htmlFor="cc-month-picker">
+                  Jump to month and year
+                </label>
+                <input
+                  ref={monthPickerRef}
+                  id="cc-month-picker"
+                  type="month"
+                  className="input cc-month-input fig"
+                  value={billingMonth}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    if (isValidBillingMonth(next)) {
+                      setBillingMonth(next);
+                    }
+                  }}
+                />
+                {!isCurrentMonth && (
+                  <button
+                    type="button"
+                    className="btn-outline btn-sm cc-current-month-btn"
+                    onClick={() => {
+                      setBillingMonth(currentMonth);
+                      monthPickerRef.current?.focus();
+                    }}
+                  >
+                    Current month
+                  </button>
+                )}
+              </div>
             </div>
             <button
               ref={addButtonRef}
@@ -2596,6 +2646,11 @@ function CreditCardFormSheet({
   );
   const [last4, setLast4] = useState(card?.last4 ?? '');
   const [owner, setOwner] = useState(() => (card ? (card.owner ?? '') : defaultOwner));
+  const ownerTouchedRef = useRef(false);
+  useEffect(() => {
+    if (isEdit || ownerTouchedRef.current || owner || !defaultOwner) return;
+    setOwner(defaultOwner);
+  }, [isEdit, owner, defaultOwner]);
   const [creditLimit, setCreditLimit] = useState(
     card?.credit_limit_paise ? paiseToRupeesInput(card.credit_limit_paise) : '',
   );
@@ -2839,7 +2894,10 @@ function CreditCardFormSheet({
               id="cc-owner"
               className="input"
               value={owner}
-              onChange={(event) => setOwner(event.target.value)}
+              onChange={(event) => {
+                ownerTouchedRef.current = true;
+                setOwner(event.target.value);
+              }}
             >
               <option value="">Unassigned</option>
               {activeOwners.map((item) => (

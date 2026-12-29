@@ -20,7 +20,9 @@ import {
   creditCardUtilization,
   defaultCardOwner,
   expenseCreditCardOptions,
+  isCardVisibleInMonth,
   isPresetIssuer,
+  isValidBillingMonth,
   sortCreditCardBillRows,
   sortCreditCards,
   toggleSort,
@@ -615,4 +617,32 @@ test('bill and card sort option helpers include default urgency and round-trip',
   });
   assert.equal(cardSortOptionValue({ key: 'status', direction: 'asc' }), 'status:asc');
   assert.equal(cardSortFromOption('card:sideways'), null);
+});
+
+test('isValidBillingMonth accepts valid YYYY-MM strings only', () => {
+  assert.equal(isValidBillingMonth('2026-01'), true);
+  assert.equal(isValidBillingMonth('2026-12'), true);
+  assert.equal(isValidBillingMonth('2026-00'), false);
+  assert.equal(isValidBillingMonth('2026-13'), false);
+  assert.equal(isValidBillingMonth('2026-1'), false);
+  assert.equal(isValidBillingMonth(''), false);
+  assert.equal(isValidBillingMonth('2026-12-01'), false);
+});
+
+test('isCardVisibleInMonth keeps closed cards visible only in months prior to closure', () => {
+  const active = makeCard({ id: 1, status: 'active', closed_on: null });
+  const closed = makeCard({ id: 2, status: 'closed', closed_on: '2026-12-15' });
+  const legacyClosed = makeCard({ id: 3, status: 'closed', closed_on: null });
+
+  assert.equal(isCardVisibleInMonth(active, '2026-11'), true);
+  assert.equal(isCardVisibleInMonth(active, '2026-12'), true);
+  assert.equal(isCardVisibleInMonth(active, '2027-01'), true);
+
+  assert.equal(isCardVisibleInMonth(closed, '2026-10'), true);
+  assert.equal(isCardVisibleInMonth(closed, '2026-11'), true);
+  assert.equal(isCardVisibleInMonth(closed, '2026-12'), false);
+  assert.equal(isCardVisibleInMonth(closed, '2027-01'), false);
+
+  assert.equal(isCardVisibleInMonth(legacyClosed, '2026-11'), false);
+  assert.equal(isCardVisibleInMonth(legacyClosed, '2026-12'), false);
 });

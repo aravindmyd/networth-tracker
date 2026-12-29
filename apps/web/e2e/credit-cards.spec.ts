@@ -2212,3 +2212,118 @@ test('zero-card empty state hides zero tiles and tabs without claiming bills are
   await expect(page.getByText('All bills paid')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Add card', exact: true })).toHaveCount(2);
 });
+
+test('add card defaults primary holder to household owner while editing preserves existing owner', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const owners = await apiGetJson<{ id: number; name: string; active: boolean }[]>(
+    page,
+    '/api/v1/owners',
+  );
+  const activeOwners = owners.filter((item) => item.active);
+  const expectedOwner =
+    activeOwners.find((item) => item.name.trim().toLowerCase() === E2E_NAME.trim().toLowerCase()) ??
+    activeOwners[0];
+  expect(expectedOwner, 'expected at least one active owner').toBeTruthy();
+
+  const suffix = uniqueSuffix();
+  const cardName = `E2E Owner Default ${suffix}`;
+
+  // Existing card with unassigned owner should remain unassigned when edited.
+  await apiJson<CardRow>(page, 'POST', '/api/v1/credit-cards', {
+    name: cardName,
+    issuer: 'HDFC Bank',
+    due_day: 15,
+    owner: null,
+  });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Add card' }).first().click();
+  const addDialog = page.getByRole('dialog', { name: 'Add credit card' });
+  await expect(addDialog).toBeVisible();
+  await expect(addDialog.getByLabel('Primary holder')).toHaveValue(expectedOwner!.name);
+  await addDialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByRole('button', { name: /^All cards \(/ }).click();
+  await page
+    .getByRole('region', { name: 'All active credit cards' })
+    .getByRole('button', { name: `Edit card ${cardName}` })
+    .click();
+  const editDialog = page.getByRole('dialog', { name: 'Edit credit card' });
+  await expect(editDialog).toBeVisible();
+  await expect(editDialog.getByLabel('Primary holder')).toHaveValue('');
+});
+
+test('closed cards stay visible in prior billing months and hide from closure month onward', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const currentMonth = today.slice(0, 7);
+  const previousMonth = shiftMonthKey(currentMonth, -1);
+  const suffix = uniqueSuffix();
+  const cardName = `E2E Closed Prev ${suffix}`;
+
+  const card = await apiJson<CardRow>(page, 'POST', '/api/v1/credit-cards', {
+    name: cardName,
+    issuer: 'Axis Bank',
+    due_day: 18,
+  });
+  await apiJson(page, 'PATCH', `/api/v1/credit-cards/${card.id}`, { status: 'closed' });
+
+  await page.reload();
+  const billsTable = page.getByRole('region', { name: 'Monthly credit card bills' });
+  // Hidden in the closure month (current month).
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
+  await expect(billsTable.getByText(cardName)).toHaveCount(0);
+
+  // Visible in the month strictly prior to closure even with no bill entered.
+  await page.getByRole('button', { name: 'Previous month' }).click();
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(previousMonth));
+  await expect(billsTable.getByText(cardName)).toBeVisible();
+
+  // Still listed under the Closed tab.
+  await page.getByRole('button', { name: /^Closed \(/ }).click();
+  await expect(
+    page.getByRole('region', { name: 'Closed credit cards' }).getByText(cardName),
+  ).toBeVisible();
+});
+
+test('month/year picker jumps directly and Current month returns with focus on desktop and mobile', async ({
+  page,
+}) => {
+  await page.goto('/credit-cards');
+  const today = await browserToday(page);
+  const currentMonth = today.slice(0, 7);
+  const targetMonth = shiftMonthKey(currentMonth, -3);
+
+  const monthPicker = page.getByLabel('Jump to month and year');
+  const currentBtn = page.getByRole('button', { name: 'Current month' });
+
+  await expect(monthPicker).toBeVisible();
+  await expect(monthPicker).toHaveValue(currentMonth);
+  await expect(currentBtn).toHaveCount(0);
+
+  await monthPicker.fill(targetMonth);
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
+  await expect(currentBtn).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'credit cards desktop month picker');
+
+  await currentBtn.click();
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
+  await expect(monthPicker).toHaveValue(currentMonth);
+  await expect(monthPicker).toBeFocused();
+  await expect(currentBtn).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(monthPicker).toBeVisible();
+  await monthPicker.fill(targetMonth);
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
+  await expect(currentBtn).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'credit cards mobile month picker');
+
+  await currentBtn.click();
+  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
+  await expect(monthPicker).toBeFocused();
+});
