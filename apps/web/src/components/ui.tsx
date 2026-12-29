@@ -588,9 +588,12 @@ export function Sheet({
   variant = 'default',
   eyebrow,
   intro,
+  subtitle,
+  tabs,
   footer,
   busy = false,
   returnFocusRef,
+  bodyRef,
   closeDisabled = false,
 }: {
   open: boolean;
@@ -598,13 +601,19 @@ export function Sheet({
   onClose: () => void;
   children: ReactNode;
   size?: 'default' | 'wide';
-  variant?: 'default' | 'side';
+  variant?: 'default' | 'side' | 'stats';
   eyebrow?: ReactNode;
   intro?: ReactNode;
+  /** Optional always-visible context line under the title (stats modal header). */
+  subtitle?: ReactNode;
+  /** Optional sticky tab bar rendered under the header (stats modal). */
+  tabs?: ReactNode;
   footer?: ReactNode;
   busy?: boolean;
   /** Fallback trigger when the active element on open is body, main content or disconnected. */
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /** Scrollable body element ref for the stats variant. */
+  bodyRef?: RefObject<HTMLDivElement | null>;
   closeDisabled?: boolean;
 }) {
   const titleId = useId();
@@ -621,6 +630,7 @@ export function Sheet({
   const returnFocusRefLatest = useRef(returnFocusRef);
   returnFocusRefLatest.current = returnFocusRef;
   const side = variant === 'side';
+  const stats = variant === 'stats';
 
   useEffect(() => {
     if (!open) return;
@@ -653,12 +663,13 @@ export function Sheet({
       const first = items[0];
       const last = items[items.length - 1];
       const active = document.activeElement;
+      const activeInItems = active instanceof HTMLElement && items.includes(active);
       if (event.shiftKey) {
-        if (active === first || !sheetRef.current?.contains(active)) {
+        if (!activeInItems || active === first) {
           event.preventDefault();
           last.focus();
         }
-      } else if (active === last || !sheetRef.current?.contains(active)) {
+      } else if (!activeInItems || active === last) {
         event.preventDefault();
         first.focus();
       }
@@ -668,7 +679,7 @@ export function Sheet({
     document.body.style.overflow = 'hidden';
     const root = sheetRef.current;
     if (!root?.contains(document.activeElement)) {
-      if (side) {
+      if (side || stats) {
         headingRef.current?.focus({ preventScroll: true });
       } else {
         const preferred = root?.querySelector<HTMLElement>('[data-autofocus]');
@@ -702,7 +713,7 @@ export function Sheet({
       restoreFocus(target);
       previousFocusRef.current = null;
     };
-  }, [open, side]);
+  }, [open, side, stats]);
 
   if (!open) return null;
 
@@ -711,12 +722,12 @@ export function Sheet({
   };
   return (
     <div
-      className={`sheet-backdrop${side ? ' sheet-backdrop-side' : ''}`}
+      className={`sheet-backdrop${side ? ' sheet-backdrop-side' : ''}${stats ? ' sheet-backdrop-stats' : ''}`}
       onClick={requestClose}
     >
       <div
         ref={sheetRef}
-        className={`sheet${side ? ' sheet-side' : ''}${size === 'wide' ? ' sheet-wide' : ''}`}
+        className={`sheet${side ? ' sheet-side' : ''}${stats ? ' sheet-stats' : ''}${size === 'wide' ? ' sheet-wide' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -725,9 +736,10 @@ export function Sheet({
         <div className="sheet-head">
           <div className="sheet-head-title">
             {eyebrow && <p className="edit-panel-eyebrow">{eyebrow}</p>}
-            <h2 ref={headingRef} id={titleId} tabIndex={side ? -1 : undefined}>
+            <h2 ref={headingRef} id={titleId} tabIndex={side || stats ? -1 : undefined}>
               {title}
             </h2>
+            {subtitle && <div className="sheet-head-subtitle">{subtitle}</div>}
           </div>
           <button
             ref={closeRef}
@@ -744,6 +756,14 @@ export function Sheet({
           <>
             <div className="sheet-side-body">
               {intro && <p className="panel-intro edit-panel-intro">{intro}</p>}
+              {children}
+            </div>
+            {footer && <div className="sheet-side-footer">{footer}</div>}
+          </>
+        ) : stats ? (
+          <>
+            {tabs && <div className="sheet-stats-tabs">{tabs}</div>}
+            <div ref={bodyRef} className="sheet-stats-body">
               {children}
             </div>
             {footer && <div className="sheet-side-footer">{footer}</div>}

@@ -1,19 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BILL_SORT_OPTIONS,
+  CARD_SORT_OPTIONS,
   CREDIT_CARD_ISSUERS,
   OTHER_ISSUER_OPTION,
   billDueUrgency,
+  billSortFromOption,
+  billSortOptionValue,
   billStatusSortRank,
+  cardAccessibleName,
   cardHasFeeWaiver,
+  cardHistoryBills,
+  cardSortFromOption,
+  cardSortOptionValue,
   cardSpendingStats,
   cardStatusDisplayLabel,
+  carryOverUnpaidBills,
+  creditCardUtilization,
   defaultCardOwner,
   expenseCreditCardOptions,
   isPresetIssuer,
   sortCreditCardBillRows,
   sortCreditCards,
   toggleSort,
+  unpaidBillTotals,
 } from '../src/creditCards.ts';
 
 test('CREDIT_CARD_ISSUERS includes expected banks without duplicates', () => {
@@ -410,4 +421,198 @@ test('cardHasFeeWaiver keeps cards with an annual fee or waiver spend target', (
     cardHasFeeWaiver({ annual_fee_paise: 0, fee_waiver_spend_paise: null }),
     false,
   );
+});
+
+test('carryOverUnpaidBills surfaces prior-month unpaid and partial bills only', () => {
+  const cards = [makeCard({ id: 1 }), makeCard({ id: 2 })];
+  const bills = [
+    makeBill({
+      id: 1,
+      credit_card_id: 1,
+      billing_month: '2026-11',
+      due_date: '2026-11-20',
+      status: 'unpaid',
+      statement_amount_paise: 100000,
+      paid_amount_paise: 0,
+    }),
+    makeBill({
+      id: 2,
+      credit_card_id: 2,
+      billing_month: '2026-10',
+      due_date: '2026-10-20',
+      status: 'partial',
+      statement_amount_paise: 200000,
+      paid_amount_paise: 50000,
+    }),
+    makeBill({
+      id: 3,
+      credit_card_id: 1,
+      billing_month: '2026-09',
+      due_date: '2026-09-20',
+      status: 'paid',
+      statement_amount_paise: 300000,
+      paid_amount_paise: 300000,
+    }),
+    makeBill({
+      id: 4,
+      credit_card_id: 1,
+      billing_month: '2026-12',
+      due_date: '2026-12-20',
+      status: 'unpaid',
+      statement_amount_paise: 400000,
+      paid_amount_paise: 0,
+    }),
+    makeBill({
+      id: 5,
+      credit_card_id: 99,
+      billing_month: '2026-11',
+      due_date: '2026-11-20',
+      status: 'unpaid',
+    }),
+  ];
+  const result = carryOverUnpaidBills(bills, cards, '2026-12');
+  assert.deepEqual(result.map((bill) => bill.id), [2, 1]);
+});
+
+test('unpaidBillTotals includes carry-over balances in unpaid total and pending count', () => {
+  const rows = [
+    {
+      bill: makeBill({
+        billing_month: '2026-11',
+        status: 'unpaid',
+        statement_amount_paise: 4520000,
+        paid_amount_paise: 0,
+      }),
+    },
+    {
+      bill: makeBill({
+        billing_month: '2026-12',
+        status: 'partial',
+        statement_amount_paise: 1000000,
+        paid_amount_paise: 400000,
+      }),
+    },
+    {
+      bill: makeBill({
+        billing_month: '2026-12',
+        status: 'paid',
+        statement_amount_paise: 500000,
+        paid_amount_paise: 500000,
+      }),
+    },
+    { bill: null },
+  ];
+  assert.deepEqual(unpaidBillTotals(rows), {
+    unpaidTotalPaise: 4520000 + 600000,
+    pendingCount: 2,
+  });
+});
+
+test('creditCardUtilization uses all outstanding unpaid across active cards through the month', () => {
+  const cards = [
+    makeCard({ id: 1, status: 'active', credit_limit_paise: 10000000 }),
+    makeCard({ id: 2, status: 'active', credit_limit_paise: 10000000 }),
+    makeCard({ id: 3, status: 'closed', credit_limit_paise: 5000000 }),
+    makeCard({ id: 4, status: 'active', credit_limit_paise: null }),
+  ];
+  const bills = [
+    makeBill({
+      id: 1,
+      credit_card_id: 1,
+      billing_month: '2026-11',
+      status: 'unpaid',
+      statement_amount_paise: 1000000,
+      paid_amount_paise: 0,
+    }),
+    makeBill({
+      id: 2,
+      credit_card_id: 2,
+      billing_month: '2026-10',
+      status: 'partial',
+      statement_amount_paise: 2000000,
+      paid_amount_paise: 500000,
+    }),
+    makeBill({
+      id: 3,
+      credit_card_id: 1,
+      billing_month: '2026-12',
+      status: 'paid',
+      statement_amount_paise: 3000000,
+      paid_amount_paise: 3000000,
+    }),
+    makeBill({
+      id: 4,
+      credit_card_id: 1,
+      billing_month: '2027-01',
+      status: 'unpaid',
+      statement_amount_paise: 9999999,
+      paid_amount_paise: 0,
+    }),
+    makeBill({
+      id: 5,
+      credit_card_id: 3,
+      billing_month: '2026-11',
+      status: 'unpaid',
+      statement_amount_paise: 9999999,
+      paid_amount_paise: 0,
+    }),
+    makeBill({
+      id: 6,
+      credit_card_id: 4,
+      billing_month: '2026-12',
+      status: 'unpaid',
+      statement_amount_paise: 9999999,
+      paid_amount_paise: 0,
+    }),
+  ];
+  const result = creditCardUtilization(cards, bills, '2026-12');
+  assert.equal(result.totalLimitPaise, 20000000);
+  assert.equal(result.unpaidOnLimitedCardsPaise, 2500000);
+  assert.equal(result.pct, 12.5);
+});
+
+test('cardHistoryBills sorts newest first and stops closed cards at closure month', () => {
+  const openCard = makeCard({ id: 1, status: 'active', closed_on: null });
+  const closedCard = makeCard({ id: 1, status: 'closed', closed_on: '2026-11-25' });
+  const bills = [
+    makeBill({ id: 1, credit_card_id: 1, billing_month: '2026-09' }),
+    makeBill({ id: 2, credit_card_id: 1, billing_month: '2026-12' }),
+    makeBill({ id: 3, credit_card_id: 1, billing_month: '2026-11' }),
+    makeBill({ id: 4, credit_card_id: 2, billing_month: '2026-12' }),
+  ];
+  assert.deepEqual(
+    cardHistoryBills(openCard, bills).map((bill) => bill.billing_month),
+    ['2026-12', '2026-11', '2026-09'],
+  );
+  assert.deepEqual(
+    cardHistoryBills(closedCard, bills).map((bill) => bill.billing_month),
+    ['2026-11', '2026-09'],
+  );
+});
+
+test('cardAccessibleName reads ending in last4 instead of masked bullets', () => {
+  assert.equal(
+    cardAccessibleName({ name: 'HDFC Infinia', last4: '4821' }),
+    'HDFC Infinia, ending in 4821',
+  );
+  assert.equal(cardAccessibleName({ name: 'HDFC Infinia', last4: null }), 'HDFC Infinia');
+});
+
+test('bill and card sort option helpers include default urgency and round-trip', () => {
+  assert.ok(BILL_SORT_OPTIONS.some((option) => option.value === 'urgency'));
+  assert.equal(BILL_SORT_OPTIONS[0].label, 'Urgency (default)');
+  assert.ok(CARD_SORT_OPTIONS.some((option) => option.value === 'default'));
+  assert.equal(billSortOptionValue(null), 'urgency');
+  assert.equal(billSortFromOption('urgency'), null);
+  assert.equal(billSortOptionValue({ key: 'due', direction: 'desc' }), 'due:desc');
+  assert.deepEqual(billSortFromOption('due:desc'), { key: 'due', direction: 'desc' });
+  assert.equal(billSortFromOption('unknown'), null);
+  assert.equal(cardSortOptionValue(null), 'default');
+  assert.equal(cardSortFromOption('default'), null);
+  assert.deepEqual(cardSortFromOption('billingDays:asc'), {
+    key: 'billingDays',
+    direction: 'asc',
+  });
+  assert.equal(cardSortOptionValue({ key: 'status', direction: 'asc' }), 'status:asc');
+  assert.equal(cardSortFromOption('card:sideways'), null);
 });

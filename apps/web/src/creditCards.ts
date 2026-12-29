@@ -186,6 +186,105 @@ export function cardDisplayName(card: Pick<CreditCard, 'name' | 'last4'>): strin
   return card.last4 ? `${card.name} ••${card.last4}` : card.name;
 }
 
+/** Accessible card name: reads "ending in NNNN" instead of masked bullets. */
+export function cardAccessibleName(card: Pick<CreditCard, 'name' | 'last4'>): string {
+  return card.last4 ? `${card.name}, ending in ${card.last4}` : card.name;
+}
+
+/** Prior billing months' unpaid/partial bills for cards that still exist. */
+export function carryOverUnpaidBills<T extends CreditCardBill>(
+  bills: readonly T[],
+  cards: readonly Pick<CreditCard, 'id'>[],
+  billingMonth: string,
+): T[] {
+  const cardIds = new Set(cards.map((card) => card.id));
+  return bills
+    .filter(
+      (bill) =>
+        cardIds.has(bill.credit_card_id) &&
+        bill.billing_month < billingMonth &&
+        billUnpaidPaise(bill) > 0,
+    )
+    .sort(
+      (a, b) =>
+        a.billing_month.localeCompare(b.billing_month) ||
+        a.due_date.localeCompare(b.due_date) ||
+        a.id - b.id,
+    );
+}
+
+/** Sum unpaid balances and count bills with a remaining balance. */
+export function unpaidBillTotals(
+  rows: readonly { bill: Pick<CreditCardBill, 'statement_amount_paise' | 'paid_amount_paise' | 'status'> | null }[],
+): { unpaidTotalPaise: number; pendingCount: number } {
+  let unpaidTotalPaise = 0;
+  let pendingCount = 0;
+  for (const row of rows) {
+    if (!row.bill) continue;
+    const unpaid = billUnpaidPaise(row.bill);
+    if (unpaid <= 0) continue;
+    unpaidTotalPaise += unpaid;
+    pendingCount += 1;
+  }
+  return { unpaidTotalPaise, pendingCount };
+}
+
+export interface CreditCardUtilization {
+  totalLimitPaise: number;
+  unpaidOnLimitedCardsPaise: number;
+  pct: number | null;
+}
+
+/**
+ * Household utilization across active cards, including every unpaid/partial bill
+ * up to and including the selected billing month (carried-over bills included).
+ */
+export function creditCardUtilization(
+  cards: readonly Pick<CreditCard, 'id' | 'status' | 'credit_limit_paise'>[],
+  bills: readonly CreditCardBill[],
+  throughMonth?: string,
+): CreditCardUtilization {
+  const active = cards.filter((card) => card.status === 'active');
+  const totalLimitPaise = active.reduce(
+    (sum, card) => sum + (card.credit_limit_paise ?? 0),
+    0,
+  );
+  const limitedIds = new Set(
+    active
+      .filter((card) => (card.credit_limit_paise ?? 0) > 0)
+      .map((card) => card.id),
+  );
+  const unpaidOnLimitedCardsPaise = bills.reduce((sum, bill) => {
+    if (!limitedIds.has(bill.credit_card_id)) return sum;
+    if (throughMonth && bill.billing_month > throughMonth) return sum;
+    return sum + billUnpaidPaise(bill);
+  }, 0);
+  return {
+    totalLimitPaise,
+    unpaidOnLimitedCardsPaise,
+    pct: utilizationPct(unpaidOnLimitedCardsPaise, totalLimitPaise),
+  };
+}
+
+/**
+ * Bills for one card in newest-first order. Closed cards stop at their closure
+ * month so history never implies ongoing spend after closure.
+ */
+export function cardHistoryBills<T extends CreditCardBill>(
+  card: Pick<CreditCard, 'id' | 'status' | 'closed_on'>,
+  bills: readonly T[],
+): T[] {
+  const cutoff =
+    card.status === 'closed' && card.closed_on ? card.closed_on.slice(0, 7) : null;
+  return bills
+    .filter(
+      (bill) =>
+        bill.credit_card_id === card.id &&
+        (cutoff === null || bill.billing_month <= cutoff),
+    )
+    .sort((a, b) => b.billing_month.localeCompare(a.billing_month) || b.id - a.id);
+}
+
 /** Auto-compute own pocket share from statement amount and split amounts. */
 export function computeOwnPocketPaise(
   statementAmountPaise: number,
@@ -390,6 +489,67 @@ export function sortCreditCards<
       }
     }
   });
+}
+
+export interface SortOption {
+  value: string;
+  label: string;
+}
+
+/** Sort choices for bills, including the default urgency order. */
+export const BILL_SORT_OPTIONS: readonly SortOption[] = [
+  { value: 'urgency', label: 'Urgency (default)' },
+  { value: 'due:asc', label: 'Due date (soonest first)' },
+  { value: 'due:desc', label: 'Due date (latest first)' },
+  { value: 'statement:asc', label: 'Statement date (earliest first)' },
+  { value: 'statement:desc', label: 'Statement date (latest first)' },
+  { value: 'card:asc', label: 'Card (A-Z)' },
+  { value: 'card:desc', label: 'Card (Z-A)' },
+  { value: 'status:asc', label: 'Status (overdue first)' },
+  { value: 'status:desc', label: 'Status (reverse)' },
+];
+
+/** Sort choices for the All cards list, including the default order. */
+export const CARD_SORT_OPTIONS: readonly SortOption[] = [
+  { value: 'default', label: 'Default order' },
+  { value: 'card:asc', label: 'Card (A-Z)' },
+  { value: 'card:desc', label: 'Card (Z-A)' },
+  { value: 'billingDays:asc', label: 'Stmt / Due day (low to high)' },
+  { value: 'billingDays:desc', label: 'Stmt / Due day (high to low)' },
+  { value: 'status:asc', label: 'Status (active first)' },
+  { value: 'status:desc', label: 'Status (closed first)' },
+];
+
+export function billSortOptionValue(sort: SortState<BillSortKey> | null): string {
+  return sort ? `${sort.key}:${sort.direction}` : 'urgency';
+}
+
+export function billSortFromOption(value: string): SortState<BillSortKey> | null {
+  if (value === 'urgency') return null;
+  const [key, direction] = value.split(':');
+  if (
+    (key === 'card' || key === 'statement' || key === 'due' || key === 'status') &&
+    (direction === 'asc' || direction === 'desc')
+  ) {
+    return { key, direction };
+  }
+  return null;
+}
+
+export function cardSortOptionValue(sort: SortState<CardSortKey> | null): string {
+  return sort ? `${sort.key}:${sort.direction}` : 'default';
+}
+
+export function cardSortFromOption(value: string): SortState<CardSortKey> | null {
+  if (value === 'default') return null;
+  const [key, direction] = value.split(':');
+  if (
+    (key === 'card' || key === 'billingDays' || key === 'status') &&
+    (direction === 'asc' || direction === 'desc')
+  ) {
+    return { key, direction };
+  }
+  return null;
 }
 
 /**

@@ -48,6 +48,7 @@ test('confirmation and action helpers format the standard labels', () => {
 
 test('dates and relative due labels follow the documented format rules', () => {
   assert.equal(formatShortDate('2027-01-29'), '29 Jan 2027');
+  assert.equal(formatShortDate('2027-01-04'), '4 Jan 2027');
   assert.equal(formatDate('2027-01-29'), '29/01/2027');
   assert.equal(formatDate('2027-01-29T06:00:00Z'), '29/01/2027');
   assert.equal(relativeDueLabel(-12), 'Overdue by 12 days');
