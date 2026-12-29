@@ -1677,6 +1677,34 @@ class ExpensePageOut(BaseModel):
     next_cursor: str | None = None
 
 
+class ExpenseCalendarDayOut(BaseModel):
+    on: date
+    total_paise: int
+
+
+class ExpenseCalendarTotalsOut(BaseModel):
+    days: list[ExpenseCalendarDayOut]
+
+
+class ExpenseCalendarEntryOut(BaseModel):
+    kind: Literal["expense", "loan_payment"]
+    id: int
+    on: date
+    label: str
+    amount_paise: int
+    owner: str | None
+    category_id: int | None
+    payment_method: str | None
+    credit_card_id: int | None
+    note: str | None
+    loan_id: int | None
+
+
+class ExpenseCalendarPageOut(BaseModel):
+    items: list[ExpenseCalendarEntryOut]
+    next_cursor: str | None = None
+
+
 class ExpenseCategorySummaryOut(BaseModel):
     category_id: int | None = None
     name: str

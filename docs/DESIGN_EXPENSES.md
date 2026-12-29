@@ -11,7 +11,7 @@ Provide a native **Expenses & Money Flow** module inside Wealth Tracker so house
 | Bucket | Source in Wealth Tracker | Editable from `/expenses`? |
 | --- | --- | --- |
 | **Income** | `income_records` (summed for selected month & owner/view scope) | Yes (add/edit/remove writes straight to `income_records`) |
-| **Loan repayment** | `loan_payments` (payments + prepayments in selected month) | Yes (quick-add/edit/remove writes to `loan_payments`, plus optional manual entry for untracked loans) |
+| **Loan repayment** | `loan_payments` (payments + prepayments in selected month) | Managed on the Loans tab, not as manual expenses |
 | **Invested** | `investment_transactions` (`kind='investment'`) + `business_transactions` (`kind='investment'`) | Yes (quick-add/edit/remove writes to ledger, plus optional manual entry for untracked investments) |
 | **Insurance** | `premium_payments` in selected month (rolls into Needs or its own subtle row) | Yes (quick-add/edit/remove writes to `premium_payments`) |
 | **Spent: Needs & Wants** | New `expenses` table (excluding any category mapped to `loan`, `investment`, or `excluded`) | Yes (full CRUD + generic CSV import) |
@@ -67,33 +67,70 @@ Unique constraint (nullable-safe): `(household_id, source, external_ref)` when `
 ## 4. Navigation & UI layout (aligned with `docs/DESIGN_GUIDE.md`)
 
 - **Sidebar:** New group **`SPENDING`** between `WEALTH` and `RECORDS`:
-  - `Expenses` (`/expenses`) - Money Flow dashboard + Recent expenses table
+  - `Expenses` (`/expenses`) - Expenses and Reports tabs
   - `Credit cards` (`/credit-cards`) - Credit Card Manager (`#299`)
 - **Mobile bottom bar:** Add `Expense` as the top entry in the `+ Add` quick-add sheet for fast daily logging.
 - **Expenses page (`/expenses`):**
-  1. **Header:** Title `Expenses`, subtitle `<Scope> · <Month> · N expenses on record`, controls `< Month YYYY >` stepper + `This month` / `All time` toggle, primary button `+ Add expense`.
-  2. **5 Summary Cards (top-aligned `StatCard`):**
-     - `Income` (blue)
-     - `Spent` (amber/neutral, `%` of income, hint: `Needs + wants · excl. loans & investments`)
-     - `Loan repayment` (red, `%` of income)
-     - `Invested` (green, `%` of income)
-     - `Cash in hand` (green if `>= 0`, red `Overspent` if `< 0`, `%` of income)
-  3. **Money flow bar card:** Stacked proportional horizontal bar (`Needs` · `Wants` · `Loan repayment` · `Invested` · `Overspent`/`Surplus`) + collapsible **`Category mapping`** accordion to re-classify any category server-side with one click.
-  4. **Charts row (2-column desktop, stacked mobile):**
-     - `Spending by category` donut chart with percentage + amount legend
-     - `Top expense categories` horizontal bar chart (top 8 categories, compact `₹Xk` / `₹X.XL` axis)
-  5. **Recent expenses table:** `Date` (`formatShortDate`), `Label`, `Category`, `Payment` (UPI / bank / optional card), `Amount` (`formatInr`, right-aligned), row actions (`Edit`, `Remove` via `ConfirmPanel`). Filters: search, category, bucket, owner, payment method.
+  - Two tabs: **Expenses** (default, mobile-first daily logging) and **Reports** (summaries and analysis). The household/owner/view scope remains shared when switching tabs.
+  - **Expenses tab:**
+    1. **Calendar toolbar:** `Month` / `Week` view toggle, previous/next period, `Today`, primary `+ Add expense` button, and shared filters (search, category, bucket, payment method).
+    2. **Spending calendar:** accessible month grid (Monday to Sunday, including adjacent-month days) or seven-day week row. Each day shows its complete recorded spending total; loading, empty, and explicit error/retry states are handled without showing incomplete totals as complete.
+    3. **Selected-day panel:** long date heading, full day total, `Add expense` prefilled for that date, and cursor-paginated day entries. Expenses show category, payment method/card, owner, note, amount, `Edit` and `Remove` actions. Recorded paid loan payments appear on their payment date tagged **Loan payment** and link to the loan.
+    4. **Add/Edit expense sheet:** date, label, amount, searchable category picker with inline `+ Add "<name>"` (new categories default to Wants), owner, payment method, optional credit card and note. Manual expense entries cannot use the Loan bucket; loan spending comes only from recording payments on the Loans tab.
+  - **Reports tab:**
+    1. **Period controls:** `< Month YYYY >` stepper and `This month` / `All time` toggle; ledger actions remain available while loading or when summary fails.
+    2. **5 Summary Cards (top-aligned `StatCard`):**
+       - `Income` (blue)
+       - `Spent` (amber/neutral, `%` of income, hint: `Needs + wants · excl. loans & investments`)
+       - `Loan repayment` (red, `%` of income)
+       - `Invested` (green, `%` of income)
+       - `Cash in hand` (green if `>= 0`, red `Overspent` if `< 0`, `%` of income)
+    3. **Money flow bar card:** Stacked proportional horizontal bar (`Needs` · `Wants` · `Loan repayment` · `Invested` · `Overspent`/`Surplus`), source/exclusion explanation, `Manage categories` link to Settings, and quick ledger actions for income, loan payments, investments, and insurance premiums.
+    4. **Charts row (2-column desktop, stacked mobile):**
+       - `Spending by category` donut chart with percentage + amount legend; selecting a category returns to the Expenses calendar filtered to it.
+       - `Top expense categories` horizontal bar chart (top 8 categories, compact `₹Xk` / `₹X.XL` axis).
 
 ## 5. API, Backup & Scope integration
 
 - **REST (`/api/v1`):**
-  - `GET /expenses/summary?month=YYYY-MM&scope=month|all&owner=&view_id=`
+  - `GET /expenses/summary?month=YYYY-MM&owner=&view_id=`
+  - `GET /expenses/calendar/totals?date_from=&date_to=&...`
+  - `GET /expenses/calendar/entries?on=&limit=&cursor=&...`
   - `GET /expenses`, `POST /expenses`, `PATCH /expenses/{id}`, `DELETE /expenses/{id}` (cursor-paginated using the `#43` pattern)
   - `GET /expense-categories`, `POST /expense-categories`, `PATCH /expense-categories/{id}`
   - `POST /expenses/import/csv` (generic column-mapped CSV preview + commit with deduplication)
 - **Household scope & views:** Respects the header `owner` / `view_id` scope selector.
 - **Activity log:** Records `expense.created`, `expense.updated`, `expense.removed`, `expense.imported`, `expense_category.updated`.
 - **Full backup / JSON export:** Includes `expense_categories` and `expenses`.
+
+### Calendar data API
+
+`GET /api/v1/expenses/calendar/totals` takes inclusive `date_from` and `date_to`
+(at most 62 days) and returns sparse `days: [{on, total_paise}]`. Totals are
+computed across all matching records, independently of list pagination.
+`GET /api/v1/expenses/calendar/entries?on=YYYY-MM-DD` returns
+`{items, next_cursor}`; pass the cursor back with the same date and filters.
+Entries are ordered by kind descending, then ID descending, and identify their
+source with `kind` (`expense` or `loan_payment`). Loan entries have `loan_id`;
+their category, payment method and card are null. Both endpoints accept the
+expense filters `category_id`, `bucket`, `owner`, `view_id`, `payment_method`,
+`credit_card_id`, and `q`. Owner and view are mutually exclusive. Search matches
+expense label/note or loan name/payment note. Loans match `bucket=loan` or no
+bucket; category, payment-method or card filters exclude loan rows because those
+fields are not mapped to expenses. Failed queries fail the request, rather than
+returning partial totals.
+
+Calendar loan rows use existing recorded `loan_payments` (including
+prepayments), dated no later than the household's today; schedules and opening
+paid instalment counts are never synthesized. The data model has no paid flag,
+so existing past payment records are treated as recorded payments, consistent
+with Money Flow; their paid status cannot be independently verified. Existing
+or CSV-imported loan-bucket expenses remain available in the expense and backup
+APIs but are excluded from calendar entries and totals to avoid double counting.
+New manual expense writes cannot select a loan bucket; use the Loans tab.
+Existing records can be corrected or reclassified without deleting them, and
+CSV/backup import remains supported. A category containing expenses cannot be
+changed to the loan bucket.
 
 ## 6. Phased implementation plan (after freeze)
 

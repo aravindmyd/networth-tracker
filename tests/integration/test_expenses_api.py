@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.auth.passwords import hash_password
-from wealthtracker.models import ActivityEvent, Household, User
+from wealthtracker.models import ActivityEvent, Expense, Household, User
 
 PASSWORD = "StrongVault#2026"
 
@@ -403,7 +403,7 @@ async def test_expenses_crud_filters_credit_card_and_cursor_pagination(
     assert (await client.get(f"/api/v1/expenses/{one_id}")).status_code == 404
 
 
-async def test_money_flow_summary_endpoint(client: AsyncClient) -> None:
+async def test_money_flow_summary_endpoint(client: AsyncClient, session: AsyncSession) -> None:
     headers = await _register_with_csrf(client)
 
     # Income for 2026-10: 100,000.00 INR
@@ -486,17 +486,19 @@ async def test_money_flow_summary_endpoint(client: AsyncClient) -> None:
         headers=headers,
     )
     # Loan-bucket expense must NOT double-count into spent
-    await client.post(
-        "/api/v1/expenses",
-        json={
-            "on": "2026-10-05",
-            "label": "Imported EMI",
-            "amount_paise": 2_000_000,
-            "category_id": loan_cat["id"],
-            "owner": "Asha",
-        },
-        headers=headers,
+    household = await session.scalar(select(Household))
+    session.add(
+        Expense(
+            household_id=household.id,
+            on=date(2026, 10, 5),
+            label="Imported EMI",
+            amount_paise=2_000_000,
+            category_id=loan_cat["id"],
+            owner="Asha",
+            source="import",
+        )
     )
+    await session.commit()
     # September expense excluded from October summary
     await client.post(
         "/api/v1/expenses",

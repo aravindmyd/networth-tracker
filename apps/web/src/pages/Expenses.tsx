@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
@@ -6,7 +14,8 @@ import {
   type Asset,
   type BusinessTransaction,
   type CreditCard,
-  type Expense,
+  type ExpenseCalendarEntry,
+  type ExpenseCalendarTotals,
   type ExpenseCategory,
   type ExpenseCreateInput,
   type ExpensePaymentMethod,
@@ -46,26 +55,30 @@ import {
   EXPENSE_BUCKET_OPTIONS,
   EXPENSE_PAYMENT_OPTIONS,
   PAYMENT_METHOD_LABELS,
-  buildCombinedExpenseRows,
+  buildCalendarTotalsMap,
+  buildExpenseCalendarRange,
   buildMoneyFlowSegments,
-  currentMonthKey,
   expenseCategoryColor,
   filterEntriesForScope,
+  formatCompactInr,
+  formatExpenseCalendarDate,
+  formatExpenseCalendarPeriodLabel,
   formatMonthLabel,
   formatPctOfIncome,
   isBusinessAsset,
   isExpenseBucket,
   isExpensePaymentMethod,
-  shiftMonthKey,
+  shiftExpenseCalendarAnchor,
   sumEntryAmounts,
   todayIsoDate,
-  type LoanPaymentRowInput,
+  type ExpenseCalendarView,
 } from '../expenses';
 import { formatInr, formatInrSummary, formatShortDate, paiseToRupeesInput, rupeesToPaise } from '../format';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type ScopeMode = 'month' | 'all';
+type ExpenseSection = 'expenses' | 'reports';
 
 type ExpenseDraft = {
   id?: number;
@@ -77,6 +90,18 @@ type ExpenseDraft = {
   payment_method: ExpensePaymentMethod;
   credit_card_id: string;
   note: string;
+};
+
+type ExpenseDraftSource = {
+  id: number;
+  on: string;
+  label: string;
+  amount_paise: number;
+  category_id: number | null;
+  owner: string | null;
+  payment_method: string | null;
+  credit_card_id: number | null;
+  note: string | null;
 };
 
 type QuickLedgerModal = 'income' | 'loan' | 'investment' | 'insurance' | null;
@@ -111,8 +136,31 @@ const SCOPE_OPTIONS: { value: ScopeMode; label: string }[] = [
   { value: 'all', label: 'All time' },
 ];
 
-const emptyExpenseDraft = (defaultOwner: string): ExpenseDraft => ({
-  on: todayIsoDate(),
+const SECTION_OPTIONS: { value: ExpenseSection; label: string }[] = [
+  { value: 'expenses', label: 'Expenses' },
+  { value: 'reports', label: 'Reports' },
+];
+
+const CALENDAR_VIEW_OPTIONS: { value: ExpenseCalendarView; label: string }[] = [
+  { value: 'month', label: 'Month' },
+  { value: 'week', label: 'Week' },
+];
+
+const WEEKDAY_LABELS = [
+  { short: 'Mon', long: 'Monday' },
+  { short: 'Tue', long: 'Tuesday' },
+  { short: 'Wed', long: 'Wednesday' },
+  { short: 'Thu', long: 'Thursday' },
+  { short: 'Fri', long: 'Friday' },
+  { short: 'Sat', long: 'Saturday' },
+  { short: 'Sun', long: 'Sunday' },
+] as const;
+
+const emptyExpenseDraft = (
+  defaultOwner: string,
+  date: string = todayIsoDate(),
+): ExpenseDraft => ({
+  on: date,
   label: '',
   amount: '',
   category_id: '',
@@ -122,7 +170,7 @@ const emptyExpenseDraft = (defaultOwner: string): ExpenseDraft => ({
   note: '',
 });
 
-function draftFromExpense(expense: Expense): ExpenseDraft {
+function draftFromExpense(expense: ExpenseDraftSource): ExpenseDraft {
   return {
     id: expense.id,
     on: expense.on,
@@ -130,7 +178,9 @@ function draftFromExpense(expense: Expense): ExpenseDraft {
     amount: paiseToRupeesInput(expense.amount_paise),
     category_id: expense.category_id != null ? String(expense.category_id) : '',
     owner: expense.owner ?? '',
-    payment_method: expense.payment_method,
+    payment_method: isExpensePaymentMethod(expense.payment_method)
+      ? expense.payment_method
+      : 'upi',
     credit_card_id: expense.credit_card_id != null ? String(expense.credit_card_id) : '',
     note: expense.note ?? '',
   };
@@ -140,7 +190,10 @@ export default function ExpensesPage() {
   const scope = useOwnerFilter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [scopeMode, setScopeMode] = useState<ScopeMode>('month');
-  const [month, setMonth] = useState<string>(() => currentMonthKey());
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayIsoDate());
+  const month = selectedDate.slice(0, 7);
+  const [calendarView, setCalendarView] = useState<ExpenseCalendarView>('month');
+  const [section, setSection] = useState<ExpenseSection>('expenses');
 
   // Filters
   const [search, setSearch] = useState('');
@@ -149,22 +202,18 @@ export default function ExpensesPage() {
   const [filterBucket, setFilterBucket] = useState<string>('');
   const [filterPayment, setFilterPayment] = useState<string>('');
 
-  // Expense list + cursor pagination
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [loanPaymentRows, setLoanPaymentRows] = useState<LoanPaymentRowInput[]>([]);
-  const [loadingLoanPayments, setLoadingLoanPayments] = useState(true);
-  const [loanPaymentsError, setLoanPaymentsError] = useState<string | null>(null);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingList, setLoadingList] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
+  // Calendar entries + cursor pagination
+  const [calendarEntries, setCalendarEntries] = useState<ExpenseCalendarEntry[]>([]);
+  const [calendarEntriesNextCursor, setCalendarEntriesNextCursor] = useState<string | null>(null);
+  const [loadingCalendarEntries, setLoadingCalendarEntries] = useState(false);
+  const [loadingMoreCalendarEntries, setLoadingMoreCalendarEntries] = useState(false);
+  const [calendarEntriesError, setCalendarEntriesError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
-  const listRequestIdRef = useRef(0);
-  const loanPaymentsRequestIdRef = useRef(0);
+  const calendarEntriesRequestIdRef = useRef(0);
 
   // Modals & status
   const [draft, setDraft] = useState<ExpenseDraft | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<Expense | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<ExpenseDraftSource | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -200,9 +249,15 @@ export default function ExpensesPage() {
     data: summary,
     loading: loadingSummary,
     error: summaryError,
+    reload: reloadSummary,
   } = useApi(
-    () => api.moneyFlowSummary({ month: activeMonth, owner: effectiveOwner }),
-    [activeMonth, effectiveOwner, refreshTick],
+    () =>
+      api.moneyFlowSummary({
+        month: activeMonth,
+        owner: effectiveOwner,
+        viewId: scope.viewId,
+      }),
+    [activeMonth, effectiveOwner, scope.viewId, refreshTick],
   );
 
   const { data: categoriesData } = useApi(
@@ -230,10 +285,6 @@ export default function ExpensesPage() {
 
   const categoryMap = useMemo(
     () => new Map(categories.map((cat) => [cat.id, cat])),
-    [categories],
-  );
-  const categoryBucketMap = useMemo(
-    () => new Map(categories.map((cat) => [cat.id, cat.bucket])),
     [categories],
   );
   const cardMap = useMemo(
@@ -340,125 +391,116 @@ export default function ExpensesPage() {
 
   useEffect(() => {
     setNotice(null);
-  }, [activeMonth, effectiveOwner]);
+  }, [activeMonth, effectiveOwner, scope.viewId]);
 
-  const loadExpensesPage = useCallback(
+  const todayIso = todayIsoDate();
+  const calendarRange = useMemo(
+    () => buildExpenseCalendarRange(calendarView, selectedDate),
+    [calendarView, selectedDate],
+  );
+
+  const {
+    data: calendarTotalsData,
+    loading: loadingCalendarTotals,
+    error: calendarTotalsError,
+    reload: reloadCalendarTotals,
+  } = useApi(
+    () =>
+      section === 'expenses'
+        ? api.expenseCalendarTotals({
+            date_from: calendarRange.date_from,
+            date_to: calendarRange.date_to,
+            category_id: filterCategoryId ? Number(filterCategoryId) : null,
+            bucket: isExpenseBucket(filterBucket) ? filterBucket : null,
+            owner: effectiveOwner,
+            view_id: scope.viewId,
+            payment_method: isExpensePaymentMethod(filterPayment) ? filterPayment : null,
+            q: debouncedSearch.trim() || null,
+          })
+        : Promise.resolve({ days: [] } as ExpenseCalendarTotals),
+    [
+      section,
+      calendarRange.date_from,
+      calendarRange.date_to,
+      filterCategoryId,
+      filterBucket,
+      filterPayment,
+      effectiveOwner,
+      scope.viewId,
+      debouncedSearch,
+      refreshTick,
+    ],
+  );
+  const calendarTotalsMap = useMemo(
+    () => buildCalendarTotalsMap(calendarTotalsData?.days ?? []),
+    [calendarTotalsData],
+  );
+
+  const loadCalendarEntries = useCallback(
     async (cursor: string | null) => {
-      const requestId = ++listRequestIdRef.current;
+      if (section !== 'expenses') return;
+      const requestId = ++calendarEntriesRequestIdRef.current;
       if (cursor) {
-        setLoadingMore(true);
+        setLoadingMoreCalendarEntries(true);
       } else {
-        setLoadingList(true);
-        setLoadingMore(false);
+        setLoadingCalendarEntries(true);
+        setLoadingMoreCalendarEntries(false);
+        setCalendarEntries([]);
+        setCalendarEntriesNextCursor(null);
       }
-      setListError(null);
+      setCalendarEntriesError(null);
       try {
-        const page = await api.listExpenses({
-          month: activeMonth,
-          owner: effectiveOwner,
+        const page = await api.expenseCalendarEntries({
+          on: selectedDate,
           category_id: filterCategoryId ? Number(filterCategoryId) : null,
           bucket: isExpenseBucket(filterBucket) ? filterBucket : null,
+          owner: effectiveOwner,
+          view_id: scope.viewId,
           payment_method: isExpensePaymentMethod(filterPayment) ? filterPayment : null,
           q: debouncedSearch.trim() || null,
           limit: 50,
           cursor,
         });
-        if (requestId !== listRequestIdRef.current) return;
-        setExpenses((prev) => (cursor ? [...prev, ...page.items] : page.items));
-        setNextCursor(page.next_cursor);
+        if (requestId !== calendarEntriesRequestIdRef.current) return;
+        setCalendarEntries((prev) => (cursor ? [...prev, ...page.items] : page.items));
+        setCalendarEntriesNextCursor(page.next_cursor ?? null);
       } catch (err) {
-        if (requestId !== listRequestIdRef.current) return;
-        setListError(errorMessage(err));
+        if (requestId !== calendarEntriesRequestIdRef.current) return;
+        setCalendarEntriesError(errorMessage(err));
       } finally {
-        if (requestId === listRequestIdRef.current) {
-          if (cursor) setLoadingMore(false);
-          else setLoadingList(false);
+        if (requestId === calendarEntriesRequestIdRef.current) {
+          if (cursor) setLoadingMoreCalendarEntries(false);
+          else setLoadingCalendarEntries(false);
         }
       }
     },
-    [activeMonth, effectiveOwner, filterCategoryId, filterBucket, filterPayment, debouncedSearch],
+    [
+      section,
+      selectedDate,
+      filterCategoryId,
+      filterBucket,
+      filterPayment,
+      effectiveOwner,
+      scope.viewId,
+      debouncedSearch,
+    ],
   );
 
   useEffect(() => {
-    void loadExpensesPage(null);
-  }, [loadExpensesPage, refreshTick]);
-
-  // Load recorded loan payments across all loans in the active owner scope.
-  useEffect(() => {
-    const requestId = ++loanPaymentsRequestIdRef.current;
-    let cancelled = false;
-
-    const loadLoanPayments = async () => {
-      setLoadingLoanPayments(true);
-      setLoanPaymentsError(null);
-      try {
-        const allLoans = await api.listLoans('all', effectiveOwner);
-        if (cancelled || requestId !== loanPaymentsRequestIdRef.current) return;
-        if (allLoans.length === 0) {
-          setLoanPaymentRows([]);
-          return;
-        }
-        const results = await Promise.allSettled(
-          allLoans.map(async (loan) => {
-            const payments = await api.listLoanPayments(loan.id);
-            return payments.map(
-              (payment): LoanPaymentRowInput => ({
-                id: payment.id,
-                loanId: loan.id,
-                loanName: loan.name,
-                on: payment.on,
-                amount_paise: payment.amount_paise,
-                is_prepayment: payment.is_prepayment,
-                mode: payment.mode,
-                note: payment.note,
-              }),
-            );
-          }),
-        );
-        if (cancelled || requestId !== loanPaymentsRequestIdRef.current) return;
-        const rows: LoanPaymentRowInput[] = [];
-        let failedCount = 0;
-        let firstError: string | null = null;
-        for (const result of results) {
-          if (result.status === 'fulfilled') {
-            rows.push(...result.value);
-          } else {
-            failedCount += 1;
-            if (!firstError) firstError = errorMessage(result.reason);
-          }
-        }
-        setLoanPaymentRows(rows);
-        if (failedCount > 0) {
-          setLoanPaymentsError(
-            failedCount === 1
-              ? `Could not load payments for 1 loan (${firstError}).`
-              : `Could not load payments for ${failedCount} loans (${firstError}).`,
-          );
-        }
-      } catch (err) {
-        if (!cancelled && requestId === loanPaymentsRequestIdRef.current) {
-          setLoanPaymentRows([]);
-          setLoanPaymentsError(`Could not load loan payments (${errorMessage(err)}).`);
-        }
-      } finally {
-        if (!cancelled && requestId === loanPaymentsRequestIdRef.current) {
-          setLoadingLoanPayments(false);
-        }
-      }
-    };
-
-    void loadLoanPayments();
-    return () => {
-      cancelled = true;
-    };
-  }, [effectiveOwner, refreshTick]);
+    if (section !== 'expenses') return;
+    void loadCalendarEntries(null);
+  }, [loadCalendarEntries, section, refreshTick]);
 
   // Open Add expense sheet when routed with ?new=1
   useEffect(() => {
     if (searchParams.get('new') !== '1') return;
+    setSection('expenses');
+    setScopeMode('month');
     setActionError(null);
     setNotice(null);
-    setDraft(emptyExpenseDraft(scope.defaultOwnerName || ''));
+    const today = todayIsoDate();
+    setSelectedDate(today);
+    setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', today));
     const next = new URLSearchParams(searchParams);
     next.delete('new');
     setSearchParams(next, { replace: true });
@@ -483,16 +525,52 @@ export default function ExpensesPage() {
     setActionError(null);
   }
 
-  function openCreateExpense() {
+  function openCreateExpense(date: string = todayIsoDate()) {
     setActionError(null);
     setNotice(null);
-    setDraft(emptyExpenseDraft(scope.defaultOwnerName || ''));
+    setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', date));
   }
 
-  function openEditExpense(expense: Expense) {
+  function openEditExpense(expense: ExpenseDraftSource) {
     setActionError(null);
     setNotice(null);
     setDraft(draftFromExpense(expense));
+  }
+
+  function navigatePeriod(delta: number) {
+    setSelectedDate((current) =>
+      shiftExpenseCalendarAnchor(
+        section === 'expenses' ? calendarView : 'month',
+        current,
+        delta,
+      ),
+    );
+  }
+
+  function changeSection(next: ExpenseSection) {
+    setSection(next);
+    if (next === 'expenses' && scopeMode === 'all') setScopeMode('month');
+  }
+
+  function handleCalendarKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    const table = event.currentTarget.closest('table');
+    if (!table) return;
+    const buttons = Array.from(
+      table.querySelectorAll<HTMLButtonElement>('button[data-date]'),
+    );
+    const currentIndex = buttons.indexOf(event.currentTarget);
+    if (currentIndex < 0) return;
+    let nextIndex = -1;
+    if (event.key === 'ArrowLeft') nextIndex = currentIndex - 1;
+    else if (event.key === 'ArrowRight') nextIndex = currentIndex + 1;
+    else if (event.key === 'ArrowUp') nextIndex = currentIndex - 7;
+    else if (event.key === 'ArrowDown') nextIndex = currentIndex + 7;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = buttons.length - 1;
+    if (nextIndex >= 0 && nextIndex < buttons.length) {
+      event.preventDefault();
+      buttons[nextIndex].focus();
+    }
   }
 
   function openQuickModal(kind: Exclude<QuickLedgerModal, null>) {
@@ -558,6 +636,7 @@ export default function ExpensesPage() {
     setBusy(true);
     setActionError(null);
     try {
+      const savedOn = draft.on;
       if (draft.id) {
         await api.updateExpense(draft.id, body);
         setNotice('Expense updated.');
@@ -565,6 +644,7 @@ export default function ExpensesPage() {
         await api.createExpense(body);
         setNotice('Expense added.');
       }
+      if (section === 'expenses') setSelectedDate(savedOn);
       setDraft(null);
       refreshAll();
     } catch (err) {
@@ -783,41 +863,24 @@ export default function ExpensesPage() {
   const topCategories = summary?.top_categories ?? [];
   const topMax = topCategories.reduce((max, item) => Math.max(max, item.amount_paise), 0);
 
-  const todayIso = todayIsoDate();
-  const combinedRows = useMemo(
-    () =>
-      buildCombinedExpenseRows(expenses, loanPaymentRows, {
-        month: activeMonth,
-        todayIso,
-        search: debouncedSearch,
-        categoryId: filterCategoryId,
-        bucket: filterBucket,
-        paymentMethod: filterPayment,
-        categoryBuckets: categoryBucketMap,
-      }),
-    [
-      expenses,
-      loanPaymentRows,
-      activeMonth,
-      todayIso,
-      debouncedSearch,
-      filterCategoryId,
-      filterBucket,
-      filterPayment,
-      categoryBucketMap,
-    ],
-  );
-
-  const scopedLoanPaymentCount = useMemo(
-    () =>
-      loanPaymentRows.filter(
-        (payment) => payment.on <= todayIso && (!activeMonth || payment.on.startsWith(`${activeMonth}-`)),
-      ).length,
-    [loanPaymentRows, activeMonth, todayIso],
-  );
+  const calendarWeeks = useMemo(() => {
+    const weeks: string[][] = [];
+    for (let index = 0; index < calendarRange.dates.length; index += 7) {
+      weeks.push(calendarRange.dates.slice(index, index + 7));
+    }
+    return weeks;
+  }, [calendarRange.dates]);
+  const selectedDayTotal = calendarTotalsMap.get(selectedDate) ?? 0;
+  const calendarTotalsReady = !loadingCalendarTotals && !calendarTotalsError;
+  const calendarHasSpending = calendarTotalsMap.size > 0;
 
   const isOverspent = (summary?.cash_in_hand_paise ?? 0) < 0;
-  const periodLabel = scopeMode === 'month' ? formatMonthLabel(month) : 'All time';
+  const periodLabel =
+    section === 'reports'
+      ? scopeMode === 'month'
+        ? formatMonthLabel(month)
+        : 'All time'
+      : formatExpenseCalendarPeriodLabel(calendarView, selectedDate);
   const totalExcluded =
     (summary?.excluded_loan_paise ?? 0) +
     (summary?.excluded_investment_paise ?? 0) +
@@ -830,43 +893,90 @@ export default function ExpensesPage() {
         sub={`${scope.label} · ${periodLabel} · ${
           loadingSummary
             ? 'Loading…'
-            : `${summary?.total_expense_count ?? 0} expenses on record${
-                scopedLoanPaymentCount > 0
-                  ? ` · ${scopedLoanPaymentCount} loan ${scopedLoanPaymentCount === 1 ? 'payment' : 'payments'}`
-                  : ''
-              }`
+            : summaryError
+            ? 'Summary unavailable'
+            : `${summary?.total_expense_count ?? 0} expenses on record`
         }`}
         actions={
           <div className="exp-head-controls">
-            <Tabs
-              label="Period scope"
-              value={scopeMode}
-              options={SCOPE_OPTIONS}
-              onChange={setScopeMode}
-              variant="pills"
-            />
-            {scopeMode === 'month' && (
-              <div className="exp-month-stepper" role="group" aria-label="Select month">
+            {section === 'reports' ? (
+              <>
+                <Tabs
+                  label="Period scope"
+                  value={scopeMode}
+                  options={SCOPE_OPTIONS}
+                  onChange={setScopeMode}
+                  variant="pills"
+                />
+                {scopeMode === 'month' && (
+                  <div className="exp-month-stepper" role="group" aria-label="Select month">
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      aria-label="Previous month"
+                      onClick={() => navigatePeriod(-1)}
+                    >
+                      <IconChevronLeft />
+                    </button>
+                    <span className="exp-month-label">{formatMonthLabel(month)}</span>
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      aria-label="Next month"
+                      onClick={() => navigatePeriod(1)}
+                    >
+                      <IconChevronRight />
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <Tabs
+                  label="Calendar view"
+                  value={calendarView}
+                  options={CALENDAR_VIEW_OPTIONS}
+                  onChange={setCalendarView}
+                  variant="pills"
+                />
+                <div
+                  className="exp-month-stepper"
+                  role="group"
+                  aria-label={calendarView === 'month' ? 'Select month' : 'Select week'}
+                >
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    aria-label={calendarView === 'month' ? 'Previous month' : 'Previous week'}
+                    onClick={() => navigatePeriod(-1)}
+                  >
+                    <IconChevronLeft />
+                  </button>
+                  <span className="exp-month-label">{periodLabel}</span>
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    aria-label={calendarView === 'month' ? 'Next month' : 'Next week'}
+                    onClick={() => navigatePeriod(1)}
+                  >
+                    <IconChevronRight />
+                  </button>
+                </div>
                 <button
                   type="button"
                   className="btn-quiet"
-                  aria-label="Previous month"
-                  onClick={() => setMonth((m) => shiftMonthKey(m, -1))}
+                  onClick={() => setSelectedDate(todayIso)}
                 >
-                  <IconChevronLeft />
+                  Today
                 </button>
-                <span className="exp-month-label">{formatMonthLabel(month)}</span>
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  aria-label="Next month"
-                  onClick={() => setMonth((m) => shiftMonthKey(m, 1))}
-                >
-                  <IconChevronRight />
-                </button>
-              </div>
+              </>
             )}
-            <button ref={addBtnRef} className="btn" type="button" onClick={openCreateExpense}>
+            <button
+              ref={addBtnRef}
+              className="btn"
+              type="button"
+              onClick={() => openCreateExpense(section === 'expenses' ? selectedDate : todayIso)}
+            >
               <IconPlus /> Add expense
             </button>
           </div>
@@ -875,7 +985,328 @@ export default function ExpensesPage() {
 
       {notice && <Notice>{notice}</Notice>}
       {actionError && !draft && !quickModal && <ErrorBlock message={actionError} />}
-      {summaryError && <ErrorBlock message={summaryError} />}
+      <Tabs
+        label="Expense sections"
+        value={section}
+        options={SECTION_OPTIONS}
+        onChange={changeSection}
+        className="exp-section-tabs"
+      />
+
+      {section === 'expenses' && (
+        <>
+          <section className="panel exp-calendar-panel" aria-labelledby="exp-calendar-heading">
+            <div className="exp-calendar-toolbar">
+              <h2 id="exp-calendar-heading" className="serif">
+                Spending calendar
+              </h2>
+              <div className="exp-filters">
+                <input
+                  type="search"
+                  className="input"
+                  placeholder="Search label or note"
+                  aria-label="Search expenses"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                <select
+                  className="input"
+                  aria-label="Filter by category"
+                  value={filterCategoryId}
+                  onChange={(event) => setFilterCategoryId(event.target.value)}
+                >
+                  <option value="">All categories</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="input"
+                  aria-label="Filter by bucket"
+                  value={filterBucket}
+                  onChange={(event) => setFilterBucket(event.target.value)}
+                >
+                  <option value="">All buckets</option>
+                  {EXPENSE_BUCKET_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="input"
+                  aria-label="Filter by payment method"
+                  value={filterPayment}
+                  onChange={(event) => setFilterPayment(event.target.value)}
+                >
+                  <option value="">All payments</option>
+                  {EXPENSE_PAYMENT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {loadingCalendarTotals && <Loading label="Loading calendar totals…" />}
+            {calendarTotalsError && (
+              <ErrorBlock message={calendarTotalsError} onRetry={reloadCalendarTotals} />
+            )}
+
+            <div className="exp-calendar-grid-wrap">
+              <table className="exp-calendar-grid" aria-label="Expense calendar">
+                <thead>
+                  <tr>
+                    {WEEKDAY_LABELS.map((day) => (
+                      <th key={day.short} scope="col">
+                        <span aria-hidden="true">{day.short}</span>
+                        <span className="sr-only">{day.long}</span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {calendarWeeks.map((week, weekIndex) => (
+                    <tr key={`${calendarRange.date_from}-week-${weekIndex}`}>
+                      {week.map((dateIso) => {
+                        const inDisplayedMonth = dateIso.slice(0, 7) === calendarRange.monthKey;
+                        const isSelected = dateIso === selectedDate;
+                        const isToday = dateIso === todayIso;
+                        const dayTotal = calendarTotalsMap.get(dateIso);
+                        const hasTotal = calendarTotalsReady && dayTotal != null && dayTotal > 0;
+                        const totalText =
+                          calendarTotalsReady
+                            ? dayTotal != null && dayTotal > 0
+                              ? `${formatInr(dayTotal)} spent`
+                              : 'no spending'
+                            : 'total unavailable';
+                        const dayLabel = `${formatExpenseCalendarDate(dateIso)}, ${totalText}${
+                          isToday ? ', today' : ''
+                        }`;
+                        return (
+                          <td key={dateIso}>
+                            <button
+                              type="button"
+                              data-date={dateIso}
+                              className={`exp-calendar-day${
+                                isSelected ? ' is-selected' : ''
+                              }${isToday ? ' is-today' : ''}${
+                                !inDisplayedMonth ? ' is-outside' : ''
+                              }`}
+                              aria-pressed={isSelected}
+                              aria-current={isToday ? 'date' : undefined}
+                              aria-label={dayLabel}
+                              onClick={() => setSelectedDate(dateIso)}
+                              onKeyDown={handleCalendarKeyDown}
+                            >
+                              <span className="exp-calendar-day-num" aria-hidden="true">
+                                {Number(dateIso.slice(8, 10))}
+                              </span>
+                              {hasTotal && (
+                                <span className="exp-calendar-day-total" aria-hidden="true">
+                                  {formatCompactInr(dayTotal)}
+                                </span>
+                              )}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {calendarTotalsReady && !calendarHasSpending && (
+              <p className="muted exp-calendar-empty-note">
+                No spending recorded in this period yet.
+              </p>
+            )}
+          </section>
+
+          <section className="panel exp-day-panel" id="expense-entries" aria-labelledby="exp-day-heading">
+            <div className="exp-day-head">
+              <div>
+                <p className="exp-day-kicker">Selected day</p>
+                <h2 id="exp-day-heading" className="serif">
+                  {formatExpenseCalendarDate(selectedDate)}
+                </h2>
+                <p className="muted exp-day-total">
+                  {loadingCalendarTotals
+                    ? 'Loading total…'
+                    : calendarTotalsError
+                      ? 'Total unavailable'
+                      : `${formatInr(selectedDayTotal)} spent`}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                aria-label={`Add expense for ${formatShortDate(selectedDate)}`}
+                onClick={() => openCreateExpense(selectedDate)}
+              >
+                <IconPlus /> Add expense
+              </button>
+            </div>
+
+            {calendarEntriesError && (
+              <ErrorBlock
+                message={calendarEntriesError}
+                onRetry={() => void loadCalendarEntries(null)}
+              />
+            )}
+
+            {loadingCalendarEntries ? (
+              <Loading label="Loading day entries…" />
+            ) : calendarEntries.length === 0 && !calendarEntriesError ? (
+              <EmptyState
+                title="No expenses on this day"
+                action={{
+                  label: 'Add expense',
+                  onClick: () => openCreateExpense(selectedDate),
+                }}
+              >
+                <p>
+                  Add a spend for {formatShortDate(selectedDate)} or choose another day on the
+                  calendar.
+                </p>
+              </EmptyState>
+            ) : calendarEntries.length > 0 ? (
+              <>
+                <ul className="exp-day-list" aria-label="Day entries">
+                  {calendarEntries.map((entry) => {
+                    if (entry.kind === 'loan_payment') {
+                      return (
+                        <li
+                          key={`loan-payment-${entry.id}`}
+                          className="exp-day-row exp-day-row-loan"
+                        >
+                          <div className="exp-day-main">
+                            <div className="exp-day-top">
+                              {entry.loan_id != null ? (
+                                <Link
+                                  to={`/loans/${entry.loan_id}`}
+                                  className="exp-day-label"
+                                >
+                                  {entry.label}
+                                </Link>
+                              ) : (
+                                <span className="exp-day-label">{entry.label}</span>
+                              )}
+                              <span className="tag exp-loan-tag">Loan payment</span>
+                            </div>
+                            <div className="exp-day-meta muted">
+                              Paid on {formatShortDate(entry.on)}
+                              {entry.note ? ` · ${entry.note}` : ''}
+                            </div>
+                          </div>
+                          <div className="exp-day-end">
+                            <strong>{formatInr(entry.amount_paise)}</strong>
+                            {entry.loan_id != null && (
+                              <Link to={`/loans/${entry.loan_id}`} className="btn-link">
+                                View loan
+                              </Link>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    }
+                    const cat =
+                      entry.category_id != null ? categoryMap.get(entry.category_id) : null;
+                    const card =
+                      entry.credit_card_id != null ? cardMap.get(entry.credit_card_id) : null;
+                    const methodLabel = entry.payment_method
+                      ? (PAYMENT_METHOD_LABELS[
+                          entry.payment_method as ExpensePaymentMethod
+                        ] ?? entry.payment_method)
+                      : '—';
+                    return (
+                      <li key={`expense-${entry.id}`} className="exp-day-row">
+                        <div className="exp-day-main">
+                          <div className="exp-day-top">
+                            <span className="exp-day-label">{entry.label}</span>
+                            {cat ? (
+                              <span className="pill">{cat.name}</span>
+                            ) : (
+                              <span className="muted">Uncategorized</span>
+                            )}
+                          </div>
+                          <div className="exp-day-meta muted">
+                            {methodLabel}
+                            {card ? ` · ${card.name}` : ''}
+                            {entry.owner ? ` · ${entry.owner}` : ''}
+                            {entry.note ? ` · ${entry.note}` : ''}
+                          </div>
+                        </div>
+                        <div className="exp-day-end">
+                          <strong>{formatInr(entry.amount_paise)}</strong>
+                          <div className="exp-row-actions">
+                            <button
+                              type="button"
+                              className="btn-quiet exp-icon-btn"
+                              aria-label={`Edit ${entry.label}`}
+                              onClick={() => openEditExpense(entry)}
+                            >
+                              <IconEdit />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-quiet exp-icon-btn is-danger"
+                              aria-label={`Remove ${entry.label}`}
+                              onClick={() => {
+                                setActionError(null);
+                                setRemoveTarget(entry);
+                              }}
+                            >
+                              <IconTrash />
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {calendarEntriesNextCursor && (
+                  <div className="exp-load-more">
+                    <button
+                      type="button"
+                      className="btn-quiet"
+                      disabled={loadingMoreCalendarEntries}
+                      onClick={() => void loadCalendarEntries(calendarEntriesNextCursor)}
+                    >
+                      {loadingMoreCalendarEntries ? 'Loading…' : 'Load more'}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : null}
+          </section>
+        </>
+      )}
+
+      {section === 'reports' && (
+        <div id="expense-reports">
+          {loadingSummary ? (
+            <Loading label="Loading reports…" />
+          ) : summaryError ? (
+            <>
+              <ErrorBlock message={summaryError} />
+              <button type="button" className="btn-quiet" onClick={reloadSummary}>Retry reports</button>
+            </>
+          ) : null}
+          {(loadingSummary || summaryError) && (
+            <div className="exp-report-actions" aria-label="Ledger actions">
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('income')}>Manage income</button>
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('loan')}>Add loan payment</button>
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('investment')}>Add investment</button>
+              <button type="button" className="btn-quiet" onClick={() => openQuickModal('insurance')}>Record premium</button>
+              <Link to="/settings#expense-categories" className="btn-link">Manage categories</Link>
+            </div>
+          )}
+          {!loadingSummary && !summaryError && summary && (
+            <>
 
       {/* 5 Money Flow StatCards */}
       <div className="exp-stats">
@@ -972,7 +1403,7 @@ export default function ExpensesPage() {
                 + Record premium
               </button>
               {totalExcluded > 0 ? (
-                <> · Excluded from Spent (already tracked): {formatInr(totalExcluded)}</>
+                <> · Excluded from Spent: {formatInr(totalExcluded)}</>
               ) : null}
             </p>
           </div>
@@ -980,6 +1411,14 @@ export default function ExpensesPage() {
             Manage categories
           </Link>
         </div>
+        <p className="muted exp-report-sources">
+          Income comes from income records. Spent includes Needs and Wants expenses (including
+          uncategorized expenses). Loan repayments come from recorded payments up to today;
+          investments and insurance come from their respective ledgers. Loan, investment and
+          excluded expense categories are excluded from Spent. Recorded credit-card purchases count
+          as expenses; paying a card bill does not automatically create an expense. If entered
+          manually, categorize the bill payment as excluded to avoid counting it twice.
+        </p>
 
         {flowSegments.length > 0 ? (
           <>
@@ -1033,6 +1472,7 @@ export default function ExpensesPage() {
                 onSegmentAction={(seg) => {
                   const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
                   setFilterCategoryId((prev) => (prev === id ? '' : id));
+                  changeSection('expenses');
                 }}
               />
               <ul className="exp-donut-legend">
@@ -1048,6 +1488,7 @@ export default function ExpensesPage() {
                       onClick={() => {
                         const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
                         setFilterCategoryId((prev) => (prev === id ? '' : id));
+                        changeSection('expenses');
                       }}
                     >
                       <span
@@ -1099,200 +1540,10 @@ export default function ExpensesPage() {
           )}
         </section>
       </div>
-
-      {/* Recent expenses table */}
-      <section className="panel">
-        <div className="exp-table-head">
-          <h2 className="serif">Recent expenses</h2>
-          <div className="exp-filters">
-            <input
-              type="search"
-              className="input"
-              placeholder="Search label or note"
-              aria-label="Search expenses"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <select
-              className="input"
-              aria-label="Filter by category"
-              value={filterCategoryId}
-              onChange={(event) => setFilterCategoryId(event.target.value)}
-            >
-              <option value="">All categories</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-            <select
-              className="input"
-              aria-label="Filter by bucket"
-              value={filterBucket}
-              onChange={(event) => setFilterBucket(event.target.value)}
-            >
-              <option value="">All buckets</option>
-              {EXPENSE_BUCKET_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <select
-              className="input"
-              aria-label="Filter by payment method"
-              value={filterPayment}
-              onChange={(event) => setFilterPayment(event.target.value)}
-            >
-              <option value="">All payments</option>
-              {EXPENSE_PAYMENT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+            </>
+          )}
         </div>
-
-        {loanPaymentsError && !listError && <ErrorBlock message={loanPaymentsError} />}
-
-        {loadingList || (loadingLoanPayments && combinedRows.length === 0) ? (
-          <Loading label="Loading expenses…" />
-        ) : listError ? (
-          <ErrorBlock message={listError} />
-        ) : combinedRows.length === 0 ? (
-          <EmptyState
-            title="No expenses match"
-            action={{ label: 'Add expense', onClick: openCreateExpense }}
-          >
-            <p>Add an expense or adjust your filters.</p>
-          </EmptyState>
-        ) : (
-          <>
-            <div className="table-scroll" role="region" aria-label="Recent expenses" tabIndex={0}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Label</th>
-                    <th>Category</th>
-                    <th>Payment</th>
-                    <th className="num">Amount</th>
-                    <th className="cell-action" aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {combinedRows.map((row) => {
-                    if (row.kind === 'loan_payment') {
-                      return (
-                        <tr key={`loan-payment-${row.loanId}-${row.id}`}>
-                          <td className="exp-nowrap">{formatShortDate(row.on)}</td>
-                          <td>
-                            <div>
-                              <Link to={`/loans/${row.loanId}`}>{row.loanName}</Link>
-                            </div>
-                            {(row.is_prepayment || row.note) && (
-                              <div className="muted exp-note">
-                                {row.is_prepayment ? 'Prepayment' : ''}
-                                {row.is_prepayment && row.note ? ' · ' : ''}
-                                {row.note ?? ''}
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            <span className="pill">Loan</span>
-                          </td>
-                          <td>
-                            <span>{row.mode || 'Loan payment'}</span>
-                          </td>
-                          <td className="num exp-nowrap">
-                            <strong>{formatInr(row.amount_paise)}</strong>
-                          </td>
-                          <td className="cell-action exp-nowrap">
-                            <div className="exp-row-actions">
-                              <Link to={`/loans/${row.loanId}`} className="btn-link">
-                                View loan
-                              </Link>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    }
-                    const expense = row.expense;
-                    const cat =
-                      expense.category_id != null ? categoryMap.get(expense.category_id) : null;
-                    const card =
-                      expense.credit_card_id != null ? cardMap.get(expense.credit_card_id) : null;
-                    const methodLabel =
-                      PAYMENT_METHOD_LABELS[expense.payment_method] ?? expense.payment_method;
-                    return (
-                      <tr key={`expense-${expense.id}`}>
-                        <td className="exp-nowrap">{formatShortDate(expense.on)}</td>
-                        <td>
-                          <div>{expense.label}</div>
-                          {expense.note && <div className="muted exp-note">{expense.note}</div>}
-                        </td>
-                        <td>
-                          {cat ? (
-                            <span className="pill">{cat.name}</span>
-                          ) : (
-                            <span className="muted">Uncategorized</span>
-                          )}
-                        </td>
-                        <td>
-                          <span>{methodLabel}</span>
-                          {card ? (
-                            <span className="muted"> · {card.name}</span>
-                          ) : null}
-                        </td>
-                        <td className="num exp-nowrap">
-                          <strong>{formatInr(expense.amount_paise)}</strong>
-                        </td>
-                        <td className="cell-action exp-nowrap">
-                          <div className="exp-row-actions">
-                            <button
-                              type="button"
-                              className="btn-quiet exp-icon-btn"
-                              aria-label={`Edit ${expense.label}`}
-                              onClick={() => openEditExpense(expense)}
-                            >
-                              <IconEdit />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-quiet exp-icon-btn is-danger"
-                              aria-label={`Remove ${expense.label}`}
-                              onClick={() => {
-                                setActionError(null);
-                                setRemoveTarget(expense);
-                              }}
-                            >
-                              <IconTrash />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {nextCursor && (
-              <div className="exp-load-more">
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  disabled={loadingMore}
-                  onClick={() => void loadExpensesPage(nextCursor)}
-                >
-                  {loadingMore ? 'Loading…' : 'Load more'}
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </section>
+      )}
 
       {/* Add / Edit Expense FormSheet */}
       <FormSheet
@@ -1343,7 +1594,9 @@ export default function ExpensesPage() {
             <Field label="Category" htmlFor="exp-category">
               <ExpenseCategoryPicker
                 id="exp-category"
-                categories={categories}
+                categories={categories.filter(
+                  (cat) => cat.bucket !== 'loan' || String(cat.id) === draft.category_id,
+                )}
                 value={draft.category_id}
                 onChange={(categoryId) => setDraft({ ...draft, category_id: categoryId })}
                 onCategoryCreated={handleCategoryCreated}

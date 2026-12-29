@@ -1362,6 +1362,7 @@ async def _apply_row(
                 note=prepared["note"],
                 source="import",
                 external_ref=dedupe_ref,
+                allow_loan_category=True,
                 commit=False,
                 audit=False,
             )

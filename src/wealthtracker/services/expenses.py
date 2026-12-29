@@ -248,7 +248,16 @@ async def update_category(
         row.name = cleaned_name
 
     if bucket is not _UNSET:
-        row.bucket = _validate_bucket(bucket)
+        next_bucket = _validate_bucket(bucket)
+        if next_bucket == "loan" and row.bucket != "loan":
+            has_expenses = await session.scalar(
+                select(Expense.id).where(
+                    Expense.household_id == household_id, Expense.category_id == row.id
+                ).limit(1)
+            )
+            if has_expenses is not None:
+                raise DomainError("A category containing expenses cannot be changed to Loan")
+        row.bucket = next_bucket
 
     if color is not _UNSET:
         row.color = _clean_optional_text(color, max_length=16, field="color")
@@ -295,16 +304,19 @@ async def _validate_expense_refs(
     category_id: int | None,
     asset_id: int | None,
     credit_card_id: int | None,
+    allow_loan_category: bool = False,
 ) -> None:
     if category_id is not None:
-        cat_ok = await session.scalar(
-            select(ExpenseCategory.id).where(
+        category = await session.scalar(
+            select(ExpenseCategory).where(
                 ExpenseCategory.id == category_id,
                 ExpenseCategory.household_id == household_id,
             )
         )
-        if cat_ok is None:
+        if category is None:
             raise NotFoundError("Expense category not found")
+        if category.bucket == "loan" and not allow_loan_category:
+            raise DomainError("Loan expenses must be recorded as payments on the Loans tab")
 
     if asset_id is not None:
         asset_ok = await session.scalar(
@@ -547,6 +559,7 @@ async def create_expense(
     external_ref: str | None = None,
     commit: bool = True,
     audit: bool = True,
+    allow_loan_category: bool = False,
 ) -> Expense:
     cleaned_label = label.strip()
     if not cleaned_label:
@@ -567,6 +580,7 @@ async def create_expense(
         category_id=category_id,
         asset_id=asset_id,
         credit_card_id=credit_card_id,
+        allow_loan_category=allow_loan_category,
     )
 
     if clean_ref is not None:
@@ -700,6 +714,11 @@ async def update_expense(
         category_id=None if category_id is _UNSET else category_id,
         asset_id=None if asset_id is _UNSET else asset_id,
         credit_card_id=None if credit_card_id is _UNSET else credit_card_id,
+        allow_loan_category=(
+            category_id is not _UNSET
+            and category_id is not None
+            and row.category_id == category_id
+        ),
     )
 
     next_owner = (

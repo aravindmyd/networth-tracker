@@ -81,6 +81,206 @@ export function formatMonthLabel(monthKey: string): string {
   return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(date);
 }
 
+export type ExpenseCalendarView = 'month' | 'week';
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MONTH_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+function parseIsoDateParts(iso: string): [number, number, number] | null {
+  const match = ISO_DATE.exec(iso);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return [year, month, day];
+}
+
+function isoFromUtc(date: Date): string {
+  const year = String(date.getUTCFullYear()).padStart(4, '0');
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/** Add whole days to an ISO date without local-timezone drift. */
+export function addDaysIso(iso: string, delta: number): string {
+  const parts = parseIsoDateParts(iso);
+  if (!parts) return iso;
+  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + delta));
+  return isoFromUtc(date);
+}
+
+/** Shift an ISO date by months, clamping the day to the target month's last day. */
+export function addMonthsClampedIso(iso: string, delta: number): string {
+  const parts = parseIsoDateParts(iso);
+  if (!parts) return iso;
+  const [year, month, day] = parts;
+  const totalMonths = year * 12 + (month - 1) + delta;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, lastDay);
+  const target = new Date(Date.UTC(targetYear, targetMonthIndex, clampedDay));
+  return isoFromUtc(target);
+}
+
+/** Monday that starts the week containing an ISO date. */
+export function startOfWeekIso(iso: string): string {
+  const parts = parseIsoDateParts(iso);
+  if (!parts) return iso;
+  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const offset = (date.getUTCDay() + 6) % 7;
+  return addDaysIso(iso, -offset);
+}
+
+/** Seven ISO dates (Monday through Sunday) for the week containing an ISO date. */
+export function weekDatesIso(iso: string): string[] {
+  const start = startOfWeekIso(iso);
+  if (!parseIsoDateParts(start)) return [];
+  return Array.from({ length: 7 }, (_, index) => addDaysIso(start, index));
+}
+
+/** Full Monday-start calendar rows covering an entire YYYY-MM month. */
+export function monthCalendarDatesIso(monthKey: string): string[] {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return [];
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return [];
+  const firstIso = `${match[1]}-${match[2]}-01`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const lastIso = `${match[1]}-${match[2]}-${String(lastDay).padStart(2, '0')}`;
+  const dates: string[] = [];
+  let cursor = startOfWeekIso(firstIso);
+  while (cursor <= lastIso) {
+    dates.push(cursor);
+    cursor = addDaysIso(cursor, 1);
+  }
+  while (dates.length % 7 !== 0) {
+    dates.push(cursor);
+    cursor = addDaysIso(cursor, 1);
+  }
+  return dates;
+}
+
+export interface ExpenseCalendarRange {
+  dates: string[];
+  date_from: string;
+  date_to: string;
+  monthKey: string;
+}
+
+/** Displayed calendar dates and inclusive API bounds for the active view. */
+export function buildExpenseCalendarRange(
+  view: ExpenseCalendarView,
+  anchorIso: string,
+): ExpenseCalendarRange {
+  const monthKey = anchorIso.slice(0, 7);
+  const dates =
+    view === 'week' ? weekDatesIso(anchorIso) : monthCalendarDatesIso(monthKey);
+  return {
+    dates,
+    date_from: dates[0] ?? anchorIso,
+    date_to: dates[dates.length - 1] ?? anchorIso,
+    monthKey,
+  };
+}
+
+/** Navigate the calendar anchor: weeks shift by 7 days, months clamp to month-end. */
+export function shiftExpenseCalendarAnchor(
+  view: ExpenseCalendarView,
+  anchorIso: string,
+  delta: number,
+): string {
+  return view === 'week'
+    ? addDaysIso(anchorIso, delta * 7)
+    : addMonthsClampedIso(anchorIso, delta);
+}
+
+/** Accessible period label for the month or week toolbar. */
+export function formatExpenseCalendarPeriodLabel(
+  view: ExpenseCalendarView,
+  anchorIso: string,
+): string {
+  if (view === 'month') return formatMonthLabel(anchorIso.slice(0, 7));
+  const dates = weekDatesIso(anchorIso);
+  if (dates.length === 0) return anchorIso;
+  const first = parseIsoDateParts(dates[0]);
+  const last = parseIsoDateParts(dates[dates.length - 1]);
+  if (!first || !last) return anchorIso;
+  const [firstYear, firstMonth, firstDay] = first;
+  const [lastYear, lastMonth, lastDay] = last;
+  if (firstYear === lastYear && firstMonth === lastMonth) {
+    return `${firstDay} - ${lastDay} ${MONTH_SHORT[firstMonth - 1]} ${firstYear}`;
+  }
+  if (firstYear === lastYear) {
+    return `${firstDay} ${MONTH_SHORT[firstMonth - 1]} - ${lastDay} ${MONTH_SHORT[lastMonth - 1]} ${firstYear}`;
+  }
+  return `${firstDay} ${MONTH_SHORT[firstMonth - 1]} ${firstYear} - ${lastDay} ${MONTH_SHORT[lastMonth - 1]} ${lastYear}`;
+}
+
+/** Long accessible heading for the selected day, e.g. "Tuesday, 29 December 2026". */
+export function formatExpenseCalendarDate(iso: string): string {
+  const parts = parseIsoDateParts(iso);
+  if (!parts) return iso;
+  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12));
+  return new Intl.DateTimeFormat('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
+}
+
+function compactNumber(value: number): string {
+  const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+/** Compact Indian rupee label for tight calendar cells, e.g. "₹1.2k" or "₹1.2L". */
+export function formatCompactInr(paise: number): string {
+  if (!Number.isFinite(paise) || paise === 0) return '₹0';
+  const sign = paise < 0 ? '-' : '';
+  const rupees = Math.round(Math.abs(paise) / 100);
+  if (rupees >= 1_00_00_000) return `${sign}₹${compactNumber(rupees / 1_00_00_000)}Cr`;
+  if (rupees >= 1_00_000) return `${sign}₹${compactNumber(rupees / 1_00_000)}L`;
+  if (rupees >= 1_000) return `${sign}₹${compactNumber(rupees / 1_000)}k`;
+  return `${sign}₹${rupees}`;
+}
+
+/** Convert sparse API day totals into a lookup map keyed by YYYY-MM-DD. */
+export function buildCalendarTotalsMap(
+  days: readonly { on: string; total_paise: number }[],
+): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const day of days) {
+    totals.set(day.on, (totals.get(day.on) ?? 0) + day.total_paise);
+  }
+  return totals;
+}
+
 export function formatPctOfIncome(pct: number | null | undefined): string {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return '—';
   return `${Math.abs(pct).toFixed(1)}% of income`;
