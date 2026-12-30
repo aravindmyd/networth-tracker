@@ -2641,3 +2641,74 @@ for (const viewport of [
     await afterClearDialog.getByRole('button', { name: 'Cancel' }).click();
   });
 }
+
+test('remembers custom Paid via app names in Credit cards dropdown', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const suffix = uniqueSuffix();
+  const cardAName = `PaidVia A ${suffix}`;
+  const cardBName = `PaidVia B ${suffix}`;
+  const customApp = `CheQ Custom ${suffix}`;
+
+  await createCard(page, {
+    name: cardAName,
+    issuer: 'HDFC Bank',
+    due_day: 20,
+    owner: E2E_NAME,
+  });
+  await createCard(page, {
+    name: cardBName,
+    issuer: 'Axis Bank',
+    due_day: 25,
+    owner: E2E_NAME,
+  });
+
+  await page.goto('/credit-cards');
+  const billsRegion = page.getByRole('region', { name: 'Monthly credit card bills' });
+  await expect(billsRegion).toBeVisible();
+
+  // Enter bill for Card A with a custom Paid via app via Other.
+  await billsRegion.locator('tbody tr').filter({ hasText: cardAName })
+    .getByRole('button', { name: 'Enter bill' }).click();
+
+  const billDialogA = page.getByRole('dialog', { name: `Enter bill: ${cardAName}` });
+  await expect(billDialogA).toBeVisible();
+  await billDialogA.locator('#bill-statement-amount').fill('1500');
+  await billDialogA.locator('#bill-paid-via').selectOption('__other__');
+  await billDialogA.locator('#bill-paid-via-custom').fill(customApp);
+  await billDialogA.getByRole('button', { name: 'Save bill' }).click();
+  await expect(billDialogA).toBeHidden();
+
+  // Open Enter bill for Card B: the saved custom app is immediately listed in the dropdown.
+  await billsRegion.locator('tbody tr').filter({ hasText: cardBName })
+    .getByRole('button', { name: 'Enter bill' }).click();
+
+  const billDialogB = page.getByRole('dialog', { name: `Enter bill: ${cardBName}` });
+  await expect(billDialogB).toBeVisible();
+  await expect(billDialogB.locator(`#bill-paid-via option[value="${customApp}"]`)).toHaveCount(1);
+  await billDialogB.locator('#bill-paid-via').selectOption(customApp);
+  await expect(billDialogB.locator('#bill-paid-via')).toHaveValue(customApp);
+  await expect(billDialogB.locator('#bill-paid-via-custom')).toHaveCount(0);
+  await billDialogB.getByRole('button', { name: 'Cancel' }).click();
+  await expect(billDialogB).toBeHidden();
+
+  // Mark paid modal for Card A selects the saved custom app directly.
+  await billsRegion.locator('tbody tr').filter({ hasText: cardAName })
+    .getByRole('button', { name: 'Mark paid' }).click();
+  const payDialogA = page.getByRole('dialog', { name: `Mark paid: ${cardAName}` });
+  await expect(payDialogA).toBeVisible();
+  await expect(payDialogA.locator('#pay-via-app')).toHaveValue(customApp);
+  await expect(payDialogA.locator('#pay-via-app-custom')).toHaveCount(0);
+  await payDialogA.getByRole('button', { name: 'Cancel' }).click();
+  await expect(payDialogA).toBeHidden();
+
+  // Editing Card A's bill selects the custom app directly instead of Other.
+  await billsRegion.locator('tbody tr').filter({ hasText: cardAName })
+    .getByRole('button', { name: `Actions for ${cardAName}` }).click();
+  await page.getByRole('menuitem', { name: 'Edit bill' }).click();
+
+  const editDialogA = page.getByRole('dialog', { name: `Edit bill: ${cardAName}` });
+  await expect(editDialogA).toBeVisible();
+  await expect(editDialogA.locator('#bill-paid-via')).toHaveValue(customApp);
+  await expect(editDialogA.locator('#bill-paid-via-custom')).toHaveCount(0);
+  await editDialogA.getByRole('button', { name: 'Cancel' }).click();
+});

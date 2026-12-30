@@ -9,6 +9,8 @@ import {
   DEFAULT_CARD_COLUMN_VISIBILITY,
   DEFAULT_CREDIT_CARD_STORAGE_KEY,
   OTHER_ISSUER_OPTION,
+  OTHER_PAID_VIA_OPTION,
+  PAID_VIA_APPS,
   billDueUrgency,
   billSortFromOption,
   billSortOptionValue,
@@ -30,6 +32,7 @@ import {
   isValidBillingMonth,
   loadCardColumnVisibility,
   loadDefaultCreditCardId,
+  paidViaAppOptions,
   parseCardColumnVisibility,
   parseDefaultCreditCardId,
   resolveDefaultCreditCardId,
@@ -870,4 +873,38 @@ test('setBillingMonthPart updates month or year safely', () => {
   assert.equal(setBillingMonthPart('2026-12', 'month', '3'), '2026-12');
   assert.equal(setBillingMonthPart('2026-12', 'year', '24'), '2026-12');
   assert.equal(setBillingMonthPart('bad-value', 'month', '03'), 'bad-value');
+});
+
+test('paidViaAppOptions preserves presets, appends sorted unique custom apps, and ignores blanks/Other', () => {
+  const options = paidViaAppOptions([
+    { paid_via_app: 'CRED' },
+    { paid_via_app: 'cred' },
+    { paid_via_app: '  CheQ Custom  ' },
+    { paid_via_app: 'bank app' },
+    { paid_via_app: '   ' },
+    { paid_via_app: '' },
+    { paid_via_app: null },
+    { paid_via_app: 'Other' },
+    { paid_via_app: '  other  ' },
+    { paid_via_app: OTHER_PAID_VIA_OPTION },
+    { paid_via_app: 'Amazon Pay' },
+  ]);
+
+  assert.deepEqual(options, [
+    ...PAID_VIA_APPS,
+    'Amazon Pay',
+    'CheQ Custom',
+    'CRED',
+  ]);
+});
+
+test('paidViaAppOptions supports custom preset list and empty bills', () => {
+  assert.deepEqual(paidViaAppOptions([]), [...PAID_VIA_APPS]);
+  assert.deepEqual(
+    paidViaAppOptions(
+      [{ paid_via_app: 'Zeta' }, { paid_via_app: 'alpha' }, { paid_via_app: 'Custom A' }],
+      ['Alpha', 'Beta'],
+    ),
+    ['Alpha', 'Beta', 'Custom A', 'Zeta'],
+  );
 });
