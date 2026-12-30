@@ -9,6 +9,12 @@ import {
   policyDueStatus,
   renewalGroupForDays,
 } from '../src/insurance.ts';
+import {
+  loanTypeLabel,
+  policyCategoryLabel,
+  roleLabel,
+  sourceLabel,
+} from '../src/labels.ts';
 
 const basePolicies = [
   {
@@ -185,4 +191,16 @@ test('groupRenewalReminders groups active due policies into Overdue, Next 7 days
       { label: 'Next 30 days', ids: [3] },
     ],
   );
+});
+
+test('policyCategoryLabel formats term_life and unknown underscored values cleanly', () => {
+  assert.equal(policyCategoryLabel('life'), 'Life');
+  assert.equal(policyCategoryLabel('term_life'), 'Term life');
+  assert.equal(policyCategoryLabel('health'), 'Health');
+  assert.equal(policyCategoryLabel('vehicle'), 'Vehicle');
+  assert.equal(policyCategoryLabel('other'), 'Other');
+  assert.equal(policyCategoryLabel('critical_illness'), 'Critical illness');
+  assert.equal(loanTypeLabel('home_loan'), 'Home loan');
+  assert.equal(sourceLabel('bank_sync'), 'Bank sync');
+  assert.equal(roleLabel('co_owner'), 'Co owner');
 });

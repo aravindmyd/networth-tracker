@@ -1959,7 +1959,8 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
     .getByRole('button', { name: `View ${fullMonth(previousMonth)} bill` })
     .click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(previousMonth));
+  await expect(page.getByRole('combobox', { name: 'Billing month' })).toHaveValue(previousMonth.slice(5, 7));
+  await expect(page.getByRole('combobox', { name: 'Billing year' })).toHaveValue(previousMonth.slice(0, 4));
   const selectedMonthTrigger = table
     .locator('tbody tr')
     .filter({ hasText: cardName })
@@ -1968,7 +1969,8 @@ test('stats modal has tabs, history, details, focus, keyboard and mobile layout'
   await expect(selectedMonthTrigger).toBeVisible();
   await expect(selectedMonthTrigger).toBeFocused();
   await page.getByRole('button', { name: 'Next month' }).click();
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(billingMonth));
+  await expect(page.getByRole('combobox', { name: 'Billing month' })).toHaveValue(billingMonth.slice(5, 7));
+  await expect(page.getByRole('combobox', { name: 'Billing year' })).toHaveValue(billingMonth.slice(0, 4));
 
   // Keyboard tabs: roving tabindex, arrow/Home/End and tab scroll reset.
   await statsButton.click();
@@ -2239,12 +2241,14 @@ test('closed cards stay visible in prior billing months and hide from closure mo
   await page.reload();
   const billsTable = page.getByRole('region', { name: 'Monthly credit card bills' });
   // Hidden in the closure month (current month).
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
+  await expect(page.getByRole('combobox', { name: 'Billing month' })).toHaveValue(currentMonth.slice(5, 7));
+  await expect(page.getByRole('combobox', { name: 'Billing year' })).toHaveValue(currentMonth.slice(0, 4));
   await expect(billsTable.getByText(cardName)).toHaveCount(0);
 
   // Visible in the month strictly prior to closure even with no bill entered.
   await page.getByRole('button', { name: 'Previous month' }).click();
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(previousMonth));
+  await expect(page.getByRole('combobox', { name: 'Billing month' })).toHaveValue(previousMonth.slice(5, 7));
+  await expect(page.getByRole('combobox', { name: 'Billing year' })).toHaveValue(previousMonth.slice(0, 4));
   await expect(billsTable.getByText(cardName)).toBeVisible();
 
   // Still listed under the Closed tab.
@@ -2273,23 +2277,29 @@ test('month and year dropdowns jump directly with Prev/Next and Current month fo
 
   await expect(monthSelect).toBeVisible();
   await expect(yearSelect).toBeVisible();
+  await expect(page.locator('.cc-month-label')).toHaveCount(0);
   await expect(monthSelect).toHaveValue(currentMonthPart);
   await expect(yearSelect).toHaveValue(currentYear);
   await expect(currentBtn).toHaveCount(0);
 
+  const billsHeaders = page.getByRole('region', { name: 'Monthly credit card bills' }).locator('thead th');
+  await expect(billsHeaders.last()).toHaveText('Actions');
+
   await yearSelect.selectOption(targetYear);
   await monthSelect.selectOption(targetMonthPart);
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
+  await expect(monthSelect).toHaveValue(targetMonthPart);
+  await expect(yearSelect).toHaveValue(targetYear);
   await expect(currentBtn).toBeVisible();
   await assertNoHorizontalOverflow(page, 'credit cards desktop month picker');
 
   await prevBtn.click();
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(prevMonth));
+  await expect(monthSelect).toHaveValue(prevMonth.slice(5, 7));
+  await expect(yearSelect).toHaveValue(prevMonth.slice(0, 4));
   await nextBtn.click();
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
+  await expect(monthSelect).toHaveValue(targetMonthPart);
+  await expect(yearSelect).toHaveValue(targetYear);
 
   await currentBtn.click();
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
   await expect(monthSelect).toHaveValue(currentMonthPart);
   await expect(yearSelect).toHaveValue(currentYear);
   await expect(monthSelect).toBeFocused();
@@ -2298,14 +2308,18 @@ test('month and year dropdowns jump directly with Prev/Next and Current month fo
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(monthSelect).toBeVisible();
   await expect(yearSelect).toBeVisible();
+  expect((await monthSelect.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  expect((await yearSelect.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  expect((await prevBtn.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
+  expect((await nextBtn.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
   await yearSelect.selectOption(targetYear);
   await monthSelect.selectOption(targetMonthPart);
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(targetMonth));
+  await expect(monthSelect).toHaveValue(targetMonthPart);
+  await expect(yearSelect).toHaveValue(targetYear);
   await expect(currentBtn).toBeVisible();
   await assertNoHorizontalOverflow(page, 'credit cards mobile month picker');
 
   await currentBtn.click();
-  await expect(page.locator('.cc-month-label')).toHaveText(fullMonth(currentMonth));
   await expect(monthSelect).toHaveValue(currentMonthPart);
   await expect(yearSelect).toHaveValue(currentYear);
   await expect(monthSelect).toBeFocused();

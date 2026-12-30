@@ -254,7 +254,7 @@ const LOAN_TYPE_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 export function loanTypeLabel(type: string): string {
-  return lookupLabel(LOAN_TYPE_LABELS, type) ?? titleCase(type);
+  return lookupLabel(LOAN_TYPE_LABELS, type) ?? titleCase(type.replace(/_/g, ' '));
 }
 
 export const POLICY_CATEGORIES: { value: PolicyCategory; label: string }[] = [
@@ -264,12 +264,13 @@ export const POLICY_CATEGORIES: { value: PolicyCategory; label: string }[] = [
   { value: 'other', label: 'Other' },
 ];
 
-const POLICY_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
-  POLICY_CATEGORIES.map((c) => [c.value, c.label]),
-);
+const POLICY_CATEGORY_LABELS: Record<string, string> = {
+  ...Object.fromEntries(POLICY_CATEGORIES.map((c) => [c.value, c.label])),
+  term_life: 'Term life',
+};
 
 export function policyCategoryLabel(category: string): string {
-  return lookupLabel(POLICY_CATEGORY_LABELS, category) ?? titleCase(category);
+  return lookupLabel(POLICY_CATEGORY_LABELS, category) ?? titleCase(category.replace(/_/g, ' '));
 }
 
 export const PREMIUM_FREQUENCIES: { value: PremiumFrequency; label: string }[] = [
@@ -311,7 +312,7 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 
 export function sourceLabel(source: string): string {
-  return lookupLabel(SOURCE_LABELS, source) ?? titleCase(source);
+  return lookupLabel(SOURCE_LABELS, source) ?? titleCase(source.replace(/_/g, ' '));
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -323,7 +324,7 @@ const ROLE_LABELS: Record<string, string> = {
 
 export function roleLabel(role: string | undefined): string {
   if (!role) return '—';
-  return lookupLabel(ROLE_LABELS, role) ?? titleCase(role);
+  return lookupLabel(ROLE_LABELS, role) ?? titleCase(role.replace(/_/g, ' '));
 }
 
 function lookupLabel(labels: Record<string, string>, key: string): string | undefined {

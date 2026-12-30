@@ -1,0 +1,106 @@
+/* Scoped cross-page polish overrides for CreditCards (#406).
+ * Kept separate from theme.css so parallel UI branches merge cleanly.
+ */
+
+.credit-cards-page .cc-month-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.credit-cards-page .cc-month-stepper-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  padding: 0 2px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.credit-cards-page .cc-month-stepper-bar .icon-btn {
+  min-width: 36px;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+}
+
+.credit-cards-page .cc-month-select,
+.credit-cards-page .cc-year-select {
+  width: auto;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background-color: transparent;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.credit-cards-page .cc-month-select:focus-visible,
+.credit-cards-page .cc-year-select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.credit-cards-page .cc-month-select {
+  min-width: 6.75rem;
+}
+
+.credit-cards-page .cc-year-select {
+  min-width: 4.5rem;
+}
+
+.credit-cards-page .cc-current-month-btn {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .credit-cards-page .cc-header-actions {
+    width: 100%;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .credit-cards-page .cc-month-controls {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .credit-cards-page .cc-month-stepper-bar {
+    flex: 1 1 auto;
+    min-height: 40px;
+    justify-content: space-between;
+  }
+
+  .credit-cards-page .cc-month-stepper-bar .icon-btn {
+    min-width: 40px;
+    width: 40px;
+    min-height: 40px;
+    height: 40px;
+  }
+
+  .credit-cards-page .cc-month-select,
+  .credit-cards-page .cc-year-select,
+  .credit-cards-page .cc-current-month-btn {
+    min-height: 40px;
+    height: 40px;
+  }
+
+  .credit-cards-page .cc-month-select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .credit-cards-page .cc-split-chip {
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+}
