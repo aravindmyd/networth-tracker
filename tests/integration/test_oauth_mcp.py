@@ -361,7 +361,42 @@ async def test_dynamic_client_registration_and_validation(client, session):
 
     default_scope = await register_client(client, redirect_uris=["https://agent.example/cb"], scope=None)
     assert default_scope.status_code == 201
-    assert default_scope.json()["scope"] == "wealth:read"
+    assert default_scope.json()["scope"] == "wealth:read wealth:write"
+
+    # A client registered without an explicit scope can request read+write at /oauth/authorize.
+    _, default_challenge = pkce_pair()
+    auth_resp = await client.get(
+        "/oauth/authorize",
+        params=authorization_params(
+            default_scope.json()["client_id"],
+            redirect_uri="https://agent.example/cb",
+            challenge=default_challenge,
+            scope="wealth:read wealth:write",
+        ),
+        follow_redirects=False,
+    )
+    assert auth_resp.status_code == 303
+    assert "error=" not in auth_resp.headers["location"]
+
+    # An explicit read-only client stays restricted to wealth:read.
+    readonly_client = await register_client(
+        client, redirect_uris=["https://ro.example/cb"], scope="wealth:read"
+    )
+    assert readonly_client.status_code == 201
+    assert readonly_client.json()["scope"] == "wealth:read"
+    _, ro_challenge = pkce_pair()
+    ro_auth_resp = await client.get(
+        "/oauth/authorize",
+        params=authorization_params(
+            readonly_client.json()["client_id"],
+            redirect_uri="https://ro.example/cb",
+            challenge=ro_challenge,
+            scope="wealth:read wealth:write",
+        ),
+        follow_redirects=False,
+    )
+    assert ro_auth_resp.status_code == 303
+    assert "error=invalid_scope" in ro_auth_resp.headers["location"]
 
     for bad_redirect in [
         "http://evil.example/callback",

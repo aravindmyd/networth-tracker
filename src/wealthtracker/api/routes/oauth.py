@@ -248,9 +248,13 @@ async def validate_authorization_request(
 
     requested_scopes = parse_scopes(params.get("scope"))
     allowed_scopes = list(client.scopes or [])
-    if not requested_scopes:
-        requested_scopes = list(allowed_scopes)
     supported = supported_scopes(settings)
+    if not requested_scopes:
+        requested_scopes = [
+            scope
+            for scope in [settings.mcp_read_scope]
+            if scope in supported and scope in allowed_scopes
+        ] or list(allowed_scopes)
     if (
         not requested_scopes
         or any(scope not in supported for scope in requested_scopes)
@@ -474,7 +478,7 @@ async def register_client(
         )
 
     supported = supported_scopes(settings)
-    raw_scope = body.get("scope", settings.mcp_read_scope)
+    raw_scope = body.get("scope", scope_string(supported))
     if not isinstance(raw_scope, str):
         return _oauth_error(400, "invalid_client_metadata", "scope must be a string")
     scopes = parse_scopes(raw_scope)

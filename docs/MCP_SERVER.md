@@ -21,7 +21,8 @@ MCP supports OAuth 2.1 (recommended) with a static bearer fallback.
   `GET /.well-known/oauth-authorization-server` advertises the authorization, token,
   dynamic registration and revocation endpoints (`S256` PKCE, public clients).
 - Register a public client with `POST /oauth/register` (validated HTTPS or loopback HTTP
-  redirect URIs; no client secret; read-only default scope). Authorize in a browser via
+  redirect URIs; no client secret; omitting `scope` allows requesting any supported scope,
+  subject to explicit user approval on the consent screen). Authorize in a browser via
   `GET /oauth/authorize` with `code_challenge_method=S256`; sign in and approve on the
   consent screen at `/oauth/consent`. Exchange the single-use code at `POST /oauth/token`
   with the PKCE verifier; refresh tokens rotate on use and reuse revokes the token family.
