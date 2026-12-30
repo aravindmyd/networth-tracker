@@ -56,11 +56,17 @@ for (const viewport of [
     await dialog.getByRole('button', { name: 'Save recurring bill' }).click();
 
     await expect(dialog).toBeHidden();
-    const row = page.getByRole('listitem').filter({ hasText: label });
+    const row =
+      viewport.name === 'desktop'
+        ? page.getByRole('row').filter({ hasText: label })
+        : page.getByRole('listitem').filter({ hasText: label });
     await expect(row).toBeVisible();
     await expect(row).toContainText('Active');
     await expect(row).toContainText('Monthly');
     await expect(row).toContainText('31 Jan 2026');
+    await expect(page.getByText('Active bills', { exact: true })).toBeVisible();
+    await expect(page.getByText('Due soon / overdue', { exact: true })).toBeVisible();
+    await expect(page.getByText('Monthly equivalent', { exact: true })).toBeVisible();
     await assertNoHorizontalOverflow(page, `recurring row (${viewport.name})`);
 
     // Log expense -> creates real expense and advances next_due_date to 28 Feb 2026
@@ -83,14 +89,17 @@ for (const viewport of [
     );
     expect(expenses.items.some((e) => e.label === label && e.on === '2026-01-31')).toBeTruthy();
 
-    // Pause -> Resume
-    await row.getByRole('button', { name: 'Pause' }).click();
+    // Pause -> Resume via ActionMenu
+    await row.getByRole('button', { name: `Actions for ${label}` }).click();
+    await page.getByRole('menuitem', { name: 'Pause' }).click();
     await expect(row).toContainText('Paused');
-    await row.getByRole('button', { name: 'Resume' }).click();
+    await row.getByRole('button', { name: `Actions for ${label}` }).click();
+    await page.getByRole('menuitem', { name: 'Resume' }).click();
     await expect(row).toContainText('Active');
 
-    // Delete permanently via ConfirmPanel
-    await row.getByRole('button', { name: `Delete ${label}` }).click();
+    // Delete permanently via ActionMenu + ConfirmPanel
+    await row.getByRole('button', { name: `Actions for ${label}` }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
     const confirm = page.getByRole('group', { name: `Delete ${label} permanently?` });
     await expect(confirm).toBeVisible();
     await confirm.getByRole('button', { name: 'Delete recurring bill permanently' }).click();

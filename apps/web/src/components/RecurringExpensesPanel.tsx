@@ -26,6 +26,7 @@ import {
 import {
   daysUntil,
   formatInr,
+  formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
   relativeDueLabel,
@@ -37,11 +38,28 @@ import {
   invalidFieldProps,
   type FieldErrors,
 } from '../formErrors';
+import { tableColumnClass } from '../tableLayout';
 import { ConfirmPanel } from './ConfirmPanel';
 import { ExpenseCategoryPicker } from './ExpenseCategoryPicker';
 import { FormErrorSummary, FormSheet } from './FormSheet';
-import { IconEdit, IconPlus, IconTrash } from './icons';
-import { EmptyState, ErrorBlock, Field, Loading, Notice } from './ui';
+import {
+  IconCalendar,
+  IconEdit,
+  IconList,
+  IconPlus,
+  IconTrash,
+  IconWallet,
+} from './icons';
+import {
+  ActionMenu,
+  EmptyState,
+  ErrorBlock,
+  Field,
+  Loading,
+  Notice,
+  StatCard,
+  type MenuAction,
+} from './ui';
 import './RecurringExpenses.css';
 
 type RecurringFieldKey = 'label' | 'amount' | 'day_of_month' | 'next_due_date';
@@ -133,6 +151,13 @@ function dueTone(item: RecurringExpense): 'overdue' | 'soon' | 'normal' {
   return 'normal';
 }
 
+function monthlyEquivalentPaise(item: RecurringExpense): number {
+  if (!item.active) return 0;
+  if (item.cadence === 'quarterly') return Math.round(item.amount_paise / 3);
+  if (item.cadence === 'yearly') return Math.round(item.amount_paise / 12);
+  return item.amount_paise;
+}
+
 export interface RecurringExpensesPanelProps {
   categories: ExpenseCategory[];
   knownCategories: ExpenseCategory[];
@@ -177,6 +202,37 @@ export function RecurringExpensesPanel({
     const currentCardId = draft?.credit_card_id ? Number(draft.credit_card_id) : null;
     return expenseCreditCardOptions(creditCards, currentCardId);
   }, [creditCards, draft?.credit_card_id]);
+
+  const stats = useMemo(() => {
+    let activeCount = 0;
+    let pausedCount = 0;
+    let overdueCount = 0;
+    let dueSoonCount = 0;
+    let monthlyTotalPaise = 0;
+
+    for (const item of items) {
+      if (item.active) {
+        activeCount += 1;
+        monthlyTotalPaise += monthlyEquivalentPaise(item);
+        const days = daysUntil(item.next_due_date);
+        if (days != null) {
+          if (days < 0) overdueCount += 1;
+          else if (days <= 7) dueSoonCount += 1;
+        }
+      } else {
+        pausedCount += 1;
+      }
+    }
+
+    return {
+      activeCount,
+      pausedCount,
+      overdueCount,
+      dueSoonCount,
+      dueAlertCount: overdueCount + dueSoonCount,
+      monthlyTotalPaise,
+    };
+  }, [items]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -333,13 +389,41 @@ export function RecurringExpensesPanel({
     }
   }
 
+  function rowMenuActions(item: RecurringExpense, isBusy: boolean): MenuAction[] {
+    return [
+      {
+        label: 'Edit',
+        icon: <IconEdit size={15} />,
+        disabled: isBusy,
+        onSelect: () => openEdit(item),
+      },
+      {
+        label: item.active ? 'Pause' : 'Resume',
+        disabled: isBusy,
+        onSelect: () => void handleToggleActive(item),
+      },
+      {
+        label: 'Delete',
+        icon: <IconTrash size={15} />,
+        danger: true,
+        disabled: isBusy,
+        onSelect: () => setRemoveTarget(item),
+      },
+    ];
+  }
+
+  const dueHint =
+    stats.overdueCount > 0
+      ? `${stats.overdueCount} overdue`
+      : stats.dueSoonCount > 0
+        ? 'Due in next 7 days'
+        : 'All caught up';
+
   return (
     <section className="rec-panel" aria-labelledby="rec-heading">
       <div className="rec-header">
         <div className="rec-header-copy">
-          <h2 id="rec-heading" className="serif">
-            Recurring bills
-          </h2>
+          <h2 id="rec-heading">Recurring bills</h2>
           <p>
             Track repeat bills and log them as expenses in one click. Logging advances the next due date automatically.
           </p>
@@ -350,7 +434,7 @@ export function RecurringExpensesPanel({
           className="btn"
           onClick={openCreate}
         >
-          <IconPlus /> Add recurring
+          <IconPlus size={16} /> Add recurring
         </button>
       </div>
 
@@ -392,115 +476,268 @@ export function RecurringExpensesPanel({
       {loading ? (
         <Loading label="Loading recurring bills…" />
       ) : loadError ? (
-        <div>
-          <ErrorBlock message={loadError} />
-          <button type="button" className="btn-quiet" onClick={() => void load()}>
-            Retry
-          </button>
-        </div>
+        <ErrorBlock message={loadError} onRetry={() => void load()} />
       ) : items.length === 0 ? (
-        <EmptyState
-          title="No recurring bills yet"
-          action={{ label: 'Add recurring', onClick: openCreate }}
-        >
-          Add rent, internet, utilities, or subscriptions to log them quickly each cycle.
-        </EmptyState>
+        <div className="card empty-card">
+          <EmptyState
+            title="No recurring bills yet"
+            action={{ label: 'Add recurring', onClick: openCreate }}
+          >
+            Add rent, internet, utilities, or subscriptions to log them quickly each cycle.
+          </EmptyState>
+        </div>
       ) : (
-        <div className="rec-list" role="list" aria-label="Recurring bills">
-          {items.map((item) => {
-            const category = item.category_id != null ? categoryById.get(item.category_id) : undefined;
-            const days = daysUntil(item.next_due_date);
-            const tone = dueTone(item);
-            const dueText = item.active && days != null ? relativeDueLabel(days) : null;
-            const isBusy = busyId === item.id;
+        <>
+          <div className="summary-cards summary-cards-3 rec-kpi-strip">
+            <StatCard
+              label="Active bills"
+              value={stats.activeCount}
+              hint={
+                stats.pausedCount > 0
+                  ? `${stats.pausedCount} paused`
+                  : `${items.length} total`
+              }
+              icon={<IconList size={20} />}
+              tone="blue"
+            />
+            <StatCard
+              label="Due soon / overdue"
+              value={stats.dueAlertCount}
+              hint={dueHint}
+              hintTone={stats.overdueCount > 0 ? 'negative' : 'muted'}
+              icon={<IconCalendar size={20} />}
+              tone={
+                stats.overdueCount > 0
+                  ? 'red'
+                  : stats.dueSoonCount > 0
+                    ? 'amber'
+                    : 'neutral'
+              }
+            />
+            <StatCard
+              label="Monthly equivalent"
+              value={formatInrSummary(stats.monthlyTotalPaise)}
+              hint="Normalized from active bills"
+              icon={<IconWallet size={20} />}
+              tone="neutral"
+            />
+          </div>
 
-            return (
-              <article
-                key={item.id}
-                role="listitem"
-                className={`rec-row${item.active ? '' : ' is-paused'}`}
-              >
-                <div className="rec-row-main">
-                  <div className="rec-row-title-line">
-                    <span className="rec-row-label">{item.label}</span>
-                    <span className={`rec-status-pill ${item.active ? 'is-active' : 'is-paused'}`}>
-                      {item.active ? 'Active' : 'Paused'}
-                    </span>
-                  </div>
-                  <div className="rec-row-meta">
-                    <span className="rec-meta-chip">{CADENCE_LABELS[item.cadence]}</span>
-                    {category && (
-                      <span className="rec-meta-chip">
+          <div
+            className="card desktop-only rec-table-card"
+            role="region"
+            aria-label="Recurring bills table"
+            tabIndex={0}
+          >
+            <div className="table-scroll in-card">
+              <table className="data-table rec-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Bill</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Cadence</th>
+                    <th scope="col" className={tableColumnClass('num')}>
+                      Next due
+                    </th>
+                    <th scope="col" className={tableColumnClass('num')}>
+                      Amount
+                    </th>
+                    <th scope="col">Status</th>
+                    <th scope="col" className={tableColumnClass('actions')}>
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item) => {
+                    const category =
+                      item.category_id != null ? categoryById.get(item.category_id) : undefined;
+                    const days = daysUntil(item.next_due_date);
+                    const tone = dueTone(item);
+                    const dueText = item.active && days != null ? relativeDueLabel(days) : null;
+                    const isBusy = busyId === item.id;
+                    const paymentLabel =
+                      PAYMENT_METHOD_LABELS[item.payment_method] ?? item.payment_method;
+                    const metaParts = [item.owner, paymentLabel].filter(Boolean).join(' · ');
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className={item.active ? undefined : 'is-paused'}
+                      >
+                        <td>
+                          <div className="rec-bill-name">{item.label}</div>
+                          <div className="table-secondary-text rec-bill-sub">
+                            {metaParts}
+                            {item.last_logged_on
+                              ? ` · Last logged ${formatShortDate(item.last_logged_on)}`
+                              : ''}
+                          </div>
+                          {item.note && (
+                            <div className="table-secondary-text rec-bill-note">{item.note}</div>
+                          )}
+                        </td>
+                        <td>
+                          {category ? (
+                            <span className="rec-category-cell">
+                              <span
+                                className="rec-cat-dot"
+                                style={{
+                                  background: expenseCategoryColor(category.color, category.id),
+                                }}
+                                aria-hidden="true"
+                              />
+                              <span>{category.name}</span>
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td className="rec-cadence-cell">{CADENCE_LABELS[item.cadence]}</td>
+                        <td className={tableColumnClass('num')}>
+                          <div className="fig rec-due-date">
+                            {formatShortDate(item.next_due_date)}
+                          </div>
+                          {dueText && (
+                            <div
+                              className={`rec-due-rel${
+                                tone === 'overdue'
+                                  ? ' is-overdue'
+                                  : tone === 'soon'
+                                    ? ' is-soon'
+                                    : ''
+                              }`}
+                            >
+                              {dueText}
+                            </div>
+                          )}
+                        </td>
+                        <td className="num fig strong rec-amount-cell">
+                          {formatInr(item.amount_paise)}
+                        </td>
+                        <td>
+                          <span
+                            className={`status-pill ${
+                              item.active ? 'status-active' : 'rec-status-paused'
+                            }`}
+                          >
+                            {item.active ? 'Active' : 'Paused'}
+                          </span>
+                        </td>
+                        <td className="cell-actions">
+                          <button
+                            type="button"
+                            className="btn-outline btn-sm"
+                            disabled={isBusy}
+                            onClick={() => void handleLog(item)}
+                          >
+                            {isBusy ? 'Logging…' : 'Log expense'}
+                          </button>
+                          <ActionMenu
+                            label={`Actions for ${item.label}`}
+                            actions={rowMenuActions(item, isBusy)}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div
+            className="mobile-card-list rec-mobile-list"
+            role="list"
+            aria-label="Recurring bills"
+          >
+            {items.map((item) => {
+              const category =
+                item.category_id != null ? categoryById.get(item.category_id) : undefined;
+              const days = daysUntil(item.next_due_date);
+              const tone = dueTone(item);
+              const dueText = item.active && days != null ? relativeDueLabel(days) : null;
+              const isBusy = busyId === item.id;
+              const paymentLabel =
+                PAYMENT_METHOD_LABELS[item.payment_method] ?? item.payment_method;
+
+              return (
+                <article
+                  key={item.id}
+                  role="listitem"
+                  className={`mobile-card rec-mobile-card${item.active ? '' : ' is-paused'}`}
+                >
+                  <div className="mobile-card-row">
+                    <div className="mobile-card-main">
+                      <div className="rec-mobile-title-line">
+                        <span className="mobile-card-title">{item.label}</span>
                         <span
-                          className="rec-cat-dot"
-                          style={{ background: expenseCategoryColor(category.color, category.id) }}
-                          aria-hidden="true"
-                        />
-                        {category.name}
-                      </span>
-                    )}
-                    {item.owner && <span className="rec-meta-chip">{item.owner}</span>}
-                    <span className="rec-meta-chip">
-                      {PAYMENT_METHOD_LABELS[item.payment_method] ?? item.payment_method}
-                    </span>
-                    <span
-                      className={`rec-due${
-                        tone === 'overdue' ? ' is-overdue' : tone === 'soon' ? ' is-soon' : ''
-                      }`}
-                    >
-                      Due {formatShortDate(item.next_due_date)}
-                      {dueText ? ` · ${dueText}` : ''}
-                    </span>
-                    {item.last_logged_on && (
-                      <span>Last logged {formatShortDate(item.last_logged_on)}</span>
-                    )}
+                          className={`status-pill ${
+                            item.active ? 'status-active' : 'rec-status-paused'
+                          }`}
+                        >
+                          {item.active ? 'Active' : 'Paused'}
+                        </span>
+                      </div>
+                      <div className="mobile-card-meta rec-mobile-meta">
+                        <span>{CADENCE_LABELS[item.cadence]}</span>
+                        {category && (
+                          <span className="rec-category-inline">
+                            <span
+                              className="rec-cat-dot"
+                              style={{
+                                background: expenseCategoryColor(category.color, category.id),
+                              }}
+                              aria-hidden="true"
+                            />
+                            {category.name}
+                          </span>
+                        )}
+                        {item.owner && <span>{item.owner}</span>}
+                        <span>{paymentLabel}</span>
+                      </div>
+                      <div
+                        className={`mobile-card-meta rec-mobile-due${
+                          tone === 'overdue'
+                            ? ' is-overdue'
+                            : tone === 'soon'
+                              ? ' is-soon'
+                              : ''
+                        }`}
+                      >
+                        Due {formatShortDate(item.next_due_date)}
+                        {dueText ? ` · ${dueText}` : ''}
+                      </div>
+                      {item.last_logged_on && (
+                        <div className="mobile-card-meta">
+                          Last logged {formatShortDate(item.last_logged_on)}
+                        </div>
+                      )}
+                      {item.note && <p className="rec-note">{item.note}</p>}
+                    </div>
+                    <div className="mobile-card-side">
+                      <div className="mobile-card-value fig">{formatInr(item.amount_paise)}</div>
+                    </div>
                   </div>
-                  {item.note && <p className="rec-note">{item.note}</p>}
-                </div>
-
-                <div className="rec-row-right">
-                  <span className="rec-amount">{formatInr(item.amount_paise)}</span>
-                  <div className="rec-actions">
+                  <div className="mobile-card-foot rec-mobile-foot">
                     <button
                       type="button"
-                      className="btn"
+                      className="btn-outline btn-sm rec-mobile-log-btn"
                       disabled={isBusy}
                       onClick={() => void handleLog(item)}
                     >
                       {isBusy ? 'Logging…' : 'Log expense'}
                     </button>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      disabled={isBusy}
-                      onClick={() => openEdit(item)}
-                      aria-label={`Edit ${item.label}`}
-                    >
-                      <IconEdit />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      disabled={isBusy}
-                      onClick={() => void handleToggleActive(item)}
-                    >
-                      {item.active ? 'Pause' : 'Resume'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      disabled={isBusy}
-                      onClick={() => setRemoveTarget(item)}
-                      aria-label={`Delete ${item.label}`}
-                    >
-                      <IconTrash />
-                    </button>
+                    <ActionMenu
+                      label={`Actions for ${item.label}`}
+                      actions={rowMenuActions(item, isBusy)}
+                    />
                   </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
       )}
 
       <FormSheet
