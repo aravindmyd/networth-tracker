@@ -1820,7 +1820,7 @@ export default function CreditCardsPage() {
                       </select>
                     </label>
                     <span className="hint cc-default-card-hint">
-                      Pre-selected when adding a credit card expense
+                      Pre-selected in Expenses when payment method is Credit card (you can also change it there).
                     </span>
                   </div>
                   <div className="cc-cards-toolbar desktop-only">

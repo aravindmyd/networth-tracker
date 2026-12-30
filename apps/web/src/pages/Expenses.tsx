@@ -278,6 +278,10 @@ export default function ExpensesPage() {
   const [activeDonutId, setActiveDonutId] = useState<string | null>(null);
   const [breakdownView, setBreakdownView] = useState<CategoryBreakdownView>('donut');
   const [createdCategories, setCreatedCategories] = useState<ExpenseCategory[]>([]);
+  const [defaultCreditCardId, setDefaultCreditCardId] = useState<number | null>(() =>
+    loadDefaultCreditCardId(),
+  );
+  const [defaultCardNotice, setDefaultCardNotice] = useState<string | null>(null);
 
   // Quick ledger modal for Income / Loan / Investment / Insurance
   const [quickModal, setQuickModal] = useState<QuickLedgerModal>(null);
@@ -744,6 +748,7 @@ export default function ExpensesPage() {
     setDraft(null);
     setDraftErrors({});
     setCategoryAutoSelected(false);
+    setDefaultCardNotice(null);
     setActionError(null);
   }
 
@@ -769,6 +774,8 @@ export default function ExpensesPage() {
     setActionError(null);
     setDraftErrors({});
     setNotice(null);
+    setDefaultCardNotice(null);
+    setDefaultCreditCardId(loadDefaultCreditCardId());
     categoryTouchedRef.current = false;
     setCategoryAutoSelected(false);
     addTriggerRef.current = currentAddTrigger();
@@ -779,6 +786,8 @@ export default function ExpensesPage() {
     setActionError(null);
     setDraftErrors({});
     setNotice(null);
+    setDefaultCardNotice(null);
+    setDefaultCreditCardId(loadDefaultCreditCardId());
     categoryTouchedRef.current = true;
     setCategoryAutoSelected(false);
     setDraft(draftFromExpense(expense));
@@ -826,17 +835,45 @@ export default function ExpensesPage() {
     }
   }, [draft, categoryAutoSelected, selectableCategories, recentExpenses]);
 
+  const resolvedDefaultCardId = useMemo(
+    () =>
+      cardsData !== null
+        ? resolveDefaultCreditCardId(cards, defaultCreditCardId)
+        : defaultCreditCardId,
+    [cardsData, cards, defaultCreditCardId],
+  );
+
   function resolveActiveDefaultCardId(): string {
     const saved = loadDefaultCreditCardId();
-    if (saved === null) return '';
+    if (saved === null) {
+      if (defaultCreditCardId !== null) setDefaultCreditCardId(null);
+      return '';
+    }
     const resolved = resolveDefaultCreditCardId(cards, saved);
     if (resolved === null) {
       if (cardsData !== null) {
         saveDefaultCreditCardId(null);
+        setDefaultCreditCardId(null);
       }
       return '';
     }
+    if (defaultCreditCardId !== resolved) {
+      setDefaultCreditCardId(resolved);
+    }
     return String(resolved);
+  }
+
+  function handleSetDefaultCard(card: CreditCard) {
+    if (card.status !== 'active') return;
+    saveDefaultCreditCardId(card.id);
+    setDefaultCreditCardId(card.id);
+    setDefaultCardNotice('Saved as default for new credit card expenses.');
+  }
+
+  function handleClearDefaultCard() {
+    saveDefaultCreditCardId(null);
+    setDefaultCreditCardId(null);
+    setDefaultCardNotice('Default credit card cleared.');
   }
 
   function openReportExpense() {
@@ -2341,6 +2378,7 @@ export default function ExpensesPage() {
                       draft.credit_card_id ||
                       (!draft.id ? resolveActiveDefaultCardId() : '');
                   }
+                  setDefaultCardNotice(null);
                   setDraft({
                     ...draft,
                     payment_method: method,
@@ -2355,27 +2393,78 @@ export default function ExpensesPage() {
                 ))}
               </select>
             </Field>
-            {draft.payment_method === 'credit_card' && (
-              <Field label="Credit card (optional)" htmlFor="exp-card">
-                <select
-                  id="exp-card"
-                  className="input"
-                  value={draft.credit_card_id}
-                  onChange={(event) =>
-                    setDraft({ ...draft, credit_card_id: event.target.value })
-                  }
-                >
-                  <option value="">No specific card</option>
-                  {expenseCreditCardOptions(cards, draft.credit_card_id).map((card) => (
-                    <option key={card.id} value={card.id}>
-                      {card.name}
-                      {card.last4 ? ` · ••${card.last4}` : ''}
-                      {card.status !== 'active' ? ' (closed)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
+            {draft.payment_method === 'credit_card' && (() => {
+              const selectedCard = draft.credit_card_id
+                ? cards.find((card) => String(card.id) === draft.credit_card_id) ?? null
+                : null;
+              const selectedCardIsActive = selectedCard?.status === 'active';
+              const isSelectedDefault =
+                selectedCard !== null &&
+                selectedCardIsActive &&
+                resolvedDefaultCardId === selectedCard.id;
+              return (
+                <Field label="Credit card (optional)" htmlFor="exp-card">
+                  <select
+                    id="exp-card"
+                    className="input"
+                    value={draft.credit_card_id}
+                    onChange={(event) => {
+                      setDefaultCardNotice(null);
+                      setDraft({ ...draft, credit_card_id: event.target.value });
+                    }}
+                  >
+                    <option value="">No specific card</option>
+                    {expenseCreditCardOptions(cards, draft.credit_card_id).map((card) => (
+                      <option key={card.id} value={card.id}>
+                        {card.name}
+                        {card.last4 ? ` · ••${card.last4}` : ''}
+                        {card.status !== 'active' ? ' (closed)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="exp-default-card-row">
+                    {selectedCard !== null && selectedCardIsActive && isSelectedDefault && (
+                      <>
+                        <span className="pill neutral exp-default-card-badge">
+                          Default card for new expenses
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-link exp-default-card-action"
+                          onClick={handleClearDefaultCard}
+                        >
+                          Clear default
+                        </button>
+                      </>
+                    )}
+                    {selectedCard !== null && selectedCardIsActive && !isSelectedDefault && (
+                      <button
+                        type="button"
+                        className="btn-link exp-default-card-action"
+                        onClick={() => handleSetDefaultCard(selectedCard)}
+                      >
+                        Set as default card
+                      </button>
+                    )}
+                    {selectedCard !== null && !selectedCardIsActive && (
+                      <span className="hint exp-default-card-hint">
+                        Closed cards cannot be set as default.
+                      </span>
+                    )}
+                    {selectedCard === null && resolvedDefaultCardId === null && (
+                      <span className="hint exp-default-card-hint">
+                        Pick a card and click Set as default, or configure it under Credit cards → All cards.
+                      </span>
+                    )}
+                    {defaultCardNotice && (
+                      <span className="hint exp-default-card-notice" role="status">
+                        {defaultCardNotice}
+                      </span>
+                    )}
+                  </div>
+                </Field>
+              );
+            })()}
             <Field label="Note (optional)" htmlFor="exp-note">
               <textarea
                 id="exp-note"
