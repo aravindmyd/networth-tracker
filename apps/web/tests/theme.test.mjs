@@ -147,7 +147,12 @@ test('dark mode design tokens meet WCAG AA text and 1.4.11 control contrast', ()
     return match[1];
   }
 
-  const surfaces = [darkToken('bg'), darkToken('surface'), darkToken('surface-soft')];
+  const surfaces = [
+    darkToken('bg'),
+    darkToken('surface'),
+    darkToken('surface-soft'),
+    darkToken('surface-raised'),
+  ];
   for (const surface of surfaces) {
     assert.ok(
       contrast(darkToken('text'), surface) >= 4.5,
@@ -166,6 +171,10 @@ test('dark mode design tokens meet WCAG AA text and 1.4.11 control contrast', ()
       `dark --border-control on ${surface} is ${contrast(darkToken('border-control'), surface).toFixed(2)}:1`,
     );
   }
+  assert.ok(
+    contrast('#ffffff', darkToken('primary-fill')) >= 4.5,
+    `white on dark --primary-fill is ${contrast('#ffffff', darkToken('primary-fill')).toFixed(2)}:1`,
+  );
   assert.equal(darkToken('bg').toUpperCase(), THEME_COLOR_DARK.toUpperCase());
 });
 
