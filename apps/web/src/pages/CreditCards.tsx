@@ -2869,7 +2869,7 @@ function CardStatsSheet({
                       Own pocket
                     </th>
                     <th scope="col" className={tableColumnClass('actions')}>
-                      Action
+                      Actions
                     </th>
                   </tr>
                 </thead>

@@ -55,6 +55,7 @@ import {
   annualPremium,
   filterPolicies,
   groupRenewalReminders,
+  matchesPolicyCategory,
   policyDueStatus,
   type PolicyStatusFilter,
 } from '../insurance';
@@ -282,12 +283,12 @@ export default function InsurancePage() {
     ...POLICY_CATEGORIES.filter((option) => option.value !== 'other' && (option.value !== 'vehicle' || hasVehicle)).map(
       (option) => ({
         value: option.value as CategoryFilter,
-        label: `${option.label} (${(policies ?? []).filter((policy) => policy.category === option.value).length})`,
+        label: `${option.label} (${(policies ?? []).filter((policy) => matchesPolicyCategory(policy, option.value)).length})`,
       }),
     ),
     {
       value: 'other',
-      label: `Other (${(policies ?? []).filter((policy) => policy.category === 'other').length})`,
+      label: `Other (${(policies ?? []).filter((policy) => matchesPolicyCategory(policy, 'other')).length})`,
     },
   ];
 
