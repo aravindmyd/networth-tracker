@@ -802,6 +802,55 @@ class Expense(Base):
     )
 
 
+class RecurringExpense(Base):
+    """Scheduled recurring household expense or bill template."""
+
+    __tablename__ = "recurring_expenses"
+    __table_args__ = (
+        CheckConstraint("amount_paise > 0", name="ck_recurring_expenses_amount_positive"),
+        CheckConstraint(
+            "cadence IN ('monthly', 'quarterly', 'yearly')",
+            name="ck_recurring_expenses_cadence",
+        ),
+        CheckConstraint(
+            "day_of_month >= 1 AND day_of_month <= 31",
+            name="ck_recurring_expenses_day_of_month",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    label: Mapped[str] = mapped_column(String(200))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("expense_categories.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    payment_method: Mapped[str] = mapped_column(
+        String(20), default="upi", server_default=text("'upi'")
+    )
+    credit_card_id: Mapped[int | None] = mapped_column(
+        ForeignKey("credit_cards.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    cadence: Mapped[str] = mapped_column(
+        String(20), default="monthly", server_default=text("'monthly'")
+    )
+    day_of_month: Mapped[int] = mapped_column(Integer)
+    next_due_date: Mapped[date] = mapped_column(Date, index=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    last_logged_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
 class Goal(Base):
     """Household financial goal: a target corpus tracked against linked assets."""
 

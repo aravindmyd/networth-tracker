@@ -1763,6 +1763,70 @@ class ExpenseCalendarPageOut(BaseModel):
     next_cursor: str | None = None
 
 
+# --- Recurring Expenses & Bills ---
+
+
+RecurringCadence = Literal["monthly", "quarterly", "yearly"]
+
+
+class RecurringExpenseCreate(BaseModel):
+    label: str = Field(min_length=1, max_length=200)
+    amount_paise: int = Field(gt=0, le=MAX_MONEY_PAISE)
+    category_id: int | None = None
+    owner: str | None = Field(default=None, max_length=80)
+    payment_method: ExpensePaymentMethod = "upi"
+    credit_card_id: int | None = None
+    cadence: RecurringCadence = "monthly"
+    day_of_month: int = Field(ge=1, le=31)
+    next_due_date: date
+    note: str | None = Field(default=None, max_length=500)
+    active: bool = True
+
+
+class RecurringExpenseUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+    amount_paise: int | None = Field(default=None, gt=0, le=MAX_MONEY_PAISE)
+    category_id: int | None = None
+    owner: str | None = Field(default=None, max_length=80)
+    payment_method: ExpensePaymentMethod | None = None
+    credit_card_id: int | None = None
+    cadence: RecurringCadence | None = None
+    day_of_month: int | None = Field(default=None, ge=1, le=31)
+    next_due_date: date | None = None
+    note: str | None = Field(default=None, max_length=500)
+    active: bool | None = None
+
+
+class RecurringExpenseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    household_id: int
+    label: str
+    amount_paise: int
+    category_id: int | None = None
+    owner: str | None = None
+    payment_method: ExpensePaymentMethod
+    credit_card_id: int | None = None
+    cadence: RecurringCadence
+    day_of_month: int
+    next_due_date: date
+    note: str | None = None
+    active: bool
+    last_logged_on: date | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RecurringExpenseLogIn(BaseModel):
+    on: date | None = None
+
+
+class RecurringExpenseLogOut(BaseModel):
+    recurring_expense: RecurringExpenseOut
+    expense: ExpenseOut
+
+
 class ExpenseCategorySummaryOut(BaseModel):
     category_id: int | None = None
     name: str

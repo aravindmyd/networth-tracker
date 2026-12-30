@@ -20,6 +20,7 @@ from wealthtracker.api.routes import (
     metal_rates,
     notifications,
     oauth,
+    recurring_expenses,
     totp,
     upcoming,
     views,
@@ -38,6 +39,7 @@ router.include_router(core.router, responses=REST_ERROR_RESPONSES)
 router.include_router(cash_ledger.router, responses=REST_ERROR_RESPONSES)
 router.include_router(credit_cards.router, responses=REST_ERROR_RESPONSES)
 router.include_router(expenses.router, responses=REST_ERROR_RESPONSES)
+router.include_router(recurring_expenses.router, responses=REST_ERROR_RESPONSES)
 router.include_router(goals.router, responses=REST_ERROR_RESPONSES)
 router.include_router(asset_images.router, responses=REST_ERROR_RESPONSES)
 router.include_router(documents.router, responses=REST_ERROR_RESPONSES)
