@@ -56,6 +56,7 @@ import {
 import { categoryLabel } from '../labels';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
+import './GoalsElevation.css';
 
 const STATUS_OPTIONS = [
   { value: 'active', label: 'Active' },

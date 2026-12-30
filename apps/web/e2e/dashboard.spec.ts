@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { expect, test } from './support';
+import { assertNoHorizontalOverflow, expect, test } from './support';
 
 const upcomingFixture = [
   {
@@ -187,4 +187,26 @@ test('dashboard shows five stat cards, red liabilities/outstanding, allocation, 
   expect(boxes.allocation && boxes.loan && boxes.attention).toBeTruthy();
   expect(boxes.allocation!.y).toBeCloseTo(boxes.loan!.y, 0);
   expect(boxes.allocation!.height).toBeCloseTo(boxes.loan!.height, 0);
+});
+
+test('dashboard has zero horizontal overflow on desktop and mobile in light and dark mode', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'desktop dashboard light');
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark';
+  });
+  await assertNoHorizontalOverflow(page, 'desktop dashboard dark');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertNoHorizontalOverflow(page, 'mobile dashboard dark');
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'light';
+  });
+  await assertNoHorizontalOverflow(page, 'mobile dashboard light');
 });

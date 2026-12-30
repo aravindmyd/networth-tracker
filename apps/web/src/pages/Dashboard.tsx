@@ -56,6 +56,7 @@ import {
 import { useOwnerFilter } from '../ownerFilter';
 import { snapshotChartState } from '../snapshotState';
 import { useApi } from '../useApi';
+import './DashboardElevation.css';
 
 interface DashboardData {
   networth: NetWorth;
