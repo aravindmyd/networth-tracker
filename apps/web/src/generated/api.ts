@@ -3475,6 +3475,158 @@ export interface PrepaymentCreate {
   on?: string | null;
 }
 
+/** RecurringExpenseCreate */
+export interface RecurringExpenseCreate {
+  /**
+   * Active
+   * @default true
+   */
+  active?: boolean;
+  /**
+   * Amount Paise
+   * @exclusiveMin 0
+   * @max 9223372036854776000
+   */
+  amount_paise: number;
+  /**
+   * Cadence
+   * @default "monthly"
+   */
+  cadence?: "monthly" | "quarterly" | "yearly";
+  /** Category Id */
+  category_id?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /**
+   * Day Of Month
+   * @min 1
+   * @max 31
+   */
+  day_of_month: number;
+  /**
+   * Label
+   * @minLength 1
+   * @maxLength 200
+   */
+  label: string;
+  /**
+   * Next Due Date
+   * @format date
+   */
+  next_due_date: string;
+  /** Note */
+  note?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /**
+   * Payment Method
+   * @default "upi"
+   */
+  payment_method?:
+    | "upi"
+    | "bank"
+    | "cash"
+    | "credit_card"
+    | "debit_card"
+    | "other";
+}
+
+/** RecurringExpenseLogIn */
+export interface RecurringExpenseLogIn {
+  /** On */
+  on?: string | null;
+}
+
+/** RecurringExpenseLogOut */
+export interface RecurringExpenseLogOut {
+  expense: ExpenseOut;
+  recurring_expense: RecurringExpenseOut;
+}
+
+/** RecurringExpenseOut */
+export interface RecurringExpenseOut {
+  /** Active */
+  active: boolean;
+  /** Amount Paise */
+  amount_paise: number;
+  /** Cadence */
+  cadence: "monthly" | "quarterly" | "yearly";
+  /** Category Id */
+  category_id?: number | null;
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /** Day Of Month */
+  day_of_month: number;
+  /** Household Id */
+  household_id: number;
+  /** Id */
+  id: number;
+  /** Label */
+  label: string;
+  /** Last Logged On */
+  last_logged_on?: string | null;
+  /**
+   * Next Due Date
+   * @format date
+   */
+  next_due_date: string;
+  /** Note */
+  note?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Payment Method */
+  payment_method:
+    | "upi"
+    | "bank"
+    | "cash"
+    | "credit_card"
+    | "debit_card"
+    | "other";
+  /**
+   * Updated At
+   * @format date-time
+   */
+  updated_at: string;
+}
+
+/** RecurringExpenseUpdate */
+export interface RecurringExpenseUpdate {
+  /** Active */
+  active?: boolean | null;
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Cadence */
+  cadence?: "monthly" | "quarterly" | "yearly" | null;
+  /** Category Id */
+  category_id?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /** Day Of Month */
+  day_of_month?: number | null;
+  /** Label */
+  label?: string | null;
+  /** Next Due Date */
+  next_due_date?: string | null;
+  /** Note */
+  note?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Payment Method */
+  payment_method?:
+    | "upi"
+    | "bank"
+    | "cash"
+    | "credit_card"
+    | "debit_card"
+    | "other"
+    | null;
+}
+
 /** RegisterRequest */
 export interface RegisterRequest {
   /**

@@ -30,6 +30,7 @@ import { DonutChart, type DonutSegment } from '../components/charts';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import { ExpenseCategoryPicker } from '../components/ExpenseCategoryPicker';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { RecurringExpensesPanel } from '../components/RecurringExpensesPanel';
 import {
   IconChevronDown,
   IconChevronLeft,
@@ -110,7 +111,7 @@ import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 
 type ScopeMode = 'month' | 'all';
-type ExpenseSection = 'expenses' | 'reports';
+type ExpenseSection = 'expenses' | 'reports' | 'recurring';
 type CategoryBreakdownView = 'donut' | 'bars';
 type ExpenseFieldKey = 'on' | 'label' | 'amount';
 
@@ -182,6 +183,7 @@ const BUSINESS_KIND_LABELS: Record<string, string> = {
 const SECTION_OPTIONS: { value: ExpenseSection; label: string }[] = [
   { value: 'expenses', label: 'Expenses' },
   { value: 'reports', label: 'Reports' },
+  { value: 'recurring', label: 'Recurring' },
 ];
 
 const CALENDAR_VIEW_OPTIONS: { value: ExpenseCalendarView; label: string }[] = [
@@ -1868,6 +1870,18 @@ export default function ExpensesPage() {
             </section>
           </div>
         </>
+      )}
+
+      {section === 'recurring' && (
+        <RecurringExpensesPanel
+          categories={selectableCategories}
+          knownCategories={categories}
+          creditCards={cards}
+          owners={scope.owners.filter((o) => o.active).map((o) => o.name)}
+          defaultOwner={effectiveOwner ?? ''}
+          onCategoryCreated={handleCategoryCreated}
+          onExpenseLogged={() => setRefreshTick((t) => t + 1)}
+        />
       )}
 
       {section === 'reports' && (

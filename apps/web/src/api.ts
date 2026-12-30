@@ -578,6 +578,27 @@ export type MoneyFlowSummary = ReplaceField<
   ExpenseCategorySummary[]
 >;
 
+// Recurring expenses & bills
+export type RecurringCadence = OpenApi.RecurringExpenseCreate['cadence'] extends infer T
+  ? NonNullable<T>
+  : never;
+export type RecurringExpense = ReplaceField<
+  ReplaceField<
+    RequiredFields<OpenApi.RecurringExpenseOut>,
+    'payment_method',
+    ExpensePaymentMethod
+  >,
+  'cadence',
+  RecurringCadence
+>;
+export type RecurringExpenseCreateInput = OpenApi.RecurringExpenseCreate;
+export type RecurringExpenseUpdateInput = OpenApi.RecurringExpenseUpdate;
+export type RecurringExpenseLogInput = OpenApi.RecurringExpenseLogIn;
+export type RecurringExpenseLogResult = {
+  recurring_expense: RecurringExpense;
+  expense: Expense;
+};
+
 /** OAuth consent details endpoint returns a dict rather than a Pydantic model; keep explicit. */
 export interface OAuthConsentScopeDetail {
   scope: string;
@@ -1164,6 +1185,20 @@ export const api = {
     request<Expense>(`/expenses/${id}`, { method: 'PATCH', body }),
   deleteExpense: (id: number) =>
     request<{ status: string }>(`/expenses/${id}`, { method: 'DELETE' }),
+
+  // Recurring expenses & bills
+  listRecurringExpenses: () => request<RecurringExpense[]>('/recurring-expenses'),
+  createRecurringExpense: (body: RecurringExpenseCreateInput) =>
+    request<RecurringExpense>('/recurring-expenses', { method: 'POST', body }),
+  updateRecurringExpense: (id: number, body: RecurringExpenseUpdateInput) =>
+    request<RecurringExpense>(`/recurring-expenses/${id}`, { method: 'PATCH', body }),
+  deleteRecurringExpense: (id: number) =>
+    request<{ status: string }>(`/recurring-expenses/${id}`, { method: 'DELETE' }),
+  logRecurringExpense: (id: number, body: RecurringExpenseLogInput = {}) =>
+    request<RecurringExpenseLogResult>(`/recurring-expenses/${id}/log`, {
+      method: 'POST',
+      body,
+    }),
 
   // Income (per family member; owner = null is unassigned)
   listIncome: () => request<Income[]>('/income'),

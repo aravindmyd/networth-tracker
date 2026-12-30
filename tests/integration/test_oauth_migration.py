@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "0475fd7ba6ba"
-CURRENT_HEAD = "b3f8a1c2d4e5"  # latest head (credit card closed_on)
+CURRENT_HEAD = "c7a2e9f4b1d8"  # latest head (recurring expenses)
 
 
 def _config() -> Config:
