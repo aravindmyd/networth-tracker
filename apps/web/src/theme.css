@@ -5926,9 +5926,9 @@ textarea.input[aria-invalid='true'] {
 
   .topbar-actions .avatar-btn {
     display: inline-flex;
-    flex: 0 0 36px;
-    width: 36px;
-    height: 36px;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
     aspect-ratio: 1;
     margin-left: 0;
   }
