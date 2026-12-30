@@ -144,11 +144,51 @@ export function AgentAccessSection({
   const [creating, setCreating] = useState(false);
   const [createdToken, setCreatedToken] = useState<AgentTokenCreated | null>(null);
   const [copied, setCopied] = useState(false);
+  const [mcpCopied, setMcpCopied] = useState(false);
+  const [oauthIssuer, setOauthIssuer] = useState<string | null>(null);
 
   const oauthHeadingRef = useRef<HTMLHeadingElement>(null);
   const agentHeadingRef = useRef<HTMLHeadingElement>(null);
   const secretInputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+
+  const mcpEndpoint = `${window.location.origin}/mcp/`;
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/.well-known/oauth-authorization-server', {
+          credentials: 'same-origin',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { issuer?: unknown };
+        if (active && typeof data.issuer === 'string' && data.issuer.trim()) {
+          setOauthIssuer(data.issuer.trim().replace(/\/+$/, ''));
+        }
+      } catch {
+        // Quietly ignore discovery fetch errors in Settings.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const oauthIssuerMismatch = useMemo(() => {
+    if (!oauthIssuer) return null;
+    try {
+      const advertisedOrigin = new URL(oauthIssuer).origin;
+      if (advertisedOrigin !== window.location.origin) {
+        return { issuer: oauthIssuer, origin: window.location.origin };
+      }
+    } catch {
+      if (oauthIssuer !== window.location.origin) {
+        return { issuer: oauthIssuer, origin: window.location.origin };
+      }
+    }
+    return null;
+  }, [oauthIssuer]);
 
   useEffect(() => {
     if (!createdToken) return;
@@ -327,6 +367,15 @@ export function AgentAccessSection({
     }
   }
 
+  async function copyMcpEndpoint() {
+    try {
+      await navigator.clipboard.writeText(mcpEndpoint);
+      setMcpCopied(true);
+    } catch {
+      setMcpCopied(false);
+    }
+  }
+
   return (
     <section className="section" id="agent">
       <h2 className="serif" tabIndex={-1}>Agent access</h2>
@@ -336,14 +385,34 @@ export function AgentAccessSection({
           : 'Review and revoke the MCP OAuth grants approved for your account.'}
       </p>
 
+      {oauthIssuerMismatch && (
+        <ErrorNote
+          message={`MCP OAuth URL mismatch: the server advertises ${oauthIssuerMismatch.issuer}, but you are viewing ${oauthIssuerMismatch.origin}. OAuth sign-in links from MCP clients may fail (for example pointing to localhost). Set WT_PUBLIC_BASE_URL=${oauthIssuerMismatch.origin} in .env and restart the server.`}
+        />
+      )}
+
       <dl className="kv settings-kv agent-endpoints">
         <div className="kv-row">
           <dt className="muted">MCP endpoint</dt>
-          <dd className="fig break">{window.location.origin}/mcp/</dd>
+          <dd className="fig break">
+            <span>{mcpEndpoint}</span>{' '}
+            <button
+              type="button"
+              className="lnk-btn btn-sm"
+              onClick={() => void copyMcpEndpoint()}
+            >
+              {mcpCopied ? 'Copied' : 'Copy'}
+            </button>
+          </dd>
         </div>
         <div className="kv-row">
           <dt className="muted">MCP authentication</dt>
-          <dd>OAuth 2.1 (authorization code + PKCE, browser consent)</dd>
+          <dd>
+            OAuth 2.1 (browser consent, recommended) or static{' '}
+            <code>WT_MCP_AUTH_TOKEN</code> from <code>.env</code>. REST agent tokens (
+            <code>wt_agent_*</code>) below are for <code>/api/v1</code> only, not{' '}
+            <code>/mcp/</code>.
+          </dd>
         </div>
         <div className="kv-row">
           <dt className="muted">REST API endpoint</dt>
