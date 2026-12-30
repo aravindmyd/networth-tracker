@@ -12,7 +12,7 @@
   gap: var(--space-4);
 }
 
-/* Calm Net worth hero card — no loud light-blue border tint. */
+/* Calm Net worth hero card: no loud light-blue border tint. */
 .dashboard-page .dash-stats > .stat-card-networth {
   background: var(--surface);
   border: 1px solid var(--border);
