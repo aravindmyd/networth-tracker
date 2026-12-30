@@ -25,6 +25,47 @@ export const CREDIT_CARD_ISSUERS = [
 
 export const OTHER_ISSUER_OPTION = '__other__';
 
+/** Built-in payment app choices shown in the Paid via app dropdown. */
+export const PAID_VIA_APPS = [
+  'Bank app',
+  'UPI app',
+  'Bill-pay app',
+  'Auto-debit',
+  'Net banking',
+] as const;
+
+export const OTHER_PAID_VIA_OPTION = '__other__';
+
+/**
+ * Build Paid via app dropdown options:
+ * - Starts with built-in presets in their existing order.
+ * - Appends unique non-empty trimmed `bill.paid_via_app` values from loaded bills
+ *   (case-insensitively deduplicated against both presets and other saved names,
+ *   preserving first-seen casing, sorted alphabetically for the custom tail).
+ * - Ignores blank strings, `'Other'`, and the sentinel `OTHER_PAID_VIA_OPTION`.
+ */
+export function paidViaAppOptions(
+  bills: readonly Pick<CreditCardBill, 'paid_via_app'>[],
+  presets: readonly string[] = PAID_VIA_APPS,
+): string[] {
+  const result: string[] = [...presets];
+  const seen = new Set<string>(presets.map((item) => item.trim().toLowerCase()));
+  seen.add('other');
+  seen.add(OTHER_PAID_VIA_OPTION.toLowerCase());
+
+  const custom: string[] = [];
+  for (const bill of bills) {
+    const trimmed = bill.paid_via_app?.trim() ?? '';
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    custom.push(trimmed);
+  }
+  custom.sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  return [...result, ...custom];
+}
+
 /** Return true when the issuer matches one of the preset bank names. */
 export function isPresetIssuer(issuer: string | null | undefined): boolean {
   const trimmed = issuer?.trim() ?? '';

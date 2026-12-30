@@ -68,6 +68,7 @@ import {
   DEFAULT_CARD_COLUMN_VISIBILITY,
   MONTH_NAMES,
   OTHER_ISSUER_OPTION,
+  OTHER_PAID_VIA_OPTION,
   billDueUrgency,
   billSortFromOption,
   billSortOptionValue,
@@ -92,6 +93,7 @@ import {
   isPresetIssuer,
   loadCardColumnVisibility,
   loadDefaultCreditCardId,
+  paidViaAppOptions,
   parseDefaultCreditCardId,
   renewalMonthLabel,
   resolveDefaultCreditCardId,
@@ -135,14 +137,6 @@ import { useApi } from '../useApi';
 type CreditCardsTab = 'bills' | 'cards' | 'waivers' | 'closed';
 
 type BillRow = CreditCardBillRow & { carryOver?: boolean };
-
-const PAID_VIA_SUGGESTIONS = [
-  'Bank app',
-  'UPI app',
-  'Bill-pay app',
-  'Auto-debit',
-  'Net banking',
-];
 
 function isBankAsset(asset: Asset): boolean {
   return asset.category === 'cash' || asset.category === 'bank';
@@ -517,6 +511,10 @@ export default function CreditCardsPage() {
   const monthBills = useMemo(
     () => (allBills ?? []).filter((bill) => bill.billing_month === billingMonth),
     [allBills, billingMonth],
+  );
+  const paidViaOptions = useMemo(
+    () => paidViaAppOptions(allBills ?? []),
+    [allBills],
   );
   const visibleMonthBills = useMemo(
     () =>
@@ -2527,6 +2525,7 @@ export default function CreditCardsPage() {
           billingMonth={billEditorTarget.bill?.billing_month ?? billingMonth}
           owners={owners}
           bankAssets={bankAssets}
+          paidViaOptions={paidViaOptions}
           returnFocusRef={addButtonRef}
           onClose={() => setBillEditorTarget(null)}
           onSaved={(saved) => {
@@ -2544,6 +2543,7 @@ export default function CreditCardsPage() {
           card={payTarget.card}
           bill={payTarget.bill}
           bankAssets={bankAssets}
+          paidViaOptions={paidViaOptions}
           returnFocusRef={addButtonRef}
           onClose={() => setPayTarget(null)}
           onSaved={(saved) => {
@@ -3476,12 +3476,83 @@ interface SplitDraftRow {
 
 type BillFieldKey = 'statement_amount' | 'due_date' | 'paid_amount' | 'splits';
 
+function PaidViaAppField({
+  id,
+  customId,
+  options,
+  value,
+  onChange,
+  customClassName,
+}: {
+  id: string;
+  customId: string;
+  options: readonly string[];
+  value: string;
+  onChange: (next: string) => void;
+  customClassName?: string;
+}) {
+  const [isOther, setIsOther] = useState(() => {
+    const trimmed = value.trim();
+    if (!trimmed) return false;
+    return !options.some((item) => item.toLowerCase() === trimmed.toLowerCase());
+  });
+
+  const matchedOption = options.find(
+    (item) => item.toLowerCase() === value.trim().toLowerCase(),
+  );
+  const selectValue = isOther ? OTHER_PAID_VIA_OPTION : (matchedOption ?? '');
+
+  return (
+    <>
+      <Field label="Paid via app" htmlFor={id}>
+        <select
+          id={id}
+          className="input"
+          value={selectValue}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next === OTHER_PAID_VIA_OPTION) {
+              setIsOther(true);
+              if (matchedOption) onChange('');
+            } else {
+              setIsOther(false);
+              onChange(next);
+            }
+          }}
+        >
+          <option value="">Not specified</option>
+          {options.map((item) => (
+            <option key={item} value={item}>
+              {item}
+            </option>
+          ))}
+          <option value={OTHER_PAID_VIA_OPTION}>Other</option>
+        </select>
+      </Field>
+      {isOther && (
+        <Field label="Custom app name" htmlFor={customId} className={customClassName}>
+          <input
+            id={customId}
+            className="input"
+            type="text"
+            maxLength={80}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            placeholder="Enter app name (e.g. CRED, CheQ)"
+          />
+        </Field>
+      )}
+    </>
+  );
+}
+
 function BillFormSheet({
   card,
   bill,
   billingMonth,
   owners,
   bankAssets,
+  paidViaOptions,
   returnFocusRef,
   onClose,
   onSaved,
@@ -3491,6 +3562,7 @@ function BillFormSheet({
   billingMonth: string;
   owners: Owner[];
   bankAssets: Asset[];
+  paidViaOptions: readonly string[];
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   onSaved: (bill: CreditCardBill) => void;
@@ -3849,22 +3921,14 @@ function BillFormSheet({
       </div>
 
       <div className="form-grid-2">
-        <Field label="Paid via app" htmlFor="bill-paid-via">
-          <input
-            id="bill-paid-via"
-            className="input"
-            type="text"
-            list="cc-paid-via-list"
-            maxLength={80}
-            value={paidViaApp}
-            onChange={(event) => setPaidViaApp(event.target.value)}
-          />
-          <datalist id="cc-paid-via-list">
-            {PAID_VIA_SUGGESTIONS.map((item) => (
-              <option key={item} value={item} />
-            ))}
-          </datalist>
-        </Field>
+        <PaidViaAppField
+          id="bill-paid-via"
+          customId="bill-paid-via-custom"
+          options={paidViaOptions}
+          value={paidViaApp}
+          onChange={setPaidViaApp}
+          customClassName="span-2"
+        />
         <Field label="Bank account (optional)" htmlFor="bill-bank-asset">
           <select
             id="bill-bank-asset"
@@ -3902,6 +3966,7 @@ function MarkPaidSheet({
   card,
   bill,
   bankAssets,
+  paidViaOptions,
   returnFocusRef,
   onClose,
   onSaved,
@@ -3909,6 +3974,7 @@ function MarkPaidSheet({
   card: CreditCard;
   bill: CreditCardBill;
   bankAssets: Asset[];
+  paidViaOptions: readonly string[];
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   onSaved: (bill: CreditCardBill) => void;
@@ -4010,22 +4076,13 @@ function MarkPaidSheet({
         </Field>
       </div>
 
-      <Field label="Paid via app" htmlFor="pay-via-app">
-        <input
-          id="pay-via-app"
-          className="input"
-          type="text"
-          list="cc-mark-paid-via-list"
-          maxLength={80}
-          value={paidViaApp}
-          onChange={(event) => setPaidViaApp(event.target.value)}
-        />
-        <datalist id="cc-mark-paid-via-list">
-          {PAID_VIA_SUGGESTIONS.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
-      </Field>
+      <PaidViaAppField
+        id="pay-via-app"
+        customId="pay-via-app-custom"
+        options={paidViaOptions}
+        value={paidViaApp}
+        onChange={setPaidViaApp}
+      />
 
       <Field
         label="Bank account (optional)"
