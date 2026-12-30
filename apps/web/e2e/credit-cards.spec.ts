@@ -382,7 +382,7 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   await expect(bravoDueCell).toContainText(/\d{1,2} [A-Z][a-z]{2} \d{4}/);
   await expect(bravoDueCell.locator('div.cc-due-urgent').first()).toHaveCSS(
     'color',
-    'rgb(184, 50, 50)',
+    'rgb(185, 49, 56)',
   );
   const deltaDueCell = rowFor('Delta').locator('td').nth(1);
   await expect(deltaDueCell).toContainText('Overdue by 2 days');
