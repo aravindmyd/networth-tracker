@@ -1023,7 +1023,7 @@ function OwnersSection({ isOwner }: { isOwner: boolean }) {
     <section className="section" id="owners">
       <h2 className="serif" tabIndex={-1}>Family members</h2>
       <p className="section-intro muted">
-        People (or “Joint”) you can assign assets, loans, insurance and income to — no login needed.
+        People (or “Joint”) you can assign assets, loans, insurance and income to (no login needed).
       </p>
       {loading ? (
         <Loading label="Loading family members…" />

@@ -1,4 +1,4 @@
-/* Settings page refinements — isolated from theme.css to avoid cross-branch conflicts */
+/* Settings page refinements: isolated from theme.css to avoid cross-branch conflicts */
 
 .settings-content {
   display: flex;

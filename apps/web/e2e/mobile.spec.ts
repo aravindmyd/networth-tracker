@@ -599,7 +599,7 @@ test('mobile settings overview and backup workspace have no horizontal overflow'
 }) => {
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(12);
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(13);
   await expect(page.getByLabel('Search settings')).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile settings overview');
   await page.locator('#settings-trigger-owners').click();
@@ -650,7 +650,7 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   const search = page.getByLabel('Search settings');
-  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(12);
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(13);
 
   const controlledPanels = await page
     .locator('.settings-accordion-trigger')
@@ -663,7 +663,7 @@ test('mobile settings search filters sections and accordion opens with keyboard'
         };
       }),
     );
-  expect(controlledPanels).toHaveLength(12);
+  expect(controlledPanels).toHaveLength(13);
   for (const panel of controlledPanels) {
     expect(panel.controlledId).toBeTruthy();
     expect(panel.targetExists).toBe(true);
