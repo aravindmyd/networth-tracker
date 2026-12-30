@@ -3,7 +3,7 @@ export type ResolvedTheme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'wt_theme_mode_v1';
 export const THEME_COLOR_LIGHT = '#FFFFFF';
-export const THEME_COLOR_DARK = '#0F1419';
+export const THEME_COLOR_DARK = '#0B0E14';
 export const THEME_MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
 
 export function parseThemeMode(value: unknown): ThemeMode {

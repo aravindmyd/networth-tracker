@@ -29,14 +29,14 @@ test('theme selector in Settings switches Light -> Dark -> System and persists a
     'true',
   );
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0F1419');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0B0E14');
 
   const stored = await page.evaluate(() => window.localStorage.getItem('wt_theme_mode_v1'));
   expect(stored).toBe('dark');
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0F1419');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0B0E14');
   await expect(
     page.getByRole('radiogroup', { name: 'Appearance' }).getByRole('radio', { name: 'Dark' }),
   ).toHaveAttribute('aria-checked', 'true');
@@ -51,7 +51,7 @@ test('theme selector in Settings switches Light -> Dark -> System and persists a
 
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0F1419');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0B0E14');
 });
 
 test('header toggle flips theme and dark mode renders cleanly on desktop and mobile', async ({
@@ -86,8 +86,8 @@ test('header toggle flips theme and dark mode renders cleanly on desktop and mob
       };
     });
     expect(metrics.overflowX, `desktop horizontal overflow on ${route}`).toBeLessThanOrEqual(1);
-    expect(metrics.bg, `dark body background on ${route}`).toBe('rgb(15, 20, 25)');
-    expect(metrics.color, `dark body text on ${route}`).toBe('rgb(230, 236, 242)');
+    expect(metrics.bg, `dark body background on ${route}`).toBe('rgb(11, 14, 20)');
+    expect(metrics.color, `dark body text on ${route}`).toBe('rgb(238, 242, 247)');
   }
 
   // Verify mobile viewport has zero horizontal overflow in dark mode.

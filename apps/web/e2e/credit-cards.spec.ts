@@ -382,7 +382,7 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   await expect(bravoDueCell).toContainText(/\d{1,2} [A-Z][a-z]{2} \d{4}/);
   await expect(bravoDueCell.locator('div.cc-due-urgent').first()).toHaveCSS(
     'color',
-    'rgb(184, 50, 50)',
+    'rgb(185, 49, 56)',
   );
   const deltaDueCell = rowFor('Delta').locator('td').nth(1);
   await expect(deltaDueCell).toContainText('Overdue by 2 days');
@@ -532,7 +532,7 @@ test('bills and cards sort accessibly with urgent due dates, stats sheet and no 
   const mobileBravo = mobileList.locator('li.mobile-card').filter({ hasText: nameFor('Bravo') });
   const mobileBravoUrgent = mobileBravo.locator('.cc-due-urgent');
   await expect(mobileBravoUrgent).toContainText(/Due \d{1,2} [A-Z][a-z]{2} \d{4} · Due in 3 days/);
-  await expect(mobileBravoUrgent).toHaveCSS('color', 'rgb(184, 50, 50)');
+  await expect(mobileBravoUrgent).toHaveCSS('color', 'rgb(185, 49, 56)');
   const mobileCharlie = mobileList
     .locator('li.mobile-card')
     .filter({ hasText: nameFor('Charlie') });
