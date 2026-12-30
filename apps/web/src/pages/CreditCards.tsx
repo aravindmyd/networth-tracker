@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import './CreditCardsPolish.css';
 import {
   api,
   errorMessage,
@@ -1070,7 +1071,7 @@ export default function CreditCardsPage() {
         actions={
           <div className="cc-header-actions">
             <div className="cc-month-controls" role="group" aria-label="Billing month">
-              <div className="cc-month-stepper">
+              <div className="cc-month-stepper-bar">
                 <button
                   type="button"
                   className="icon-btn"
@@ -1079,19 +1080,6 @@ export default function CreditCardsPage() {
                 >
                   <IconChevronLeft size={16} />
                 </button>
-                <span className="cc-month-label fig" aria-live="polite">
-                  {formatMonth(billingMonth)}
-                </span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Next month"
-                  onClick={() => setBillingMonth((current) => shiftMonth(current, 1))}
-                >
-                  <IconChevronRight size={16} />
-                </button>
-              </div>
-              <div className="cc-month-jump">
                 <label className="sr-only" htmlFor="cc-month-select">
                   Billing month
                 </label>
@@ -1146,19 +1134,30 @@ export default function CreditCardsPage() {
                     </option>
                   ))}
                 </select>
-                {!isCurrentMonth && (
-                  <button
-                    type="button"
-                    className="btn-outline btn-sm cc-current-month-btn"
-                    onClick={() => {
-                      setBillingMonth(currentMonth);
-                      monthSelectRef.current?.focus();
-                    }}
-                  >
-                    Current month
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Next month"
+                  onClick={() => setBillingMonth((current) => shiftMonth(current, 1))}
+                >
+                  <IconChevronRight size={16} />
+                </button>
+                <span className="sr-only" aria-live="polite">
+                  {formatMonth(billingMonth)}
+                </span>
               </div>
+              {!isCurrentMonth && (
+                <button
+                  type="button"
+                  className="btn-outline btn-sm cc-current-month-btn"
+                  onClick={() => {
+                    setBillingMonth(currentMonth);
+                    monthSelectRef.current?.focus();
+                  }}
+                >
+                  Current month
+                </button>
+              )}
             </div>
             <button
               ref={addButtonRef}
@@ -1493,7 +1492,7 @@ export default function CreditCardsPage() {
                               sort={billSort}
                               onSort={handleBillSort}
                             />
-                            <th className={tableColumnClass('actions')}>Action</th>
+                            <th className={tableColumnClass('actions')}>Actions</th>
                           </tr>
                         </thead>
                         <tbody>
