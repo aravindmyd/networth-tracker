@@ -1,17 +1,63 @@
 # Wealth Tracker design guide
 
-Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplicity.
+Version 3.0 · calm, high-trust household balance sheet inspired by Copilot Money, Mercury, Stripe Dashboard, Linear, and Monarch Money.
+
+## Design philosophy
+
+Six core tenets govern every screen in Wealth Tracker:
+
+1. **Calm density (breathe between groups, pack inside them):** Keep generous negative space between sections (`20-24px`) and crisp, predictable alignment inside rows and cards (`48px` desktop table rows, `14px` cell inset).
+2. **Tabular financial precision:** Every currency figure, percentage, date, EMI, XIRR, and delta uses `font-variant-numeric: tabular-nums`, right-alignment in tables, and Indian group-separator wrapping (`Money` component). Signals pair colour with an explicit sign (`+`, `−`) or text label, never colour alone.
+3. **One primary action per surface:** Every page header, card, and row gets at most one filled primary action. Secondary actions use quiet outlined buttons or move into `ActionMenu` (`…`). Destructive actions sit last with danger styling and confirmation panels.
+4. **Progressive disclosure over clutter:** Lead with the headline figure, key comparisons, actionable queue, and breakdown. Advanced inputs (notes, registration/brokerage fees, rate history, amortization tables, ownership splits) start collapsed or live on dedicated tabs and right-side `FormSheet`s.
+5. **Quiet chrome, loud data:** Navigation, borders, icons, and labels frame the numbers rather than compete with them. Hairline borders, low-chroma sidebar fills, and single-hue brand accents let the eye land immediately on net worth, cash-flow alerts, and anomalies.
+6. **Zero-flash light and dark parity:** Light and dark are co-equal first-class themes driven strictly by semantic tokens (`--bg`, `--surface`, `--surface-raised`, `--border`, `--primary-fill`). Theme selection resolves via an inline pre-paint script in `index.html` so neither theme flashes on reload.
+
+### Inspiration mapping
+
+| Product | Specific patterns adopted | Where it lands |
+| --- | --- | --- |
+| **Mercury** | Cool canvas (`#F6F8FA`) framing white cards, hairline borders, calm ledger tables with subtle hover fills and right-aligned amounts | Dashboard cards, Assets / Loans / Insurance / Credit cards tables, sidebar shell |
+| **Linear** | Obsidian neutral dark mode (`#0B0E14` to `#1E2534`) with translucent hairlines, quiet sidebar chrome with soft active pill, keyboard-first palette | Dark theme token ladder, `Layout.tsx` sidebar and topbar, `SearchPalette`, `ActionMenu` |
+| **Stripe Dashboard** | Composed `StatCard` rhythm (eyebrow label, dominant tabular value, compact delta), aligned single-row filter toolbars, consistent status badges | KPI strips on Dashboard/Assets/Loans, list filter bars, `StaleValuationBadge` and status pills |
+| **Copilot Money** | Approachable personal-finance hierarchy: hero net-worth figure with immediate MoM delta, warm semantic colours, friendly allocation storytelling | Dashboard Net Worth hero, Allocation donut and legend, Expenses calendar |
+| **Monarch Money** | Clear household-scope framing (Household vs Member vs Custom view), clean goal/budget progress bars, actionable upcoming bills queue | Topbar household view selector, Goals and Budget meters, Needs Attention card |
+
+### Surface elevation ladder (Light and Dark)
+
+| Token | Light (`:root`) | Dark (`:root[data-theme='dark']`) | Role |
+| --- | --- | --- | --- |
+| `--bg` | `#F6F8FA` | `#0B0E14` | App canvas behind cards and main workspace |
+| `--sidebar-bg` | `#FAFBFD` | `#0E1219` | Left navigation rail |
+| `--surface` | `#FFFFFF` | `#11161F` | Primary cards, panels, tables |
+| `--surface-soft` | `#F0F3F6` | `#151B25` | Table header strip, nested wells, disabled inputs |
+| `--surface-hover` | `#F4F6F9` | `#1B2331` | Table row hover, quiet button hover, sidebar hover |
+| `--surface-raised` | `#FFFFFF` | `#171D28` | Sticky topbar, active tab containers, chart tooltips |
+| `--surface-overlay` | `#FFFFFF` | `#1E2534` | `Sheet`, `FormSheet`, `ActionMenu`, `SearchPalette` |
+| `--border` | `#DDE3EA` | `rgba(255, 255, 255, 0.09)` | Card, panel, and table outer borders |
+| `--border-soft` | `#EBF0F5` | `rgba(255, 255, 255, 0.055)` | Inner table row dividers |
+| `--primary` | `#2564B8` | `#6AA5F5` | Brand text, links, active tab indicator, chart stroke |
+| `--primary-fill` | `#2564B8` | `#2E6FD1` | Solid primary button fill (`#FFFFFF` text >=5.0:1 in both themes) |
+
+### Canonical page archetypes
+
+Every route maps to one of four templates:
+
+1. **Overview (Dashboard):** `PageHead`, 2-column asymmetric hero row (Net worth hero + Needs attention queue), 4-up KPI `StatCard` strip, and 2-column allocation donut + loan summary row. Stacks vertically on mobile in reading priority.
+2. **Ledger / Table (Assets, Deposits, Loans, Insurance, Credit cards, Businesses):** `PageHead`, scoped KPI strip, single-row aligned filter toolbar (pills/tabs + search + sort/status), hairline-bordered table with `--surface-soft` header and right-aligned `tabular-nums` figures, and mobile ledger cards below 768px.
+3. **Calendar + Reports (Expenses, Cash flow):** `PageHead` with month switcher and primary add action, underline mode tabs, 7-column month calendar beside day-detail panel, and horizontal budget/category progress meters.
+4. **Settings / Configuration (`/settings` and `/settings#<section>`):** `PageHead`, signed-in profile summary card, 2-column desktop split (`240px` grouped sub-nav + focused right panel), and searchable accordion on mobile below 1024px.
 
 ## Design principles
 
-- **Background:** pure white (`#FFFFFF`).
-- **Primary blue:** `#2F6FBD` (slightly deepened from `#387ED1` for WCAG AA text and button contrast).
-- **Text:** dark charcoal (`#222222`).
-- **Secondary text:** muted grey (`#666666`).
-- **Borders:** calm grey cards/dividers (`#CBD3DC`); darker form-control outlines (`#7D8794`, 3.6:1 on white).
-- **Positive values:** green (`#0F7A48`).
-- **Negative values:** red (`#B83232`).
-- **Cards:** minimal 1px borders, 8px radius, no unnecessary shadows.
+- **Background:** cool neutral canvas (`#F6F8FA` light / `#0B0E14` dark) framing crisp elevated cards.
+- **Primary blue:** `#2564B8` light / `#6AA5F5` dark text & stroke, paired with `--primary-fill` for solid buttons (`>=5.0:1` white label contrast).
+- **Text:** high-contrast ink (`#141923` light / `#EEF2F7` dark).
+- **Secondary text:** muted slate (`#5E6B7E` light / `#8E9BB0` dark).
+- **Borders:** hairline cards/dividers (`#DDE3EA` light / `rgba(255, 255, 255, 0.09)` dark); darker form-control outlines (`#7A8699` light / `#5F6D84` dark, >=3:1 non-text contrast).
+- **Positive values:** green (`#0D7A4D` light / `#3ED28E` dark).
+- **Negative values:** red (`#B93138` light / `#F27074` dark).
+- **Cards and controls:** minimal 1px borders, `14px` radius for cards/panels/tables/sheets (`--radius-lg`), `10px` radius for buttons/inputs/nav items (`--radius`), `6px` for small chips (`--radius-sm`), subtle card shadow in light mode only (`--shadow-card`).
 - **Typography:** Inter, compact and readable, with tabular numerals for money.
 
 ## Tokens
@@ -40,7 +86,9 @@ Version 2.3 · clean, compact household-wealth UI inspired by Zerodha's simplici
 | `--warning-soft` | `#FFF4E5` | Stale valuation badge/note fill |
 | `--warning-border` | `#F0D3A6` | Stale valuation badge/note border |
 | `--radius-sm` | `6px` | Small controls and inner chips |
-| `--radius` | `8px` | Cards, panels and tables |
+| `--radius` | `10px` | Standard buttons, inputs, nav items, and search pill |
+| `--radius-lg` | `14px` | Cards, panels, tables, sheets, popovers, and command palette |
+| `--shadow-card` | `0 1px 2px rgba(16, 24, 40, 0.04)` (`none` in dark) | Subtle light-mode elevation for cards, panels, and tables |
 | `--page-inset` | `24px` (`16px` at ≤768px) | Left/right edge of the page container and the top bar |
 | `--space-1` … `--space-7` | `4 / 8 / 12 / 16 / 20 / 24 / 32px` | Spacing scale. Used where a literal already matches a step (for example `.form` gap, `.back-link`, detail overview and detail-summary column gap). Off-scale literals are kept |
 | `--card-pad-x` / `--card-pad-y` | `20px` / `18px` (`14px` / `16px` at ≤768px) | Inner padding of `.card`, `.panel`, `.detail-summary`, `.transfer-card`, `.empty-card` and `.detail-panel` / `.settings-panel` sections on mobile; `.data-table` first-column left inset |
