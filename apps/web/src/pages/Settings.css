@@ -109,6 +109,264 @@
   background: transparent;
 }
 
+/* Expense categories & monthly budgets redesign */
+
+.exp-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
+}
+
+.exp-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.exp-subsection + .exp-subsection {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border-soft, var(--border));
+}
+
+.exp-subsection-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.exp-subsection-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.exp-subsection-desc {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.exp-budget-add-trigger {
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.exp-budget-add-form {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+}
+
+.exp-budget-add-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.exp-budget-add-fields .field {
+  margin: 0;
+  min-width: 0;
+}
+
+.exp-budget-empty {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  font-size: var(--text-sm);
+}
+
+.exp-budget-settings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, var(--radius));
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.exp-budget-setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  min-height: 48px;
+  min-width: 0;
+}
+
+.exp-budget-setting-row + .exp-budget-setting-row {
+  border-top: 1px solid var(--border-soft, var(--border));
+}
+
+.exp-budget-setting-row.is-ignored {
+  grid-template-columns: minmax(0, 1fr) auto;
+  background: var(--warning-soft);
+}
+
+.exp-budget-setting-row .exp-cat-budget-form {
+  grid-column: 1 / -1;
+}
+
+.exp-budget-setting-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.exp-budget-setting-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.exp-budget-setting-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.exp-bucket-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.exp-bucket-pill.is-needs {
+  background: var(--primary-soft);
+  border-color: transparent;
+  color: var(--primary);
+}
+
+.exp-bucket-pill.is-wants {
+  background: var(--surface-soft);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.exp-budget-setting-ignored {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--warning);
+  line-height: 1.45;
+}
+
+.exp-budget-setting-amount {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.exp-budget-setting-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  justify-self: end;
+}
+
+.exp-budget-setting-error {
+  grid-column: 1 / -1;
+}
+
+.exp-budget-total {
+  margin: 0;
+  font-size: var(--text-sm);
+  text-align: right;
+}
+
+.exp-budget-total strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Clean category list (no budget clutter) */
+
+.settings-page .exp-cat-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-page .exp-cat-create input[type='text'] {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.settings-page .exp-cat-create select {
+  flex: 0 0 auto;
+  min-width: 9rem;
+}
+
+.exp-cat-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, var(--radius));
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.settings-page .exp-cat-row {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 10px var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.settings-page .exp-cat-row + .exp-cat-row {
+  border-top: 1px solid var(--border-soft, var(--border));
+}
+
+.exp-cat-item-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.exp-cat-item-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+
+.settings-page .exp-cat-select {
+  width: 11.5rem;
+  min-width: 0;
+  min-height: 36px;
+}
+
 @media (max-width: 768px) {
   .settings-page .theme-segmented {
     width: 100%;
@@ -119,5 +377,70 @@
     min-width: 0;
     min-height: 42px;
     padding: 0 10px;
+  }
+
+  .exp-budget-add-trigger {
+    width: 100%;
+    min-height: 40px;
+  }
+
+  .exp-budget-add-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .exp-budget-setting-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    padding: var(--space-3);
+  }
+
+  .exp-budget-setting-row.is-ignored {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .exp-budget-setting-actions {
+    grid-column: 1 / -1;
+    justify-self: start;
+    gap: var(--space-4);
+  }
+
+  .exp-budget-setting-actions .lnk-btn,
+  .settings-page .exp-cat-row-actions .lnk-btn,
+  .settings-page .exp-cat-inline-actions .btn,
+  .settings-page .exp-cat-inline-actions .btn-quiet,
+  .exp-budget-add-form .btn,
+  .exp-budget-add-form .btn-quiet {
+    min-height: 40px;
+  }
+
+  .exp-budget-total {
+    text-align: left;
+  }
+
+  .settings-page .exp-cat-row {
+    padding: var(--space-3);
+  }
+
+  .exp-cat-item-line {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+
+  .exp-cat-item-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .settings-page .exp-cat-select {
+    flex: 1 1 9rem;
+    width: auto;
+    min-height: 40px;
+  }
+
+  .settings-page .exp-cat-create .btn {
+    min-height: 40px;
   }
 }

@@ -31,18 +31,46 @@ test('expense category actions manage rename, monthly budgets and guarded delete
   await page.goto('/settings#expense-categories');
   const section = page.locator('#expense-categories');
   await expect(section).toBeVisible();
-  await expect(section.getByLabel('New category monthly budget (₹)')).toBeVisible();
+  await expect(section.getByRole('heading', { name: 'Monthly budgets' })).toBeVisible();
+  await expect(section.getByRole('heading', { name: 'Categories', exact: true })).toBeVisible();
+  await expect(section.getByText('No monthly budgets set yet.')).toBeVisible();
+  await expect(section.getByLabel('New category monthly budget (₹)')).toHaveCount(0);
 
-  // Create a category with an optional budget.
+  // Create a category cleanly without a budget column.
   await section.getByLabel('New category name').fill(original);
   await section.getByLabel('New category bucket').selectOption('wants');
-  await section.getByLabel('New category monthly budget (₹)').fill('1500');
   await section.getByRole('button', { name: 'Add category' }).click();
   await expect(section.locator('.notice')).toContainText(
     `Category "${original}" added as Wants.`,
   );
   const row = section.locator('.exp-cat-row').filter({ hasText: original });
-  await expect(row).toContainText('Monthly budget: ₹1,500');
+  await expect(row).toBeVisible();
+  // Unbudgeted category row should NOT show budget clutter.
+  await expect(row).not.toContainText('No monthly budget');
+  await expect(row.getByRole('button', { name: /Set budget/i })).toHaveCount(0);
+  await expect(section.locator('.exp-budget-setting-row').filter({ hasText: original })).toHaveCount(0);
+
+  // Add a budget via the dedicated "+ Add budget" picker.
+  const addBudgetBtn = section.getByRole('button', { name: '+ Add budget' });
+  await addBudgetBtn.click();
+  const addBudgetSelect = section.getByLabel('Budget category');
+  await expect(addBudgetSelect).toBeFocused();
+  await section.getByRole('button', { name: 'Cancel' }).click();
+  await expect(addBudgetBtn).toBeFocused();
+
+  await addBudgetBtn.click();
+  const origCatOption = addBudgetSelect.locator('option', { hasText: `${original} (Wants)` });
+  const origCatValue = await origCatOption.getAttribute('value');
+  await addBudgetSelect.selectOption(origCatValue!);
+  await section.getByLabel('Monthly budget (₹)').fill('1500');
+  await section.getByRole('button', { name: 'Save budget' }).click();
+  await expect(section.locator('.notice')).toContainText(
+    `Set monthly budget for "${original}" to ₹1,500.`,
+  );
+  const budgetRow = section.locator('.exp-budget-setting-row').filter({ hasText: original });
+  await expect(budgetRow).toContainText('Wants');
+  await expect(budgetRow).toContainText('₹1,500');
+  await expect(section.locator('.exp-budget-total')).toContainText('Total monthly budget: ₹1,500 across 1 category');
 
   // Opening and cancelling inline editors moves focus to the input and back to the trigger.
   const renameButton = row.getByRole('button', { name: `Rename ${original}` });
@@ -72,49 +100,60 @@ test('expense category actions manage rename, monthly budgets and guarded delete
   await expect(renamedRow.getByRole('button', { name: `Rename ${renamed}` })).toBeFocused();
 
   // Monthly budget: invalid input errors, valid edits save, blank clears.
-  const editBudgetButton = renamedRow.getByRole('button', {
+  const renamedBudgetRow = section
+    .locator('.exp-budget-setting-row')
+    .filter({ hasText: renamed });
+  const editBudgetButton = renamedBudgetRow.getByRole('button', {
     name: `Edit budget for ${renamed}`,
   });
   await editBudgetButton.click();
-  const budgetInput = renamedRow.getByLabel(`Monthly budget (₹) for ${renamed}`);
+  const budgetInput = renamedBudgetRow.getByLabel(`Monthly budget (₹) for ${renamed}`);
   await expect(budgetInput).toBeFocused();
-  await renamedRow.getByRole('button', { name: 'Cancel' }).click();
+  await renamedBudgetRow.getByRole('button', { name: 'Cancel' }).click();
   await expect(editBudgetButton).toBeFocused();
   await editBudgetButton.click();
   await expect(budgetInput).toBeFocused();
   await budgetInput.fill('not-a-number');
-  await renamedRow.getByRole('button', { name: 'Save budget' }).click();
-  await expect(renamedRow).toContainText(
+  await renamedBudgetRow.getByRole('button', { name: 'Save budget' }).click();
+  await expect(renamedBudgetRow).toContainText(
     'Enter a valid rupee amount, for example 5000.',
   );
   await budgetInput.fill('2500.50');
-  await renamedRow.getByRole('button', { name: 'Save budget' }).click();
+  await renamedBudgetRow.getByRole('button', { name: 'Save budget' }).click();
   await expect(section.locator('.notice')).toContainText(
     `Set monthly budget for "${renamed}" to ₹2,500.50.`,
   );
-  await expect(renamedRow).toContainText('Monthly budget: ₹2,500.50');
+  await expect(renamedBudgetRow).toContainText('₹2,500.50');
   await expect(editBudgetButton).toBeFocused();
+
+  // Blank input in edit clears budget and removes the row from Monthly budgets.
   await editBudgetButton.click();
   await expect(budgetInput).toBeFocused();
   await budgetInput.fill('');
-  await renamedRow.getByRole('button', { name: 'Save budget' }).click();
+  await renamedBudgetRow.getByRole('button', { name: 'Save budget' }).click();
   await expect(section.locator('.notice')).toContainText(
     `Cleared monthly budget for "${renamed}".`,
   );
-  await expect(renamedRow).toContainText('No monthly budget');
-  const setBudgetButton = renamedRow.getByRole('button', { name: `Set budget for ${renamed}` });
-  await expect(setBudgetButton).toBeFocused();
-  await setBudgetButton.click();
-  const budgetInputAgain = renamedRow.getByLabel(`Monthly budget (₹) for ${renamed}`);
-  await expect(budgetInputAgain).toBeFocused();
-  await budgetInputAgain.fill('800');
-  await renamedRow.getByRole('button', { name: 'Save budget' }).click();
-  await expect(renamedRow).toContainText('Monthly budget: ₹800');
-  await renamedRow.getByRole('button', { name: `Edit budget for ${renamed}` }).click();
-  await expect(renamedRow.getByLabel(`Monthly budget (₹) for ${renamed}`)).toBeFocused();
-  await renamedRow.getByRole('button', { name: 'Clear budget' }).click();
-  await expect(renamedRow).toContainText('No monthly budget');
-  await expect(renamedRow.getByRole('button', { name: `Set budget for ${renamed}` })).toBeFocused();
+  await expect(section.locator('.notice')).toBeFocused();
+  await expect(renamedBudgetRow).toHaveCount(0);
+  await expect(section.getByText('No monthly budgets set yet.')).toBeVisible();
+
+  // Re-add via picker and clear using the Remove button.
+  await section.getByRole('button', { name: '+ Add budget' }).click();
+  const reAddSelect = section.getByLabel('Budget category');
+  const renamedOptionValue = await reAddSelect
+    .locator('option', { hasText: `${renamed} (Wants)` })
+    .getAttribute('value');
+  await reAddSelect.selectOption(renamedOptionValue!);
+  await section.getByLabel('Monthly budget (₹)').fill('800');
+  await section.getByRole('button', { name: 'Save budget' }).click();
+  await expect(renamedBudgetRow).toContainText('₹800');
+  await renamedBudgetRow.getByRole('button', { name: `Remove budget for ${renamed}` }).click();
+  await expect(section.locator('.notice')).toContainText(
+    `Cleared monthly budget for "${renamed}".`,
+  );
+  await expect(section.locator('.notice')).toBeFocused();
+  await expect(renamedBudgetRow).toHaveCount(0);
 
   // Unused category delete uses ConfirmPanel focus handling and removes the row.
   await section.getByLabel('New category name').fill(emptyCat);
@@ -283,21 +322,34 @@ test('expense category actions stay usable at 390px without horizontal overflow'
   await expect(section).toBeVisible();
 
   await section.getByLabel('New category name').fill(name);
-  await section.getByLabel('New category monthly budget (₹)').fill('900');
   await section.getByRole('button', { name: 'Add category' }).click();
   await expect(section.locator('.notice')).toContainText(`Category "${name}" added as Needs.`);
   const row = section.locator('.exp-cat-row').filter({ hasText: name });
   await expect(row).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile expense categories');
 
+  const addBudgetBtn = section.getByRole('button', { name: '+ Add budget' });
+  await addBudgetBtn.click();
+  const addBudgetSelect = section.getByLabel('Budget category');
+  const optionVal = await addBudgetSelect
+    .locator('option', { hasText: `${name} (Needs)` })
+    .getAttribute('value');
+  await addBudgetSelect.selectOption(optionVal!);
+  await section.getByLabel('Monthly budget (₹)').fill('900');
+  await assertNoHorizontalOverflow(page, 'mobile add budget form');
+  await section.getByRole('button', { name: 'Save budget' }).click();
+  const budgetRow = section.locator('.exp-budget-setting-row').filter({ hasText: name });
+  await expect(budgetRow).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile budgeted row');
+
+  await budgetRow.getByRole('button', { name: `Edit budget for ${name}` }).click();
+  await expect(budgetRow.getByLabel(`Monthly budget (₹) for ${name}`)).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile category budget form');
+  await budgetRow.getByRole('button', { name: 'Cancel' }).click();
+
   await row.getByRole('button', { name: `Rename ${name}` }).click();
   await expect(row.getByLabel(`New name for ${name}`)).toBeVisible();
   await assertNoHorizontalOverflow(page, 'mobile rename category form');
-  await row.getByRole('button', { name: 'Cancel' }).click();
-
-  await row.getByRole('button', { name: `Edit budget for ${name}` }).click();
-  await expect(row.getByLabel(`Monthly budget (₹) for ${name}`)).toBeVisible();
-  await assertNoHorizontalOverflow(page, 'mobile category budget form');
   await row.getByRole('button', { name: 'Cancel' }).click();
 
   await row.getByRole('button', { name: `Delete ${name}` }).click();
@@ -335,30 +387,34 @@ test('excluded bucket budgets are marked ignored and preserved or cleared explic
   const section = page.locator('#expense-categories');
   await expect(section).toBeVisible();
 
-  // New category budgets are only offered for Needs/Wants buckets.
-  await section.getByLabel('New category bucket').selectOption('investment');
-  await expect(section.getByLabel('New category monthly budget (₹)')).toBeDisabled();
-  await section.getByLabel('New category bucket').selectOption('needs');
-  await expect(section.getByLabel('New category monthly budget (₹)')).toBeEnabled();
+  // Excluded-bucket categories are NOT offered in the "+ Add budget" picker.
+  await section.getByRole('button', { name: '+ Add budget' }).click();
+  const pickerSelect = section.getByLabel('Budget category');
+  await expect(pickerSelect.locator('option', { hasText: excludedName })).toHaveCount(0);
+  await expect(pickerSelect.locator('option', { hasText: preservedName })).toHaveCount(0);
+  await section.getByRole('button', { name: 'Cancel' }).click();
 
-  const excludedRow = section.locator('.exp-cat-row').filter({ hasText: excludedName });
-  await expect(excludedRow).toContainText(
+  // Stale excluded-bucket budgets still surface in Monthly budgets so they can be cleared.
+  const excludedBudgetRow = section
+    .locator('.exp-budget-setting-row')
+    .filter({ hasText: excludedName });
+  await expect(excludedBudgetRow).toContainText(
     'Saved budget ₹1,000 is ignored for Investment categories; budgets apply to Needs and Wants only.',
   );
   await expect(
-    excludedRow.getByRole('button', { name: `Edit budget for ${excludedName}` }),
-  ).toHaveCount(0);
-  await expect(
-    excludedRow.getByRole('button', { name: `Set budget for ${excludedName}` }),
+    excludedBudgetRow.getByRole('button', { name: `Edit budget for ${excludedName}` }),
   ).toHaveCount(0);
 
-  // Reclassifying a budgeted category preserves its stored budget but marks it ignored.
+  // Reclassifying a budgeted category preserves its stored budget and marks it ignored in Monthly budgets.
   const preservedRow = section.locator('.exp-cat-row').filter({ hasText: preservedName });
   await preservedRow.getByLabel(`Bucket for ${preservedName}`).selectOption('excluded');
   await expect(section.locator('.notice')).toContainText(
     `Moved "${preservedName}" to Excluded.`,
   );
-  await expect(preservedRow).toContainText(
+  const preservedBudgetRow = section
+    .locator('.exp-budget-setting-row')
+    .filter({ hasText: preservedName });
+  await expect(preservedBudgetRow).toContainText(
     'Saved budget ₹500 is ignored for Excluded categories; budgets apply to Needs and Wants only.',
   );
   let categories = await apiGetJson<ExpenseCategoryRow[]>(
@@ -369,7 +425,7 @@ test('excluded bucket budgets are marked ignored and preserved or cleared explic
     50_000,
   );
 
-  const clearSavedBudget = excludedRow.getByRole('button', {
+  const clearSavedBudget = excludedBudgetRow.getByRole('button', {
     name: `Clear saved budget for ${excludedName}`,
   });
   let failClear = true;
@@ -385,8 +441,10 @@ test('excluded bucket budgets are marked ignored and preserved or cleared explic
     await route.continue();
   });
   await clearSavedBudget.click();
-  await expect(excludedRow.getByRole('alert')).toContainText('Could not clear saved budget');
-  await expect(excludedRow).toContainText(
+  await expect(excludedBudgetRow.getByRole('alert')).toContainText(
+    'Could not clear saved budget',
+  );
+  await expect(excludedBudgetRow).toContainText(
     'Saved budget ₹1,000 is ignored for Investment categories; budgets apply to Needs and Wants only.',
   );
   await expect(clearSavedBudget).toBeVisible();
@@ -397,7 +455,7 @@ test('excluded bucket budgets are marked ignored and preserved or cleared explic
     `Cleared monthly budget for "${excludedName}".`,
   );
   await expect(section.locator('.notice')).toBeFocused();
-  await expect(excludedRow).toContainText('Budgets apply to Needs and Wants categories only.');
+  await expect(excludedBudgetRow).toHaveCount(0);
   await page.unroute('**/api/v1/expense-categories/*');
   categories = await apiGetJson<ExpenseCategoryRow[]>(
     page,
