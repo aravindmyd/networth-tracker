@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import re
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -93,11 +94,47 @@ def canonical_base_url(settings: Settings, base_url: str) -> str:
     return configured or _strip_slash(base_url)
 
 
+def _valid_forwarded_proto(raw: str) -> str | None:
+    token = raw.split(",", 1)[0].strip().lower()
+    return token if token in {"http", "https"} else None
+
+
+def _valid_forwarded_host(raw: str) -> str | None:
+    token = raw.split(",", 1)[0].strip()
+    if not token:
+        return None
+    if any(
+        ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "/\\@?#"
+        for ch in token
+    ):
+        return None
+    parsed = urlsplit(f"http://{token}")
+    if not parsed.hostname:
+        return None
+    try:
+        _ = parsed.port
+    except ValueError:
+        return None
+    return token
+
+
+def _forwarded_base_url(
+    headers: Mapping[str, str], fallback_scheme: str, fallback_host: str
+) -> str:
+    scheme = _valid_forwarded_proto(headers.get("x-forwarded-proto", "")) or fallback_scheme
+    host = _valid_forwarded_host(headers.get("x-forwarded-host", "")) or fallback_host
+    return _strip_slash(f"{scheme}://{host}")
+
+
 def request_base_url(request: Any, settings: Settings) -> str:
     configured = _strip_slash(settings.public_base_url.strip())
     if configured:
         return configured
-    return _strip_slash(str(request.base_url))
+    parsed = urlsplit(str(request.base_url))
+    fallback_scheme = parsed.scheme or "http"
+    fallback_host = parsed.netloc or "localhost"
+    headers = {k.lower(): v for k, v in request.headers.items()}
+    return _forwarded_base_url(headers, fallback_scheme, fallback_host)
 
 
 def scope_base_url(scope: dict[str, Any], settings: Settings) -> str:
@@ -108,15 +145,15 @@ def scope_base_url(scope: dict[str, Any], settings: Settings) -> str:
         key.decode("latin-1").lower(): value.decode("latin-1")
         for key, value in (scope.get("headers") or [])
     }
-    scheme = str(scope.get("scheme") or "http")
-    host = headers.get("host", "").strip()
-    if not host:
+    fallback_scheme = str(scope.get("scheme") or "http")
+    fallback_host = headers.get("host", "").strip()
+    if not fallback_host:
         server = scope.get("server")
         if isinstance(server, (tuple, list)) and len(server) == 2 and server[0]:
-            host = f"{server[0]}:{server[1]}"
+            fallback_host = f"{server[0]}:{server[1]}"
         else:
-            host = "localhost"
-    return _strip_slash(f"{scheme}://{host}")
+            fallback_host = "localhost"
+    return _forwarded_base_url(headers, fallback_scheme, fallback_host)
 
 
 def canonical_resource(base_url: str) -> str:

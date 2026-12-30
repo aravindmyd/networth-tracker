@@ -2287,3 +2287,34 @@ async def test_mcp_list_transactions_caps_limit(session):
     assert len(capped) == MAX_TRANSACTIONS_LIMIT
     minimum = await list_transactions(ctx, limit=0)
     assert len(minimum) == 1
+
+
+async def test_oauth_discovery_respects_forwarded_headers_unless_public_base_url_set(
+    client, monkeypatch
+):
+    forwarded = {
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": "ledger.home.arpa:8443",
+    }
+
+    monkeypatch.setattr(oauth_routes.settings, "public_base_url", "")
+    asm = await client.get("/.well-known/oauth-authorization-server", headers=forwarded)
+    assert asm.status_code == 200
+    assert asm.json()["issuer"] == "https://ledger.home.arpa:8443"
+    assert (
+        asm.json()["authorization_endpoint"]
+        == "https://ledger.home.arpa:8443/oauth/authorize"
+    )
+    prm = await client.get("/.well-known/oauth-protected-resource", headers=forwarded)
+    assert prm.status_code == 200
+    assert prm.json()["resource"] == "https://ledger.home.arpa:8443/mcp/"
+    assert prm.json()["authorization_servers"] == ["https://ledger.home.arpa:8443"]
+
+    monkeypatch.setattr(oauth_routes.settings, "public_base_url", "https://wealth.example.com")
+    asm_pinned = await client.get("/.well-known/oauth-authorization-server", headers=forwarded)
+    assert asm_pinned.status_code == 200
+    assert asm_pinned.json()["issuer"] == "https://wealth.example.com"
+    prm_pinned = await client.get("/.well-known/oauth-protected-resource", headers=forwarded)
+    assert prm_pinned.status_code == 200
+    assert prm_pinned.json()["authorization_servers"] == ["https://wealth.example.com"]
+

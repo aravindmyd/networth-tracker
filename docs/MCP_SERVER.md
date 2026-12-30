@@ -158,6 +158,18 @@ wealth.example.com {
 
 The MCP endpoint is stateless and needs no sticky sessions.
 
+### Troubleshooting
+
+- **OAuth sign-in links point to `localhost` or the wrong host:** `WT_PUBLIC_BASE_URL` in
+  `.env` must match the exact origin clients connect to (for example your LAN IP or domain,
+  not `https://localhost:8443`). When `WT_PUBLIC_BASE_URL` is blank in development, the
+  server derives the origin from validated `X-Forwarded-Proto` / `X-Forwarded-Host` headers
+  and then the request `Host`. Settings → Agent access also warns when the advertised OAuth
+  issuer does not match the browser origin.
+- **401 when sending a `wt_agent_*` token to `/mcp/`:** REST agent tokens created in
+  Settings are for `/api/v1/*` only and are not accepted by `/mcp/`. Use OAuth 2.1 (recommended)
+  or the static `WT_MCP_AUTH_TOKEN` from `.env`.
+
 ## Security notes
 
 - Treat `WT_MCP_AUTH_TOKEN` like a password; rotate it by updating `.env` and running
