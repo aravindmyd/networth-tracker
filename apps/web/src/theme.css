@@ -12283,6 +12283,33 @@ a.reminder-row:hover .reminder-title {
   line-height: 1.3;
 }
 
+.exp-default-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+
+.exp-default-card-badge {
+  font-size: var(--text-xs, 12px);
+  padding: 2px 8px;
+  line-height: 1.3;
+}
+
+.exp-default-card-action {
+  font-size: var(--text-xs, 12px);
+}
+
+.exp-default-card-hint,
+.exp-default-card-notice {
+  font-size: var(--text-xs, 12px);
+}
+
+.exp-default-card-notice {
+  color: var(--primary);
+}
+
 .cc-cards-toolbar:empty {
   display: none;
 }

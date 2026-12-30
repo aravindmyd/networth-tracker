@@ -2563,4 +2563,81 @@ for (const viewport of [
     await dialogAfterClose.getByRole('button', { name: 'Cancel' }).click();
     await assertNoHorizontalOverflow(page, `default card closed fallback ${viewport.name}`);
   });
+
+  test(`set and clear default credit card from Expenses Add sheet (${viewport.name})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const suffix = uniqueSuffix();
+    const cardA = await createCard(page, {
+      name: `Exp Default A ${suffix}`,
+      issuer: 'HDFC Bank',
+      due_day: 20,
+      owner: E2E_NAME,
+    });
+    const cardB = await createCard(page, {
+      name: `Exp Default B ${suffix}`,
+      issuer: 'Axis Bank',
+      due_day: 25,
+      owner: E2E_NAME,
+    });
+
+    await page.goto('/expenses');
+    await page.evaluate(() => window.localStorage.removeItem('wt_cc_default_card_id_v1'));
+
+    const isMobile = viewport.width <= 768;
+    const addButton = isMobile ? page.locator('.exp-fab') : page.locator('.exp-head-add');
+    await addButton.click();
+
+    const dialog = page.getByRole('dialog', { name: 'Add expense' });
+    await expect(dialog).toBeVisible();
+    await dialog.locator('#exp-payment').selectOption('credit_card');
+    await expect(dialog.locator('#exp-card')).toHaveValue('');
+    await expect(
+      dialog.getByText(/Pick a card and click Set as default/),
+    ).toBeVisible();
+
+    // Select cardA and set it as default directly from Expenses.
+    await dialog.locator('#exp-card').selectOption(String(cardA.id));
+    await dialog.getByRole('button', { name: 'Set as default card' }).click();
+    await expect(
+      dialog.getByText('Saved as default for new credit card expenses.'),
+    ).toBeVisible();
+    await expect(dialog.getByText('Default card for new expenses')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Clear default' })).toBeVisible();
+    await assertNoHorizontalOverflow(page, `expenses set default card ${viewport.name}`);
+
+    // Close and reopen Add expense: cardA should be pre-selected as default.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await addButton.click();
+    const reopenDialog = page.getByRole('dialog', { name: 'Add expense' });
+    await expect(reopenDialog).toBeVisible();
+    await reopenDialog.locator('#exp-payment').selectOption('credit_card');
+    await expect(reopenDialog.locator('#exp-card')).toHaveValue(String(cardA.id));
+    await expect(reopenDialog.getByText('Default card for new expenses')).toBeVisible();
+
+    // Selecting a different active card offers Set as default card.
+    await reopenDialog.locator('#exp-card').selectOption(String(cardB.id));
+    await expect(reopenDialog.getByRole('button', { name: 'Set as default card' })).toBeVisible();
+
+    // Switch back to cardA and clear the default.
+    await reopenDialog.locator('#exp-card').selectOption(String(cardA.id));
+    await reopenDialog.getByRole('button', { name: 'Clear default' }).click();
+    await expect(reopenDialog.getByText('Default credit card cleared.')).toBeVisible();
+    await expect(reopenDialog.getByRole('button', { name: 'Set as default card' })).toBeVisible();
+    await reopenDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(reopenDialog).toBeHidden();
+
+    // Reopening Add expense no longer pre-selects a card.
+    await addButton.click();
+    const afterClearDialog = page.getByRole('dialog', { name: 'Add expense' });
+    await expect(afterClearDialog).toBeVisible();
+    await afterClearDialog.locator('#exp-payment').selectOption('credit_card');
+    await expect(afterClearDialog.locator('#exp-card')).toHaveValue('');
+    await expect(
+      afterClearDialog.getByText(/Pick a card and click Set as default/),
+    ).toBeVisible();
+    await afterClearDialog.getByRole('button', { name: 'Cancel' }).click();
+  });
 }
