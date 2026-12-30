@@ -758,6 +758,7 @@ export function RecurringExpensesPanel({
             <Field label="Label" htmlFor={FIELD_IDS.label} error={draftErrors.label}>
               <input
                 id={FIELD_IDS.label}
+                className="input"
                 type="text"
                 maxLength={200}
                 value={draft.label}
@@ -770,10 +771,11 @@ export function RecurringExpensesPanel({
               />
             </Field>
 
-            <div className="rec-form-grid">
+            <div className="form-grid">
               <Field label="Amount (INR)" htmlFor={FIELD_IDS.amount} error={draftErrors.amount}>
                 <input
                   id={FIELD_IDS.amount}
+                  className="input"
                   type="text"
                   inputMode="decimal"
                   value={draft.amount}
@@ -789,6 +791,7 @@ export function RecurringExpensesPanel({
               <Field label="Cadence" htmlFor="rec-cadence">
                 <select
                   id="rec-cadence"
+                  className="input"
                   value={draft.cadence}
                   onChange={(e) =>
                     setDraft({ ...draft, cadence: e.target.value as RecurringCadence })
@@ -803,7 +806,7 @@ export function RecurringExpensesPanel({
               </Field>
             </div>
 
-            <div className="rec-form-grid">
+            <div className="form-grid">
               <Field
                 label="Day of month (1-31)"
                 htmlFor={FIELD_IDS.day_of_month}
@@ -811,6 +814,7 @@ export function RecurringExpensesPanel({
               >
                 <input
                   id={FIELD_IDS.day_of_month}
+                  className="input"
                   type="number"
                   min={1}
                   max={31}
@@ -832,6 +836,7 @@ export function RecurringExpensesPanel({
               >
                 <input
                   id={FIELD_IDS.next_due_date}
+                  className="input"
                   type="date"
                   value={draft.next_due_date}
                   onChange={(e) => {
@@ -857,10 +862,11 @@ export function RecurringExpensesPanel({
               />
             </Field>
 
-            <div className="rec-form-grid">
+            <div className="form-grid">
               <Field label="Member" htmlFor="rec-owner">
                 <select
                   id="rec-owner"
+                  className="input"
                   value={draft.owner}
                   onChange={(e) => setDraft({ ...draft, owner: e.target.value })}
                 >
@@ -876,6 +882,7 @@ export function RecurringExpensesPanel({
               <Field label="Payment method" htmlFor="rec-payment">
                 <select
                   id="rec-payment"
+                  className="input"
                   value={draft.payment_method}
                   onChange={(e) => {
                     const next = e.target.value as ExpensePaymentMethod;
@@ -899,6 +906,7 @@ export function RecurringExpensesPanel({
               <Field label="Credit card" htmlFor="rec-card">
                 <select
                   id="rec-card"
+                  className="input"
                   value={draft.credit_card_id}
                   onChange={(e) => setDraft({ ...draft, credit_card_id: e.target.value })}
                 >
@@ -915,6 +923,7 @@ export function RecurringExpensesPanel({
             <Field label="Note" htmlFor="rec-note">
               <textarea
                 id="rec-note"
+                className="input textarea"
                 rows={2}
                 maxLength={500}
                 value={draft.note}
