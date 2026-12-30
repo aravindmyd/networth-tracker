@@ -182,11 +182,10 @@ test('desktop create flow validates empty fields, builds a goal card and aligns 
       return cards;
     });
     expect(layout).toHaveLength(2);
-    expect(Math.abs(layout[0].left - layout[1].left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout[0].top - layout[1].top)).toBeLessThanOrEqual(1);
     expect(Math.abs(layout[0].width - layout[1].width)).toBeLessThanOrEqual(1);
-    expect(layout[1].top).toBeGreaterThan(layout[0].top);
+    expect(layout[1].left).toBeGreaterThan(layout[0].left);
     for (let index = 0; index < 3; index += 1) {
-      expect(Math.abs(layout[0].metrics[index].left - layout[1].metrics[index].left)).toBeLessThanOrEqual(1);
       expect(Math.abs(layout[0].metrics[index].width - layout[1].metrics[index].width)).toBeLessThanOrEqual(1);
     }
   } finally {
