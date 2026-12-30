@@ -99,6 +99,14 @@ export function matchesPolicyStatus(
   return days === null || days > 30;
 }
 
+export function matchesPolicyCategory(policy: PolicyLike, category: string): boolean {
+  if (category === 'all') return true;
+  if (category === 'life') {
+    return policy.category === 'life' || policy.category === 'term_life';
+  }
+  return policy.category === category;
+}
+
 export function filterPolicies<T extends PolicyLike>(
   policies: readonly T[],
   filters: {
@@ -109,7 +117,7 @@ export function filterPolicies<T extends PolicyLike>(
   getDays: (dateISO: string) => number | null,
 ): T[] {
   return policies.filter((policy) => {
-    if (filters.category !== 'all' && policy.category !== filters.category) return false;
+    if (!matchesPolicyCategory(policy, filters.category)) return false;
     if (!matchesPolicyStatus(policy, filters.status, getDays)) return false;
     return matchesPolicySearch(policy, filters.search);
   });

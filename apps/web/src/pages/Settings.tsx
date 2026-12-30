@@ -303,7 +303,7 @@ function AppearanceSection({ asPanel = false }: { asPanel?: boolean }) {
   const mode = useSyncExternalStore(subscribeTheme, getThemeMode, () => 'system');
   return (
     <section
-      id={asPanel ? 'appearance' : undefined}
+      id="appearance"
       className={asPanel ? 'section settings-appearance' : 'settings-appearance'}
       aria-labelledby="appearance-heading"
     >

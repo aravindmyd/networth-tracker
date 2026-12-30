@@ -4,6 +4,7 @@ import {
   annualPremium,
   filterPolicies,
   groupRenewalReminders,
+  matchesPolicyCategory,
   matchesPolicySearch,
   matchesPolicyStatus,
   policyDueStatus,
@@ -175,6 +176,22 @@ test('filterPolicies combines category, status and search', () => {
   assert.deepEqual(
     result.map((policy) => policy.id),
     [2],
+  );
+});
+
+test('matchesPolicyCategory and filterPolicies include term_life under life', () => {
+  const termLifePolicy = { ...basePolicies[0], id: 99, category: 'term_life' };
+  assert.equal(matchesPolicyCategory(termLifePolicy, 'all'), true);
+  assert.equal(matchesPolicyCategory(termLifePolicy, 'life'), true);
+  assert.equal(matchesPolicyCategory(termLifePolicy, 'health'), false);
+  assert.equal(matchesPolicyCategory(termLifePolicy, 'other'), false);
+  assert.deepEqual(
+    filterPolicies(
+      [termLifePolicy, basePolicies[1]],
+      { category: 'life', status: 'all', search: '' },
+      getDays,
+    ).map((policy) => policy.id),
+    [99],
   );
 });
 
