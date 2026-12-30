@@ -270,7 +270,7 @@ test('category budgets show progress, over-budget state and all-time explanation
       .getByRole('group', { name: 'Expense sections' })
       .getByRole('button', { name: 'Reports' })
       .click();
-    await expect(page.getByRole('heading', { name: 'Category budgets' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Monthly budgets' })).toBeVisible();
     const panel = page.locator('.exp-budget-panel');
     await expect(panel.getByRole('link', { name: /budgets/i })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Manage categories' })).toHaveAttribute(
@@ -301,13 +301,12 @@ test('category budgets show progress, over-budget state and all-time explanation
     await expect(panel).toContainText('uncategorized');
     await expect(panel).not.toContainText(excludedName);
     await expect(panel).toContainText(
-      'Budgets saved on excluded categories are not tracked',
+      'Budgets saved on excluded categories are not tracked.',
     );
     await assertNoHorizontalOverflow(page, `${viewport.name} category budgets`);
 
     await page.getByRole('button', { name: 'All time' }).click();
-    await expect(panel).toContainText('Category budgets are monthly');
-    await expect(panel.getByRole('progressbar')).toHaveCount(0);
+    await expect(panel).toHaveCount(0);
     await assertNoHorizontalOverflow(page, `${viewport.name} all-time category budgets`);
   }
 });
@@ -510,11 +509,7 @@ test('category budgets show loading, error retry and empty states', async ({ pag
     .getByRole('group', { name: 'Expense sections' })
     .getByRole('button', { name: 'Reports' })
     .click();
-  await expect(panel.getByText('No category budgets set')).toBeVisible();
-  await expect(panel.getByRole('link', { name: 'Set category budgets' })).toHaveAttribute(
-    'href',
-    '/settings#expense-categories',
-  );
+  await expect(panel).toHaveCount(0);
   await page.unroute('**/api/v1/expense-categories');
 });
 
@@ -548,11 +543,11 @@ test('category budgets explain owner and custom view spending scope', async ({ p
   const scopeSelect = page.getByLabel('Household view');
   await scopeSelect.selectOption(ownerName);
   await expect(panel).toContainText(
-    'Spending follows the selected owner or view. Budgets remain household category targets.',
+    'Spending follows the selected owner or view. Budgets remain household targets.',
   );
   await scopeSelect.selectOption(`view:${view.id}`);
   await expect(panel).toContainText(
-    'Spending follows the selected owner or view. Budgets remain household category targets.',
+    'Spending follows the selected owner or view. Budgets remain household targets.',
   );
   await scopeSelect.selectOption('__household');
   await expect(panel).not.toContainText('Spending follows the selected owner or view.');

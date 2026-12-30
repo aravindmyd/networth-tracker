@@ -588,7 +588,7 @@ test('mobile calendar uses compact cells, docked day tray and floating add butto
 
   const sections = page.getByRole('group', { name: 'Expense sections' });
   await sections.getByRole('button', { name: 'Reports' }).click();
-  await expect(page.getByRole('heading', { name: 'Money flow' })).toBeVisible();
+  await expect(page.locator('.exp-reports-stats')).toBeVisible();
   await expect(page.locator('.exp-day-panel')).toHaveCount(0);
   await expect(page.locator('.exp-fab')).toHaveCount(0);
   await expect(page.locator('.mnav')).toBeVisible();
