@@ -96,6 +96,7 @@ import {
   type ThemeMode,
 } from '../theme';
 import { useApi } from '../useApi';
+import './Settings.css';
 
 const METAL_FIELDS: { key: MetalRateKey; label: string }[] = [
   { key: 'gold24k_per_gram', label: 'Gold 24k' },
@@ -121,6 +122,7 @@ const SECTION_ICONS: Record<SettingsSectionId, SettingsIcon> = {
   sessions: IconHistory,
   'change-password': IconLock,
   agent: IconKey,
+  appearance: IconSun,
   'pwa-install': IconDownload,
   'app-updates': IconInfo,
 };
@@ -145,8 +147,7 @@ function HouseholdSection({ isOwner }: { isOwner: boolean }) {
         Household details
       </h2>
       <p className="section-intro muted">
-        This login account shares one household ledger. Your name and email identify your
-        account; your access role decides who can manage login accounts, backups and agent access.
+        Account role, household ID, and whether unpaid card statement bills count as liabilities.
       </p>
       <dl className="kv settings-kv">
         <div className="kv-row">
@@ -214,9 +215,7 @@ function CardBillsLiabilitySetting({ isOwner }: { isOwner: boolean }) {
         <span>Include unpaid credit card bills in Total liabilities</span>
       </label>
       <p className="hint form-hint">
-        Adds the unpaid remainder of credit card statement bills to Total liabilities and net
-        worth on the Dashboard. Off by default. Paid bills and individual card swipes are not
-        counted.
+        Adds unpaid statement remainders to Total liabilities and net worth. Off by default.
       </p>
       {!isOwner && <p className="hint">Only household admins can change this setting.</p>}
       {formError && <ErrorNote message={formError} />}
@@ -272,7 +271,6 @@ function SettingsProfile() {
           {initial}
         </span>
         <div className="settings-profile-body">
-          <p className="settings-profile-kicker">Signed in as</p>
           <h2 className="settings-profile-name">{user?.name || user?.email || 'Account'}</h2>
           <p className="settings-profile-email">{user?.email}</p>
         </div>
@@ -301,16 +299,24 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; Icon: SettingsIcon }[] =
   { value: 'dark', label: 'Dark', Icon: IconMoon },
 ];
 
-function AppearanceSection() {
+function AppearanceSection({ asPanel = false }: { asPanel?: boolean }) {
   const mode = useSyncExternalStore(subscribeTheme, getThemeMode, () => 'system');
   return (
-    <section className="settings-appearance" aria-labelledby="appearance-heading">
+    <section
+      id={asPanel ? 'appearance' : undefined}
+      className={asPanel ? 'section settings-appearance' : 'settings-appearance'}
+      aria-labelledby="appearance-heading"
+    >
       <div className="settings-appearance-copy">
-        <h2 id="appearance-heading" className="settings-appearance-title">
+        <h2
+          id="appearance-heading"
+          className={asPanel ? 'serif settings-appearance-title' : 'settings-appearance-title'}
+          tabIndex={asPanel ? -1 : undefined}
+        >
           Appearance
         </h2>
         <p className="settings-appearance-desc muted">
-          Choose how Wealth Tracker looks on this device. System follows your OS setting.
+          Choose your theme preference. Resolves before first paint to prevent flashing.
         </p>
       </div>
       <div className="theme-segmented" role="radiogroup" aria-labelledby="appearance-heading">
@@ -446,6 +452,7 @@ export default function SettingsPage() {
     }
     if (id === 'change-password') return <ChangePasswordSection />;
     if (id === 'agent') return <AgentAccessSection isOwner={isOwner} />;
+    if (id === 'appearance') return <AppearanceSection asPanel />;
     if (id === 'pwa-install' && installAvailable) {
       return (
         <InstallAppCard id="pwa-install" onDismiss={() => setInstallDismissed(true)} />
@@ -467,10 +474,9 @@ export default function SettingsPage() {
     <div className="page settings-page">
       <PageHead
         title="Settings"
-        sub="Household data, backups and account security, organized into focused sections."
+        sub="Manage household data, appearance, budgets, and app updates"
       />
       <SettingsProfile />
-      <AppearanceSection />
 
       {isMobile ? (
         <div className="settings-mobile">
@@ -597,8 +603,11 @@ export default function SettingsPage() {
               })}
             </nav>
           </aside>
-          <div className="settings-panel" ref={panelRef}>
-            {renderPanel(activeId)}
+          <div className="settings-content">
+            {activeId === 'household' && <AppearanceSection />}
+            <div className="settings-panel" ref={panelRef}>
+              {renderPanel(activeId)}
+            </div>
           </div>
         </div>
       )}
@@ -661,8 +670,7 @@ function ChangePasswordSection() {
     <section className="section" id="change-password">
       <h2 className="serif" tabIndex={-1}>Change password</h2>
       <p className="section-intro muted">
-        Use 8–20 characters and avoid your name, email, or common passwords. Changing your
-        password signs out all other sessions; this device stays signed in.
+        Use 8–20 characters. Changing your password signs out all other sessions.
       </p>
       <form className="form settings-form" onSubmit={handleSubmit} noValidate>
         <Field label="Current password" htmlFor="current-password">
@@ -835,8 +843,7 @@ function SessionsSection({
         Sessions
       </h2>
       <p className="section-intro muted">
-        Devices signed in to your account. Revoke any session you do not recognise; that device
-        will need to sign in again. Your current session stays signed in until you sign out below.
+        Active devices signed in to your account. Revoke any session you do not recognise.
       </p>
 
       {notice && <Notice>{notice}</Notice>}
@@ -1016,11 +1023,7 @@ function OwnersSection({ isOwner }: { isOwner: boolean }) {
     <section className="section" id="owners">
       <h2 className="serif" tabIndex={-1}>Family members</h2>
       <p className="section-intro muted">
-        Family members are the people (or “Joint”) you can allocate assets, loans, insurance
-        policies and income to. They do not need a login account. Active family members appear
-        in the global Household / family member selector above every page; group a few in Custom
-        views below for a combined view. Sign-in accounts and access roles are managed separately
-        in Members &amp; access.
+        People (or “Joint”) you can assign assets, loans, insurance and income to — no login needed.
       </p>
       {loading ? (
         <Loading label="Loading family members…" />
@@ -1207,9 +1210,7 @@ function CustomViewsSection({ isOwner }: { isOwner: boolean }) {
     <section className="section" id="views">
       <h2 className="serif" tabIndex={-1}>Custom views</h2>
       <p className="section-intro muted">
-        Save a group of family members (for example you and your spouse) and pick it in the
-        Viewing bar above every page to see their combined net worth, assets, loans and insurance.
-        A member&apos;s own share and business capital are added together.
+        Group family members into saved views for combined net worth, assets and loans.
       </p>
       {loading ? (
         <Loading label="Loading custom views…" />
@@ -1392,8 +1393,7 @@ function IncomeSection() {
     <section className="section" id="income">
       <h2 className="serif" tabIndex={-1}>Monthly income</h2>
       <p className="section-intro muted">
-        Take-home pay for each family member. Household figures sum everyone&apos;s latest month;
-        choosing a family member in the global selector shows that person&apos;s income and EMI ratio.
+        Latest monthly take-home pay per family member for savings rate and EMI ratio.
       </p>
       {loading ? (
         <Loading label="Loading income…" />
@@ -1835,8 +1835,7 @@ function ExpenseCategoriesSection() {
         Expense categories
       </h2>
       <p className="section-intro muted">
-        Classify categories so loans, investments, and transfers are never double-counted in Spent.
-        Set optional monthly budgets to track spending progress in Reports.
+        Classify categories as Needs, Wants, or excluded and set monthly budgets for Reports.
       </p>
 
       <form className="exp-cat-create" onSubmit={handleAddCategory} noValidate>
@@ -1884,8 +1883,7 @@ function ExpenseCategoriesSection() {
         </button>
       </form>
       <p className="hint exp-cat-budget-hint">
-        Optional monthly budgets apply to Needs and Wants categories only. Categories in excluded
-        buckets are not counted in Spent; any saved budget on them is preserved but ignored.
+        Monthly budgets apply to Needs and Wants categories only.
       </p>
 
       {createError && <ErrorNote message={createError} />}
@@ -2236,14 +2234,8 @@ function MetalRatesSection({ isOwner }: { isOwner: boolean }) {
     <section className="section" id="metal-rates">
       <h2 className="serif" tabIndex={-1}>Metal rates</h2>
       <p className="section-intro muted">
-        Latest rates per gram in rupees, used to value gold, silver and platinum jewellery and
-        gold/silver assets from their weight and purity/quality. Live rates default to GoodReturns
-        retail rates for the configured city (indicative, excluding GST, TCS and making charges)
-        and refresh automatically every day at 10:00 IST; if the spot provider is enabled,
-        international spot × USD/INR is used instead (platinum is not provided by the spot source,
-        so set a manual platinum rate there). Silver 800 and platinum 950/900 are derived from the
-        999 fine rates. The source of the latest rate is shown below. A manual override is saved as
-        a new rate entry and revalues holdings immediately.
+        Per-gram INR rates used to value gold, silver and platinum holdings. Refreshes daily at
+        10:00 IST from GoodReturns (or spot when enabled).
       </p>
 
       {initialLoading ? (

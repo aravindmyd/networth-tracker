@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import {
   apiGetJson,
   apiPost,
+  assertNoHorizontalOverflow,
   E2E_EMAIL,
   E2E_NAME,
   expect,
@@ -78,18 +79,22 @@ test('manage family members, custom views, income and metal override', async ({ 
 
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Household data' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Account & security' })).toBeVisible();
-  await expect(page.locator('.settings-nav-link')).toHaveCount(12);
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav.getByRole('heading', { name: 'Household', exact: true })).toBeVisible();
+  await expect(nav.getByRole('heading', { name: 'Categories & data' })).toBeVisible();
+  await expect(nav.getByRole('heading', { name: 'Account & security' })).toBeVisible();
+  await expect(nav.getByRole('heading', { name: 'App & updates' })).toBeVisible();
+  await expect(page.locator('.settings-nav-link')).toHaveCount(13);
+  await assertNoHorizontalOverflow(page, 'desktop settings');
   const profile = page.locator('.settings-profile');
   await expect(profile).toContainText(E2E_NAME);
   await expect(profile).toContainText(E2E_EMAIL);
   await expect(profile).not.toContainText('Household ID');
+  await expect(profile).not.toContainText('Signed in as');
   const profileDetails = page.locator('.settings-profile-details');
   await expect(profileDetails).toContainText('Access role');
   await expect(profileDetails).toContainText('Household ID');
 
-  const nav = page.getByRole('navigation', { name: 'Settings sections' });
   await expect(nav.getByRole('link', { name: 'Household details' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -256,6 +261,7 @@ test('desktop settings sub-nav reaches every section in one click and manages fo
     ['sessions', 'Sessions'],
     ['change-password', 'Change password'],
     ['agent', 'Agent access'],
+    ['appearance', 'Appearance'],
     ['app-updates', 'App updates'],
   ] as const;
 
@@ -488,4 +494,36 @@ test('default expense categories are shown in settings and can be reclassified',
   await entertainment.selectOption('wants');
   await expect(section.locator('.notice')).toContainText('Moved "Entertainment" to Wants.');
   await expect(entertainment).toHaveValue('wants');
+});
+
+test('appearance controls stay accessible under App & updates with >=40px targets on desktop and mobile', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/settings#appearance');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav.getByRole('link', { name: 'Appearance', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(page.locator('#appearance')).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toHaveCount(1);
+  for (const label of ['System', 'Light', 'Dark']) {
+    const box = await page.getByRole('radio', { name: label }).boundingBox();
+    expect(box?.height, `desktop ${label} button height`).toBeGreaterThanOrEqual(40);
+  }
+  await assertNoHorizontalOverflow(page, 'desktop settings appearance');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/settings#appearance');
+  await expect(page.locator('#settings-trigger-appearance')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(page.locator('#appearance')).toBeVisible();
+  for (const label of ['System', 'Light', 'Dark']) {
+    const box = await page.getByRole('radio', { name: label }).boundingBox();
+    expect(box?.height, `mobile ${label} button height`).toBeGreaterThanOrEqual(40);
+  }
+  await assertNoHorizontalOverflow(page, 'mobile settings appearance');
 });

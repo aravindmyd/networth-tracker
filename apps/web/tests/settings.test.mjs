@@ -29,6 +29,7 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
     [
       'agent',
       'app-updates',
+      'appearance',
       'change-password',
       'expense-categories',
       'household',
@@ -44,7 +45,11 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   );
   assert.deepEqual(
     SETTINGS_GROUPS.map((group) => group.id),
-    ['household-data', 'account-security', 'app'],
+    ['household', 'categories-data', 'account-security', 'app'],
+  );
+  assert.deepEqual(
+    SETTINGS_GROUPS.map((group) => group.label),
+    ['Household', 'Categories & data', 'Account & security', 'App & updates'],
   );
   for (const section of SETTINGS_SECTIONS) {
     assert.ok(section.label.length > 0, section.id);
@@ -59,18 +64,21 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   assert.equal(settingsSectionById('app-updates')?.action, 'Check for updates');
   assert.equal(settingsSectionById('missing'), undefined);
   assert.equal(settingsSectionById(''), undefined);
-  assert.ok(settingsSectionsByGroup('household-data').some((s) => s.id === 'import-export'));
+  assert.ok(settingsSectionsByGroup('household').some((s) => s.id === 'owners'));
+  assert.ok(settingsSectionsByGroup('categories-data').some((s) => s.id === 'import-export'));
   assert.ok(settingsSectionsByGroup('account-security').some((s) => s.id === 'change-password'));
   assert.deepEqual(
-    settingsSectionsByGroup('app').map((section) => section.label),
-    ['Install app', 'App updates'],
-  );
-  assert.deepEqual(
-    settingsSectionsByGroup('household-data').map((section) => section.label),
+    settingsSectionsByGroup('household').map((section) => section.label),
     [
+      'Household details',
       'Family members',
       'Custom views',
       'Monthly income',
+    ],
+  );
+  assert.deepEqual(
+    settingsSectionsByGroup('categories-data').map((section) => section.label),
+    [
       'Expense categories',
       'Metal rates',
       'Import & export',
@@ -79,21 +87,26 @@ test('settings overview keeps every settings area deep-linkable and grouped', ()
   assert.deepEqual(
     settingsSectionsByGroup('account-security').map((section) => section.label),
     [
-      'Household details',
       'Members & access',
       'Sessions',
       'Change password',
       'Agent access',
     ],
   );
+  assert.deepEqual(
+    settingsSectionsByGroup('app').map((section) => section.label),
+    ['Appearance', 'App updates', 'Install app'],
+  );
   assert.equal(DEFAULT_SETTINGS_SECTION_ID, 'household');
   assert.equal(resolveSettingsSectionId(''), 'household');
   assert.equal(resolveSettingsSectionId('#views'), 'views');
   assert.equal(resolveSettingsSectionId('owners'), 'owners');
   assert.equal(resolveSettingsSectionId('#unknown'), 'household');
+  assert.equal(resolveSettingsSectionId('#appearance'), 'appearance');
   assert.equal(resolveSettingsSectionId('#pwa-install'), 'pwa-install');
   assert.equal(resolveSettingsSectionId('#app-updates'), 'app-updates');
   assert.equal(resolveSettingsSectionId('#expense-categories'), 'expense-categories');
+  assert.equal(settingsSectionById('appearance')?.label, 'Appearance');
   assert.equal(settingsSectionById('expense-categories')?.label, 'Expense categories');
 });
 
@@ -127,6 +140,10 @@ test('settings search filters sections by label, summary, action and group', () 
   assert.deepEqual(
     filterSettingsSections('server version').map((section) => section.id),
     ['app-updates'],
+  );
+  assert.deepEqual(
+    filterSettingsSections('theme').map((section) => section.id),
+    ['appearance'],
   );
 });
 

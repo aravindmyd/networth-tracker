@@ -10,10 +10,15 @@ export type SettingsSectionId =
   | 'sessions'
   | 'change-password'
   | 'agent'
+  | 'appearance'
   | 'pwa-install'
   | 'app-updates';
 
-export type SettingsGroupId = 'household-data' | 'account-security' | 'app';
+export type SettingsGroupId =
+  | 'household'
+  | 'categories-data'
+  | 'account-security'
+  | 'app';
 
 export interface SettingsGroupMeta {
   id: SettingsGroupId;
@@ -31,71 +36,76 @@ export interface SettingsSectionMeta {
 
 export const SETTINGS_GROUPS: readonly SettingsGroupMeta[] = [
   {
-    id: 'household-data',
-    label: 'Household data',
-    description: 'Family members, shared views, income, metal rates and backups.',
+    id: 'household',
+    label: 'Household',
+    description: 'Household profile, family members, custom views and monthly income.',
+  },
+  {
+    id: 'categories-data',
+    label: 'Categories & data',
+    description: 'Expense categories, budgets, metal rates and backups.',
   },
   {
     id: 'account-security',
     label: 'Account & security',
-    description: 'Login accounts, access roles, sign-in sessions, password and agent tokens.',
+    description: 'Login accounts, access roles, sessions, password and agent tokens.',
   },
   {
     id: 'app',
-    label: 'App',
-    description: 'Install Wealth Tracker on this device and check for app updates.',
+    label: 'App & updates',
+    description: 'Theme preference, install options and version updates.',
   },
 ];
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   {
+    id: 'household',
+    group: 'household',
+    label: 'Household details',
+    summary: 'Your access role, household ID and card bill liability setting.',
+    action: 'View household details',
+  },
+  {
     id: 'owners',
-    group: 'household-data',
+    group: 'household',
     label: 'Family members',
-    summary: 'People and “Joint” for assigning assets, loans, insurance and income (no login needed).',
+    summary: 'People and “Joint” for assigning assets, loans, insurance and income.',
     action: 'Manage family members',
   },
   {
     id: 'views',
-    group: 'household-data',
+    group: 'household',
     label: 'Custom views',
-    summary: 'Group family members into shared views for combined net worth, assets and loans.',
+    summary: 'Group family members into shared views for combined net worth.',
     action: 'Manage custom views',
   },
   {
     id: 'income',
-    group: 'household-data',
+    group: 'household',
     label: 'Monthly income',
     summary: 'Take-home pay per family member for savings rate and EMI ratio.',
     action: 'Update income',
   },
   {
     id: 'expense-categories',
-    group: 'household-data',
+    group: 'categories-data',
     label: 'Expense categories',
-    summary: 'Add expense categories and classify them as Needs, Wants, or excluded.',
+    summary: 'Classify categories as Needs, Wants, or excluded and set monthly budgets.',
     action: 'Manage categories',
   },
   {
     id: 'metal-rates',
-    group: 'household-data',
+    group: 'categories-data',
     label: 'Metal rates',
     summary: 'Gold, silver and platinum rates used to value jewellery and bullion.',
     action: 'Review metal rates',
   },
   {
     id: 'import-export',
-    group: 'household-data',
+    group: 'categories-data',
     label: 'Import & export',
     summary: 'Back up ledger JSON, download a full ZIP with media, or import CSV data.',
     action: 'Open backups',
-  },
-  {
-    id: 'household',
-    group: 'account-security',
-    label: 'Household details',
-    summary: 'Your access role, household ID and whether unpaid card bills count as liabilities.',
-    action: 'View household details',
   },
   {
     id: 'members',
@@ -126,18 +136,25 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     action: 'Manage agent access',
   },
   {
-    id: 'pwa-install',
+    id: 'appearance',
     group: 'app',
-    label: 'Install app',
-    summary: 'Add Wealth Tracker to this device for quick, full-screen access.',
-    action: 'Install app',
+    label: 'Appearance',
+    summary: 'Choose System, Light or Dark theme for this device.',
+    action: 'Change theme',
   },
   {
     id: 'app-updates',
     group: 'app',
     label: 'App updates',
-    summary: 'Check the web app and server versions, then reload after a server update.',
+    summary: 'Check client and server versions, then reload after an update.',
     action: 'Check for updates',
+  },
+  {
+    id: 'pwa-install',
+    group: 'app',
+    label: 'Install app',
+    summary: 'Add Wealth Tracker to this device for quick, full-screen access.',
+    action: 'Install app',
   },
 ];
 
