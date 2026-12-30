@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_PAYMENT_METHOD_STORAGE_KEY,
   addDaysIso,
   addMonthsClampedIso,
   buildCalendarTotalsMap,
@@ -21,8 +22,11 @@ import {
   isExpenseBucket,
   isExpensePaymentMethod,
   isValidIsoDate,
+  loadDefaultPaymentMethod,
   monthCalendarDatesIso,
+  parseDefaultPaymentMethod,
   reportExpenseDefaultDate,
+  saveDefaultPaymentMethod,
   shiftExpenseCalendarAnchor,
   shiftMonthKey,
   sortEntriesByDateDesc,
@@ -626,4 +630,78 @@ test('suggestExpenseCategoryId falls back to unambiguous whole-word token matche
   assert.equal(suggestExpenseCategoryId('Bought TV mount', categories, []), null);
   // Substring inside another word should not match
   assert.equal(suggestExpenseCategoryId('Refueled car', categories, []), null);
+});
+
+test('parseDefaultPaymentMethod validates persisted payment methods safely', () => {
+  assert.equal(parseDefaultPaymentMethod('upi'), 'upi');
+  assert.equal(parseDefaultPaymentMethod(' credit_card '), 'credit_card');
+  assert.equal(parseDefaultPaymentMethod('bank'), 'bank');
+  assert.equal(parseDefaultPaymentMethod('cash'), 'cash');
+  assert.equal(parseDefaultPaymentMethod('debit_card'), 'debit_card');
+  assert.equal(parseDefaultPaymentMethod('other'), 'other');
+  assert.equal(parseDefaultPaymentMethod(null), null);
+  assert.equal(parseDefaultPaymentMethod(''), null);
+  assert.equal(parseDefaultPaymentMethod('   '), null);
+  assert.equal(parseDefaultPaymentMethod('crypto'), null);
+  assert.equal(parseDefaultPaymentMethod('CREDIT_CARD'), null);
+});
+
+test('loadDefaultPaymentMethod and saveDefaultPaymentMethod handle persistence, clearing, and invalid values', () => {
+  const store = new Map();
+  const mockStorage = {
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    setItem(key, value) {
+      store.set(key, String(value));
+    },
+    removeItem(key) {
+      store.delete(key);
+    },
+  };
+
+  assert.equal(loadDefaultPaymentMethod(mockStorage), null);
+
+  saveDefaultPaymentMethod('credit_card', mockStorage);
+  assert.equal(store.get(DEFAULT_PAYMENT_METHOD_STORAGE_KEY), 'credit_card');
+  assert.equal(loadDefaultPaymentMethod(mockStorage), 'credit_card');
+
+  saveDefaultPaymentMethod(' cash ', mockStorage);
+  assert.equal(store.get(DEFAULT_PAYMENT_METHOD_STORAGE_KEY), 'cash');
+  assert.equal(loadDefaultPaymentMethod(mockStorage), 'cash');
+
+  // Invalid values clear stored preference instead of persisting bogus strings.
+  saveDefaultPaymentMethod('crypto', mockStorage);
+  assert.equal(store.has(DEFAULT_PAYMENT_METHOD_STORAGE_KEY), false);
+  assert.equal(loadDefaultPaymentMethod(mockStorage), null);
+
+  saveDefaultPaymentMethod('debit_card', mockStorage);
+  assert.equal(loadDefaultPaymentMethod(mockStorage), 'debit_card');
+  saveDefaultPaymentMethod(null, mockStorage);
+  assert.equal(store.has(DEFAULT_PAYMENT_METHOD_STORAGE_KEY), false);
+  assert.equal(loadDefaultPaymentMethod(mockStorage), null);
+
+  // Corrupted value already in storage returns null cleanly.
+  store.set(DEFAULT_PAYMENT_METHOD_STORAGE_KEY, 'not_a_method');
+  assert.equal(loadDefaultPaymentMethod(mockStorage), null);
+});
+
+test('default payment method storage helpers safely handle null and throwing localStorage', () => {
+  const throwingStorage = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+    removeItem() {
+      throw new Error('SecurityError');
+    },
+  };
+
+  assert.equal(loadDefaultPaymentMethod(null), null);
+  assert.equal(loadDefaultPaymentMethod(throwingStorage), null);
+  assert.doesNotThrow(() => saveDefaultPaymentMethod('upi', null));
+  assert.doesNotThrow(() => saveDefaultPaymentMethod('upi', throwingStorage));
+  assert.doesNotThrow(() => saveDefaultPaymentMethod(null, throwingStorage));
 });

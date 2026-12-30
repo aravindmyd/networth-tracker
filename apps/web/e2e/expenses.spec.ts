@@ -185,3 +185,116 @@ test('mobile expenses calendar shows short month label, keeps FAB clear of day c
 
   await assertNoHorizontalOverflow(page, 'mobile calendar ux-04');
 });
+
+for (const viewport of [
+  { name: 'desktop', width: 1440, height: 1000 },
+  { name: 'mobile', width: 390, height: 844 },
+]) {
+  test(`default payment method preference pre-selects credit card and preserves edited expenses on ${viewport.name}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const suffix = uniqueSuffix();
+    const today = await browserToday(page);
+
+    const cardResp = await apiPost(page, '/api/v1/credit-cards', {
+      name: `Default PM Card ${suffix}`,
+      issuer: 'HDFC Bank',
+      due_day: 20,
+      owner: E2E_NAME,
+    });
+    expect(cardResp.ok(), await cardResp.text()).toBeTruthy();
+    const card = (await cardResp.json()) as { id: number };
+
+    const cashLabel = `CashLunch${suffix}`;
+    const expResp = await apiPost(page, '/api/v1/expenses', {
+      on: today,
+      label: cashLabel,
+      amount_paise: 25000,
+      owner: E2E_NAME,
+      payment_method: 'cash',
+    });
+    expect(expResp.ok(), await expResp.text()).toBeTruthy();
+
+    await page.goto('/expenses');
+    await expect(page.getByRole('heading', { name: 'Spending calendar' })).toBeVisible();
+    await page.evaluate(() => {
+      window.localStorage.removeItem('wt_exp_default_payment_method_v1');
+      window.localStorage.removeItem('wt_cc_default_card_id_v1');
+    });
+
+    // 1. Open Add expense, select Credit card + card, save both defaults.
+    const dialog = await openAddExpenseDialog(page);
+    const paymentField = dialog.locator('.field').filter({ has: page.locator('#exp-payment') });
+    await expect(dialog.locator('#exp-payment')).toHaveValue('upi');
+    await expect(paymentField.getByRole('button', { name: 'Set as default' })).toBeVisible();
+
+    await dialog.locator('#exp-payment').selectOption('credit_card');
+    await paymentField.getByRole('button', { name: 'Set as default' }).click();
+    await expect(
+      paymentField.getByText('Saved as default payment method for new expenses.'),
+    ).toBeVisible();
+    await expect(paymentField.getByText('Default payment method', { exact: true })).toBeVisible();
+
+    await dialog.locator('#exp-card').selectOption(String(card.id));
+    await dialog.getByRole('button', { name: 'Set as default card' }).click();
+    await expect(
+      dialog.getByText('Saved as default for new credit card expenses.'),
+    ).toBeVisible();
+    await assertNoHorizontalOverflow(page, `default payment method set ${viewport.name}`);
+
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+
+    // 2. Reopen Add expense: starts on Credit card with the default card pre-selected.
+    const reopenDialog = await openAddExpenseDialog(page);
+    const reopenPaymentField = reopenDialog
+      .locator('.field')
+      .filter({ has: page.locator('#exp-payment') });
+    await expect(reopenDialog.locator('#exp-payment')).toHaveValue('credit_card');
+    await expect(reopenDialog.locator('#exp-card')).toHaveValue(String(card.id));
+    await expect(
+      reopenPaymentField.getByText('Default payment method', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      reopenPaymentField.getByText('Saved as default payment method for new expenses.'),
+    ).toHaveCount(0);
+    await reopenDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(reopenDialog).toBeHidden();
+
+    // 3. Editing an existing expense preserves its original payment method (cash).
+    const isMobile = viewport.width <= 768;
+    if (isMobile) {
+      const trayToggle = page.locator('.exp-tray-toggle');
+      if ((await trayToggle.getAttribute('aria-expanded')) !== 'true') {
+        await trayToggle.click();
+      }
+    }
+    await page.getByRole('button', { name: `Edit ${cashLabel}` }).click();
+    const editDialog = page.getByRole('dialog', { name: 'Edit expense' });
+    await expect(editDialog).toBeVisible();
+    await expect(editDialog.locator('#exp-payment')).toHaveValue('cash');
+    await editDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(editDialog).toBeHidden();
+
+    // 4. Clear default payment method and confirm Add expense resets to UPI.
+    const clearDialog = await openAddExpenseDialog(page);
+    const clearPaymentField = clearDialog
+      .locator('.field')
+      .filter({ has: page.locator('#exp-payment') });
+    await expect(clearDialog.locator('#exp-payment')).toHaveValue('credit_card');
+    await clearPaymentField.getByRole('button', { name: 'Clear default' }).click();
+    await expect(
+      clearPaymentField.getByText('Default payment method cleared.'),
+    ).toBeVisible();
+    await expect(clearPaymentField.getByRole('button', { name: 'Set as default' })).toBeVisible();
+    await clearDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(clearDialog).toBeHidden();
+
+    const resetDialog = await openAddExpenseDialog(page);
+    await expect(resetDialog.locator('#exp-payment')).toHaveValue('upi');
+    await assertNoHorizontalOverflow(page, `default payment method reset ${viewport.name}`);
+    await resetDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(resetDialog).toBeHidden();
+  });
+}

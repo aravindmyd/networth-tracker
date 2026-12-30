@@ -424,6 +424,56 @@ export function isExpensePaymentMethod(value: string | null | undefined): value 
   );
 }
 
+export const DEFAULT_PAYMENT_METHOD_STORAGE_KEY = 'wt_exp_default_payment_method_v1';
+
+/** Parse a persisted default payment method safely. Returns null for empty or invalid values. */
+export function parseDefaultPaymentMethod(raw: string | null): ExpensePaymentMethod | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return isExpensePaymentMethod(trimmed) ? trimmed : null;
+}
+
+/** Load the default payment method from storage safely (returns null when unavailable). */
+export function loadDefaultPaymentMethod(
+  storage?: Pick<Storage, 'getItem'> | null,
+): ExpensePaymentMethod | null {
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined'
+          ? window.localStorage
+          : null;
+    if (!target) return null;
+    return parseDefaultPaymentMethod(target.getItem(DEFAULT_PAYMENT_METHOD_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/** Save or clear the default payment method in storage safely (ignores quota/privacy errors). */
+export function saveDefaultPaymentMethod(
+  method: string | null,
+  storage?: Pick<Storage, 'setItem' | 'removeItem'> | null,
+): void {
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined'
+          ? window.localStorage
+          : null;
+    if (!target) return;
+    if (method !== null && isExpensePaymentMethod(method.trim())) {
+      target.setItem(DEFAULT_PAYMENT_METHOD_STORAGE_KEY, method.trim());
+    } else {
+      target.removeItem(DEFAULT_PAYMENT_METHOD_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors (private browsing, disabled storage, quota exceeded).
+  }
+}
+
 /** Sort ledger entries newest-first by ISO date (YYYY-MM-DD), breaking ties by descending id. */
 export function sortEntriesByDateDesc<T extends { on: string; id?: number }>(
   entries: readonly T[],
