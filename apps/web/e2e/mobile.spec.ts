@@ -673,7 +673,7 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   await expect(page.locator('.settings-accordion-trigger')).toHaveCount(1);
   await expect(page.locator('#settings-trigger-metal-rates')).toBeVisible();
   await expect(page.locator('#settings-trigger-owners')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Household data' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Categories & data' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Account & security' })).toHaveCount(0);
   await assertNoHorizontalOverflow(page, 'mobile settings filtered list');
 
