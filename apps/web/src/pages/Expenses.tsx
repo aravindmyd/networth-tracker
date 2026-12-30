@@ -83,7 +83,9 @@ import {
   isExpenseBucket,
   isExpensePaymentMethod,
   isValidIsoDate,
+  loadDefaultPaymentMethod,
   reportExpenseDefaultDate,
+  saveDefaultPaymentMethod,
   shiftExpenseCalendarAnchor,
   suggestExpenseCategoryId,
   sumEntryAmounts,
@@ -209,14 +211,16 @@ const WEEKDAY_LABELS = [
 const emptyExpenseDraft = (
   defaultOwner: string,
   date: string = todayKolkata(),
+  paymentMethod: ExpensePaymentMethod = 'upi',
+  creditCardId = '',
 ): ExpenseDraft => ({
   on: date,
   label: '',
   amount: '',
   category_id: '',
   owner: defaultOwner,
-  payment_method: 'upi',
-  credit_card_id: '',
+  payment_method: paymentMethod,
+  credit_card_id: paymentMethod === 'credit_card' ? creditCardId : '',
   note: '',
 });
 
@@ -284,6 +288,12 @@ export default function ExpensesPage() {
     loadDefaultCreditCardId(),
   );
   const [defaultCardNotice, setDefaultCardNotice] = useState<string | null>(null);
+  const [defaultPaymentMethod, setDefaultPaymentMethod] =
+    useState<ExpensePaymentMethod | null>(() => loadDefaultPaymentMethod());
+  const [defaultPaymentMethodNotice, setDefaultPaymentMethodNotice] = useState<string | null>(
+    null,
+  );
+  const pendingDefaultCardRef = useRef(false);
 
   // Quick ledger modal for Income / Loan / Investment / Insurance
   const [quickModal, setQuickModal] = useState<QuickLedgerModal>(null);
@@ -730,12 +740,32 @@ export default function ExpensesPage() {
     setScopeMode('month');
     setActionError(null);
     setNotice(null);
+    setDefaultCardNotice(null);
+    setDefaultPaymentMethodNotice(null);
+    const savedCard = loadDefaultCreditCardId();
+    const savedMethod = loadDefaultPaymentMethod();
+    setDefaultCreditCardId(savedCard);
+    setDefaultPaymentMethod(savedMethod);
+    const initialMethod: ExpensePaymentMethod = savedMethod ?? 'upi';
+    const initialCardId =
+      initialMethod === 'credit_card'
+        ? resolveDefaultCreditCardId(cards, savedCard)
+        : null;
+    pendingDefaultCardRef.current =
+      initialMethod === 'credit_card' && cardsData === null;
     const today = todayKolkata();
     setSelectedDate(today);
     addTriggerRef.current = currentAddTrigger();
     categoryTouchedRef.current = false;
     setCategoryAutoSelected(false);
-    setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', today));
+    setDraft(
+      emptyExpenseDraft(
+        scope.defaultOwnerName || '',
+        today,
+        initialMethod,
+        initialCardId !== null ? String(initialCardId) : '',
+      ),
+    );
     const next = new URLSearchParams(searchParams);
     next.delete('new');
     setSearchParams(next, { replace: true });
@@ -751,6 +781,8 @@ export default function ExpensesPage() {
     setDraftErrors({});
     setCategoryAutoSelected(false);
     setDefaultCardNotice(null);
+    setDefaultPaymentMethodNotice(null);
+    pendingDefaultCardRef.current = false;
     setActionError(null);
   }
 
@@ -777,11 +809,25 @@ export default function ExpensesPage() {
     setDraftErrors({});
     setNotice(null);
     setDefaultCardNotice(null);
-    setDefaultCreditCardId(loadDefaultCreditCardId());
+    setDefaultPaymentMethodNotice(null);
+    const savedMethod = loadDefaultPaymentMethod();
+    setDefaultPaymentMethod(savedMethod);
+    const initialMethod: ExpensePaymentMethod = savedMethod ?? 'upi';
+    const initialCardId =
+      initialMethod === 'credit_card' ? resolveActiveDefaultCardId() : '';
+    pendingDefaultCardRef.current =
+      initialMethod === 'credit_card' && cardsData === null;
     categoryTouchedRef.current = false;
     setCategoryAutoSelected(false);
     addTriggerRef.current = currentAddTrigger();
-    setDraft(emptyExpenseDraft(scope.defaultOwnerName || '', date));
+    setDraft(
+      emptyExpenseDraft(
+        scope.defaultOwnerName || '',
+        date,
+        initialMethod,
+        initialCardId,
+      ),
+    );
   }
 
   function openEditExpense(expense: ExpenseDraftSource) {
@@ -789,7 +835,10 @@ export default function ExpensesPage() {
     setDraftErrors({});
     setNotice(null);
     setDefaultCardNotice(null);
+    setDefaultPaymentMethodNotice(null);
     setDefaultCreditCardId(loadDefaultCreditCardId());
+    setDefaultPaymentMethod(loadDefaultPaymentMethod());
+    pendingDefaultCardRef.current = false;
     categoryTouchedRef.current = true;
     setCategoryAutoSelected(false);
     setDraft(draftFromExpense(expense));
@@ -865,6 +914,29 @@ export default function ExpensesPage() {
     return String(resolved);
   }
 
+  useEffect(() => {
+    if (!pendingDefaultCardRef.current || cardsData === null) return;
+    pendingDefaultCardRef.current = false;
+    const saved = loadDefaultCreditCardId();
+    const resolved = resolveDefaultCreditCardId(cards, saved);
+    if (resolved === null) {
+      if (saved !== null) {
+        saveDefaultCreditCardId(null);
+        setDefaultCreditCardId(null);
+      }
+      return;
+    }
+    setDefaultCreditCardId(resolved);
+    setDraft((current) =>
+      current &&
+      !current.id &&
+      current.payment_method === 'credit_card' &&
+      !current.credit_card_id
+        ? { ...current, credit_card_id: String(resolved) }
+        : current,
+    );
+  }, [cardsData, cards]);
+
   function handleSetDefaultCard(card: CreditCard) {
     if (card.status !== 'active') return;
     saveDefaultCreditCardId(card.id);
@@ -876,6 +948,18 @@ export default function ExpensesPage() {
     saveDefaultCreditCardId(null);
     setDefaultCreditCardId(null);
     setDefaultCardNotice('Default credit card cleared.');
+  }
+
+  function handleSetDefaultPaymentMethod(method: ExpensePaymentMethod) {
+    saveDefaultPaymentMethod(method);
+    setDefaultPaymentMethod(method);
+    setDefaultPaymentMethodNotice('Saved as default payment method for new expenses.');
+  }
+
+  function handleClearDefaultPaymentMethod() {
+    saveDefaultPaymentMethod(null);
+    setDefaultPaymentMethod(null);
+    setDefaultPaymentMethodNotice('Default payment method cleared.');
   }
 
   function openReportExpense() {
@@ -2392,7 +2476,9 @@ export default function ExpensesPage() {
                       draft.credit_card_id ||
                       (!draft.id ? resolveActiveDefaultCardId() : '');
                   }
+                  pendingDefaultCardRef.current = false;
                   setDefaultCardNotice(null);
+                  setDefaultPaymentMethodNotice(null);
                   setDraft({
                     ...draft,
                     payment_method: method,
@@ -2406,6 +2492,35 @@ export default function ExpensesPage() {
                   </option>
                 ))}
               </select>
+              <div className="exp-default-card-row">
+                {draft.payment_method === defaultPaymentMethod ? (
+                  <>
+                    <span className="pill neutral exp-default-card-badge">
+                      Default payment method
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-link exp-default-card-action"
+                      onClick={handleClearDefaultPaymentMethod}
+                    >
+                      Clear default
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-link exp-default-card-action"
+                    onClick={() => handleSetDefaultPaymentMethod(draft.payment_method)}
+                  >
+                    Set as default
+                  </button>
+                )}
+                {defaultPaymentMethodNotice && (
+                  <span className="hint exp-default-card-notice" role="status">
+                    {defaultPaymentMethodNotice}
+                  </span>
+                )}
+              </div>
             </Field>
             {draft.payment_method === 'credit_card' && (() => {
               const selectedCard = draft.credit_card_id
@@ -2423,6 +2538,7 @@ export default function ExpensesPage() {
                     className="input"
                     value={draft.credit_card_id}
                     onChange={(event) => {
+                      pendingDefaultCardRef.current = false;
                       setDefaultCardNotice(null);
                       setDraft({ ...draft, credit_card_id: event.target.value });
                     }}
