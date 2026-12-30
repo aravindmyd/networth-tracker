@@ -709,7 +709,7 @@ test('mobile settings search filters sections and accordion opens with keyboard'
   await expect(page.locator('.settings-accordion-trigger')).toHaveCount(0);
   await expect(page.getByText('No settings match "no matching setting".')).toBeVisible();
   await search.fill('');
-  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(12);
+  await expect(page.locator('.settings-accordion-trigger')).toHaveCount(13);
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
   await trigger.click();
