@@ -24,8 +24,9 @@ test('reports show empty states when no spending has been recorded', async ({ pa
   await page.goto('/expenses');
   await page.getByRole('group', { name: 'Expense sections' }).getByRole('button', { name: 'Reports' }).click();
   await page.getByRole('button', { name: 'Next month' }).click();
-  await expect(page.getByText('No income or outflows recorded for this period yet.')).toBeVisible();
-  await expect(page.getByText('No spending to chart')).toBeVisible();
+  await expect(page.getByText('No spending recorded for this period yet')).toBeVisible();
+  await expect(page.locator('.exp-reports-empty-panel').getByRole('button', { name: 'Add expense' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Money flow' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Top expense categories' })).toHaveCount(0);
 });
 
@@ -54,15 +55,16 @@ for (const viewport of [
     await page.getByRole('searchbox', { name: 'Search expenses' }).fill(label);
     const sections = page.getByRole('group', { name: 'Expense sections' });
     await sections.getByRole('button', { name: 'Reports' }).click();
-    await expect(page.getByRole('heading', { name: 'Money flow' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Money flow' })).toHaveCount(0);
+    await expect(page.locator('.exp-reports-stats')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Spending by category' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Top expense categories' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Spending calendar' })).toHaveCount(0);
     const disclaimer = page.locator('details.exp-report-disclosure');
     await expect(disclaimer).toBeVisible();
-    await expect(page.getByText(/paying a card bill does not automatically create an expense/i)).toBeHidden();
+    await expect(page.getByText(/credit card purchases count when recorded/i)).toBeHidden();
     await disclaimer.locator('summary').click();
-    await expect(page.getByText(/paying a card bill does not automatically create an expense/i)).toBeVisible();
+    await expect(page.getByText(/credit card purchases count when recorded/i)).toBeVisible();
     await expect(page.locator('.exp-budget-link')).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Manage categories' })).toHaveAttribute('href', '/settings#expense-categories');
     const breakdownTabs = page.getByRole('group', { name: 'Category breakdown view' });
@@ -76,20 +78,8 @@ for (const viewport of [
     await expect(page.getByLabel('Select month')).toHaveCount(0);
     await assertNoHorizontalOverflow(page, `${viewport.name} reports`);
 
-    for (const [button, dialog] of [
-      [/^Edit /, /^Income for /],
-      ['+ Add', 'Loan repayments'],
-      ['+ Record premium', 'Insurance premiums'],
-    ] as const) {
-      const action = button === '+ Add'
-        ? page.locator('.exp-stats').getByRole('button', { name: button }).first()
-        : page.getByRole('button', { name: button, exact: true });
-      await action.click();
-      await expect(page.getByRole('dialog', { name: dialog })).toBeVisible();
-      await page.keyboard.press('Escape');
-    }
-    await page.locator('.exp-stats').getByRole('button', { name: '+ Add' }).last().click();
-    await expect(page.getByRole('dialog', { name: 'Investments' })).toBeVisible();
+    await page.locator('.exp-reports-stats').getByRole('button', { name: 'Edit income', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: /^Income for / })).toBeVisible();
     await page.keyboard.press('Escape');
 
     await page.locator('.exp-donut-legend').getByRole('button', { name: new RegExp(category) }).click();
@@ -115,7 +105,7 @@ test('reports failure is distinct from an empty report and can be retried', asyn
   await page.keyboard.press('Escape');
   await page.unroute('**/api/v1/expenses/summary**');
   await page.getByRole('button', { name: 'Retry reports' }).click();
-  await expect(page.getByRole('heading', { name: 'Money flow' })).toBeVisible();
+  await expect(page.locator('.exp-reports-stats')).toBeVisible();
 });
 
 
@@ -166,11 +156,11 @@ for (const viewport of [
     await expect(addDialog).toBeHidden();
 
     await periodScope.getByRole('button', { name: 'All time' }).click();
-    const incomeAction = page.locator('.exp-stats').getByRole('button', {
+    const incomeAction = page.locator('.exp-reports-stats').getByRole('button', {
       name: 'Edit income',
     });
     await expect(incomeAction).toBeVisible();
-    await expect(page.locator('.exp-stats').getByRole('button', { name: /^Edit [A-Z]/ })).toHaveCount(0);
+    await expect(page.locator('.exp-reports-stats').getByRole('button', { name: /^Edit [A-Z]/ })).toHaveCount(0);
     await pageAdd.click();
     addDialog = page.getByRole('dialog', { name: 'Add expense' });
     await expect(addDialog.locator('#exp-date')).toHaveValue(today);
@@ -188,7 +178,7 @@ for (const viewport of [
   });
 }
 
-test('mobile reports stat cards use a compact two-column grid with a full-width fifth card', async ({
+test('mobile reports stat cards use a compact two-column grid without overflow', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -197,9 +187,11 @@ test('mobile reports stat cards use a compact two-column grid with a full-width 
     .getByRole('group', { name: 'Expense sections' })
     .getByRole('button', { name: 'Reports' })
     .click();
-  await expect(page.getByRole('heading', { name: 'Money flow' })).toBeVisible();
-  const stats = page.locator('.exp-stats');
-  await expect(stats.locator('.stat-card')).toHaveCount(5);
+  const stats = page.locator('.exp-reports-stats');
+  await expect(stats).toBeVisible();
+  const count = await stats.locator('.stat-card').count();
+  expect(count).toBeGreaterThanOrEqual(3);
+  expect(count).toBeLessThanOrEqual(4);
   const boxes = await stats.locator('.stat-card').evaluateAll((cards) =>
     cards.map((card) => {
       const rect = card.getBoundingClientRect();
@@ -217,18 +209,19 @@ test('mobile reports stat cards use a compact two-column grid with a full-width 
   );
   expect(Math.abs(boxes[0].top - boxes[1].top)).toBeLessThanOrEqual(1);
   expect(boxes[1].left).toBeGreaterThan(boxes[0].left);
-  expect(Math.abs(boxes[2].top - boxes[3].top)).toBeLessThanOrEqual(1);
   expect(boxes[2].top).toBeGreaterThan(boxes[0].top);
-  expect(boxes[4].top).toBeGreaterThan(boxes[2].top);
-  expect(Math.abs(boxes[4].left - boxes[0].left)).toBeLessThanOrEqual(1);
-  expect(Math.abs(boxes[4].right - boxes[1].right)).toBeLessThanOrEqual(1);
-  expect(Math.abs(boxes[4].width - (boxes[1].right - boxes[0].left))).toBeLessThanOrEqual(1);
+  if (count === 3) {
+    expect(Math.abs(boxes[2].left - boxes[0].left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(boxes[2].right - boxes[1].right)).toBeLessThanOrEqual(1);
+  } else {
+    expect(Math.abs(boxes[2].top - boxes[3].top)).toBeLessThanOrEqual(1);
+  }
   for (const box of boxes) {
     expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth + 1);
     expect(box.left).toBeGreaterThanOrEqual(-0.5);
     expect(box.right).toBeLessThanOrEqual(390.5);
   }
   const gridHeight = await stats.evaluate((element) => element.getBoundingClientRect().height);
-  expect(gridHeight).toBeLessThan(420);
+  expect(gridHeight).toBeLessThan(340);
   await assertNoHorizontalOverflow(page, 'mobile compact reports stats');
 });

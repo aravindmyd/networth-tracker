@@ -39,11 +39,11 @@ import {
   IconEdit,
   IconFilter,
   IconLoans,
-  IconPiggyBank,
   IconPlus,
   IconTrash,
   IconWallet,
 } from '../components/icons';
+import './ExpensesReports.css';
 import {
   EmptyState,
   ErrorBlock,
@@ -68,7 +68,6 @@ import {
   PAYMENT_METHOD_LABELS,
   buildCalendarTotalsMap,
   buildExpenseCalendarRange,
-  buildMoneyFlowSegments,
   expenseCategoryColor,
   filterEntriesForScope,
   formatCalendarDayTotal,
@@ -78,7 +77,6 @@ import {
   formatExpenseCalendarShortDate,
   formatMonthLabel,
   formatMonthShortLabel,
-  formatPctOfIncome,
   isBusinessAsset,
   isExpenseBucket,
   isExpensePaymentMethod,
@@ -1344,11 +1342,6 @@ export default function ExpensesPage() {
     }
   }
 
-  const flowSegments = useMemo(
-    () => (summary ? buildMoneyFlowSegments(summary) : []),
-    [summary],
-  );
-
   const donutSegments = useMemo<DonutSegment[]>(() => {
     if (!summary || summary.spent_paise <= 0) return [];
     return summary.by_category.map((item, index) => {
@@ -1376,6 +1369,44 @@ export default function ExpensesPage() {
       category.monthly_budget_paise !== null &&
       !isBudgetTrackedBucket(category.bucket),
   ).length;
+
+  const needsWantsHint = useMemo(() => {
+    if (!summary) return 'Needs + wants';
+    const parts: string[] = [];
+    if (summary.needs_paise > 0) parts.push(`Needs ${formatInrSummary(summary.needs_paise)}`);
+    if (summary.wants_paise > 0) parts.push(`Wants ${formatInrSummary(summary.wants_paise)}`);
+    return parts.length > 0 ? parts.join(' · ') : 'Needs + wants';
+  }, [summary]);
+
+  const loansAndInvestmentsPaise =
+    (summary?.loan_repayment_paise ?? 0) + (summary?.invested_paise ?? 0);
+  const showLoansInvestmentsCard = loansAndInvestmentsPaise > 0;
+  const loansAndInvestmentsHint = useMemo(() => {
+    if (!summary) return '';
+    const parts: string[] = [];
+    if (summary.loan_repayment_paise > 0) {
+      parts.push(`Loans ${formatInrSummary(summary.loan_repayment_paise)}`);
+    }
+    if (summary.invested_paise > 0) {
+      parts.push(`Invested ${formatInrSummary(summary.invested_paise)}`);
+    }
+    return parts.join(' · ');
+  }, [summary]);
+
+  const hasPeriodActivity = Boolean(
+    summary &&
+      (summary.income_paise > 0 ||
+        summary.spent_paise > 0 ||
+        summary.loan_repayment_paise > 0 ||
+        summary.invested_paise > 0 ||
+        summary.insurance_paise > 0),
+  );
+
+  const showBudgetsCard =
+    scopeMode === 'month' &&
+    ((categoriesLoading && categoriesData === null) ||
+      (categoriesError !== null && categoriesData === null) ||
+      budgetSummary.rows.length > 0);
 
   const calendarWeeks = useMemo(() => {
     const weeks: string[][] = [];
@@ -1415,10 +1446,6 @@ export default function ExpensesPage() {
         ? formatMonthShortLabel(month)
         : 'All time'
       : formatExpenseCalendarPeriodShortLabel(calendarView, selectedDate);
-  const totalExcluded =
-    (summary?.excluded_loan_paise ?? 0) +
-    (summary?.excluded_investment_paise ?? 0) +
-    (summary?.excluded_other_paise ?? 0);
 
   return (
     <div
@@ -1969,390 +1996,357 @@ export default function ExpensesPage() {
       )}
 
       {section === 'reports' && (
-        <div id="expense-reports">
+        <div id="expense-reports" className="exp-reports">
           {loadingSummary ? (
             <Loading label="Loading reports…" />
           ) : summaryError ? (
-            <>
+            <div>
               <ErrorBlock message={summaryError} />
-              <button type="button" className="btn-quiet" onClick={reloadSummary}>Retry reports</button>
-            </>
-          ) : null}
-          {(loadingSummary || summaryError) && (
-            <div className="exp-report-actions" aria-label="Ledger actions">
-              <button type="button" className="btn-quiet" onClick={() => openQuickModal('income')}>Manage income</button>
-              <button type="button" className="btn-quiet" onClick={() => openQuickModal('loan')}>Add loan payment</button>
-              <button type="button" className="btn-quiet" onClick={() => openQuickModal('investment')}>Add investment</button>
-              <button type="button" className="btn-quiet" onClick={() => openQuickModal('insurance')}>Record premium</button>
-              <Link to="/settings#expense-categories" className="btn-link">Manage categories</Link>
-            </div>
-          )}
-          {!loadingSummary && !summaryError && summary && (
-            <>
-
-      {/* 5 Money Flow StatCards */}
-      <div className="exp-stats">
-        <StatCard
-          label="Income"
-          labelAction={
-            <button
-              type="button"
-              className="btn-link exp-stat-action"
-              onClick={() => openQuickModal('income')}
-            >
-              {scopeMode === 'all' ? 'Edit income' : 'Manage'}
-            </button>
-          }
-          value={loadingSummary ? '…' : formatInrSummary(summary?.income_paise ?? 0)}
-          hint={scopeMode === 'month' ? formatMonthLabel(month) : 'All recorded months'}
-          icon={<IconCoins />}
-          tone="blue"
-        />
-        <StatCard
-          label="Spent"
-          value={loadingSummary ? '…' : formatInrSummary(summary?.spent_paise ?? 0)}
-          hint={
-            summary?.spent_pct != null
-              ? `${formatPctOfIncome(summary.spent_pct)} · Needs + wants`
-              : 'Needs + wants · excl. loans & investments'
-          }
-          icon={<IconWallet />}
-          tone="neutral"
-        />
-        <StatCard
-          label="Loan repayment"
-          labelAction={
-            <button
-              type="button"
-              className="btn-link exp-stat-action"
-              onClick={() => openQuickModal('loan')}
-            >
-              + Add
-            </button>
-          }
-          value={loadingSummary ? '…' : formatInrSummary(summary?.loan_repayment_paise ?? 0)}
-          hint={formatPctOfIncome(summary?.loan_repayment_pct)}
-          icon={<IconLoans />}
-          tone="red"
-        />
-        <StatCard
-          label="Invested"
-          labelAction={
-            <button
-              type="button"
-              className="btn-link exp-stat-action"
-              onClick={() => openQuickModal('investment')}
-            >
-              + Add
-            </button>
-          }
-          value={loadingSummary ? '…' : formatInrSummary(summary?.invested_paise ?? 0)}
-          hint={formatPctOfIncome(summary?.invested_pct)}
-          icon={<IconPiggyBank />}
-          tone="green"
-        />
-        <StatCard
-          label={isOverspent ? 'Overspent' : 'Cash in hand'}
-          value={
-            loadingSummary
-              ? '…'
-              : formatInrSummary(Math.abs(summary?.cash_in_hand_paise ?? 0))
-          }
-          hint={
-            summary?.cash_in_hand_pct != null
-              ? formatPctOfIncome(summary.cash_in_hand_pct)
-              : 'Income minus outflows'
-          }
-          hintTone={isOverspent ? 'negative' : 'positive'}
-          icon={<IconCoins />}
-          tone={isOverspent ? 'red' : 'green'}
-        />
-      </div>
-
-      {/* Money Flow bar + quick ledger actions */}
-      <section className="panel exp-flow-panel">
-        <div className="exp-flow-head">
-          <div>
-            <h2 className="serif">Money flow</h2>
-            <p className="muted">
-              Insurance premiums: {formatInr(summary?.insurance_paise ?? 0)}
-              {' · '}
-              <button
-                type="button"
-                className="btn-link"
-                onClick={() => openQuickModal('insurance')}
-              >
-                + Record premium
-              </button>
-              {totalExcluded > 0 ? (
-                <> · Excluded from Spent: {formatInr(totalExcluded)}</>
-              ) : null}
-            </p>
-          </div>
-          <Link to="/settings#expense-categories" className="btn-link exp-manage-cats-link">
-            Manage categories
-          </Link>
-        </div>
-        <details className="exp-report-disclosure">
-          <summary className="exp-report-disclosure-summary">
-            How totals are calculated
-          </summary>
-          <p className="muted exp-report-sources">
-            Income comes from income records. Spent includes Needs and Wants expenses (including
-            uncategorized expenses). Loan repayments come from recorded payments up to today;
-            investments and insurance come from their respective ledgers. Loan, investment and
-            excluded expense categories are excluded from Spent. Recorded credit-card purchases count
-            as expenses; paying a card bill does not automatically create an expense. If entered
-            manually, categorize the bill payment as excluded to avoid counting it twice.
-          </p>
-        </details>
-
-        {flowSegments.length > 0 ? (
-          <>
-            <div className="money-flow-bar" role="img" aria-label="Money flow breakdown">
-              {flowSegments
-                .filter((seg) => seg.key !== 'overspent')
-                .map((seg) => (
-                  <div
-                    key={seg.key}
-                    className="money-flow-seg"
-                    style={{ width: `${seg.widthPct}%`, backgroundColor: seg.color }}
-                    title={`${seg.label}: ${formatInr(seg.amount_paise)}`}
-                  />
-                ))}
-            </div>
-            <div className="money-flow-legend">
-              {flowSegments.map((seg) => (
-                <span key={seg.key} className="money-flow-legend-item">
-                  <span
-                    className="money-flow-dot"
-                    style={{ backgroundColor: seg.color }}
-                    aria-hidden="true"
-                  />
-                  <span>{seg.label}</span>
-                  <strong>{formatInrSummary(seg.amount_paise)}</strong>
-                </span>
-              ))}
-            </div>
-          </>
-        ) : (
-          <p className="muted">No income or outflows recorded for this period yet.</p>
-        )}
-      </section>
-
-      {/* Category budgets */}
-      <section
-        className="panel exp-budget-panel"
-        aria-labelledby="exp-category-budgets-heading"
-      >
-        <div className="exp-flow-head">
-          <div>
-            <h2 className="serif" id="exp-category-budgets-heading">
-              Category budgets
-            </h2>
-            <p className="muted exp-budget-intro">
-              {scopeMode === 'month'
-                ? `Needs and Wants targets compared with spending in ${formatMonthLabel(
-                    month,
-                  )}.`
-                : 'Monthly targets are tracked one month at a time.'}
-            </p>
-          </div>
-        </div>
-
-        {scopeMode === 'all' ? (
-          <p className="muted exp-budget-note">
-            Category budgets are monthly, so progress is only shown for a single month.
-            Switch to the monthly view to compare spending with each budget.
-          </p>
-        ) : categoriesLoading && categoriesData === null ? (
-          <Loading label="Loading category budgets…" />
-        ) : categoriesError && categoriesData === null ? (
-          <ErrorBlock message={categoriesError} onRetry={reloadCategories} />
-        ) : budgetSummary.rows.length === 0 ? (
-          <EmptyState
-            title={
-              hiddenExcludedBudgetCount > 0
-                ? 'No Needs or Wants budgets set'
-                : 'No category budgets set'
-            }
-            action={{
-              label: 'Set category budgets',
-              to: '/settings#expense-categories',
-            }}
-          >
-            {hiddenExcludedBudgetCount > 0
-              ? 'Budgets saved on excluded categories are not tracked because those buckets are not counted in Spent.'
-              : 'Add a monthly budget to any Needs or Wants category in Settings to track progress here.'}
-          </EmptyState>
-        ) : (
-          <>
-            <div className="exp-budget-list">
-              {budgetSummary.rows.map((row) => (
-                <div
-                  className={`exp-budget-row${row.overBudget ? ' is-over' : ''}`}
-                  key={row.categoryId}
-                >
-                  <div className="exp-budget-row-head">
-                    <span className="exp-budget-name">{row.name}</span>
-                    <span className="exp-budget-amounts fig">
-                      {formatInr(row.spentPaise)} of {formatInr(row.budgetPaise)}
-                    </span>
-                  </div>
-                  <div
-                    className="exp-budget-track"
-                    role="progressbar"
-                    aria-label={`${row.name} budget progress`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(row.barWidthPct)}
-                    aria-valuetext={`${formatInr(row.spentPaise)} of ${formatInr(
-                      row.budgetPaise,
-                    )} spent, ${formatBudgetPercent(row.percentUsed)} used${
-                      row.overBudget ? `, over by ${formatInr(row.overByPaise)}` : ''
-                    }`}
-                  >
-                    <div
-                      className={`exp-budget-fill${row.overBudget ? ' is-over' : ''}`}
-                      style={{ width: `${row.barWidthPct}%` }}
-                    />
-                  </div>
-                  <div className="exp-budget-meta">
-                    <span>{formatBudgetPercent(row.percentUsed)} used</span>
-                    <span className={row.overBudget ? 'exp-budget-over' : 'muted'}>
-                      {row.overBudget
-                        ? `Over by ${formatInr(row.overByPaise)}`
-                        : `${formatInr(row.remainingPaise)} remaining`}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-            {budgetSummary.unbudgetedPaise > 0 && (
-              <p className="muted exp-budget-note">
-                {formatInr(budgetSummary.unbudgetedPaise)} spent outside budgeted categories
-                {budgetSummary.uncategorizedPaise > 0
-                  ? `, including ${formatInr(budgetSummary.uncategorizedPaise)} uncategorized`
-                  : ''}
-                .
-              </p>
-            )}
-            {hiddenExcludedBudgetCount > 0 && (
-              <p className="muted exp-budget-note">
-                Budgets saved on excluded categories are not tracked because loan, investment
-                and excluded buckets are not counted in Spent.
-              </p>
-            )}
-            {(scope.owner || scope.viewId) && (
-              <p className="muted exp-budget-note">
-                Spending follows the selected owner or view. Budgets remain household category
-                targets.
-              </p>
-            )}
-          </>
-        )}
-      </section>
-
-      {/* Category breakdown (single card with Donut / Bars toggle) */}
-      <section className="panel exp-breakdown-panel" aria-labelledby="exp-breakdown-heading">
-        <div className="exp-flow-head">
-          <h2 id="exp-breakdown-heading" className="serif">
-            Spending by category
-          </h2>
-          {(donutSegments.length > 0 || topCategories.length > 0) && (
-            <Tabs
-              label="Category breakdown view"
-              value={breakdownView}
-              options={BREAKDOWN_VIEW_OPTIONS}
-              onChange={setBreakdownView}
-              variant="pills"
-            />
-          )}
-        </div>
-        {donutSegments.length === 0 ? (
-          <EmptyState title="No spending to chart">
-            Add an expense in a Needs or Wants category to see the breakdown.
-          </EmptyState>
-        ) : breakdownView === 'donut' ? (
-          <div className="exp-donut-wrap">
-            <DonutChart
-              segments={donutSegments}
-              centerValue={formatInrSummary(summary?.spent_paise ?? 0)}
-              centerLabel="Total spent"
-              ariaLabel="Spending by category"
-              externalActiveId={activeDonutId}
-              onSegmentAction={(seg) => {
-                const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
-                setFilterCategoryId((prev) => (prev === id ? '' : id));
-                changeSection('expenses');
-              }}
-            />
-            <ul className="exp-donut-legend">
-              {donutSegments.map((seg) => (
-                <li key={seg.id}>
-                  <button
-                    type="button"
-                    className={`exp-legend-btn${activeDonutId === seg.id ? ' active' : ''}`}
-                    onMouseEnter={() => setActiveDonutId(seg.id ?? null)}
-                    onMouseLeave={() => setActiveDonutId(null)}
-                    onFocus={() => setActiveDonutId(seg.id ?? null)}
-                    onBlur={() => setActiveDonutId(null)}
-                    onClick={() => {
-                      const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
-                      setFilterCategoryId((prev) => (prev === id ? '' : id));
-                      changeSection('expenses');
-                    }}
-                  >
-                    <span
-                      className="money-flow-dot"
-                      style={{ backgroundColor: seg.color }}
-                      aria-hidden="true"
-                    />
-                    <span className="exp-legend-label">{seg.label}</span>
-                    <span className="muted">{seg.shareLabel}</span>
-                    <strong>{formatInrSummary(seg.value)}</strong>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : (
-          <div className="exp-top-bars">
-            {topCategories.map((item, index) => {
-              const widthPct = topMax > 0 ? Math.max(2, (item.amount_paise / topMax) * 100) : 0;
-              const color = expenseCategoryColor(item.color, index);
-              return (
+              <div className="exp-reports-error-actions">
+                <button type="button" className="btn-quiet" onClick={reloadSummary}>
+                  Retry reports
+                </button>
                 <button
                   type="button"
-                  className="exp-bar-row exp-bar-row-btn"
-                  key={item.category_id ?? 'uncategorized'}
-                  onClick={() => {
-                    const id = item.category_id != null ? String(item.category_id) : '';
-                    setFilterCategoryId((prev) => (prev === id ? '' : id));
-                    changeSection('expenses');
-                  }}
+                  className="btn-quiet"
+                  onClick={() => openQuickModal('income')}
                 >
-                  <div className="exp-bar-row-head">
-                    <span className="exp-bar-label">{item.name}</span>
-                    <span className="muted">
-                      {formatInrSummary(item.amount_paise)}
-                      {item.pct_of_spent != null ? ` · ${item.pct_of_spent.toFixed(1)}%` : ''}
-                    </span>
-                  </div>
-                  <div className="exp-bar-track">
-                    <div
-                      className="exp-bar-fill"
-                      style={{ width: `${widthPct}%`, backgroundColor: color }}
-                    />
-                  </div>
+                  Manage income
                 </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                <Link to="/settings#expense-categories" className="btn-link">
+                  Manage categories
+                </Link>
+              </div>
+            </div>
+          ) : summary ? (
+            <>
+              {/* Compact 3-4 KPI strip */}
+              <div
+                className={`exp-reports-stats${
+                  showLoansInvestmentsCard ? ' has-four' : ''
+                }`}
+              >
+                <StatCard
+                  label="Income"
+                  labelAction={
+                    <button
+                      type="button"
+                      className="btn-link exp-stat-action"
+                      onClick={() => openQuickModal('income')}
+                    >
+                      {scopeMode === 'all' ? 'Edit income' : 'Manage'}
+                    </button>
+                  }
+                  value={formatInrSummary(summary.income_paise)}
+                  hint={scopeMode === 'month' ? formatMonthLabel(month) : 'All recorded months'}
+                  icon={<IconCoins />}
+                  tone="blue"
+                />
+                <StatCard
+                  label="Spent"
+                  value={formatInrSummary(summary.spent_paise)}
+                  hint={needsWantsHint}
+                  icon={<IconWallet />}
+                  tone="neutral"
+                />
+                <StatCard
+                  label={isOverspent ? 'Overspent' : 'Saved'}
+                  value={formatInrSummary(Math.abs(summary.cash_in_hand_paise))}
+                  hint={
+                    summary.cash_in_hand_pct != null
+                      ? isOverspent
+                        ? `−${Math.abs(summary.cash_in_hand_pct).toFixed(1)}% of income`
+                        : `${summary.cash_in_hand_pct.toFixed(1)}% savings rate`
+                      : 'Income minus outflows'
+                  }
+                  hintTone={isOverspent ? 'negative' : 'positive'}
+                  icon={<IconCoins />}
+                  tone={isOverspent ? 'red' : 'green'}
+                />
+                {showLoansInvestmentsCard && (
+                  <StatCard
+                    label="Loans & investments"
+                    value={formatInrSummary(loansAndInvestmentsPaise)}
+                    hint={loansAndInvestmentsHint}
+                    icon={<IconLoans />}
+                    tone="neutral"
+                  />
+                )}
+              </div>
+
+              {!hasPeriodActivity ? (
+                <section className="exp-reports-empty-panel" aria-label="Empty report">
+                  <EmptyState
+                    title="No spending recorded for this period yet"
+                    action={{
+                      label: 'Add expense',
+                      onClick: openReportExpense,
+                    }}
+                    secondaryAction={{
+                      label: 'Set income',
+                      onClick: () => openQuickModal('income'),
+                    }}
+                  >
+                    Add an expense or record income to see your breakdown here.
+                  </EmptyState>
+                </section>
+              ) : (
+                <>
+                  {/* Category breakdown (single card with Donut / Bars toggle) */}
+                  <section
+                    className="panel exp-breakdown-panel exp-reports-card"
+                    aria-labelledby="exp-breakdown-heading"
+                  >
+                    <div className="exp-flow-head">
+                      <h2 id="exp-breakdown-heading" className="serif">
+                        Spending by category
+                      </h2>
+                      {(donutSegments.length > 0 || topCategories.length > 0) && (
+                        <Tabs
+                          label="Category breakdown view"
+                          value={breakdownView}
+                          options={BREAKDOWN_VIEW_OPTIONS}
+                          onChange={setBreakdownView}
+                          variant="pills"
+                        />
+                      )}
+                    </div>
+                    {donutSegments.length === 0 ? (
+                      <EmptyState
+                        title="No spending to chart"
+                        action={{
+                          label: 'Add expense',
+                          onClick: openReportExpense,
+                        }}
+                      >
+                        Add an expense in a Needs or Wants category to see the breakdown.
+                      </EmptyState>
+                    ) : breakdownView === 'donut' ? (
+                      <div className="exp-donut-wrap">
+                        <DonutChart
+                          segments={donutSegments}
+                          centerValue={formatInrSummary(summary.spent_paise)}
+                          centerLabel="Total spent"
+                          ariaLabel="Spending by category"
+                          externalActiveId={activeDonutId}
+                          onSegmentAction={(seg) => {
+                            const id = seg.id && seg.id !== 'uncategorized' ? seg.id : '';
+                            setFilterCategoryId((prev) => (prev === id ? '' : id));
+                            changeSection('expenses');
+                          }}
+                        />
+                        <ul className="exp-donut-legend">
+                          {donutSegments.map((seg) => (
+                            <li key={seg.id}>
+                              <button
+                                type="button"
+                                className={`exp-legend-btn${
+                                  activeDonutId === seg.id ? ' active' : ''
+                                }`}
+                                onMouseEnter={() => setActiveDonutId(seg.id ?? null)}
+                                onMouseLeave={() => setActiveDonutId(null)}
+                                onFocus={() => setActiveDonutId(seg.id ?? null)}
+                                onBlur={() => setActiveDonutId(null)}
+                                onClick={() => {
+                                  const id =
+                                    seg.id && seg.id !== 'uncategorized' ? seg.id : '';
+                                  setFilterCategoryId((prev) => (prev === id ? '' : id));
+                                  changeSection('expenses');
+                                }}
+                              >
+                                <span
+                                  className="money-flow-dot"
+                                  style={{ backgroundColor: seg.color }}
+                                  aria-hidden="true"
+                                />
+                                <span className="exp-legend-label">{seg.label}</span>
+                                <span className="muted">{seg.shareLabel}</span>
+                                <strong>{formatInrSummary(seg.value)}</strong>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : (
+                      <div className="exp-top-bars">
+                        {topCategories.map((item, index) => {
+                          const widthPct =
+                            topMax > 0
+                              ? Math.max(2, (item.amount_paise / topMax) * 100)
+                              : 0;
+                          const color = expenseCategoryColor(item.color, index);
+                          return (
+                            <button
+                              type="button"
+                              className="exp-bar-row exp-bar-row-btn"
+                              key={item.category_id ?? 'uncategorized'}
+                              onClick={() => {
+                                const id =
+                                  item.category_id != null
+                                    ? String(item.category_id)
+                                    : '';
+                                setFilterCategoryId((prev) => (prev === id ? '' : id));
+                                changeSection('expenses');
+                              }}
+                            >
+                              <div className="exp-bar-row-head">
+                                <span className="exp-bar-label">{item.name}</span>
+                                <span className="muted">
+                                  {formatInrSummary(item.amount_paise)}
+                                  {item.pct_of_spent != null
+                                    ? ` · ${item.pct_of_spent.toFixed(1)}%`
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="exp-bar-track">
+                                <div
+                                  className="exp-bar-fill"
+                                  style={{
+                                    width: `${widthPct}%`,
+                                    backgroundColor: color,
+                                  }}
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Monthly budgets (only shown when at least one tracked budget exists, or loading/error) */}
+                </>
+              )}
+
+              {showBudgetsCard && (
+                <section
+                  className="panel exp-budget-panel exp-reports-card"
+                  aria-labelledby="exp-category-budgets-heading"
+                >
+                  <div className="exp-flow-head">
+                    <div>
+                      <h2 className="serif" id="exp-category-budgets-heading">
+                        Monthly budgets
+                      </h2>
+                      <p className="muted exp-budget-intro">
+                        Spending vs target for {formatMonthLabel(month)}.
+                      </p>
+                    </div>
+                  </div>
+
+                  {categoriesLoading && categoriesData === null ? (
+                    <Loading label="Loading category budgets…" />
+                  ) : categoriesError && categoriesData === null ? (
+                    <ErrorBlock
+                      message={categoriesError}
+                      onRetry={reloadCategories}
+                    />
+                  ) : (
+                    <>
+                      <div className="exp-budget-list exp-reports-budget-list">
+                        {budgetSummary.rows.map((row) => (
+                          <div
+                            className={`exp-budget-row${row.overBudget ? ' is-over' : ''}`}
+                            key={row.categoryId}
+                          >
+                            <div className="exp-budget-row-head">
+                              <span className="exp-budget-name">{row.name}</span>
+                              <span className="exp-budget-amounts fig">
+                                {formatInr(row.spentPaise)} of{' '}
+                                {formatInr(row.budgetPaise)}
+                              </span>
+                            </div>
+                            <div
+                              className="exp-budget-track"
+                              role="progressbar"
+                              aria-label={`${row.name} budget progress`}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={Math.round(row.barWidthPct)}
+                              aria-valuetext={`${formatInr(
+                                row.spentPaise,
+                              )} of ${formatInr(
+                                row.budgetPaise,
+                              )} spent, ${formatBudgetPercent(
+                                row.percentUsed,
+                              )} used${
+                                row.overBudget
+                                  ? `, over by ${formatInr(row.overByPaise)}`
+                                  : ''
+                              }`}
+                            >
+                              <div
+                                className={`exp-budget-fill${
+                                  row.overBudget ? ' is-over' : ''
+                                }`}
+                                style={{ width: `${row.barWidthPct}%` }}
+                              />
+                            </div>
+                            <div className="exp-budget-meta">
+                              <span>{formatBudgetPercent(row.percentUsed)} used</span>
+                              <span
+                                className={row.overBudget ? 'exp-budget-over' : 'muted'}
+                              >
+                                {row.overBudget
+                                  ? `Over by ${formatInr(row.overByPaise)}`
+                                  : `${formatInr(row.remainingPaise)} remaining`}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {budgetSummary.unbudgetedPaise > 0 && (
+                        <p className="muted exp-budget-note">
+                          {formatInr(budgetSummary.unbudgetedPaise)} spent outside
+                          budgeted categories
+                          {budgetSummary.uncategorizedPaise > 0
+                            ? `, including ${formatInr(
+                                budgetSummary.uncategorizedPaise,
+                              )} uncategorized`
+                            : ''}
+                          .
+                        </p>
+                      )}
+                      {hiddenExcludedBudgetCount > 0 && (
+                        <p className="muted exp-budget-note">
+                          Budgets saved on excluded categories are not tracked.
+                        </p>
+                      )}
+                      {(scope.owner || scope.viewId) && (
+                        <p className="muted exp-budget-note">
+                          Spending follows the selected owner or view. Budgets remain
+                          household targets.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+
+              <div className="exp-reports-meta-bar">
+                <details className="exp-report-disclosure exp-reports-disclosure">
+                  <summary className="exp-report-disclosure-summary">
+                    How totals are calculated
+                  </summary>
+                  <p className="muted exp-report-sources">
+                    Spent counts Needs, Wants, and uncategorized expenses. Loan repayments,
+                    investments, and insurance come from their respective ledgers. Loan,
+                    investment, and excluded categories are left out of Spent. Credit card
+                    purchases count when recorded; paying a card bill does not add a second
+                    expense.
+                  </p>
+                </details>
+                <div className="exp-reports-links">
+                  <Link
+                    to="/settings#expense-categories"
+                    className="btn-link exp-manage-cats-link"
+                  >
+                    Manage categories
+                  </Link>
+                </div>
+              </div>
             </>
-          )}
+          ) : null}
         </div>
       )}
 
