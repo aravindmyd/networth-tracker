@@ -1,7 +1,7 @@
 {
   "name": "wealth-tracker-web",
   "private": true,
-  "version": "1.17.32",
+  "version": "1.17.33",
   "type": "module",
   "engines": {
     "node": ">=22.12"
