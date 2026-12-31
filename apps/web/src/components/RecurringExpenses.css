@@ -201,18 +201,8 @@
   min-height: 40px;
 }
 
-.rec-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
 @media (max-width: 768px) {
   .rec-panel {
     gap: var(--space-4);
-  }
-
-  .rec-form-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
