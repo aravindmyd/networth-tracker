@@ -28,15 +28,23 @@ tab). The page shows:
 
 - **Client version**: the version compiled into the browser app (`__APP_VERSION__`).
 - **Server version**: the package version reported by `GET /api/v1/version`.
-- **Check for updates** (with a loading state): fetches the server version and checks whether a
-  service worker update is already waiting on this device.
-- **Update available**: shown when the server version differs from the client version, or when
-  a waiting service worker is present (including one detected when the section loads).
-- **Up to date**: shown when both versions match and no waiting service worker exists.
-- **Error with retry**: shown when the version request fails; **Try again** retries the check.
+- **Latest release**: the latest published GitHub release fetched server-side by
+  `GET /api/v1/version` (cached in memory; `?refresh=1` bypasses the cache).
+- **Check for updates** (with a loading state): calls `GET /api/v1/version?refresh=1` and checks
+  whether a service worker update is already waiting on this device.
+- **Update available**: shown when a newer GitHub release exists (with a **View release notes**
+  link and host Docker upgrade command), when the server version differs from the client
+  version, or when a waiting service worker is present.
+- **Up to date**: shown when client and server versions match, no waiting service worker exists,
+  and no newer release is reported.
+- **Unavailable / Error with retry**: when the upstream GitHub Releases check is disabled,
+  offline, or rate-limited, the endpoint still returns `200` with `release_check_status` set to
+  `"disabled"` or `"unavailable"` and a short reason. When the version request itself fails,
+  **Try again** retries the check.
 - **Update now / Reload**: **Update now** sends `SKIP_WAITING` to a waiting service worker and
   reloads the page once after the new worker takes control. When only the server version
-  differs, **Reload** reloads the page to fetch the new SPA shell and assets.
+  differs, **Reload** reloads the page to fetch the new SPA shell and assets. (Reloading does
+  not upgrade the server container.)
 
 The in-app update banner (`UpdateBanner`) also surfaces a waiting service worker on any page,
 with a per-tab dismissal remembered for that worker version. Both surfaces share the same
@@ -45,16 +53,35 @@ update helpers in `apps/web/src/appUpdate.ts`.
 ## Version endpoint
 
 `GET /api/v1/version` is a small public endpoint for the update check. It requires no login,
-returns `{"version": "<wealthtracker package version>"}`, and is marked `Cache-Control:
-no-store` with the normal security headers.
+is marked `Cache-Control: no-store` with the normal security headers, and accepts an optional
+`?refresh=1` query parameter to bypass the in-memory release-check cache.
+
+Response fields (`VersionOut`):
+
+- `version`: running `wealthtracker` package version.
+- `latest_version`: latest published release tag (normalized), or `null` when unavailable.
+- `release_url`: validated release page URL, or `null`.
+- `update_available`: `true` when `latest_version` is newer than `version` (SemVer 2.0).
+- `release_check_status`: `"ok"`, `"disabled"`, `"unavailable"`, or `null`.
+- `release_check_error`: concise reason when unavailable, or `null`.
+- `checked_at`: ISO timestamp of the release check, or `null`.
 
 ```sh
-curl -fsS https://localhost:8443/api/v1/version
+curl -fsS "https://localhost:8443/api/v1/version?refresh=1"
 ```
+
+## Configuration
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `WT_UPDATE_CHECK_ENABLED` | `true` | Set `false` to disable outbound GitHub Releases checks. |
+| `WT_UPDATE_CHECK_RELEASES_URL` | GitHub Releases API (`latest`) | Must be an `http(s)` URL (`https` in production); blank disables checks. |
+| `WT_UPDATE_CHECK_TIMEOUT_SECONDS` | `5.0` | Request timeout (`0.5` to `15.0` seconds). |
+| `WT_UPDATE_CHECK_CACHE_TTL_SECONDS` | `1800` | In-memory cache TTL (`60` to `86400` seconds); failures cache for 60s. |
 
 ## What this page does not do
 
 The browser cannot pull a new Docker image, restart the app container, run migrations or update
-the host. It only compares versions, detects a waiting service worker and reloads the web app
-once the server has already been updated. No automatic background image pull, release-feed
-request or telemetry is added.
+the host. It only compares versions, surfaces a newer published release with upgrade guidance,
+detects a waiting service worker, and reloads the web app once the server has already been
+updated. No automatic background image pull or telemetry is performed.

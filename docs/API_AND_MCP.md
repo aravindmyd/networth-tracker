@@ -10,7 +10,7 @@ endpoint and MCP tool catalogue lives in [`LLD.md`](LLD.md#7-rest-api-apiv1).
 - **Content type:** JSON for normal endpoints; CSV import endpoints take raw CSV with
   `Content-Type: text/csv; charset=utf-8`. Money is integer **paise**; dates are ISO
   `YYYY-MM-DD`; months are `YYYY-MM`.
-- **Public version endpoint:** `GET /api/v1/version` returns `{"version": "<package version>"}`
+- **Public version endpoint:** `GET /api/v1/version` (`?refresh=1` bypasses TTL cache) returns `VersionOut` with running `version` plus optional latest-release check metadata (`latest_version`, `release_url`, `update_available`, `release_check_status`, `release_check_error`, `checked_at`)
   without authentication (still `Cache-Control: no-store` and normal security/request-id
   headers). The Settings **App updates** section uses it for the in-app update check; it never
   updates the server container. See [CLIENT_UPDATES.md](CLIENT_UPDATES.md).
