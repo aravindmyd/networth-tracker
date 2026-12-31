@@ -1463,55 +1463,57 @@ export default function ExpensesPage() {
             : `${summary?.total_expense_count ?? 0} expenses on record`
         }`}
         actions={
-          <div className="exp-head-controls">
-            {section === 'reports' && (
-              <>
-                <Tabs
-                  label="Period scope"
-                  value={scopeMode}
-                  options={scopeOptions}
-                  onChange={setScopeMode}
-                  variant="pills"
-                />
-                {scopeMode === 'month' && (
-                  <div className="exp-month-stepper" role="group" aria-label="Select month">
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      aria-label="Previous month"
-                      onClick={() => navigatePeriod(-1)}
-                    >
-                      <IconChevronLeft />
-                    </button>
-                    <span className="exp-month-label">
-                      <span className="exp-month-label-long">{formatMonthLabel(month)}</span>
-                      <span className="exp-month-label-short" aria-hidden="true">
-                        {shortPeriodLabel}
+          section !== 'recurring' ? (
+            <div className="exp-head-controls">
+              {section === 'reports' && (
+                <>
+                  <Tabs
+                    label="Period scope"
+                    value={scopeMode}
+                    options={scopeOptions}
+                    onChange={setScopeMode}
+                    variant="pills"
+                  />
+                  {scopeMode === 'month' && (
+                    <div className="exp-month-stepper" role="group" aria-label="Select month">
+                      <button
+                        type="button"
+                        className="btn-quiet"
+                        aria-label="Previous month"
+                        onClick={() => navigatePeriod(-1)}
+                      >
+                        <IconChevronLeft />
+                      </button>
+                      <span className="exp-month-label">
+                        <span className="exp-month-label-long">{formatMonthLabel(month)}</span>
+                        <span className="exp-month-label-short" aria-hidden="true">
+                          {shortPeriodLabel}
+                        </span>
                       </span>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-quiet"
-                      aria-label="Next month"
-                      onClick={() => navigatePeriod(1)}
-                    >
-                      <IconChevronRight />
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-            <button
-              ref={addBtnRef}
-              className={`btn exp-head-add${section === 'expenses' ? ' is-calendar' : ''}`}
-              type="button"
-              onClick={() =>
-                section === 'reports' ? openReportExpense() : openCreateExpense(selectedDate)
-              }
-            >
-              <IconPlus /> Add expense
-            </button>
-          </div>
+                      <button
+                        type="button"
+                        className="btn-quiet"
+                        aria-label="Next month"
+                        onClick={() => navigatePeriod(1)}
+                      >
+                        <IconChevronRight />
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+              <button
+                ref={addBtnRef}
+                className={`btn exp-head-add${section === 'expenses' ? ' is-calendar' : ''}`}
+                type="button"
+                onClick={() =>
+                  section === 'reports' ? openReportExpense() : openCreateExpense(selectedDate)
+                }
+              >
+                <IconPlus /> Add expense
+              </button>
+            </div>
+          ) : undefined
         }
       />
 
