@@ -41,6 +41,8 @@ for (const viewport of [
       .getByRole('button', { name: 'Recurring' })
       .click();
     await expect(page.getByRole('heading', { name: 'Recurring bills' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add expense' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add recurring' }).first()).toBeVisible();
     await assertNoHorizontalOverflow(page, `recurring tab (${viewport.name})`);
 
     // Create recurring bill due Jan 31 with day_of_month=31 to verify month-end clamping
