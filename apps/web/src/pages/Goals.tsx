@@ -34,7 +34,6 @@ import {
 } from '../components/ui';
 import { focusInvalidField, invalidFieldProps, type FieldErrors } from '../formErrors';
 import {
-  formatInr,
   formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
@@ -535,10 +534,10 @@ export default function GoalsPage() {
                         <div className="goal-progress-head">
                           <div className="goal-amounts fig">
                             <strong>
-                              <Money value={formatInr(goal.current_paise)} />
+                              <Money value={formatInrSummary(goal.current_paise)} />
                             </strong>{' '}
                             <span className="muted">
-                              of <Money value={formatInr(goal.target_amount_paise)} />
+                              of <Money value={formatInrSummary(goal.target_amount_paise)} />
                             </span>
                           </div>
                           <div className="goal-progress-pct">{pctLabel}</div>

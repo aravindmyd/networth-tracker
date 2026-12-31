@@ -1,6 +1,6 @@
 import type { Asset, Goal, GoalStatus } from './api';
 import type { FieldErrors } from './formErrors';
-import { formatInr, rupeesToPaise } from './format.ts';
+import { formatInrSummary, rupeesToPaise } from './format.ts';
 import { categoryLabel } from './labels.ts';
 
 export type GoalDraftLink = {
@@ -54,7 +54,7 @@ export function goalRemainingView(
   goal: Pick<Goal, 'remaining_paise'>,
 ): { text: string; tone: 'default' | 'positive' } {
   if (goal.remaining_paise <= 0) return { text: 'Fully funded', tone: 'positive' };
-  return { text: formatInr(goal.remaining_paise), tone: 'default' };
+  return { text: formatInrSummary(goal.remaining_paise), tone: 'default' };
 }
 
 export function goalPaceView(
@@ -62,7 +62,7 @@ export function goalPaceView(
 ): { text: string; tone: 'default' | 'muted' } {
   if (goal.remaining_paise <= 0) return { text: 'None', tone: 'muted' };
   if (goal.required_monthly_paise == null) return { text: 'Not set', tone: 'muted' };
-  return { text: formatInr(goal.required_monthly_paise), tone: 'default' };
+  return { text: formatInrSummary(goal.required_monthly_paise), tone: 'default' };
 }
 
 export function goalTimeLeftView(

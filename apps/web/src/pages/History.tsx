@@ -278,7 +278,7 @@ function HistoryContent({
               <FirstSnapshotState
                 snapshot={last}
                 action={
-                  <button type="button" className="btn btn-sm" onClick={onRecordSnapshot}>
+                  <button type="button" className="btn-outline btn-sm" onClick={onRecordSnapshot}>
                     Record snapshot
                   </button>
                 }
@@ -330,9 +330,9 @@ function HistoryContent({
                             <div className="strong">{formatMonth(snapshot.month)}</div>
                             {snapshot.note && <div className="muted small">{snapshot.note}</div>}
                           </td>
-                          <td className="num fig">{formatInr(snapshot.assets_paise)}</td>
-                          <td className="num fig">{formatInr(snapshot.liabilities_paise)}</td>
-                          <td className="num fig strong">{formatInr(snapshot.net_worth_paise)}</td>
+                          <td className="num fig">{formatInrSummary(snapshot.assets_paise)}</td>
+                          <td className="num fig">{formatInrSummary(snapshot.liabilities_paise)}</td>
+                          <td className="num fig strong">{formatInrSummary(snapshot.net_worth_paise)}</td>
                           <td>
                             {sourceLabel(snapshot.source)}
                             {snapshot.locked && <span className="tag tag-gap">Locked</span>}
@@ -357,7 +357,7 @@ function HistoryContent({
                         </div>
                         <div className="mobile-card-side">
                           <div className="mobile-card-value fig">
-                            {formatInr(snapshot.net_worth_paise)}
+                            {formatInrSummary(snapshot.net_worth_paise)}
                           </div>
                           <div className="mobile-card-meta">Net worth</div>
                         </div>
@@ -365,12 +365,12 @@ function HistoryContent({
                       <div className="mobile-card-foot history-mobile-figures">
                         <span>
                           <span className="muted">Assets</span>{' '}
-                          <span className="fig strong">{formatInr(snapshot.assets_paise)}</span>
+                          <span className="fig strong">{formatInrSummary(snapshot.assets_paise)}</span>
                         </span>
                         <span>
                           <span className="muted">Liabilities</span>{' '}
                           <span className="fig strong">
-                            {formatInr(snapshot.liabilities_paise)}
+                            {formatInrSummary(snapshot.liabilities_paise)}
                           </span>
                         </span>
                       </div>

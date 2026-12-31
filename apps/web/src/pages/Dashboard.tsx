@@ -66,14 +66,14 @@ interface DashboardData {
 }
 
 const CLASS_COLORS: Record<AssetClass, string> = {
-  business: '#2F6FBD',
-  equity: '#5B9BE3',
-  real_estate: '#8AB9ED',
-  debt: '#A8CEF4',
-  gold: '#C9A75C',
-  jewellery: '#B56576',
-  cash: '#D6E5F7',
-  other: '#B7C3D3',
+  business: '#6b46c1',
+  equity: '#2b6cb0',
+  real_estate: '#0d9488',
+  debt: '#2f855a',
+  gold: '#c9a75c',
+  jewellery: '#b83280',
+  cash: '#c05621',
+  other: '#64748b',
 };
 
 interface Comparison {
