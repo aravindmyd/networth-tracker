@@ -152,6 +152,7 @@ test('dark mode design tokens meet WCAG AA text and 1.4.11 control contrast', ()
     darkToken('surface'),
     darkToken('surface-soft'),
     darkToken('surface-raised'),
+    darkToken('surface-overlay'),
   ];
   for (const surface of surfaces) {
     assert.ok(

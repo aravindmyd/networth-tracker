@@ -2397,7 +2397,7 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
     table.locator('thead').getByRole('button', { name: label, exact: true });
   const headerCell = (label: string) =>
     table.locator('thead th').filter({ hasText: label });
-  const desktopSort = page.locator('#cc-card-sort-desktop');
+  const desktopSort = page.locator('#cc-card-sort');
 
   // Sort by Issuer and Renewal via desktop sort control, Limit and Annual fee via headers.
   await desktopSort.selectOption('issuer:asc');
@@ -2448,14 +2448,12 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
   await page.keyboard.press('Escape');
 
   // Global Show passwords / Hide passwords toggle reveals and clears all passwords safely.
-  const showPwBtn = page
-    .locator('.cc-cards-toolbar.desktop-only')
-    .getByRole('button', { name: 'Show passwords' });
+  const showPwBtn = page.getByRole('button', { name: 'Show passwords' });
+  await expect(showPwBtn).toHaveCount(1);
   await expect(showPwBtn).toHaveAttribute('aria-pressed', 'false');
   await showPwBtn.click();
-  const hidePwBtn = page
-    .locator('.cc-cards-toolbar.desktop-only')
-    .getByRole('button', { name: 'Hide passwords' });
+  const hidePwBtn = page.getByRole('button', { name: 'Hide passwords' });
+  await expect(hidePwBtn).toHaveCount(1);
   await expect(hidePwBtn).toHaveAttribute('aria-pressed', 'true');
   await expect(table).toContainText(`pw-alpha-${suffix}`);
   await expect(table).toContainText(`pw-bravo-${suffix}`);
@@ -2493,14 +2491,13 @@ test('all cards supports issuer/limit/renewal/annual-fee sorting, column visibil
       .filter((text) => text.startsWith(prefix));
   expect(await mobileOrder()).toEqual([bravo.name, alpha.name, charlie.name]);
 
-  const mobileShowPw = page
-    .locator('.cc-mobile-sort')
-    .getByRole('button', { name: 'Show passwords' });
+  const mobileShowPw = page.getByRole('button', { name: 'Show passwords' });
+  await expect(mobileShowPw).toHaveCount(1);
   await mobileShowPw.click();
   const mobileList = page.locator('ul.mobile-card-list');
   await expect(mobileList).toContainText(`pw-alpha-${suffix}`);
   await expect(mobileList).toContainText(`pw-bravo-${suffix}`);
-  await page.locator('.cc-mobile-sort').getByRole('button', { name: 'Hide passwords' }).click();
+  await page.getByRole('button', { name: 'Hide passwords' }).click();
   await expect(mobileList).not.toContainText(`pw-alpha-${suffix}`);
   await assertNoHorizontalOverflow(page, 'all cards batch b mobile');
 });

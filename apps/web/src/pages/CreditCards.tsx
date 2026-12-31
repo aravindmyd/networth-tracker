@@ -1800,169 +1800,126 @@ export default function CreditCardsPage() {
                 </section>
               ) : (
                 <>
-                  <div className="cc-default-card-bar">
-                    <label className="cc-sort-field" htmlFor="cc-default-card">
-                      <span>Default card</span>
-                      <select
-                        id="cc-default-card"
-                        className="input"
-                        value={resolvedDefaultCardId ?? ''}
-                        onChange={(event) => handleDefaultCardChange(event.target.value)}
-                      >
-                        <option value="">None</option>
-                        {activeCards.map((card) => (
-                          <option key={card.id} value={card.id}>
-                            {cardDisplayName(card)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <span className="hint cc-default-card-hint">
-                      Pre-selected in Expenses when payment method is Credit card (you can also change it there).
-                    </span>
-                  </div>
-                  <div className="cc-cards-toolbar desktop-only">
-                    <label className="cc-sort-field" htmlFor="cc-card-sort-desktop">
-                      <span>Sort</span>
-                      <select
-                        id="cc-card-sort-desktop"
-                        className="input"
-                        value={cardSortOptionValue(cardSort)}
-                        onChange={(event) =>
-                          setCardSort(cardSortFromOption(event.target.value))
-                        }
-                      >
-                        {CARD_SORT_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {cardSort && (
-                      <button
-                        type="button"
-                        className="btn-quiet btn-sm cc-clear-sort"
-                        onClick={() => setCardSort(null)}
-                      >
-                        Clear sort
-                      </button>
-                    )}
-                    {cardsWithPassword.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn-outline btn-sm cc-global-pw-toggle"
-                        aria-pressed={showAllPasswords}
-                        disabled={revealingAllPasswords}
-                        onClick={() => void handleToggleAllPasswords()}
-                      >
-                        {showAllPasswords ? (
-                          <IconEyeOff size={15} />
-                        ) : (
-                          <IconEye size={15} />
-                        )}{' '}
-                        {revealingAllPasswords
-                          ? 'Loading passwords…'
-                          : showAllPasswords
-                            ? 'Hide passwords'
-                            : 'Show passwords'}
-                      </button>
-                    )}
-                    <div className="cc-columns-control" ref={columnsMenuRef}>
-                      <button
-                        ref={columnsButtonRef}
-                        type="button"
-                        className={`btn-quiet btn-sm cc-columns-btn${columnsMenuOpen ? ' is-open' : ''}`}
-                        aria-label={`Columns (${visibleColumnCount}/${CARD_OPTIONAL_COLUMNS.length})`}
-                        aria-expanded={columnsMenuOpen}
-                        aria-controls={columnsPanelId}
-                        onClick={() => setColumnsMenuOpen((open) => !open)}
-                      >
-                        <IconColumns size={15} /> Columns ({visibleColumnCount}/
-                        {CARD_OPTIONAL_COLUMNS.length})
-                      </button>
-                      {columnsMenuOpen && (
-                        <div
-                          id={columnsPanelId}
-                          className="cc-columns-popover"
-                          role="group"
-                          aria-label="Toggle table columns"
+                  <div className="cc-cards-toolbar">
+                    <div className="cc-cards-toolbar-controls">
+                      <label className="cc-sort-field" htmlFor="cc-card-sort">
+                        <span>Sort</span>
+                        <select
+                          id="cc-card-sort"
+                          className="input"
+                          value={cardSortOptionValue(cardSort)}
+                          onChange={(event) =>
+                            setCardSort(cardSortFromOption(event.target.value))
+                          }
                         >
-                          <div className="cc-columns-popover-head">
-                            <span>Visible columns</span>
-                            {hasAnyHiddenColumn && (
-                              <button
-                                type="button"
-                                className="lnk-btn small"
-                                onClick={resetCardColumns}
-                              >
-                                Show all
-                              </button>
-                            )}
-                          </div>
-                          <div className="cc-columns-list">
-                            {CARD_OPTIONAL_COLUMNS.map((column) => (
-                              <label key={column.key} className="cc-columns-option">
-                                <input
-                                  type="checkbox"
-                                  checked={visibleColumns[column.key]}
-                                  onChange={() => toggleCardColumn(column.key)}
-                                />
-                                <span>{column.label}</span>
-                              </label>
-                            ))}
-                          </div>
-                        </div>
+                          {CARD_SORT_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {cardSort && (
+                        <button
+                          type="button"
+                          className="btn-quiet btn-sm cc-clear-sort"
+                          onClick={() => setCardSort(null)}
+                        >
+                          Clear sort
+                        </button>
                       )}
+                      <div className="cc-default-card-bar">
+                        <label
+                          className="cc-sort-field"
+                          htmlFor="cc-default-card"
+                          title="Pre-selected in Expenses when payment method is Credit card"
+                        >
+                          <span>Default card</span>
+                          <select
+                            id="cc-default-card"
+                            className="input"
+                            value={resolvedDefaultCardId ?? ''}
+                            onChange={(event) => handleDefaultCardChange(event.target.value)}
+                          >
+                            <option value="">None</option>
+                            {activeCards.map((card) => (
+                              <option key={card.id} value={card.id}>
+                                {cardDisplayName(card)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
                     </div>
-                  </div>
-                  <div className="cc-sort-toolbar cc-mobile-sort">
-                    <label className="cc-sort-field" htmlFor="cc-card-sort">
-                      <span>Sort cards</span>
-                      <select
-                        id="cc-card-sort"
-                        className="input"
-                        value={cardSortOptionValue(cardSort)}
-                        onChange={(event) =>
-                          setCardSort(cardSortFromOption(event.target.value))
-                        }
-                      >
-                        {CARD_SORT_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {cardsWithPassword.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn-outline btn-sm cc-global-pw-toggle"
-                        aria-pressed={showAllPasswords}
-                        disabled={revealingAllPasswords}
-                        onClick={() => void handleToggleAllPasswords()}
-                      >
-                        {showAllPasswords ? (
-                          <IconEyeOff size={15} />
-                        ) : (
-                          <IconEye size={15} />
-                        )}{' '}
-                        {revealingAllPasswords
-                          ? 'Loading passwords…'
-                          : showAllPasswords
-                            ? 'Hide passwords'
-                            : 'Show passwords'}
-                      </button>
-                    )}
-                    {cardSort && (
-                      <button
-                        type="button"
-                        className="btn-quiet btn-sm cc-clear-sort"
-                        onClick={() => setCardSort(null)}
-                      >
-                        Clear sort
-                      </button>
-                    )}
+                    <div className="cc-cards-toolbar-actions">
+                      {cardsWithPassword.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm cc-global-pw-toggle"
+                          aria-pressed={showAllPasswords}
+                          disabled={revealingAllPasswords}
+                          onClick={() => void handleToggleAllPasswords()}
+                        >
+                          {showAllPasswords ? (
+                            <IconEyeOff size={15} />
+                          ) : (
+                            <IconEye size={15} />
+                          )}{' '}
+                          {revealingAllPasswords
+                            ? 'Loading passwords…'
+                            : showAllPasswords
+                              ? 'Hide passwords'
+                              : 'Show passwords'}
+                        </button>
+                      )}
+                      <div className="cc-columns-control desktop-only" ref={columnsMenuRef}>
+                        <button
+                          ref={columnsButtonRef}
+                          type="button"
+                          className={`btn-quiet btn-sm cc-columns-btn${columnsMenuOpen ? ' is-open' : ''}`}
+                          aria-label={`Columns (${visibleColumnCount}/${CARD_OPTIONAL_COLUMNS.length})`}
+                          aria-expanded={columnsMenuOpen}
+                          aria-controls={columnsPanelId}
+                          onClick={() => setColumnsMenuOpen((open) => !open)}
+                        >
+                          <IconColumns size={15} /> Columns ({visibleColumnCount}/
+                          {CARD_OPTIONAL_COLUMNS.length})
+                        </button>
+                        {columnsMenuOpen && (
+                          <div
+                            id={columnsPanelId}
+                            className="cc-columns-popover"
+                            role="group"
+                            aria-label="Toggle table columns"
+                          >
+                            <div className="cc-columns-popover-head">
+                              <span>Visible columns</span>
+                              {hasAnyHiddenColumn && (
+                                <button
+                                  type="button"
+                                  className="lnk-btn small"
+                                  onClick={resetCardColumns}
+                                >
+                                  Show all
+                                </button>
+                              )}
+                            </div>
+                            <div className="cc-columns-list">
+                              {CARD_OPTIONAL_COLUMNS.map((column) => (
+                                <label key={column.key} className="cc-columns-option">
+                                  <input
+                                    type="checkbox"
+                                    checked={visibleColumns[column.key]}
+                                    onChange={() => toggleCardColumn(column.key)}
+                                  />
+                                  <span>{column.label}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                   <div className="card desktop-only">
                     <div className="table-scroll in-card" tabIndex={0} role="region" aria-label="All active credit cards">

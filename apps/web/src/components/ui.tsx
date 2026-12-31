@@ -253,7 +253,7 @@ export function Notice({ children, id }: { children: ReactNode; id?: string }) {
   );
 }
 
-/** Amber warning badge for stale asset valuations; the visible text carries the signal. */
+/** Amber warning badge for stale asset valuations; details stay in the tooltip. */
 export function StaleValuationBadge({
   stale,
   ageDays,
@@ -266,10 +266,12 @@ export function StaleValuationBadge({
   if (!stale || ageDays === null) return null;
   const ageLabel = `${ageDays} ${ageDays === 1 ? 'day' : 'days'} old`;
   const dateLabel = valuationOn ? formatShortDate(valuationOn) : null;
+  const tooltip = dateLabel
+    ? `Valuation stale · ${ageLabel} (last valued on ${dateLabel})`
+    : `Valuation stale · ${ageLabel}`;
   return (
-    <span className="warning-tag">
-      <span>Valuation stale · {ageLabel}</span>
-      {dateLabel && <span className="warning-tag-date">Last valued on {dateLabel}</span>}
+    <span className="warning-tag" title={tooltip} aria-label={tooltip}>
+      Stale
     </span>
   );
 }
