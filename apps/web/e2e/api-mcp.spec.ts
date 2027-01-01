@@ -210,7 +210,7 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
     ).find((message) => message.id === 2);
     const tools = (listMessage?.result?.tools ?? []) as { name: string }[];
     const toolNames = tools.map((tool) => tool.name);
-    expect(toolNames).toHaveLength(71);
+    expect(toolNames).toHaveLength(88);
     expect(toolNames).toEqual(
       expect.arrayContaining([
         'get_net_worth',
@@ -242,6 +242,13 @@ test('health, OpenAPI, REST login, agent token lifecycle and MCP smoke', async (
         'list_investment_transactions',
         'get_latest_metal_rates',
         'record_metal_rates',
+        'list_notifications',
+        'get_household',
+        'list_owners',
+        'list_custom_views',
+        'create_net_worth_snapshot',
+        'list_income_entries',
+        'create_income_entry',
       ]),
     );
     expect(toolNames.some((name) => name.includes('statement_password'))).toBe(false);

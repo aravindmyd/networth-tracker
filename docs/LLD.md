@@ -654,7 +654,7 @@ structured access log record (`event=http_request`, method, path, status, durati
 - **Scopes `[built]`:** `wealth:read` (read tools/resources) and `wealth:write` (mutation tools), configurable via `WT_MCP_READ_SCOPE` / `WT_MCP_WRITE_SCOPE`. `tools/list` is filtered by the token scopes; per-tool and resource calls enforce the required scope (`403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope=...` when missing).
 - **Auth `[built]`:** OAuth 2.1 access tokens (`Authorization: Bearer wt_at_...`, hashed lookup, expiry, revocation, audience and active-user checks) plus the optional static `WT_MCP_AUTH_TOKEN` fallback (constant-time compare; legacy full scopes, explicit `household_id` accepted for compatibility). `401` challenges include `resource_metadata="<base>/.well-known/oauth-protected-resource"` and `scope="wealth:read wealth:write"`; invalid/expired tokens use `error="invalid_token"`, and non-ASCII bearer headers are rejected safely. `WT_MCP_ENABLED=false` returns `404` for all MCP access. Production allows OAuth-only with an empty static token (still requires explicit https `WT_PUBLIC_BASE_URL`); a configured static token must be ≥32 chars. Development with an empty static token keeps local unauthenticated use; missing request auth context defaults fail-closed (no implicit read/write scopes), and unknown tool names require write scope. OAuth tool calls always bind to the token household: a supplied mismatching `household_id` is rejected with a tool error, and asset/loan resources are checked against the same household. MCP write tools audit with `source="agent"` and OAuth client name as actor. Client setup: `docs/API_AND_MCP.md`.
 
-### 8.1 Tool catalogue (71 tools: 29 read, 42 write)
+### 8.1 Tool catalogue (88 tools: 34 read, 54 write)
 
 Core net worth, asset, loan, insurance, and income tools (`src/wealthtracker/mcp/server.py`):
 
@@ -665,8 +665,8 @@ Core net worth, asset, loan, insurance, and income tools (`src/wealthtracker/mcp
 | `get_upcoming_obligations` | read | `household_id?, days?` | upcoming loan EMIs and insurance premiums |
 | `list_assets` | read | `status?` | assets |
 | `get_asset` | read | `asset_id` | asset detail |
-| `list_loans` | read | `status?` | loans |
-| `get_loan` | read | `loan_id` | loan detail |
+| `list_loans` | read | `status?` | loans (includes `next_due_on`) |
+| `get_loan` | read | `loan_id` | loan detail (includes `next_due_on`) |
 | `list_insurance_policies` | read | `status?` | insurance policies |
 | `list_transactions` | read | `limit?` | recent activity, newest first |
 | `create_asset` | write | `household_id, name, category, invested_paise?, current_value_paise?, units?, nav_paise?, notes?` | add asset; stocks/MF units+NAV computes value |
@@ -693,8 +693,12 @@ Deep ledger tools (`src/wealthtracker/mcp/tools_ledger.py`):
 - Read (8): `list_asset_valuations`, `get_loan_schedule`, `list_loan_payments`, `get_insurance_policy`, `list_cash_transactions`, `list_business_transactions`, `list_investment_transactions`, `get_latest_metal_rates`.
 - Write (11): `update_asset`, `update_loan`, `update_insurance_policy`, `delete_insurance_policy`, `create_cash_transaction`, `delete_cash_transaction`, `create_business_transaction`, `delete_business_transaction`, `create_investment_transaction`, `delete_investment_transaction`, `record_metal_rates`.
 
-OAuth tool calls may omit `household_id` (the token household is used); static/non-OAuth callers may still pass `household_id` with the legacy default of 1. `tests/unit/test_mcp_parity.py` enforces exact classification (`tool_names == (READ_TOOL_NAMES ^ WRITE_TOOL_NAMES)`), disjointness, and non-exposure of `statement_password`.
-Not exposed via MCP: `GET /credit-cards/{card_id}/statement-password`, itemized income entries (`/api/v1/income/entries`), import/export, settings, user/token management, notifications, household/owners, custom views.
+Notifications, household/owners, custom views, snapshots, and itemized income tools (`src/wealthtracker/mcp/tools_admin_income.py`):
+- Read (5): `list_notifications`, `get_household`, `list_owners`, `list_custom_views`, `list_income_entries`.
+- Write (12): `dismiss_notification`, `dismiss_all_notifications`, `restore_notification`, `create_owner`, `update_owner`, `create_custom_view`, `update_custom_view`, `delete_custom_view`, `create_net_worth_snapshot`, `create_income_entry`, `update_income_entry`, `delete_income_entry`.
+
+OAuth tool calls may omit `household_id` (the token household is used); static/non-OAuth callers may still pass `household_id` with the legacy default of 1. Notification dismissal/restore tools require a user-bound OAuth token. `tests/unit/test_mcp_parity.py` enforces exact classification (`tool_names == (READ_TOOL_NAMES ^ WRITE_TOOL_NAMES)`), disjointness, and non-exposure of `statement_password`.
+Not exposed via MCP: `GET /credit-cards/{card_id}/statement-password`, asset images, entity documents, import/export, settings updates, user/token management.
 
 ### 8.2 Resources
 - `wealth://household/summary`, `wealth://networth/history`, `wealth://activity/recent` `[built]`

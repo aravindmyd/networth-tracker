@@ -67,6 +67,11 @@ READ_TOOL_NAMES = frozenset(
         "list_business_transactions",
         "list_investment_transactions",
         "get_latest_metal_rates",
+        "list_notifications",
+        "get_household",
+        "list_owners",
+        "list_custom_views",
+        "list_income_entries",
     }
 )
 WRITE_TOOL_NAMES = frozenset(
@@ -113,6 +118,18 @@ WRITE_TOOL_NAMES = frozenset(
         "create_investment_transaction",
         "delete_investment_transaction",
         "record_metal_rates",
+        "dismiss_notification",
+        "dismiss_all_notifications",
+        "restore_notification",
+        "create_owner",
+        "update_owner",
+        "create_custom_view",
+        "update_custom_view",
+        "delete_custom_view",
+        "create_net_worth_snapshot",
+        "create_income_entry",
+        "update_income_entry",
+        "delete_income_entry",
     }
 )
 READ_MCP_METHODS = frozenset(

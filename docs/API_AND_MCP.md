@@ -1606,18 +1606,21 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=priya
 - **Fail-closed scope defaults:** missing request authentication context denies tools and
   resources (no implicit read/write scopes), and unknown tool names require the write scope.
   Read tools/resources require `wealth:read`; write tools require `wealth:write`.
-- **Tools and resources (71 tools total: 29 read, 42 write):** see
+- **Tools and resources (88 tools total: 34 read, 54 write):** see
   [`LLD.md` §8](LLD.md#8-mcp-server-mcp) and [`MCP_SERVER.md`](MCP_SERVER.md) for the full
   catalogue.
-  - **Read tools (`wealth:read`, 29):** `get_net_worth`, `get_net_worth_history`,
+  - **Read tools (`wealth:read`, 34):** `get_net_worth`, `get_net_worth_history`,
     `get_upcoming_obligations`, `list_assets`, `get_asset`, `list_asset_valuations`,
-    `list_loans`, `get_loan`, `get_loan_schedule`, `list_loan_payments`,
-    `list_insurance_policies`, `get_insurance_policy`, `list_cash_transactions`,
-    `list_business_transactions`, `list_investment_transactions`, `get_latest_metal_rates`,
-    `list_transactions`, `list_credit_cards`, `list_credit_card_bills`, `list_goals`,
-    `get_goals_summary`, `get_goal`, `list_expenses`, `get_expense`, `get_expense_summary`,
-    `list_expense_categories`, `list_recurring_expenses`, `list_income`, `get_latest_income`.
-  - **Write tools (`wealth:write`, 42):** `create_asset`, `update_asset`,
+    `list_loans` (includes `next_due_on`), `get_loan` (includes `next_due_on`),
+    `get_loan_schedule`, `list_loan_payments`, `list_insurance_policies`,
+    `get_insurance_policy`, `list_cash_transactions`, `list_business_transactions`,
+    `list_investment_transactions`, `get_latest_metal_rates`, `list_transactions`,
+    `list_credit_cards`, `list_credit_card_bills`, `list_goals`, `get_goals_summary`,
+    `get_goal`, `list_expenses`, `get_expense`, `get_expense_summary`,
+    `list_expense_categories`, `list_recurring_expenses`, `list_income`, `get_latest_income`,
+    `list_notifications`, `get_household`, `list_owners`, `list_custom_views`,
+    `list_income_entries`.
+  - **Write tools (`wealth:write`, 54):** `create_asset`, `update_asset`,
     `record_valuation`, `record_units_nav`, `dispose_asset`, `create_loan`, `update_loan`,
     `record_loan_payment`, `record_prepayment`, `close_loan`, `create_insurance_policy`,
     `update_insurance_policy`, `delete_insurance_policy`, `record_premium_payment`,
@@ -1629,7 +1632,11 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=priya
     `delete_credit_card_bill`, `create_goal`, `update_goal`, `delete_goal`,
     `create_expense`, `update_expense`, `delete_expense`, `create_expense_category`,
     `update_expense_category`, `delete_expense_category`, `create_recurring_expense`,
-    `update_recurring_expense`, `delete_recurring_expense`, `log_recurring_expense`.
+    `update_recurring_expense`, `delete_recurring_expense`, `log_recurring_expense`,
+    `dismiss_notification`, `dismiss_all_notifications`, `restore_notification`,
+    `create_owner`, `update_owner`, `create_custom_view`, `update_custom_view`,
+    `delete_custom_view`, `create_net_worth_snapshot`, `create_income_entry`,
+    `update_income_entry`, `delete_income_entry`.
   - **Resources and templates:** `wealth://household/summary`,
     `wealth://networth/history`, `wealth://activity/recent`; templates
     `wealth://assets/{asset_id}`, `wealth://loans/{loan_id}`,

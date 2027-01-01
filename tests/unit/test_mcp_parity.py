@@ -54,6 +54,27 @@ LEDGER_WRITE_TOOLS = {
     "delete_investment_transaction",
     "record_metal_rates",
 }
+ADMIN_INCOME_READ_TOOLS = {
+    "list_notifications",
+    "get_household",
+    "list_owners",
+    "list_custom_views",
+    "list_income_entries",
+}
+ADMIN_INCOME_WRITE_TOOLS = {
+    "dismiss_notification",
+    "dismiss_all_notifications",
+    "restore_notification",
+    "create_owner",
+    "update_owner",
+    "create_custom_view",
+    "update_custom_view",
+    "delete_custom_view",
+    "create_net_worth_snapshot",
+    "create_income_entry",
+    "update_income_entry",
+    "delete_income_entry",
+}
 
 
 def test_mcp_parity_scopes_registered() -> None:
@@ -70,6 +91,7 @@ def test_mcp_parity_scopes_registered() -> None:
     } <= READ_TOOL_NAMES
     assert CASHFLOW_READ_TOOLS <= READ_TOOL_NAMES
     assert LEDGER_READ_TOOLS <= READ_TOOL_NAMES
+    assert ADMIN_INCOME_READ_TOOLS <= READ_TOOL_NAMES
     assert {
         "create_insurance_policy",
         "record_premium_payment",
@@ -87,6 +109,7 @@ def test_mcp_parity_scopes_registered() -> None:
     } <= WRITE_TOOL_NAMES
     assert CASHFLOW_WRITE_TOOLS <= WRITE_TOOL_NAMES
     assert LEDGER_WRITE_TOOLS <= WRITE_TOOL_NAMES
+    assert ADMIN_INCOME_WRITE_TOOLS <= WRITE_TOOL_NAMES
 
 
 async def test_mcp_parity_tools_resources_and_prompts_exposed() -> None:
@@ -117,8 +140,10 @@ async def test_mcp_parity_tools_resources_and_prompts_exposed() -> None:
     } <= tool_names
     assert tool_names >= (CASHFLOW_READ_TOOLS | CASHFLOW_WRITE_TOOLS)
     assert tool_names >= (LEDGER_READ_TOOLS | LEDGER_WRITE_TOOLS)
+    assert tool_names >= (ADMIN_INCOME_READ_TOOLS | ADMIN_INCOME_WRITE_TOOLS)
     # Every registered tool must be disjointly classified in READ_TOOL_NAMES or WRITE_TOOL_NAMES.
     assert READ_TOOL_NAMES.isdisjoint(WRITE_TOOL_NAMES)
+    assert tool_names == (READ_TOOL_NAMES | WRITE_TOOL_NAMES)
     assert tool_names == (READ_TOOL_NAMES ^ WRITE_TOOL_NAMES)
     # Statement password reveal MUST remain interactive browser session-only.
     assert not any("statement_password" in name for name in tool_names)
