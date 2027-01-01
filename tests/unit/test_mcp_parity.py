@@ -10,6 +10,28 @@ from wealthtracker.mcp.server import (
     server,
 )
 
+CASHFLOW_READ_TOOLS = {
+    "list_expenses",
+    "get_expense",
+    "get_expense_summary",
+    "list_expense_categories",
+    "list_recurring_expenses",
+    "list_income",
+    "get_latest_income",
+}
+CASHFLOW_WRITE_TOOLS = {
+    "create_expense",
+    "update_expense",
+    "delete_expense",
+    "create_expense_category",
+    "update_expense_category",
+    "delete_expense_category",
+    "create_recurring_expense",
+    "update_recurring_expense",
+    "delete_recurring_expense",
+    "log_recurring_expense",
+}
+
 
 def test_mcp_parity_scopes_registered() -> None:
     assert READ_TOOL_NAMES.isdisjoint(WRITE_TOOL_NAMES)
@@ -23,6 +45,7 @@ def test_mcp_parity_scopes_registered() -> None:
         "get_goals_summary",
         "get_goal",
     } <= READ_TOOL_NAMES
+    assert CASHFLOW_READ_TOOLS <= READ_TOOL_NAMES
     assert {
         "create_insurance_policy",
         "record_premium_payment",
@@ -38,6 +61,7 @@ def test_mcp_parity_scopes_registered() -> None:
         "update_goal",
         "delete_goal",
     } <= WRITE_TOOL_NAMES
+    assert CASHFLOW_WRITE_TOOLS <= WRITE_TOOL_NAMES
 
 
 async def test_mcp_parity_tools_resources_and_prompts_exposed() -> None:
@@ -66,6 +90,8 @@ async def test_mcp_parity_tools_resources_and_prompts_exposed() -> None:
         "update_goal",
         "delete_goal",
     } <= tool_names
+    assert tool_names >= (CASHFLOW_READ_TOOLS | CASHFLOW_WRITE_TOOLS)
+    # Every registered tool must be classified in READ_TOOL_NAMES or WRITE_TOOL_NAMES.
     assert tool_names == (READ_TOOL_NAMES | WRITE_TOOL_NAMES)
     # Statement password reveal MUST remain interactive browser session-only.
     assert not any("statement_password" in name for name in tool_names)

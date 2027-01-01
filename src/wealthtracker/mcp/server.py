@@ -30,6 +30,7 @@ from wealthtracker.mcp.auth import (
     resolve_household_id,
 )
 from wealthtracker.mcp.tools_cards_goals import register_cards_goals_tools
+from wealthtracker.mcp.tools_cashflow import register_cashflow_tools
 from wealthtracker.models import ActivityEvent, Asset, InsurancePolicy, Loan, MonthlySnapshot
 from wealthtracker.schemas import (
     AssetCreate,
@@ -66,6 +67,9 @@ server = MCPServer(
 async def _session():
     async with session_factory()() as session:
         yield session
+
+
+register_cashflow_tools(server, _session)
 
 
 def _iso(value: str | None) -> date | None:
