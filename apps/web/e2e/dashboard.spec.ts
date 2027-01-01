@@ -323,3 +323,142 @@ test('combined custom view shows MoM % when prior scoped snapshot exists and fal
   );
   await expect(stats.nth(0)).not.toContainText('% vs');
 });
+
+test('dashboard empty-baseline note can record a snapshot on a combined custom view', async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+
+  const customView = {
+    id: 902,
+    name: 'Quick Snap View',
+    members: ['Aarav', 'Priya'],
+    created_at: '2026-10-01T00:00:00Z',
+  };
+  const scopedNetWorth = {
+    household_id: 1,
+    assets_paise: 11_000_000,
+    liabilities_paise: 4_000_000,
+    net_worth_paise: 7_000_000,
+    invested_paise: 9_000_000,
+    monthly_emi_paise: 0,
+    monthly_income_paise: 0,
+    emi_ratio_pct: null,
+    asset_lines: [],
+    card_bills_unpaid_paise: 0,
+    portfolio_xirr_pct: null,
+    xirr_asset_count: 0,
+    asset_count: 1,
+  };
+
+  let historyFetchCount = 0;
+  let capturedSnapshotMonth = '';
+  let releaseSnapshot: (() => void) | null = null;
+  const snapshotGate = new Promise<void>((resolve) => {
+    releaseSnapshot = resolve;
+  });
+
+  await page.route('**/api/v1/views', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([customView]),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/api/v1/networth?view_id=902', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(scopedNetWorth),
+    });
+  });
+  await page.route('**/api/v1/history?view_id=902', async (route) => {
+    historyFetchCount += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+  await page.route('**/api/v1/assets?*view_id=902*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+  await page.route('**/api/v1/loans?*view_id=902*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+  await page.route('**/api/v1/history/snapshots', async (route) => {
+    if (route.request().method() === 'POST') {
+      const payload = JSON.parse(route.request().postData() ?? '{}') as { month?: string };
+      capturedSnapshotMonth = payload.month ?? '';
+      await snapshotGate;
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 999,
+          month: capturedSnapshotMonth || '2027-01',
+          source: 'manual',
+          assets_paise: 11_000_000,
+          liabilities_paise: 4_000_000,
+          net_worth_paise: 7_000_000,
+          invested_paise: 9_000_000,
+          note: null,
+          locked: false,
+        }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Household view').selectOption({ label: 'Quick Snap View' });
+  await expect(page.getByLabel('Household view')).toHaveValue('view:902');
+  await expect(page.locator('.dash-compare-note')).toContainText(
+    'No previous month snapshot for Quick Snap View yet.',
+  );
+
+  const initialHistoryFetches = historyFetchCount;
+  const recordBtn = page.locator('.dash-compare-note').getByRole('button', {
+    name: 'Record snapshot',
+  });
+  await expect(recordBtn).toBeVisible();
+  await expect(
+    page.locator('.dash-compare-note').getByRole('link', { name: 'History' }),
+  ).toHaveAttribute('href', '/history');
+
+  await recordBtn.click();
+  await expect(
+    page.locator('.dash-compare-note').getByRole('button', { name: 'Recording…' }),
+  ).toBeDisabled();
+
+  releaseSnapshot!();
+
+  await expect(page.locator('.dash-compare-status.is-success')).toContainText(
+    'Snapshot recorded for',
+  );
+  expect(capturedSnapshotMonth).toMatch(/^\d{4}-(0[1-9]|1[0-2])$/);
+  await expect.poll(() => historyFetchCount).toBeGreaterThan(initialHistoryFetches);
+  await assertNoHorizontalOverflow(page, 'desktop quick snapshot note');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertNoHorizontalOverflow(page, 'mobile quick snapshot note');
+  const mobileBox = await recordBtn.boundingBox();
+  expect(mobileBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+  expect(consoleErrors).toEqual([]);
+});
