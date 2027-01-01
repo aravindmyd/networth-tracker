@@ -47,6 +47,11 @@ READ_TOOL_NAMES = frozenset(
         "get_loan",
         "list_insurance_policies",
         "list_transactions",
+        "list_credit_cards",
+        "list_credit_card_bills",
+        "list_goals",
+        "get_goals_summary",
+        "get_goal",
     }
 )
 WRITE_TOOL_NAMES = frozenset(
@@ -62,6 +67,16 @@ WRITE_TOOL_NAMES = frozenset(
         "create_insurance_policy",
         "record_premium_payment",
         "update_monthly_income",
+        "create_credit_card",
+        "update_credit_card",
+        "delete_credit_card",
+        "upsert_credit_card_bill",
+        "mark_credit_card_bill_paid",
+        "toggle_credit_card_bill_split",
+        "delete_credit_card_bill",
+        "create_goal",
+        "update_goal",
+        "delete_goal",
     }
 )
 READ_MCP_METHODS = frozenset(

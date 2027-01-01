@@ -29,6 +29,7 @@ from wealthtracker.mcp.auth import (
     require_tool_scope,
     resolve_household_id,
 )
+from wealthtracker.mcp.tools_cards_goals import register_cards_goals_tools
 from wealthtracker.models import ActivityEvent, Asset, InsurancePolicy, Loan, MonthlySnapshot
 from wealthtracker.schemas import (
     AssetCreate,
@@ -802,3 +803,6 @@ def _policy_dict(policy: InsurancePolicy) -> dict:
         "next_due_on": policy.next_due_on.isoformat() if policy.next_due_on else None,
         "status": policy.status,
     }
+
+
+register_cards_goals_tools(server, _session)
