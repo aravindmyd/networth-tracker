@@ -488,6 +488,10 @@ export type PolicyUpdateInput = OptionalField<
 export type PremiumInput = OpenApi.PremiumCreate;
 export type PremiumPayment = RequiredFields<OpenApi.PremiumPaymentOut>;
 export type Income = RequiredFields<OpenApi.IncomeOut>;
+export type IncomeCategory = OpenApi.IncomeEntryOut['category'];
+export type IncomeEntry = RequiredFields<OpenApi.IncomeEntryOut>;
+export type IncomeEntryInput = OpenApi.IncomeEntryCreate;
+export type IncomeEntryUpdateInput = OpenApi.IncomeEntryUpdate;
 export type Snapshot = RequiredFields<OpenApi.SnapshotOut>;
 export type Activity = RequiredFields<OpenApi.ActivityOut>;
 export type UpcomingKind = OpenApi.UpcomingKind;
@@ -1207,6 +1211,19 @@ export const api = {
       method: 'PUT',
       body: { take_home_paise: takeHomePaise, owner } satisfies OpenApi.IncomeUpsert,
     }),
+  listIncomeEntries: (params?: { month?: string; owner?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.month) query.set('month', params.month);
+    if (params?.owner !== undefined) query.set('owner', params.owner);
+    const qs = query.toString();
+    return request<IncomeEntry[]>(`/income/entries${qs ? `?${qs}` : ''}`);
+  },
+  createIncomeEntry: (body: OpenApi.IncomeEntryCreate) =>
+    request<IncomeEntry>('/income/entries', { method: 'POST', body }),
+  updateIncomeEntry: (id: number, body: OpenApi.IncomeEntryUpdate) =>
+    request<IncomeEntry>(`/income/entries/${id}`, { method: 'PATCH', body }),
+  deleteIncomeEntry: (id: number) =>
+    request<void>(`/income/entries/${id}`, { method: 'DELETE' }),
 
   // History & activity
   listHistory: () => request<Snapshot[]>('/history'),

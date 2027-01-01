@@ -379,6 +379,30 @@ class IncomeRecord(Base):
     take_home_paise: Mapped[int] = mapped_column(BigInteger)
 
 
+class IncomeEntry(Base):
+    __tablename__ = "income_entries"
+    __table_args__ = (
+        CheckConstraint("amount_paise > 0", name="ck_income_entries_amount_positive"),
+        CheckConstraint(
+            "category IN ('salary', 'freelance', 'bonus', 'rental', 'dividend', 'interest', 'gift', 'other')",
+            name="ck_income_entries_category",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7), index=True)  # "YYYY-MM"
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    label: Mapped[str] = mapped_column(String(120))
+    category: Mapped[str] = mapped_column(String(40), default="salary")
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    received_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
 class MonthlySnapshot(Base):
     __tablename__ = "monthly_snapshots"
 
