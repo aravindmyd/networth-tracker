@@ -1160,7 +1160,7 @@ def test_ci_compose_smoke_job_pins_checkout_and_uploads_failure_log():
     assert job["permissions"] if "permissions" in job else workflow["permissions"] == {"contents": "read"}
     steps = job["steps"]
     checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
-    assert checkout["uses"] == "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+    assert checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
     assert checkout["with"]["persist-credentials"] is False
     run_step = next(step for step in steps if "smoke_compose.sh" in str(step.get("run", "")))
     assert "set -o pipefail" in run_step["run"]
