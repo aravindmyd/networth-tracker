@@ -31,6 +31,29 @@ CASHFLOW_WRITE_TOOLS = {
     "delete_recurring_expense",
     "log_recurring_expense",
 }
+LEDGER_READ_TOOLS = {
+    "list_asset_valuations",
+    "get_loan_schedule",
+    "list_loan_payments",
+    "get_insurance_policy",
+    "list_cash_transactions",
+    "list_business_transactions",
+    "list_investment_transactions",
+    "get_latest_metal_rates",
+}
+LEDGER_WRITE_TOOLS = {
+    "update_asset",
+    "update_loan",
+    "update_insurance_policy",
+    "delete_insurance_policy",
+    "create_cash_transaction",
+    "delete_cash_transaction",
+    "create_business_transaction",
+    "delete_business_transaction",
+    "create_investment_transaction",
+    "delete_investment_transaction",
+    "record_metal_rates",
+}
 
 
 def test_mcp_parity_scopes_registered() -> None:
@@ -46,6 +69,7 @@ def test_mcp_parity_scopes_registered() -> None:
         "get_goal",
     } <= READ_TOOL_NAMES
     assert CASHFLOW_READ_TOOLS <= READ_TOOL_NAMES
+    assert LEDGER_READ_TOOLS <= READ_TOOL_NAMES
     assert {
         "create_insurance_policy",
         "record_premium_payment",
@@ -62,6 +86,7 @@ def test_mcp_parity_scopes_registered() -> None:
         "delete_goal",
     } <= WRITE_TOOL_NAMES
     assert CASHFLOW_WRITE_TOOLS <= WRITE_TOOL_NAMES
+    assert LEDGER_WRITE_TOOLS <= WRITE_TOOL_NAMES
 
 
 async def test_mcp_parity_tools_resources_and_prompts_exposed() -> None:
@@ -91,8 +116,10 @@ async def test_mcp_parity_tools_resources_and_prompts_exposed() -> None:
         "delete_goal",
     } <= tool_names
     assert tool_names >= (CASHFLOW_READ_TOOLS | CASHFLOW_WRITE_TOOLS)
-    # Every registered tool must be classified in READ_TOOL_NAMES or WRITE_TOOL_NAMES.
-    assert tool_names == (READ_TOOL_NAMES | WRITE_TOOL_NAMES)
+    assert tool_names >= (LEDGER_READ_TOOLS | LEDGER_WRITE_TOOLS)
+    # Every registered tool must be disjointly classified in READ_TOOL_NAMES or WRITE_TOOL_NAMES.
+    assert READ_TOOL_NAMES.isdisjoint(WRITE_TOOL_NAMES)
+    assert tool_names == (READ_TOOL_NAMES ^ WRITE_TOOL_NAMES)
     # Statement password reveal MUST remain interactive browser session-only.
     assert not any("statement_password" in name for name in tool_names)
 

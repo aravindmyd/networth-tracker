@@ -59,6 +59,14 @@ READ_TOOL_NAMES = frozenset(
         "list_recurring_expenses",
         "list_income",
         "get_latest_income",
+        "list_asset_valuations",
+        "get_loan_schedule",
+        "list_loan_payments",
+        "get_insurance_policy",
+        "list_cash_transactions",
+        "list_business_transactions",
+        "list_investment_transactions",
+        "get_latest_metal_rates",
     }
 )
 WRITE_TOOL_NAMES = frozenset(
@@ -94,6 +102,17 @@ WRITE_TOOL_NAMES = frozenset(
         "update_recurring_expense",
         "delete_recurring_expense",
         "log_recurring_expense",
+        "update_asset",
+        "update_loan",
+        "update_insurance_policy",
+        "delete_insurance_policy",
+        "create_cash_transaction",
+        "delete_cash_transaction",
+        "create_business_transaction",
+        "delete_business_transaction",
+        "create_investment_transaction",
+        "delete_investment_transaction",
+        "record_metal_rates",
     }
 )
 READ_MCP_METHODS = frozenset(
