@@ -6,12 +6,20 @@ import base64
 import json
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import and_, literal, or_, select
+from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.domain.dates import business_today
-from wealthtracker.models import ActivityEvent, Household, MonthlySnapshot
+from wealthtracker.models import (
+    ActivityEvent,
+    Household,
+    MonthlySnapshot,
+    MonthlySnapshotOwner,
+    Owner,
+)
+from wealthtracker.schemas import SnapshotOut
 from wealthtracker.services import networth as networth_service
+from wealthtracker.services import views as views_service
 from wealthtracker.services.audit import record_activity
 from wealthtracker.services.errors import DomainError
 from wealthtracker.services.income import validate_month
@@ -185,6 +193,139 @@ async def list_snapshots(session: AsyncSession, household_id: int) -> list[Month
     return list((await session.execute(query)).scalars().all())
 
 
+async def list_snapshots_for_scope(
+    session: AsyncSession,
+    household_id: int,
+    *,
+    owner: str | None = None,
+    view_id: int | None = None,
+) -> list[SnapshotOut]:
+    """Return monthly snapshots for the whole household, one owner, or a combined custom view.
+
+    When scoped to an owner or custom view, totals are summed across matching
+    ``monthly_snapshot_owners`` rows per snapshot month; months without any matching
+    per-owner breakdown rows are omitted.
+    """
+    owner_name = owner.strip() if owner is not None else ""
+    if owner_name and view_id is not None:
+        raise DomainError("use either owner or view_id, not both")
+
+    if not owner_name and view_id is None:
+        rows = await list_snapshots(session, household_id)
+        return [SnapshotOut.model_validate(row) for row in rows]
+
+    if view_id is not None:
+        members = await views_service.view_members(session, view_id, household_id)
+        lowered_owners = {name.strip().lower() for name in members if name.strip()}
+    else:
+        lowered_owners = {owner_name.lower()}
+
+    if not lowered_owners:
+        return []
+
+    query = (
+        select(MonthlySnapshot, MonthlySnapshotOwner)
+        .join(MonthlySnapshotOwner, MonthlySnapshotOwner.snapshot_id == MonthlySnapshot.id)
+        .where(
+            MonthlySnapshot.household_id == household_id,
+            MonthlySnapshotOwner.household_id == household_id,
+            func.lower(MonthlySnapshotOwner.owner).in_(lowered_owners),
+        )
+        .order_by(MonthlySnapshot.month, MonthlySnapshot.id, MonthlySnapshotOwner.id)
+    )
+    joined_rows = (await session.execute(query)).all()
+    grouped: dict[int, SnapshotOut] = {}
+    for snapshot, owner_row in joined_rows:
+        existing = grouped.get(snapshot.id)
+        if existing is None:
+            grouped[snapshot.id] = SnapshotOut(
+                id=snapshot.id,
+                month=snapshot.month,
+                source=snapshot.source,
+                assets_paise=int(owner_row.assets_paise),
+                liabilities_paise=int(owner_row.liabilities_paise),
+                net_worth_paise=int(owner_row.net_worth_paise),
+                invested_paise=int(owner_row.invested_paise),
+                note=snapshot.note,
+                locked=snapshot.locked,
+            )
+        else:
+            existing.assets_paise += int(owner_row.assets_paise)
+            existing.liabilities_paise += int(owner_row.liabilities_paise)
+            existing.net_worth_paise += int(owner_row.net_worth_paise)
+            existing.invested_paise += int(owner_row.invested_paise)
+    return list(grouped.values())
+
+
+async def _persist_snapshot_owners(
+    session: AsyncSession,
+    snapshot: MonthlySnapshot,
+    household_id: int,
+) -> None:
+    """Persist per-owner breakdown rows for a snapshot matching live networth(owner=...)."""
+    owner_rows = (
+        (
+            await session.execute(
+                select(Owner.name)
+                .where(Owner.household_id == household_id)
+                .order_by(Owner.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    canonical_owners: list[str] = []
+    seen_lower: set[str] = set()
+    for raw_name in owner_rows:
+        name = (raw_name or "").strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key in seen_lower:
+            continue
+        seen_lower.add(key)
+        canonical_owners.append(name)
+
+    existing_rows = list(
+        (
+            await session.execute(
+                select(MonthlySnapshotOwner).where(
+                    MonthlySnapshotOwner.snapshot_id == snapshot.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    existing_by_owner = {row.owner: row for row in existing_rows}
+    for owner_name in canonical_owners:
+        owner_nw = await networth_service.compute_net_worth(
+            session, household_id, owner=owner_name
+        )
+        row = existing_by_owner.pop(owner_name, None)
+        if row is None:
+            session.add(
+                MonthlySnapshotOwner(
+                    snapshot_id=snapshot.id,
+                    household_id=household_id,
+                    month=snapshot.month,
+                    owner=owner_name,
+                    assets_paise=owner_nw["assets_paise"],
+                    liabilities_paise=owner_nw["liabilities_paise"],
+                    net_worth_paise=owner_nw["net_worth_paise"],
+                    invested_paise=owner_nw["invested_paise"],
+                )
+            )
+        else:
+            row.month = snapshot.month
+            row.assets_paise = owner_nw["assets_paise"]
+            row.liabilities_paise = owner_nw["liabilities_paise"]
+            row.net_worth_paise = owner_nw["net_worth_paise"]
+            row.invested_paise = owner_nw["invested_paise"]
+    for stale_row in existing_by_owner.values():
+        await session.delete(stale_row)
+
+
 def current_month_ist() -> str:
     """Current month in the business timezone, as YYYY-MM."""
     return business_today().strftime("%Y-%m")
@@ -264,6 +405,7 @@ async def generate_snapshot(
     if snapshot.net_worth_paise is None:  # defensive; should never happen
         raise DomainError("snapshot could not be computed")
     await session.flush()
+    await _persist_snapshot_owners(session, snapshot, household_id)
     await record_activity(
         session,
         household_id=household_id,

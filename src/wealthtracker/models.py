@@ -418,6 +418,25 @@ class MonthlySnapshot(Base):
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class MonthlySnapshotOwner(Base):
+    __tablename__ = "monthly_snapshot_owners"
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "owner", name="uq_monthly_snapshot_owners_snapshot_owner"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    snapshot_id: Mapped[int] = mapped_column(
+        ForeignKey("monthly_snapshots.id", ondelete="CASCADE"), index=True
+    )
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7), index=True)
+    owner: Mapped[str] = mapped_column(String(80))
+    assets_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    liabilities_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    net_worth_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    invested_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class MetalRate(Base):
     __tablename__ = "metal_rates"
 
