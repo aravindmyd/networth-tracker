@@ -12,15 +12,31 @@ from wealthtracker.mcp.server import (
 
 
 def test_mcp_parity_scopes_registered() -> None:
+    assert READ_TOOL_NAMES.isdisjoint(WRITE_TOOL_NAMES)
     assert {
         "get_net_worth_history",
         "get_upcoming_obligations",
         "list_insurance_policies",
+        "list_credit_cards",
+        "list_credit_card_bills",
+        "list_goals",
+        "get_goals_summary",
+        "get_goal",
     } <= READ_TOOL_NAMES
     assert {
         "create_insurance_policy",
         "record_premium_payment",
         "update_monthly_income",
+        "create_credit_card",
+        "update_credit_card",
+        "delete_credit_card",
+        "upsert_credit_card_bill",
+        "mark_credit_card_bill_paid",
+        "toggle_credit_card_bill_split",
+        "delete_credit_card_bill",
+        "create_goal",
+        "update_goal",
+        "delete_goal",
     } <= WRITE_TOOL_NAMES
 
 
@@ -34,7 +50,25 @@ async def test_mcp_parity_tools_resources_and_prompts_exposed() -> None:
         "create_insurance_policy",
         "record_premium_payment",
         "update_monthly_income",
+        "list_credit_cards",
+        "create_credit_card",
+        "update_credit_card",
+        "delete_credit_card",
+        "list_credit_card_bills",
+        "upsert_credit_card_bill",
+        "mark_credit_card_bill_paid",
+        "toggle_credit_card_bill_split",
+        "delete_credit_card_bill",
+        "list_goals",
+        "get_goals_summary",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+        "delete_goal",
     } <= tool_names
+    assert tool_names == (READ_TOOL_NAMES | WRITE_TOOL_NAMES)
+    # Statement password reveal MUST remain interactive browser session-only.
+    assert not any("statement_password" in name for name in tool_names)
 
     resources = await server.list_resources()
     resource_uris = {str(res.uri) for res in resources}
