@@ -273,6 +273,7 @@ class LoanOut(BaseModel):
     status: str
     closed_on: date | None
     last_payment_on: date | None = None
+    next_due_on: date | None = None
     has_legacy_prepayment: bool = False
     closure_type: str | None
     collateral: dict

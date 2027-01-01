@@ -2986,6 +2986,47 @@ a.upcoming-row:hover .upcoming-title {
   min-width: 960px;
 }
 
+.loans-table {
+  min-width: 1020px;
+}
+
+.loans-mobile-sort {
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.loans-sort-dir-btn {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+}
+
+.loan-due-hint.due-overdue {
+  color: var(--negative);
+}
+
+.loan-due-hint.due-soon {
+  color: var(--primary);
+}
+
+@media (max-width: 768px) {
+  .loans-mobile-sort {
+    display: flex;
+    width: 100%;
+  }
+
+  .loans-mobile-sort .status-select-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .loans-mobile-sort .input {
+    width: 100%;
+    min-height: 40px;
+  }
+}
+
 @media (min-width: 769px) {
   .assets-page .filter-bar {
     flex-wrap: nowrap;

@@ -8435,6 +8435,18 @@
             "title": "Name",
             "type": "string"
           },
+          "next_due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due On"
+          },
           "opening_paid_instalments": {
             "title": "Opening Paid Instalments",
             "type": "integer"

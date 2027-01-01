@@ -374,7 +374,8 @@ export async function assertTableHeaderLayout(
         const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT);
         let node = walker.nextNode();
         while (node) {
-          if ((node.textContent ?? '').trim().length > 0) {
+          const parentHidden = node.parentElement?.closest('[aria-hidden="true"]');
+          if (!parentHidden && (node.textContent ?? '').trim().length > 0) {
             const range = document.createRange();
             range.selectNodeContents(node);
             for (const rect of Array.from(range.getClientRects())) {
@@ -389,9 +390,13 @@ export async function assertTableHeaderLayout(
       }
       const columns = headCells.map((th, index) => {
         const td = bodyRow?.children[index] as HTMLTableCellElement | undefined;
+        const clone = th.cloneNode(true) as HTMLElement;
+        for (const hidden of Array.from(clone.querySelectorAll('[aria-hidden="true"]'))) {
+          hidden.remove();
+        }
         return {
           index,
-          header: (th.textContent ?? '').trim(),
+          header: (clone.textContent ?? '').trim(),
           headerAlign: normalizeAlign(getComputedStyle(th).textAlign),
           cellAlign: td ? normalizeAlign(getComputedStyle(td).textAlign) : null,
           numericClass: th.classList.contains('num'),

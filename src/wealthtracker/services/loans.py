@@ -9,13 +9,14 @@ the next unpaid instalment number.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.config import Settings
@@ -339,35 +340,175 @@ async def loan_balances(
     return principal, principal + interest_due
 
 
+def _gold_next_due_date(loan: Loan) -> date | None:
+    """Closing/maturity date for an active gold loan (default pledge date + 11 months)."""
+    if loan.maturity_on is not None:
+        return loan.maturity_on
+    if loan.start_on is not None:
+        return add_months(loan.start_on, 11)
+    return None
+
+
+async def next_due_dates(
+    session: AsyncSession,
+    loans: list[Loan],
+    *,
+    applied_counts: dict[int, int] | None = None,
+) -> dict[int, date | None]:
+    """Batch-compute ``next_due_on`` for each loan without mutating ORM objects.
+
+    - Closed / non-active loans: ``None``.
+    - Active gold loans: ``maturity_on`` (or ``start_on + 11 months`` when missing).
+    - Active instalment loans (``tenure_months > 0``): ``due_on`` of the next unpaid
+      scheduled instalment (``opening_paid_instalments + applied_count + 1``).
+    - Active bullet / non-schedule loans: ``maturity_on``.
+    """
+    result: dict[int, date | None] = {}
+    if not loans:
+        return result
+
+    scheduled_loans: list[Loan] = []
+    for loan in loans:
+        if loan.status != "active":
+            result[loan.id] = None
+        elif loan.type == "gold":
+            result[loan.id] = _gold_next_due_date(loan)
+        elif int(loan.tenure_months or 0) > 0:
+            scheduled_loans.append(loan)
+        else:
+            result[loan.id] = loan.maturity_on
+
+    if not scheduled_loans:
+        return result
+
+    counts = applied_counts
+    if counts is None:
+        sched_ids = [loan.id for loan in scheduled_loans]
+        count_rows = (
+            await session.execute(
+                select(LoanPayment.loan_id, func.count())
+                .where(
+                    LoanPayment.loan_id.in_(sched_ids),
+                    LoanPayment.is_prepayment.is_(False),
+                )
+                .group_by(LoanPayment.loan_id)
+            )
+        ).all()
+        counts = {int(loan_id): int(count) for loan_id, count in count_rows}
+
+    next_pairs = [
+        (loan.id, int(loan.opening_paid_instalments or 0) + counts.get(loan.id, 0) + 1)
+        for loan in scheduled_loans
+    ]
+    due_rows = (
+        await session.execute(
+            select(LoanScheduleItem.loan_id, LoanScheduleItem.due_on).where(
+                tuple_(LoanScheduleItem.loan_id, LoanScheduleItem.number).in_(next_pairs)
+            )
+        )
+    ).all()
+    due_by_loan = {int(loan_id): due_on for loan_id, due_on in due_rows}
+    for loan in scheduled_loans:
+        result[loan.id] = due_by_loan.get(loan.id)
+    return result
+
+
+async def present_loans(
+    session: AsyncSession, loans: list[Loan], as_of: date | None = None
+) -> list[LoanOut]:
+    """Batch-serialize loans with live gold accrual, last-payment and next-due dates.
+
+    ``as_of`` defaults to today in each loan household's timezone for active gold loans.
+    Never mutates ORM rows.
+    """
+    if not loans:
+        return []
+
+    loan_ids = [loan.id for loan in loans]
+    stats_rows = (
+        await session.execute(
+            select(
+                LoanPayment.loan_id,
+                func.max(LoanPayment.on),
+                func.coalesce(
+                    func.sum(case((LoanPayment.is_prepayment.is_(False), 1), else_=0)), 0
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                LoanPayment.is_prepayment.is_(True)
+                                & LoanPayment.recast_snapshot.is_(None),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+            )
+            .where(LoanPayment.loan_id.in_(loan_ids))
+            .group_by(LoanPayment.loan_id)
+        )
+    ).all()
+    last_payment_by_loan: dict[int, date | None] = {}
+    applied_counts: dict[int, int] = {}
+    legacy_prepayment_by_loan: dict[int, bool] = {}
+    for loan_id, last_on, applied_count, legacy_count in stats_rows:
+        lid = int(loan_id)
+        last_payment_by_loan[lid] = last_on
+        applied_counts[lid] = int(applied_count or 0)
+        legacy_prepayment_by_loan[lid] = bool(legacy_count)
+
+    due_by_loan = await next_due_dates(session, loans, applied_counts=applied_counts)
+
+    active_gold = [loan for loan in loans if loan.type == "gold" and loan.status == "active"]
+    gold_payments_by_loan: dict[int, list[LoanPayment]] = defaultdict(list)
+    today_by_household: dict[int, date] = {}
+    if active_gold:
+        gold_ids = [loan.id for loan in active_gold]
+        gold_payments = (
+            (
+                await session.execute(
+                    select(LoanPayment)
+                    .where(LoanPayment.loan_id.in_(gold_ids))
+                    .order_by(LoanPayment.loan_id, LoanPayment.on, LoanPayment.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for payment in gold_payments:
+            gold_payments_by_loan[payment.loan_id].append(payment)
+        if as_of is None:
+            for hid in {loan.household_id for loan in active_gold}:
+                today_by_household[hid] = await household_today(session, hid)
+
+    presented: list[LoanOut] = []
+    for loan in loans:
+        out = LoanOut.model_validate(loan)
+        updates: dict[str, Any] = {
+            "last_payment_on": last_payment_by_loan.get(loan.id),
+            "next_due_on": due_by_loan.get(loan.id),
+        }
+        if loan.type != "gold":
+            updates["has_legacy_prepayment"] = legacy_prepayment_by_loan.get(loan.id, False)
+        if loan.type == "gold" and loan.status == "active":
+            effective_as_of = as_of or today_by_household[loan.household_id]
+            principal, interest_due = _gold_principal_and_interest(
+                loan, gold_payments_by_loan.get(loan.id, []), effective_as_of
+            )
+            updates["outstanding_principal_paise"] = principal
+            updates["remaining_total_paise"] = principal + interest_due
+        presented.append(out.model_copy(update=updates))
+    return presented
+
+
 async def present_loan(
     session: AsyncSession, loan: Loan, as_of: date | None = None
 ) -> LoanOut:
-    """Serialize a loan with live gold accrual and last-payment date, without DB writes.
-
-    ``as_of`` defaults to today in the loan household's timezone for active gold loans.
-    """
-    out = LoanOut.model_validate(loan)
-    updates: dict = {
-        "last_payment_on": await session.scalar(
-            select(func.max(LoanPayment.on)).where(LoanPayment.loan_id == loan.id)
-        )
-    }
-    if loan.type != "gold":
-        legacy_count = await session.scalar(
-            select(func.count())
-            .select_from(LoanPayment)
-            .where(
-                LoanPayment.loan_id == loan.id,
-                LoanPayment.is_prepayment.is_(True),
-                LoanPayment.recast_snapshot.is_(None),
-            )
-        )
-        updates["has_legacy_prepayment"] = bool(legacy_count)
-    if loan.type == "gold" and loan.status == "active":
-        principal, remaining = await loan_balances(session, loan, as_of)
-        updates["outstanding_principal_paise"] = principal
-        updates["remaining_total_paise"] = remaining
-    return out.model_copy(update=updates)
+    """Serialize a loan with live gold accrual, last-payment and next-due dates."""
+    return (await present_loans(session, [loan], as_of))[0]
 
 
 async def refresh_loan_remaining(

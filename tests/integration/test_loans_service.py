@@ -1016,3 +1016,105 @@ async def test_loan_owner_must_belong_to_household(session):
         session, updated.id, 1, LoanUpdate(owner=None)
     )
     assert cleared.owner is None
+
+
+async def test_present_loans_next_due_on_variants(session):
+    today = business_today()
+    first_due = add_months(today, 1)
+
+    # 1. Active instalment loan: next_due_on starts at EMI #1 and advances after a payment.
+    emi_loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            type="personal",
+            name="Instalment Loan",
+            principal_paise=120_000_00,
+            annual_rate_pct="12",
+            tenure_months=12,
+            first_due_on=first_due,
+            opening_paid_instalments=0,
+        ),
+    )
+
+    # 2. Active instalment loan with opening_paid_instalments: skips already-paid EMIs.
+    in_progress = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            type="personal",
+            name="In-Progress Loan",
+            principal_paise=120_000_00,
+            annual_rate_pct="12",
+            tenure_months=12,
+            first_due_on=first_due,
+            opening_paid_instalments=3,
+        ),
+    )
+
+    # 3. Active gold (bullet) loan: next_due_on is maturity_on.
+    gold_start = date(today.year, today.month, 1)
+    gold_maturity = add_months(gold_start, 11)
+    gold_loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            type="gold",
+            name="Gold Bullet Loan",
+            principal_paise=50_000_00,
+            annual_rate_pct="10",
+            start_on=gold_start,
+            maturity_on=gold_maturity,
+        ),
+    )
+
+    # 4. Closed loan: next_due_on is None.
+    closed_loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            type="personal",
+            name="Closed Loan",
+            principal_paise=50_000_00,
+            annual_rate_pct="10",
+            tenure_months=6,
+            first_due_on=first_due,
+            opening_paid_instalments=0,
+        ),
+    )
+    await loans_service.close_loan(
+        session,
+        closed_loan.id,
+        CloseLoanRequest(on=today, closure_type="paid_off"),
+        household_id=1,
+    )
+
+    # 5. Active bullet non-gold loan with maturity_on.
+    bullet_maturity = add_months(today, 6)
+    bullet_loan = await loans_service.create_loan(
+        session,
+        LoanCreate(
+            household_id=1,
+            type="shop",
+            name="Bullet Shop Loan",
+            principal_paise=80_000_00,
+            annual_rate_pct="0",
+            tenure_months=0,
+            maturity_on=bullet_maturity,
+        ),
+    )
+
+    presented = await loans_service.present_loans(
+        session, [emi_loan, in_progress, gold_loan, closed_loan, bullet_loan], today
+    )
+    by_id = {loan.id: loan for loan in presented}
+    assert by_id[emi_loan.id].next_due_on == first_due
+    assert by_id[in_progress.id].next_due_on == add_months(first_due, 3)
+    assert by_id[gold_loan.id].next_due_on == gold_maturity
+    assert by_id[closed_loan.id].next_due_on is None
+    assert by_id[bullet_loan.id].next_due_on == bullet_maturity
+
+    # Recording a regular payment advances next_due_on to EMI #2.
+    await loans_service.mark_next_emi_paid(session, emi_loan.id, on=today, household_id=1)
+    after_payment = await loans_service.present_loan(session, emi_loan, today)
+    assert after_payment.next_due_on == add_months(first_due, 1)
