@@ -50,6 +50,16 @@ import { MetalFields } from '../components/MetalFields';
 import { JewelleryFields } from '../components/JewelleryFields';
 import { DepositFields } from '../components/DepositFields';
 import { XirrHint } from '../components/InfoHint';
+import { MobileSortControl, SortHeader } from '../components/TableSort';
+import {
+  ASSET_SORT_OPTIONS,
+  DEFAULT_ASSET_SORT,
+  defaultAssetSortDirection,
+  sortAssets,
+  toggleSort,
+  type AssetSortKey,
+  type AssetSortState,
+} from '../sorting';
 import {
   addDepositMonths,
   computeDepositSummary,
@@ -254,6 +264,7 @@ export default function AssetsPage() {
   const [params, setParams] = useSearchParams();
   const [status, setStatus] = useState<AssetStatusFilter>('active');
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<AssetSortState>(DEFAULT_ASSET_SORT);
   const [debouncedSearch, setDebouncedSearch] = useState(search.trim());
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
@@ -363,6 +374,10 @@ export default function AssetsPage() {
       ? allAssets ?? []
       : (allAssets ?? []).filter((asset) => asset.status === status);
   const filtered = filterAssets(statusAssets, { group, search });
+  const visible = sortAssets(filtered, sort, categoryLabel);
+  function handleSort(key: AssetSortKey) {
+    setSort((current) => toggleSort(current, key, defaultAssetSortDirection));
+  }
   const summary = summarizeAssets(filtered);
   const gainCard = gainLossCard(filtered, status);
   const xirrView = xirrCardView({
@@ -540,6 +555,13 @@ export default function AssetsPage() {
                   <option value="all">All statuses</option>
                 </select>
               </label>
+              <MobileSortControl
+                label="Sort assets"
+                options={ASSET_SORT_OPTIONS}
+                sort={sort}
+                defaultDirection={defaultAssetSortDirection}
+                onChange={setSort}
+              />
             </div>
           </div>
 
@@ -564,29 +586,52 @@ export default function AssetsPage() {
                 <table className="data-table assets-table">
                   <thead>
                     <tr>
-                      <th scope="col">Asset ↑</th>
-                      <th scope="col">Type</th>
-                      <th scope="col" className={tableColumnClass('num')}>Invested</th>
-                      <th scope="col" className={tableColumnClass('num')}>Current value</th>
-                      <th scope="col" className={tableColumnClass('num')}>Gain / loss</th>
-                      <th
-                        scope="col"
-                        className={tableColumnClass('num')}
+                      <SortHeader label="Asset" column="name" sort={sort} onSort={handleSort} />
+                      <SortHeader label="Type" column="type" sort={sort} onSort={handleSort} />
+                      <SortHeader
+                        label="Invested"
+                        column="invested"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <SortHeader
+                        label="Current value"
+                        column="current"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <SortHeader
+                        label="Gain / loss"
+                        column="gain"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <SortHeader
+                        label={XIRR_HEADER_LABEL}
+                        column="xirr"
+                        align="num"
                         title={XIRR_HEADER_TITLE}
-                      >
-                        <span className="th-with-hint">
-                          <span>{XIRR_HEADER_LABEL}</span>
-                          <XirrHint align="end" />
-                        </span>
-                      </th>
-                      <th scope="col" className={tableColumnClass('num')}>Last valued</th>
+                        hint={<XirrHint align="end" />}
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <SortHeader
+                        label="Last valued"
+                        column="valued"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
                       <th scope="col" className={tableColumnClass('actions')}>
                         <span className="sr-only">Actions</span>
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((asset) => {
+                    {visible.map((asset) => {
                       const change = gainLossValue(asset);
                       const xirr = xirrDisplay(asset);
                       const cls = assetClass(asset);
@@ -661,7 +706,7 @@ export default function AssetsPage() {
               </div>
 
               <div className="mobile-card-list assets-mobile-list">
-                {filtered.map((asset) => {
+                {visible.map((asset) => {
                   const change = gainLossValue(asset);
                   const xirr = xirrDisplay(asset);
                   const cls = assetClass(asset);

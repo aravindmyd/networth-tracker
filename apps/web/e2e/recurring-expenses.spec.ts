@@ -69,6 +69,14 @@ for (const viewport of [
     await expect(page.getByText('Active bills', { exact: true })).toBeVisible();
     await expect(page.getByText('Due soon / overdue', { exact: true })).toBeVisible();
     await expect(page.getByText('Monthly equivalent', { exact: true })).toBeVisible();
+    if (viewport.name === 'desktop') {
+      const nextDueHeader = page.locator('.rec-table thead th').filter({ hasText: 'Next due' });
+      await expect(nextDueHeader).toHaveAttribute('aria-sort', 'ascending');
+      await nextDueHeader.getByRole('button', { name: 'Next due' }).click();
+      await expect(nextDueHeader).toHaveAttribute('aria-sort', 'descending');
+    } else {
+      await expect(page.getByRole('combobox', { name: 'Sort recurring bills' })).toBeVisible();
+    }
     await assertNoHorizontalOverflow(page, `recurring row (${viewport.name})`);
 
     // Log expense -> creates real expense and advances next_due_date to 28 Feb 2026

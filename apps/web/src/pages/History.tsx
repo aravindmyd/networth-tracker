@@ -43,6 +43,16 @@ import {
 } from '../format';
 import { sourceLabel } from '../labels';
 import { snapshotChartState } from '../snapshotState';
+import {
+  DEFAULT_SNAPSHOT_SORT,
+  SNAPSHOT_SORT_OPTIONS,
+  defaultSnapshotSortDirection,
+  sortSnapshots,
+  toggleSort,
+  type SnapshotSortKey,
+  type SnapshotSortState,
+} from '../sorting';
+import { MobileSortControl, SortHeader } from '../components/TableSort';
 import { useApi } from '../useApi';
 
 type HistoryTab = 'snapshots' | 'activity';
@@ -173,6 +183,11 @@ function HistoryContent({
   const location = useLocation();
   const navigate = useNavigate();
   const activeTab = readHistoryTab(location.search, location.hash);
+  const [sort, setSort] = useState<SnapshotSortState>(DEFAULT_SNAPSHOT_SORT);
+
+  function handleSort(key: SnapshotSortKey) {
+    setSort((current) => toggleSort(current, key, defaultSnapshotSortDirection));
+  }
 
   function handleTabChange(next: HistoryTab) {
     const params = new URLSearchParams(location.search);
@@ -194,6 +209,7 @@ function HistoryContent({
 
   const ordered = [...data.snapshots].sort((a, b) => a.month.localeCompare(b.month));
   const newestFirst = [...ordered].reverse();
+  const visibleSnapshots = sortSnapshots(newestFirst, sort, sourceLabel);
   const trendState = snapshotChartState(ordered.length);
   const chartPoints = ordered.map((snapshot) => ({
     label: formatMonthShort(snapshot.month),
@@ -316,15 +332,38 @@ function HistoryContent({
                   <table className="data-table history-snap-table">
                     <thead>
                       <tr>
-                        <th scope="col">Month</th>
-                        <th scope="col" className="num">Assets</th>
-                        <th scope="col" className="num">Liabilities</th>
-                        <th scope="col" className="num">Net worth</th>
-                        <th scope="col">Source</th>
+                        <SortHeader label="Month" column="month" sort={sort} onSort={handleSort} />
+                        <SortHeader
+                          label="Assets"
+                          column="assets"
+                          align="num"
+                          sort={sort}
+                          onSort={handleSort}
+                        />
+                        <SortHeader
+                          label="Liabilities"
+                          column="liabilities"
+                          align="num"
+                          sort={sort}
+                          onSort={handleSort}
+                        />
+                        <SortHeader
+                          label="Net worth"
+                          column="net_worth"
+                          align="num"
+                          sort={sort}
+                          onSort={handleSort}
+                        />
+                        <SortHeader
+                          label="Source"
+                          column="source"
+                          sort={sort}
+                          onSort={handleSort}
+                        />
                       </tr>
                     </thead>
                     <tbody>
-                      {newestFirst.map((snapshot) => (
+                      {visibleSnapshots.map((snapshot) => (
                         <tr key={snapshot.id}>
                           <td>
                             <div className="strong">{formatMonth(snapshot.month)}</div>
@@ -343,8 +382,18 @@ function HistoryContent({
                   </table>
                 </div>
 
+                <div className="history-mobile-sort-wrap">
+                  <MobileSortControl
+                    label="Sort snapshots"
+                    options={SNAPSHOT_SORT_OPTIONS}
+                    sort={sort}
+                    defaultDirection={defaultSnapshotSortDirection}
+                    onChange={setSort}
+                  />
+                </div>
+
                 <div className="mobile-card-list history-mobile-list">
-                  {newestFirst.map((snapshot) => (
+                  {visibleSnapshots.map((snapshot) => (
                     <div className="mobile-card history-mobile-card" key={snapshot.id}>
                       <div className="mobile-card-row">
                         <div className="mobile-card-main">

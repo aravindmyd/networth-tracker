@@ -68,6 +68,16 @@ import {
   statusLabel,
 } from '../labels';
 import { DocumentsPanel } from '../components/DocumentsPanel';
+import { MobileSortControl, SortHeader } from '../components/TableSort';
+import {
+  DEFAULT_INSURANCE_SORT,
+  INSURANCE_SORT_OPTIONS,
+  defaultInsuranceSortDirection,
+  sortInsurancePolicies,
+  toggleSort,
+  type InsuranceSortKey,
+  type InsuranceSortState,
+} from '../sorting';
 import { useOwnerFilter } from '../ownerFilter';
 import { useApi } from '../useApi';
 import {
@@ -93,6 +103,7 @@ export default function InsurancePage() {
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [statusFilter, setStatusFilter] = useState<PolicyStatusFilter>('all');
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<InsuranceSortState>(DEFAULT_INSURANCE_SORT);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -301,6 +312,15 @@ export default function InsurancePage() {
     { category, status: statusFilter, search },
     daysUntil,
   );
+  const visible = sortInsurancePolicies(filtered, sort, {
+    annualPremium,
+    categoryLabel: policyCategoryLabel,
+    statusLabel,
+  });
+
+  function handleSort(key: InsuranceSortKey) {
+    setSort((current) => toggleSort(current, key, defaultInsuranceSortDirection));
+  }
 
   const renewalGroups = groupRenewalReminders(activePolicies, daysUntil);
   const reminderCount = renewalGroups.reduce((sum, group) => sum + group.items.length, 0);
@@ -569,6 +589,13 @@ export default function InsurancePage() {
                   Reset
                 </button>
               )}
+              <MobileSortControl
+                label="Sort policies"
+                options={INSURANCE_SORT_OPTIONS}
+                sort={sort}
+                defaultDirection={defaultInsuranceSortDirection}
+                onChange={setSort}
+              />
             </div>
           </div>
 
@@ -599,19 +626,36 @@ export default function InsurancePage() {
                 <table className="data-table insurance-table">
                   <thead>
                     <tr>
-                      <th scope="col">Policy</th>
-                      <th scope="col">Provider</th>
-                      <th scope="col">Type</th>
-                      <th scope="col" className={tableColumnClass('num')}>Premium (annual)</th>
-                      <th scope="col" className={tableColumnClass('num')}>Next due</th>
-                      <th scope="col">Status</th>
+                      <SortHeader label="Policy" column="name" sort={sort} onSort={handleSort} />
+                      <SortHeader
+                        label="Provider"
+                        column="provider"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <SortHeader label="Type" column="type" sort={sort} onSort={handleSort} />
+                      <SortHeader
+                        label="Premium (annual)"
+                        column="premium"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <SortHeader
+                        label="Next due"
+                        column="due"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <SortHeader label="Status" column="status" sort={sort} onSort={handleSort} />
                       <th scope="col" className={tableColumnClass('actions')}>
                         <span className="sr-only">Actions</span>
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((policy) => {
+                    {visible.map((policy) => {
                       const annual = annualPremium(policy);
                       const due = policy.next_due_on ? relativeDue(policy.next_due_on) : null;
                       return (
@@ -693,7 +737,7 @@ export default function InsurancePage() {
               </div>
 
               <div className="mobile-card-list insurance-mobile-list">
-                {filtered.map((policy) => {
+                {visible.map((policy) => {
                   const annual = annualPremium(policy);
                   const due = policy.next_due_on ? relativeDue(policy.next_due_on) : null;
                   return (

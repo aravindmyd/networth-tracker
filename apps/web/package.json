@@ -45,7 +45,7 @@
     "test:activity": "node --experimental-strip-types --test tests/activity.test.mjs",
     "test:upcoming": "node --experimental-strip-types --test tests/upcoming.test.mjs",
     "test:format": "node --experimental-strip-types --test tests/format.test.mjs",
-    "test": "npm run test:navigation && npm run test:search && npm run test:scope && npm run test:sw && npm run test:install && npm run test:imagecapture && npm run test:chart && npm run test:snapshot && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:units && npm run test:summary && npm run test:deposits && npm run test:loans && npm run test:goals && npm run test:creditcards && npm run test:expenses && npm run test:budgets && npm run test:api && npm run test:invite && npm run test:fullbackup && npm run test:settings && npm run test:details && npm run test:editforms && npm run test:formerrors && npm run test:insurance && npm run test:activity && npm run test:upcoming && npm run test:format && npm run test:table && npm run test:tokens && npm run test:theme && npm run test:copy && npm run test:appupdates && npm run test:pwa && npm run test:pwamobile",
+    "test": "npm run test:navigation && npm run test:search && npm run test:scope && npm run test:sw && npm run test:install && npm run test:imagecapture && npm run test:chart && npm run test:snapshot && npm run test:donut && npm run test:realestate && npm run test:classes && npm run test:ledger && npm run test:units && npm run test:summary && npm run test:deposits && npm run test:loans && npm run test:goals && npm run test:creditcards && npm run test:expenses && npm run test:budgets && npm run test:api && npm run test:invite && npm run test:fullbackup && npm run test:settings && npm run test:details && npm run test:editforms && npm run test:formerrors && npm run test:insurance && npm run test:activity && npm run test:upcoming && npm run test:format && npm run test:table && npm run test:sorting && npm run test:tokens && npm run test:theme && npm run test:copy && npm run test:appupdates && npm run test:pwa && npm run test:pwamobile",
     "test:e2e": "node scripts/run-e2e.mjs",
     "test:donut": "node --experimental-strip-types --test tests/donutChart.test.mjs tests/donutInteraction.test.mjs",
     "test:invite": "node --experimental-strip-types --test tests/invite.test.mjs",
@@ -53,6 +53,7 @@
     "test:theme": "node --experimental-strip-types --test tests/theme.test.mjs",
     "test:pwamobile": "node --test tests/pwaMobile.test.mjs",
     "test:table": "node --experimental-strip-types --test tests/tableLayout.test.mjs",
+    "test:sorting": "node --experimental-strip-types --test tests/sorting.test.mjs",
     "test:copy": "node --experimental-strip-types --test tests/copyConsistency.test.mjs",
     "test:appupdates": "node --experimental-strip-types --test tests/appUpdate.test.mjs"
   },
