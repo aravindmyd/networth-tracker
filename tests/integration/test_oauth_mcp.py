@@ -918,6 +918,11 @@ async def test_mcp_oauth_scope_filtering_and_household_binding(client, session):
             "list_business_transactions",
             "list_investment_transactions",
             "get_latest_metal_rates",
+            "list_notifications",
+            "get_household",
+            "list_owners",
+            "list_custom_views",
+            "list_income_entries",
         }
         assert "create_asset" not in read_names
 
@@ -1010,7 +1015,7 @@ async def test_mcp_oauth_scope_filtering_and_household_binding(client, session):
         )
         full_names = {tool["name"] for tool in full_tools["tools"]}
         assert {"get_net_worth", "create_asset", "close_loan"} <= full_names
-        assert len(full_names) == 71
+        assert len(full_names) == 88
 
         mismatch_create = mcp_result(
             await mcp_call(
@@ -1574,7 +1579,7 @@ async def test_mcp_static_token_fallback_disable_and_oauth_401(client, monkeypat
         static_tools = mcp_result(
             await mcp_call(mcp_client, static_token, static_session, "tools/list")
         )
-        assert len(static_tools["tools"]) == 71
+        assert len(static_tools["tools"]) == 88
         static_networth = mcp_result(
             await mcp_call(
                 mcp_client,

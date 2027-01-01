@@ -29,6 +29,7 @@ from wealthtracker.mcp.auth import (
     require_tool_scope,
     resolve_household_id,
 )
+from wealthtracker.mcp.tools_admin_income import register_admin_income_tools
 from wealthtracker.mcp.tools_cards_goals import register_cards_goals_tools
 from wealthtracker.mcp.tools_cashflow import register_cashflow_tools
 from wealthtracker.mcp.tools_ledger import register_ledger_tools
@@ -820,3 +821,4 @@ def _policy_dict(policy: InsurancePolicy) -> dict:
 
 register_cards_goals_tools(server, _session)
 register_ledger_tools(server, _session)
+register_admin_income_tools(server, _session)

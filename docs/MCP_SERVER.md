@@ -107,9 +107,9 @@ Once connected you can ask things like:
 
 ## Available tools & resources
 
-The MCP server exposes **71 tools** (**29 read**, **42 write**), plus static resources and templates.
+The MCP server exposes **88 tools** (**34 read**, **54 write**), plus static resources and templates.
 
-### Read tools (`wealth:read`, 29)
+### Read tools (`wealth:read`, 34)
 
 | Area | Tool | Purpose |
 |---|---|---|
@@ -117,8 +117,8 @@ The MCP server exposes **71 tools** (**29 read**, **42 write**), plus static res
 | Net worth & activity | `get_net_worth_history` | Historical monthly net-worth snapshots |
 | Net worth & activity | `get_upcoming_obligations` | Upcoming loan EMIs and insurance premiums |
 | Net worth & activity | `list_transactions` | Recent household activity |
-| Assets | `list_assets` / `get_asset` / `list_asset_valuations` | List or fetch assets (includes FD/RD effective values and units/NAV) and valuation history |
-| Loans | `list_loans` / `get_loan` / `get_loan_schedule` / `list_loan_payments` | List or fetch loans, amortization schedules, and payments |
+| Assets | `list_assets` / `get_asset` / `list_asset_valuations` | List or fetch assets (includes FD/RD effective values, units/NAV) and valuation history |
+| Loans | `list_loans` / `get_loan` / `get_loan_schedule` / `list_loan_payments` | List or fetch loans, balances, `next_due_on`, amortization schedules, and payments |
 | Insurance | `list_insurance_policies` / `get_insurance_policy` | List or fetch insurance policies and due dates |
 | Cash ledger | `list_cash_transactions` | List cash ledger entries and reconciled balance for bank/cash assets |
 | Business ledger | `list_business_transactions` | List business asset summary and transactions |
@@ -129,11 +129,15 @@ The MCP server exposes **71 tools** (**29 read**, **42 write**), plus static res
 | Expenses | `list_expense_categories` | List expense categories and budgets |
 | Recurring bills | `list_recurring_expenses` | List recurring expense/bill definitions |
 | Income | `list_income` / `get_latest_income` | Monthly take-home income records per member |
+| Income | `list_income_entries` | List itemized income entries (filter by `month`, `owner`) |
 | Credit cards | `list_credit_cards` | List cards (`has_statement_password` bool only, never passwords) |
 | Credit cards | `list_credit_card_bills` | List monthly credit card bills and splits |
 | Goals | `list_goals` / `get_goals_summary` / `get_goal` | List goals, summary progress, or single goal detail |
+| Notifications | `list_notifications` | List unresolved persisted reminder notifications |
+| Household & owners | `get_household` / `list_owners` | Read household settings and family member owners |
+| Custom views | `list_custom_views` | List saved custom views (groups of family members) |
 
-### Write tools (`wealth:write`, 42)
+### Write tools (`wealth:write`, 54)
 
 | Area | Tool | Purpose |
 |---|---|---|
@@ -152,6 +156,7 @@ The MCP server exposes **71 tools** (**29 read**, **42 write**), plus static res
 | Investment ledger | `create_investment_transaction` / `delete_investment_transaction` | Add or delete an investment asset transaction |
 | Metal rates | `record_metal_rates` | Record manual metal-rate overrides (INR/gram) and revalue metal assets |
 | Income | `update_monthly_income` | Upsert a member's monthly take-home total |
+| Income | `create_income_entry` / `update_income_entry` / `delete_income_entry` | Manage itemized income entries (auto-seeds legacy `Base income` and syncs totals) |
 | Expenses | `create_expense` / `update_expense` / `delete_expense` | Add (`source="agent"`), edit, or delete an expense |
 | Expenses | `create_expense_category` / `update_expense_category` / `delete_expense_category` | Manage expense categories and monthly budgets |
 | Recurring bills | `create_recurring_expense` / `update_recurring_expense` / `delete_recurring_expense` | Manage recurring expense definitions |
@@ -161,6 +166,10 @@ The MCP server exposes **71 tools** (**29 read**, **42 write**), plus static res
 | Credit cards | `mark_credit_card_bill_paid` | Mark a card bill paid (optionally withdrawing from a bank asset) |
 | Credit cards | `toggle_credit_card_bill_split` | Toggle reimbursed status on a card bill split |
 | Goals | `create_goal` / `update_goal` / `delete_goal` | Create, update (including asset/category links), or delete a goal |
+| Notifications | `dismiss_notification` / `dismiss_all_notifications` / `restore_notification` | Dismiss or restore reminder notifications (requires user-bound OAuth token) |
+| Household & owners | `create_owner` / `update_owner` | Add or update family member owners |
+| Custom views | `create_custom_view` / `update_custom_view` / `delete_custom_view` | Manage saved custom views |
+| Snapshots | `create_net_worth_snapshot` | Generate or refresh a manual monthly net-worth snapshot |
 
 ### Resources & templates
 
@@ -174,9 +183,9 @@ The MCP server exposes **71 tools** (**29 read**, **42 write**), plus static res
 | Resource template | `wealth://insurance/{policy_id}` | Insurance policy details |
 
 Security note: `GET /api/v1/credit-cards/{card_id}/statement-password` is deliberately **not**
-exposed via MCP (interactive browser session-only). Asset images, entity documents, REST token
-management, itemized income entries (`/api/v1/income/entries`), notifications, household member
-management, and custom views remain REST-only for now. OAuth calls are bound to the token
+exposed via MCP (interactive browser session-only). Asset images, entity documents, import/export,
+settings updates, and user/token management remain REST-only. Notification dismissal/restore tools
+require a user-bound OAuth token. OAuth calls are bound to the token
 household (explicit matching `household_id` is optional); static fallback keeps legacy
 `household_id` defaults.
 
