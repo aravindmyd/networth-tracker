@@ -654,31 +654,47 @@ structured access log record (`event=http_request`, method, path, status, durati
 - **Scopes `[built]`:** `wealth:read` (read tools/resources) and `wealth:write` (mutation tools), configurable via `WT_MCP_READ_SCOPE` / `WT_MCP_WRITE_SCOPE`. `tools/list` is filtered by the token scopes; per-tool and resource calls enforce the required scope (`403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope=...` when missing).
 - **Auth `[built]`:** OAuth 2.1 access tokens (`Authorization: Bearer wt_at_...`, hashed lookup, expiry, revocation, audience and active-user checks) plus the optional static `WT_MCP_AUTH_TOKEN` fallback (constant-time compare; legacy full scopes, explicit `household_id` accepted for compatibility). `401` challenges include `resource_metadata="<base>/.well-known/oauth-protected-resource"` and `scope="wealth:read wealth:write"`; invalid/expired tokens use `error="invalid_token"`, and non-ASCII bearer headers are rejected safely. `WT_MCP_ENABLED=false` returns `404` for all MCP access. Production allows OAuth-only with an empty static token (still requires explicit https `WT_PUBLIC_BASE_URL`); a configured static token must be ≥32 chars. Development with an empty static token keeps local unauthenticated use; missing request auth context defaults fail-closed (no implicit read/write scopes), and unknown tool names require write scope. OAuth tool calls always bind to the token household: a supplied mismatching `household_id` is rejected with a tool error, and asset/loan resources are checked against the same household. MCP write tools audit with `source="agent"` and OAuth client name as actor. Client setup: `docs/API_AND_MCP.md`.
 
-### 8.1 Tool catalogue
+### 8.1 Tool catalogue (52 tools: 21 read, 31 write)
+
+Core net worth, asset, loan, insurance, and income tools (`src/wealthtracker/mcp/server.py`):
+
 | Tool | Scope | Input | Behaviour |
 |---|---|---|---|
 | `get_net_worth` | read | `household_id?` | summary + allocation |
+| `get_net_worth_history` | read | `household_id?` | monthly net-worth snapshots |
+| `get_upcoming_obligations` | read | `household_id?, days?` | upcoming loan EMIs and insurance premiums |
 | `list_assets` | read | `status?` | assets |
 | `get_asset` | read | `asset_id` | asset detail |
 | `list_loans` | read | `status?` | loans |
 | `get_loan` | read | `loan_id` | loan detail |
+| `list_insurance_policies` | read | `status?` | insurance policies |
 | `list_transactions` | read | `limit?` | recent activity, newest first |
 | `create_asset` | write | `household_id, name, category, invested_paise?, current_value_paise?, units?, nav_paise?, notes?` | add asset; stocks/MF units+NAV computes value |
 | `record_valuation` | write | `asset_id, value_paise, note?` | valuation (active asset; current value advances only if newest) |
-| `record_units_nav` | write | `asset_id, units, nav_paise, on?, note?` | stocks/MF units × NAV valuation snapshot; audit source/actor; cross-household not found |
+| `record_units_nav` | write | `asset_id, units, nav_paise, on?, note?` | stocks/MF units x NAV valuation snapshot; audit source/actor; cross-household not found |
 | `dispose_asset` | write | `asset_id, proceeds_paise, expenses_paise?` | full sale + gain |
 | `create_loan` | write | `household_id, name, principal_paise, annual_rate_pct?, tenure_months?, type?, lender?, emi_paise?` | loan + schedule |
 | `record_loan_payment` | write | `loan_id, amount_paise, principal_paise?, interest_paise?` | payment (date <= today, non-decreasing) |
 | `record_prepayment` | write | `loan_id, amount_paise, mode?` | recast schedule (date <= today, non-decreasing, <= outstanding) |
 | `close_loan` | write | `loan_id, final_payment_paise?, closure_type?` | close/archive |
+| `create_insurance_policy` | write | policy fields | add insurance policy |
+| `record_premium_payment` | write | `policy_id, amount_paise, paid_on?` | record premium payment |
+| `update_monthly_income` | write | `month, take_home_paise, owner?` | upsert monthly take-home total |
 
-OAuth tool calls may omit `household_id` (the token household is used); static/non-OAuth callers may still pass `household_id` with the legacy default of 1. Planned tools: `get_net_worth_history`, `get_upcoming_obligations`, `list_insurance_policies`, `create_insurance_policy`, `record_premium_payment`, `update_monthly_income`.
-Not exposed: hard delete, import/export, settings, user/token management.
+Cashflow tools (`src/wealthtracker/mcp/tools_cashflow.py`):
+- Read (7): `list_expenses`, `get_expense`, `get_expense_summary`, `list_expense_categories`, `list_recurring_expenses`, `list_income`, `get_latest_income`.
+- Write (10): `create_expense`, `update_expense`, `delete_expense`, `create_expense_category`, `update_expense_category`, `delete_expense_category`, `create_recurring_expense`, `update_recurring_expense`, `delete_recurring_expense`, `log_recurring_expense`.
+
+Credit cards and goals tools (`src/wealthtracker/mcp/tools_cards_goals.py`):
+- Read (5): `list_credit_cards`, `list_credit_card_bills`, `list_goals`, `get_goals_summary`, `get_goal`.
+- Write (10): `create_credit_card`, `update_credit_card`, `delete_credit_card`, `upsert_credit_card_bill`, `mark_credit_card_bill_paid`, `toggle_credit_card_bill_split`, `delete_credit_card_bill`, `create_goal`, `update_goal`, `delete_goal`.
+
+OAuth tool calls may omit `household_id` (the token household is used); static/non-OAuth callers may still pass `household_id` with the legacy default of 1. `tests/unit/test_mcp_parity.py` enforces exact classification (`tool_names == READ_TOOL_NAMES | WRITE_TOOL_NAMES`), disjointness, and non-exposure of `statement_password`.
+Not exposed via MCP: `GET /credit-cards/{card_id}/statement-password`, itemized income entries (`/api/v1/income/entries`), import/export, settings, user/token management, notifications, household/owners, custom views.
 
 ### 8.2 Resources
-- `wealth://household/summary`: net-worth snapshot JSON `[built]`
-- `wealth://assets/{asset_id}`, `wealth://loans/{loan_id}` `[built as templates]`
-- `wealth://networth/history`, `wealth://insurance/{policy_id}`, `wealth://activity/recent` `[planned]`
+- `wealth://household/summary`, `wealth://networth/history`, `wealth://activity/recent` `[built]`
+- `wealth://assets/{asset_id}`, `wealth://loans/{loan_id}`, `wealth://insurance/{policy_id}` `[built as templates]`
 
 ### 8.3 Prompts `[planned]`
 `monthly_net_worth_review`, `loan_payment_plan`, `insurance_renewal_review`.
