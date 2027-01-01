@@ -512,9 +512,7 @@ async def list_loans(
     # Read-only presentation: never mutate ORM rows during GETs (concurrent reads would
     # otherwise autoflush competing UPDATEs and can deadlock under PostgreSQL).
     as_of = await loans_service.household_today(session, household_id)
-    presented = [
-        await loans_service.present_loan(session, loan, as_of) for loan in loans
-    ]
+    presented = await loans_service.present_loans(session, loans, as_of)
     presented.sort(key=lambda loan: -int(loan.remaining_total_paise))
     return presented
 

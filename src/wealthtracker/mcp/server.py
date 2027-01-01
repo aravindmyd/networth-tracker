@@ -188,12 +188,13 @@ async def list_loans(
         query = select(Loan).where(Loan.household_id == resolved_household)
         if status != "all":
             query = query.where(Loan.status == status)
-        rows = (
+        rows = list(
             (await session.execute(query.order_by(Loan.remaining_total_paise.desc())))
             .scalars()
             .all()
         )
-        return [_loan_dict(loan) for loan in rows]
+        due_map = await loans_service.next_due_dates(session, rows)
+        return [_loan_dict(loan, due_map.get(loan.id)) for loan in rows]
 
 
 @server.tool()
@@ -202,7 +203,10 @@ async def get_loan(ctx: Context, loan_id: int) -> dict:
     auth = require_tool_scope(ctx, "get_loan")
     async with _session() as session:
         loan = await _visible_loan(session, auth, loan_id)
-        return _loan_dict(loan) if loan else {"error": "loan not found"}
+        if not loan:
+            return {"error": "loan not found"}
+        due_map = await loans_service.next_due_dates(session, [loan])
+        return _loan_dict(loan, due_map.get(loan.id))
 
 
 @server.tool()
@@ -712,7 +716,10 @@ async def loan_resource(loan_id: int, ctx: Context) -> str:
     auth = require_read_scope(ctx)
     async with _session() as session:
         loan = await _visible_loan(session, auth, int(loan_id))
-        return json.dumps(_loan_dict(loan) if loan else {"error": "not found"}, default=str)
+        if not loan:
+            return json.dumps({"error": "not found"}, default=str)
+        due_map = await loans_service.next_due_dates(session, [loan])
+        return json.dumps(_loan_dict(loan, due_map.get(loan.id)), default=str)
 
 
 # --- Serializers ---
@@ -754,7 +761,7 @@ def _asset_dict(asset: Asset) -> dict:
     }
 
 
-def _loan_dict(loan: Loan) -> dict:
+def _loan_dict(loan: Loan, next_due_on=None) -> dict:
     return {
         "id": loan.id,
         "type": loan.type,
@@ -768,6 +775,7 @@ def _loan_dict(loan: Loan) -> dict:
         "first_due_on": loan.first_due_on,
         "start_on": loan.start_on,
         "maturity_on": loan.maturity_on,
+        "next_due_on": next_due_on,
         "opening_paid_instalments": loan.opening_paid_instalments,
         "outstanding_principal_paise": loan.outstanding_principal_paise,
         "remaining_total_paise": loan.remaining_total_paise,

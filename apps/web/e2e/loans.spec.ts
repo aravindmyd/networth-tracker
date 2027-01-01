@@ -50,7 +50,7 @@ test('create a loan, mark an EMI paid, record a prepayment and inspect the sched
 
   await expect(page.locator('.notice')).toContainText(`${loanName} added.`);
   await assertTableHeaderLayout(page, '.loans-table', 'Loans table', {
-    numericHeaders: ['Outstanding', 'EMI', 'Last payment / closed'],
+    numericHeaders: ['Outstanding', 'EMI', 'Due date', 'Last payment / closed'],
   });
   await expectRowMenuActions(
     page,
@@ -336,4 +336,171 @@ test('unified Record payment modal supports Scheduled EMI and Custom payment wit
   await expect(page.locator('.notice')).toContainText(
     `Payment of ₹10,000 recorded for ${loanName}`,
   );
+});
+
+test('loans table displays due dates with urgency styling, sortable headers, and mobile sort control', async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const overdueName = `AAA Overdue ${suffix}`;
+  const soonName = `BBB Soon ${suffix}`;
+  const noDueName = `CCC NoDue ${suffix}`;
+
+  const addDaysIso = (days: number) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? '0');
+    const d = new Date(Date.UTC(get('year'), get('month') - 1, get('day') + days));
+    return d.toISOString().slice(0, 10);
+  };
+
+  await page.route('**/api/v1/loans?*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 901,
+          type: 'personal',
+          name: overdueName,
+          lender: 'Alpha Bank',
+          owner: E2E_NAME,
+          principal_paise: 100_000_00,
+          annual_rate_pct: 12,
+          tenure_months: 12,
+          emi_paise: 9_000_00,
+          first_due_on: addDaysIso(-3),
+          start_on: null,
+          maturity_on: null,
+          opening_paid_instalments: 0,
+          outstanding_principal_paise: 80_000_00,
+          remaining_total_paise: 85_000_00,
+          status: 'active',
+          closed_on: null,
+          last_payment_on: addDaysIso(-33),
+          next_due_on: addDaysIso(-3),
+          has_legacy_prepayment: false,
+          closure_type: null,
+          collateral: {},
+        },
+        {
+          id: 902,
+          type: 'gold',
+          name: soonName,
+          lender: 'Zeta Gold',
+          owner: E2E_NAME,
+          principal_paise: 200_000_00,
+          annual_rate_pct: 10,
+          tenure_months: 0,
+          emi_paise: 0,
+          first_due_on: null,
+          start_on: addDaysIso(-300),
+          maturity_on: addDaysIso(3),
+          opening_paid_instalments: 0,
+          outstanding_principal_paise: 200_000_00,
+          remaining_total_paise: 205_000_00,
+          status: 'active',
+          closed_on: null,
+          last_payment_on: null,
+          next_due_on: addDaysIso(3),
+          has_legacy_prepayment: false,
+          closure_type: null,
+          collateral: {},
+        },
+        {
+          id: 903,
+          type: 'shop',
+          name: noDueName,
+          lender: 'Mid Bank',
+          owner: E2E_NAME,
+          principal_paise: 50_000_00,
+          annual_rate_pct: 0,
+          tenure_months: 0,
+          emi_paise: 0,
+          first_due_on: null,
+          start_on: null,
+          maturity_on: null,
+          opening_paid_instalments: 0,
+          outstanding_principal_paise: 25_000_00,
+          remaining_total_paise: 25_000_00,
+          status: 'active',
+          closed_on: null,
+          last_payment_on: null,
+          next_due_on: null,
+          has_legacy_prepayment: false,
+          closure_type: null,
+          collateral: {},
+        },
+      ]),
+    });
+  });
+
+  await page.goto('/loans');
+  const table = page.locator('.loans-table');
+  await expect(table).toBeVisible();
+
+  const rowNames = () => table.locator('tbody tr .table-primary-link').allTextContents();
+
+  // Default sort: Loan ascending.
+  await expect(table.locator('th', { hasText: /^Loan/ })).toHaveAttribute('aria-sort', 'ascending');
+  expect(await rowNames()).toEqual([overdueName, soonName, noDueName]);
+
+  // Urgency styling renders for overdue and due-soon rows.
+  await expect(
+    table.locator('tbody tr', { hasText: overdueName }).locator('.due-overdue').first(),
+  ).toBeVisible();
+  await expect(table.locator('tbody tr', { hasText: overdueName })).toContainText('Overdue');
+  await expect(
+    table.locator('tbody tr', { hasText: soonName }).locator('.due-soon').first(),
+  ).toBeVisible();
+  await expect(table.locator('tbody tr', { hasText: soonName })).toContainText('In 3d');
+
+  // Sort by Due date ascending: overdue, soon, then null last.
+  const dueHeader = table.locator('th', { hasText: 'Due date' });
+  await dueHeader.getByRole('button', { name: 'Due date' }).click();
+  await expect(dueHeader).toHaveAttribute('aria-sort', 'ascending');
+  expect(await rowNames()).toEqual([overdueName, soonName, noDueName]);
+
+  // Toggle Due date descending: soon, overdue, then null STILL last.
+  await dueHeader.getByRole('button', { name: 'Due date' }).click();
+  await expect(dueHeader).toHaveAttribute('aria-sort', 'descending');
+  expect(await rowNames()).toEqual([soonName, overdueName, noDueName]);
+
+  // Sort by Outstanding descending.
+  const outstandingHeader = table.locator('th', { hasText: 'Outstanding' });
+  await outstandingHeader.getByRole('button', { name: 'Outstanding' }).click();
+  await expect(outstandingHeader).toHaveAttribute('aria-sort', 'descending');
+  expect(await rowNames()).toEqual([soonName, overdueName, noDueName]);
+
+  // Sort by Loan descending via active toggle.
+  const loanHeader = table.locator('th', { hasText: /^Loan/ });
+  await loanHeader.getByRole('button', { name: 'Loan' }).click();
+  await expect(loanHeader).toHaveAttribute('aria-sort', 'ascending');
+  await loanHeader.getByRole('button', { name: 'Loan' }).click();
+  await expect(loanHeader).toHaveAttribute('aria-sort', 'descending');
+  expect(await rowNames()).toEqual([noDueName, soonName, overdueName]);
+
+  // Mobile sort control and zero horizontal overflow at 390x844.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileSortSelect = page.getByLabel('Sort loans by');
+  await expect(mobileSortSelect).toBeVisible();
+  await mobileSortSelect.selectOption('due');
+  const mobileTitles = () =>
+    page.locator('.loans-mobile-list .mobile-card-title').allTextContents();
+  expect(await mobileTitles()).toEqual([overdueName, soonName, noDueName]);
+  await expect(
+    page.locator('.loans-mobile-list .mobile-card', { hasText: overdueName }),
+  ).toContainText('Overdue');
+  await expect(
+    page.locator('.loans-mobile-list .mobile-card', { hasText: soonName }),
+  ).toContainText('In 3d');
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
 });

@@ -43,7 +43,18 @@ import {
   todayISO,
 } from '../format';
 import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
-import { weightedInterestRate } from '../loans';
+import {
+  DEFAULT_LOAN_SORT,
+  LOAN_SORT_OPTIONS,
+  defaultLoanSortDirection,
+  loanDueUrgency,
+  loanRepaidPercent,
+  sortLoans,
+  toggleLoanSort,
+  weightedInterestRate,
+  type LoanSortKey,
+  type LoanSortState,
+} from '../loans';
 import { useOwnerFilter } from '../ownerFilter';
 import { tableColumnClass } from '../tableLayout';
 import { useApi } from '../useApi';
@@ -72,12 +83,65 @@ const EMPTY_COPY: Record<LoanTab, { title: string; body: string }> = {
 };
 
 function repaidPercent(loan: Loan): number {
-  if (loan.status !== 'active' || loan.principal_paise <= 0) {
-    return loan.status === 'closed' ? 100 : 0;
+  return loanRepaidPercent(loan);
+}
+
+function LoanSortHeader({
+  label,
+  column,
+  sort,
+  align = 'text',
+  onSort,
+}: {
+  label: string;
+  column: LoanSortKey;
+  sort: LoanSortState;
+  align?: 'text' | 'num';
+  onSort: (key: LoanSortKey) => void;
+}) {
+  const active = sort.key === column;
+  const ariaSort = active
+    ? sort.direction === 'asc'
+      ? 'ascending'
+      : 'descending'
+    : 'none';
+  return (
+    <th scope="col" className={tableColumnClass(align)} aria-sort={ariaSort}>
+      <button
+        type="button"
+        className={`sort-header-btn${active ? ' is-active' : ''}`}
+        onClick={() => onSort(column)}
+      >
+        <span>{label}</span>
+        <span className="sort-indicator" aria-hidden="true">
+          {active ? (sort.direction === 'asc' ? '▲' : '▼') : '↕'}
+        </span>
+      </button>
+    </th>
+  );
+}
+
+function LoanDueDateCell({ loan }: { loan: Loan }) {
+  if (loan.status !== 'active' || !loan.next_due_on) {
+    return <span className="muted">—</span>;
   }
-  return Math.max(
-    0,
-    Math.min(100, (1 - loan.outstanding_principal_paise / loan.principal_paise) * 100),
+  const urgency = loanDueUrgency(loan);
+  const dateClass = urgency.overdue
+    ? 'due-overdue'
+    : urgency.urgent
+      ? 'due-soon'
+      : '';
+  return (
+    <>
+      <div className={`fig${dateClass ? ` ${dateClass}` : ''}`}>
+        {formatShortDate(loan.next_due_on)}
+      </div>
+      {urgency.label && (
+        <div className={`table-secondary-text loan-due-hint ${dateClass}`}>
+          {urgency.label}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -89,6 +153,7 @@ export default function LoansPage() {
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<LoanTab>('active');
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<LoanSortState>(DEFAULT_LOAN_SORT);
   const [showForm, setShowForm] = useState(params.get('new') === '1');
   const [notice, setNotice] = useState<string | null>(null);
   const [paymentDialog, setPaymentDialog] = useState<{
@@ -122,13 +187,18 @@ export default function LoansPage() {
   const tabLoans = tab === 'active' ? activeLoans : tab === 'closed' ? closedLoans : loansInType;
 
   const q = search.trim().toLowerCase();
-  const visible = tabLoans.filter((loan) => {
+  const filtered = tabLoans.filter((loan) => {
     if (!q) return true;
     return [loan.name, loan.lender, loanTypeLabel(loan.type), loan.owner]
       .join(' ')
       .toLowerCase()
       .includes(q);
   });
+  const visible = sortLoans(filtered, sort);
+
+  function handleSort(key: LoanSortKey) {
+    setSort((current) => toggleLoanSort(current, key));
+  }
 
   const remainingTotal = activeLoans.reduce((sum, loan) => sum + loan.remaining_total_paise, 0);
   const principalOutstanding = activeLoans.reduce(
@@ -325,6 +395,39 @@ export default function LoansPage() {
                   ))}
                 </select>
               </label>
+              <div className="loans-mobile-sort">
+                <label className="status-select-wrap">
+                  <span className="sr-only">Sort by</span>
+                  <select
+                    className="input"
+                    value={sort.key}
+                    onChange={(event) => {
+                      const nextKey = event.target.value as LoanSortKey;
+                      setSort({ key: nextKey, direction: defaultLoanSortDirection(nextKey) });
+                    }}
+                    aria-label="Sort loans by"
+                  >
+                    {LOAN_SORT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        Sort: {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="btn-outline btn-sm loans-sort-dir-btn"
+                  aria-label={`Sort direction: ${sort.direction === 'asc' ? 'ascending' : 'descending'}. Toggle direction.`}
+                  onClick={() =>
+                    setSort((current) => ({
+                      ...current,
+                      direction: current.direction === 'asc' ? 'desc' : 'asc',
+                    }))
+                  }
+                >
+                  {sort.direction === 'asc' ? '▲' : '▼'}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -355,14 +458,52 @@ export default function LoansPage() {
                 <table className="data-table loans-table">
                   <thead>
                     <tr>
-                      <th scope="col">Loan ↑</th>
-                      <th scope="col">Lender / type</th>
-                      <th scope="col" className={tableColumnClass('num')}>Outstanding</th>
-                      <th scope="col" className={tableColumnClass('num')}>EMI</th>
-                      <th scope="col">Progress</th>
-                      <th scope="col" className={tableColumnClass('num')}>
-                        Last payment / closed
-                      </th>
+                      <LoanSortHeader
+                        label="Loan"
+                        column="name"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <LoanSortHeader
+                        label="Lender / type"
+                        column="lender"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <LoanSortHeader
+                        label="Outstanding"
+                        column="outstanding"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <LoanSortHeader
+                        label="EMI"
+                        column="emi"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <LoanSortHeader
+                        label="Due date"
+                        column="due"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <LoanSortHeader
+                        label="Progress"
+                        column="progress"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
+                      <LoanSortHeader
+                        label="Last payment / closed"
+                        column="last_payment"
+                        align="num"
+                        sort={sort}
+                        onSort={handleSort}
+                      />
                       <th scope="col" className={tableColumnClass('actions')}>
                         <span className="sr-only">Actions</span>
                       </th>
@@ -396,6 +537,9 @@ export default function LoansPage() {
                           ) : (
                             <span className="muted">—</span>
                           )}
+                        </td>
+                        <td className={tableColumnClass('num')}>
+                          <LoanDueDateCell loan={loan} />
                         </td>
                         <td>
                           <LoanProgress loan={loan} />
@@ -507,6 +651,8 @@ function LoanMobileCard({
 }) {
   const isActive = loan.status === 'active';
   const pct = repaidPercent(loan);
+  const urgency = loanDueUrgency(loan);
+  const dueClass = urgency.overdue ? 'due-overdue' : urgency.urgent ? 'due-soon' : '';
   return (
     <div className="mobile-card loan-mobile-card">
       <Link to={`/loans/${loan.id}`} className="mobile-card-row">
@@ -515,6 +661,12 @@ function LoanMobileCard({
           {isActive && loan.emi_paise > 0 && (
             <div className="mobile-card-meta">
               EMI {formatInrSummary(loan.emi_paise)} · {Math.round(pct)}%
+            </div>
+          )}
+          {isActive && loan.next_due_on && (
+            <div className={`mobile-card-meta${dueClass ? ` ${dueClass}` : ''}`}>
+              Due {formatShortDate(loan.next_due_on)}
+              {urgency.label ? ` · ${urgency.label}` : ''}
             </div>
           )}
           {!isActive && (

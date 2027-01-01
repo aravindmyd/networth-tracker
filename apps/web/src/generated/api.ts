@@ -2928,6 +2928,8 @@ export interface LoanOut {
   maturity_on: string | null;
   /** Name */
   name: string;
+  /** Next Due On */
+  next_due_on?: string | null;
   /** Opening Paid Instalments */
   opening_paid_instalments: number;
   /** Outstanding Principal Paise */
