@@ -2458,6 +2458,98 @@ export interface ImportResult {
   skipped: Record<string, number>;
 }
 
+/** IncomeEntryCreate */
+export interface IncomeEntryCreate {
+  /**
+   * Amount Paise
+   * @exclusiveMin 0
+   */
+  amount_paise: number;
+  /**
+   * Category
+   * @default "salary"
+   */
+  category?:
+    | "salary"
+    | "freelance"
+    | "bonus"
+    | "rental"
+    | "dividend"
+    | "interest"
+    | "gift"
+    | "other";
+  /** Label */
+  label: string;
+  /** Month */
+  month: string;
+  /** Note */
+  note?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Received On */
+  received_on?: string | null;
+}
+
+/** IncomeEntryOut */
+export interface IncomeEntryOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Category */
+  category:
+    | "salary"
+    | "freelance"
+    | "bonus"
+    | "rental"
+    | "dividend"
+    | "interest"
+    | "gift"
+    | "other";
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Id */
+  id: number;
+  /** Label */
+  label: string;
+  /** Month */
+  month: string;
+  /** Note */
+  note: string | null;
+  /** Owner */
+  owner: string | null;
+  /** Received On */
+  received_on: string | null;
+}
+
+/** IncomeEntryUpdate */
+export interface IncomeEntryUpdate {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Category */
+  category?:
+    | "salary"
+    | "freelance"
+    | "bonus"
+    | "rental"
+    | "dividend"
+    | "interest"
+    | "gift"
+    | "other"
+    | null;
+  /** Label */
+  label?: string | null;
+  /** Month */
+  month?: string | null;
+  /** Note */
+  note?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Received On */
+  received_on?: string | null;
+}
+
 /** IncomeOut */
 export interface IncomeOut {
   /** Month */

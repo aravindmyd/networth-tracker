@@ -605,6 +605,11 @@ class PremiumCreate(BaseModel):
 # --- Income ---
 
 
+IncomeCategory = Literal[
+    "salary", "freelance", "bonus", "rental", "dividend", "interest", "gift", "other"
+]
+
+
 class IncomeUpsert(BaseModel):
     take_home_paise: int
     owner: str | None = None
@@ -616,6 +621,40 @@ class IncomeOut(BaseModel):
     month: str
     owner: str | None
     take_home_paise: int
+
+
+class IncomeEntryCreate(BaseModel):
+    month: str
+    owner: str | None = None
+    label: str
+    category: IncomeCategory = "salary"
+    amount_paise: int = Field(gt=0)
+    received_on: date | None = None
+    note: str | None = None
+
+
+class IncomeEntryUpdate(BaseModel):
+    month: str | None = None
+    owner: str | None = None
+    label: str | None = None
+    category: IncomeCategory | None = None
+    amount_paise: int | None = Field(default=None, gt=0)
+    received_on: date | None = None
+    note: str | None = None
+
+
+class IncomeEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    month: str
+    owner: str | None
+    label: str
+    category: IncomeCategory
+    amount_paise: int
+    received_on: date | None
+    note: str | None
+    created_at: datetime
 
 
 # --- History / snapshots / activity ---

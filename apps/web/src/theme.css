@@ -11258,10 +11258,56 @@ a.reminder-row:hover .reminder-title {
   margin-block-start: var(--space-3);
 }
 
-.exp-income-list {
+.exp-income-summary {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  margin-block-end: var(--space-3);
+}
+
+.exp-income-total-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.exp-income-total {
+  font-size: 1.05rem;
+}
+
+.exp-income-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.exp-income-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.exp-income-split-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.exp-income-list {
+  display: grid;
+  gap: 0;
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   margin-block-end: var(--space-3);
@@ -11271,13 +11317,122 @@ a.reminder-row:hover .reminder-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  padding: 10px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.exp-income-row + .exp-income-row {
+  border-top: 1px solid var(--border-soft);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.exp-income-row.is-editing {
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--border-accent);
+}
+
+.exp-income-row-main {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.exp-income-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-income-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.exp-income-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.78rem;
 }
 
 .exp-income-row-end {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.exp-income-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-income-row-amount {
+  white-space: nowrap;
+}
+
+.exp-income-legacy-hint {
+  margin: var(--space-2) 0 var(--space-1);
+  padding: var(--space-2) 6px 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: 0.82rem;
+}
+
+.exp-income-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+}
+
+@media (max-width: 520px) {
+  .exp-income-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'title amount'
+      'meta actions';
+    align-items: center;
+    gap: 6px var(--space-2);
+  }
+
+  .exp-income-row-main,
+  .exp-income-row-end {
+    display: contents;
+  }
+
+  .exp-income-row-title {
+    grid-area: title;
+    min-width: 0;
+  }
+
+  .exp-income-row-amount {
+    grid-area: amount;
+    justify-self: end;
+  }
+
+  .exp-income-row-meta {
+    grid-area: meta;
+    min-width: 0;
+    align-items: center;
+  }
+
+  .exp-income-row-actions {
+    grid-area: actions;
+    justify-self: end;
+  }
 }
 
 .exp-confirm-actions {
@@ -12076,7 +12231,9 @@ a.reminder-row:hover .reminder-title {
     gap: 6px;
   }
 
-  .exp-day-panel .exp-icon-btn {
+  .exp-day-panel .exp-icon-btn,
+  .exp-income-list .exp-icon-btn,
+  .exp-income-row .exp-icon-btn {
     width: 40px;
     height: 40px;
     min-height: 40px;

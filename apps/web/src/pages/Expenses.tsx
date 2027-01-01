@@ -20,6 +20,8 @@ import {
   type ExpenseCreateInput,
   type ExpensePaymentMethod,
   type Income,
+  type IncomeCategory,
+  type IncomeEntry,
   type InvestmentTransaction,
   type Loan,
   type LoanPayment,
@@ -238,6 +240,41 @@ function draftFromExpense(expense: ExpenseDraftSource): ExpenseDraft {
   };
 }
 
+const INCOME_CATEGORY_OPTIONS: { value: IncomeCategory; label: string }[] = [
+  { value: 'salary', label: 'Salary' },
+  { value: 'freelance', label: 'Freelance' },
+  { value: 'bonus', label: 'Bonus' },
+  { value: 'rental', label: 'Rental' },
+  { value: 'dividend', label: 'Dividend' },
+  { value: 'interest', label: 'Interest' },
+  { value: 'gift', label: 'Gift' },
+  { value: 'other', label: 'Other' },
+];
+
+const INCOME_CATEGORY_LABELS = new Map<IncomeCategory, string>(
+  INCOME_CATEGORY_OPTIONS.map((opt) => [opt.value, opt.label]),
+);
+
+function incomeCategoryLabel(category: IncomeCategory): string {
+  return INCOME_CATEGORY_LABELS.get(category) ?? category;
+}
+
+function summarizeIncomeCategories(
+  entries: IncomeEntry[],
+): { category: IncomeCategory; label: string; amountPaise: number }[] {
+  const totals = new Map<IncomeCategory, number>();
+  for (const entry of entries) {
+    totals.set(entry.category, (totals.get(entry.category) ?? 0) + entry.amount_paise);
+  }
+  return [...totals.entries()]
+    .map(([category, amountPaise]) => ({
+      category,
+      label: incomeCategoryLabel(category),
+      amountPaise,
+    }))
+    .sort((a, b) => b.amountPaise - a.amountPaise);
+}
+
 export default function ExpensesPage() {
   const scope = useOwnerFilter();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -295,8 +332,13 @@ export default function ExpensesPage() {
 
   // Quick ledger modal for Income / Loan / Investment / Insurance
   const [quickModal, setQuickModal] = useState<QuickLedgerModal>(null);
+  const [incomeEditId, setIncomeEditId] = useState<number | null>(null);
+  const [incomeDraftLabel, setIncomeDraftLabel] = useState('');
+  const [incomeDraftCategory, setIncomeDraftCategory] = useState<IncomeCategory>('salary');
   const [incomeDraftAmount, setIncomeDraftAmount] = useState('');
   const [incomeDraftOwner, setIncomeDraftOwner] = useState('');
+  const [incomeDraftReceivedOn, setIncomeDraftReceivedOn] = useState('');
+  const [incomeDraftNote, setIncomeDraftNote] = useState('');
   const [quickAssetId, setQuickAssetId] = useState('');
   const [quickLoanId, setQuickLoanId] = useState('');
   const [quickPolicyId, setQuickPolicyId] = useState('');
@@ -313,6 +355,7 @@ export default function ExpensesPage() {
   const [quickPremiums, setQuickPremiums] = useState<PremiumPayment[]>([]);
   const [quickLedgerTick, setQuickLedgerTick] = useState(0);
   const quickRequestIdRef = useRef(0);
+  const incomeTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const expFabRef = useRef<HTMLButtonElement>(null);
@@ -356,6 +399,7 @@ export default function ExpensesPage() {
     [refreshTick],
   );
   const { data: incomeData } = useApi(() => api.listIncome(), [refreshTick]);
+  const { data: incomeEntriesData } = useApi(() => api.listIncomeEntries(), [refreshTick]);
   const { data: loansData } = useApi(() => api.listLoans('active'), []);
   const { data: assetsData } = useApi(() => api.listAssets('active'), []);
   const { data: policiesData } = useApi(() => api.listPolicies('active'), []);
@@ -380,6 +424,7 @@ export default function ExpensesPage() {
   const assets: Asset[] = assetsData ?? [];
   const policies: Policy[] = policiesData ?? [];
   const incomeRows: Income[] = incomeData ?? [];
+  const incomeEntries: IncomeEntry[] = incomeEntriesData ?? [];
 
   const categoryMap = useMemo(
     () => new Map(categories.map((cat) => [cat.id, cat])),
@@ -393,6 +438,39 @@ export default function ExpensesPage() {
   const monthIncomeRows = useMemo(
     () => incomeRows.filter((row) => row.month === month),
     [incomeRows, month],
+  );
+  const monthIncomeEntries = useMemo(
+    () => incomeEntries.filter((entry) => entry.month === month),
+    [incomeEntries, month],
+  );
+  const monthLegacyIncomeRows = useMemo(
+    () =>
+      monthIncomeRows.filter((row) => {
+        if (row.take_home_paise <= 0) return false;
+        const rowOwnerKey = (row.owner ?? '').toLowerCase();
+        return !monthIncomeEntries.some(
+          (entry) => (entry.owner ?? '').toLowerCase() === rowOwnerKey,
+        );
+      }),
+    [monthIncomeRows, monthIncomeEntries],
+  );
+  const monthIncomeSplit = useMemo(
+    () => summarizeIncomeCategories(monthIncomeEntries),
+    [monthIncomeEntries],
+  );
+  const monthIncomeTotalPaise = useMemo(
+    () =>
+      monthIncomeEntries.reduce((sum, entry) => sum + entry.amount_paise, 0) +
+      monthLegacyIncomeRows.reduce((sum, row) => sum + row.take_home_paise, 0),
+    [monthIncomeEntries, monthLegacyIncomeRows],
+  );
+  const activeIncomeEntries = useMemo(
+    () => (scopeMode === 'month' ? monthIncomeEntries : incomeEntries),
+    [scopeMode, monthIncomeEntries, incomeEntries],
+  );
+  const activeIncomeSplit = useMemo(
+    () => summarizeIncomeCategories(activeIncomeEntries),
+    [activeIncomeEntries],
   );
 
   const selectedQuickAsset = useMemo(
@@ -1047,8 +1125,13 @@ export default function ExpensesPage() {
     setQuickAmount('');
     setQuickNote('');
     if (kind === 'income') {
+      setIncomeEditId(null);
+      setIncomeDraftLabel('');
+      setIncomeDraftCategory('salary');
       setIncomeDraftOwner(scope.defaultOwnerName || '');
       setIncomeDraftAmount('');
+      setIncomeDraftReceivedOn('');
+      setIncomeDraftNote('');
     } else if (kind === 'loan') {
       setQuickLoanId(loans[0] ? String(loans[0].id) : '');
     } else if (kind === 'investment') {
@@ -1180,19 +1263,78 @@ export default function ExpensesPage() {
     refreshAll();
   }
 
-  async function saveIncome(event: FormEvent<HTMLFormElement>) {
+  function resetIncomeForm() {
+    setIncomeEditId(null);
+    setIncomeDraftLabel('');
+    setIncomeDraftCategory('salary');
+    setIncomeDraftOwner(scope.defaultOwnerName || '');
+    setIncomeDraftAmount('');
+    setIncomeDraftReceivedOn('');
+    setIncomeDraftNote('');
+    setActionError(null);
+  }
+
+  function startEditIncomeEntry(entry: IncomeEntry) {
+    setActionError(null);
+    setNotice(null);
+    setIncomeEditId(entry.id);
+    setIncomeDraftLabel(entry.label);
+    setIncomeDraftCategory(entry.category);
+    setIncomeDraftAmount(paiseToRupeesInput(entry.amount_paise));
+    setIncomeDraftOwner(entry.owner || '');
+    setIncomeDraftReceivedOn(entry.received_on || '');
+    setIncomeDraftNote(entry.note || '');
+  }
+
+  async function saveIncomeEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const cleanedLabel = incomeDraftLabel.trim();
+    if (!cleanedLabel) {
+      setActionError('Enter a label for this income entry.');
+      return;
+    }
     const amountPaise = rupeesToPaise(incomeDraftAmount);
-    if (amountPaise === null || amountPaise < 0) {
-      setActionError('Enter a valid non-negative take-home amount.');
+    if (amountPaise === null || amountPaise <= 0) {
+      setActionError('Enter an amount greater than zero.');
       return;
     }
     setBusy(true);
     setActionError(null);
     try {
-      await api.putIncome(month, amountPaise, incomeDraftOwner || null);
-      setIncomeDraftAmount('');
-      setNotice(`Income saved for ${formatMonthLabel(month)}.`);
+      const payload = {
+        month,
+        owner: incomeDraftOwner || null,
+        label: cleanedLabel,
+        category: incomeDraftCategory,
+        amount_paise: amountPaise,
+        received_on: incomeDraftReceivedOn || null,
+        note: incomeDraftNote.trim() || null,
+      };
+      if (incomeEditId !== null) {
+        await api.updateIncomeEntry(incomeEditId, payload);
+        setNotice(`Income entry updated for ${formatMonthLabel(month)}.`);
+      } else {
+        await api.createIncomeEntry(payload);
+        setNotice(`Income entry added for ${formatMonthLabel(month)}.`);
+      }
+      resetIncomeForm();
+      refreshAll();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteIncomeEntry(entry: IncomeEntry) {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await api.deleteIncomeEntry(entry.id);
+      if (incomeEditId === entry.id) {
+        resetIncomeForm();
+      }
+      setNotice(`Deleted "${entry.label}".`);
       refreshAll();
     } catch (err) {
       setActionError(errorMessage(err));
@@ -1517,7 +1659,7 @@ export default function ExpensesPage() {
         }
       />
 
-      {notice && <Notice>{notice}</Notice>}
+      {notice && !quickModal && <Notice>{notice}</Notice>}
       {actionError && !draft && !quickModal && !removeTarget && (
         <ErrorBlock message={actionError} />
       )}
@@ -2032,6 +2174,7 @@ export default function ExpensesPage() {
                   label="Income"
                   labelAction={
                     <button
+                      ref={incomeTriggerRef}
                       type="button"
                       className="btn-link exp-stat-action"
                       onClick={() => openQuickModal('income')}
@@ -2040,7 +2183,20 @@ export default function ExpensesPage() {
                     </button>
                   }
                   value={formatInrSummary(summary.income_paise)}
-                  hint={scopeMode === 'month' ? formatMonthLabel(month) : 'All recorded months'}
+                  hint={
+                    activeIncomeSplit.length >= 2 || activeIncomeEntries.length >= 2 ? (
+                      <>
+                        <span>{scopeMode === 'month' ? formatMonthLabel(month) : 'All recorded months'}</span>
+                        <span className="exp-income-split-hint">
+                          {activeIncomeSplit.map((part) => part.label).join(' · ')}
+                        </span>
+                      </>
+                    ) : scopeMode === 'month' ? (
+                      formatMonthLabel(month)
+                    ) : (
+                      'All recorded months'
+                    )
+                  }
                   icon={<IconCoins />}
                   tone="blue"
                 />
@@ -2610,64 +2766,198 @@ export default function ExpensesPage() {
         open={quickModal === 'income'}
         title={`Income for ${formatMonthLabel(month)}`}
         onClose={closeQuickModal}
-        onSubmit={saveIncome}
+        onSubmit={saveIncomeEntry}
         busy={busy}
-        submitLabel="Save income"
+        submitLabel={incomeEditId !== null ? 'Save changes' : 'Add income entry'}
+        cancelLabel="Close"
+        returnFocusRef={incomeTriggerRef}
       >
         {actionError && <p className="form-error" role="alert">{actionError}</p>}
         {notice && !actionError && <Notice>{notice}</Notice>}
-        <p className="muted">
-          Updates write straight to the household income records for {formatMonthLabel(month)}.
-        </p>
-        {monthIncomeRows.length > 0 && (
-          <div className="exp-income-list">
-            {monthIncomeRows.map((row) => (
-              <div className="exp-income-row" key={`${row.month}-${row.owner ?? 'shared'}`}>
-                <span>{row.owner || 'Unassigned'}</span>
+
+        <div className="exp-income-summary">
+          <div className="exp-income-total-row">
+            <span className="muted">Month total</span>
+            <strong className="fig exp-income-total">{formatInr(monthIncomeTotalPaise)}</strong>
+          </div>
+          {monthIncomeSplit.length > 0 && (
+            <div className="exp-income-pills" aria-label="Income category split">
+              {monthIncomeSplit.map((part) => (
+                <span className="exp-income-pill" key={part.category}>
+                  <span>{part.label}</span>
+                  <strong className="fig">{formatInr(part.amountPaise)}</strong>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {monthIncomeEntries.length > 0 && (
+          <div className="exp-income-list" aria-label="Income entries">
+            {monthIncomeEntries.map((entry) => (
+              <div
+                className={`exp-income-row${incomeEditId === entry.id ? ' is-editing' : ''}`}
+                key={entry.id}
+              >
+                <div className="exp-income-row-main">
+                  <div className="exp-income-row-title">
+                    <strong>{entry.label}</strong>
+                  </div>
+                  <div className="exp-income-row-meta muted">
+                    <span className="exp-income-cat-pill">{incomeCategoryLabel(entry.category)}</span>
+                    {entry.owner && <span>{entry.owner}</span>}
+                    {entry.received_on && <span>{entry.received_on}</span>}
+                    {entry.note && <span>{entry.note}</span>}
+                  </div>
+                </div>
                 <div className="exp-income-row-end">
-                  <strong>{formatInr(row.take_home_paise)}</strong>
-                  <button
-                    type="button"
-                    className="btn-quiet exp-icon-btn is-danger"
-                    aria-label={`Clear income for ${row.owner || 'Unassigned'}`}
-                    disabled={busy}
-                    onClick={() => void clearIncomeRow(row)}
-                  >
-                    <IconTrash />
-                  </button>
+                  <strong className="fig exp-income-row-amount">{formatInr(entry.amount_paise)}</strong>
+                  <div className="exp-income-row-actions">
+                    <button
+                      type="button"
+                      className="btn-quiet exp-icon-btn"
+                      aria-label={`Edit ${entry.label}`}
+                      disabled={busy}
+                      onClick={() => startEditIncomeEntry(entry)}
+                    >
+                      <IconEdit />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-quiet exp-icon-btn is-danger"
+                      aria-label={`Delete ${entry.label}`}
+                      disabled={busy}
+                      onClick={() => void deleteIncomeEntry(entry)}
+                    >
+                      <IconTrash />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
         )}
-        <Field label="Family member" htmlFor="inc-owner">
-          <select
-            id="inc-owner"
-            className="input"
-            value={incomeDraftOwner}
-            onChange={(event) => setIncomeDraftOwner(event.target.value)}
-          >
-            <option value="">Unassigned / Household</option>
-            {scope.owners
-              .filter((owner) => owner.active)
-              .map((owner) => (
-                <option key={owner.id} value={owner.name}>
-                  {owner.name}
+
+        {monthLegacyIncomeRows.length > 0 && (
+          <div className="exp-income-list" aria-label="Unitemized income">
+            {monthLegacyIncomeRows.map((row) => (
+              <div className="exp-income-row" key={`${row.month}-${row.owner ?? 'shared'}`}>
+                <div className="exp-income-row-main">
+                  <div className="exp-income-row-title">
+                    <strong>{row.owner || 'Unassigned'}</strong>
+                  </div>
+                  <div className="exp-income-row-meta muted">
+                    <span className="exp-income-cat-pill">Unitemized</span>
+                  </div>
+                </div>
+                <div className="exp-income-row-end">
+                  <strong className="fig exp-income-row-amount">{formatInr(row.take_home_paise)}</strong>
+                  <div className="exp-income-row-actions">
+                    <button
+                      type="button"
+                      className="btn-quiet exp-icon-btn is-danger"
+                      aria-label={`Clear income for ${row.owner || 'Unassigned'}`}
+                      disabled={busy}
+                      onClick={() => void clearIncomeRow(row)}
+                    >
+                      <IconTrash />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+            <p className="muted exp-income-legacy-hint">
+              Add a source (e.g. Freelance, Bonus) to split this total.
+            </p>
+          </div>
+        )}
+
+        <div className="exp-income-form-head">
+          <strong>{incomeEditId !== null ? 'Edit income entry' : 'Add income entry'}</strong>
+          {incomeEditId !== null && (
+            <button
+              type="button"
+              className="btn-link"
+              disabled={busy}
+              onClick={resetIncomeForm}
+            >
+              Cancel edit
+            </button>
+          )}
+        </div>
+
+        <div className="form-grid">
+          <Field label="Label" htmlFor="inc-label">
+            <input
+              id="inc-label"
+              className="input"
+              placeholder="e.g. Salary, Freelance - Acme"
+              value={incomeDraftLabel}
+              onChange={(event) => setIncomeDraftLabel(event.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Category" htmlFor="inc-category">
+            <select
+              id="inc-category"
+              className="input"
+              value={incomeDraftCategory}
+              onChange={(event) => setIncomeDraftCategory(event.target.value as IncomeCategory)}
+            >
+              {INCOME_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
-          </select>
-        </Field>
-        <Field label="Take-home amount (₹)" htmlFor="inc-amount">
-          <input
-            id="inc-amount"
-            className="input"
-            inputMode="decimal"
-            placeholder="0.00"
-            value={incomeDraftAmount}
-            onChange={(event) => setIncomeDraftAmount(event.target.value)}
-            required
-          />
-        </Field>
+            </select>
+          </Field>
+          <Field label="Amount (₹)" htmlFor="inc-amount">
+            <input
+              id="inc-amount"
+              className="input"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={incomeDraftAmount}
+              onChange={(event) => setIncomeDraftAmount(event.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Family member" htmlFor="inc-owner">
+            <select
+              id="inc-owner"
+              className="input"
+              value={incomeDraftOwner}
+              onChange={(event) => setIncomeDraftOwner(event.target.value)}
+            >
+              <option value="">Unassigned / Household</option>
+              {scope.owners
+                .filter((owner) => owner.active)
+                .map((owner) => (
+                  <option key={owner.id} value={owner.name}>
+                    {owner.name}
+                  </option>
+                ))}
+            </select>
+          </Field>
+          <Field label="Received on (optional)" htmlFor="inc-received-on">
+            <input
+              id="inc-received-on"
+              className="input"
+              type="date"
+              value={incomeDraftReceivedOn}
+              onChange={(event) => setIncomeDraftReceivedOn(event.target.value)}
+            />
+          </Field>
+          <Field label="Note (optional)" htmlFor="inc-note">
+            <input
+              id="inc-note"
+              className="input"
+              placeholder="Optional note"
+              value={incomeDraftNote}
+              onChange={(event) => setIncomeDraftNote(event.target.value)}
+            />
+          </Field>
+        </div>
       </FormSheet>
 
       {/* Quick Loan / Investment / Insurance sheet */}

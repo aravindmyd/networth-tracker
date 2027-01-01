@@ -13,7 +13,7 @@ from wealthtracker.resources import resolve_migrations_dir
 from wealthtracker.services.expenses import DEFAULT_EXPENSE_CATEGORIES
 
 PREVIOUS_HEAD = "24e55c2c7add"
-HEAD = "c7a2e9f4b1d8"
+HEAD = "d4e8f1a2b9c3"
 
 
 def _config() -> Config:
