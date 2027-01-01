@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import get_current_household, get_session
@@ -17,10 +17,16 @@ router = APIRouter(prefix="/api/v1", tags=["history"])
 
 @router.get("/history", response_model=list[SnapshotOut])
 async def list_history(
+    owner: str | None = None,
+    view_id: int | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> list[MonthlySnapshot]:
-    return await history_service.list_snapshots(session, household_id)
+) -> list[SnapshotOut]:
+    if owner and owner.strip() and view_id is not None:
+        raise HTTPException(status_code=400, detail="use either owner or view_id, not both")
+    return await history_service.list_snapshots_for_scope(
+        session, household_id, owner=owner, view_id=view_id
+    )
 
 
 @router.post("/history/snapshots", response_model=SnapshotOut)

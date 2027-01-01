@@ -182,13 +182,12 @@ export default function DashboardPage() {
       api.netWorth(ownerParam, viewParam),
       api.listLoans('active', ownerParam, undefined, viewParam),
       api.listAssets('active', ownerParam, undefined, viewParam),
-      api.listHistory(),
+      api.listHistory(ownerParam, viewParam),
     ]);
     return {
       networth,
       activeLoans,
       assets,
-      // Snapshots are household-level; comparisons/trends use them only in household view.
       history,
     };
   }, [ownerParam, viewParam, viewKey]);
@@ -233,13 +232,11 @@ function DashboardContent({
   const externalActiveId = legendHoverId ?? legendFocusId;
   const { networth: nw, activeLoans, assets, history } = data;
   const sortedHistory = [...history].sort((a, b) => a.month.localeCompare(b.month));
-  const filteredView = Boolean(viewingOwner || viewingView);
   const currentMonth = currentMonthKolkata();
   // Compare today's live figures with the latest snapshot from a completed month. The
   // month-end job saves the current month's snapshot; the previous month remains the baseline.
-  const baseline = filteredView
-    ? null
-    : ([...sortedHistory].reverse().find((snapshot) => snapshot.month < currentMonth) ?? null);
+  const baseline =
+    [...sortedHistory].reverse().find((snapshot) => snapshot.month < currentMonth) ?? null;
 
   const netWorthChange = comparisonFor(
     nw.net_worth_paise,
@@ -304,7 +301,7 @@ function DashboardContent({
     actionLabel: line.actionLabel,
   }));
 
-  const chartHistory = filteredView ? [] : sortedHistory.slice(-12);
+  const chartHistory = sortedHistory.slice(-12);
   const trendState = snapshotChartState(chartHistory.length);
   const chartPoints = chartHistory.map((snapshot) => ({
     month: snapshot.month,
@@ -325,6 +322,7 @@ function DashboardContent({
     : viewingView
       ? `${viewingView.name} combined`
       : 'Household';
+  const viewLabel = viewingOwner ?? viewingView?.name ?? null;
 
   const hasLiabilities = nw.liabilities_paise > 0;
 
@@ -430,15 +428,32 @@ function DashboardContent({
       </div>
 
       <p className="dash-compare-note">
-        {filteredView ? (
-          <>Month-end comparisons are household-level. Switch to Household to compare.</>
-        ) : baseline ? (
+        {baseline ? (
+          viewLabel ? (
+            <>
+              Compared with the {formatMonth(baseline.month)} month-end snapshot for {viewLabel}.
+              Snapshots save automatically on the last day of each month (23:55 IST).{' '}
+              <Link to="/history" className="lnk">
+                View history
+              </Link>
+            </>
+          ) : (
+            <>
+              Compared with the {formatMonth(baseline.month)} month-end snapshot. Snapshots save
+              automatically on the last day of each month (23:55 IST).{' '}
+              <Link to="/history" className="lnk">
+                View history
+              </Link>
+            </>
+          )
+        ) : viewLabel ? (
           <>
-            Compared with the {formatMonth(baseline.month)} month-end snapshot. Snapshots save
-            automatically on the last day of each month (23:55 IST).{' '}
+            No previous month snapshot for {viewLabel} yet. Snapshots save automatically at
+            month-end (23:55 IST), or record one in{' '}
             <Link to="/history" className="lnk">
-              View history
+              History
             </Link>
+            .
           </>
         ) : (
           <>

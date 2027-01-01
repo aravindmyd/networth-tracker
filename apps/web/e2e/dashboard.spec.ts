@@ -210,3 +210,116 @@ test('dashboard has zero horizontal overflow on desktop and mobile in light and 
   });
   await assertNoHorizontalOverflow(page, 'mobile dashboard light');
 });
+
+test('combined custom view shows MoM % when prior scoped snapshot exists and fallback note otherwise', async ({
+  page,
+}) => {
+  const customView = {
+    id: 901,
+    name: 'Partners View',
+    members: ['Aarav', 'Priya'],
+    created_at: '2026-10-01T00:00:00Z',
+  };
+  const scopedNetWorth = {
+    household_id: 1,
+    assets_paise: 11_000_000,
+    liabilities_paise: 4_000_000,
+    net_worth_paise: 7_000_000,
+    invested_paise: 9_000_000,
+    monthly_emi_paise: 0,
+    monthly_income_paise: 0,
+    emi_ratio_pct: null,
+    asset_lines: [],
+    card_bills_unpaid_paise: 0,
+    portfolio_xirr_pct: null,
+    xirr_asset_count: 0,
+    asset_count: 1,
+  };
+  let scopedHistory: Array<{
+    id: number;
+    month: string;
+    source: string;
+    assets_paise: number;
+    liabilities_paise: number;
+    net_worth_paise: number;
+    invested_paise: number;
+    note: string | null;
+    locked: boolean;
+  }> = [
+    {
+      id: 700,
+      month: '2026-11',
+      source: 'manual',
+      assets_paise: 10_000_000,
+      liabilities_paise: 5_000_000,
+      net_worth_paise: 5_000_000,
+      invested_paise: 9_000_000,
+      note: null,
+      locked: false,
+    },
+  ];
+
+  await page.route('**/api/v1/views', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([customView]),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/api/v1/networth?view_id=901', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(scopedNetWorth),
+    });
+  });
+  await page.route('**/api/v1/history?view_id=901', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(scopedHistory),
+    });
+  });
+  await page.route('**/api/v1/assets?*view_id=901*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+  await page.route('**/api/v1/loans?*view_id=901*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Household view').selectOption({ label: 'Partners View' });
+  await expect(page.getByLabel('Household view')).toHaveValue('view:901');
+
+  const stats = page.locator('.dash-stats > .stat-card');
+  // Net worth: 7,000,000 vs 5,000,000 = +40.0%
+  await expect(stats.nth(0)).toContainText('+40.0% vs Nov');
+  // Assets: 11,000,000 vs 10,000,000 = +10.0%
+  await expect(stats.nth(1)).toContainText('+10.0% vs Nov');
+  // Liabilities: 4,000,000 vs 5,000,000 = -20.0%
+  await expect(stats.nth(2)).toContainText('−20.0% vs Nov');
+  await expect(page.locator('.dash-compare-note')).toContainText(
+    'Compared with the November 2026 month-end snapshot for Partners View.',
+  );
+
+  // When no prior scoped snapshot exists, show the clean fallback note.
+  scopedHistory = [];
+  await page.reload();
+  await expect(page.getByLabel('Household view')).toHaveValue('view:901');
+  await expect(page.locator('.dash-compare-note')).toContainText(
+    'No previous month snapshot for Partners View yet.',
+  );
+  await expect(stats.nth(0)).not.toContainText('% vs');
+});

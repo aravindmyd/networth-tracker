@@ -1226,7 +1226,13 @@ export const api = {
     request<void>(`/income/entries/${id}`, { method: 'DELETE' }),
 
   // History & activity
-  listHistory: () => request<Snapshot[]>('/history'),
+  listHistory: (owner?: string, viewId?: number | null) => {
+    const query = new URLSearchParams();
+    if (owner) query.set('owner', owner);
+    if (viewId) query.set('view_id', String(viewId));
+    const suffix = query.toString();
+    return request<Snapshot[]>(suffix ? `/history?${suffix}` : '/history');
+  },
   createSnapshot: (body: OpenApi.SnapshotCreate) =>
     request<Snapshot>('/history/snapshots', { method: 'POST', body }),
   listActivity: (limit = 50) => request<Activity[]>(`/activity?limit=${limit}`),
