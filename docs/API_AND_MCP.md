@@ -1606,21 +1606,26 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=priya
 - **Fail-closed scope defaults:** missing request authentication context denies tools and
   resources (no implicit read/write scopes), and unknown tool names require the write scope.
   Read tools/resources require `wealth:read`; write tools require `wealth:write`.
-- **Tools and resources (52 tools total: 21 read, 31 write):** see
+- **Tools and resources (71 tools total: 29 read, 42 write):** see
   [`LLD.md` §8](LLD.md#8-mcp-server-mcp) and [`MCP_SERVER.md`](MCP_SERVER.md) for the full
   catalogue.
-  - **Read tools (`wealth:read`, 21):** `get_net_worth`, `get_net_worth_history`,
-    `get_upcoming_obligations`, `list_assets`, `get_asset`, `list_loans`, `get_loan`,
-    `list_insurance_policies`, `list_transactions`, `list_credit_cards`,
-    `list_credit_card_bills`, `list_goals`, `get_goals_summary`, `get_goal`,
-    `list_expenses`, `get_expense`, `get_expense_summary`, `list_expense_categories`,
-    `list_recurring_expenses`, `list_income`, `get_latest_income`.
-  - **Write tools (`wealth:write`, 31):** `create_asset`, `record_valuation`,
-    `record_units_nav`, `dispose_asset`, `create_loan`, `record_loan_payment`,
-    `record_prepayment`, `close_loan`, `create_insurance_policy`,
-    `record_premium_payment`, `update_monthly_income`, `create_credit_card`,
-    `update_credit_card`, `delete_credit_card`, `upsert_credit_card_bill`,
-    `mark_credit_card_bill_paid`, `toggle_credit_card_bill_split`,
+  - **Read tools (`wealth:read`, 29):** `get_net_worth`, `get_net_worth_history`,
+    `get_upcoming_obligations`, `list_assets`, `get_asset`, `list_asset_valuations`,
+    `list_loans`, `get_loan`, `get_loan_schedule`, `list_loan_payments`,
+    `list_insurance_policies`, `get_insurance_policy`, `list_cash_transactions`,
+    `list_business_transactions`, `list_investment_transactions`, `get_latest_metal_rates`,
+    `list_transactions`, `list_credit_cards`, `list_credit_card_bills`, `list_goals`,
+    `get_goals_summary`, `get_goal`, `list_expenses`, `get_expense`, `get_expense_summary`,
+    `list_expense_categories`, `list_recurring_expenses`, `list_income`, `get_latest_income`.
+  - **Write tools (`wealth:write`, 42):** `create_asset`, `update_asset`,
+    `record_valuation`, `record_units_nav`, `dispose_asset`, `create_loan`, `update_loan`,
+    `record_loan_payment`, `record_prepayment`, `close_loan`, `create_insurance_policy`,
+    `update_insurance_policy`, `delete_insurance_policy`, `record_premium_payment`,
+    `create_cash_transaction`, `delete_cash_transaction`, `create_business_transaction`,
+    `delete_business_transaction`, `create_investment_transaction`,
+    `delete_investment_transaction`, `record_metal_rates`, `update_monthly_income`,
+    `create_credit_card`, `update_credit_card`, `delete_credit_card`,
+    `upsert_credit_card_bill`, `mark_credit_card_bill_paid`, `toggle_credit_card_bill_split`,
     `delete_credit_card_bill`, `create_goal`, `update_goal`, `delete_goal`,
     `create_expense`, `update_expense`, `delete_expense`, `create_expense_category`,
     `update_expense_category`, `delete_expense_category`, `create_recurring_expense`,
@@ -1634,10 +1639,9 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=priya
     `has_statement_password` bool (never plaintext or encrypted passwords). Asset images,
     entity documents, and `GET /api/v1/credit-cards/{card_id}/statement-password` are
     REST/session-only.
-- **Current limitations:** itemized income entries (`/api/v1/income/entries`), full
-  investment/business transaction editing, notifications, household member management, and
-  custom views are not yet exposed through MCP. Settings -> Agent access manages MCP OAuth
-  grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at
+- **Current limitations:** itemized income entries (`/api/v1/income/entries`), notifications,
+  household member management, and custom views are not yet exposed through MCP. Settings ->
+  Agent access manages MCP OAuth grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at
   `/mcp/`). Keep MCP behind TLS and consider network restrictions if enabling dynamic client
   registration on a public host.
 

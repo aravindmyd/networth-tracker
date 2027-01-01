@@ -654,7 +654,7 @@ structured access log record (`event=http_request`, method, path, status, durati
 - **Scopes `[built]`:** `wealth:read` (read tools/resources) and `wealth:write` (mutation tools), configurable via `WT_MCP_READ_SCOPE` / `WT_MCP_WRITE_SCOPE`. `tools/list` is filtered by the token scopes; per-tool and resource calls enforce the required scope (`403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope=...` when missing).
 - **Auth `[built]`:** OAuth 2.1 access tokens (`Authorization: Bearer wt_at_...`, hashed lookup, expiry, revocation, audience and active-user checks) plus the optional static `WT_MCP_AUTH_TOKEN` fallback (constant-time compare; legacy full scopes, explicit `household_id` accepted for compatibility). `401` challenges include `resource_metadata="<base>/.well-known/oauth-protected-resource"` and `scope="wealth:read wealth:write"`; invalid/expired tokens use `error="invalid_token"`, and non-ASCII bearer headers are rejected safely. `WT_MCP_ENABLED=false` returns `404` for all MCP access. Production allows OAuth-only with an empty static token (still requires explicit https `WT_PUBLIC_BASE_URL`); a configured static token must be ≥32 chars. Development with an empty static token keeps local unauthenticated use; missing request auth context defaults fail-closed (no implicit read/write scopes), and unknown tool names require write scope. OAuth tool calls always bind to the token household: a supplied mismatching `household_id` is rejected with a tool error, and asset/loan resources are checked against the same household. MCP write tools audit with `source="agent"` and OAuth client name as actor. Client setup: `docs/API_AND_MCP.md`.
 
-### 8.1 Tool catalogue (52 tools: 21 read, 31 write)
+### 8.1 Tool catalogue (71 tools: 29 read, 42 write)
 
 Core net worth, asset, loan, insurance, and income tools (`src/wealthtracker/mcp/server.py`):
 
@@ -689,7 +689,11 @@ Credit cards and goals tools (`src/wealthtracker/mcp/tools_cards_goals.py`):
 - Read (5): `list_credit_cards`, `list_credit_card_bills`, `list_goals`, `get_goals_summary`, `get_goal`.
 - Write (10): `create_credit_card`, `update_credit_card`, `delete_credit_card`, `upsert_credit_card_bill`, `mark_credit_card_bill_paid`, `toggle_credit_card_bill_split`, `delete_credit_card_bill`, `create_goal`, `update_goal`, `delete_goal`.
 
-OAuth tool calls may omit `household_id` (the token household is used); static/non-OAuth callers may still pass `household_id` with the legacy default of 1. `tests/unit/test_mcp_parity.py` enforces exact classification (`tool_names == READ_TOOL_NAMES | WRITE_TOOL_NAMES`), disjointness, and non-exposure of `statement_password`.
+Deep ledger tools (`src/wealthtracker/mcp/tools_ledger.py`):
+- Read (8): `list_asset_valuations`, `get_loan_schedule`, `list_loan_payments`, `get_insurance_policy`, `list_cash_transactions`, `list_business_transactions`, `list_investment_transactions`, `get_latest_metal_rates`.
+- Write (11): `update_asset`, `update_loan`, `update_insurance_policy`, `delete_insurance_policy`, `create_cash_transaction`, `delete_cash_transaction`, `create_business_transaction`, `delete_business_transaction`, `create_investment_transaction`, `delete_investment_transaction`, `record_metal_rates`.
+
+OAuth tool calls may omit `household_id` (the token household is used); static/non-OAuth callers may still pass `household_id` with the legacy default of 1. `tests/unit/test_mcp_parity.py` enforces exact classification (`tool_names == (READ_TOOL_NAMES ^ WRITE_TOOL_NAMES)`), disjointness, and non-exposure of `statement_password`.
 Not exposed via MCP: `GET /credit-cards/{card_id}/statement-password`, itemized income entries (`/api/v1/income/entries`), import/export, settings, user/token management, notifications, household/owners, custom views.
 
 ### 8.2 Resources

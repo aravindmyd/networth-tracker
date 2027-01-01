@@ -31,6 +31,7 @@ from wealthtracker.mcp.auth import (
 )
 from wealthtracker.mcp.tools_cards_goals import register_cards_goals_tools
 from wealthtracker.mcp.tools_cashflow import register_cashflow_tools
+from wealthtracker.mcp.tools_ledger import register_ledger_tools
 from wealthtracker.models import ActivityEvent, Asset, InsurancePolicy, Loan, MonthlySnapshot
 from wealthtracker.schemas import (
     AssetCreate,
@@ -818,3 +819,4 @@ def _policy_dict(policy: InsurancePolicy) -> dict:
 
 
 register_cards_goals_tools(server, _session)
+register_ledger_tools(server, _session)
