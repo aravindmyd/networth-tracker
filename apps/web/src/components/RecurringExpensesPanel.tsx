@@ -39,7 +39,17 @@ import {
   type FieldErrors,
 } from '../formErrors';
 import { tableColumnClass } from '../tableLayout';
+import {
+  DEFAULT_RECURRING_SORT,
+  RECURRING_SORT_OPTIONS,
+  defaultRecurringSortDirection,
+  sortRecurringItems,
+  toggleSort,
+  type RecurringSortKey,
+  type RecurringSortState,
+} from '../sorting';
 import { ConfirmPanel } from './ConfirmPanel';
+import { MobileSortControl, SortHeader } from './TableSort';
 import { ExpenseCategoryPicker } from './ExpenseCategoryPicker';
 import { FormErrorSummary, FormSheet } from './FormSheet';
 import {
@@ -178,6 +188,7 @@ export function RecurringExpensesPanel({
   onExpenseLogged,
 }: RecurringExpensesPanelProps) {
   const [items, setItems] = useState<RecurringExpense[]>([]);
+  const [sort, setSort] = useState<RecurringSortState>(DEFAULT_RECURRING_SORT);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -197,6 +208,18 @@ export function RecurringExpensesPanel({
     for (const cat of knownCategories) map.set(cat.id, cat);
     return map;
   }, [knownCategories]);
+
+  const visibleItems = useMemo(
+    () =>
+      sortRecurringItems(items, sort, (categoryId) =>
+        categoryId != null ? (categoryById.get(categoryId)?.name ?? null) : null,
+      ),
+    [items, sort, categoryById],
+  );
+
+  function handleSort(key: RecurringSortKey) {
+    setSort((current) => toggleSort(current, key, defaultRecurringSortDirection));
+  }
 
   const selectableCards = useMemo(() => {
     const currentCardId = draft?.credit_card_id ? Number(draft.credit_card_id) : null;
@@ -533,23 +556,41 @@ export function RecurringExpensesPanel({
               <table className="data-table rec-table">
                 <thead>
                   <tr>
-                    <th scope="col">Bill</th>
-                    <th scope="col">Category</th>
-                    <th scope="col">Cadence</th>
-                    <th scope="col" className={tableColumnClass('num')}>
-                      Next due
-                    </th>
-                    <th scope="col" className={tableColumnClass('num')}>
-                      Amount
-                    </th>
-                    <th scope="col">Status</th>
+                    <SortHeader label="Bill" column="label" sort={sort} onSort={handleSort} />
+                    <SortHeader
+                      label="Category"
+                      column="category"
+                      sort={sort}
+                      onSort={handleSort}
+                    />
+                    <SortHeader
+                      label="Cadence"
+                      column="cadence"
+                      sort={sort}
+                      onSort={handleSort}
+                    />
+                    <SortHeader
+                      label="Next due"
+                      column="due"
+                      align="num"
+                      sort={sort}
+                      onSort={handleSort}
+                    />
+                    <SortHeader
+                      label="Amount"
+                      column="amount"
+                      align="num"
+                      sort={sort}
+                      onSort={handleSort}
+                    />
+                    <SortHeader label="Status" column="status" sort={sort} onSort={handleSort} />
                     <th scope="col" className={tableColumnClass('actions')}>
                       Actions
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((item) => {
+                  {visibleItems.map((item) => {
                     const category =
                       item.category_id != null ? categoryById.get(item.category_id) : undefined;
                     const days = daysUntil(item.next_due_date);
@@ -646,12 +687,22 @@ export function RecurringExpensesPanel({
             </div>
           </div>
 
+          <div className="rec-mobile-sort-wrap">
+            <MobileSortControl
+              label="Sort recurring bills"
+              options={RECURRING_SORT_OPTIONS}
+              sort={sort}
+              defaultDirection={defaultRecurringSortDirection}
+              onChange={setSort}
+            />
+          </div>
+
           <div
             className="mobile-card-list rec-mobile-list"
             role="list"
             aria-label="Recurring bills"
           >
-            {items.map((item) => {
+            {visibleItems.map((item) => {
               const category =
                 item.category_id != null ? categoryById.get(item.category_id) : undefined;
               const days = daysUntil(item.next_due_date);

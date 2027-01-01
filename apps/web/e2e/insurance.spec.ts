@@ -40,6 +40,14 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   await assertTableHeaderLayout(page, '.insurance-table', 'Insurance table', {
     numericHeaders: ['Premium (annual)', 'Next due'],
   });
+  const nextDueHeader = page.locator('.insurance-table thead th').filter({ hasText: 'Next due' });
+  await expect(nextDueHeader).toHaveAttribute('aria-sort', 'ascending');
+  await nextDueHeader.getByRole('button', { name: 'Next due' }).click();
+  await expect(nextDueHeader).toHaveAttribute('aria-sort', 'descending');
+  const premiumHeader = page.locator('.insurance-table thead th').filter({ hasText: 'Premium (annual)' });
+  await premiumHeader.getByRole('button', { name: 'Premium (annual)' }).click();
+  await expect(premiumHeader).toHaveAttribute('aria-sort', 'descending');
+  await expect(nextDueHeader).toHaveAttribute('aria-sort', 'none');
   await expect(
     row.getByRole('button', { name: `Record paid for ${policyName}` }),
   ).toBeVisible();
@@ -104,6 +112,7 @@ test('create an insurance policy, view details, filter, and mark the premium pai
     hasText: policyName,
   });
   await expect(mobilePolicyCard).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Sort policies' })).toBeVisible();
   await expect(
     mobilePolicyCard.getByRole('button', { name: `Record paid for ${policyName}` }),
   ).toBeVisible();

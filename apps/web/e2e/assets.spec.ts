@@ -207,6 +207,16 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
   await assertTableHeaderLayout(page, '.assets-table', 'Assets table', {
     numericHeaders: ['Invested', 'Current value', 'Gain / loss', 'Return (XIRR)', 'Last valued'],
   });
+  const assetNameHeader = page.locator('.assets-table thead th').filter({ hasText: 'Asset' }).first();
+  await expect(assetNameHeader).toHaveAttribute('aria-sort', 'ascending');
+  await assetNameHeader.getByRole('button', { name: 'Asset' }).click();
+  await expect(assetNameHeader).toHaveAttribute('aria-sort', 'descending');
+  const currentValueHeader = page.locator('.assets-table thead th').filter({ hasText: 'Current value' });
+  await currentValueHeader.getByRole('button', { name: 'Current value' }).click();
+  await expect(currentValueHeader).toHaveAttribute('aria-sort', 'descending');
+  await expect(assetNameHeader).toHaveAttribute('aria-sort', 'none');
+  await assetNameHeader.getByRole('button', { name: 'Asset' }).click();
+  await expect(assetNameHeader).toHaveAttribute('aria-sort', 'ascending');
 
   const filterAlignment = await page.evaluate(() => {
     const bar = document.querySelector<HTMLElement>('.assets-page .filter-bar');
@@ -216,9 +226,9 @@ test('add, edit, rate-update, archive/restore and search a real-estate asset', a
     const pillBoxes = [...pills.querySelectorAll<HTMLElement>('.pill')].map((el) =>
       el.getBoundingClientRect(),
     );
-    const inputBoxes = [...controls.querySelectorAll<HTMLElement>('.input')].map((el) =>
-      el.getBoundingClientRect(),
-    );
+    const inputBoxes = [...controls.querySelectorAll<HTMLElement>('.input')]
+      .filter((el) => el.getClientRects().length > 0)
+      .map((el) => el.getBoundingClientRect());
     const barBox = bar.getBoundingClientRect();
     const pillsBox = pills.getBoundingClientRect();
     const controlsBox = controls.getBoundingClientRect();
