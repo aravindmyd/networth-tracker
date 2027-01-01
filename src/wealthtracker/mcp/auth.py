@@ -52,6 +52,13 @@ READ_TOOL_NAMES = frozenset(
         "list_goals",
         "get_goals_summary",
         "get_goal",
+        "list_expenses",
+        "get_expense",
+        "get_expense_summary",
+        "list_expense_categories",
+        "list_recurring_expenses",
+        "list_income",
+        "get_latest_income",
     }
 )
 WRITE_TOOL_NAMES = frozenset(
@@ -77,6 +84,16 @@ WRITE_TOOL_NAMES = frozenset(
         "create_goal",
         "update_goal",
         "delete_goal",
+        "create_expense",
+        "update_expense",
+        "delete_expense",
+        "create_expense_category",
+        "update_expense_category",
+        "delete_expense_category",
+        "create_recurring_expense",
+        "update_recurring_expense",
+        "delete_recurring_expense",
+        "log_recurring_expense",
     }
 )
 READ_MCP_METHODS = frozenset(
