@@ -1606,22 +1606,57 @@ curl -sS -b /tmp/wt.cookies "$BASE/api/v1/assets/1/investment-ledger?owner=priya
 - **Fail-closed scope defaults:** missing request authentication context denies tools and
   resources (no implicit read/write scopes), and unknown tool names require the write scope.
   Read tools/resources require `wealth:read`; write tools require `wealth:write`.
-- **Tools and resources:** see [`LLD.md` §8](LLD.md#8-mcp-server-mcp). Read tools:
-  `get_net_worth`, `list_assets`, `get_asset`, `list_loans`, `get_loan`,
-  `list_transactions`. Write tools: `create_asset` (accepts optional `details`, and optional
-  stocks/MF `units` + `nav_paise`; category includes `jewellery`, `fd`, `rd`),
-  `record_valuation`, `record_units_nav` (stocks/MF units × NAV snapshot), `dispose_asset`,
-  `create_loan`, `record_loan_payment`, `record_prepayment`, `close_loan`. Resource:
-  `wealth://household/summary`; templates `wealth://assets/{asset_id}` and
-  `wealth://loans/{loan_id}`. Asset serializers include `details`, effective FD/RD values,
-  `deposit_summary` and canonical `units`/`nav_paise` strings. Asset images and entity
-  documents are REST-only.
-- **Current limitations:** newer features (full investment/business transaction editing,
-  insurance, income, views) are not all exposed through MCP; stocks/MF units + NAV has
-  create read/new-valuation coverage. Settings → Agent access manages MCP OAuth
+- **Tools and resources (52 tools total: 21 read, 31 write):** see
+  [`LLD.md` §8](LLD.md#8-mcp-server-mcp) and [`MCP_SERVER.md`](MCP_SERVER.md) for the full
+  catalogue.
+  - **Read tools (`wealth:read`, 21):** `get_net_worth`, `get_net_worth_history`,
+    `get_upcoming_obligations`, `list_assets`, `get_asset`, `list_loans`, `get_loan`,
+    `list_insurance_policies`, `list_transactions`, `list_credit_cards`,
+    `list_credit_card_bills`, `list_goals`, `get_goals_summary`, `get_goal`,
+    `list_expenses`, `get_expense`, `get_expense_summary`, `list_expense_categories`,
+    `list_recurring_expenses`, `list_income`, `get_latest_income`.
+  - **Write tools (`wealth:write`, 31):** `create_asset`, `record_valuation`,
+    `record_units_nav`, `dispose_asset`, `create_loan`, `record_loan_payment`,
+    `record_prepayment`, `close_loan`, `create_insurance_policy`,
+    `record_premium_payment`, `update_monthly_income`, `create_credit_card`,
+    `update_credit_card`, `delete_credit_card`, `upsert_credit_card_bill`,
+    `mark_credit_card_bill_paid`, `toggle_credit_card_bill_split`,
+    `delete_credit_card_bill`, `create_goal`, `update_goal`, `delete_goal`,
+    `create_expense`, `update_expense`, `delete_expense`, `create_expense_category`,
+    `update_expense_category`, `delete_expense_category`, `create_recurring_expense`,
+    `update_recurring_expense`, `delete_recurring_expense`, `log_recurring_expense`.
+  - **Resources and templates:** `wealth://household/summary`,
+    `wealth://networth/history`, `wealth://activity/recent`; templates
+    `wealth://assets/{asset_id}`, `wealth://loans/{loan_id}`,
+    `wealth://insurance/{policy_id}`.
+  - Asset serializers include `details`, effective FD/RD values, `deposit_summary` and
+    canonical `units`/`nav_paise` strings. `list_credit_cards` returns only
+    `has_statement_password` bool (never plaintext or encrypted passwords). Asset images,
+    entity documents, and `GET /api/v1/credit-cards/{card_id}/statement-password` are
+    REST/session-only.
+- **Current limitations:** itemized income entries (`/api/v1/income/entries`), full
+  investment/business transaction editing, notifications, household member management, and
+  custom views are not yet exposed through MCP. Settings -> Agent access manages MCP OAuth
   grants/revocation and separate REST API bearer tokens (agent tokens are not accepted at
   `/mcp/`). Keep MCP behind TLS and consider network restrictions if enabling dynamic client
   registration on a public host.
+
+### Itemized income entries (REST)
+
+In addition to legacy monthly totals (`GET/PUT /api/v1/income`), itemized income streams are
+available under `/api/v1/income/entries` (table `income_entries`, Alembic migration
+`d4e8f1a2b9c3`):
+
+- `GET /api/v1/income/entries?month=YYYY-MM&owner=...` lists itemized entries.
+- `POST /api/v1/income/entries` (`201`) creates an entry (`label`, `category`, `amount_paise > 0`,
+  optional `received_on`, `note`, `owner`). Categories: `salary`, `freelance`, `bonus`,
+  `rental`, `dividend`, `interest`, `gift`, `other`.
+- `PATCH /api/v1/income/entries/{entry_id}` updates an entry and resyncs both old and new
+  `(month, owner)` buckets when moved.
+- `DELETE /api/v1/income/entries/{entry_id}` (`204`) removes an entry and resyncs the bucket
+  total (deleting the `income_records` row when the last entry in that bucket is removed).
+- Creating the first itemized entry for a `(month, owner)` that already has a legacy
+  `income_records` total automatically seeds a `Base income` (`salary`) entry to preserve it.
 
 ### OAuth 2.1 flow
 

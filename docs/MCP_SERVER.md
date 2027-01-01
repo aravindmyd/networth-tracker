@@ -107,31 +107,68 @@ Once connected you can ask things like:
 
 ## Available tools & resources
 
+The MCP server exposes **52 tools** (**21 read**, **31 write**), plus static resources and templates.
+
+### Read tools (`wealth:read`, 21)
+
+| Area | Tool | Purpose |
+|---|---|---|
+| Net worth & activity | `get_net_worth` | Net worth summary, asset lines, liabilities |
+| Net worth & activity | `get_net_worth_history` | Historical monthly net-worth snapshots |
+| Net worth & activity | `get_upcoming_obligations` | Upcoming loan EMIs and insurance premiums |
+| Net worth & activity | `list_transactions` | Recent household activity |
+| Assets | `list_assets` / `get_asset` | List or fetch assets (includes FD/RD effective values and units/NAV) |
+| Loans | `list_loans` / `get_loan` | List or fetch loans and balances |
+| Insurance | `list_insurance_policies` | List insurance policies and due dates |
+| Expenses | `list_expenses` / `get_expense` | List or fetch household expenses |
+| Expenses | `get_expense_summary` | Monthly expense summary by category and member |
+| Expenses | `list_expense_categories` | List expense categories and budgets |
+| Recurring bills | `list_recurring_expenses` | List recurring expense/bill definitions |
+| Income | `list_income` / `get_latest_income` | Monthly take-home income records per member |
+| Credit cards | `list_credit_cards` | List cards (`has_statement_password` bool only, never passwords) |
+| Credit cards | `list_credit_card_bills` | List monthly credit card bills and splits |
+| Goals | `list_goals` / `get_goals_summary` / `get_goal` | List goals, summary progress, or single goal detail |
+
+### Write tools (`wealth:write`, 31)
+
+| Area | Tool | Purpose |
+|---|---|---|
+| Assets | `create_asset` | Add an asset (stocks/MF accept optional `units` + `nav_paise`) |
+| Assets | `record_valuation` | Record an asset valuation |
+| Assets | `record_units_nav` | Record a stocks/MF valuation snapshot from `units` x `nav_paise` |
+| Assets | `dispose_asset` | Record an asset sale |
+| Loans | `create_loan` | Add a loan |
+| Loans | `record_loan_payment` | Record a loan payment |
+| Loans | `record_prepayment` | Record a prepayment |
+| Loans | `close_loan` | Close a loan |
+| Insurance | `create_insurance_policy` | Add an insurance policy |
+| Insurance | `record_premium_payment` | Record a policy premium payment |
+| Income | `update_monthly_income` | Upsert a member's monthly take-home total |
+| Expenses | `create_expense` / `update_expense` / `delete_expense` | Add (`source="agent"`), edit, or delete an expense |
+| Expenses | `create_expense_category` / `update_expense_category` / `delete_expense_category` | Manage expense categories and monthly budgets |
+| Recurring bills | `create_recurring_expense` / `update_recurring_expense` / `delete_recurring_expense` | Manage recurring expense definitions |
+| Recurring bills | `log_recurring_expense` | Log a recurring bill as an expense and advance next due date |
+| Credit cards | `create_credit_card` / `update_credit_card` / `delete_credit_card` | Manage credit cards (omits statement password input) |
+| Credit cards | `upsert_credit_card_bill` / `delete_credit_card_bill` | Create/update or delete a monthly credit card bill |
+| Credit cards | `mark_credit_card_bill_paid` | Mark a card bill paid (optionally withdrawing from a bank asset) |
+| Credit cards | `toggle_credit_card_bill_split` | Toggle reimbursed status on a card bill split |
+| Goals | `create_goal` / `update_goal` / `delete_goal` | Create, update (including asset/category links), or delete a goal |
+
+### Resources & templates
+
 | Kind | Name | Purpose |
 |---|---|---|
-| Tool (read) | `get_net_worth` | Net worth summary, asset lines, liabilities |
-| Tool (read) | `list_assets` / `get_asset` | List or fetch assets |
-| Tool (read) | `list_loans` / `get_loan` | List or fetch loans and balances |
-| Tool (read) | `list_transactions` | Recent household activity |
-| Tool (write) | `create_asset` | Add an asset (stocks/mutual funds accept optional `units` + `nav_paise`) |
-| Tool (write) | `record_valuation` | Record an asset valuation |
-| Tool (write) | `record_units_nav` | Record a stocks/mutual-fund valuation snapshot from `units` × `nav_paise` |
-| Tool (write) | `dispose_asset` | Record an asset sale |
-| Tool (write) | `create_loan` | Add a loan |
-| Tool (write) | `record_loan_payment` | Record a loan payment |
-| Tool (write) | `record_prepayment` | Record a prepayment |
-| Tool (write) | `close_loan` | Close a loan |
 | Resource | `wealth://household/summary` | Household net-worth snapshot JSON |
+| Resource | `wealth://networth/history` | Household net-worth history JSON |
+| Resource | `wealth://activity/recent` | Recent household activity JSON |
 | Resource template | `wealth://assets/{asset_id}` | Asset details |
 | Resource template | `wealth://loans/{loan_id}` | Loan details |
+| Resource template | `wealth://insurance/{policy_id}` | Insurance policy details |
 
-Asset results include `units`/`nav_paise` (`null` when not tracked) and `create_asset` accepts
-stocks/mutual-fund `units` + `nav_paise` strings; `record_units_nav` appends the same
-`value_update` snapshot and `asset.units_nav_updated` audit as the REST endpoint (OAuth clients
-are bound to their token household; cross-household/unknown ids return not found; domain
-validation and ledger-replay failures return clear MCP tool errors). Other business/
-investment ledger operations, insurance, income and custom views are not all exposed through
-MCP yet; use the REST API for those. OAuth calls are bound to the token
+Security note: `GET /api/v1/credit-cards/{card_id}/statement-password` is deliberately **not**
+exposed via MCP (interactive browser session-only). Itemized income entries
+(`/api/v1/income/entries`), full business/investment ledger editing, notifications, household
+member management, and custom views remain REST-only for now. OAuth calls are bound to the token
 household (explicit matching `household_id` is optional); static fallback keeps legacy
 `household_id` defaults.
 
