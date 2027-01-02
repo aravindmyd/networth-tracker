@@ -1,0 +1,209 @@
+/* Global Quick-Add sheet, desktop topbar trigger, mobile FAB and save toast. */
+
+.topbar-quick-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border-accent);
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.topbar-quick-add:hover,
+.topbar-quick-add.is-open {
+  background: var(--primary-fill);
+  border-color: var(--primary-fill);
+  color: #ffffff;
+}
+
+.quick-add-fab {
+  display: none;
+}
+
+.quick-add-sheet {
+  max-width: 540px;
+}
+
+.quick-add-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+}
+
+.quick-add-tab {
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 3px);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.quick-add-tab:hover:not(.is-active) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.quick-add-tab.is-active {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--primary);
+  box-shadow: var(--shadow-card);
+}
+
+.quick-add-panel {
+  min-width: 0;
+}
+
+.quick-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.quick-add-form .form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.quick-add-form .field {
+  margin: 0;
+}
+
+.quick-add-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.quick-add-loading {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.quick-add-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 180;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--positive);
+  border-radius: var(--radius);
+  background: var(--surface-overlay);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(17, 24, 39, 0.16);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.quick-add-toast-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quick-add-toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.quick-add-toast-close:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+@media (max-width: 768px) {
+  .topbar-quick-add {
+    display: none;
+  }
+
+  .quick-add-fab {
+    position: fixed;
+    right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+    z-index: 70;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    border: 1px solid var(--primary-fill);
+    border-radius: 50%;
+    background: var(--primary-fill);
+    color: #ffffff;
+    box-shadow: 0 8px 20px rgba(16, 24, 40, 0.24);
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      transform 120ms ease;
+  }
+
+  .quick-add-fab:hover {
+    background: var(--primary-fill-hover);
+    border-color: var(--primary-fill-hover);
+  }
+
+  .quick-add-fab:active {
+    transform: scale(0.96);
+  }
+
+  .quick-add-form .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .quick-add-actions .btn,
+  .quick-add-actions .btn-quiet {
+    flex: 1 1 0;
+  }
+
+  .quick-add-toast {
+    left: max(16px, env(safe-area-inset-left, 0px));
+    right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+}

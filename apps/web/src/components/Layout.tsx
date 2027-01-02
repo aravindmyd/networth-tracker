@@ -30,6 +30,7 @@ import {
   IconBusiness,
   IconChevronDown,
   IconChevronRight,
+  IconClose,
   IconCreditCard,
   IconDashboard,
   IconHistory,
@@ -50,6 +51,7 @@ import {
   IconWallet,
   LogoMark,
 } from './icons';
+import { QuickAddSheet } from './QuickAddSheet';
 import { ReminderList } from './Reminders';
 import { SearchPalette } from './SearchPalette';
 import { EmptyState, Sheet } from './ui';
@@ -253,6 +255,8 @@ export function Layout() {
   const navigate = useNavigate();
   const [moreOpen, setMoreOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddToast, setQuickAddToast] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -270,6 +274,9 @@ export function Layout() {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const notifBtnRef = useRef<HTMLButtonElement>(null);
   const userBtnRef = useRef<HTMLButtonElement>(null);
+  const quickAddBtnRef = useRef<HTMLButtonElement>(null);
+  const quickAddFabRef = useRef<HTMLButtonElement>(null);
+  const quickAddTriggerRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement>(null);
 
   const currentOwnerValue = view ? `view:${view.id}` : (owner ?? HOUSEHOLD_FILTER);
@@ -291,6 +298,7 @@ export function Layout() {
   useEffect(() => {
     setMoreOpen(false);
     setAddOpen(false);
+    setQuickAddOpen(false);
     setNotifOpen(false);
     setUserMenuOpen(false);
     setSearchOpen(false);
@@ -351,32 +359,76 @@ export function Layout() {
   }
 
   useEffect(() => {
+    if (!quickAddToast) return;
+    const timer = window.setTimeout(() => setQuickAddToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [quickAddToast]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
-      if (searchOpen) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (searchOpen) {
+          event.preventDefault();
+          setSearchOpen(false);
+          return;
+        }
+        // Never stack the search palette on top of a Sheet/dialog or action menu;
+        // the current modal owns focus and Escape until it closes.
+        if (
+          hasOpenModal() ||
+          document.querySelector('[aria-modal="true"], .action-menu')
+        ) {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
+        setNotifOpen(false);
+        setUserMenuOpen(false);
+        setMoreOpen(false);
+        setAddOpen(false);
+        setQuickAddOpen(false);
+        setSearchOpen(true);
+        return;
+      }
+
+      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        if (quickAddOpen) {
+          event.preventDefault();
+          setQuickAddOpen(false);
+          return;
+        }
+        if (
+          hasOpenModal() ||
+          document.querySelector('[aria-modal="true"], .action-menu')
+        ) {
+          return;
+        }
+        event.preventDefault();
+        setNotifOpen(false);
+        setUserMenuOpen(false);
+        setMoreOpen(false);
+        setAddOpen(false);
         setSearchOpen(false);
-        return;
+        quickAddTriggerRef.current =
+          quickAddBtnRef.current && quickAddBtnRef.current.getClientRects().length > 0
+            ? quickAddBtnRef.current
+            : quickAddFabRef.current;
+        setQuickAddOpen(true);
       }
-      // Never stack the search palette on top of a Sheet/dialog or action menu;
-      // the current modal owns focus and Escape until it closes.
-      if (
-        hasOpenModal() ||
-        document.querySelector('[aria-modal="true"], .action-menu')
-      ) {
-        event.preventDefault();
-        return;
-      }
-      event.preventDefault();
-      setNotifOpen(false);
-      setUserMenuOpen(false);
-      setMoreOpen(false);
-      setAddOpen(false);
-      setSearchOpen(true);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen]);
+  }, [searchOpen, quickAddOpen]);
 
   useEffect(() => {
     if (!notifOpen && !userMenuOpen) return;
@@ -567,6 +619,28 @@ export function Layout() {
           </button>
 
           <div className="topbar-actions">
+            <button
+              ref={quickAddBtnRef}
+              type="button"
+              className={`topbar-quick-add${quickAddOpen ? ' is-open' : ''}`}
+              aria-label="Quick add"
+              title="Quick add (Alt+N)"
+              aria-keyshortcuts="Alt+N"
+              aria-haspopup="dialog"
+              aria-expanded={quickAddOpen}
+              onClick={() => {
+                setNotifOpen(false);
+                setUserMenuOpen(false);
+                setMoreOpen(false);
+                setAddOpen(false);
+                setSearchOpen(false);
+                quickAddTriggerRef.current = quickAddBtnRef.current;
+                setQuickAddOpen(true);
+              }}
+            >
+              <IconPlus size={18} />
+            </button>
+
             <button
               type="button"
               className="topbar-icon theme-toggle"
@@ -936,6 +1010,47 @@ export function Layout() {
       </Sheet>
 
       {searchOpen && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />}
+
+      <button
+        ref={quickAddFabRef}
+        type="button"
+        className="quick-add-fab"
+        aria-label="Quick add"
+        aria-haspopup="dialog"
+        aria-expanded={quickAddOpen}
+        onClick={() => {
+          setNotifOpen(false);
+          setUserMenuOpen(false);
+          setMoreOpen(false);
+          setAddOpen(false);
+          setSearchOpen(false);
+          quickAddTriggerRef.current = quickAddFabRef.current;
+          setQuickAddOpen(true);
+        }}
+      >
+        <IconPlus size={22} />
+      </button>
+
+      <QuickAddSheet
+        open={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        returnFocusRef={quickAddTriggerRef}
+        onSaved={(message) => setQuickAddToast(message)}
+      />
+
+      {quickAddToast && (
+        <div className="quick-add-toast" role="status" aria-live="polite">
+          <span className="quick-add-toast-text">{quickAddToast}</span>
+          <button
+            type="button"
+            className="quick-add-toast-close"
+            aria-label="Dismiss notification"
+            onClick={() => setQuickAddToast(null)}
+          >
+            <IconClose size={16} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
