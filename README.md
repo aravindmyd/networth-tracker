@@ -13,32 +13,34 @@
 ## Features
 
 - **Household net worth & XIRR:** track assets, liabilities, invested capital, monthly EMI ratio, income, allocation and money-weighted portfolio XIRR with automatic month-end snapshots.
-- **Assets, jewellery & deposits:** real estate, stocks, mutual funds, NPS, EPF, FD/RD (with accrual & maturity calculations), gold, silver, cash and jewellery valued from daily Indian metal rates, with photos and valuations.
-- **Loans, insurance & income:** EMI schedules, prepayments/recasts, gold-loan simple interest, insurance policies with renewal reminders, and monthly take-home income per member.
-- **Business & investment ledgers:** capital-account profit/withdrawal ledgers, per-member sub-ledgers, XIRR, statements and optional recurring monthly investment plans, plus optional **units + NAV per unit** tracking for stocks/mutual funds with valuation-snapshot history.
+- **Interactive `/analytics` hub:** configurable Cashflow & Savings Rate basis (toggle outflows like loan EMIs, insurance and investments with interactive chips), Emergency fund runway and a dual-line Loan prepayment simulator.
+- **Assets, jewellery & deposits:** real estate, stocks, mutual funds, NPS, EPF, FD/RD (with accrual & maturity calculations), gold, silver, cash and jewellery valued from daily IST Indian metal-rate auto-refresh, with photos, valuations and optional **units + NAV per unit** tracking.
+- **Loans, due dates & multi-year insurance:** EMI schedules, prepayments/recasts, gold-loan simple interest, due date urgency indicators, sortable data tables across the app, and insurance policies supporting annual, **2-year (biennial)** and **3-year (triennial)** renewals.
+- **Itemized monthly income & spending:** itemized take-home income per member with category split charts, expenses, spending calendar, budgets, recurring entries, credit cards (with fee-waiver tracking) and linked financial goals.
+- **Business & investment ledgers:** capital-account profit/withdrawal ledgers, per-member sub-ledgers, XIRR, statements and optional recurring monthly investment plans.
 - **Family logins & custom views:** invite family members with separate logins and roles (owner/member), split ownership percentages, and save combined views like "Me + Spouse".
-- **Private attachments & portable backups:** private document attachments (PDF/images/text), per-household full backup ZIP (ledger + media), JSON backup/restore, CSV exports and template-based CSV imports.
-- **AI assistants & reminders:** built-in [MCP server](docs/MCP_SERVER.md) with OAuth 2.1 (plus optional static token), scoped REST agent tokens, and daily in-app reminders with optional email digests.
-- **Security & PWA:** Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF/Origin checks, rate limiting, strict CSP, HTTPS via Caddy and an installable responsive web app.
+- **Scheduled backups & portability:** scheduled S3-compatible / Backblaze B2 backups with a health badge, private document attachments (PDF/images/text), per-household full backup ZIP (ledger + media), JSON backup/restore, CSV exports and template-based CSV imports.
+- **AI assistants & reminders:** built-in [MCP server](docs/MCP_SERVER.md) with **88 MCP tools** (`34` read, `54` write) and OAuth 2.1 (plus optional static token), scoped REST agent tokens, and daily in-app reminders with optional email digests.
+- **Global Quick-Add, theme & PWA:** fast Global Quick-Add from any screen, **Dark/Light mode**, installable responsive web app, Argon2id passwords, `HttpOnly`/`SameSite` sessions, CSRF/Origin checks, rate limiting, strict CSP and HTTPS via Caddy.
 - **Operations & observability:** structured key=value/JSON logs with shared `X-Request-ID` correlation, `/health` liveness + `/ready` DB/rate-limit readiness probes, optional Sentry-compatible/generic-webhook error tracking, alert webhooks for failed jobs/backups/restores, repeatable Compose smoke + backup/restore validation, and PostgreSQL major-upgrade docs.
 
 ## Screenshots
 
-### Desktop
+### Desktop (Dark & Light)
 
-[![Dashboard](docs/images/screenshots/desktop-dashboard.png)](docs/images/screenshots/desktop-dashboard.png)
+| Dashboard (Dark) | Dashboard (Light) |
+| :---: | :---: |
+| [![Dashboard dark mode](docs/screenshots/dashboard-dark.png)](docs/screenshots/dashboard-dark.png) | [![Dashboard light mode](docs/screenshots/dashboard-light.png)](docs/screenshots/dashboard-light.png) |
 
-[![Assets](docs/images/screenshots/desktop-assets.png)](docs/images/screenshots/desktop-assets.png)
+| Analytics Cashflow & Savings Rate | Loan Prepayment Simulator |
+| :---: | :---: |
+| [![Analytics cashflow dark mode](docs/screenshots/analytics-cashflow-dark.png)](docs/screenshots/analytics-cashflow-dark.png) | [![Loan prepayment simulator dark mode](docs/screenshots/loans-prepayment-dark.png)](docs/screenshots/loans-prepayment-dark.png) |
 
-[![Loans](docs/images/screenshots/desktop-loans.png)](docs/images/screenshots/desktop-loans.png)
+### Expenses Reports & Mobile
 
-[![Business](docs/images/screenshots/desktop-business.png)](docs/images/screenshots/desktop-business.png)
-
-### Mobile
-
-| Dashboard | Assets | Loans | Business |
-| :---: | :---: | :---: | :---: |
-| [![Mobile dashboard](docs/images/screenshots/mobile-dashboard.png)](docs/images/screenshots/mobile-dashboard.png) | [![Mobile assets](docs/images/screenshots/mobile-assets.png)](docs/images/screenshots/mobile-assets.png) | [![Mobile loans](docs/images/screenshots/mobile-loans.png)](docs/images/screenshots/mobile-loans.png) | [![Mobile business](docs/images/screenshots/mobile-business.png)](docs/images/screenshots/mobile-business.png) |
+| Expenses Reports (Light) | Mobile Dashboard (Dark) |
+| :---: | :---: |
+| [![Expenses reports light mode](docs/screenshots/expenses-reports-light.png)](docs/screenshots/expenses-reports-light.png) | <img src="docs/screenshots/mobile-dashboard-dark.png" alt="Mobile dashboard dark mode" width="260" /> |
 
 ## Quick Start
 
