@@ -286,6 +286,8 @@ type OptionalField<T, K extends keyof T, V extends Exclude<T[K], undefined>> = O
 
 export type ApiErrorEnvelope = OpenApi.ErrorEnvelopeOut;
 export type ApiValidationIssue = OpenApi.ValidationIssueOut;
+export type RemoteBackupStatus = OpenApi.RemoteBackupStatusOut;
+export type RemoteBackupRun = OpenApi.RemoteBackupRunOut;
 
 export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;
@@ -1317,6 +1319,8 @@ export const api = {
   fullBackupConfig: () => request<FullBackupConfig>('/backup/full/config'),
   fullBackupStatus: () => request<FullBackupStatus>('/backup/full/status'),
   fullBackupDownloadUrl: () => `${API_BASE}/backup/full`,
+  remoteBackupStatus: () => request<RemoteBackupStatus>('/backups/status'),
+  runRemoteBackup: () => request<RemoteBackupRun>('/backups/run', { method: 'POST' }),
   restoreFullBackup: (
     file: File,
     confirmation: string,

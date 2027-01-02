@@ -281,6 +281,15 @@ services). Never commit `.env`. Key options for the home-lab stack:
 | `WT_READINESS_TIMEOUT_SECONDS` | `3` | Overall deadline (0.1–10) for concurrent `/ready` DB `SELECT 1` + shared-store probes; Compose/Dockerfile healthchecks add a 2s margin within a 15s health timeout. |
 | `WT_ERROR_TRACKING_DSN` / `WT_ERROR_TRACKING_WEBHOOK_URL` / `WT_ERROR_TRACKING_TIMEOUT_SECONDS` | empty / empty / `2` | Optional fail-safe unhandled-error tracking (Sentry-compatible DSN and/or generic JSON webhook; masked secrets; safe payloads only). URLs require HTTPS except exact loopback HTTP, reject IPv4-mapped IPv6, link-local/metadata/unspecified/multicast/reserved targets, legacy numeric IPv4 (hex/octal/short/integer) and malformed/empty hosts; `@` allowed in path/query but not userinfo; one shared overall timeout deadline (0.1–10) across both targets. |
 | `WT_ALERT_WEBHOOK_URL` / `WT_ALERT_WEBHOOK_TIMEOUT_SECONDS` | empty / `2` | Optional generic JSON webhook for failed scheduled jobs and failed `scripts/backup.sh`/`restore.sh` runs (same HTTPS-except-loopback/special-target URL policy; masked secret; best-effort). App timeout default 2s (0.1–10); host scripts use strict anchored URL parsing (exact loopback hosts only, no userinfo, `@` allowed in path/query, numeric/mapped/metadata rejected), read URL/timeout from process env then `.env` (simple quoted/inline-comment parser, no expansion/multiline; positive numeric timeout <=30 default 5s), never print the URL and pass it via a private curl config file. |
+| `WT_BACKUP_S3_ENABLED` | `false` | Enables daily scheduled remote backups to Backblaze B2 or any S3-compatible bucket |
+| `WT_BACKUP_S3_ENDPOINT_URL` | empty | Path-style S3 endpoint URL (e.g. `https://s3.us-west-004.backblazeb2.com` for Backblaze B2) |
+| `WT_BACKUP_S3_REGION` | `us-east-1` | S3 signing region (e.g. `us-west-004` for Backblaze B2) |
+| `WT_BACKUP_S3_BUCKET` | empty | Target bucket name |
+| `WT_BACKUP_S3_PREFIX` | `wealth-tracker/backups` | Object key prefix inside the bucket |
+| `WT_BACKUP_S3_ACCESS_KEY_ID` / `WT_BACKUP_S3_SECRET_ACCESS_KEY` | empty | Credentials (Backblaze B2 `keyID` and `applicationKey`); masked secrets, never logged or returned by API |
+| `WT_BACKUP_S3_SCHEDULE_TIME_IST` | `02:00` | Daily backup time in `Asia/Kolkata` (`HH:MM`, 24-hour) |
+| `WT_BACKUP_S3_RETENTION_COUNT` | `14` | Number of newest backup objects retained per household prefix |
+| `WT_BACKUP_S3_INCLUDE_MEDIA` | `true` | `true` uploads full ZIP backup with media; `false` uploads ledger JSON |
 
 `docker-compose.yml` always runs the app with `WT_ENVIRONMENT=production`,
 `WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`, `WT_SESSION_COOKIE_SECURE=true` and
@@ -290,6 +299,27 @@ sessions remain valid until expiry (session tokens are stored hashed, not signed
 key), but rotate it if exposed.
 
 ## Data, volumes and backups
+
+### Scheduled cloud backups (Backblaze B2 / S3-compatible)
+
+To enable automated off-site household backups using Backblaze B2 (S3-compatible API), add:
+
+```env
+WT_BACKUP_S3_ENABLED=true
+WT_BACKUP_S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com
+WT_BACKUP_S3_REGION=us-west-004
+WT_BACKUP_S3_BUCKET=my-wealth-tracker-backups
+WT_BACKUP_S3_PREFIX=wealth-tracker/backups
+WT_BACKUP_S3_ACCESS_KEY_ID=your-b2-key-id
+WT_BACKUP_S3_SECRET_ACCESS_KEY=your-b2-application-key
+WT_BACKUP_S3_SCHEDULE_TIME_IST=02:00
+WT_BACKUP_S3_RETENTION_COUNT=14
+WT_BACKUP_S3_INCLUDE_MEDIA=true
+```
+
+Backups use pure AWS SigV4 signing over HTTPS with path-style URLs, so Cloudflare R2, MinIO,
+Wasabi, and AWS S3 work with the same variables. Check backup health or trigger an immediate
+upload under Settings -> Import & export -> Scheduled cloud backup.
 
 Named Docker volumes (prefixed with the Compose project name, `wealth-tracker_`):
 

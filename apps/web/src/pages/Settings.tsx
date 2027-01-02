@@ -31,6 +31,7 @@ import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput
 import { TwoFactorSection } from '../components/TwoFactorSection';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
+import { ScheduledCloudBackupCard } from '../components/ScheduledCloudBackupCard';
 import { AppUpdatesCard } from '../components/AppUpdatesCard';
 import { InstallAppCard } from '../components/InstallAppCard';
 import { MembersAccessSection } from '../components/MembersAccess';
@@ -441,7 +442,12 @@ export default function SettingsPage() {
     if (id === 'expense-categories') return <ExpenseCategoriesSection />;
     if (id === 'metal-rates') return <MetalRatesSection isOwner={isOwner} />;
     if (id === 'import-export') {
-      return isOwner ? <ImportExportSection /> : <ImportExportNotice />;
+      return (
+        <>
+          {isOwner ? <ImportExportSection /> : <ImportExportNotice />}
+          <ScheduledCloudBackupCard canRun={isOwner} />
+        </>
+      );
     }
     if (id === 'sessions') {
       return (

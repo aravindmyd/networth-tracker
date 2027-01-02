@@ -3773,6 +3773,73 @@ export type ReminderKind =
   | "valuation"
   | "stale_valuation";
 
+/** RemoteBackupRunOut */
+export interface RemoteBackupRunOut {
+  /** Configured */
+  configured: boolean;
+  /** Enabled */
+  enabled: boolean;
+  /** Include Media */
+  include_media: boolean;
+  /** Last Error */
+  last_error?: string | null;
+  /** Last Object Key */
+  last_object_key?: string | null;
+  /** Last Run At */
+  last_run_at?: string | null;
+  /** Last Size Bytes */
+  last_size_bytes?: number | null;
+  /**
+   * Last Status
+   * @default "never"
+   */
+  last_status?: "ok" | "error" | "never";
+  /** Provider Hint */
+  provider_hint: string;
+  /**
+   * Pruned Count
+   * @default 0
+   */
+  pruned_count?: number;
+  /** Retention Count */
+  retention_count: number;
+  /** Schedule Time Ist */
+  schedule_time_ist: string;
+  /** Uploaded Object Key */
+  uploaded_object_key: string;
+  /** Uploaded Size Bytes */
+  uploaded_size_bytes: number;
+}
+
+/** RemoteBackupStatusOut */
+export interface RemoteBackupStatusOut {
+  /** Configured */
+  configured: boolean;
+  /** Enabled */
+  enabled: boolean;
+  /** Include Media */
+  include_media: boolean;
+  /** Last Error */
+  last_error?: string | null;
+  /** Last Object Key */
+  last_object_key?: string | null;
+  /** Last Run At */
+  last_run_at?: string | null;
+  /** Last Size Bytes */
+  last_size_bytes?: number | null;
+  /**
+   * Last Status
+   * @default "never"
+   */
+  last_status?: "ok" | "error" | "never";
+  /** Provider Hint */
+  provider_hint: string;
+  /** Retention Count */
+  retention_count: number;
+  /** Schedule Time Ist */
+  schedule_time_ist: string;
+}
+
 /** ScheduleItemOut */
 export interface ScheduleItemOut {
   /** Balance Paise */

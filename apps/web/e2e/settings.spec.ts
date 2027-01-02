@@ -528,3 +528,12 @@ test('appearance controls stay accessible under App & updates with >=40px target
   }
   await assertNoHorizontalOverflow(page, 'mobile settings appearance');
 });
+
+test('scheduled cloud backup card renders under Import & export', async ({ page }) => {
+  await page.goto('/settings#import-export');
+  const card = page.locator('#cloud-backup');
+  await expect(card).toBeVisible();
+  await expect(card.getByRole('heading', { name: 'Scheduled cloud backup' })).toBeVisible();
+  await expect(card.getByText(/Daily at \d{2}:\d{2} IST/)).toBeVisible();
+  await expect(card.getByText(/Not configured|Healthy|Error|Never run/)).toBeVisible();
+});

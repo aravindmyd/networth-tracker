@@ -21,6 +21,7 @@ from wealthtracker.api.routes import (
     notifications,
     oauth,
     recurring_expenses,
+    remote_backups,
     totp,
     upcoming,
     views,
@@ -51,3 +52,4 @@ router.include_router(upcoming.router, responses=REST_ERROR_RESPONSES)
 router.include_router(notifications.router, responses=REST_ERROR_RESPONSES)
 router.include_router(views.router, responses=REST_ERROR_RESPONSES)
 router.include_router(export_import.router, responses=REST_ERROR_RESPONSES)
+router.include_router(remote_backups.router, responses=REST_ERROR_RESPONSES)

@@ -11035,6 +11035,205 @@
         "title": "ReminderKind",
         "type": "string"
       },
+      "RemoteBackupRunOut": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "include_media": {
+            "title": "Include Media",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_object_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Object Key"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Size Bytes"
+          },
+          "last_status": {
+            "default": "never",
+            "enum": [
+              "ok",
+              "error",
+              "never"
+            ],
+            "title": "Last Status",
+            "type": "string"
+          },
+          "provider_hint": {
+            "title": "Provider Hint",
+            "type": "string"
+          },
+          "pruned_count": {
+            "default": 0,
+            "title": "Pruned Count",
+            "type": "integer"
+          },
+          "retention_count": {
+            "title": "Retention Count",
+            "type": "integer"
+          },
+          "schedule_time_ist": {
+            "title": "Schedule Time Ist",
+            "type": "string"
+          },
+          "uploaded_object_key": {
+            "title": "Uploaded Object Key",
+            "type": "string"
+          },
+          "uploaded_size_bytes": {
+            "title": "Uploaded Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configured",
+          "enabled",
+          "provider_hint",
+          "schedule_time_ist",
+          "retention_count",
+          "include_media",
+          "uploaded_object_key",
+          "uploaded_size_bytes"
+        ],
+        "title": "RemoteBackupRunOut",
+        "type": "object"
+      },
+      "RemoteBackupStatusOut": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "include_media": {
+            "title": "Include Media",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_object_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Object Key"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Size Bytes"
+          },
+          "last_status": {
+            "default": "never",
+            "enum": [
+              "ok",
+              "error",
+              "never"
+            ],
+            "title": "Last Status",
+            "type": "string"
+          },
+          "provider_hint": {
+            "title": "Provider Hint",
+            "type": "string"
+          },
+          "retention_count": {
+            "title": "Retention Count",
+            "type": "integer"
+          },
+          "schedule_time_ist": {
+            "title": "Schedule Time Ist",
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "enabled",
+          "provider_hint",
+          "schedule_time_ist",
+          "retention_count",
+          "include_media"
+        ],
+        "title": "RemoteBackupStatusOut",
+        "type": "object"
+      },
       "ScheduleItemOut": {
         "properties": {
           "balance_paise": {
@@ -14972,6 +15171,70 @@
         "summary": "Full Backup Status",
         "tags": [
           "import-export"
+        ]
+      }
+    },
+    "/api/v1/backups/run": {
+      "post": {
+        "description": "Trigger an immediate backup upload for the current household.",
+        "operationId": "run_remote_backup_now_api_v1_backups_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteBackupRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Run Remote Backup Now",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/api/v1/backups/status": {
+      "get": {
+        "description": "Return non-secret configuration, schedule, and last-run status for S3/B2 backups.",
+        "operationId": "get_remote_backup_status_api_v1_backups_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteBackupStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Get Remote Backup Status",
+        "tags": [
+          "backups"
         ]
       }
     },

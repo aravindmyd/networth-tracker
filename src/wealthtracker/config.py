@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _GOODRETURNS_CITY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _IST_TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
+_SCHEDULE_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_EMAIL_FROM = "wealth@example.com"
@@ -500,6 +501,15 @@ class Settings(BaseSettings):
                 )
             except ValueError as exc:
                 raise RuntimeError(f"In production {exc}") from exc
+        if self.backup_s3_enabled and self.backup_s3_endpoint_url:
+            try:
+                validate_outbound_url(
+                    self.backup_s3_endpoint_url,
+                    name="WT_BACKUP_S3_ENDPOINT_URL",
+                    require_https=True,
+                )
+            except ValueError as exc:
+                raise RuntimeError(f"In production {exc}") from exc
 
     # Live metal-rate provider: "goodreturns" (Indian retail rates, default) or "spot"
     # (international spot converted with USD/INR; excludes Indian duty/GST/premiums).
@@ -575,6 +585,103 @@ class Settings(BaseSettings):
     update_check_releases_url: str = DEFAULT_UPDATE_CHECK_RELEASES_URL
     update_check_timeout_seconds: float = Field(default=5.0, ge=0.5, le=15.0)
     update_check_cache_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
+
+    # Scheduled S3-compatible / Backblaze B2 remote backups (issue #470).
+    # Disabled by default; credentials are SecretStr/masked and never logged or returned.
+    backup_s3_enabled: bool = False
+    backup_s3_endpoint_url: str | None = None
+    backup_s3_region: str = "us-east-1"
+    backup_s3_bucket: str | None = None
+    backup_s3_prefix: str = "wealth-tracker/backups"
+    backup_s3_access_key_id: SecretStr | None = Field(default=None, repr=False)
+    backup_s3_secret_access_key: SecretStr | None = Field(default=None, repr=False)
+    backup_s3_schedule_time_ist: str = "02:00"
+    backup_s3_retention_count: int = Field(default=14, ge=1)
+    backup_s3_include_media: bool = True
+
+    @field_validator("backup_s3_endpoint_url", mode="before")
+    @classmethod
+    def _normalise_backup_s3_endpoint_url(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("WT_BACKUP_S3_ENDPOINT_URL must be an http(s) URL")
+        raw = value.strip()
+        if not raw:
+            return None
+        return validate_outbound_url(raw, name="WT_BACKUP_S3_ENDPOINT_URL").rstrip("/")
+
+    @field_validator("backup_s3_bucket", mode="before")
+    @classmethod
+    def _normalise_backup_s3_bucket(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("WT_BACKUP_S3_BUCKET must be a bucket name string")
+        raw = value.strip()
+        return raw or None
+
+    @field_validator("backup_s3_region", mode="before")
+    @classmethod
+    def _normalise_backup_s3_region(cls, value: Any) -> str:
+        if value is None:
+            return "us-east-1"
+        if not isinstance(value, str):
+            raise ValueError("WT_BACKUP_S3_REGION must be a string")
+        return value.strip() or "us-east-1"
+
+    @field_validator("backup_s3_prefix", mode="before")
+    @classmethod
+    def _normalise_backup_s3_prefix(cls, value: Any) -> str:
+        if value is None:
+            return "wealth-tracker/backups"
+        if not isinstance(value, str):
+            raise ValueError("WT_BACKUP_S3_PREFIX must be a string")
+        cleaned = value.strip().strip("/")
+        return cleaned
+
+    @field_validator("backup_s3_access_key_id", "backup_s3_secret_access_key", mode="before")
+    @classmethod
+    def _normalise_backup_s3_secret(cls, value: Any) -> SecretStr | None:
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            raw = value.get_secret_value().strip()
+        elif isinstance(value, str):
+            raw = value.strip()
+        else:
+            raise ValueError("S3 backup credential must be a string")
+        return SecretStr(raw) if raw else None
+
+    @field_validator("backup_s3_schedule_time_ist", mode="before")
+    @classmethod
+    def _validate_backup_s3_schedule_time_ist(cls, value: Any) -> str:
+        if value is None:
+            return "02:00"
+        if not isinstance(value, str):
+            raise ValueError("WT_BACKUP_S3_SCHEDULE_TIME_IST must be in HH:MM 24-hour format")
+        raw = value.strip()
+        if not _SCHEDULE_TIME_RE.fullmatch(raw):
+            raise ValueError("WT_BACKUP_S3_SCHEDULE_TIME_IST must be in HH:MM 24-hour format (00:00-23:59)")
+        return raw
+
+    @property
+    def backup_s3_configured(self) -> bool:
+        return bool(
+            self.backup_s3_endpoint_url
+            and self.backup_s3_bucket
+            and self.backup_s3_access_key_id is not None
+            and self.backup_s3_access_key_id.get_secret_value()
+            and self.backup_s3_secret_access_key is not None
+            and self.backup_s3_secret_access_key.get_secret_value()
+        )
+
+    @property
+    def backup_s3_provider_hint(self) -> str:
+        endpoint = (self.backup_s3_endpoint_url or "").lower()
+        if "backblazeb2.com" in endpoint:
+            return "Backblaze B2"
+        return "S3-compatible"
 
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"

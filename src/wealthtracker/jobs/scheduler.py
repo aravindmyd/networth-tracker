@@ -14,6 +14,7 @@ from wealthtracker.services import history as history_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import metal_rates as metal_rates_service
 from wealthtracker.services import reminders as reminders_service
+from wealthtracker.services import remote_backup as remote_backup_service
 
 logger = logging.getLogger(__name__)
 TIMEZONE = "Asia/Kolkata"
@@ -120,45 +121,75 @@ async def run_monthly_investments(settings: Settings | None = None) -> None:
         await _notify_job_failure("monthly_investments", exc, settings)
 
 
+async def run_remote_backup(settings: Settings | None = None) -> None:
+    """Run scheduled S3/B2 remote backups for all households. Never raises."""
+    resolved = settings or Settings()
+    if not (resolved.backup_s3_enabled and resolved.backup_s3_configured):
+        return
+    try:
+        async with session_factory()() as session:
+            results = await remote_backup_service.run_scheduled_remote_backups(session, resolved)
+        logger.info("Scheduled S3/B2 remote backup finished for %s households", len(results))
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Scheduled S3/B2 remote backup failed (%s)",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        await _notify_job_failure("daily_remote_backup", exc, resolved)
+
+
 def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
     settings = settings or Settings()
     scheduler = AsyncIOScheduler(timezone=TIMEZONE)
-    if settings.metal_rates_auto_refresh_enabled:
-        hour, minute = parse_ist_time(settings.metal_rates_refresh_time_ist)
+    if settings.metal_scheduler_enabled:
+        if settings.metal_rates_auto_refresh_enabled:
+            hour, minute = parse_ist_time(settings.metal_rates_refresh_time_ist)
+            scheduler.add_job(
+                run_metal_rate_refresh,
+                CronTrigger(hour=hour, minute=minute, timezone=TIMEZONE),
+                id="daily_metal_rate_refresh",
+                kwargs={"settings": settings},
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
         scheduler.add_job(
-            run_metal_rate_refresh,
-            CronTrigger(hour=hour, minute=minute, timezone=TIMEZONE),
-            id="daily_metal_rate_refresh",
+            run_month_end_snapshot,
+            CronTrigger(day="last", hour=23, minute=55, timezone=TIMEZONE),
+            id="month_end_snapshot",
             kwargs={"settings": settings},
             replace_existing=True,
             max_instances=1,
             coalesce=True,
         )
-    scheduler.add_job(
-        run_month_end_snapshot,
-        CronTrigger(day="last", hour=23, minute=55, timezone=TIMEZONE),
-        id="month_end_snapshot",
-        kwargs={"settings": settings},
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-    scheduler.add_job(
-        run_reminders,
-        CronTrigger(hour=8, minute=0, timezone=TIMEZONE),
-        id="send_reminders",
-        kwargs={"settings": settings},
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
-    scheduler.add_job(
-        run_monthly_investments,
-        CronTrigger(hour=9, minute=0, timezone=TIMEZONE),
-        id="monthly_investments",
-        kwargs={"settings": settings},
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
+        scheduler.add_job(
+            run_reminders,
+            CronTrigger(hour=8, minute=0, timezone=TIMEZONE),
+            id="send_reminders",
+            kwargs={"settings": settings},
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+        scheduler.add_job(
+            run_monthly_investments,
+            CronTrigger(hour=9, minute=0, timezone=TIMEZONE),
+            id="monthly_investments",
+            kwargs={"settings": settings},
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+    if settings.backup_s3_enabled and settings.backup_s3_configured:
+        hour_str, minute_str = settings.backup_s3_schedule_time_ist.split(":")
+        scheduler.add_job(
+            run_remote_backup,
+            CronTrigger(hour=int(hour_str), minute=int(minute_str), timezone=TIMEZONE),
+            id="daily_remote_backup",
+            kwargs={"settings": settings},
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
     return scheduler
