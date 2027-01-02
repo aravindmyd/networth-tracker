@@ -288,6 +288,35 @@ export type ApiErrorEnvelope = OpenApi.ErrorEnvelopeOut;
 export type ApiValidationIssue = OpenApi.ValidationIssueOut;
 export type RemoteBackupStatus = OpenApi.RemoteBackupStatusOut;
 export type RemoteBackupRun = OpenApi.RemoteBackupRunOut;
+export type BackupConfig = OpenApi.BackupConfigOut;
+export type BackupConfigInput = OpenApi.BackupConfigIn;
+export type BackupTestInput = OpenApi.BackupTestIn;
+export type BackupTestResult = OpenApi.BackupTestOut;
+export type PendingTransaction = OpenApi.PendingTransactionOut;
+export type PendingTransactionStatus = OpenApi.PendingTransactionOut['status'];
+export type PendingTransactionDirection = OpenApi.PendingTransactionOut['direction'];
+export type PendingConfirmInput = OpenApi.PendingConfirmIn;
+export type PendingConfirmResult = OpenApi.PendingConfirmOut;
+export type PendingIgnoreAllResult = OpenApi.PendingIgnoreAllOut;
+export type IngestStatus = OpenApi.IngestStatusOut;
+export type IngestPollResult = OpenApi.IngestPollOut;
+export type ImapConfig = OpenApi.ImapConfigOut;
+export type ImapConfigInput = OpenApi.ImapConfigUpsert;
+export type ImapTestInput = OpenApi.ImapTestIn;
+export type ImapTestResult = OpenApi.ImapTestOut;
+export type SlmConfig = OpenApi.SlmConfigOut;
+export type SlmConfigInput = OpenApi.SlmConfigUpsert;
+export type SlmTestInput = OpenApi.SlmTestIn;
+export type SlmTestResult = OpenApi.SlmTestOut;
+export type IngestMessageInput = {
+  source?: 'email' | 'sms';
+  sender?: string | null;
+  subject?: string | null;
+  body: string;
+  is_html?: boolean;
+  received_on?: string | null;
+};
+export type IngestMessageResult = OpenApi.IngestMessageOut;
 
 export type User = RequiredFields<OpenApi.UserOut>;
 export type AuthOut = RequiredFields<OpenApi.AuthOut>;
@@ -1333,6 +1362,47 @@ export const api = {
   fullBackupDownloadUrl: () => `${API_BASE}/backup/full`,
   remoteBackupStatus: () => request<RemoteBackupStatus>('/backups/status'),
   runRemoteBackup: () => request<RemoteBackupRun>('/backups/run', { method: 'POST' }),
+  backupConfig: () => request<BackupConfig>('/backups/config'),
+  saveBackupConfig: (payload: BackupConfigInput) =>
+    request<BackupConfig>('/backups/config', { method: 'PUT', body: payload }),
+  deleteBackupConfig: () => request<BackupConfig>('/backups/config', { method: 'DELETE' }),
+  testBackupConfig: (payload: BackupTestInput = {}) =>
+    request<BackupTestResult>('/backups/config/test', { method: 'POST', body: payload }),
+  // Email / SMS ingest & pending transaction inbox
+  ingestStatus: () => request<IngestStatus>('/ingest/status'),
+  ingestConfig: () => request<ImapConfig>('/ingest/config'),
+  saveIngestConfig: (payload: ImapConfigInput) =>
+    request<ImapConfig>('/ingest/config', { method: 'PUT', body: payload }),
+  deleteIngestConfig: () => request<ImapConfig>('/ingest/config', { method: 'DELETE' }),
+  testIngestConfig: (payload: ImapTestInput = {}) =>
+    request<ImapTestResult>('/ingest/config/test', { method: 'POST', body: payload }),
+  slmConfig: () => request<SlmConfig>('/ingest/slm/config'),
+  saveSlmConfig: (payload: SlmConfigInput) =>
+    request<SlmConfig>('/ingest/slm/config', { method: 'PUT', body: payload }),
+  deleteSlmConfig: () => request<SlmConfig>('/ingest/slm/config', { method: 'DELETE' }),
+  testSlmConfig: (payload: SlmTestInput = {}) =>
+    request<SlmTestResult>('/ingest/slm/test', { method: 'POST', body: payload }),
+  triggerIngestPoll: () => request<IngestPollResult>('/ingest/poll', { method: 'POST' }),
+  listPendingTransactions: (status: PendingTransactionStatus | 'all' = 'pending') =>
+    request<PendingTransaction[]>(`/ingest/pending?status=${encodeURIComponent(status)}`),
+  confirmPendingTransaction: (pendingId: number, payload: PendingConfirmInput = {}) =>
+    request<PendingConfirmResult>(`/ingest/pending/${pendingId}/confirm`, {
+      method: 'POST',
+      body: payload,
+    }),
+  ignorePendingTransaction: (pendingId: number) =>
+    request<PendingTransaction>(`/ingest/pending/${pendingId}/ignore`, {
+      method: 'POST',
+    }),
+  ignoreAllPendingTransactions: () =>
+    request<PendingIgnoreAllResult>('/ingest/pending/ignore-all', {
+      method: 'POST',
+    }),
+  ingestMessage: (payload: IngestMessageInput) =>
+    request<IngestMessageResult>('/ingest/message', {
+      method: 'POST',
+      body: payload,
+    }),
   restoreFullBackup: (
     file: File,
     confirmation: string,

@@ -290,6 +290,13 @@ services). Never commit `.env`. Key options for the home-lab stack:
 | `WT_BACKUP_S3_SCHEDULE_TIME_IST` | `02:00` | Daily backup time in `Asia/Kolkata` (`HH:MM`, 24-hour) |
 | `WT_BACKUP_S3_RETENTION_COUNT` | `14` | Number of newest backup objects retained per household prefix |
 | `WT_BACKUP_S3_INCLUDE_MEDIA` | `true` | `true` uploads full ZIP backup with media; `false` uploads ledger JSON |
+| `WT_IMAP_ENABLED` | `false` | Enables background read-only IMAP polling for Indian bank/UPI alert emails |
+| `WT_IMAP_HOST` / `WT_IMAP_PORT` | empty / `993` | IMAP-over-SSL host and port (for example `imap.gmail.com` or `imap.fastmail.com`) |
+| `WT_IMAP_USERNAME` / `WT_IMAP_PASSWORD` | empty | IMAP login and App Password (never logged or returned by the API) |
+| `WT_IMAP_FOLDER` | `INBOX` | Mailbox folder opened in read-only mode (`readonly=True`, `BODY.PEEK[]`) |
+| `WT_IMAP_POLL_INTERVAL_MINUTES` | `15` | Poll frequency in minutes (5 to 1440) |
+| `WT_IMAP_LOOKBACK_DAYS` | `7` | Number of recent days scanned per poll (1 to 30) |
+| `WT_IMAP_SENDER_ALLOWLIST` | empty | Optional comma-separated sender addresses or domains to accept |
 
 `docker-compose.yml` always runs the app with `WT_ENVIRONMENT=production`,
 `WT_AUTO_CREATE_TABLES=false`, `WT_FORCE_HTTPS=true`, `WT_SESSION_COOKIE_SECURE=true` and
@@ -320,6 +327,61 @@ WT_BACKUP_S3_INCLUDE_MEDIA=true
 Backups use pure AWS SigV4 signing over HTTPS with path-style URLs, so Cloudflare R2, MinIO,
 Wasabi, and AWS S3 work with the same variables. Check backup health or trigger an immediate
 upload under Settings -> Import & export -> Scheduled cloud backup.
+
+### Read-only IMAP email ingest and SMS webhook
+
+Wealth Tracker can poll an email mailbox in strict read-only mode (`readonly=True` and
+`BODY.PEEK[]`) so bank and UPI alerts are never marked read, altered, or deleted. OTP, PIN,
+CVV, password reset, and login-alert messages are dropped in memory before any logging or
+database write. Parsed transactions appear in **Expenses -> Inbox** for manual Confirm or
+Ignore, and the scrubbed snippet is cleared on resolve.
+
+Create an App Password (do not use your main account password) for Gmail, Fastmail, or
+Outlook, and optionally filter alerts into a dedicated folder such as `BankAlerts`:
+
+```env
+WT_IMAP_ENABLED=true
+WT_IMAP_HOST=imap.gmail.com
+WT_IMAP_PORT=993
+WT_IMAP_USERNAME=you@gmail.com
+WT_IMAP_PASSWORD=your-16-char-app-password
+WT_IMAP_FOLDER=BankAlerts
+WT_IMAP_POLL_INTERVAL_MINUTES=15
+WT_IMAP_LOOKBACK_DAYS=7
+WT_IMAP_SENDER_ALLOWLIST=hdfcbank.net,icicibank.com,sbi.co.in,axisbank.com,kotak.com
+```
+
+Check sync health or trigger an immediate poll under Settings -> Import & export -> Email
+ingest.
+
+You can also forward SMS alerts from Android (Tasker or MacroDroid) or iOS (Shortcuts) using
+an authenticated session to `POST /api/v1/ingest/message` (16 KB max body):
+
+```bash
+curl -X POST https://wealth.example.com/api/v1/ingest/message \
+  -H "Content-Type: application/json" \
+  -H "Cookie: wt_session=YOUR_SESSION; wt_csrf=YOUR_CSRF" \
+  -H "X-CSRF-Token: YOUR_CSRF" \
+  -d '{"source":"sms","sender":"HDFCBK","body":"Rs. 1,250.00 debited from A/c XX1234 at Swiggy on 02-01-2027"}'
+```
+
+#### Optional local SLM fallback (Ollama)
+
+By default, bank and UPI alerts are parsed with fast, zero-dependency deterministic regexes
+and `docker compose up -d` does not start any model container. If you want an opt-in local
+SLM fallback for unusual bank email or SMS formats, start the `slm` Compose profile and pull
+a small model:
+
+```bash
+docker compose --profile slm up -d
+docker compose exec ollama ollama pull qwen2.5:1.5b
+```
+
+The `ollama` service runs on the internal Docker network only with no host port exposed.
+Enable it under **Settings -> Import & export -> Email ingest -> Optional local SLM parser**
+(using `http://ollama:11434/v1` and model `qwen2.5:1.5b`), or set `WT_SLM_ENABLED=true` and
+`WT_SLM_BASE_URL=http://ollama:11434/v1` in `.env`. OTP, PIN, CVV, password, and login
+alerts are always dropped in memory and are never sent to the model.
 
 Named Docker volumes (prefixed with the Compose project name, `wealth-tracker_`):
 

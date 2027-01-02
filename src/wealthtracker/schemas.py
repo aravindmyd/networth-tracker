@@ -2008,9 +2008,13 @@ class GoalSummaryOut(BaseModel):
     funded_pct: float | None = None
 
 
+BackupConfigSource = Literal["ui", "env", "none"]
+
+
 class RemoteBackupStatusOut(BaseModel):
     configured: bool
     enabled: bool
+    source: BackupConfigSource = "none"
     provider_hint: str
     schedule_time_ist: str
     retention_count: int
@@ -2022,8 +2026,262 @@ class RemoteBackupStatusOut(BaseModel):
     last_size_bytes: int | None = None
 
 
+class BackupConfigIn(BaseModel):
+    enabled: bool = True
+    endpoint_url: str = Field(..., min_length=1, max_length=500)
+    region: str = Field(default="us-east-1", min_length=1, max_length=64)
+    bucket: str = Field(..., min_length=1, max_length=255)
+    prefix: str = Field(default="wealth-tracker/backups", max_length=255)
+    access_key_id: str = Field(..., min_length=1, max_length=255)
+    secret_access_key: str | None = Field(default=None, max_length=512)
+    schedule_time_ist: str = Field(
+        default="02:00",
+        pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$",
+    )
+    retention_count: int = Field(default=14, ge=1, le=365)
+    include_media: bool = True
+
+
+class BackupConfigOut(BaseModel):
+    source: BackupConfigSource = "none"
+    enabled: bool = False
+    endpoint_url: str | None = None
+    region: str = "us-east-1"
+    bucket: str | None = None
+    prefix: str = "wealth-tracker/backups"
+    access_key_id: str | None = None
+    has_secret_key: bool = False
+    provider_hint: str = "S3-compatible"
+    schedule_time_ist: str = "02:00"
+    retention_count: int = 14
+    include_media: bool = True
+    updated_at: datetime | None = None
+
+
+class BackupTestIn(BaseModel):
+    endpoint_url: str | None = Field(default=None, max_length=500)
+    region: str | None = Field(default=None, max_length=64)
+    bucket: str | None = Field(default=None, max_length=255)
+    prefix: str | None = Field(default=None, max_length=255)
+    access_key_id: str | None = Field(default=None, max_length=255)
+    secret_access_key: str | None = Field(default=None, max_length=512)
+
+
+class BackupTestOut(BaseModel):
+    ok: bool
+    provider_hint: str | None = None
+    object_count: int | None = None
+    error: str | None = None
+
+
 class RemoteBackupRunOut(RemoteBackupStatusOut):
     uploaded_object_key: str
     uploaded_size_bytes: int
     pruned_count: int = 0
+
+
+# --- Email / SMS Ingest & Pending Transaction Inbox (issue #494) ---
+
+
+PendingTransactionSource = Literal["email", "sms"]
+PendingTransactionDirection = Literal["debit", "credit"]
+PendingTransactionConfidence = Literal["high", "medium", "low"]
+PendingTransactionStatus = Literal["pending", "confirmed", "ignored"]
+PendingDuplicateMatchKind = Literal["expense", "loan_payment", "recurring_expense"]
+
+
+class PendingDuplicateMatchOut(BaseModel):
+    kind: PendingDuplicateMatchKind
+    id: int
+    label: str
+    amount_paise: int
+    delta_paise: int
+    match_date: date
+    day_diff: int
+
+
+class PendingTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source: PendingTransactionSource
+    bank: str | None = None
+    sender: str | None = None
+    subject: str | None = None
+    occurred_on: date
+    direction: PendingTransactionDirection
+    amount_paise: int
+    merchant: str
+    account_hint: str | None = None
+    payment_method: str
+    suggested_category_id: int | None = None
+    confidence: PendingTransactionConfidence
+    status: PendingTransactionStatus
+    raw_snippet: str | None = None
+    linked_expense_id: int | None = None
+    linked_income_entry_id: int | None = None
+    created_at: datetime
+    resolved_at: datetime | None = None
+    possible_matches: list[PendingDuplicateMatchOut] = Field(default_factory=list)
+
+
+class PendingConfirmIn(BaseModel):
+    direction: PendingTransactionDirection | None = None
+    merchant: str | None = Field(default=None, min_length=1, max_length=200)
+    amount_paise: int | None = Field(default=None, gt=0, le=MAX_MONEY_PAISE)
+    occurred_on: date | None = None
+    category_id: int | None = None
+    income_category: str | None = Field(default=None, max_length=40)
+    owner: str | None = Field(default=None, max_length=80)
+    payment_method: str | None = Field(default=None, max_length=32)
+    credit_card_id: int | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class PendingIgnoreAllOut(BaseModel):
+    ignored_count: int
+
+
+class PendingConfirmOut(BaseModel):
+    pending: PendingTransactionOut
+    expense_id: int | None = None
+    income_entry_id: int | None = None
+
+
+ImapConfigSource = Literal["ui", "env", "none"]
+
+
+class IngestStatusOut(BaseModel):
+    configured: bool
+    enabled: bool
+    source: ImapConfigSource = "none"
+    folder: str
+    poll_interval_minutes: int
+    last_poll_at: datetime | None = None
+    last_status: Literal["ok", "error", "never"] = "never"
+    last_error: str | None = None
+    last_imported_count: int = 0
+    pending_count: int = 0
+    sync_in_progress: bool = False
+    sync_stage: Literal["idle", "connecting", "parsing", "done", "error"] = "idle"
+    sync_total: int = 0
+    sync_processed: int = 0
+    sync_imported: int = 0
+    sync_duplicates: int = 0
+    sync_dropped: int = 0
+    sync_detail: str | None = None
+
+
+class ImapConfigOut(BaseModel):
+    source: ImapConfigSource = "none"
+    enabled: bool = False
+    host: str | None = None
+    port: int = 993
+    username: str | None = None
+    has_password: bool = False
+    folder: str = "INBOX"
+    poll_interval_minutes: int = 15
+    lookback_days: int = 7
+    sender_allowlist: str | None = None
+    updated_at: datetime | None = None
+
+
+class ImapConfigUpsert(BaseModel):
+    enabled: bool = True
+    host: str = Field(..., min_length=1, max_length=255)
+    port: int = Field(default=993, ge=1, le=65535)
+    username: str = Field(..., min_length=1, max_length=255)
+    password: str | None = Field(default=None, max_length=512)
+    folder: str = Field(default="INBOX", min_length=1, max_length=120)
+    poll_interval_minutes: int = Field(default=15, ge=5, le=1440)
+    lookback_days: int = Field(default=7, ge=1, le=30)
+    sender_allowlist: str | None = Field(default=None, max_length=1000)
+
+
+class ImapTestIn(BaseModel):
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=512)
+    folder: str | None = Field(default=None, max_length=120)
+
+
+class ImapTestOut(BaseModel):
+    ok: bool
+    message_count: int | None = None
+    folder: str | None = None
+    error: str | None = None
+
+
+class IngestPollOut(BaseModel):
+    scanned: int
+    imported: int
+    duplicates: int
+    dropped: int
+    polled_at: datetime
+
+
+class IngestMessageIn(BaseModel):
+    source: PendingTransactionSource = "sms"
+    sender: str | None = Field(default=None, max_length=160)
+    subject: str | None = Field(default=None, max_length=240)
+    body: str = Field(..., min_length=1, max_length=16384)
+    is_html: bool = False
+    received_on: date | None = None
+
+
+class IngestMessageOut(BaseModel):
+    status: Literal["queued", "duplicate", "dropped"]
+    pending: PendingTransactionOut | None = None
+
+
+SlmConfigSource = Literal["ui", "env", "none"]
+
+
+class SlmConfigOut(BaseModel):
+    source: SlmConfigSource = "none"
+    enabled: bool = False
+    base_url: str | None = None
+    model: str = "qwen2.5:1.5b"
+    has_api_key: bool = False
+    timeout_seconds: float = 15.0
+    updated_at: datetime | None = None
+    last_status: Literal["ok", "error", "never"] = "never"
+    last_latency_ms: int | None = None
+    last_error: str | None = None
+    last_tested_at: datetime | None = None
+
+
+class SlmConfigUpsert(BaseModel):
+    enabled: bool = True
+    base_url: str = Field(..., min_length=1, max_length=500)
+    model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, max_length=512)
+    timeout_seconds: float = Field(default=15.0, ge=2.0, le=60.0)
+
+
+class SlmTestIn(BaseModel):
+    base_url: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, max_length=120)
+    api_key: str | None = Field(default=None, max_length=512)
+    timeout_seconds: float | None = Field(default=None, ge=2.0, le=60.0)
+
+
+class SlmTestSampleOut(BaseModel):
+    direction: PendingTransactionDirection
+    amount_paise: int
+    merchant: str
+    bank: str | None = None
+    account_hint: str | None = None
+    payment_method: str
+    occurred_on: date
+
+
+class SlmTestOut(BaseModel):
+    ok: bool
+    latency_ms: int | None = None
+    model: str | None = None
+    sample_parsed: SlmTestSampleOut | None = None
+    error: str | None = None
+
 

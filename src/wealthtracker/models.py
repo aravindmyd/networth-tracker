@@ -17,6 +17,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -991,4 +992,184 @@ class GoalLink(Base):
     allocation_pct: Mapped[int] = mapped_column(Integer, default=100, server_default=text("100"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+class PendingTransaction(Base):
+    """Parsed bank/UPI transaction awaiting user review (Confirm or Ignore)."""
+
+    __tablename__ = "pending_transactions"
+    __table_args__ = (
+        CheckConstraint("amount_paise > 0", name="ck_pending_transactions_amount_positive"),
+        CheckConstraint(
+            "source IN ('email', 'sms')",
+            name="ck_pending_transactions_source",
+        ),
+        CheckConstraint(
+            "direction IN ('debit', 'credit')",
+            name="ck_pending_transactions_direction",
+        ),
+        CheckConstraint(
+            "confidence IN ('high', 'medium', 'low')",
+            name="ck_pending_transactions_confidence",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'confirmed', 'ignored')",
+            name="ck_pending_transactions_status",
+        ),
+        UniqueConstraint(
+            "household_id",
+            "fingerprint",
+            name="uq_pending_transactions_household_fingerprint",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    source: Mapped[str] = mapped_column(String(16))
+    bank: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sender: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    occurred_on: Mapped[date] = mapped_column(Date, index=True)
+    direction: Mapped[str] = mapped_column(String(10))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    merchant: Mapped[str] = mapped_column(String(200))
+    account_hint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    payment_method: Mapped[str] = mapped_column(
+        String(32), default="upi", server_default=text("'upi'")
+    )
+    suggested_category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("expense_categories.id", ondelete="SET NULL"), nullable=True
+    )
+    confidence: Mapped[str] = mapped_column(
+        String(12), default="medium", server_default=text("'medium'")
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending", server_default=text("'pending'"), index=True
+    )
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    raw_snippet: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    linked_expense_id: Mapped[int | None] = mapped_column(
+        ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True
+    )
+    linked_income_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("income_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ImapConfig(Base):
+    """Per-household UI-configurable IMAP settings (password Fernet-encrypted at rest)."""
+
+    __tablename__ = "imap_configs"
+    __table_args__ = (
+        CheckConstraint("port >= 1 AND port <= 65535", name="ck_imap_configs_port"),
+        CheckConstraint(
+            "poll_interval_minutes >= 5 AND poll_interval_minutes <= 1440",
+            name="ck_imap_configs_poll_interval",
+        ),
+        CheckConstraint(
+            "lookback_days >= 1 AND lookback_days <= 30",
+            name="ck_imap_configs_lookback_days",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    host: Mapped[str] = mapped_column(String(255))
+    port: Mapped[int] = mapped_column(Integer, default=993, server_default=text("993"))
+    username: Mapped[str] = mapped_column(String(255))
+    password_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    folder: Mapped[str] = mapped_column(
+        String(120), default="INBOX", server_default=text("'INBOX'")
+    )
+    poll_interval_minutes: Mapped[int] = mapped_column(
+        Integer, default=15, server_default=text("15")
+    )
+    lookback_days: Mapped[int] = mapped_column(Integer, default=7, server_default=text("7"))
+    sender_allowlist: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class SlmConfig(Base):
+    """Per-household optional local SLM parser settings (API key Fernet-encrypted at rest)."""
+
+    __tablename__ = "slm_configs"
+    __table_args__ = (
+        CheckConstraint(
+            "timeout_seconds >= 2 AND timeout_seconds <= 60",
+            name="ck_slm_configs_timeout_seconds",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    base_url: Mapped[str] = mapped_column(String(500))
+    model: Mapped[str] = mapped_column(
+        String(120), default="qwen2.5:1.5b", server_default=text("'qwen2.5:1.5b'")
+    )
+    api_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timeout_seconds: Mapped[float] = mapped_column(
+        Float, default=15.0, server_default=text("15")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class BackupConfig(Base):
+    """Per-household UI-configurable S3/B2 remote backup settings (secret key encrypted at rest)."""
+
+    __tablename__ = "backup_configs"
+    __table_args__ = (
+        CheckConstraint(
+            "retention_count >= 1 AND retention_count <= 365",
+            name="ck_backup_configs_retention_count",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    endpoint_url: Mapped[str] = mapped_column(String(500))
+    region: Mapped[str] = mapped_column(
+        String(64), default="us-east-1", server_default=text("'us-east-1'")
+    )
+    bucket: Mapped[str] = mapped_column(String(255))
+    prefix: Mapped[str] = mapped_column(
+        String(255),
+        default="wealth-tracker/backups",
+        server_default=text("'wealth-tracker/backups'"),
+    )
+    access_key_id: Mapped[str] = mapped_column(String(255))
+    secret_access_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    schedule_time_ist: Mapped[str] = mapped_column(
+        String(5), default="02:00", server_default=text("'02:00'")
+    )
+    retention_count: Mapped[int] = mapped_column(Integer, default=14, server_default=text("14"))
+    include_media: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
     )

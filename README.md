@@ -104,7 +104,14 @@ Prerelease tags such as `vX.Y.Z-rc1` publish their exact semver version plus `sh
 ## Configuration, Backups & MCP
 
 - **Configuration:** copy `.env.example` or edit `.env` to set `WT_DOMAIN`, `WT_HTTPS_PORT`, `WT_VERSION`, email/SMTP, metal-rate city and more. See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for custom domains, LAN TLS and external reverse proxies.
-- **Backups:** use `./scripts/backup.sh` and `./scripts/restore.sh` for whole-instance PostgreSQL + uploads backups, or **Settings → Import & export** for portable per-household ZIP backups, JSON backups and CSV imports/exports. See [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md).
+- **Email Expense Inbox (default: no SLM required):** connect Gmail or any IMAP mailbox with an app password under **Settings → Import & export → Email ingest**. Polling is strictly read-only (`readonly=True`, `BODY.PEEK[]`), uses incremental `UID` sync, drops OTP/PIN/CVV alerts in memory, skips credits and credit card bill payments, and flags possible duplicates (exact or rounded up to the nearest ₹10) in **Expenses → Inbox**.
+- **Optional Local SLM Fallback (Ollama):** the default Docker image and `docker compose up -d` run without any model sidecar. To enable local fallback parsing and category suggestions for unusual bank email formats, start the opt-in Ollama profile and pull a small CPU-friendly model:
+  ```bash
+  docker compose --profile slm up -d
+  docker compose exec ollama ollama pull qwen2.5:1.5b
+  ```
+  Then enable **Local SLM parser** under **Settings → Import & export**, pick the **Ollama (sidecar)** preset, click **Test model**, and save. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for full details.
+- **Backups:** use `./scripts/backup.sh` and `./scripts/restore.sh` for whole-instance PostgreSQL + uploads backups, or **Settings → Import & export** to configure scheduled S3/Backblaze B2/R2 cloud backups, portable per-household ZIP backups, JSON backups and CSV imports/exports. See [`docs/IMPORT_EXPORT.md`](docs/IMPORT_EXPORT.md).
 - **Operations:** logs/request IDs, `/health` vs `/ready`, error tracking/alerts, Compose smoke/restore validation and PostgreSQL major upgrades are documented in [`docs/OPERATIONS.md`](docs/OPERATIONS.md) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 - **MCP (AI assistants):** connect Claude, Cursor or other MCP clients to `https://your-host:8443/mcp/` via OAuth 2.1 (or the optional `WT_MCP_AUTH_TOKEN` fallback). Manage OAuth grants and scoped REST agent tokens in **Settings → Agent access**. See [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
 

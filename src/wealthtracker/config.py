@@ -683,6 +683,117 @@ class Settings(BaseSettings):
             return "Backblaze B2"
         return "S3-compatible"
 
+    # Read-only IMAP email ingest poller (issue #494).
+    # Disabled by default; credentials are never logged or returned by any API endpoint.
+    imap_enabled: bool = False
+    imap_host: str | None = None
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    imap_username: str | None = Field(default=None, repr=False)
+    imap_password: SecretStr | None = Field(default=None, repr=False)
+    imap_folder: str = "INBOX"
+    imap_poll_interval_minutes: int = Field(default=15, ge=5, le=1440)
+    imap_lookback_days: int = Field(default=7, ge=1, le=30)
+    imap_sender_allowlist: str | None = None
+
+    @field_validator("imap_host", "imap_username", "imap_sender_allowlist", mode="before")
+    @classmethod
+    def _normalise_imap_optional_str(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("IMAP setting must be a string")
+        raw = value.strip()
+        return raw or None
+
+    @field_validator("imap_folder", mode="before")
+    @classmethod
+    def _normalise_imap_folder(cls, value: Any) -> str:
+        if value is None:
+            return "INBOX"
+        if not isinstance(value, str):
+            raise ValueError("WT_IMAP_FOLDER must be a string")
+        raw = value.strip()
+        return raw or "INBOX"
+
+    @field_validator("imap_password", mode="before")
+    @classmethod
+    def _normalise_imap_password(cls, value: Any) -> SecretStr | None:
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            raw = value.get_secret_value().strip()
+        elif isinstance(value, str):
+            raw = value.strip()
+        else:
+            raise ValueError("WT_IMAP_PASSWORD must be a string")
+        return SecretStr(raw) if raw else None
+
+    @property
+    def imap_configured(self) -> bool:
+        return bool(
+            self.imap_host
+            and self.imap_username
+            and self.imap_password is not None
+            and self.imap_password.get_secret_value()
+        )
+
+    @property
+    def imap_sender_allowlist_entries(self) -> tuple[str, ...]:
+        if not self.imap_sender_allowlist:
+            return ()
+        return tuple(
+            entry.strip().lower()
+            for entry in self.imap_sender_allowlist.split(",")
+            if entry.strip()
+        )
+
+    # Optional local SLM sidecar fallback for bank alert parsing (issue #496).
+    # Disabled by default; API keys are SecretStr/masked and never logged or returned.
+    slm_enabled: bool = False
+    slm_base_url: str | None = None
+    slm_model: str = "qwen2.5:1.5b"
+    slm_api_key: SecretStr | None = Field(default=None, repr=False)
+    slm_timeout_seconds: float = Field(default=15.0, ge=2.0, le=60.0)
+
+    @field_validator("slm_base_url", mode="before")
+    @classmethod
+    def _normalise_slm_base_url(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("WT_SLM_BASE_URL must be an http(s) URL")
+        raw = value.strip()
+        if not raw:
+            return None
+        return validate_outbound_url(raw, name="WT_SLM_BASE_URL").rstrip("/")
+
+    @field_validator("slm_model", mode="before")
+    @classmethod
+    def _normalise_slm_model(cls, value: Any) -> str:
+        if value is None:
+            return "qwen2.5:1.5b"
+        if not isinstance(value, str):
+            raise ValueError("WT_SLM_MODEL must be a string")
+        raw = value.strip()
+        return raw or "qwen2.5:1.5b"
+
+    @field_validator("slm_api_key", mode="before")
+    @classmethod
+    def _normalise_slm_api_key(cls, value: Any) -> SecretStr | None:
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            raw = value.get_secret_value().strip()
+        elif isinstance(value, str):
+            raw = value.strip()
+        else:
+            raise ValueError("WT_SLM_API_KEY must be a string")
+        return SecretStr(raw) if raw else None
+
+    @property
+    def slm_configured(self) -> bool:
+        return bool(self.slm_base_url and self.slm_model)
+
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"
 

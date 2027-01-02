@@ -323,6 +323,151 @@ export interface AuthOut {
   user: UserOut;
 }
 
+/** BackupConfigIn */
+export interface BackupConfigIn {
+  /**
+   * Access Key Id
+   * @minLength 1
+   * @maxLength 255
+   */
+  access_key_id: string;
+  /**
+   * Bucket
+   * @minLength 1
+   * @maxLength 255
+   */
+  bucket: string;
+  /**
+   * Enabled
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Endpoint Url
+   * @minLength 1
+   * @maxLength 500
+   */
+  endpoint_url: string;
+  /**
+   * Include Media
+   * @default true
+   */
+  include_media?: boolean;
+  /**
+   * Prefix
+   * @maxLength 255
+   * @default "wealth-tracker/backups"
+   */
+  prefix?: string;
+  /**
+   * Region
+   * @minLength 1
+   * @maxLength 64
+   * @default "us-east-1"
+   */
+  region?: string;
+  /**
+   * Retention Count
+   * @min 1
+   * @max 365
+   * @default 14
+   */
+  retention_count?: number;
+  /**
+   * Schedule Time Ist
+   * @default "02:00"
+   * @pattern ^(?:[01]\d|2[0-3]):[0-5]\d$
+   */
+  schedule_time_ist?: string;
+  /** Secret Access Key */
+  secret_access_key?: string | null;
+}
+
+/** BackupConfigOut */
+export interface BackupConfigOut {
+  /** Access Key Id */
+  access_key_id?: string | null;
+  /** Bucket */
+  bucket?: string | null;
+  /**
+   * Enabled
+   * @default false
+   */
+  enabled?: boolean;
+  /** Endpoint Url */
+  endpoint_url?: string | null;
+  /**
+   * Has Secret Key
+   * @default false
+   */
+  has_secret_key?: boolean;
+  /**
+   * Include Media
+   * @default true
+   */
+  include_media?: boolean;
+  /**
+   * Prefix
+   * @default "wealth-tracker/backups"
+   */
+  prefix?: string;
+  /**
+   * Provider Hint
+   * @default "S3-compatible"
+   */
+  provider_hint?: string;
+  /**
+   * Region
+   * @default "us-east-1"
+   */
+  region?: string;
+  /**
+   * Retention Count
+   * @default 14
+   */
+  retention_count?: number;
+  /**
+   * Schedule Time Ist
+   * @default "02:00"
+   */
+  schedule_time_ist?: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
+  /** Updated At */
+  updated_at?: string | null;
+}
+
+/** BackupTestIn */
+export interface BackupTestIn {
+  /** Access Key Id */
+  access_key_id?: string | null;
+  /** Bucket */
+  bucket?: string | null;
+  /** Endpoint Url */
+  endpoint_url?: string | null;
+  /** Prefix */
+  prefix?: string | null;
+  /** Region */
+  region?: string | null;
+  /** Secret Access Key */
+  secret_access_key?: string | null;
+}
+
+/** BackupTestOut */
+export interface BackupTestOut {
+  /** Error */
+  error?: string | null;
+  /** Object Count */
+  object_count?: number | null;
+  /** Ok */
+  ok: boolean;
+  /** Provider Hint */
+  provider_hint?: string | null;
+}
+
 /** BusinessMonthSummaryOut */
 export interface BusinessMonthSummaryOut {
   /** Closing Capital Paise */
@@ -2444,6 +2589,132 @@ export interface HouseholdUserUpdate {
   role?: "owner" | "member" | null;
 }
 
+/** ImapConfigOut */
+export interface ImapConfigOut {
+  /**
+   * Enabled
+   * @default false
+   */
+  enabled?: boolean;
+  /**
+   * Folder
+   * @default "INBOX"
+   */
+  folder?: string;
+  /**
+   * Has Password
+   * @default false
+   */
+  has_password?: boolean;
+  /** Host */
+  host?: string | null;
+  /**
+   * Lookback Days
+   * @default 7
+   */
+  lookback_days?: number;
+  /**
+   * Poll Interval Minutes
+   * @default 15
+   */
+  poll_interval_minutes?: number;
+  /**
+   * Port
+   * @default 993
+   */
+  port?: number;
+  /** Sender Allowlist */
+  sender_allowlist?: string | null;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
+  /** Updated At */
+  updated_at?: string | null;
+  /** Username */
+  username?: string | null;
+}
+
+/** ImapConfigUpsert */
+export interface ImapConfigUpsert {
+  /**
+   * Enabled
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Folder
+   * @minLength 1
+   * @maxLength 120
+   * @default "INBOX"
+   */
+  folder?: string;
+  /**
+   * Host
+   * @minLength 1
+   * @maxLength 255
+   */
+  host: string;
+  /**
+   * Lookback Days
+   * @min 1
+   * @max 30
+   * @default 7
+   */
+  lookback_days?: number;
+  /** Password */
+  password?: string | null;
+  /**
+   * Poll Interval Minutes
+   * @min 5
+   * @max 1440
+   * @default 15
+   */
+  poll_interval_minutes?: number;
+  /**
+   * Port
+   * @min 1
+   * @max 65535
+   * @default 993
+   */
+  port?: number;
+  /** Sender Allowlist */
+  sender_allowlist?: string | null;
+  /**
+   * Username
+   * @minLength 1
+   * @maxLength 255
+   */
+  username: string;
+}
+
+/** ImapTestIn */
+export interface ImapTestIn {
+  /** Folder */
+  folder?: string | null;
+  /** Host */
+  host?: string | null;
+  /** Password */
+  password?: string | null;
+  /** Port */
+  port?: number | null;
+  /** Username */
+  username?: string | null;
+}
+
+/** ImapTestOut */
+export interface ImapTestOut {
+  /** Error */
+  error?: string | null;
+  /** Folder */
+  folder?: string | null;
+  /** Message Count */
+  message_count?: number | null;
+  /** Ok */
+  ok: boolean;
+}
+
 /** ImportResult */
 export interface ImportResult {
   /** Household Updated */
@@ -2566,6 +2837,103 @@ export interface IncomeUpsert {
   owner?: string | null;
   /** Take Home Paise */
   take_home_paise: number;
+}
+
+/** IngestMessageOut */
+export interface IngestMessageOut {
+  pending?: PendingTransactionOut | null;
+  /** Status */
+  status: "queued" | "duplicate" | "dropped";
+}
+
+/** IngestPollOut */
+export interface IngestPollOut {
+  /** Dropped */
+  dropped: number;
+  /** Duplicates */
+  duplicates: number;
+  /** Imported */
+  imported: number;
+  /**
+   * Polled At
+   * @format date-time
+   */
+  polled_at: string;
+  /** Scanned */
+  scanned: number;
+}
+
+/** IngestStatusOut */
+export interface IngestStatusOut {
+  /** Configured */
+  configured: boolean;
+  /** Enabled */
+  enabled: boolean;
+  /** Folder */
+  folder: string;
+  /** Last Error */
+  last_error?: string | null;
+  /**
+   * Last Imported Count
+   * @default 0
+   */
+  last_imported_count?: number;
+  /** Last Poll At */
+  last_poll_at?: string | null;
+  /**
+   * Last Status
+   * @default "never"
+   */
+  last_status?: "ok" | "error" | "never";
+  /**
+   * Pending Count
+   * @default 0
+   */
+  pending_count?: number;
+  /** Poll Interval Minutes */
+  poll_interval_minutes: number;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
+  /** Sync Detail */
+  sync_detail?: string | null;
+  /**
+   * Sync Dropped
+   * @default 0
+   */
+  sync_dropped?: number;
+  /**
+   * Sync Duplicates
+   * @default 0
+   */
+  sync_duplicates?: number;
+  /**
+   * Sync Imported
+   * @default 0
+   */
+  sync_imported?: number;
+  /**
+   * Sync In Progress
+   * @default false
+   */
+  sync_in_progress?: boolean;
+  /**
+   * Sync Processed
+   * @default 0
+   */
+  sync_processed?: number;
+  /**
+   * Sync Stage
+   * @default "idle"
+   */
+  sync_stage?: "idle" | "connecting" | "parsing" | "done" | "error";
+  /**
+   * Sync Total
+   * @default 0
+   */
+  sync_total?: number;
 }
 
 /** InvestmentLedgerReconciliationOut */
@@ -3442,6 +3810,116 @@ export interface PaymentUpdate {
   principal_paise?: number | null;
 }
 
+/** PendingConfirmIn */
+export interface PendingConfirmIn {
+  /** Amount Paise */
+  amount_paise?: number | null;
+  /** Category Id */
+  category_id?: number | null;
+  /** Credit Card Id */
+  credit_card_id?: number | null;
+  /** Direction */
+  direction?: "debit" | "credit" | null;
+  /** Income Category */
+  income_category?: string | null;
+  /** Merchant */
+  merchant?: string | null;
+  /** Note */
+  note?: string | null;
+  /** Occurred On */
+  occurred_on?: string | null;
+  /** Owner */
+  owner?: string | null;
+  /** Payment Method */
+  payment_method?: string | null;
+}
+
+/** PendingConfirmOut */
+export interface PendingConfirmOut {
+  /** Expense Id */
+  expense_id?: number | null;
+  /** Income Entry Id */
+  income_entry_id?: number | null;
+  pending: PendingTransactionOut;
+}
+
+/** PendingDuplicateMatchOut */
+export interface PendingDuplicateMatchOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Day Diff */
+  day_diff: number;
+  /** Delta Paise */
+  delta_paise: number;
+  /** Id */
+  id: number;
+  /** Kind */
+  kind: "expense" | "loan_payment" | "recurring_expense";
+  /** Label */
+  label: string;
+  /**
+   * Match Date
+   * @format date
+   */
+  match_date: string;
+}
+
+/** PendingIgnoreAllOut */
+export interface PendingIgnoreAllOut {
+  /** Ignored Count */
+  ignored_count: number;
+}
+
+/** PendingTransactionOut */
+export interface PendingTransactionOut {
+  /** Account Hint */
+  account_hint?: string | null;
+  /** Amount Paise */
+  amount_paise: number;
+  /** Bank */
+  bank?: string | null;
+  /** Confidence */
+  confidence: "high" | "medium" | "low";
+  /**
+   * Created At
+   * @format date-time
+   */
+  created_at: string;
+  /** Direction */
+  direction: "debit" | "credit";
+  /** Id */
+  id: number;
+  /** Linked Expense Id */
+  linked_expense_id?: number | null;
+  /** Linked Income Entry Id */
+  linked_income_entry_id?: number | null;
+  /** Merchant */
+  merchant: string;
+  /**
+   * Occurred On
+   * @format date
+   */
+  occurred_on: string;
+  /** Payment Method */
+  payment_method: string;
+  /** Possible Matches */
+  possible_matches?: PendingDuplicateMatchOut[];
+  /** Raw Snippet */
+  raw_snippet?: string | null;
+  /** Resolved At */
+  resolved_at?: string | null;
+  /** Sender */
+  sender?: string | null;
+  /** Source */
+  source: "email" | "sms";
+  /** Status */
+  status: "pending" | "confirmed" | "ignored";
+  /** Subject */
+  subject?: string | null;
+  /** Suggested Category Id */
+  suggested_category_id?: number | null;
+}
+
 /** PolicyCreate */
 export interface PolicyCreate {
   /**
@@ -3805,6 +4283,11 @@ export interface RemoteBackupRunOut {
   retention_count: number;
   /** Schedule Time Ist */
   schedule_time_ist: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
   /** Uploaded Object Key */
   uploaded_object_key: string;
   /** Uploaded Size Bytes */
@@ -3838,6 +4321,11 @@ export interface RemoteBackupStatusOut {
   retention_count: number;
   /** Schedule Time Ist */
   schedule_time_ist: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
 }
 
 /** ScheduleItemOut */
@@ -3907,6 +4395,127 @@ export interface SessionRevokeOut {
    * @default "ok"
    */
   status?: string;
+}
+
+/** SlmConfigOut */
+export interface SlmConfigOut {
+  /** Base Url */
+  base_url?: string | null;
+  /**
+   * Enabled
+   * @default false
+   */
+  enabled?: boolean;
+  /**
+   * Has Api Key
+   * @default false
+   */
+  has_api_key?: boolean;
+  /** Last Error */
+  last_error?: string | null;
+  /** Last Latency Ms */
+  last_latency_ms?: number | null;
+  /**
+   * Last Status
+   * @default "never"
+   */
+  last_status?: "ok" | "error" | "never";
+  /** Last Tested At */
+  last_tested_at?: string | null;
+  /**
+   * Model
+   * @default "qwen2.5:1.5b"
+   */
+  model?: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
+  /**
+   * Timeout Seconds
+   * @default 15
+   */
+  timeout_seconds?: number;
+  /** Updated At */
+  updated_at?: string | null;
+}
+
+/** SlmConfigUpsert */
+export interface SlmConfigUpsert {
+  /** Api Key */
+  api_key?: string | null;
+  /**
+   * Base Url
+   * @minLength 1
+   * @maxLength 500
+   */
+  base_url: string;
+  /**
+   * Enabled
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Model
+   * @minLength 1
+   * @maxLength 120
+   * @default "qwen2.5:1.5b"
+   */
+  model?: string;
+  /**
+   * Timeout Seconds
+   * @min 2
+   * @max 60
+   * @default 15
+   */
+  timeout_seconds?: number;
+}
+
+/** SlmTestIn */
+export interface SlmTestIn {
+  /** Api Key */
+  api_key?: string | null;
+  /** Base Url */
+  base_url?: string | null;
+  /** Model */
+  model?: string | null;
+  /** Timeout Seconds */
+  timeout_seconds?: number | null;
+}
+
+/** SlmTestOut */
+export interface SlmTestOut {
+  /** Error */
+  error?: string | null;
+  /** Latency Ms */
+  latency_ms?: number | null;
+  /** Model */
+  model?: string | null;
+  /** Ok */
+  ok: boolean;
+  sample_parsed?: SlmTestSampleOut | null;
+}
+
+/** SlmTestSampleOut */
+export interface SlmTestSampleOut {
+  /** Account Hint */
+  account_hint?: string | null;
+  /** Amount Paise */
+  amount_paise: number;
+  /** Bank */
+  bank?: string | null;
+  /** Direction */
+  direction: "debit" | "credit";
+  /** Merchant */
+  merchant: string;
+  /**
+   * Occurred On
+   * @format date
+   */
+  occurred_on: string;
+  /** Payment Method */
+  payment_method: string;
 }
 
 /** SnapshotCreate */

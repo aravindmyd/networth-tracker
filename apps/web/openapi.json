@@ -942,6 +942,308 @@
         "title": "AuthOut",
         "type": "object"
       },
+      "BackupConfigIn": {
+        "properties": {
+          "access_key_id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Access Key Id",
+            "type": "string"
+          },
+          "bucket": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_url": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Endpoint Url",
+            "type": "string"
+          },
+          "include_media": {
+            "default": true,
+            "title": "Include Media",
+            "type": "boolean"
+          },
+          "prefix": {
+            "default": "wealth-tracker/backups",
+            "maxLength": 255,
+            "title": "Prefix",
+            "type": "string"
+          },
+          "region": {
+            "default": "us-east-1",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Region",
+            "type": "string"
+          },
+          "retention_count": {
+            "default": 14,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Retention Count",
+            "type": "integer"
+          },
+          "schedule_time_ist": {
+            "default": "02:00",
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Schedule Time Ist",
+            "type": "string"
+          },
+          "secret_access_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Access Key"
+          }
+        },
+        "required": [
+          "endpoint_url",
+          "bucket",
+          "access_key_id"
+        ],
+        "title": "BackupConfigIn",
+        "type": "object"
+      },
+      "BackupConfigOut": {
+        "properties": {
+          "access_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key Id"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "has_secret_key": {
+            "default": false,
+            "title": "Has Secret Key",
+            "type": "boolean"
+          },
+          "include_media": {
+            "default": true,
+            "title": "Include Media",
+            "type": "boolean"
+          },
+          "prefix": {
+            "default": "wealth-tracker/backups",
+            "title": "Prefix",
+            "type": "string"
+          },
+          "provider_hint": {
+            "default": "S3-compatible",
+            "title": "Provider Hint",
+            "type": "string"
+          },
+          "region": {
+            "default": "us-east-1",
+            "title": "Region",
+            "type": "string"
+          },
+          "retention_count": {
+            "default": 14,
+            "title": "Retention Count",
+            "type": "integer"
+          },
+          "schedule_time_ist": {
+            "default": "02:00",
+            "title": "Schedule Time Ist",
+            "type": "string"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "BackupConfigOut",
+        "type": "object"
+      },
+      "BackupTestIn": {
+        "properties": {
+          "access_key_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key Id"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "prefix": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "secret_access_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Access Key"
+          }
+        },
+        "title": "BackupTestIn",
+        "type": "object"
+      },
+      "BackupTestOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "object_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Count"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Hint"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "BackupTestOut",
+        "type": "object"
+      },
       "BusinessMonthSummaryOut": {
         "properties": {
           "closing_capital_paise": {
@@ -7072,6 +7374,289 @@
         "title": "HouseholdUserUpdate",
         "type": "object"
       },
+      "ImapConfigOut": {
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "folder": {
+            "default": "INBOX",
+            "title": "Folder",
+            "type": "string"
+          },
+          "has_password": {
+            "default": false,
+            "title": "Has Password",
+            "type": "boolean"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "lookback_days": {
+            "default": 7,
+            "title": "Lookback Days",
+            "type": "integer"
+          },
+          "poll_interval_minutes": {
+            "default": 15,
+            "title": "Poll Interval Minutes",
+            "type": "integer"
+          },
+          "port": {
+            "default": 993,
+            "title": "Port",
+            "type": "integer"
+          },
+          "sender_allowlist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Allowlist"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "title": "ImapConfigOut",
+        "type": "object"
+      },
+      "ImapConfigUpsert": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "folder": {
+            "default": "INBOX",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Folder",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "lookback_days": {
+            "default": 7,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Lookback Days",
+            "type": "integer"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "poll_interval_minutes": {
+            "default": 15,
+            "maximum": 1440.0,
+            "minimum": 5.0,
+            "title": "Poll Interval Minutes",
+            "type": "integer"
+          },
+          "port": {
+            "default": 993,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "sender_allowlist": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Allowlist"
+          },
+          "username": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "username"
+        ],
+        "title": "ImapConfigUpsert",
+        "type": "object"
+      },
+      "ImapTestIn": {
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "title": "ImapTestIn",
+        "type": "object"
+      },
+      "ImapTestOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "message_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Count"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ImapTestOut",
+        "type": "object"
+      },
       "ImportResult": {
         "properties": {
           "household_updated": {
@@ -7421,6 +8006,202 @@
           "take_home_paise"
         ],
         "title": "IncomeUpsert",
+        "type": "object"
+      },
+      "IngestMessageOut": {
+        "properties": {
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingTransactionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "duplicate",
+              "dropped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "IngestMessageOut",
+        "type": "object"
+      },
+      "IngestPollOut": {
+        "properties": {
+          "dropped": {
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "imported": {
+            "title": "Imported",
+            "type": "integer"
+          },
+          "polled_at": {
+            "format": "date-time",
+            "title": "Polled At",
+            "type": "string"
+          },
+          "scanned": {
+            "title": "Scanned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scanned",
+          "imported",
+          "duplicates",
+          "dropped",
+          "polled_at"
+        ],
+        "title": "IngestPollOut",
+        "type": "object"
+      },
+      "IngestStatusOut": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_imported_count": {
+            "default": 0,
+            "title": "Last Imported Count",
+            "type": "integer"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "last_status": {
+            "default": "never",
+            "enum": [
+              "ok",
+              "error",
+              "never"
+            ],
+            "title": "Last Status",
+            "type": "string"
+          },
+          "pending_count": {
+            "default": 0,
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "poll_interval_minutes": {
+            "title": "Poll Interval Minutes",
+            "type": "integer"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "sync_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Detail"
+          },
+          "sync_dropped": {
+            "default": 0,
+            "title": "Sync Dropped",
+            "type": "integer"
+          },
+          "sync_duplicates": {
+            "default": 0,
+            "title": "Sync Duplicates",
+            "type": "integer"
+          },
+          "sync_imported": {
+            "default": 0,
+            "title": "Sync Imported",
+            "type": "integer"
+          },
+          "sync_in_progress": {
+            "default": false,
+            "title": "Sync In Progress",
+            "type": "boolean"
+          },
+          "sync_processed": {
+            "default": 0,
+            "title": "Sync Processed",
+            "type": "integer"
+          },
+          "sync_stage": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "connecting",
+              "parsing",
+              "done",
+              "error"
+            ],
+            "title": "Sync Stage",
+            "type": "string"
+          },
+          "sync_total": {
+            "default": 0,
+            "title": "Sync Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configured",
+          "enabled",
+          "folder",
+          "poll_interval_minutes"
+        ],
+        "title": "IngestStatusOut",
         "type": "object"
       },
       "InvestmentLedgerReconciliationOut": {
@@ -10065,6 +10846,416 @@
         "title": "PaymentUpdate",
         "type": "object"
       },
+      "PendingConfirmIn": {
+        "properties": {
+          "amount_paise": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Paise"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "credit_card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Card Id"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "debit",
+                  "credit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "income_category": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Income Category"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "occurred_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred On"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "payment_method": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Method"
+          }
+        },
+        "title": "PendingConfirmIn",
+        "type": "object"
+      },
+      "PendingConfirmOut": {
+        "properties": {
+          "expense_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expense Id"
+          },
+          "income_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Income Entry Id"
+          },
+          "pending": {
+            "$ref": "#/components/schemas/PendingTransactionOut"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "title": "PendingConfirmOut",
+        "type": "object"
+      },
+      "PendingDuplicateMatchOut": {
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "day_diff": {
+            "title": "Day Diff",
+            "type": "integer"
+          },
+          "delta_paise": {
+            "title": "Delta Paise",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "expense",
+              "loan_payment",
+              "recurring_expense"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "match_date": {
+            "format": "date",
+            "title": "Match Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "label",
+          "amount_paise",
+          "delta_paise",
+          "match_date",
+          "day_diff"
+        ],
+        "title": "PendingDuplicateMatchOut",
+        "type": "object"
+      },
+      "PendingIgnoreAllOut": {
+        "properties": {
+          "ignored_count": {
+            "title": "Ignored Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ignored_count"
+        ],
+        "title": "PendingIgnoreAllOut",
+        "type": "object"
+      },
+      "PendingTransactionOut": {
+        "properties": {
+          "account_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Hint"
+          },
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "bank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank"
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "debit",
+              "credit"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "linked_expense_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Expense Id"
+          },
+          "linked_income_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Income Entry Id"
+          },
+          "merchant": {
+            "title": "Merchant",
+            "type": "string"
+          },
+          "occurred_on": {
+            "format": "date",
+            "title": "Occurred On",
+            "type": "string"
+          },
+          "payment_method": {
+            "title": "Payment Method",
+            "type": "string"
+          },
+          "possible_matches": {
+            "items": {
+              "$ref": "#/components/schemas/PendingDuplicateMatchOut"
+            },
+            "title": "Possible Matches",
+            "type": "array"
+          },
+          "raw_snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Snippet"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "sender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender"
+          },
+          "source": {
+            "enum": [
+              "email",
+              "sms"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "confirmed",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "suggested_category_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Category Id"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "occurred_on",
+          "direction",
+          "amount_paise",
+          "merchant",
+          "payment_method",
+          "confidence",
+          "status",
+          "created_at"
+        ],
+        "title": "PendingTransactionOut",
+        "type": "object"
+      },
       "PolicyCreate": {
         "properties": {
           "category": {
@@ -11120,6 +12311,16 @@
             "title": "Schedule Time Ist",
             "type": "string"
           },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
           "uploaded_object_key": {
             "title": "Uploaded Object Key",
             "type": "string"
@@ -11220,6 +12421,16 @@
           },
           "schedule_time_ist": {
             "title": "Schedule Time Ist",
+            "type": "string"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
             "type": "string"
           }
         },
@@ -11376,6 +12587,326 @@
           }
         },
         "title": "SessionRevokeOut",
+        "type": "object"
+      },
+      "SlmConfigOut": {
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_api_key": {
+            "default": false,
+            "title": "Has Api Key",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Latency Ms"
+          },
+          "last_status": {
+            "default": "never",
+            "enum": [
+              "ok",
+              "error",
+              "never"
+            ],
+            "title": "Last Status",
+            "type": "string"
+          },
+          "last_tested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Tested At"
+          },
+          "model": {
+            "default": "qwen2.5:1.5b",
+            "title": "Model",
+            "type": "string"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 15.0,
+            "title": "Timeout Seconds",
+            "type": "number"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "SlmConfigOut",
+        "type": "object"
+      },
+      "SlmConfigUpsert": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "model": {
+            "default": "qwen2.5:1.5b",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 15.0,
+            "maximum": 60.0,
+            "minimum": 2.0,
+            "title": "Timeout Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "base_url"
+        ],
+        "title": "SlmConfigUpsert",
+        "type": "object"
+      },
+      "SlmTestIn": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 60.0,
+                "minimum": 2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          }
+        },
+        "title": "SlmTestIn",
+        "type": "object"
+      },
+      "SlmTestOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "sample_parsed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlmTestSampleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "SlmTestOut",
+        "type": "object"
+      },
+      "SlmTestSampleOut": {
+        "properties": {
+          "account_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Hint"
+          },
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "bank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank"
+          },
+          "direction": {
+            "enum": [
+              "debit",
+              "credit"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "merchant": {
+            "title": "Merchant",
+            "type": "string"
+          },
+          "occurred_on": {
+            "format": "date",
+            "title": "Occurred On",
+            "type": "string"
+          },
+          "payment_method": {
+            "title": "Payment Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "direction",
+          "amount_paise",
+          "merchant",
+          "payment_method",
+          "occurred_on"
+        ],
+        "title": "SlmTestSampleOut",
         "type": "object"
       },
       "SnapshotCreate": {
@@ -15174,6 +16705,157 @@
         ]
       }
     },
+    "/api/v1/backups/config": {
+      "delete": {
+        "description": "Remove saved UI backup configuration (falls back to .env if configured).",
+        "operationId": "delete_backup_config_api_v1_backups_config_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Delete Backup Config",
+        "tags": [
+          "backups"
+        ]
+      },
+      "get": {
+        "description": "Return effective S3/B2 backup configuration (owner-only, secret key never returned).",
+        "operationId": "get_backup_config_api_v1_backups_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Get Backup Config",
+        "tags": [
+          "backups"
+        ]
+      },
+      "put": {
+        "description": "Create or update household S3/B2 backup configuration with encrypted secret key.",
+        "operationId": "save_backup_config_api_v1_backups_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupConfigIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Save Backup Config",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/api/v1/backups/config/test": {
+      "post": {
+        "description": "Test supplied S3/B2 credentials or saved configuration with a lightweight list call.",
+        "operationId": "test_backup_config_api_v1_backups_config_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BackupTestIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Test Backup Config",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
     "/api/v1/backups/run": {
       "post": {
         "description": "Trigger an immediate backup upload for the current household.",
@@ -18241,6 +19923,599 @@
         "summary": "Upsert Income",
         "tags": [
           "income"
+        ]
+      }
+    },
+    "/api/v1/ingest/config": {
+      "delete": {
+        "description": "Remove saved UI IMAP configuration (falls back to .env if configured).",
+        "operationId": "delete_imap_config_api_v1_ingest_config_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImapConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Delete Imap Config",
+        "tags": [
+          "ingest"
+        ]
+      },
+      "get": {
+        "description": "Return effective IMAP configuration (owner-only, password never returned).",
+        "operationId": "get_imap_config_api_v1_ingest_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImapConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Get Imap Config",
+        "tags": [
+          "ingest"
+        ]
+      },
+      "put": {
+        "description": "Create or update household IMAP configuration with encrypted app password.",
+        "operationId": "save_imap_config_api_v1_ingest_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImapConfigUpsert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImapConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Save Imap Config",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/config/test": {
+      "post": {
+        "description": "Test supplied IMAP credentials or saved config in read-only mode.",
+        "operationId": "test_imap_config_api_v1_ingest_config_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImapTestIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImapTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Test Imap Config",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/message": {
+      "post": {
+        "description": "Receive an SMS or email alert from Tasker, MacroDroid, or iOS Shortcuts (max 16 KB).",
+        "operationId": "ingest_message_webhook_api_v1_ingest_message_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Ingest Message Webhook",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/pending": {
+      "get": {
+        "operationId": "list_pending_transactions_api_v1_ingest_pending_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "confirmed",
+                    "ignored"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "all",
+                  "type": "string"
+                }
+              ],
+              "default": "pending",
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PendingTransactionOut"
+                  },
+                  "title": "Response List Pending Transactions Api V1 Ingest Pending Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "List Pending Transactions",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/pending/ignore-all": {
+      "post": {
+        "description": "Ignore all pending transactions for the household and clear their raw snippets.",
+        "operationId": "ignore_all_pending_transactions_api_v1_ingest_pending_ignore_all_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingIgnoreAllOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Ignore All Pending Transactions",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/pending/{pending_id}/confirm": {
+      "post": {
+        "description": "Confirm a pending transaction into an Expense (debit) or IncomeEntry (credit).",
+        "operationId": "confirm_pending_transaction_api_v1_ingest_pending__pending_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pending_id",
+            "required": true,
+            "schema": {
+              "title": "Pending Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PendingConfirmIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Confirm Pending Transaction",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/pending/{pending_id}/ignore": {
+      "post": {
+        "description": "Ignore a pending transaction and clear its raw snippet.",
+        "operationId": "ignore_pending_transaction_api_v1_ingest_pending__pending_id__ignore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pending_id",
+            "required": true,
+            "schema": {
+              "title": "Pending Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingTransactionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Ignore Pending Transaction",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/poll": {
+      "post": {
+        "description": "Trigger an immediate read-only IMAP poll for the current household.",
+        "operationId": "trigger_imap_poll_api_v1_ingest_poll_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestPollOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Trigger Imap Poll",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/slm/config": {
+      "delete": {
+        "description": "Remove saved UI SLM configuration (falls back to .env if configured).",
+        "operationId": "delete_slm_config_api_v1_ingest_slm_config_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlmConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Delete Slm Config",
+        "tags": [
+          "ingest"
+        ]
+      },
+      "get": {
+        "description": "Return effective local SLM parser configuration (owner-only, API key never returned).",
+        "operationId": "get_slm_config_api_v1_ingest_slm_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlmConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Get Slm Config",
+        "tags": [
+          "ingest"
+        ]
+      },
+      "put": {
+        "description": "Create or update household optional local SLM config (API key Fernet-encrypted).",
+        "operationId": "save_slm_config_api_v1_ingest_slm_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlmConfigUpsert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlmConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Save Slm Config",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/slm/test": {
+      "post": {
+        "description": "Send a synthetic HDFC alert to the supplied or saved SLM endpoint.",
+        "operationId": "test_slm_config_api_v1_ingest_slm_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SlmTestIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlmTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Test Slm Config",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/status": {
+      "get": {
+        "description": "Return safe, non-secret IMAP ingest status and pending inbox count.",
+        "operationId": "get_ingest_status_api_v1_ingest_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Get Ingest Status",
+        "tags": [
+          "ingest"
         ]
       }
     },

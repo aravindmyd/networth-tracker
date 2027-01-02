@@ -6,11 +6,13 @@ import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from wealthtracker.config import Settings, parse_ist_time
 from wealthtracker.db import session_factory
 from wealthtracker.observability import send_alert
 from wealthtracker.services import history as history_service
+from wealthtracker.services import imap_poller as imap_poller_service
 from wealthtracker.services import investments as investments_service
 from wealthtracker.services import metal_rates as metal_rates_service
 from wealthtracker.services import reminders as reminders_service
@@ -124,8 +126,6 @@ async def run_monthly_investments(settings: Settings | None = None) -> None:
 async def run_remote_backup(settings: Settings | None = None) -> None:
     """Run scheduled S3/B2 remote backups for all households. Never raises."""
     resolved = settings or Settings()
-    if not (resolved.backup_s3_enabled and resolved.backup_s3_configured):
-        return
     try:
         async with session_factory()() as session:
             results = await remote_backup_service.run_scheduled_remote_backups(session, resolved)
@@ -137,6 +137,22 @@ async def run_remote_backup(settings: Settings | None = None) -> None:
             extra={"error_type": type(exc).__name__},
         )
         await _notify_job_failure("daily_remote_backup", exc, resolved)
+
+
+async def run_imap_ingest_poll(settings: Settings | None = None) -> None:
+    """Poll read-only IMAP mailboxes for households with enabled IMAP. Never raises."""
+    resolved = settings or Settings()
+    try:
+        async with session_factory()() as session:
+            imported = await imap_poller_service.run_scheduled_imap_poll(session, resolved)
+        logger.info("Scheduled IMAP ingest poll finished: %s imported", imported)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Scheduled IMAP ingest poll failed (%s)",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        await _notify_job_failure("imap_ingest_poll", exc, resolved)
 
 
 def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
@@ -181,12 +197,24 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
             max_instances=1,
             coalesce=True,
         )
-    if settings.backup_s3_enabled and settings.backup_s3_configured:
+    if settings.metal_scheduler_enabled or (
+        settings.backup_s3_enabled and settings.backup_s3_configured
+    ):
         hour_str, minute_str = settings.backup_s3_schedule_time_ist.split(":")
         scheduler.add_job(
             run_remote_backup,
             CronTrigger(hour=int(hour_str), minute=int(minute_str), timezone=TIMEZONE),
             id="daily_remote_backup",
+            kwargs={"settings": settings},
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+    if settings.metal_scheduler_enabled or (settings.imap_enabled and settings.imap_configured):
+        scheduler.add_job(
+            run_imap_ingest_poll,
+            IntervalTrigger(minutes=settings.imap_poll_interval_minutes),
+            id="imap_ingest_poll",
             kwargs={"settings": settings},
             replace_existing=True,
             max_instances=1,

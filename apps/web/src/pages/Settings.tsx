@@ -32,6 +32,7 @@ import { TwoFactorSection } from '../components/TwoFactorSection';
 import { AgentAccessSection } from '../components/AgentAccess';
 import { ImportExportSection } from '../components/ImportExport';
 import { ScheduledCloudBackupCard } from '../components/ScheduledCloudBackupCard';
+import { EmailIngestCard } from '../components/EmailIngestCard';
 import { AppUpdatesCard } from '../components/AppUpdatesCard';
 import { InstallAppCard } from '../components/InstallAppCard';
 import { MembersAccessSection } from '../components/MembersAccess';
@@ -446,6 +447,7 @@ export default function SettingsPage() {
         <>
           {isOwner ? <ImportExportSection /> : <ImportExportNotice />}
           <ScheduledCloudBackupCard canRun={isOwner} />
+          <EmailIngestCard canSync={isOwner} />
         </>
       );
     }

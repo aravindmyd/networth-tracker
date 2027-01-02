@@ -10,7 +10,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "3c9f2a7b1d4e"
-HEAD = "f9a4b6c8d2e1"  # latest head (monthly snapshot buckets)
+HEAD = "d6e1f2a3b4c5"  # latest head (pending transactions)
 
 
 def _config() -> Config:

@@ -405,6 +405,8 @@ def test_background_jobs_are_scheduled_in_kolkata_time():
         "month_end_snapshot",
         "send_reminders",
         "monthly_investments",
+        "daily_remote_backup",
+        "imap_ingest_poll",
     }
 
     metal_trigger = str(jobs["daily_metal_rate_refresh"].trigger)
