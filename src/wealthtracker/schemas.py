@@ -2006,3 +2006,24 @@ class GoalSummaryOut(BaseModel):
     total_remaining_paise: int
     total_required_monthly_paise: int
     funded_pct: float | None = None
+
+
+class RemoteBackupStatusOut(BaseModel):
+    configured: bool
+    enabled: bool
+    provider_hint: str
+    schedule_time_ist: str
+    retention_count: int
+    include_media: bool
+    last_run_at: str | None = None
+    last_status: Literal["ok", "error", "never"] = "never"
+    last_error: str | None = None
+    last_object_key: str | None = None
+    last_size_bytes: int | None = None
+
+
+class RemoteBackupRunOut(RemoteBackupStatusOut):
+    uploaded_object_key: str
+    uploaded_size_bytes: int
+    pruned_count: int = 0
+

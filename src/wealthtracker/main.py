@@ -92,7 +92,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if settings.auto_create_tables:
             async with get_engine().begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
-        if settings.metal_scheduler_enabled:
+        if settings.metal_scheduler_enabled or (
+            settings.backup_s3_enabled and settings.backup_s3_configured
+        ):
             scheduler = create_scheduler(settings)
             scheduler.start()
         async with _mcp_app.router.lifespan_context(_mcp_app):
