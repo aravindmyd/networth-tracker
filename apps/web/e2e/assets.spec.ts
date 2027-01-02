@@ -390,3 +390,75 @@ test('Sold and Archived empty views with existing active assets offer recovery',
     for (const asset of archived) await patchStatus(asset.id, 'archived');
   }
 });
+
+test('assets summary cards show MoM change hints when prior snapshot exists', async ({
+  page,
+}) => {
+  await page.route('**/api/v1/assets?status=all*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 9201,
+          household_id: 1,
+          name: 'MoM Index Fund',
+          category: 'mutual_fund',
+          owner: E2E_NAME,
+          invested_paise: 10_500_000,
+          current_value_paise: 12_100_000,
+          current_value_available: true,
+          valuation_on: '2027-01-01',
+          valuation_stale: false,
+          valuation_age_days: 1,
+          valuation_message: null,
+          xirr_pct: null,
+          status: 'active',
+          details: {},
+          owners: [{ owner: E2E_NAME, share_pct: 100 }],
+          note: null,
+        },
+      ]),
+    });
+  });
+  await page.route('**/api/v1/history*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 802,
+          month: '2026-12',
+          source: 'auto',
+          assets_paise: 11_000_000,
+          liabilities_paise: 0,
+          net_worth_paise: 11_000_000,
+          invested_paise: 10_000_000,
+          note: null,
+          locked: true,
+        },
+      ]),
+    });
+  });
+
+  await page.goto('/assets');
+  const cards = page.locator('.summary-cards > .stat-card');
+  // Total assets: 12,100,000 vs 11,000,000 = +₹11,000 (10.0%)
+  await expect(cards.nth(0)).toContainText('↑ ₹11,000 (10.0%) vs Dec');
+  await expect(cards.nth(0).locator('.stat-card-hint')).toHaveClass(/is-positive/);
+  // Total invested: 10,500,000 vs 10,000,000 = +₹5,000 (5.0%)
+  await expect(cards.nth(1)).toContainText('↑ ₹5,000 (5.0%) vs Dec');
+  await expect(cards.nth(1).locator('.stat-card-hint')).toHaveClass(/is-positive/);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const desktopOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(desktopOverflow).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(mobileOverflow).toBeLessThanOrEqual(0);
+});

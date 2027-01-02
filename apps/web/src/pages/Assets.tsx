@@ -74,6 +74,7 @@ import {
   type PayoutFrequency,
 } from '../deposits';
 import {
+  currentMonthKolkata,
   formatInr,
   formatInrSummary,
   formatRateValue,
@@ -82,6 +83,7 @@ import {
   rupeesToPaise,
   todayKolkata,
 } from '../format';
+import { formatMomComparison, previousMonthBaseline } from '../comparisons';
 import {
   ASSET_CATEGORIES,
   ASSET_CLASSES,
@@ -276,6 +278,10 @@ export default function AssetsPage() {
     () => api.listAssets('all', ownerParam, undefined, viewParam),
     [ownerParam, viewParam, viewKey],
   );
+  const { data: history } = useApi(
+    () => api.listHistory(ownerParam, viewParam),
+    [ownerParam, viewParam, viewKey],
+  );
 
   // Wait for the owner/view bootstrap so a saved custom view does not request household XIRR.
   const scopeReady = !ownersLoading && !viewsLoading;
@@ -380,6 +386,24 @@ export default function AssetsPage() {
   }
   const summary = summarizeAssets(filtered);
   const gainCard = gainLossCard(filtered, status);
+  const isUnfilteredActive = status === 'active' && group === 'all' && q === '';
+  const assetsBaseline = previousMonthBaseline(history ?? [], currentMonthKolkata());
+  const assetsValueMom = isUnfilteredActive
+    ? formatMomComparison(
+        summary.totalValuePaise,
+        assetsBaseline?.assets_paise,
+        assetsBaseline?.month,
+        true,
+      )
+    : { hintTone: 'muted' as const };
+  const assetsInvestedMom = isUnfilteredActive
+    ? formatMomComparison(
+        summary.totalInvestedPaise,
+        assetsBaseline?.invested_paise,
+        assetsBaseline?.month,
+        true,
+      )
+    : { hintTone: 'muted' as const };
   const xirrView = xirrCardView({
     status,
     group,
@@ -479,12 +503,24 @@ export default function AssetsPage() {
             <StatCard
               label="Total assets"
               value={formatInrSummary(summary.totalValuePaise)}
+              hint={
+                assetsValueMom.hint ? (
+                  <span title={assetsValueMom.title}>{assetsValueMom.hint}</span>
+                ) : undefined
+              }
+              hintTone={assetsValueMom.hintTone}
               icon={<IconWallet size={20} />}
               tone="blue"
             />
             <StatCard
               label="Total invested"
               value={formatInrSummary(summary.totalInvestedPaise)}
+              hint={
+                assetsInvestedMom.hint ? (
+                  <span title={assetsInvestedMom.title}>{assetsInvestedMom.hint}</span>
+                ) : undefined
+              }
+              hintTone={assetsInvestedMom.hintTone}
               icon={<IconTrendingUp size={20} />}
               tone="blue"
             />

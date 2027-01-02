@@ -36,12 +36,14 @@ import {
 } from '../components/icons';
 import {
   addMonthsIso,
+  currentMonthKolkata,
   formatInr,
   formatInrSummary,
   formatShortDate,
   rupeesToPaise,
   todayISO,
 } from '../format';
+import { formatMomComparison, previousMonthBaseline } from '../comparisons';
 import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
 import {
   DEFAULT_LOAN_SORT,
@@ -170,6 +172,10 @@ export default function LoansPage() {
     () => api.listLoans('all', ownerParam, undefined, viewParam),
     [ownerParam, viewParam, viewKey],
   );
+  const { data: history } = useApi(
+    () => api.listHistory(ownerParam, viewParam),
+    [ownerParam, viewParam, viewKey],
+  );
 
   // Open the form when the mobile "Add new" sheet sends us here with ?new=1.
   useEffect(() => {
@@ -207,6 +213,16 @@ export default function LoansPage() {
   );
   const totalEmi = activeLoans.reduce((sum, loan) => sum + loan.emi_paise, 0);
   const avgInterestRate = weightedInterestRate(activeLoans);
+  const loansBaseline = previousMonthBaseline(history ?? [], currentMonthKolkata());
+  const debtMom =
+    typeFilter === 'all'
+      ? formatMomComparison(
+          remainingTotal,
+          loansBaseline?.liabilities_paise,
+          loansBaseline?.month,
+          false,
+        )
+      : { hintTone: 'muted' as const };
 
   const tabOptions: TabOption<LoanTab>[] = [
     { value: 'active', label: loans ? `Active (${activeLoans.length})` : 'Active' },
@@ -331,7 +347,14 @@ export default function LoansPage() {
             <StatCard
               label="Remaining total"
               value={formatInrSummary(remainingTotal)}
-              hint={`Outstanding Principal ${formatInrSummary(principalOutstanding)}`}
+              hint={
+                debtMom.hint ? (
+                  <span title={debtMom.title}>{debtMom.hint}</span>
+                ) : (
+                  `Outstanding Principal ${formatInrSummary(principalOutstanding)}`
+                )
+              }
+              hintTone={debtMom.hint ? debtMom.hintTone : 'muted'}
               icon={<IconCreditCard size={20} />}
               tone="red"
             />

@@ -304,12 +304,18 @@ test('combined custom view shows MoM % when prior scoped snapshot exists and fal
   await expect(page.getByLabel('Household view')).toHaveValue('view:901');
 
   const stats = page.locator('.dash-stats > .stat-card');
-  // Net worth: 7,000,000 vs 5,000,000 = +40.0%
-  await expect(stats.nth(0)).toContainText('+40.0% vs Nov');
-  // Assets: 11,000,000 vs 10,000,000 = +10.0%
-  await expect(stats.nth(1)).toContainText('+10.0% vs Nov');
-  // Liabilities: 4,000,000 vs 5,000,000 = -20.0%
-  await expect(stats.nth(2)).toContainText('−20.0% vs Nov');
+  // Net worth: 7,000,000 vs 5,000,000 = +₹20,000 (40.0%)
+  await expect(stats.nth(0)).toContainText('↑ ₹20,000 (40.0%) vs Nov');
+  await expect(stats.nth(0).locator('.stat-card-hint')).toHaveClass(/is-positive/);
+  // Assets: 11,000,000 vs 10,000,000 = +₹10,000 (10.0%)
+  await expect(stats.nth(1)).toContainText('↑ ₹10,000 (10.0%) vs Nov');
+  await expect(stats.nth(1).locator('.stat-card-hint')).toHaveClass(/is-positive/);
+  // Liabilities: 4,000,000 vs 5,000,000 = -₹10,000 (20.0%) (green because lower debt is better)
+  await expect(stats.nth(2)).toContainText('↓ ₹10,000 (20.0%) vs Nov');
+  await expect(stats.nth(2).locator('.stat-card-hint')).toHaveClass(/is-positive/);
+  // Invested: 9,000,000 vs 9,000,000 = No change vs Nov
+  await expect(stats.nth(3)).toContainText('No change vs Nov');
+  await expect(stats.nth(3).locator('.stat-card-hint')).toHaveClass(/is-muted/);
   await expect(page.locator('.dash-compare-note')).toContainText(
     'Compared with the November 2026 month-end snapshot for Partners View.',
   );
