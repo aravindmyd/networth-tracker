@@ -525,3 +525,125 @@ async def test_imap_config_crud_encryption_env_fallback_and_test_endpoint(
     assert del_res.json()["source"] == "env"
     assert del_res.json()["host"] == "imap.env.example"
     assert del_res.json()["folder"] == "EnvAlerts"
+
+
+def test_promo_coupon_and_marketing_emails_are_dropped():
+    assert (
+        parser.parse_transaction_message(
+            sender="offers@shop.example",
+            subject="Exclusive Offer!",
+            body="Use coupon code SAVE50 for flat ₹300 off on your next order. Shop now! T&C apply.",
+        )
+        is None
+    )
+    assert (
+        parser.parse_transaction_message(
+            sender="marketing@hdfcbank.net",
+            subject="Reward points at every step",
+            body=(
+                "Congratulations! Earn reward points at every step with HDFC card starting at Rs. 375. "
+                "Upgrade now. Limited time offer valid till Sunday. Unsubscribe."
+            ),
+        )
+        is None
+    )
+
+
+def test_disclaimer_and_footer_phrases_never_become_merchant():
+    p1 = parser.parse_transaction_message(
+        sender="alerts@hdfcbank.net",
+        subject="HDFC Bank Debit Alert",
+        body=(
+            "Rs. 300.00 has been debited from A/c XX4541 on 02-01-2027. "
+            "This email was sent from an email address that can't receive emails. Do not reply."
+        ),
+    )
+    assert p1 is not None
+    assert "email address" not in p1.merchant.lower()
+    assert "receive emails" not in p1.merchant.lower()
+
+    p2 = parser.parse_transaction_message(
+        sender="alerts@icicibank.com",
+        subject="ICICI Bank Alert",
+        body=(
+            "Rs. 249.00 has been debited from A/c XX9988 on 02-01-2027. "
+            "Prices are valid from the time this email was sent."
+        ),
+    )
+    assert p2 is not None
+    assert "the time" not in p2.merchant.lower()
+    assert "email was sent" not in p2.merchant.lower()
+
+
+def test_refund_with_purchase_and_disclaimer_is_credit():
+    parsed = parser.parse_transaction_message(
+        sender="alerts@icicibank.com",
+        subject="Refund Update",
+        body=(
+            "INR 1,299.00 has been credited to your account XX5678 as refund processed "
+            "for your purchase on 01-01-2027. If not done by you, call customer care."
+        ),
+    )
+    assert parsed is not None
+    assert parsed.direction == "credit"
+    assert parsed.amount_paise == 129900
+    assert parsed.account_hint == "5678"
+
+
+@pytest.mark.asyncio
+async def test_ignore_all_and_confirm_with_direction_override(client):
+    await _register(client, email_addr="override@example.com")
+    headers = _csrf_headers(client)
+
+    # Queue a debit item, then flip its direction to credit on confirm.
+    res1 = await client.post(
+        "/api/v1/ingest/message",
+        headers=headers,
+        json={
+            "source": "sms",
+            "sender": "HDFCBK",
+            "body": "Rs. 750.00 debited from A/c XX1234 at Refund Desk on 02-01-2027.",
+        },
+    )
+    assert res1.status_code == 200
+    item1 = res1.json()["pending"]
+    assert item1["direction"] == "debit"
+
+    conf = await client.post(
+        f"/api/v1/ingest/pending/{item1['id']}/confirm",
+        headers=headers,
+        json={"direction": "credit", "income_category": "other"},
+    )
+    assert conf.status_code == 200, conf.text
+    conf_data = conf.json()
+    assert conf_data["income_entry_id"] is not None
+    assert conf_data["expense_id"] is None
+    assert conf_data["pending"]["direction"] == "credit"
+    assert conf_data["pending"]["raw_snippet"] is None
+
+    # Queue two more pending items and clear them with ignore-all.
+    for merchant, amount in (("NoiseOne", "100.00"), ("NoiseTwo", "200.00")):
+        q = await client.post(
+            "/api/v1/ingest/message",
+            headers=headers,
+            json={
+                "source": "sms",
+                "sender": "AXISBK",
+                "body": f"INR {amount} spent on Axis Bank Credit Card ending 4321 at {merchant} on 02-01-2027.",
+            },
+        )
+        assert q.status_code == 200
+        assert q.json()["status"] == "queued"
+
+    ign_all = await client.post("/api/v1/ingest/pending/ignore-all", headers=headers)
+    assert ign_all.status_code == 200
+    assert ign_all.json() == {"ignored_count": 2}
+
+    pending_after = await client.get("/api/v1/ingest/pending?status=pending")
+    assert pending_after.status_code == 200
+    assert pending_after.json() == []
+
+    ignored_after = await client.get("/api/v1/ingest/pending?status=ignored")
+    assert ignored_after.status_code == 200
+    assert len(ignored_after.json()) == 2
+    assert all(row["raw_snippet"] is None for row in ignored_after.json())

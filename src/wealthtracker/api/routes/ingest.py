@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wealthtracker.api.deps import (
@@ -30,6 +30,7 @@ from wealthtracker.schemas import (
     IngestStatusOut,
     PendingConfirmIn,
     PendingConfirmOut,
+    PendingIgnoreAllOut,
     PendingTransactionOut,
     PendingTransactionStatus,
 )
@@ -238,6 +239,7 @@ async def confirm_pending_transaction(
         raise ConflictError(f"Transaction is already {row.status}")
 
     edit = payload or PendingConfirmIn()
+    direction = edit.direction or row.direction
     merchant = (edit.merchant or row.merchant).strip()
     if not merchant:
         raise DomainError("Merchant / label is required")
@@ -253,7 +255,7 @@ async def confirm_pending_transaction(
     expense_id: int | None = None
     income_entry_id: int | None = None
 
-    if row.direction == "debit":
+    if direction == "debit":
         expense = await expenses_service.create_expense(
             session,
             household_id,
@@ -298,6 +300,7 @@ async def confirm_pending_transaction(
         row.linked_income_entry_id = income_entry_id
 
     row.status = "confirmed"
+    row.direction = direction
     row.merchant = merchant[:200]
     row.amount_paise = amount_paise
     row.occurred_on = occurred_on
@@ -313,6 +316,25 @@ async def confirm_pending_transaction(
         expense_id=expense_id,
         income_entry_id=income_entry_id,
     )
+
+
+@router.post("/pending/ignore-all", response_model=PendingIgnoreAllOut)
+async def ignore_all_pending_transactions(
+    household_id: int = Depends(get_current_household),
+    session: AsyncSession = Depends(get_session),
+) -> PendingIgnoreAllOut:
+    """Ignore all pending transactions for the household and clear their raw snippets."""
+    now = datetime.now(UTC)
+    result = await session.execute(
+        update(PendingTransaction)
+        .where(
+            PendingTransaction.household_id == household_id,
+            PendingTransaction.status == "pending",
+        )
+        .values(status="ignored", raw_snippet=None, resolved_at=now)
+    )
+    await session.commit()
+    return PendingIgnoreAllOut(ignored_count=int(result.rowcount or 0))  # type: ignore[attr-defined]
 
 
 @router.post("/pending/{pending_id}/ignore", response_model=PendingTransactionOut)

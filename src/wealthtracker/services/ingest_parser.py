@@ -45,7 +45,7 @@ _SECURITY_DROP_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Non-transaction noise filter: drop promotional / mandate-only / balance-only alerts.
+# Non-transaction noise filter: drop promotional / coupon / mandate-only / balance-only alerts.
 _NOISE_RE = re.compile(
     r"(?:"
     r"available\s+balance\s+is\s+(?:rs\.?|inr|₹)"
@@ -58,15 +58,157 @@ _NOISE_RE = re.compile(
     r"|pre[\s-]*approved\s+(?:loan|card|offer)"
     r"|apply\s+now"
     r"|cashback\s+offer"
+    r"|\bcoupon\b"
+    r"|\bpromo\s+code\b"
+    r"|\buse\s+code\b"
+    r"|\bapply\s+code\b"
+    r"|\bvoucher\b"
+    r"|\bgift\s+card\b"
+    r"|\bflat\s+(?:rs\.?|inr|₹)?\s*\d+(?:,\d+)*%?\s*off\b"
+    r"|\bget\s+(?:rs\.?|inr|₹)?\s*\d+(?:,\d+)*%?\s*off\b"
+    r"|\bup\s+to\s+(?:rs\.?|inr|₹)?\s*\d+(?:,\d+)*%?\s*off\b"
+    r"|\bsave\s+up\s+to\b"
+    r"|\bearn\s+up\s+to\b"
+    r"|\bcashback\s+up\s+to\b"
+    r"|\bwin\s+up\s+to\b"
+    r"|\blimited\s+time\b"
+    r"|\bexclusive\s+offer\b"
+    r"|\boffer\s+valid\b"
+    r"|\bunsubscribe\b"
+    r"|\bnewsletter\b"
+    r"|\bt&c\s+apply\b"
+    r"|\bterms\s+and\s+conditions\s+apply\b"
+    r"|\bstarting\s+at\b"
+    r"|\breward\s+points\b"
+    r"|\bbook\s+now\b"
+    r"|\bshop\s+now\b"
+    r"|\border\s+now\b"
+    r"|\bhurry\b"
+    r"|\bdeal\s+of\s+the\s+day\b"
+    r"|\bredeem\s+now\b"
+    r"|\bcongratulations\b"
+    r"|\bprice\s+starting\b"
+    r"|\bupgrade\s+now\b"
     r")",
     re.IGNORECASE,
 )
 
-_TXN_ACTION_RE = re.compile(
-    r"\b(?:"
-    r"debited|spent|paid|withdrawn|sent|charged|purchase|txn|transaction|"
-    r"credited|received|deposited|refund(?:ed)?|reversed|cashback\s+credited"
-    r")\b",
+# Boilerplate disclaimer/footer phrases stripped before direction, amount, and merchant matching.
+_BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\bif\s+(?:you\s+did\s+not|this\s+(?:was\s+not|transaction\s+was\s+not|is\s+not)|not\s+done\s+by\s+you)"
+        r"[^.!?\n]*(?:[.!?]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:please\s+)?do\s+not\s+reply[^.!?\n]*(?:[.!?]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bthis\s+is\s+an\s+automated[^.!?\n]*(?:[.!?]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:from\s+)?an\s+email\s+address\s+that\s+can'?t\s+receive[^.!?\n]*(?:[.!?]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bfrom\s+the\s+time\s+this\s+email\s+was\s+sent[^.!?\n]*(?:[.!?]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bunsubscribe[^.!?\n]*(?:[.!?]|$)",
+        re.IGNORECASE,
+    ),
+)
+
+# Unambiguous transaction phrasing required so vague marketing emails are dropped.
+_STRONG_TXN_PHRASE_RE = re.compile(
+    r"(?:"
+    r"\bhas\s+been\s+(?:debited|credited)\b"
+    r"|\bis\s+(?:debited|credited)\b"
+    r"|\bwas\s+(?:debited|credited)\b"
+    r"|\bdebited\s+(?:from|by)\b"
+    r"|\bcredited\s+(?:to|in|into|by)\b"
+    r"|\bspent\s+on\b"
+    r"|\bspent\s+(?:rs\.?|inr|₹)"
+    r"|\bcharged\s+(?:to|on)\b"
+    r"|\btransaction\s+of\b"
+    r"|\btxn\s+of\b"
+    r"|\brefund\s+of\b"
+    r"|\brefund\s+processed\b"
+    r"|\brefunded\b"
+    r"|\bdeposited\s+(?:in|into)\b"
+    r"|\bpayment\s+of\s+(?:rs\.?|inr|₹)"
+    r"|\breceived\s+(?:rs\.?|inr|₹)"
+    r"|\bsent\s+(?:rs\.?|inr|₹)"
+    r"|\bpaid\s+(?:rs\.?|inr|₹)"
+    r"|\bwithdrawn\s+from\b"
+    r"|\bauto[\s-]*debited\b"
+    r"|\bsalary\s+credited\b"
+    r"|\bcashback\s+credited\b"
+    r")",
+    re.IGNORECASE,
+)
+
+# High-confidence override to allow real alerts even if a noise word appears elsewhere.
+_HARD_TXN_CONFIRM_RE = re.compile(
+    r"(?:"
+    r"\bhas\s+been\s+(?:debited|credited)\b"
+    r"|\bis\s+(?:debited|credited)\b"
+    r"|\bwas\s+(?:debited|credited)\b"
+    r"|\bdebited\s+from\b"
+    r"|\bcredited\s+to\b"
+    r"|\bspent\s+on\b"
+    r"|\bcharged\s+(?:to|on)\b"
+    r"|\brefund\s+of\b"
+    r"|\brefund\s+processed\b"
+    r"|\bdeposited\s+(?:in|into)\b"
+    r"|\bsalary\s+credited\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_STRONG_CREDIT_RE = re.compile(
+    r"(?:"
+    r"\bcredited\s+to\b"
+    r"|\bhas\s+been\s+credited\b"
+    r"|\bis\s+credited\b"
+    r"|\bwas\s+credited\b"
+    r"|\bcredited\s+in(?:to)?\b"
+    r"|\bcredited\s+by\b"
+    r"|\brefund\s+of\b"
+    r"|\brefund\s+processed\b"
+    r"|\brefunded\b"
+    r"|\breversed\b"
+    r"|\bcashback\s+credited\b"
+    r"|\bdeposited\s+in(?:to)?\b"
+    r"|\breceived\s+in\s+your\s+account\b"
+    r"|\bsalary\s+credited\b"
+    r"|\bneft.{0,20}credit\b"
+    r"|\bimps.{0,20}credit\b"
+    r"|\bupi.{0,20}credit\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_STRONG_DEBIT_RE = re.compile(
+    r"(?:"
+    r"\bdebited\s+from\b"
+    r"|\bdebited\s+by\b"
+    r"|\bhas\s+been\s+debited\b"
+    r"|\bis\s+debited\b"
+    r"|\bwas\s+debited\b"
+    r"|\bspent\s+on\b"
+    r"|\bspent\s+(?:rs\.?|inr|₹)"
+    r"|\bcharged\s+(?:to|on)\b"
+    r"|\bwithdrawn\s+from\b"
+    r"|\bpaid\s+to\b"
+    r"|\bpaid\s+(?:rs\.?|inr|₹)"
+    r"|\bpurchase\s+of\b"
+    r"|\bauto[\s-]*debited\b"
+    r"|\bsent\s+(?:rs\.?|inr|₹)"
+    r")",
     re.IGNORECASE,
 )
 
@@ -136,13 +278,15 @@ _BANK_DETECTORS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 # Merchant extraction patterns (ordered from most specific to generic).
+# Loose bare "at ..." and "from ..." catch-alls are intentionally omitted to avoid
+# grabbing boilerplate phrases like "every step" or "the time this email was sent".
 _MERCHANT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(?:to\s+vpa|vpa)\s+([a-zA-Z0-9._\-]+@[a-zA-Z0-9._\-]+)",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:spent|charged|purchase|txn|transaction)\b.{0,80}?\bat\s+([A-Za-z0-9&'.,/\-\s]{2,60}?)"
+        r"\b(?:debited|spent|charged|purchase|txn|transaction)\b.{0,80}?\bat\s+([A-Za-z0-9&'.,/\-\s]{2,60}?)"
         r"(?:\s+(?:on|dated|for|via|using|from|avl|avail|ref|info|bal|if)\b|[.;,]|$)",
         re.IGNORECASE,
     ),
@@ -158,15 +302,28 @@ _MERCHANT_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
-        r"\bat\s+([A-Za-z0-9&'.,/\-\s]{2,50}?)"
-        r"(?:\s+(?:on|dated|for|via|using|from|avl|avail|ref|bal|if)\b|[.;,]|$)",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"\b(?:received\s+from|credited\s+by|from)\s+([A-Za-z0-9&'.,@/\-\s]{2,60}?)"
+        r"\b(?:received\s+from|credited\s+by)\s+([A-Za-z0-9&'.,@/\-\s]{2,60}?)"
         r"(?:\s+(?:on|dated|via|using|to|avl|avail|ref|upi|bal|if)\b|[.;,]|$)",
         re.IGNORECASE,
     ),
+)
+
+_BAD_MERCHANT_RE = re.compile(
+    r"(?:"
+    r"every\s+step"
+    r"|the\s+time"
+    r"|email\s+address"
+    r"|receive\s+emails"
+    r"|your\s+account"
+    r"|our\s+website"
+    r"|unsubscribe"
+    r"|no[\s-]*reply"
+    r"|this\s+email"
+    r"|this\s+message"
+    r"|click\s+here"
+    r"|^(?:india|customer|dear|here|there|below|above|home|online|your|the|a|an|rs|inr)$"
+    r")",
+    re.IGNORECASE,
 )
 
 _LONG_DIGIT_RUN_RE = re.compile(r"\d{5,}")
@@ -314,19 +471,39 @@ def detect_payment_method(text: str, bank: str | None) -> PaymentMethod:
     return "upi"
 
 
-def _detect_direction(subject: str | None, body: str) -> Direction | None:
-    # Prefer body wording first (email subjects like "CRED payment received" can say "received").
-    for text in (body, subject or ""):
+def _strip_boilerplate(text: str) -> str:
+    """Strip common footer/disclaimer clauses before direction, amount, and merchant matching."""
+    cleaned = text
+    for pattern in _BOILERPLATE_PATTERNS:
+        cleaned = pattern.sub(" ", cleaned)
+    return _WS_RE.sub(" ", cleaned).strip()
+
+
+def _detect_direction(subject: str | None, clean_body: str) -> Direction | None:
+    # Check strong explicit credit/debit phrasing first (preferring body over subject).
+    for text in (clean_body, subject or ""):
         if not text:
             continue
-        debit_match = _DEBIT_RE.search(text)
-        credit_match = _CREDIT_RE.search(text)
-        if debit_match and credit_match:
-            return "debit" if debit_match.start() <= credit_match.start() else "credit"
-        if debit_match:
-            return "debit"
+        credit_match = _STRONG_CREDIT_RE.search(text)
+        debit_match = _STRONG_DEBIT_RE.search(text)
+        if credit_match and debit_match:
+            return "credit" if credit_match.start() < debit_match.start() else "debit"
         if credit_match:
             return "credit"
+        if debit_match:
+            return "debit"
+
+    for text in (clean_body, subject or ""):
+        if not text:
+            continue
+        credit_match = _CREDIT_RE.search(text)
+        debit_match = _DEBIT_RE.search(text)
+        if credit_match and debit_match:
+            return "credit" if credit_match.start() < debit_match.start() else "debit"
+        if credit_match:
+            return "credit"
+        if debit_match:
+            return "debit"
     return None
 
 
@@ -336,12 +513,16 @@ def _clean_merchant(raw: str) -> str:
     return cleaned[:200]
 
 
+def _is_valid_merchant(candidate: str) -> bool:
+    return len(candidate) >= 2 and not _BAD_MERCHANT_RE.search(candidate)
+
+
 def _extract_merchant(body: str, subject: str | None, bank: str | None, direction: Direction) -> str:
     for pattern in _MERCHANT_PATTERNS:
         match = pattern.search(body)
         if match:
             candidate = _clean_merchant(match.group(1))
-            if len(candidate) >= 2 and candidate.lower() not in {"your", "the", "a", "an", "rs", "inr"}:
+            if _is_valid_merchant(candidate):
                 return candidate
 
     if bank == "CRED":
@@ -349,7 +530,7 @@ def _extract_merchant(body: str, subject: str | None, bank: str | None, directio
 
     if subject:
         cleaned_subj = _clean_merchant(subject)
-        if cleaned_subj and len(cleaned_subj) >= 3:
+        if len(cleaned_subj) >= 3 and _is_valid_merchant(cleaned_subj):
             return cleaned_subj[:120]
 
     return f"{bank or 'Bank'} {'credit' if direction == 'credit' else 'debit'}"
@@ -409,40 +590,38 @@ def parse_transaction_message(
     if not plain and not clean_subject:
         return None
 
-    # 1. Hard-drop security alerts FIRST (never persist, never log).
+    # 1. Hard-drop security alerts FIRST on the full raw subject+body (never persist, never log).
     if is_security_message(clean_subject, plain):
         return None
 
-    combined = f"{clean_subject or ''}\n{plain}".strip()
+    clean_body = _strip_boilerplate(plain)
+    clean_combined = f"{clean_subject or ''}\n{clean_body}".strip()
+    raw_combined = f"{clean_subject or ''}\n{plain}".strip()
 
-    # 2. Require an explicit transaction action verb (drops balance-only & promo messages).
-    if not _TXN_ACTION_RE.search(combined):
+    # 2. Require an unambiguous transaction phrase (drops vague marketing/promo emails).
+    if not _STRONG_TXN_PHRASE_RE.search(clean_combined):
         return None
 
-    # 3. Drop known non-transaction alert templates unless clearly a real debit/credit.
-    if _NOISE_RE.search(combined) and not re.search(
-        r"\b(?:has\s+been\s+(?:debited|credited)|is\s+(?:debited|credited)|spent\s+(?:rs\.?|inr|₹)|paid\s+(?:rs\.?|inr|₹))\b",
-        combined,
-        re.IGNORECASE,
-    ):
+    # 3. Drop promo/coupon/newsletter/balance-only templates unless a hard bank debit/credit phrase is present.
+    if _NOISE_RE.search(clean_combined) and not _HARD_TXN_CONFIRM_RE.search(clean_combined):
         return None
 
-    # 4. Determine direction and amount.
-    direction = _detect_direction(clean_subject, plain)
+    # 4. Determine direction and amount from cleaned text (ignoring footer disclaimers).
+    direction = _detect_direction(clean_subject, clean_body)
     if direction is None:
         return None
 
-    amount_paise = parse_inr_amount_paise(plain)
+    amount_paise = parse_inr_amount_paise(clean_body)
     if amount_paise is None and clean_subject:
         amount_paise = parse_inr_amount_paise(clean_subject)
     if amount_paise is None or amount_paise <= 0:
         return None
 
     bank = detect_bank(sender, clean_subject, plain)
-    occurred_on = parse_transaction_date(combined, fallback_date=fallback_date)
-    account_hint = extract_account_hint(combined)
-    payment_method = detect_payment_method(combined, bank)
-    merchant = _extract_merchant(plain, clean_subject, bank, direction)
+    occurred_on = parse_transaction_date(raw_combined, fallback_date=fallback_date)
+    account_hint = extract_account_hint(raw_combined)
+    payment_method = detect_payment_method(clean_combined, bank)
+    merchant = _extract_merchant(clean_body, clean_subject, bank, direction)
     confidence: Confidence = "high" if bank is not None else "medium"
     fingerprint = compute_fingerprint(
         direction=direction,

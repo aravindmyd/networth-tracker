@@ -3636,6 +3636,8 @@ export interface PendingConfirmIn {
   category_id?: number | null;
   /** Credit Card Id */
   credit_card_id?: number | null;
+  /** Direction */
+  direction?: "debit" | "credit" | null;
   /** Income Category */
   income_category?: string | null;
   /** Merchant */
@@ -3657,6 +3659,12 @@ export interface PendingConfirmOut {
   /** Income Entry Id */
   income_entry_id?: number | null;
   pending: PendingTransactionOut;
+}
+
+/** PendingIgnoreAllOut */
+export interface PendingIgnoreAllOut {
+  /** Ignored Count */
+  ignored_count: number;
 }
 
 /** PendingTransactionOut */

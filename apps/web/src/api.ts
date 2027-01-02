@@ -290,8 +290,10 @@ export type RemoteBackupStatus = OpenApi.RemoteBackupStatusOut;
 export type RemoteBackupRun = OpenApi.RemoteBackupRunOut;
 export type PendingTransaction = OpenApi.PendingTransactionOut;
 export type PendingTransactionStatus = OpenApi.PendingTransactionOut['status'];
+export type PendingTransactionDirection = OpenApi.PendingTransactionOut['direction'];
 export type PendingConfirmInput = OpenApi.PendingConfirmIn;
 export type PendingConfirmResult = OpenApi.PendingConfirmOut;
+export type PendingIgnoreAllResult = OpenApi.PendingIgnoreAllOut;
 export type IngestStatus = OpenApi.IngestStatusOut;
 export type IngestPollResult = OpenApi.IngestPollOut;
 export type ImapConfig = OpenApi.ImapConfigOut;
@@ -1370,6 +1372,10 @@ export const api = {
     }),
   ignorePendingTransaction: (pendingId: number) =>
     request<PendingTransaction>(`/ingest/pending/${pendingId}/ignore`, {
+      method: 'POST',
+    }),
+  ignoreAllPendingTransactions: () =>
+    request<PendingIgnoreAllResult>('/ingest/pending/ignore-all', {
       method: 'POST',
     }),
   ingestMessage: (payload: IngestMessageInput) =>

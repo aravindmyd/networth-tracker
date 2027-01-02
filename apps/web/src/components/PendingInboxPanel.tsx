@@ -5,6 +5,7 @@ import {
   type ExpenseCategory,
   type PendingConfirmInput,
   type PendingTransaction,
+  type PendingTransactionDirection,
   type PendingTransactionStatus,
 } from '../api';
 import { EXPENSE_PAYMENT_OPTIONS, PAYMENT_METHOD_LABELS } from '../expenses';
@@ -21,6 +22,7 @@ const STATUS_FILTER_OPTIONS: { value: FilterStatus; label: string }[] = [
 ];
 
 interface DraftState {
+  direction: PendingTransactionDirection;
   merchant: string;
   amount: string;
   occurredOn: string;
@@ -33,6 +35,7 @@ interface DraftState {
 
 function buildDraft(item: PendingTransaction, defaultOwner: string): DraftState {
   return {
+    direction: item.direction,
     merchant: item.merchant,
     amount: paiseToRupeesInput(item.amount_paise),
     occurredOn: item.occurred_on,
@@ -63,6 +66,7 @@ export function PendingInboxPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [ignoringAll, setIgnoringAll] = useState(false);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [snippetIds, setSnippetIds] = useState<Record<number, boolean>>({});
   const [drafts, setDrafts] = useState<Record<number, DraftState>>({});
@@ -135,13 +139,14 @@ export function PendingInboxPanel({
         setError('Enter a valid positive amount.');
         return;
       }
+      payload.direction = draft.direction;
       payload.merchant = trimmedMerchant;
       payload.amount_paise = parsedPaise;
       payload.occurred_on = draft.occurredOn;
       payload.owner = draft.owner || null;
       payload.payment_method = draft.paymentMethod;
       payload.note = draft.note.trim() || null;
-      if (item.direction === 'debit') {
+      if (draft.direction === 'debit') {
         payload.category_id = draft.categoryId ? Number(draft.categoryId) : null;
       } else {
         payload.income_category = draft.incomeCategory || 'other';
@@ -196,6 +201,28 @@ export function PendingInboxPanel({
     }
   }
 
+  async function handleIgnoreAll() {
+    if (ignoringAll || busyId !== null || items.length === 0) return;
+    setIgnoringAll(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.ignoreAllPendingTransactions();
+      const count = result.ignored_count;
+      setNotice(
+        `Ignored ${count} pending ${count === 1 ? 'item' : 'items'}. Raw snippets cleared.`,
+      );
+      setExpandedId(null);
+      setItems([]);
+      onPendingCountChange(0);
+      onResolved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setIgnoringAll(false);
+    }
+  }
+
   return (
     <section id="pending-inbox" className="section" aria-label="Pending transaction inbox">
       <div
@@ -219,15 +246,28 @@ export function PendingInboxPanel({
             setStatusFilter(next);
           }}
         />
-        <button
-          type="button"
-          className="btn-quiet"
-          onClick={() => void load(statusFilter)}
-          disabled={loading}
-          style={{ minHeight: '40px' }}
-        >
-          Refresh
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {statusFilter === 'pending' && items.length > 0 && (
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => void handleIgnoreAll()}
+              disabled={loading || ignoringAll || busyId !== null}
+              style={{ minHeight: '40px' }}
+            >
+              {ignoringAll ? 'Ignoring...' : 'Ignore all'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-quiet"
+            onClick={() => void load(statusFilter)}
+            disabled={loading || ignoringAll}
+            style={{ minHeight: '40px' }}
+          >
+            Refresh
+          </button>
+        </div>
       </div>
 
       {error && <ErrorNote message={error} />}
@@ -258,11 +298,12 @@ export function PendingInboxPanel({
           }}
         >
           {items.map((item) => {
-            const isCredit = item.direction === 'credit';
             const isEditing = expandedId === item.id;
             const showSnippet = Boolean(snippetIds[item.id]);
             const draft = ensureDraft(item);
-            const isBusy = busyId === item.id;
+            const effectiveDirection = isEditing ? draft.direction : item.direction;
+            const isCredit = effectiveDirection === 'credit';
+            const isBusy = busyId === item.id || ignoringAll;
 
             return (
               <article
@@ -322,6 +363,48 @@ export function PendingInboxPanel({
                     >
                       {item.merchant}
                     </div>
+
+                    {(item.subject || item.sender) && (
+                      <div
+                        className="muted"
+                        style={{
+                          fontSize: '0.82rem',
+                          marginTop: '0.18rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.1rem',
+                          minWidth: 0,
+                        }}
+                      >
+                        {item.subject && (
+                          <span
+                            title={item.subject}
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              maxWidth: '100%',
+                            }}
+                          >
+                            {item.subject}
+                          </span>
+                        )}
+                        {item.sender && (
+                          <span
+                            title={item.sender}
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              maxWidth: '100%',
+                              fontSize: '0.78rem',
+                            }}
+                          >
+                            From: {item.sender}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div
                       className="muted"
@@ -448,6 +531,20 @@ export function PendingInboxPanel({
                       gap: '0.75rem',
                     }}
                   >
+                    <label className="field">
+                      <span className="field-label">Direction</span>
+                      <select
+                        value={draft.direction}
+                        onChange={(e) =>
+                          updateDraft(item, {
+                            direction: e.target.value as PendingTransactionDirection,
+                          })
+                        }
+                      >
+                        <option value="debit">Debit (Expense)</option>
+                        <option value="credit">Credit (Income)</option>
+                      </select>
+                    </label>
                     <label className="field">
                       <span className="field-label">Merchant / label</span>
                       <input

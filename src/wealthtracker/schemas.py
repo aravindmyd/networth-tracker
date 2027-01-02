@@ -2062,6 +2062,7 @@ class PendingTransactionOut(BaseModel):
 
 
 class PendingConfirmIn(BaseModel):
+    direction: PendingTransactionDirection | None = None
     merchant: str | None = Field(default=None, min_length=1, max_length=200)
     amount_paise: int | None = Field(default=None, gt=0, le=MAX_MONEY_PAISE)
     occurred_on: date | None = None
@@ -2071,6 +2072,10 @@ class PendingConfirmIn(BaseModel):
     payment_method: str | None = Field(default=None, max_length=32)
     credit_card_id: int | None = None
     note: str | None = Field(default=None, max_length=500)
+
+
+class PendingIgnoreAllOut(BaseModel):
+    ignored_count: int
 
 
 class PendingConfirmOut(BaseModel):

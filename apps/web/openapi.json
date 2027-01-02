@@ -10528,6 +10528,21 @@
             ],
             "title": "Credit Card Id"
           },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "debit",
+                  "credit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
           "income_category": {
             "anyOf": [
               {
@@ -10637,6 +10652,19 @@
           "pending"
         ],
         "title": "PendingConfirmOut",
+        "type": "object"
+      },
+      "PendingIgnoreAllOut": {
+        "properties": {
+          "ignored_count": {
+            "title": "Ignored Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ignored_count"
+        ],
+        "title": "PendingIgnoreAllOut",
         "type": "object"
       },
       "PendingTransactionOut": {
@@ -19234,6 +19262,38 @@
           }
         },
         "summary": "List Pending Transactions",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/pending/ignore-all": {
+      "post": {
+        "description": "Ignore all pending transactions for the household and clear their raw snippets.",
+        "operationId": "ignore_all_pending_transactions_api_v1_ingest_pending_ignore_all_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingIgnoreAllOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Ignore All Pending Transactions",
         "tags": [
           "ingest"
         ]
