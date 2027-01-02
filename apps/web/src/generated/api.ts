@@ -2897,6 +2897,43 @@ export interface IngestStatusOut {
    * @default "none"
    */
   source?: "ui" | "env" | "none";
+  /** Sync Detail */
+  sync_detail?: string | null;
+  /**
+   * Sync Dropped
+   * @default 0
+   */
+  sync_dropped?: number;
+  /**
+   * Sync Duplicates
+   * @default 0
+   */
+  sync_duplicates?: number;
+  /**
+   * Sync Imported
+   * @default 0
+   */
+  sync_imported?: number;
+  /**
+   * Sync In Progress
+   * @default false
+   */
+  sync_in_progress?: boolean;
+  /**
+   * Sync Processed
+   * @default 0
+   */
+  sync_processed?: number;
+  /**
+   * Sync Stage
+   * @default "idle"
+   */
+  sync_stage?: "idle" | "connecting" | "parsing" | "done" | "error";
+  /**
+   * Sync Total
+   * @default 0
+   */
+  sync_total?: number;
 }
 
 /** InvestmentLedgerReconciliationOut */

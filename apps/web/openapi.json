@@ -8140,6 +8140,59 @@
             ],
             "title": "Source",
             "type": "string"
+          },
+          "sync_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Detail"
+          },
+          "sync_dropped": {
+            "default": 0,
+            "title": "Sync Dropped",
+            "type": "integer"
+          },
+          "sync_duplicates": {
+            "default": 0,
+            "title": "Sync Duplicates",
+            "type": "integer"
+          },
+          "sync_imported": {
+            "default": 0,
+            "title": "Sync Imported",
+            "type": "integer"
+          },
+          "sync_in_progress": {
+            "default": false,
+            "title": "Sync In Progress",
+            "type": "boolean"
+          },
+          "sync_processed": {
+            "default": 0,
+            "title": "Sync Processed",
+            "type": "integer"
+          },
+          "sync_stage": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "connecting",
+              "parsing",
+              "done",
+              "error"
+            ],
+            "title": "Sync Stage",
+            "type": "string"
+          },
+          "sync_total": {
+            "default": 0,
+            "title": "Sync Total",
+            "type": "integer"
           }
         },
         "required": [

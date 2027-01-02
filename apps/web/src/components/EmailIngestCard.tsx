@@ -93,6 +93,7 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
     [],
   );
   const [syncing, setSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<IngestStatus | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -483,11 +484,38 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
     setConfigError(null);
   }
 
+  useEffect(() => {
+    const active = syncing || Boolean(data?.sync_in_progress);
+    if (!active) {
+      setSyncProgress(null);
+      return;
+    }
+    let cancelled = false;
+    const pollStatus = () => {
+      void api
+        .ingestStatus()
+        .then((status) => {
+          if (cancelled) return;
+          setSyncProgress(status);
+        })
+        .catch(() => {
+          // Ignore transient status poll errors while sync runs.
+        });
+    };
+    pollStatus();
+    const timer = window.setInterval(pollStatus, 1200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [syncing, data?.sync_in_progress]);
+
   async function handleSyncNow() {
     if (syncing || !canSync || !data?.configured) return;
     setSyncing(true);
     setSyncError(null);
     setNotice(null);
+    setSyncProgress(null);
     try {
       const result = await api.triggerIngestPoll();
       setNotice(
@@ -499,6 +527,7 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
       reload();
     } finally {
       setSyncing(false);
+      setSyncProgress(null);
     }
   }
 
@@ -702,6 +731,73 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
 
                 {syncError && <ErrorNote message={syncError} />}
                 {notice && <Notice>{notice}</Notice>}
+
+                {(syncing || data.sync_in_progress) && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    style={{
+                      display: 'grid',
+                      gap: '0.35rem',
+                      padding: '0.6rem 0.75rem',
+                      borderRadius: 'var(--radius-sm, 8px)',
+                      border: '1px solid var(--border)',
+                      background: 'var(--bg-subtle, var(--surface))',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '0.75rem',
+                        fontSize: '0.84rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>
+                        {syncProgress?.sync_detail ||
+                          data.sync_detail ||
+                          'Connecting to mail server...'}
+                      </span>
+                      {(syncProgress?.sync_total ?? 0) > 0 && (
+                        <span className="muted fig">
+                          {syncProgress?.sync_processed ?? 0}/{syncProgress?.sync_total} ·{' '}
+                          {syncProgress?.sync_imported ?? 0} added ·{' '}
+                          {syncProgress?.sync_duplicates ?? 0} dup ·{' '}
+                          {syncProgress?.sync_dropped ?? 0} skipped
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        height: '4px',
+                        borderRadius: '999px',
+                        background: 'var(--line, var(--border))',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${
+                            (syncProgress?.sync_total ?? 0) > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    ((syncProgress?.sync_processed ?? 0) /
+                                      Math.max(1, syncProgress?.sync_total ?? 1)) *
+                                      100,
+                                  ),
+                                )
+                              : 12
+                          }%`,
+                          background: 'var(--accent)',
+                          transition: 'width 200ms ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {canSync && (
                   <div className="settings-integ-toolbar">

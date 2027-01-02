@@ -2162,6 +2162,14 @@ class IngestStatusOut(BaseModel):
     last_error: str | None = None
     last_imported_count: int = 0
     pending_count: int = 0
+    sync_in_progress: bool = False
+    sync_stage: Literal["idle", "connecting", "parsing", "done", "error"] = "idle"
+    sync_total: int = 0
+    sync_processed: int = 0
+    sync_imported: int = 0
+    sync_duplicates: int = 0
+    sync_dropped: int = 0
+    sync_detail: str | None = None
 
 
 class ImapConfigOut(BaseModel):

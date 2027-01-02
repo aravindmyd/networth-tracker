@@ -222,18 +222,43 @@ def read_ingest_status_record(settings: Settings) -> dict[str, Any]:
 def write_ingest_status_record(
     settings: Settings,
     *,
-    last_status: Literal["ok", "error", "never"],
+    last_status: Literal["ok", "error", "never"] | None = None,
     last_error: str | None = None,
-    last_imported_count: int = 0,
+    last_imported_count: int | None = None,
     last_poll_at: datetime | None = None,
+    sync_in_progress: bool = False,
+    sync_stage: Literal["idle", "connecting", "parsing", "done", "error"] = "idle",
+    sync_total: int = 0,
+    sync_processed: int = 0,
+    sync_imported: int = 0,
+    sync_duplicates: int = 0,
+    sync_dropped: int = 0,
+    sync_detail: str | None = None,
 ) -> None:
     path = _status_file_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
+    prev = read_ingest_status_record(settings)
     payload = {
-        "last_poll_at": (last_poll_at or datetime.now(UTC)).isoformat(),
-        "last_status": last_status,
-        "last_error": last_error,
-        "last_imported_count": int(last_imported_count),
+        "last_poll_at": (
+            last_poll_at.isoformat()
+            if last_poll_at is not None
+            else prev.get("last_poll_at")
+        ),
+        "last_status": last_status if last_status is not None else prev.get("last_status", "never"),
+        "last_error": last_error if last_status is not None else prev.get("last_error"),
+        "last_imported_count": (
+            int(last_imported_count)
+            if last_imported_count is not None
+            else int(prev.get("last_imported_count") or 0)
+        ),
+        "sync_in_progress": bool(sync_in_progress),
+        "sync_stage": sync_stage,
+        "sync_total": int(sync_total),
+        "sync_processed": int(sync_processed),
+        "sync_imported": int(sync_imported),
+        "sync_duplicates": int(sync_duplicates),
+        "sync_dropped": int(sync_dropped),
+        "sync_detail": sync_detail,
     }
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".imap_status_")
     try:
@@ -265,6 +290,10 @@ def get_ingest_status(
     last_error = record.get("last_error") if isinstance(record.get("last_error"), str) else None
     last_imported = record.get("last_imported_count")
     last_imported_count = int(last_imported) if isinstance(last_imported, int) else 0
+    raw_stage = record.get("sync_stage")
+    sync_stage: Literal["idle", "connecting", "parsing", "done", "error"] = (
+        raw_stage if raw_stage in {"idle", "connecting", "parsing", "done", "error"} else "idle"
+    )
     return IngestStatusOut(
         configured=cfg.configured,
         enabled=cfg.enabled,
@@ -276,6 +305,16 @@ def get_ingest_status(
         last_error=last_error,
         last_imported_count=last_imported_count,
         pending_count=pending_count,
+        sync_in_progress=bool(record.get("sync_in_progress", False)),
+        sync_stage=sync_stage,
+        sync_total=int(record.get("sync_total") or 0),
+        sync_processed=int(record.get("sync_processed") or 0),
+        sync_imported=int(record.get("sync_imported") or 0),
+        sync_duplicates=int(record.get("sync_duplicates") or 0),
+        sync_dropped=int(record.get("sync_dropped") or 0),
+        sync_detail=(
+            record.get("sync_detail") if isinstance(record.get("sync_detail"), str) else None
+        ),
     )
 
 
@@ -800,6 +839,12 @@ async def poll_household_imap(
         raise ImapIngestError("IMAP email ingest is not configured", status_code=400)
 
     now = datetime.now(UTC)
+    write_ingest_status_record(
+        settings,
+        sync_in_progress=True,
+        sync_stage="connecting",
+        sync_detail="Connecting to mail server (read-only)...",
+    )
     try:
         messages = await asyncio.to_thread(_fetch_messages_readonly, resolved)
     except ImapIngestError as exc:
@@ -810,6 +855,9 @@ async def poll_household_imap(
             last_error=safe_err,
             last_imported_count=0,
             last_poll_at=now,
+            sync_in_progress=False,
+            sync_stage="error",
+            sync_detail=safe_err,
         )
         raise ImapIngestError(safe_err, status_code=exc.status_code) from None
     except Exception as exc:  # noqa: BLE001
@@ -820,15 +868,40 @@ async def poll_household_imap(
             last_error=safe_err,
             last_imported_count=0,
             last_poll_at=now,
+            sync_in_progress=False,
+            sync_stage="error",
+            sync_detail=safe_err,
         )
         logger.warning("IMAP poll failed (%s)", type(exc).__name__)
         raise ImapIngestError(safe_err, status_code=502) from None
 
     slm_config = await resolve_slm_settings(session, household_id, settings)
+    slm_active = bool(slm_config.enabled and slm_config.configured)
+    total_messages = len(messages)
     imported_count = 0
     duplicate_count = 0
     dropped_count = 0
-    for msg in messages:
+    detail_suffix = " (SLM enabled)" if slm_active else ""
+    write_ingest_status_record(
+        settings,
+        sync_in_progress=True,
+        sync_stage="parsing",
+        sync_total=total_messages,
+        sync_processed=0,
+        sync_detail=f"Checking 0 of {total_messages} email(s){detail_suffix}...",
+    )
+    for idx, msg in enumerate(messages, start=1):
+        write_ingest_status_record(
+            settings,
+            sync_in_progress=True,
+            sync_stage="parsing",
+            sync_total=total_messages,
+            sync_processed=idx - 1,
+            sync_imported=imported_count,
+            sync_duplicates=duplicate_count,
+            sync_dropped=dropped_count,
+            sync_detail=f"Checking {idx} of {total_messages} email(s){detail_suffix}...",
+        )
         _, created, dropped = await ingest_message_text(
             session,
             household_id,
@@ -856,6 +929,14 @@ async def poll_household_imap(
         last_error=None,
         last_imported_count=imported_count,
         last_poll_at=now,
+        sync_in_progress=False,
+        sync_stage="done",
+        sync_total=total_messages,
+        sync_processed=total_messages,
+        sync_imported=imported_count,
+        sync_duplicates=duplicate_count,
+        sync_dropped=dropped_count,
+        sync_detail=None,
     )
     return IngestPollOut(
         scanned=len(messages),
