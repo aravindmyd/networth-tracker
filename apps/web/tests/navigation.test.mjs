@@ -69,7 +69,7 @@ test('sidebar navigation groups Home, Wealth, Spending, Records and Household li
   );
   const labels = (id) =>
     NAV_GROUPS.find((group) => group.id === id).items.map((item) => item.label);
-  assert.deepEqual(labels('home'), ['Dashboard']);
+  assert.deepEqual(labels('home'), ['Dashboard', 'Analytics']);
   assert.deepEqual(labels('wealth'), ['Assets', 'Loans', 'Insurance', 'Businesses', 'Goals']);
   assert.deepEqual(labels('spending'), ['Expenses', 'Credit cards']);
   assert.deepEqual(labels('records'), ['History', 'Activity', 'Notifications']);

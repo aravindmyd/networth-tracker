@@ -7,6 +7,7 @@ import { OfflineNotice } from './components/OfflineNotice';
 import { UpdateBanner } from './components/UpdateBanner';
 import { OwnerFilterProvider } from './ownerFilter';
 import AcceptInvitePage from './pages/AcceptInvite';
+import AnalyticsPage from './pages/Analytics';
 import AssetDetailPage from './pages/AssetDetail';
 import AssetsPage from './pages/Assets';
 import BusinessDetailPage from './pages/BusinessDetail';
@@ -93,6 +94,7 @@ export default function App() {
                 }
               >
                 <Route path="/" element={<DashboardPage />} />
+                <Route path="/analytics" element={<AnalyticsPage />} />
                 <Route path="/assets" element={<AssetsPage />} />
                 <Route path="/assets/:id" element={<AssetDetailPage />} />
                 <Route path="/loans" element={<LoansPage />} />

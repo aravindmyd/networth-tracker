@@ -64,6 +64,17 @@ export function IconDashboard(props: IconProps) {
   );
 }
 
+export function IconAnalytics(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 20h16" />
+      <rect x="6" y="11" width="3" height="6" rx="0.8" />
+      <rect x="10.5" y="6" width="3" height="11" rx="0.8" />
+      <rect x="15" y="9" width="3" height="8" rx="0.8" />
+    </IconBase>
+  );
+}
+
 export function IconAssets(props: IconProps) {
   return (
     <IconBase {...props}>

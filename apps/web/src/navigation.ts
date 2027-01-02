@@ -1,5 +1,6 @@
 export type NavIconKey =
   | 'dashboard'
+  | 'analytics'
   | 'assets'
   | 'loans'
   | 'insurance'
@@ -30,7 +31,10 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     id: 'home',
     label: 'Home',
-    items: [{ to: '/', label: 'Dashboard', icon: 'dashboard' }],
+    items: [
+      { to: '/', label: 'Dashboard', icon: 'dashboard' },
+      { to: '/analytics', label: 'Analytics', icon: 'analytics' },
+    ],
   },
   {
     id: 'wealth',
