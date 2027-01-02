@@ -809,6 +809,18 @@ async def test_imap_poll_skips_credit_emails(session):
             "CRED payment received",
             "Payment of Rs. 25,000.00 paid towards HDFC Credit Card ending 1234 via CRED on 02-01-2027.",
         ),
+        (
+            "alerts@hdfcbank.bank.in",
+            "You have done a UPI txn. Check details!",
+            "Rs.1611.00 is debited from your account ending 6672 "
+            "towards VPA cred.club@axisb (CRED Club) on 30-12-26.",
+        ),
+        (
+            "alerts@hdfcbank.bank.in",
+            "You have done a UPI txn. Check details!",
+            "Rs.571.00 is debited from your account ending 6672 "
+            "towards VPA *****club@axisb (CRED Club) on 30-12-26.",
+        ),
     ],
 )
 def test_credit_card_bill_payments_are_dropped(sender: str, subject: str, body: str):
