@@ -1,8 +1,20 @@
 import { useState, type FormEvent } from 'react';
-import { api, errorMessage, type ImapConfig, type IngestStatus } from '../api';
+import { api, errorMessage, type ImapConfig, type IngestStatus, type SlmConfig } from '../api';
 import { formatDateTime } from '../format';
 import { useApi } from '../useApi';
 import { ErrorNote, Loading, Notice } from './ui';
+
+type SlmPreset = {
+  id: 'sidecar' | 'host' | 'custom';
+  label: string;
+  baseUrl: string;
+};
+
+const SLM_PRESETS: SlmPreset[] = [
+  { id: 'sidecar', label: 'Ollama (sidecar)', baseUrl: 'http://ollama:11434/v1' },
+  { id: 'host', label: 'Ollama (host)', baseUrl: 'http://host.docker.internal:11434/v1' },
+  { id: 'custom', label: 'Custom', baseUrl: '' },
+];
 
 type ProviderPreset = {
   id: 'gmail' | 'fastmail' | 'outlook' | 'custom';
@@ -65,6 +77,123 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
   const [lookbackDays, setLookbackDays] = useState('7');
   const [senderAllowlist, setSenderAllowlist] = useState('');
   const [enabled, setEnabled] = useState(true);
+
+  const [slmOpen, setSlmOpen] = useState(false);
+  const [slmLoading, setSlmLoading] = useState(false);
+  const [slmError, setSlmError] = useState<string | null>(null);
+  const [slmNotice, setSlmNotice] = useState<string | null>(null);
+  const [slmSaving, setSlmSaving] = useState(false);
+  const [slmTesting, setSlmTesting] = useState(false);
+  const [slmClearing, setSlmClearing] = useState(false);
+  const [slmSource, setSlmSource] = useState<SlmConfig['source']>('none');
+  const [slmHasApiKey, setSlmHasApiKey] = useState(false);
+  const [slmBaseUrl, setSlmBaseUrl] = useState('http://ollama:11434/v1');
+  const [slmModel, setSlmModel] = useState('qwen2.5:1.5b');
+  const [slmApiKey, setSlmApiKey] = useState('');
+  const [slmTimeout, setSlmTimeout] = useState('15');
+  const [slmEnabled, setSlmEnabled] = useState(false);
+
+  function applySlmToForm(cfg: SlmConfig) {
+    setSlmSource(cfg.source ?? 'none');
+    setSlmHasApiKey(Boolean(cfg.has_api_key));
+    setSlmBaseUrl(cfg.base_url ?? 'http://ollama:11434/v1');
+    setSlmModel(cfg.model || 'qwen2.5:1.5b');
+    setSlmApiKey('');
+    setSlmTimeout(String(cfg.timeout_seconds ?? 15));
+    setSlmEnabled(Boolean(cfg.enabled));
+  }
+
+  async function toggleSlmForm() {
+    if (slmOpen) {
+      setSlmOpen(false);
+      return;
+    }
+    setSlmOpen(true);
+    setSlmError(null);
+    setSlmNotice(null);
+    setSlmLoading(true);
+    try {
+      const cfg = await api.slmConfig();
+      applySlmToForm(cfg);
+    } catch (err) {
+      setSlmError(errorMessage(err));
+    } finally {
+      setSlmLoading(false);
+    }
+  }
+
+  async function handleTestSlm() {
+    if (slmTesting) return;
+    setSlmTesting(true);
+    setSlmError(null);
+    setSlmNotice(null);
+    try {
+      const parsedTimeout = Number.parseFloat(slmTimeout);
+      const result = await api.testSlmConfig({
+        base_url: slmBaseUrl.trim() || undefined,
+        model: slmModel.trim() || undefined,
+        api_key: slmApiKey.trim() || undefined,
+        timeout_seconds: Number.isFinite(parsedTimeout) ? parsedTimeout : undefined,
+      });
+      if (result.ok && result.sample_parsed) {
+        const s = result.sample_parsed;
+        const rupees = (s.amount_paise / 100).toFixed(2);
+        setSlmNotice(
+          `Model test succeeded in ${result.latency_ms ?? 0} ms. Parsed ${s.direction} of Rs. ${rupees} at ${s.merchant}.`,
+        );
+      } else {
+        setSlmError(result.error || 'Model test failed.');
+      }
+    } catch (err) {
+      setSlmError(errorMessage(err));
+    } finally {
+      setSlmTesting(false);
+    }
+  }
+
+  async function handleSaveSlm(event: FormEvent) {
+    event.preventDefault();
+    if (slmSaving) return;
+    setSlmSaving(true);
+    setSlmError(null);
+    setSlmNotice(null);
+    try {
+      const parsedTimeout = Number.parseFloat(slmTimeout);
+      const updated = await api.saveSlmConfig({
+        enabled: slmEnabled,
+        base_url: slmBaseUrl.trim(),
+        model: slmModel.trim() || 'qwen2.5:1.5b',
+        api_key: slmApiKey.trim() ? slmApiKey.trim() : null,
+        timeout_seconds: Number.isFinite(parsedTimeout) ? parsedTimeout : 15,
+      });
+      applySlmToForm(updated);
+      setSlmNotice('Local SLM parser settings saved.');
+    } catch (err) {
+      setSlmError(errorMessage(err));
+    } finally {
+      setSlmSaving(false);
+    }
+  }
+
+  async function handleClearSlm() {
+    if (slmClearing || slmSource !== 'ui') return;
+    setSlmClearing(true);
+    setSlmError(null);
+    setSlmNotice(null);
+    try {
+      const fallback = await api.deleteSlmConfig();
+      applySlmToForm(fallback);
+      setSlmNotice(
+        fallback.source === 'env'
+          ? 'Saved SLM settings cleared. Falling back to .env configuration.'
+          : 'Saved SLM settings cleared.',
+      );
+    } catch (err) {
+      setSlmError(errorMessage(err));
+    } finally {
+      setSlmClearing(false);
+    }
+  }
 
   function applyConfigToForm(cfg: ImapConfig) {
     setConfigSource(cfg.source);
@@ -488,6 +617,183 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
                     )}
                   </div>
                 </form>
+              )}
+            </div>
+          )}
+
+          {canSync && (
+            <div style={{ marginTop: '1rem', paddingTop: '0.9rem', borderTop: '1px solid var(--border)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <strong>Optional local SLM parser</strong>
+                  <p className="muted" style={{ margin: '0.2rem 0 0', fontSize: '0.88em' }}>
+                    Fallback for unusual bank formats using Ollama or an OpenAI-compatible
+                    endpoint. OTP and security alerts never leave memory.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={toggleSlmForm}
+                  style={{ minHeight: '40px' }}
+                >
+                  {slmOpen ? 'Hide SLM settings' : 'Configure SLM'}
+                </button>
+              </div>
+
+              {slmOpen && (
+                <div style={{ marginTop: '0.9rem' }}>
+                  {slmLoading && <Loading label="Loading SLM configuration..." />}
+                  {!slmLoading && (
+                    <form onSubmit={handleSaveSlm} noValidate>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          flexWrap: 'wrap',
+                          marginBottom: '0.9rem',
+                        }}
+                      >
+                        <span className="muted" style={{ fontSize: '0.88em' }}>
+                          Endpoint preset:
+                        </span>
+                        {SLM_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={
+                              preset.baseUrl && slmBaseUrl === preset.baseUrl
+                                ? 'btn btn-secondary'
+                                : 'btn btn-ghost'
+                            }
+                            onClick={() => {
+                              setSlmBaseUrl(preset.baseUrl);
+                              setSlmError(null);
+                            }}
+                            style={{ minHeight: '40px', padding: '0 0.85rem' }}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="form-grid">
+                        <label className="field">
+                          <span className="field-label">Base URL</span>
+                          <input
+                            className="input"
+                            type="url"
+                            value={slmBaseUrl}
+                            onChange={(e) => setSlmBaseUrl(e.target.value)}
+                            placeholder="http://ollama:11434/v1"
+                            required
+                            style={{ minHeight: '40px' }}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">Model</span>
+                          <input
+                            className="input"
+                            type="text"
+                            value={slmModel}
+                            onChange={(e) => setSlmModel(e.target.value)}
+                            placeholder="qwen2.5:1.5b"
+                            required
+                            style={{ minHeight: '40px' }}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">API key (optional)</span>
+                          <input
+                            className="input"
+                            type="password"
+                            autoComplete="new-password"
+                            value={slmApiKey}
+                            onChange={(e) => setSlmApiKey(e.target.value)}
+                            placeholder={
+                              slmHasApiKey ? 'Saved (leave blank to keep)' : 'Optional bearer token'
+                            }
+                            style={{ minHeight: '40px' }}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">Timeout (seconds)</span>
+                          <input
+                            className="input fig"
+                            type="number"
+                            min={2}
+                            max={60}
+                            step={1}
+                            value={slmTimeout}
+                            onChange={(e) => setSlmTimeout(e.target.value)}
+                            style={{ minHeight: '40px' }}
+                          />
+                        </label>
+                      </div>
+
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          marginTop: '0.75rem',
+                          minHeight: '40px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={slmEnabled}
+                          onChange={(e) => setSlmEnabled(e.target.checked)}
+                        />
+                        <span>Enable SLM fallback when regex does not match</span>
+                      </label>
+
+                      {slmError && <ErrorNote message={slmError} />}
+                      {slmNotice && <Notice>{slmNotice}</Notice>}
+
+                      <div className="form-actions" style={{ marginTop: '0.9rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={handleTestSlm}
+                          disabled={slmTesting}
+                          style={{ minHeight: '40px' }}
+                        >
+                          {slmTesting ? 'Testing...' : 'Test model'}
+                        </button>
+                        <button
+                          type="submit"
+                          className="btn"
+                          disabled={slmSaving}
+                          style={{ minHeight: '40px' }}
+                        >
+                          {slmSaving ? 'Saving...' : 'Save SLM settings'}
+                        </button>
+                        {slmSource === 'ui' && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            onClick={handleClearSlm}
+                            disabled={slmClearing}
+                            style={{ minHeight: '40px' }}
+                          >
+                            {slmClearing ? 'Clearing...' : 'Clear'}
+                          </button>
+                        )}
+                      </div>
+                    </form>
+                  )}
+                </div>
               )}
             </div>
           )}

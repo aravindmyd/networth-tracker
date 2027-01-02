@@ -16,9 +16,9 @@ from wealthtracker.api.deps import (
     get_current_user,
     get_session,
 )
-from wealthtracker.auth.secrets import encrypt_imap_password
+from wealthtracker.auth.secrets import encrypt_imap_password, encrypt_slm_api_key
 from wealthtracker.config import Settings
-from wealthtracker.models import ImapConfig, PendingTransaction, User
+from wealthtracker.models import ImapConfig, PendingTransaction, SlmConfig, User
 from wealthtracker.schemas import (
     ImapConfigOut,
     ImapConfigUpsert,
@@ -33,10 +33,15 @@ from wealthtracker.schemas import (
     PendingIgnoreAllOut,
     PendingTransactionOut,
     PendingTransactionStatus,
+    SlmConfigOut,
+    SlmConfigUpsert,
+    SlmTestIn,
+    SlmTestOut,
 )
 from wealthtracker.services import expenses as expenses_service
 from wealthtracker.services import imap_poller as imap_poller_service
 from wealthtracker.services import income as income_service
+from wealthtracker.services import slm_parser as slm_parser_service
 from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
 
 router = APIRouter(prefix="/api/v1/ingest", tags=["ingest"])
@@ -187,6 +192,122 @@ async def test_imap_config(
         sender_allowlist=saved.sender_allowlist,
     )
     return await imap_poller_service.test_imap_connection(candidate)
+
+
+@router.get("/slm/config", response_model=SlmConfigOut)
+async def get_slm_config(
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> SlmConfigOut:
+    """Return effective local SLM parser configuration (owner-only, API key never returned)."""
+    settings = Settings()
+    resolved = await slm_parser_service.resolve_slm_settings(
+        session, user.household_id, settings
+    )
+    return resolved.to_public_out()
+
+
+@router.put("/slm/config", response_model=SlmConfigOut)
+async def save_slm_config(
+    payload: SlmConfigUpsert,
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> SlmConfigOut:
+    """Create or update household optional local SLM config (API key Fernet-encrypted)."""
+    settings = Settings()
+    try:
+        base_url = slm_parser_service.validate_slm_base_url(payload.base_url)
+    except ValueError as exc:
+        raise DomainError(str(exc)) from exc
+    model = payload.model.strip() or "qwen2.5:1.5b"
+    submitted_key = payload.api_key.strip() if payload.api_key is not None else ""
+
+    row = await session.scalar(
+        select(SlmConfig).where(SlmConfig.household_id == user.household_id)
+    )
+    if row is None:
+        row = SlmConfig(
+            household_id=user.household_id,
+            enabled=payload.enabled,
+            base_url=base_url,
+            model=model,
+            api_key_enc=(
+                encrypt_slm_api_key(submitted_key, settings.secret_key)
+                if submitted_key
+                else None
+            ),
+            timeout_seconds=float(payload.timeout_seconds),
+            updated_at=datetime.now(UTC),
+        )
+        session.add(row)
+    else:
+        row.enabled = payload.enabled
+        row.base_url = base_url
+        row.model = model
+        if submitted_key:
+            row.api_key_enc = encrypt_slm_api_key(submitted_key, settings.secret_key)
+        row.timeout_seconds = float(payload.timeout_seconds)
+        row.updated_at = datetime.now(UTC)
+
+    await session.commit()
+    resolved = await slm_parser_service.resolve_slm_settings(
+        session, user.household_id, settings
+    )
+    return resolved.to_public_out()
+
+
+@router.delete("/slm/config", response_model=SlmConfigOut)
+async def delete_slm_config(
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> SlmConfigOut:
+    """Remove saved UI SLM configuration (falls back to .env if configured)."""
+    settings = Settings()
+    row = await session.scalar(
+        select(SlmConfig).where(SlmConfig.household_id == user.household_id)
+    )
+    if row is not None:
+        await session.delete(row)
+        await session.commit()
+    resolved = await slm_parser_service.resolve_slm_settings(
+        session, user.household_id, settings
+    )
+    return resolved.to_public_out()
+
+
+@router.post("/slm/test", response_model=SlmTestOut)
+async def test_slm_config(
+    payload: SlmTestIn | None = None,
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> SlmTestOut:
+    """Send a synthetic HDFC alert to the supplied or saved SLM endpoint."""
+    settings = Settings()
+    saved = await slm_parser_service.resolve_slm_settings(
+        session, user.household_id, settings
+    )
+    body = payload or SlmTestIn()
+    base_url = (
+        body.base_url.strip() if body.base_url and body.base_url.strip() else saved.base_url
+    )
+    model = body.model.strip() if body.model and body.model.strip() else saved.model
+    api_key = (
+        body.api_key.strip() if body.api_key and body.api_key.strip() else saved.api_key
+    )
+    timeout_seconds = (
+        float(body.timeout_seconds)
+        if body.timeout_seconds is not None
+        else saved.timeout_seconds
+    )
+    candidate = slm_parser_service.ResolvedSlmConfig(
+        source=saved.source,
+        enabled=True,
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        timeout_seconds=timeout_seconds,
+    )
+    return await slm_parser_service.test_slm_connection(candidate)
 
 
 @router.post("/poll", response_model=IngestPollOut)
@@ -384,6 +505,10 @@ async def ingest_message_webhook(
             detail="Invalid ingest message payload",
         ) from exc
 
+    settings = Settings()
+    slm_config = await slm_parser_service.resolve_slm_settings(
+        session, household_id, settings
+    )
     row, created, dropped = await imap_poller_service.ingest_message_text(
         session,
         household_id,
@@ -393,6 +518,7 @@ async def ingest_message_webhook(
         sender=payload.sender,
         is_html=payload.is_html,
         fallback_date=payload.received_on,
+        slm_config=slm_config,
     )
     if dropped:
         return IngestMessageOut(status="dropped", pending=None)

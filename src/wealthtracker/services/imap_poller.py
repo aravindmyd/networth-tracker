@@ -22,6 +22,7 @@ from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from cryptography.fernet import InvalidToken
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -38,7 +39,17 @@ from wealthtracker.schemas import (
     IngestStatusOut,
 )
 from wealthtracker.services.errors import DomainError
-from wealthtracker.services.ingest_parser import parse_transaction_message
+from wealthtracker.services.ingest_parser import (
+    html_to_text,
+    is_security_message,
+    parse_transaction_message,
+)
+from wealthtracker.services.slm_parser import (
+    ResolvedSlmConfig,
+    is_obvious_promo_or_noise,
+    parse_with_slm,
+    resolve_slm_settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -481,21 +492,57 @@ async def ingest_message_text(
     is_html: bool = False,
     fallback_date: date | None = None,
     commit: bool = True,
+    slm_config: ResolvedSlmConfig | None = None,
+    slm_transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[PendingTransaction | None, bool, bool]:
     """Parse, filter, deduplicate and insert a single message into pending_transactions.
+
+    3-stage hybrid pipeline:
+    1. Hard-drop security filter (OTP/PIN/CVV/password/login) runs FIRST in memory.
+    2. Fast deterministic regex parser runs locally (0 ms, no external call).
+    3. Optional local SLM fallback runs ONLY when regex misses, SLM is enabled &
+       configured, and the message is not obvious spam/promo/unsubscribe noise.
 
     Returns ``(row, created, dropped)``.
     - If hard-dropped (OTP/PIN/CVV/noise/unparsed): ``(None, False, True)``.
     - If duplicate fingerprint already exists: ``(existing_or_none, False, False)``.
     - If inserted: ``(row, True, False)``.
     """
+    plain = html_to_text(body) if is_html else " ".join((body or "").split()).strip()
+    clean_subject = " ".join((subject or "").split()).strip() or None
+    if not plain and not clean_subject:
+        return None, False, True
+
+    # Stage 1: Hard-drop security filter FIRST in memory (NEVER sent to any SLM).
+    if is_security_message(clean_subject, plain):
+        return None, False, True
+
+    # Stage 2: Fast deterministic regex parser.
     parsed = parse_transaction_message(
-        body=body,
-        subject=subject,
+        body=plain,
+        subject=clean_subject,
         sender=sender,
-        is_html=is_html,
+        is_html=False,
         fallback_date=fallback_date,
     )
+
+    # Stage 3: Optional local SLM fallback only on regex miss + non-promo noise.
+    if (
+        parsed is None
+        and slm_config is not None
+        and slm_config.enabled
+        and slm_config.configured
+        and not is_obvious_promo_or_noise(clean_subject, plain)
+    ):
+        parsed = await parse_with_slm(
+            slm_config,
+            plain_body=plain,
+            subject=clean_subject,
+            sender=sender,
+            fallback_date=fallback_date,
+            transport=slm_transport,
+        )
+
     if parsed is None:
         return None, False, True
 
@@ -593,6 +640,7 @@ async def poll_household_imap(
         logger.warning("IMAP poll failed (%s)", type(exc).__name__)
         raise ImapIngestError(safe_err, status_code=502) from None
 
+    slm_config = await resolve_slm_settings(session, household_id, settings)
     imported_count = 0
     duplicate_count = 0
     dropped_count = 0
@@ -607,6 +655,7 @@ async def poll_household_imap(
             is_html=msg.is_html,
             fallback_date=msg.received_on,
             commit=False,
+            slm_config=slm_config,
         )
         if dropped:
             dropped_count += 1

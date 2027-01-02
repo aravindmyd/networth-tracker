@@ -76,6 +76,11 @@ x-app-env: &app-env
   WT_EMAIL_FROM: ${WT_EMAIL_FROM:-wealth@example.com}
   WT_EMAIL_API_URL: ${WT_EMAIL_API_URL:-https://api.resend.com/emails}
   WT_EMAIL_API_KEY: ${WT_EMAIL_API_KEY:-}
+  WT_SLM_ENABLED: ${WT_SLM_ENABLED:-false}
+  WT_SLM_BASE_URL: ${WT_SLM_BASE_URL:-}
+  WT_SLM_MODEL: ${WT_SLM_MODEL:-qwen2.5:1.5b}
+  WT_SLM_API_KEY: ${WT_SLM_API_KEY:-}
+  WT_SLM_TIMEOUT_SECONDS: ${WT_SLM_TIMEOUT_SECONDS:-15}
   WT_RUN_MIGRATIONS: "true"
   # Trust X-Forwarded-* only from loopback or Docker's default bridge range (never "*"),
   # so uvicorn walks X-Forwarded-For right-to-left instead of trusting client-supplied values.
@@ -183,8 +188,18 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
+  # Optional local SLM sidecar for bank alert parsing (opt-in via: docker compose --profile slm up -d).
+  # Internal network only: no host port is exposed by default.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["slm"]
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+
 volumes:
   wealthtracker_pgdata:
   wealthtracker_uploads:
   caddy_data:
   caddy_config:
+  ollama_data:

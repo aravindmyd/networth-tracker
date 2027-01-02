@@ -300,6 +300,10 @@ export type ImapConfig = OpenApi.ImapConfigOut;
 export type ImapConfigInput = OpenApi.ImapConfigUpsert;
 export type ImapTestInput = OpenApi.ImapTestIn;
 export type ImapTestResult = OpenApi.ImapTestOut;
+export type SlmConfig = OpenApi.SlmConfigOut;
+export type SlmConfigInput = OpenApi.SlmConfigUpsert;
+export type SlmTestInput = OpenApi.SlmTestIn;
+export type SlmTestResult = OpenApi.SlmTestOut;
 export type IngestMessageInput = {
   source?: 'email' | 'sms';
   sender?: string | null;
@@ -1362,6 +1366,12 @@ export const api = {
   deleteIngestConfig: () => request<ImapConfig>('/ingest/config', { method: 'DELETE' }),
   testIngestConfig: (payload: ImapTestInput = {}) =>
     request<ImapTestResult>('/ingest/config/test', { method: 'POST', body: payload }),
+  slmConfig: () => request<SlmConfig>('/ingest/slm/config'),
+  saveSlmConfig: (payload: SlmConfigInput) =>
+    request<SlmConfig>('/ingest/slm/config', { method: 'PUT', body: payload }),
+  deleteSlmConfig: () => request<SlmConfig>('/ingest/slm/config', { method: 'DELETE' }),
+  testSlmConfig: (payload: SlmTestInput = {}) =>
+    request<SlmTestResult>('/ingest/slm/test', { method: 'POST', body: payload }),
   triggerIngestPoll: () => request<IngestPollResult>('/ingest/poll', { method: 'POST' }),
   listPendingTransactions: (status: PendingTransactionStatus | 'all' = 'pending') =>
     request<PendingTransaction[]>(`/ingest/pending?status=${encodeURIComponent(status)}`),

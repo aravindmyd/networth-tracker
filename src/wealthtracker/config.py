@@ -747,6 +747,53 @@ class Settings(BaseSettings):
             if entry.strip()
         )
 
+    # Optional local SLM sidecar fallback for bank alert parsing (issue #496).
+    # Disabled by default; API keys are SecretStr/masked and never logged or returned.
+    slm_enabled: bool = False
+    slm_base_url: str | None = None
+    slm_model: str = "qwen2.5:1.5b"
+    slm_api_key: SecretStr | None = Field(default=None, repr=False)
+    slm_timeout_seconds: float = Field(default=15.0, ge=2.0, le=60.0)
+
+    @field_validator("slm_base_url", mode="before")
+    @classmethod
+    def _normalise_slm_base_url(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("WT_SLM_BASE_URL must be an http(s) URL")
+        raw = value.strip()
+        if not raw:
+            return None
+        return validate_outbound_url(raw, name="WT_SLM_BASE_URL").rstrip("/")
+
+    @field_validator("slm_model", mode="before")
+    @classmethod
+    def _normalise_slm_model(cls, value: Any) -> str:
+        if value is None:
+            return "qwen2.5:1.5b"
+        if not isinstance(value, str):
+            raise ValueError("WT_SLM_MODEL must be a string")
+        raw = value.strip()
+        return raw or "qwen2.5:1.5b"
+
+    @field_validator("slm_api_key", mode="before")
+    @classmethod
+    def _normalise_slm_api_key(cls, value: Any) -> SecretStr | None:
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            raw = value.get_secret_value().strip()
+        elif isinstance(value, str):
+            raw = value.strip()
+        else:
+            raise ValueError("WT_SLM_API_KEY must be a string")
+        return SecretStr(raw) if raw else None
+
+    @property
+    def slm_configured(self) -> bool:
+        return bool(self.slm_base_url and self.slm_model)
+
     mcp_read_scope: str = "wealth:read"
     mcp_write_scope: str = "wealth:write"
 
