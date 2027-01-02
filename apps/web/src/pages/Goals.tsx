@@ -34,11 +34,18 @@ import {
 } from '../components/ui';
 import { focusInvalidField, invalidFieldProps, type FieldErrors } from '../formErrors';
 import {
+  currentMonthKolkata,
   formatInrSummary,
   formatShortDate,
   paiseToRupeesInput,
   rupeesToPaise,
 } from '../format';
+import {
+  buildCashflowTrend,
+  computeEmergencyRunway,
+  liquidAssetsTotalPaise,
+  recentMonthKeys,
+} from '../analytics';
 import {
   goalLinkLabel,
   goalPaceView,
@@ -118,7 +125,49 @@ export default function GoalsPage() {
     [scope.owner, scope.viewId],
   );
   const { data: assets } = useApi(() => api.listAssets('active'), []);
+  const runwayMonths = useMemo(() => recentMonthKeys(currentMonthKolkata(), 6), []);
+  const { data: runwaySummaryRows } = useApi(
+    () =>
+      runwayMonths.length > 0
+        ? Promise.all(
+            runwayMonths.map((m) =>
+              api
+                .moneyFlowSummary({
+                  month: m,
+                  owner: scope.owner,
+                  viewId: scope.viewId,
+                })
+                .then((row) => ({ month: m, spentPaise: row.spent_paise }))
+                .catch(() => null),
+            ),
+          )
+        : Promise.resolve(null),
+    [runwayMonths, scope.owner, scope.viewId],
+  );
   const activeAssets = assets ?? [];
+  const liquidAssetsPaise = useMemo(
+    () => liquidAssetsTotalPaise(activeAssets),
+    [activeAssets],
+  );
+  const emergencyRunway = useMemo(() => {
+    const expenseByMonth: Record<string, number> = {};
+    for (const row of runwaySummaryRows ?? []) {
+      if (row) expenseByMonth[row.month] = row.spentPaise;
+    }
+    const trend = buildCashflowTrend(runwayMonths, {}, expenseByMonth);
+    return {
+      ...computeEmergencyRunway(liquidAssetsPaise, trend.avgMonthlyExpensePaise),
+      avgMonthlyExpensePaise: trend.avgMonthlyExpensePaise,
+    };
+  }, [runwaySummaryRows, runwayMonths, liquidAssetsPaise]);
+  const runwayStatusMeta =
+    emergencyRunway.status === 'strong'
+      ? { label: 'Strong', cls: 'status-active' }
+      : emergencyRunway.status === 'moderate'
+        ? { label: 'Moderate', cls: 'status-paused' }
+        : emergencyRunway.status === 'low'
+          ? { label: 'Low', cls: 'goal-runway-low' }
+          : { label: 'No spend data', cls: 'status-muted' };
   const assetsById = useMemo(
     () => new Map(activeAssets.map((asset) => [asset.id, asset])),
     [activeAssets],
@@ -429,6 +478,34 @@ export default function GoalsPage() {
               tone="blue"
             />
           </div>
+
+          <section
+            className="card goal-runway-card"
+            aria-labelledby="goal-runway-heading"
+          >
+            <div className="goal-runway-head">
+              <div className="goal-runway-title-wrap">
+                <h2 id="goal-runway-heading" className="goal-runway-title">
+                  Emergency fund runway
+                </h2>
+                <span className={`status-pill ${runwayStatusMeta.cls}`}>
+                  {runwayStatusMeta.label}
+                </span>
+              </div>
+              <p className="goal-runway-value fig">
+                {emergencyRunway.months !== null
+                  ? `${emergencyRunway.months.toFixed(1)} ${
+                      emergencyRunway.months === 1 ? 'month' : 'months'
+                    }`
+                  : 'Add expenses'}
+              </p>
+            </div>
+            <p className="muted small goal-runway-hint">
+              {emergencyRunway.months !== null
+                ? `Liquid assets (${formatInrSummary(liquidAssetsPaise)}) divided by average monthly expenses (${formatInrSummary(emergencyRunway.avgMonthlyExpensePaise)}) over the last 6 months.`
+                : `Active cash, bank, FD, and RD assets total ${formatInrSummary(liquidAssetsPaise)}. Record expenses to estimate how many months they cover.`}
+            </p>
+          </section>
 
           <div className="goal-filters">
             <Tabs

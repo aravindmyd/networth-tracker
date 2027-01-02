@@ -225,3 +225,61 @@ test('mobile reports stat cards use a compact two-column grid without overflow',
   expect(gridHeight).toBeLessThan(340);
   await assertNoHorizontalOverflow(page, 'mobile compact reports stats');
 });
+
+test('12-month cashflow trend card renders in reports with desktop and mobile parity', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const today = kolkataToday();
+  const monthKey = today.slice(0, 7);
+  await page.route('**/api/v1/expenses/summary**', (route) => {
+    const url = new URL(route.request().url());
+    const isTarget = url.searchParams.get('month') === monthKey;
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        month: url.searchParams.get('month'),
+        income_paise: isTarget ? 10_000_000 : 0,
+        spent_paise: isTarget ? 4_000_000 : 0,
+        needs_paise: isTarget ? 4_000_000 : 0,
+        wants_paise: 0,
+        uncategorized_paise: 0,
+        cash_in_hand_paise: isTarget ? 6_000_000 : 0,
+        cash_in_hand_pct: isTarget ? 60 : null,
+        invested_paise: 0,
+        invested_pct: null,
+        loan_repayment_paise: 0,
+        loan_repayment_pct: null,
+        insurance_paise: 0,
+        insurance_pct: null,
+        excluded_investment_paise: 0,
+        excluded_loan_paise: 0,
+        excluded_other_paise: 0,
+        expense_count: isTarget ? 1 : 0,
+        by_category: [],
+        top_categories: [],
+      }),
+    });
+  });
+  await page.route('**/api/v1/income', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify([{ month: monthKey, take_home_paise: 10_000_000, owner: null }]),
+    }),
+  );
+  await page.goto('/expenses');
+  await page
+    .getByRole('group', { name: 'Expense sections' })
+    .getByRole('button', { name: 'Reports' })
+    .click();
+  const cashflowCard = page.locator('.exp-cashflow-card');
+  await expect(cashflowCard).toBeVisible();
+  await expect(cashflowCard.getByRole('heading', { name: '12-month cashflow' })).toBeVisible();
+  await expect(cashflowCard).toContainText('Avg monthly spend');
+  await expect(cashflowCard).toContainText('60.0%');
+  await assertNoHorizontalOverflow(page, 'desktop cashflow trend');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(cashflowCard).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile cashflow trend');
+});

@@ -1039,3 +1039,68 @@ test('history member share shows fallback when empty and stacked bar when scoped
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(consoleErrors).toEqual([]);
 });
+
+test('emergency fund runway card displays coverage months and status pill', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const monthKey = today.slice(0, 7);
+  await page.route('**/api/v1/assets?status=active', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 9991,
+          category: 'bank',
+          name: 'Savings Reserve',
+          status: 'active',
+          invested_paise: 30_000_000,
+          current_value_paise: 30_000_000,
+          current_value_available: true,
+          owner_allocations: {},
+          details: {},
+          acquired_on: null,
+        },
+      ]),
+    }),
+  );
+  await page.route('**/api/v1/expenses/summary**', (route) => {
+    const url = new URL(route.request().url());
+    const isTarget = url.searchParams.get('month') === monthKey;
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        month: url.searchParams.get('month'),
+        income_paise: 0,
+        spent_paise: isTarget ? 5_000_000 : 0,
+        needs_paise: isTarget ? 5_000_000 : 0,
+        wants_paise: 0,
+        uncategorized_paise: 0,
+        cash_in_hand_paise: 0,
+        cash_in_hand_pct: null,
+        invested_paise: 0,
+        invested_pct: null,
+        loan_repayment_paise: 0,
+        loan_repayment_pct: null,
+        insurance_paise: 0,
+        insurance_pct: null,
+        excluded_investment_paise: 0,
+        excluded_loan_paise: 0,
+        excluded_other_paise: 0,
+        expense_count: isTarget ? 1 : 0,
+        by_category: [],
+        top_categories: [],
+      }),
+    });
+  });
+  await page.goto('/goals');
+  const runwayCard = page.locator('.goal-runway-card');
+  await expect(runwayCard).toBeVisible();
+  await expect(runwayCard.getByRole('heading', { name: 'Emergency fund runway' })).toBeVisible();
+  await expect(runwayCard).toContainText('6.0 months');
+  await expect(runwayCard.locator('.status-pill')).toHaveText('Strong');
+  await assertNoHorizontalOverflow(page, 'desktop goals runway');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(runwayCard).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile goals runway');
+});
