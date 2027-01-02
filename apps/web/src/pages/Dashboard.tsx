@@ -49,6 +49,7 @@ import {
   assetGroupForClass,
   assetGroupLabelForClass,
 } from '../labels';
+import { formatMomComparison, previousMonthBaseline } from '../comparisons';
 import {
   countUpcomingAttention,
   uniqueUpcomingItems,
@@ -76,37 +77,6 @@ const CLASS_COLORS: Record<AssetClass, string> = {
   cash: '#c05621',
   other: '#64748b',
 };
-
-interface Comparison {
-  hint?: string;
-  hintTone: 'positive' | 'negative' | 'muted';
-  title?: string;
-}
-
-function comparisonFor(
-  current: number,
-  previous: number | undefined,
-  month: string | undefined,
-  higherIsBetter = true,
-): Comparison {
-  if (previous === undefined || month === undefined) {
-    return { hintTone: 'muted' };
-  }
-  const diff = current - previous;
-  const monthLabel = formatMonthShort(month);
-  if (diff === 0) {
-    return { hint: `No change vs ${monthLabel}`, hintTone: 'muted' };
-  }
-  const pct = previous !== 0 ? (diff / previous) * 100 : null;
-  const sign = diff > 0 ? '+' : '−';
-  const magnitude =
-    pct !== null ? `${sign}${Math.abs(pct).toFixed(1)}%` : `${sign}${formatCompact(Math.abs(diff))}`;
-  return {
-    hint: `${diff > 0 ? '↑' : '↓'} ${magnitude} vs ${monthLabel}`,
-    hintTone: (diff > 0) === higherIsBetter ? 'positive' : 'negative',
-    title: `${formatInr(Math.abs(diff))} ${diff > 0 ? 'higher' : 'lower'} than ${formatMonth(month)}`,
-  };
-}
 
 function NeedsAttentionCard({
   activeFilter,
@@ -269,26 +239,25 @@ function DashboardContent({
   }
   // Compare today's live figures with the latest snapshot from a completed month. The
   // month-end job saves the current month's snapshot; the previous month remains the baseline.
-  const baseline =
-    [...sortedHistory].reverse().find((snapshot) => snapshot.month < currentMonth) ?? null;
+  const baseline = previousMonthBaseline(sortedHistory, currentMonth);
 
-  const netWorthChange = comparisonFor(
+  const netWorthChange = formatMomComparison(
     nw.net_worth_paise,
     baseline?.net_worth_paise,
     baseline?.month,
   );
-  const assetsChange = comparisonFor(
+  const assetsChange = formatMomComparison(
     nw.assets_paise,
     baseline?.assets_paise,
     baseline?.month,
   );
-  const liabilitiesChange = comparisonFor(
+  const liabilitiesChange = formatMomComparison(
     nw.liabilities_paise,
     baseline?.liabilities_paise,
     baseline?.month,
     false,
   );
-  const investedChange = comparisonFor(
+  const investedChange = formatMomComparison(
     nw.invested_paise,
     baseline?.invested_paise,
     baseline?.month,

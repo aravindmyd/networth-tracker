@@ -504,3 +504,75 @@ test('loans table displays due dates with urgency styling, sortable headers, and
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test('loans summary card shows green MoM debt reduction when prior snapshot exists', async ({
+  page,
+}) => {
+  await page.route('**/api/v1/loans?status=all*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 9101,
+          household_id: 1,
+          name: 'MoM Home Loan',
+          lender: 'E2E Bank',
+          type: 'home',
+          owner: E2E_NAME,
+          principal_paise: 10_000_000,
+          outstanding_principal_paise: 4_550_000,
+          remaining_total_paise: 4_550_000,
+          annual_rate_pct: '8.5',
+          tenure_months: 120,
+          emi_paise: 125_000,
+          emi_due_day: 5,
+          disbursed_on: '2024-01-01',
+          first_emi_on: '2024-02-05',
+          next_due_on: null,
+          last_payment_on: null,
+          closed_on: null,
+          status: 'active',
+          note: null,
+        },
+      ]),
+    });
+  });
+  await page.route('**/api/v1/history*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 801,
+          month: '2026-12',
+          source: 'auto',
+          assets_paise: 20_000_000,
+          liabilities_paise: 5_000_000,
+          net_worth_paise: 15_000_000,
+          invested_paise: 18_000_000,
+          note: null,
+          locked: true,
+        },
+      ]),
+    });
+  });
+
+  await page.goto('/loans');
+  const remainingCard = page.locator('.summary-cards > .stat-card').first();
+  await expect(remainingCard).toContainText('↓ ₹4,500 (9.0%) vs Dec');
+  await expect(remainingCard.locator('.stat-card-hint')).toHaveClass(/is-positive/);
+
+  // Zero horizontal overflow on desktop and mobile.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const desktopOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(desktopOverflow).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(mobileOverflow).toBeLessThanOrEqual(0);
+});
