@@ -476,7 +476,7 @@ test('default expense categories are shown in settings and can be reclassified',
   ] as const;
   for (const [name, bucket] of defaults) {
     await expect(section.locator('.exp-cat-name', { hasText: new RegExp(`^${name}$`) })).toBeVisible();
-    await expect(section.getByLabel(`Bucket for ${name}`)).toHaveValue(bucket);
+    await expect(section.getByLabel(`Bucket for ${name}`, { exact: true })).toHaveValue(bucket);
   }
 
   const categories = await apiGetJson<ExpenseCategoryRow[]>(
