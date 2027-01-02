@@ -1566,7 +1566,10 @@ export default function ExpensesPage() {
             ? 'Loading…'
             : summaryError
             ? 'Summary unavailable'
-            : `${summary?.total_expense_count ?? 0} expenses on record`
+            : (() => {
+                const count = summary?.total_expense_count ?? 0;
+                return `${count} ${count === 1 ? 'expense' : 'expenses'} on record`;
+              })()
         }`}
         actions={
           section !== 'recurring' ? (

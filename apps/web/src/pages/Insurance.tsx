@@ -122,7 +122,9 @@ export default function InsurancePage() {
   const activeCount = activePolicies.length;
   const confirmPolicy = policies?.find((policy) => policy.id === confirmPolicyId) ?? null;
   const selectedPolicy = policies?.find((policy) => policy.id === selectedPolicyId) ?? null;
-  const hasVehicle = (policies ?? []).some((policy) => policy.category === 'vehicle');
+  const hasVehicle = (policies ?? []).some((policy) =>
+    matchesPolicyCategory(policy, 'vehicle'),
+  );
 
   // If the last vehicle policy is removed, fall back to All instead of an empty hidden filter.
   useEffect(() => {

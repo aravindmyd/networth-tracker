@@ -1804,20 +1804,43 @@ export default function CreditCardsPage() {
                     <div className="cc-cards-toolbar-controls">
                       <label className="cc-sort-field" htmlFor="cc-card-sort">
                         <span>Sort</span>
-                        <select
-                          id="cc-card-sort"
-                          className="input"
-                          value={cardSortOptionValue(cardSort)}
-                          onChange={(event) =>
-                            setCardSort(cardSortFromOption(event.target.value))
-                          }
-                        >
-                          {CARD_SORT_OPTIONS.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="cc-sort-control">
+                          <select
+                            id="cc-card-sort"
+                            className="input"
+                            value={cardSortOptionValue(cardSort)}
+                            onChange={(event) =>
+                              setCardSort(cardSortFromOption(event.target.value))
+                            }
+                          >
+                            {CARD_SORT_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn-outline btn-sm loans-sort-dir-btn cc-sort-dir-btn"
+                            disabled={!cardSort}
+                            aria-label={
+                              cardSort
+                                ? `Sort direction: ${cardSort.direction === 'asc' ? 'ascending' : 'descending'}. Toggle direction.`
+                                : 'Sort direction: default order. Choose a sort field to toggle direction.'
+                            }
+                            onClick={() => {
+                              if (!cardSort) return;
+                              setCardSort({
+                                ...cardSort,
+                                direction: cardSort.direction === 'asc' ? 'desc' : 'asc',
+                              });
+                            }}
+                          >
+                            <span aria-hidden="true">
+                              {cardSort?.direction === 'desc' ? '▼' : '▲'}
+                            </span>
+                          </button>
+                        </div>
                       </label>
                       {cardSort && (
                         <button

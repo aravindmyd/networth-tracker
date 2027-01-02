@@ -1003,7 +1003,7 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 .owner-select-wrap.is-active .owner-select {
-  border: 1px solid var(--border-info-soft);
+  border: 1px solid var(--primary);
   background: var(--primary-soft);
   color: var(--primary-dark);
 }
@@ -1731,6 +1731,7 @@ kbd {
 
 .card-link {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   min-height: 36px;
   padding: 0;
@@ -12490,6 +12491,60 @@ a.reminder-row:hover .reminder-title {
   padding-top: 0;
   padding-bottom: 0;
   font-size: 14px;
+}
+
+.cc-sort-dir-btn {
+  display: none;
+}
+
+.cc-sort-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .info-hint-icon-btn {
+    width: 40px;
+    height: 40px;
+    margin: -9px;
+  }
+
+  .info-hint-icon-btn::after {
+    inset: 0;
+  }
+
+  .renewal-title-btn,
+  .policy-name-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    margin: -10px 0;
+    padding: 10px 0;
+  }
+
+  .cc-mobile-title-row .cc-card-name-btn {
+    display: block;
+    min-height: 40px;
+    margin: -10px 0;
+    padding: 10px 0;
+    line-height: 20px;
+  }
+
+  .cc-sort-control {
+    width: 100%;
+  }
+
+  .cc-sort-control .input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 40px;
+  }
+
+  .cc-sort-dir-btn {
+    display: inline-flex;
+    flex: 0 0 auto;
+  }
 }
 
 .cc-cards-toolbar {

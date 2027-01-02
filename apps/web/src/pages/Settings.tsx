@@ -612,7 +612,6 @@ export default function SettingsPage() {
             </nav>
           </aside>
           <div className="settings-content">
-            {activeId === 'household' && <AppearanceSection />}
             <div className="settings-panel" ref={panelRef}>
               {renderPanel(activeId)}
             </div>
