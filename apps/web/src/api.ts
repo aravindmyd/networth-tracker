@@ -1228,10 +1228,16 @@ export const api = {
     request<void>(`/income/entries/${id}`, { method: 'DELETE' }),
 
   // History & activity
-  listHistory: (owner?: string, viewId?: number | null) => {
+  listHistory: (
+    owner?: string,
+    viewId?: number | null,
+    filters?: { loanType?: string; assetGroup?: string },
+  ) => {
     const query = new URLSearchParams();
     if (owner) query.set('owner', owner);
     if (viewId) query.set('view_id', String(viewId));
+    if (filters?.loanType) query.set('loan_type', filters.loanType);
+    if (filters?.assetGroup) query.set('asset_group', filters.assetGroup);
     const suffix = query.toString();
     return request<Snapshot[]>(suffix ? `/history?${suffix}` : '/history');
   },

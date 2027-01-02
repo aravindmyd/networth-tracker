@@ -19,13 +19,24 @@ router = APIRouter(prefix="/api/v1", tags=["history"])
 async def list_history(
     owner: str | None = None,
     view_id: int | None = None,
+    loan_type: str | None = None,
+    asset_group: str | None = None,
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
 ) -> list[SnapshotOut]:
     if owner and owner.strip() and view_id is not None:
         raise HTTPException(status_code=400, detail="use either owner or view_id, not both")
+    if loan_type and loan_type.strip() and asset_group and asset_group.strip():
+        raise HTTPException(
+            status_code=400, detail="use either loan_type or asset_group, not both"
+        )
     return await history_service.list_snapshots_for_scope(
-        session, household_id, owner=owner, view_id=view_id
+        session,
+        household_id,
+        owner=owner,
+        view_id=view_id,
+        loan_type=loan_type,
+        asset_group=asset_group,
     )
 
 

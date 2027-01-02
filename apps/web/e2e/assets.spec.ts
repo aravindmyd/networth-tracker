@@ -462,3 +462,88 @@ test('assets summary cards show MoM change hints when prior snapshot exists', as
   );
   expect(mobileOverflow).toBeLessThanOrEqual(0);
 });
+
+test('assets summary cards show MoM hints when filtered by asset group', async ({ page }) => {
+  await page.route('**/api/v1/assets?status=all*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 9202,
+          household_id: 1,
+          name: 'MoM Equity Fund',
+          category: 'mutual_funds',
+          owner: E2E_NAME,
+          invested_paise: 5_500_000,
+          current_value_paise: 6_600_000,
+          current_value_available: true,
+          valuation_on: '2027-01-01',
+          valuation_stale: false,
+          valuation_age_days: 1,
+          valuation_message: null,
+          xirr_pct: null,
+          status: 'active',
+          details: {},
+          owners: [{ owner: E2E_NAME, share_pct: 100 }],
+          note: null,
+        },
+        {
+          id: 9203,
+          household_id: 1,
+          name: 'MoM Flat',
+          category: 'real_estate',
+          owner: E2E_NAME,
+          invested_paise: 20_000_000,
+          current_value_paise: 25_000_000,
+          current_value_available: true,
+          valuation_on: '2027-01-01',
+          valuation_stale: false,
+          valuation_age_days: 1,
+          valuation_message: null,
+          xirr_pct: null,
+          status: 'active',
+          details: {},
+          owners: [{ owner: E2E_NAME, share_pct: 100 }],
+          note: null,
+        },
+      ]),
+    });
+  });
+
+  const requestedGroups: Array<string | null> = [];
+  await page.route('**/api/v1/history*', async (route) => {
+    const url = new URL(route.request().url());
+    const assetGroup = url.searchParams.get('asset_group');
+    requestedGroups.push(assetGroup);
+    const assetsVal = assetGroup === 'equity' ? 6_000_000 : 30_000_000;
+    const investedVal = assetGroup === 'equity' ? 5_000_000 : 25_000_000;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 804,
+          month: '2026-12',
+          source: 'auto',
+          assets_paise: assetsVal,
+          liabilities_paise: 0,
+          net_worth_paise: assetsVal,
+          invested_paise: investedVal,
+          note: null,
+          locked: true,
+        },
+      ]),
+    });
+  });
+
+  await page.goto('/assets?category=equity');
+  const cards = page.locator('.summary-cards > .stat-card');
+  // Total assets: 6,600,000 vs 6,000,000 = +₹6,000 (10.0%)
+  await expect(cards.nth(0)).toContainText('↑ ₹6,000 (10.0%) vs Dec');
+  await expect(cards.nth(0).locator('.stat-card-hint')).toHaveClass(/is-positive/);
+  // Total invested: 5,500,000 vs 5,000,000 = +₹5,000 (10.0%)
+  await expect(cards.nth(1)).toContainText('↑ ₹5,000 (10.0%) vs Dec');
+  await expect(cards.nth(1).locator('.stat-card-hint')).toHaveClass(/is-positive/);
+  expect(requestedGroups).toContain('equity');
+});

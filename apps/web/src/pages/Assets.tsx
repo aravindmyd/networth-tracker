@@ -278,9 +278,15 @@ export default function AssetsPage() {
     () => api.listAssets('all', ownerParam, undefined, viewParam),
     [ownerParam, viewParam, viewKey],
   );
+  const assetGroupParam = group !== 'all' ? group : undefined;
   const { data: history } = useApi(
-    () => api.listHistory(ownerParam, viewParam),
-    [ownerParam, viewParam, viewKey],
+    () =>
+      api.listHistory(
+        ownerParam,
+        viewParam,
+        assetGroupParam ? { assetGroup: assetGroupParam } : undefined,
+      ),
+    [ownerParam, viewParam, viewKey, assetGroupParam],
   );
 
   // Wait for the owner/view bootstrap so a saved custom view does not request household XIRR.
@@ -386,9 +392,9 @@ export default function AssetsPage() {
   }
   const summary = summarizeAssets(filtered);
   const gainCard = gainLossCard(filtered, status);
-  const isUnfilteredActive = status === 'active' && group === 'all' && q === '';
+  const showAssetMom = status === 'active' && q === '';
   const assetsBaseline = previousMonthBaseline(history ?? [], currentMonthKolkata());
-  const assetsValueMom = isUnfilteredActive
+  const assetsValueMom = showAssetMom
     ? formatMomComparison(
         summary.totalValuePaise,
         assetsBaseline?.assets_paise,
@@ -396,7 +402,7 @@ export default function AssetsPage() {
         true,
       )
     : { hintTone: 'muted' as const };
-  const assetsInvestedMom = isUnfilteredActive
+  const assetsInvestedMom = showAssetMom
     ? formatMomComparison(
         summary.totalInvestedPaise,
         assetsBaseline?.invested_paise,
