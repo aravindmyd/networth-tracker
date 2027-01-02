@@ -534,6 +534,13 @@ test('scheduled cloud backup card renders under Import & export', async ({ page 
   const card = page.locator('#cloud-backup');
   await expect(card).toBeVisible();
   await expect(card.getByRole('heading', { name: 'Scheduled cloud backup' })).toBeVisible();
+  await expect(card.locator('.status-pill').getByText(/Off|Not configured|Healthy|Error|Never run/)).toBeVisible();
+  const toggle = card.getByLabel('Enable scheduled cloud backup');
+  if (await toggle.isVisible()) {
+    if (!(await toggle.isChecked())) {
+      await toggle.check();
+    }
+  }
   await expect(card.getByText(/Daily at \d{2}:\d{2} IST/)).toBeVisible();
-  await expect(card.getByText(/Not configured|Healthy|Error|Never run/)).toBeVisible();
+  await expect(card.locator('.status-pill').getByText(/Not configured|Healthy|Error|Never run/)).toBeVisible();
 });
