@@ -3049,6 +3049,20 @@ export interface MetalRateOverride {
   silver999_per_gram?: string | null;
 }
 
+/** MetalRateStatusOut */
+export interface MetalRateStatusOut {
+  /** Auto Refresh Enabled */
+  auto_refresh_enabled: boolean;
+  /** Last Auto Refresh At */
+  last_auto_refresh_at?: string | null;
+  /** Last Auto Refresh Error */
+  last_auto_refresh_error?: string | null;
+  /** Last Auto Refresh Status */
+  last_auto_refresh_status?: string | null;
+  /** Refresh Time Ist */
+  refresh_time_ist: string;
+}
+
 /** MoneyFlowSummaryOut */
 export interface MoneyFlowSummaryOut {
   /** By Category */

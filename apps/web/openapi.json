@@ -8921,6 +8921,58 @@
         "title": "MetalRateOverride",
         "type": "object"
       },
+      "MetalRateStatusOut": {
+        "properties": {
+          "auto_refresh_enabled": {
+            "title": "Auto Refresh Enabled",
+            "type": "boolean"
+          },
+          "last_auto_refresh_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Auto Refresh At"
+          },
+          "last_auto_refresh_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Auto Refresh Error"
+          },
+          "last_auto_refresh_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Auto Refresh Status"
+          },
+          "refresh_time_ist": {
+            "title": "Refresh Time Ist",
+            "type": "string"
+          }
+        },
+        "required": [
+          "auto_refresh_enabled",
+          "refresh_time_ist"
+        ],
+        "title": "MetalRateStatusOut",
+        "type": "object"
+      },
       "MoneyFlowSummaryOut": {
         "properties": {
           "by_category": {
@@ -19493,6 +19545,37 @@
           }
         },
         "summary": "Refresh Rates",
+        "tags": [
+          "metal-rates"
+        ]
+      }
+    },
+    "/api/v1/metal-rates/status": {
+      "get": {
+        "operationId": "auto_refresh_status_api_v1_metal_rates_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetalRateStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Auto Refresh Status",
         "tags": [
           "metal-rates"
         ]

@@ -7,7 +7,7 @@ import logging
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from wealthtracker.config import Settings
+from wealthtracker.config import Settings, parse_ist_time
 from wealthtracker.db import session_factory
 from wealthtracker.observability import send_alert
 from wealthtracker.services import history as history_service
@@ -40,17 +40,23 @@ async def _notify_job_failure(
 
 async def run_metal_rate_refresh(settings: Settings | None = None) -> None:
     """Fetch live gold/silver rates and revalue metal holdings. Never raises."""
+    resolved = settings or Settings()
     try:
         async with session_factory()() as session:
-            rate = await metal_rates_service.refresh_metal_rates(session)
+            rate = await metal_rates_service.refresh_metal_rates(session, settings=resolved)
+        metal_rates_service.write_auto_refresh_status(resolved, status="ok", error=None)
         logger.info("Metal rates refreshed (id=%s, source=%s)", rate.id, rate.source)
     except Exception as exc:  # noqa: BLE001
+        error_type = type(exc).__name__
+        metal_rates_service.write_auto_refresh_status(
+            resolved, status="error", error=error_type
+        )
         logger.error(
             "Daily metal-rate refresh failed (%s); keeping the last known rates",
-            type(exc).__name__,
-            extra={"error_type": type(exc).__name__},
+            error_type,
+            extra={"error_type": error_type},
         )
-        await _notify_job_failure("daily_metal_rate_refresh", exc, settings)
+        await _notify_job_failure("daily_metal_rate_refresh", exc, resolved)
 
 
 async def run_month_end_snapshot(settings: Settings | None = None) -> None:
@@ -117,15 +123,17 @@ async def run_monthly_investments(settings: Settings | None = None) -> None:
 def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
     settings = settings or Settings()
     scheduler = AsyncIOScheduler(timezone=TIMEZONE)
-    scheduler.add_job(
-        run_metal_rate_refresh,
-        CronTrigger(hour=settings.metal_rate_refresh_hour, minute=0, timezone=TIMEZONE),
-        id="daily_metal_rate_refresh",
-        kwargs={"settings": settings},
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
+    if settings.metal_rates_auto_refresh_enabled:
+        hour, minute = parse_ist_time(settings.metal_rates_refresh_time_ist)
+        scheduler.add_job(
+            run_metal_rate_refresh,
+            CronTrigger(hour=hour, minute=minute, timezone=TIMEZONE),
+            id="daily_metal_rate_refresh",
+            kwargs={"settings": settings},
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
     scheduler.add_job(
         run_month_end_snapshot,
         CronTrigger(day="last", hour=23, minute=55, timezone=TIMEZONE),
