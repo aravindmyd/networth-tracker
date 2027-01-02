@@ -49,6 +49,7 @@ from wealthtracker.services.slm_parser import (
     is_obvious_promo_or_noise,
     parse_with_slm,
     resolve_slm_settings,
+    suggest_category_with_slm,
 )
 
 logger = logging.getLogger(__name__)
@@ -452,32 +453,174 @@ def _fetch_messages_readonly(
     return results
 
 
+_CATEGORY_KEYWORD_MAP: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        (
+            "swiggy",
+            "zomato",
+            "dominos",
+            "starbucks",
+            "mcdonald",
+            "kfc",
+            "restaurant",
+            "cafe",
+            "bakery",
+            "food",
+        ),
+        ("dining", "food", "eat", "restaurant"),
+    ),
+    (
+        (
+            "bigbasket",
+            "blinkit",
+            "zepto",
+            "dmart",
+            "instamart",
+            "jiomart",
+            "grocer",
+            "supermarket",
+            "fresh",
+        ),
+        ("grocer", "supermarket", "food"),
+    ),
+    (
+        (
+            "bescom",
+            "airtel",
+            "jio",
+            "vi ",
+            "vodafone",
+            "bsnl",
+            "act fibernet",
+            "tataplay",
+            "electricity",
+            "broadband",
+            "postpaid",
+            "prepaid",
+            "recharge",
+            "water bill",
+            "gas bill",
+            "bill",
+        ),
+        ("util", "bill", "telecom", "internet", "phone", "mobile"),
+    ),
+    (
+        (
+            "uber",
+            "ola",
+            "rapido",
+            "metro",
+            "irctc",
+            "petrol",
+            "diesel",
+            "fuel",
+            "shell",
+            "hpcl",
+            "bpcl",
+            "iocl",
+            "fastag",
+            "parking",
+        ),
+        ("transport", "travel", "commute", "fuel", "auto"),
+    ),
+    (
+        (
+            "amazon",
+            "flipkart",
+            "myntra",
+            "ajio",
+            "nykaa",
+            "meesho",
+            "croma",
+            "reliance digital",
+            "lifestyle",
+            "westside",
+        ),
+        ("shopping", "retail", "clothes", "apparel"),
+    ),
+    (
+        (
+            "netflix",
+            "spotify",
+            "hotstar",
+            "prime video",
+            "youtube",
+            "bookmyshow",
+            "pvr",
+            "inox",
+            "playstation",
+            "steam",
+            "icloud",
+            "google one",
+        ),
+        ("entertain", "subscri", "media", "leisure"),
+    ),
+    (
+        (
+            "apollo",
+            "pharmeasy",
+            "1mg",
+            "tata 1mg",
+            "netmeds",
+            "practo",
+            "hospital",
+            "clinic",
+            "pharmacy",
+            "medical",
+            "diagnostic",
+        ),
+        ("health", "medical", "pharma"),
+    ),
+    (
+        (
+            "makemytrip",
+            "goibibo",
+            "cleartrip",
+            "indigo",
+            "air india",
+            "vistara",
+            "airbnb",
+            "oyo",
+            "booking.com",
+        ),
+        ("travel", "vacation", "trip", "holiday"),
+    ),
+)
+
+
 async def _suggest_category_id(
-    session: AsyncSession, household_id: int, merchant: str, direction: str
+    session: AsyncSession,
+    household_id: int,
+    merchant: str,
+    direction: str,
+    *,
+    subject: str | None = None,
+    categories: list[ExpenseCategory] | None = None,
 ) -> int | None:
     if direction != "debit":
         return None
-    lower = merchant.lower()
-    keyword_map = (
-        (("swiggy", "zomato", "dominos", "starbucks", "restaurant", "cafe"), "dining"),
-        (("bigbasket", "blinkit", "zepto", "dmart", "instamart", "grocer"), "grocer"),
-        (("uber", "ola", "rapido", "metro", "irctc", "petrol", "fuel", "shell"), "transport"),
-        (("amazon", "flipkart", "myntra", "ajio"), "shopping"),
-        (("netflix", "spotify", "hotstar", "prime video", "youtube"), "entertain"),
-        (("bescom", "airtel", "jio", "act fibernet", "electricity", "broadband"), "util"),
-    )
+    lower = f"{merchant} {subject or ''}".lower()
     cats = (
-        await session.execute(
-            select(ExpenseCategory).where(ExpenseCategory.household_id == household_id)
+        categories
+        if categories is not None
+        else list(
+            (
+                await session.execute(
+                    select(ExpenseCategory).where(ExpenseCategory.household_id == household_id)
+                )
+            )
+            .scalars()
+            .all()
         )
-    ).scalars().all()
+    )
     if not cats:
         return None
-    for keywords, cat_hint in keyword_map:
+    for keywords, cat_hints in _CATEGORY_KEYWORD_MAP:
         if any(k in lower for k in keywords):
-            for cat in cats:
-                if cat_hint in cat.name.lower():
-                    return cat.id
+            for hint in cat_hints:
+                for cat in cats:
+                    if hint in cat.name.lower():
+                        return cat.id
     return None
 
 
@@ -559,9 +702,46 @@ async def ingest_message_text(
     if existing is not None:
         return existing, False, False
 
-    suggested_cat_id = await _suggest_category_id(
-        session, household_id, parsed.merchant, parsed.direction
-    )
+    suggested_cat_id: int | None = None
+    if parsed.direction == "debit":
+        cats = list(
+            (
+                await session.execute(
+                    select(ExpenseCategory).where(ExpenseCategory.household_id == household_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        suggested_cat_id = await _suggest_category_id(
+            session,
+            household_id,
+            parsed.merchant,
+            parsed.direction,
+            subject=clean_subject,
+            categories=cats,
+        )
+        if (
+            suggested_cat_id is None
+            and slm_config is not None
+            and slm_config.enabled
+            and slm_config.configured
+            and cats
+        ):
+            slm_cat_name = await suggest_category_with_slm(
+                slm_config,
+                merchant=parsed.merchant,
+                subject=clean_subject,
+                body_snippet=parsed.raw_snippet,
+                categories=[c.name for c in cats],
+                transport=slm_transport,
+            )
+            if slm_cat_name is not None:
+                target = slm_cat_name.lower()
+                for cat in cats:
+                    if cat.name.lower() == target:
+                        suggested_cat_id = cat.id
+                        break
     row = PendingTransaction(
         household_id=household_id,
         source=source,

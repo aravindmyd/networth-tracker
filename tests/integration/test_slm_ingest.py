@@ -161,7 +161,7 @@ async def test_regex_miss_falls_back_to_slm_and_creates_exact_paise(client):
             slm_config=_slm_cfg(),
             slm_transport=transport,
         )
-    assert len(seen_requests) == 1
+    assert len(seen_requests) >= 1
     assert seen_requests[0]["model"] == "qwen2.5:1.5b"
     assert seen_requests[0]["temperature"] == 0
     assert seen_requests[0]["response_format"] == {"type": "json_object"}
@@ -391,3 +391,106 @@ def test_slm_migration_upgrade_and_downgrade(tmp_path, monkeypatch):
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         }
     assert "slm_configs" not in tables_after
+
+
+@pytest.mark.asyncio
+async def test_slm_category_suggestion_fallback_and_validation(client):
+    from wealthtracker.models import ExpenseCategory
+
+    await _register(client, "slm-cat@example.com")
+    async with session_factory()() as session:
+        hh = await session.scalar(select(Household).limit(1))
+        assert hh is not None
+        custom_cat = ExpenseCategory(household_id=hh.id, name="Pet Care", bucket="wants")
+        session.add(custom_cat)
+        await session.commit()
+        await session.refresh(custom_cat)
+        custom_cat_id = custom_cat.id
+
+    # 1. Keyword miss on regex-parsed debit triggers SLM category suggestion.
+    calls = 0
+
+    def pick_pet_care(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return _mock_chat_response('{"category": "pet care"}')
+
+    async with session_factory()() as session:
+        hh = await session.scalar(select(Household).limit(1))
+        assert hh is not None
+        row, created, dropped = await imap_poller.ingest_message_text(
+            session,
+            hh.id,
+            source="email",
+            sender="alerts@hdfcbank.net",
+            subject="HDFC Bank Alert",
+            body="Rs. 850.00 debited from A/c XX1234 at Happy Paws Grooming on 02-01-2027.",
+            slm_config=_slm_cfg(),
+            slm_transport=httpx.MockTransport(pick_pet_care),
+        )
+    assert dropped is False
+    assert created is True
+    assert row is not None
+    assert calls == 1
+    assert row.suggested_category_id == custom_cat_id
+
+    # 2. Unknown category name, null, malformed JSON, and transport error return None.
+    for resp_or_exc in (
+        _mock_chat_response('{"category": "Invented Category"}'),
+        _mock_chat_response('{"category": null}'),
+        _mock_chat_response("not json"),
+        None,
+    ):
+        def handler(request: httpx.Request, r=resp_or_exc) -> httpx.Response:
+            if r is None:
+                raise httpx.ConnectError("connection refused")
+            return r
+
+        result = await slm_parser.suggest_category_with_slm(
+            _slm_cfg(),
+            merchant="Random Corner Shop",
+            subject="Debit alert",
+            body_snippet="Rs. 200 debited",
+            categories=["Food", "Pet Care"],
+            transport=httpx.MockTransport(handler),
+        )
+        assert result is None
+
+    # 3. Disabled/unconfigured SLM never makes a network call.
+    net_calls = 0
+
+    def should_not_call(request: httpx.Request) -> httpx.Response:
+        nonlocal net_calls
+        net_calls += 1
+        return _mock_chat_response('{"category": "Pet Care"}')
+
+    transport = httpx.MockTransport(should_not_call)
+    assert (
+        await slm_parser.suggest_category_with_slm(
+            _slm_cfg(enabled=False),
+            merchant="Happy Paws",
+            categories=["Pet Care"],
+            transport=transport,
+        )
+        is None
+    )
+    assert (
+        await slm_parser.suggest_category_with_slm(
+            _slm_cfg(base_url=""),
+            merchant="Happy Paws",
+            categories=["Pet Care"],
+            transport=transport,
+        )
+        is None
+    )
+    assert (
+        await slm_parser.suggest_category_with_slm(
+            None,
+            merchant="Happy Paws",
+            categories=["Pet Care"],
+            transport=transport,
+        )
+        is None
+    )
+    assert net_calls == 0
+

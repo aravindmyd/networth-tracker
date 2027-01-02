@@ -967,3 +967,31 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
 
     # Non-matching ₹2,500 debit has zero possible matches against ₹1,300/₹1,350 records.
     assert items2["Far Merchant"]["possible_matches"] == []
+
+
+@pytest.mark.asyncio
+async def test_default_keyword_category_suggestion_broad_hints(session):
+    from wealthtracker.models import ExpenseCategory, Household
+    from wealthtracker.services.imap_poller import _suggest_category_id
+
+    hh = Household(name="Category Hint HH")
+    session.add(hh)
+    await session.flush()
+
+    bills = ExpenseCategory(household_id=hh.id, name="Bills & Utilities", bucket="needs")
+    food = ExpenseCategory(household_id=hh.id, name="Food", bucket="wants")
+    health = ExpenseCategory(household_id=hh.id, name="Health", bucket="needs")
+    session.add_all([bills, food, health])
+    await session.flush()
+
+    assert (
+        await _suggest_category_id(session, hh.id, "Airtel Postpaid New", "debit")
+        == bills.id
+    )
+    assert await _suggest_category_id(session, hh.id, "Swiggy", "debit") == food.id
+    assert (
+        await _suggest_category_id(session, hh.id, "Apollo Pharmacy", "debit")
+        == health.id
+    )
+    assert await _suggest_category_id(session, hh.id, "Swiggy", "credit") is None
+

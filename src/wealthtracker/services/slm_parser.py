@@ -66,6 +66,13 @@ _SYSTEM_PROMPT = (
     '"date": "YYYY-MM-DD" or null}.'
 )
 
+_CATEGORY_SYSTEM_PROMPT = (
+    "You classify an Indian household expense into exactly ONE category from the provided list. "
+    "Return ONLY a single JSON object with no markdown or commentary: "
+    '{"category": "<exact name from list>"} '
+    'or {"category": null} if none fits clearly.'
+)
+
 _TEST_SUBJECT = "HDFC Bank Alert"
 _TEST_BODY = (
     "Dear Customer, Rs. 425.50 has been debited from your HDFC Bank A/c XX1234 "
@@ -296,26 +303,17 @@ def _validate_slm_payload(
     )
 
 
-async def _call_slm_chat_completions(
+async def _post_slm_json(
     config: ResolvedSlmConfig,
     *,
-    subject: str | None,
-    sender: str | None,
-    clean_body: str,
+    system_prompt: str,
+    user_prompt: str,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any] | None:
     if not config.base_url:
         raise ValueError("SLM base URL is required")
     base_url = validate_slm_base_url(config.base_url)
     endpoint = f"{base_url}/chat/completions"
-
-    user_parts: list[str] = []
-    if sender:
-        user_parts.append(f"From: {sender[:160]}")
-    if subject:
-        user_parts.append(f"Subject: {subject[:240]}")
-    user_parts.append(f"Body:\n{clean_body[:_MAX_SLM_INPUT_CHARS]}")
-    user_prompt = "\n".join(user_parts)
 
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if config.api_key:
@@ -326,7 +324,7 @@ async def _call_slm_chat_completions(
         "temperature": 0,
         "response_format": {"type": "json_object"},
         "messages": [
-            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
@@ -349,6 +347,86 @@ async def _call_slm_chat_completions(
     if not isinstance(content, str):
         return None
     return _extract_json_object(content)
+
+
+async def _call_slm_chat_completions(
+    config: ResolvedSlmConfig,
+    *,
+    subject: str | None,
+    sender: str | None,
+    clean_body: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, Any] | None:
+    user_parts: list[str] = []
+    if sender:
+        user_parts.append(f"From: {sender[:160]}")
+    if subject:
+        user_parts.append(f"Subject: {subject[:240]}")
+    user_parts.append(f"Body:\n{clean_body[:_MAX_SLM_INPUT_CHARS]}")
+    user_prompt = "\n".join(user_parts)
+    return await _post_slm_json(
+        config,
+        system_prompt=_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        transport=transport,
+    )
+
+
+async def suggest_category_with_slm(
+    config: ResolvedSlmConfig | None,
+    *,
+    merchant: str,
+    subject: str | None = None,
+    body_snippet: str | None = None,
+    categories: list[str],
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> str | None:
+    """Suggest a single exact household expense category name via the configured SLM.
+
+    Defense-in-depth: never makes a network call when disabled/unconfigured, when
+    categories are empty, or when ``is_security_message`` triggers. Returns strictly
+    one exact match (case-insensitive) from ``categories`` or ``None``.
+    """
+    if config is None or not config.enabled or not config.configured:
+        return None
+    cleaned_cats: dict[str, str] = {}
+    for name in categories:
+        stripped = " ".join(name.split()).strip()
+        if stripped:
+            cleaned_cats.setdefault(stripped.lower(), stripped)
+    if not cleaned_cats:
+        return None
+    if is_security_message(subject, body_snippet or merchant):
+        return None
+
+    user_parts = [f"Categories: {json.dumps(list(cleaned_cats.values()))}"]
+    user_parts.append(f"Merchant: {merchant[:160]}")
+    if subject:
+        user_parts.append(f"Subject: {subject[:240]}")
+    if body_snippet:
+        user_parts.append(f"Snippet: {body_snippet[:400]}")
+    user_prompt = "\n".join(user_parts)
+
+    try:
+        data = await _post_slm_json(
+            config,
+            system_prompt=_CATEGORY_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            transport=transport,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("SLM category suggestion failed (%s)", type(exc).__name__)
+        return None
+
+    if data is None:
+        return None
+    raw_cat = data.get("category")
+    if not isinstance(raw_cat, str):
+        return None
+    key = " ".join(raw_cat.split()).strip().lower()
+    if not key or key in {"null", "none", "unknown", "n/a"}:
+        return None
+    return cleaned_cats.get(key)
 
 
 async def parse_with_slm(
