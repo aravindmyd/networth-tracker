@@ -48,6 +48,10 @@ import {
 } from '../components/icons';
 import './ExpensesReports.css';
 import {
+  buildCashflowTrend,
+  recentMonthKeys,
+} from '../analytics';
+import {
   EmptyState,
   ErrorBlock,
   ErrorNote,
@@ -371,6 +375,25 @@ export default function ExpensesPage() {
   );
   const { data: incomeData } = useApi(() => api.listIncome(), [refreshTick]);
   const { data: incomeEntriesData } = useApi(() => api.listIncomeEntries(), [refreshTick]);
+  const trendMonths = useMemo(() => recentMonthKeys(month, 12), [month]);
+  const { data: trendSummaryRows } = useApi(
+    () =>
+      section === 'reports' && trendMonths.length > 0
+        ? Promise.all(
+            trendMonths.map((m) =>
+              api
+                .moneyFlowSummary({
+                  month: m,
+                  owner: effectiveOwner,
+                  viewId: scope.viewId,
+                })
+                .then((row) => ({ month: m, spentPaise: row.spent_paise }))
+                .catch(() => null),
+            ),
+          )
+        : Promise.resolve(null),
+    [section, trendMonths, effectiveOwner, scope.viewId, refreshTick],
+  );
   const { data: loansData } = useApi(() => api.listLoans('active'), []);
   const { data: assetsData } = useApi(() => api.listAssets('active'), []);
   const { data: policiesData } = useApi(() => api.listPolicies('active'), []);
@@ -435,6 +458,36 @@ export default function ExpensesPage() {
   const activeIncomeSplit = useMemo(
     () => summarizeIncomeCategories(activeIncomeEntries),
     [activeIncomeEntries],
+  );
+  const cashflowTrend = useMemo(() => {
+    const expenseByMonth: Record<string, number> = {};
+    for (const row of trendSummaryRows ?? []) {
+      if (row) expenseByMonth[row.month] = row.spentPaise;
+    }
+    const incomeByMonth: Record<string, number> = {};
+    const scopedEntries = effectiveOwner
+      ? incomeEntries.filter((entry) => entry.owner === effectiveOwner)
+      : incomeEntries;
+    const scopedRows = effectiveOwner
+      ? incomeRows.filter((row) => row.owner === effectiveOwner)
+      : incomeRows;
+    for (const m of trendMonths) {
+      const mEntries = scopedEntries.filter((entry) => entry.month === m);
+      const mRows = scopedRows.filter((row) => row.month === m);
+      const legacy = unitemizedIncomeRows(mRows, mEntries);
+      incomeByMonth[m] =
+        mEntries.reduce((sum, entry) => sum + entry.amount_paise, 0) +
+        legacy.reduce((sum, row) => sum + row.take_home_paise, 0);
+    }
+    return buildCashflowTrend(trendMonths, incomeByMonth, expenseByMonth);
+  }, [trendSummaryRows, incomeEntries, incomeRows, trendMonths, effectiveOwner]);
+  const cashflowMaxPaise = useMemo(
+    () =>
+      cashflowTrend.points.reduce(
+        (max, pt) => Math.max(max, pt.incomePaise, pt.expensePaise),
+        0,
+      ),
+    [cashflowTrend],
   );
 
   const selectedQuickAsset = useMemo(
@@ -2383,6 +2436,97 @@ export default function ExpensesPage() {
 
                   {/* Monthly budgets (only shown when at least one tracked budget exists, or loading/error) */}
                 </>
+              )}
+
+              {cashflowTrend.hasData && (
+                <section
+                  className="panel exp-reports-card exp-cashflow-card"
+                  aria-labelledby="exp-cashflow-heading"
+                >
+                  <div className="exp-flow-head exp-cashflow-head">
+                    <div>
+                      <h2 id="exp-cashflow-heading" className="serif">
+                        12-month cashflow
+                      </h2>
+                      <p className="muted small exp-cashflow-sub">
+                        Avg monthly spend{' '}
+                        <strong className="fig">
+                          {formatInrSummary(cashflowTrend.avgMonthlyExpensePaise)}
+                        </strong>
+                        {cashflowTrend.avgSavingsRatePct != null && (
+                          <>
+                            {' · '}Avg savings rate{' '}
+                            <strong
+                              className={`fig ${
+                                cashflowTrend.avgSavingsRatePct < 0 ? 'loss' : 'gain'
+                              }`}
+                            >
+                              {cashflowTrend.avgSavingsRatePct.toFixed(1)}%
+                            </strong>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <div className="exp-cashflow-legend" aria-hidden="true">
+                      <span className="exp-cashflow-legend-item">
+                        <span className="exp-cashflow-dot is-income" />
+                        Income
+                      </span>
+                      <span className="exp-cashflow-legend-item">
+                        <span className="exp-cashflow-dot is-expense" />
+                        Expenses
+                      </span>
+                    </div>
+                  </div>
+                  <div className="exp-cashflow-scroll" role="img" aria-label="12-month income versus expenses bar chart">
+                    <div className="exp-cashflow-grid">
+                      {cashflowTrend.points.map((pt) => {
+                        const incomePct =
+                          cashflowMaxPaise > 0 && pt.incomePaise > 0
+                            ? Math.max(4, Math.round((pt.incomePaise / cashflowMaxPaise) * 100))
+                            : 0;
+                        const expensePct =
+                          cashflowMaxPaise > 0 && pt.expensePaise > 0
+                            ? Math.max(4, Math.round((pt.expensePaise / cashflowMaxPaise) * 100))
+                            : 0;
+                        const rateTitle =
+                          pt.savingsRatePct != null
+                            ? `, savings rate ${pt.savingsRatePct.toFixed(1)}%`
+                            : '';
+                        return (
+                          <div
+                            key={pt.month}
+                            className="exp-cashflow-col"
+                            title={`${pt.month}: Income ${formatInrSummary(pt.incomePaise)}, Expenses ${formatInrSummary(pt.expensePaise)}${rateTitle}`}
+                          >
+                            <div className="exp-cashflow-bars">
+                              <span
+                                className="exp-cashflow-bar is-income"
+                                style={{ height: `${incomePct}%` }}
+                              />
+                              <span
+                                className="exp-cashflow-bar is-expense"
+                                style={{ height: `${expensePct}%` }}
+                              />
+                            </div>
+                            <span className="exp-cashflow-month">{pt.label}</span>
+                            {pt.savingsRatePct != null ? (
+                              <span
+                                className={`exp-cashflow-rate fig ${
+                                  pt.savingsRatePct < 0 ? 'loss' : 'gain'
+                                }`}
+                              >
+                                {Math.round(pt.savingsRatePct)}%
+                              </span>
+                            ) : (
+                              <span className="exp-cashflow-rate muted">-</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </section>
               )}
 
               {showBudgetsCard && (

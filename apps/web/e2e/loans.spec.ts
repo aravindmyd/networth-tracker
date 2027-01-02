@@ -576,3 +576,42 @@ test('loans summary card shows green MoM debt reduction when prior snapshot exis
   );
   expect(mobileOverflow).toBeLessThanOrEqual(0);
 });
+
+test('prepayment simulator updates interest saved, months cut and resets cleanly', async ({
+  page,
+}) => {
+  const loanName = `E2E Sim Loan ${uniqueSuffix()}`;
+  await page.goto('/loans');
+  await page.getByRole('button', { name: 'Add loan' }).first().click();
+  const addDialog = page.getByRole('dialog', { name: 'Add loan' });
+  await addDialog.locator('#loan-type').selectOption('personal');
+  await addDialog.locator('#loan-name').fill(loanName);
+  await addDialog.locator('#loan-owner').selectOption(E2E_NAME);
+  await addDialog.locator('#loan-principal').fill('500000');
+  await addDialog.locator('#loan-rate').fill('12');
+  await addDialog.locator('#loan-tenure').fill('36');
+  await addDialog.getByRole('button', { name: 'Add loan' }).click();
+  await expect(addDialog).toBeHidden();
+
+  await page.getByRole('link', { name: loanName, exact: true }).click();
+  const sim = page.locator('#prepayment-simulator');
+  await expect(sim).toBeVisible();
+  await expect(sim.getByRole('heading', { name: 'Prepayment simulator' })).toBeVisible();
+  await expect(sim.getByRole('button', { name: 'Reset' })).toBeDisabled();
+
+  await sim.locator('#sim-lump-sum').fill('50000');
+  await sim.locator('#sim-extra-emi').fill('2000');
+  await expect(sim).not.toContainText('0 months');
+  await expect(sim.getByRole('button', { name: 'Reset' })).toBeEnabled();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await sim.getByRole('button', { name: 'Reset' }).click();
+  await expect(sim.locator('#sim-lump-sum')).toHaveValue('');
+  await expect(sim.locator('#sim-extra-emi')).toHaveValue('');
+  await expect(sim.getByRole('button', { name: 'Reset' })).toBeDisabled();
+});
