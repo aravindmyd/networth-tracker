@@ -179,19 +179,43 @@ test('filterPolicies combines category, status and search', () => {
   );
 });
 
-test('matchesPolicyCategory and filterPolicies include term_life under life', () => {
+test('matchesPolicyCategory and filterPolicies include term_life and term under life, motor under vehicle, and unknown under other', () => {
   const termLifePolicy = { ...basePolicies[0], id: 99, category: 'term_life' };
+  const termPolicy = { ...basePolicies[0], id: 100, category: 'term' };
+  const motorPolicy = { ...basePolicies[2], id: 101, category: 'motor' };
+  const homePolicy = { ...basePolicies[3], id: 102, category: 'home_content' };
   assert.equal(matchesPolicyCategory(termLifePolicy, 'all'), true);
   assert.equal(matchesPolicyCategory(termLifePolicy, 'life'), true);
   assert.equal(matchesPolicyCategory(termLifePolicy, 'health'), false);
   assert.equal(matchesPolicyCategory(termLifePolicy, 'other'), false);
+  assert.equal(matchesPolicyCategory(termPolicy, 'life'), true);
+  assert.equal(matchesPolicyCategory(termPolicy, 'other'), false);
+  assert.equal(matchesPolicyCategory(motorPolicy, 'vehicle'), true);
+  assert.equal(matchesPolicyCategory(motorPolicy, 'other'), false);
+  assert.equal(matchesPolicyCategory(homePolicy, 'other'), true);
   assert.deepEqual(
     filterPolicies(
-      [termLifePolicy, basePolicies[1]],
+      [termLifePolicy, termPolicy, motorPolicy, homePolicy, basePolicies[1]],
       { category: 'life', status: 'all', search: '' },
       getDays,
     ).map((policy) => policy.id),
-    [99],
+    [99, 100],
+  );
+  assert.deepEqual(
+    filterPolicies(
+      [termLifePolicy, termPolicy, motorPolicy, homePolicy, basePolicies[1]],
+      { category: 'vehicle', status: 'all', search: '' },
+      getDays,
+    ).map((policy) => policy.id),
+    [101],
+  );
+  assert.deepEqual(
+    filterPolicies(
+      [termLifePolicy, termPolicy, motorPolicy, homePolicy, basePolicies[1]],
+      { category: 'other', status: 'all', search: '' },
+      getDays,
+    ).map((policy) => policy.id),
+    [102],
   );
 });
 

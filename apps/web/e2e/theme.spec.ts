@@ -5,7 +5,7 @@ test('theme selector in Settings switches Light -> Dark -> System and persists a
 }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/settings');
+  await page.goto('/settings#appearance');
 
   const appearance = page.getByRole('radiogroup', { name: 'Appearance' });
   await expect(appearance).toBeVisible();

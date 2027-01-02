@@ -102,7 +102,22 @@ export function matchesPolicyStatus(
 export function matchesPolicyCategory(policy: PolicyLike, category: string): boolean {
   if (category === 'all') return true;
   if (category === 'life') {
-    return policy.category === 'life' || policy.category === 'term_life';
+    return (
+      policy.category === 'life' ||
+      policy.category === 'term_life' ||
+      policy.category === 'term'
+    );
+  }
+  if (category === 'vehicle') {
+    return policy.category === 'vehicle' || policy.category === 'motor';
+  }
+  if (category === 'other') {
+    return (
+      policy.category === 'other' ||
+      (!matchesPolicyCategory(policy, 'life') &&
+        !matchesPolicyCategory(policy, 'health') &&
+        !matchesPolicyCategory(policy, 'vehicle'))
+    );
   }
   return policy.category === category;
 }
