@@ -42,7 +42,11 @@ import {
   todayKolkata,
 } from '../format';
 import { sourceLabel } from '../labels';
-import { snapshotChartState } from '../snapshotState';
+import {
+  buildLatestMemberShare,
+  snapshotChartState,
+  type OwnerHistorySeries,
+} from '../snapshotState';
 import {
   DEFAULT_SNAPSHOT_SORT,
   SNAPSHOT_SORT_OPTIONS,
@@ -54,6 +58,7 @@ import {
 } from '../sorting';
 import { MobileSortControl, SortHeader } from '../components/TableSort';
 import { useApi } from '../useApi';
+import './HistoryMemberShare.css';
 
 type HistoryTab = 'snapshots' | 'activity';
 
@@ -68,6 +73,7 @@ function readHistoryTab(search: string, hash: string): HistoryTab {
 interface HistoryData {
   snapshots: Snapshot[];
   activity: Activity[];
+  ownerSeries: OwnerHistorySeries[];
 }
 
 export default function HistoryPage() {
@@ -76,8 +82,18 @@ export default function HistoryPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const { data, loading, error, reload } = useApi<HistoryData>(async () => {
-    const [snapshots, activity] = await Promise.all([api.listHistory(), api.listActivity(50)]);
-    return { snapshots, activity };
+    const [snapshots, activity, owners] = await Promise.all([
+      api.listHistory(),
+      api.listActivity(50),
+      api.listOwners(),
+    ]);
+    const ownerSeries = await Promise.all(
+      owners.map(async (owner) => ({
+        owner: owner.name,
+        snapshots: await api.listHistory(owner.name),
+      })),
+    );
+    return { snapshots, activity, ownerSeries };
   }, []);
 
   useEffect(() => {
@@ -220,6 +236,10 @@ function HistoryContent({
   const last = ordered[ordered.length - 1];
   const previous = ordered.length >= 2 ? ordered[ordered.length - 2] : undefined;
   const netWorthDelta = last ? snapshotDeltaHint(last, previous) : null;
+  const memberShare = useMemo(
+    () => buildLatestMemberShare(data.ownerSeries),
+    [data.ownerSeries],
+  );
   const chartAriaLabel =
     trendState === 'trend'
       ? `Line chart of net worth from ${formatMonth(first.month)} to ${formatMonth(
@@ -305,6 +325,62 @@ function HistoryContent({
               </div>
             )}
           </section>
+
+          {ordered.length > 0 && (
+            <section className="card history-card member-share-card" aria-labelledby="history-member-share-title">
+              <div className="card-head">
+                <div>
+                  <h2 id="history-member-share-title">Net worth share by member</h2>
+                  <p className="card-sub">
+                    {memberShare ? formatMonth(memberShare.month) : 'Latest monthly snapshot'}
+                  </p>
+                </div>
+              </div>
+              {memberShare ? (
+                <>
+                  <div
+                    className="member-share-bar"
+                    role="img"
+                    aria-label={memberShare.items
+                      .map((item) => `${item.owner} ${item.sharePct.toFixed(1)}%`)
+                      .join(', ')}
+                  >
+                    {memberShare.items
+                      .filter((item) => item.barWidthPct > 0)
+                      .map((item) => {
+                        const toneIndex = memberShare.items.indexOf(item) % 5;
+                        return (
+                          <span
+                            key={item.owner}
+                            className={`member-share-segment member-share-tone-${toneIndex}`}
+                            style={{ width: `${item.barWidthPct}%` }}
+                          />
+                        );
+                      })}
+                  </div>
+                  <ul className="member-share-legend" aria-label="Net worth breakdown by member">
+                    {memberShare.items.map((item, index) => (
+                      <li className="member-share-row" key={item.owner}>
+                        <span
+                          className={`member-share-swatch member-share-tone-${index % 5}`}
+                          aria-hidden="true"
+                        />
+                        <span className="member-share-name">{item.owner}</span>
+                        <span className="member-share-amount fig">
+                          {formatInrSummary(item.netWorthPaise)}
+                        </span>
+                        <span className="member-share-pct fig">{item.sharePct.toFixed(1)}%</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className="member-share-empty">
+                  Member share appears after the next monthly snapshot.
+                </p>
+              )}
+            </section>
+          )}
 
           <section className="card history-card" aria-labelledby="history-snapshots-title">
             <div className="card-head">

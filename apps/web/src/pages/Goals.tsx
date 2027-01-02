@@ -48,6 +48,7 @@ import {
   goalStatusClass,
   goalStatusLabel,
   goalTimeLeftView,
+  summarizeGoalsByMember,
   validateGoalDraft,
   type GoalDraft,
   type GoalDraftLink,
@@ -312,6 +313,12 @@ export default function GoalsPage() {
   }
 
   const rows = result?.items ?? [];
+  const isHouseholdScope = scope.owner === null && scope.viewId === null;
+  const memberSummary = useMemo(
+    () => (isHouseholdScope ? summarizeGoalsByMember(rows) : []),
+    [isHouseholdScope, rows],
+  );
+  const showMemberSummary = isHouseholdScope && memberSummary.length >= 2;
   const summaryUnavailable = !summary && Boolean(summaryError);
   const summaryHint = summaryUnavailable ? 'Not available' : 'Loading…';
   const remainingTone: 'blue' | 'amber' | 'green' = !summary
@@ -441,6 +448,68 @@ export default function GoalsPage() {
               Some assets are linked to active goals above their total allocation. Review the
               linked goals to avoid double counting.
             </p>
+          )}
+
+          {showMemberSummary && (
+            <section className="card goal-member-card" aria-labelledby="goal-member-heading">
+              <div className="goal-member-head">
+                <h2 id="goal-member-heading" className="goal-member-title">
+                  By member
+                </h2>
+                <span className="muted small">Select a member to filter goals</span>
+              </div>
+              <ul className="goal-member-list" aria-label="Goal progress by member">
+                {memberSummary.map((item) => {
+                  const pctText = `${(Number.isFinite(item.progressPct) ? item.progressPct : 0).toFixed(1)}%`;
+                  const countText = `${item.goalCount} ${item.goalCount === 1 ? 'goal' : 'goals'}`;
+                  const inner = (
+                    <>
+                      <span className="goal-member-name">
+                        <span className="strong">{item.label}</span>
+                        <span className="muted small">{countText}</span>
+                      </span>
+                      <span className="goal-member-bar-wrap">
+                        <span
+                          className="meter goal-member-meter"
+                          role="progressbar"
+                          aria-label={`${item.label} goals funding progress`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={item.barValue}
+                          aria-valuetext={`${pctText} funded`}
+                        >
+                          <i style={{ width: `${item.barValue}%` }} />
+                        </span>
+                      </span>
+                      <span className="goal-member-amounts fig">
+                        <strong>
+                          <Money value={formatInrSummary(item.currentPaise)} />
+                        </strong>{' '}
+                        <span className="muted">
+                          / <Money value={formatInrSummary(item.targetPaise)} />
+                        </span>
+                      </span>
+                      <span className="goal-member-pct fig">{pctText}</span>
+                    </>
+                  );
+                  return (
+                    <li key={item.key}>
+                      {item.owner ? (
+                        <button
+                          type="button"
+                          className="goal-member-row goal-member-row-btn"
+                          onClick={() => scope.setOwner(item.owner)}
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div className="goal-member-row">{inner}</div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           )}
 
           {loading ? (
