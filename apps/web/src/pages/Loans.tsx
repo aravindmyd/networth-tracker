@@ -172,9 +172,15 @@ export default function LoansPage() {
     () => api.listLoans('all', ownerParam, undefined, viewParam),
     [ownerParam, viewParam, viewKey],
   );
+  const loanTypeParam = typeFilter !== 'all' ? typeFilter : undefined;
   const { data: history } = useApi(
-    () => api.listHistory(ownerParam, viewParam),
-    [ownerParam, viewParam, viewKey],
+    () =>
+      api.listHistory(
+        ownerParam,
+        viewParam,
+        loanTypeParam ? { loanType: loanTypeParam } : undefined,
+      ),
+    [ownerParam, viewParam, viewKey, loanTypeParam],
   );
 
   // Open the form when the mobile "Add new" sheet sends us here with ?new=1.
@@ -214,15 +220,12 @@ export default function LoansPage() {
   const totalEmi = activeLoans.reduce((sum, loan) => sum + loan.emi_paise, 0);
   const avgInterestRate = weightedInterestRate(activeLoans);
   const loansBaseline = previousMonthBaseline(history ?? [], currentMonthKolkata());
-  const debtMom =
-    typeFilter === 'all'
-      ? formatMomComparison(
-          remainingTotal,
-          loansBaseline?.liabilities_paise,
-          loansBaseline?.month,
-          false,
-        )
-      : { hintTone: 'muted' as const };
+  const debtMom = formatMomComparison(
+    remainingTotal,
+    loansBaseline?.liabilities_paise,
+    loansBaseline?.month,
+    false,
+  );
 
   const tabOptions: TabOption<LoanTab>[] = [
     { value: 'active', label: loans ? `Active (${activeLoans.length})` : 'Active' },

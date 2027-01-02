@@ -577,6 +577,93 @@ test('loans summary card shows green MoM debt reduction when prior snapshot exis
   expect(mobileOverflow).toBeLessThanOrEqual(0);
 });
 
+test('loans summary card shows MoM hint when filtered by loan type', async ({ page }) => {
+  await page.route('**/api/v1/loans?status=all*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 9102,
+          household_id: 1,
+          name: 'MoM Personal Loan',
+          lender: 'E2E Bank',
+          type: 'personal',
+          owner: E2E_NAME,
+          principal_paise: 5_000_000,
+          outstanding_principal_paise: 1_800_000,
+          remaining_total_paise: 1_800_000,
+          annual_rate_pct: '11.5',
+          tenure_months: 60,
+          emi_paise: 55_000,
+          emi_due_day: 10,
+          disbursed_on: '2025-01-01',
+          first_emi_on: '2025-02-10',
+          next_due_on: null,
+          last_payment_on: null,
+          closed_on: null,
+          status: 'active',
+          note: null,
+        },
+        {
+          id: 9103,
+          household_id: 1,
+          name: 'MoM Gold Loan',
+          lender: 'E2E Gold Bank',
+          type: 'gold',
+          owner: E2E_NAME,
+          principal_paise: 3_000_000,
+          outstanding_principal_paise: 2_500_000,
+          remaining_total_paise: 2_500_000,
+          annual_rate_pct: '9.0',
+          tenure_months: 12,
+          emi_paise: 0,
+          emi_due_day: 15,
+          disbursed_on: '2025-06-01',
+          first_emi_on: '2025-07-15',
+          next_due_on: null,
+          last_payment_on: null,
+          closed_on: null,
+          status: 'active',
+          note: null,
+        },
+      ]),
+    });
+  });
+
+  const requestedLoanTypes: Array<string | null> = [];
+  await page.route('**/api/v1/history*', async (route) => {
+    const url = new URL(route.request().url());
+    const loanType = url.searchParams.get('loan_type');
+    requestedLoanTypes.push(loanType);
+    const liab = loanType === 'personal' ? 2_000_000 : 5_000_000;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 803,
+          month: '2026-12',
+          source: 'auto',
+          assets_paise: 0,
+          liabilities_paise: liab,
+          net_worth_paise: -liab,
+          invested_paise: 0,
+          note: null,
+          locked: true,
+        },
+      ]),
+    });
+  });
+
+  await page.goto('/loans?type=personal');
+  const remainingCard = page.locator('.summary-cards > .stat-card').first();
+  // 1,800,000 vs 2,000,000 = -₹2,000 (10.0%)
+  await expect(remainingCard).toContainText('↓ ₹2,000 (10.0%) vs Dec');
+  await expect(remainingCard.locator('.stat-card-hint')).toHaveClass(/is-positive/);
+  expect(requestedLoanTypes).toContain('personal');
+});
+
 test('prepayment simulator updates interest saved, months cut and resets cleanly', async ({
   page,
 }) => {

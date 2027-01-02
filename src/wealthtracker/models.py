@@ -437,6 +437,26 @@ class MonthlySnapshotOwner(Base):
     invested_paise: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class MonthlySnapshotBucket(Base):
+    __tablename__ = "monthly_snapshot_buckets"
+    __table_args__ = (
+        Index("ix_monthly_snapshot_buckets_lookup", "household_id", "kind", "bucket", "month"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    snapshot_id: Mapped[int] = mapped_column(
+        ForeignKey("monthly_snapshots.id", ondelete="CASCADE"), index=True
+    )
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7), index=True)
+    owner: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))  # "asset_group" | "loan_type"
+    bucket: Mapped[str] = mapped_column(String(60))
+    assets_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    invested_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    liabilities_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class MetalRate(Base):
     __tablename__ = "metal_rates"
 

@@ -17306,6 +17306,38 @@
               ],
               "title": "View Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "loan_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Loan Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset_group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Group"
+            }
           }
         ],
         "responses": {
