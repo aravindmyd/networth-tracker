@@ -11446,6 +11446,41 @@ a.reminder-row:hover .reminder-title {
   margin-block-end: var(--space-2);
 }
 
+.exp-income-settings-panel {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border-soft);
+}
+
+.exp-income-settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.exp-income-settings-title {
+  margin: 0 0 2px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.exp-income-settings-intro {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.exp-income-month-field {
+  min-width: 170px;
+}
+
+.exp-income-breakdown-panel .exp-top-bars {
+  margin-block-start: var(--space-2);
+}
+
 @media (max-width: 520px) {
   .exp-income-row {
     display: grid;

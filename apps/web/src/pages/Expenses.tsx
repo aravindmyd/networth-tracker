@@ -32,6 +32,7 @@ import { DonutChart, type DonutSegment } from '../components/charts';
 import { ConfirmPanel } from '../components/ConfirmPanel';
 import { ExpenseCategoryPicker } from '../components/ExpenseCategoryPicker';
 import { FormErrorSummary, FormSheet } from '../components/FormSheet';
+import { IncomeEntriesList } from '../components/IncomeEntriesPanel';
 import { RecurringExpensesPanel } from '../components/RecurringExpensesPanel';
 import {
   IconChevronDown,
@@ -104,6 +105,11 @@ import {
   rupeesToPaise,
   todayKolkata,
 } from '../format';
+import {
+  INCOME_CATEGORY_OPTIONS,
+  summarizeIncomeCategories,
+  unitemizedIncomeRows,
+} from '../income';
 import {
   focusInvalidField,
   invalidFieldProps,
@@ -238,41 +244,6 @@ function draftFromExpense(expense: ExpenseDraftSource): ExpenseDraft {
     credit_card_id: expense.credit_card_id != null ? String(expense.credit_card_id) : '',
     note: expense.note ?? '',
   };
-}
-
-const INCOME_CATEGORY_OPTIONS: { value: IncomeCategory; label: string }[] = [
-  { value: 'salary', label: 'Salary' },
-  { value: 'freelance', label: 'Freelance' },
-  { value: 'bonus', label: 'Bonus' },
-  { value: 'rental', label: 'Rental' },
-  { value: 'dividend', label: 'Dividend' },
-  { value: 'interest', label: 'Interest' },
-  { value: 'gift', label: 'Gift' },
-  { value: 'other', label: 'Other' },
-];
-
-const INCOME_CATEGORY_LABELS = new Map<IncomeCategory, string>(
-  INCOME_CATEGORY_OPTIONS.map((opt) => [opt.value, opt.label]),
-);
-
-function incomeCategoryLabel(category: IncomeCategory): string {
-  return INCOME_CATEGORY_LABELS.get(category) ?? category;
-}
-
-function summarizeIncomeCategories(
-  entries: IncomeEntry[],
-): { category: IncomeCategory; label: string; amountPaise: number }[] {
-  const totals = new Map<IncomeCategory, number>();
-  for (const entry of entries) {
-    totals.set(entry.category, (totals.get(entry.category) ?? 0) + entry.amount_paise);
-  }
-  return [...totals.entries()]
-    .map(([category, amountPaise]) => ({
-      category,
-      label: incomeCategoryLabel(category),
-      amountPaise,
-    }))
-    .sort((a, b) => b.amountPaise - a.amountPaise);
 }
 
 export default function ExpensesPage() {
@@ -444,14 +415,7 @@ export default function ExpensesPage() {
     [incomeEntries, month],
   );
   const monthLegacyIncomeRows = useMemo(
-    () =>
-      monthIncomeRows.filter((row) => {
-        if (row.take_home_paise <= 0) return false;
-        const rowOwnerKey = (row.owner ?? '').toLowerCase();
-        return !monthIncomeEntries.some(
-          (entry) => (entry.owner ?? '').toLowerCase() === rowOwnerKey,
-        );
-      }),
+    () => unitemizedIncomeRows(monthIncomeRows, monthIncomeEntries),
     [monthIncomeRows, monthIncomeEntries],
   );
   const monthIncomeSplit = useMemo(
@@ -2250,6 +2214,48 @@ export default function ExpensesPage() {
                 </section>
               ) : (
                 <>
+                  {/* Income by category breakdown (only when the viewed month has itemized entries) */}
+                  {scopeMode === 'month' && monthIncomeEntries.length > 0 && (
+                    <section
+                      className="panel exp-income-breakdown-panel exp-reports-card"
+                      aria-labelledby="exp-income-breakdown-heading"
+                    >
+                      <div className="exp-flow-head">
+                        <h2 id="exp-income-breakdown-heading" className="serif">
+                          Income by category
+                        </h2>
+                        <button
+                          type="button"
+                          className="btn-link exp-stat-action"
+                          onClick={() => openQuickModal('income')}
+                        >
+                          Manage income
+                        </button>
+                      </div>
+                      <div className="exp-top-bars" aria-label="Income by category breakdown">
+                        {monthIncomeSplit.map((part) => (
+                          <div className="exp-bar-row" key={part.category}>
+                            <div className="exp-bar-row-head">
+                              <span className="exp-bar-label">{part.label}</span>
+                              <span className="muted fig">
+                                {formatInrSummary(part.amountPaise)} · {part.sharePct.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="exp-bar-track">
+                              <div
+                                className="exp-bar-fill"
+                                style={{
+                                  width: `${Math.max(2, part.sharePct)}%`,
+                                  backgroundColor: part.color,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
                   {/* Category breakdown (single card with Donut / Bars toggle) */}
                   <section
                     className="panel exp-breakdown-panel exp-reports-card"
@@ -2775,102 +2781,17 @@ export default function ExpensesPage() {
         {actionError && <p className="form-error" role="alert">{actionError}</p>}
         {notice && !actionError && <Notice>{notice}</Notice>}
 
-        <div className="exp-income-summary">
-          <div className="exp-income-total-row">
-            <span className="muted">Month total</span>
-            <strong className="fig exp-income-total">{formatInr(monthIncomeTotalPaise)}</strong>
-          </div>
-          {monthIncomeSplit.length > 0 && (
-            <div className="exp-income-pills" aria-label="Income category split">
-              {monthIncomeSplit.map((part) => (
-                <span className="exp-income-pill" key={part.category}>
-                  <span>{part.label}</span>
-                  <strong className="fig">{formatInr(part.amountPaise)}</strong>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {monthIncomeEntries.length > 0 && (
-          <div className="exp-income-list" aria-label="Income entries">
-            {monthIncomeEntries.map((entry) => (
-              <div
-                className={`exp-income-row${incomeEditId === entry.id ? ' is-editing' : ''}`}
-                key={entry.id}
-              >
-                <div className="exp-income-row-main">
-                  <div className="exp-income-row-title">
-                    <strong>{entry.label}</strong>
-                  </div>
-                  <div className="exp-income-row-meta muted">
-                    <span className="exp-income-cat-pill">{incomeCategoryLabel(entry.category)}</span>
-                    {entry.owner && <span>{entry.owner}</span>}
-                    {entry.received_on && <span>{entry.received_on}</span>}
-                    {entry.note && <span>{entry.note}</span>}
-                  </div>
-                </div>
-                <div className="exp-income-row-end">
-                  <strong className="fig exp-income-row-amount">{formatInr(entry.amount_paise)}</strong>
-                  <div className="exp-income-row-actions">
-                    <button
-                      type="button"
-                      className="btn-quiet exp-icon-btn"
-                      aria-label={`Edit ${entry.label}`}
-                      disabled={busy}
-                      onClick={() => startEditIncomeEntry(entry)}
-                    >
-                      <IconEdit />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-quiet exp-icon-btn is-danger"
-                      aria-label={`Delete ${entry.label}`}
-                      disabled={busy}
-                      onClick={() => void deleteIncomeEntry(entry)}
-                    >
-                      <IconTrash />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {monthLegacyIncomeRows.length > 0 && (
-          <div className="exp-income-list" aria-label="Unitemized income">
-            {monthLegacyIncomeRows.map((row) => (
-              <div className="exp-income-row" key={`${row.month}-${row.owner ?? 'shared'}`}>
-                <div className="exp-income-row-main">
-                  <div className="exp-income-row-title">
-                    <strong>{row.owner || 'Unassigned'}</strong>
-                  </div>
-                  <div className="exp-income-row-meta muted">
-                    <span className="exp-income-cat-pill">Unitemized</span>
-                  </div>
-                </div>
-                <div className="exp-income-row-end">
-                  <strong className="fig exp-income-row-amount">{formatInr(row.take_home_paise)}</strong>
-                  <div className="exp-income-row-actions">
-                    <button
-                      type="button"
-                      className="btn-quiet exp-icon-btn is-danger"
-                      aria-label={`Clear income for ${row.owner || 'Unassigned'}`}
-                      disabled={busy}
-                      onClick={() => void clearIncomeRow(row)}
-                    >
-                      <IconTrash />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-            <p className="muted exp-income-legacy-hint">
-              Add a source (e.g. Freelance, Bonus) to split this total.
-            </p>
-          </div>
-        )}
+        <IncomeEntriesList
+          monthEntries={monthIncomeEntries}
+          legacyRows={monthLegacyIncomeRows}
+          totalPaise={monthIncomeTotalPaise}
+          split={monthIncomeSplit}
+          editingId={incomeEditId}
+          busy={busy}
+          onEdit={startEditIncomeEntry}
+          onDelete={(entry) => void deleteIncomeEntry(entry)}
+          onClearLegacy={(row) => void clearIncomeRow(row)}
+        />
 
         <div className="exp-income-form-head">
           <strong>{incomeEditId !== null ? 'Edit income entry' : 'Add income entry'}</strong>

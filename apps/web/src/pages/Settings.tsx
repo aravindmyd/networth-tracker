@@ -17,6 +17,7 @@ import {
   type ExpenseCategory,
   type Household,
   type Income,
+  type IncomeEntry,
   type MetalRateKey,
   type MetalRates,
   type MetalOverrideInput,
@@ -25,6 +26,7 @@ import {
 } from '../api';
 import { useAuth } from '../auth';
 import { ConfirmPanel } from '../components/ConfirmPanel';
+import { IncomeEntriesPanel } from '../components/IncomeEntriesPanel';
 import { PASSWORD_POLICY_HINT, PasswordInput } from '../components/PasswordInput';
 import { TwoFactorSection } from '../components/TwoFactorSection';
 import { AgentAccessSection } from '../components/AgentAccess';
@@ -1374,17 +1376,47 @@ function latestByOwner(incomes: Income[]): Record<string, Income> {
 }
 
 function IncomeSection() {
-  const { data, loading, error, reload } = useApi<{ owners: Owner[]; incomes: Income[] }>(
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthKolkata());
+  const { data, loading, error, reload } = useApi<{
+    owners: Owner[];
+    incomes: Income[];
+    entries: IncomeEntry[];
+  }>(
     async () => {
-      const [owners, incomes] = await Promise.all([api.listOwners(), api.listIncome()]);
-      return { owners, incomes };
+      const [owners, incomes, entries] = await Promise.all([
+        api.listOwners(),
+        api.listIncome(),
+        api.listIncomeEntries(),
+      ]);
+      return { owners, incomes, entries };
     },
     [],
   );
+  const [liveIncomes, setLiveIncomes] = useState<Income[] | null>(null);
+  const [liveEntries, setLiveEntries] = useState<IncomeEntry[] | null>(null);
   const activeOwners = (data?.owners ?? []).filter((owner) => owner.active);
+  const incomes = liveIncomes ?? data?.incomes ?? [];
+  const entries = liveEntries ?? data?.entries ?? [];
+
+  const refreshIncome = useCallback(async () => {
+    try {
+      const [nextIncomes, nextEntries] = await Promise.all([
+        api.listIncome(),
+        api.listIncomeEntries(),
+      ]);
+      setLiveIncomes(nextIncomes);
+      setLiveEntries(nextEntries);
+    } catch {
+      // Keep the current rendered state; the next full reload will recover.
+    }
+  }, []);
 
   useEffect(() => {
-    const onChange = () => reload();
+    const onChange = () => {
+      setLiveIncomes(null);
+      setLiveEntries(null);
+      reload();
+    };
     window.addEventListener('wt:owners-changed', onChange);
     return () => window.removeEventListener('wt:owners-changed', onChange);
   }, [reload]);
@@ -1404,13 +1436,31 @@ function IncomeSection() {
           Add a family member above, then set their monthly take-home income here.
         </p>
       ) : (
-        <IncomeForm owners={activeOwners} incomes={data?.incomes ?? []} />
+        <>
+          <IncomeForm owners={activeOwners} incomes={incomes} onChanged={() => void refreshIncome()} />
+          <IncomeEntriesPanel
+            month={selectedMonth}
+            onMonthChange={setSelectedMonth}
+            owners={activeOwners}
+            incomes={incomes}
+            entries={entries}
+            onChanged={() => void refreshIncome()}
+          />
+        </>
       )}
     </section>
   );
 }
 
-function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] }) {
+function IncomeForm({
+  owners,
+  incomes,
+  onChanged,
+}: {
+  owners: Owner[];
+  incomes: Income[];
+  onChanged: () => void;
+}) {
   const month = currentMonthKolkata();
   const latest = latestByOwner(incomes);
   const [values, setValues] = useState<Record<string, string>>(() => {
@@ -1425,6 +1475,27 @@ function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] })
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const nextLatest = latestByOwner(incomes);
+    setSaved(nextLatest);
+    setValues((previous) => {
+      const next: Record<string, string> = { ...previous };
+      for (const owner of owners) {
+        const key = owner.name.toLowerCase();
+        const prevSaved = saved[key];
+        const fresh = nextLatest[key];
+        if (
+          prevSaved?.month !== fresh?.month ||
+          prevSaved?.take_home_paise !== fresh?.take_home_paise
+        ) {
+          next[owner.name] = fresh ? paiseToRupeesInput(fresh.take_home_paise) : '';
+        }
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomes]);
 
   const totalPaise = owners.reduce((sum, owner) => {
     const raw = (values[owner.name] ?? '').trim();
@@ -1465,6 +1536,7 @@ function IncomeForm({ owners, incomes }: { owners: Owner[]; incomes: Income[] })
       setSaved(nextSaved);
       const names = entries.map((entry) => entry.name).join(', ');
       setNotice(`Take-home income saved for ${formatMonth(month)} (${names}).`);
+      onChanged();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
