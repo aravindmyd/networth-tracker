@@ -289,6 +289,11 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
 
     if (next) {
       setSlmEnabled(true);
+      let cfgSource = slmSource;
+      let cfgBaseUrl = slmBaseUrl;
+      let cfgModel = slmModel;
+      let cfgTimeout = slmTimeout;
+      let cfgWasEnabled = false;
       if (!slmLoaded) {
         setSlmLoading(true);
         try {
@@ -296,17 +301,45 @@ export function EmailIngestCard({ canSync }: { canSync: boolean }) {
           applySlmToForm(cfg);
           setSlmEnabled(true);
           setSlmLoaded(true);
-          if (!cfg.base_url?.trim() || !cfg.model?.trim()) {
+          cfgSource = cfg.source ?? 'none';
+          cfgBaseUrl = cfg.base_url ?? '';
+          cfgModel = cfg.model || 'qwen2.5:1.5b';
+          cfgTimeout = String(cfg.timeout_seconds ?? 15);
+          cfgWasEnabled = Boolean(cfg.enabled);
+          if (!cfgBaseUrl.trim() || !cfgModel.trim()) {
             setSlmOpen(true);
+            return;
           }
         } catch (err) {
           setSlmError(errorMessage(err));
           setSlmOpen(true);
+          return;
         } finally {
           setSlmLoading(false);
         }
-      } else if (!slmBaseUrl.trim() || !slmModel.trim() || slmSource === 'none') {
+      } else if (!cfgBaseUrl.trim() || !cfgModel.trim() || cfgSource === 'none') {
         setSlmOpen(true);
+        return;
+      }
+
+      if (cfgSource === 'ui' && !cfgWasEnabled && cfgBaseUrl.trim() && cfgModel.trim()) {
+        setSlmToggling(true);
+        try {
+          const parsedTimeout = Number.parseFloat(cfgTimeout);
+          const updated = await api.saveSlmConfig({
+            enabled: true,
+            base_url: cfgBaseUrl.trim(),
+            model: cfgModel.trim(),
+            api_key: null,
+            timeout_seconds: Number.isFinite(parsedTimeout) ? parsedTimeout : 15,
+          });
+          applySlmToForm(updated);
+        } catch (err) {
+          setSlmError(errorMessage(err));
+          setSlmEnabled(false);
+        } finally {
+          setSlmToggling(false);
+        }
       }
       return;
     }
