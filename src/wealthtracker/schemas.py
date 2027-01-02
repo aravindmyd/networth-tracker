@@ -722,6 +722,14 @@ class MetalRateOut(BaseModel):
     override: bool
 
 
+class MetalRateStatusOut(BaseModel):
+    auto_refresh_enabled: bool
+    refresh_time_ist: str
+    last_auto_refresh_at: datetime | None = None
+    last_auto_refresh_status: str | None = None
+    last_auto_refresh_error: str | None = None
+
+
 # --- Account / owners / household ---
 
 

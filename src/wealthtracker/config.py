@@ -12,6 +12,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _GOODRETURNS_CITY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_IST_TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
 _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_EMAIL_FROM = "wealth@example.com"
@@ -200,6 +201,22 @@ def validate_outbound_url(
     if require_https and scheme == "http" and hostname not in _LOOPBACK_HOSTS:
         raise ValueError(f"{name} must use https unless it targets localhost")
     return raw
+
+
+def parse_ist_time(value: str) -> tuple[int, int]:
+    """Parse an ``HH:MM`` 24-hour IST time string into ``(hour, minute)``."""
+    if not isinstance(value, str):
+        raise ValueError("IST refresh time must be a string in HH:MM format (00:00 to 23:59)")
+    raw = value.strip()
+    match = _IST_TIME_RE.fullmatch(raw)
+    if not match:
+        raise ValueError("IST refresh time must be in HH:MM format (00:00 to 23:59)")
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError("IST refresh time must be between 00:00 and 23:59")
+    return hour, minute
+
+
 _PLACEHOLDER_SECRET_KEYS = frozenset(
     {
         "change-me",
@@ -505,7 +522,9 @@ class Settings(BaseSettings):
     metal_spot_markup_pct: Decimal = Field(
         default=Decimal("0"), ge=Decimal("0"), le=Decimal("200")
     )
-    metal_rate_refresh_hour: int = 10  # Asia/Kolkata
+    metal_rate_refresh_hour: int = Field(default=10, ge=0, le=23)  # legacy Asia/Kolkata hour
+    metal_rates_auto_refresh_enabled: bool = True
+    metal_rates_refresh_time_ist: str = "10:00"  # Asia/Kolkata HH:MM
     metal_scheduler_enabled: bool = True
 
     # Asset image uploads. Files are stored under WT_UPLOADS_DIR with random UUID names and
@@ -744,6 +763,35 @@ class Settings(BaseSettings):
     @property
     def rate_limit_redis_configured(self) -> bool:
         return bool(self.rate_limit_redis_url.get_secret_value().strip())
+
+    @field_validator("metal_rates_refresh_time_ist", mode="before")
+    @classmethod
+    def _normalise_metal_rates_refresh_time_ist(cls, value: Any) -> str:
+        if value is None:
+            return "10:00"
+        if not isinstance(value, str):
+            raise ValueError(
+                "WT_METAL_RATES_REFRESH_TIME_IST must be a string in HH:MM format (00:00 to 23:59)"
+            )
+        raw = value.strip()
+        if not raw:
+            return "10:00"
+        try:
+            hour, minute = parse_ist_time(raw)
+        except ValueError as exc:
+            raise ValueError(f"WT_METAL_RATES_REFRESH_TIME_IST: {exc}") from exc
+        return f"{hour:02d}:{minute:02d}"
+
+    @model_validator(mode="after")
+    def _resolve_metal_refresh_time(self) -> Self:
+        # Preserve legacy WT_METAL_RATE_REFRESH_HOUR when WT_METAL_RATES_REFRESH_TIME_IST
+        # is not explicitly provided.
+        if (
+            "metal_rate_refresh_hour" in self.model_fields_set
+            and "metal_rates_refresh_time_ist" not in self.model_fields_set
+        ):
+            self.metal_rates_refresh_time_ist = f"{self.metal_rate_refresh_hour:02d}:00"
+        return self
 
     @model_validator(mode="after")
     def _derive_metal_goodreturns_urls(self) -> Self:

@@ -11,11 +11,18 @@ therefore lower than local retail rates. The provider used is recorded in ``Meta
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html as html_lib
+import json
 import logging
+import os
 import re
+import tempfile
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -37,7 +44,81 @@ _GOODRETURNS_HEADERS = {
     "User-Agent": "WealthTracker/0.1",
     "Accept": "text/html,application/xhtml+xml",
 }
+_STATUS_FILENAME = "metal_rate_refresh_status.json"
 logger = logging.getLogger(__name__)
+
+
+def metal_refresh_status_path(settings: Settings | None = None) -> Path:
+    """Return the lightweight JSON path used to persist auto-refresh status."""
+    resolved = settings or Settings()
+    uploads_dir = Path(resolved.uploads_dir).expanduser()
+    return uploads_dir.parent / _STATUS_FILENAME
+
+
+def read_auto_refresh_status(settings: Settings | None = None) -> dict[str, Any]:
+    """Read the last persisted auto-refresh status without raising on missing/corrupt data."""
+    empty: dict[str, Any] = {
+        "last_auto_refresh_at": None,
+        "last_auto_refresh_status": None,
+        "last_auto_refresh_error": None,
+    }
+    path = metal_refresh_status_path(settings)
+    if not path.is_file():
+        return empty
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return empty
+    if not isinstance(payload, dict):
+        return empty
+    raw_at = payload.get("last_auto_refresh_at")
+    raw_status = payload.get("last_auto_refresh_status")
+    raw_error = payload.get("last_auto_refresh_error")
+    return {
+        "last_auto_refresh_at": raw_at if isinstance(raw_at, str) and raw_at.strip() else None,
+        "last_auto_refresh_status": (
+            raw_status if isinstance(raw_status, str) and raw_status.strip() else None
+        ),
+        "last_auto_refresh_error": (
+            raw_error if isinstance(raw_error, str) and raw_error.strip() else None
+        ),
+    }
+
+
+def write_auto_refresh_status(
+    settings: Settings | None,
+    *,
+    status: str,
+    error: str | None = None,
+    at: datetime | None = None,
+) -> None:
+    """Atomically persist the latest auto-refresh status (best-effort, never raises)."""
+    path = metal_refresh_status_path(settings)
+    timestamp = (at or datetime.now(UTC)).astimezone(UTC).isoformat()
+    payload = {
+        "last_auto_refresh_at": timestamp,
+        "last_auto_refresh_status": status,
+        "last_auto_refresh_error": error,
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".metal_rate_status_", suffix=".tmp", dir=str(path.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, sort_keys=True)
+                handle.write("\n")
+            os.replace(tmp_name, path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
+    except OSError as exc:
+        logger.warning(
+            "Could not persist metal-rate auto-refresh status (%s)",
+            type(exc).__name__,
+        )
 
 
 def _parse_override_rate(value: str | None, label: str) -> Decimal | None:
