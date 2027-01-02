@@ -70,7 +70,9 @@ for (const viewport of [
     const breakdownTabs = page.getByRole('group', { name: 'Category breakdown view' });
     await expect(breakdownTabs).toBeVisible();
     await breakdownTabs.getByRole('button', { name: 'Bars' }).click();
-    await expect(page.locator('.exp-top-bars')).toBeVisible();
+    await expect(
+      page.locator('.exp-top-bars:not([aria-label="Income by category breakdown"])'),
+    ).toBeVisible();
     await breakdownTabs.getByRole('button', { name: 'Donut' }).click();
     await expect(page.locator('.exp-donut-legend')).toBeVisible();
     await page.getByRole('button', { name: 'All time' }).click();
