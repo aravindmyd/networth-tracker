@@ -269,6 +269,12 @@ test('12-month cashflow trend card renders in reports with desktop and mobile pa
       body: JSON.stringify([{ month: monthKey, take_home_paise: 10_000_000, owner: null }]),
     }),
   );
+  await page.route('**/api/v1/income/entries**', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    }),
+  );
   await page.goto('/expenses');
   await page
     .getByRole('group', { name: 'Expense sections' })
