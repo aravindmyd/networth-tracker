@@ -559,3 +559,23 @@ def test_reminders_and_future_dates_dropped_and_usd_converted():
     )
     assert no_fx is None
 
+
+def test_status_writers_use_uploads_dir_and_swallow_permission_error(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    settings = Settings(_env_file=None, uploads_dir=str(uploads))
+
+    slm_parser.write_slm_status_record(settings, last_status="ok", last_latency_ms=123)
+    assert (uploads / "slm_ingest_status.json").is_file()
+    assert slm_parser.read_slm_status_record(settings)["last_latency_ms"] == 123
+
+    imap_poller.write_ingest_status_record(settings, last_status="ok", last_imported_count=2)
+    assert (uploads / "imap_ingest_status.json").is_file()
+    assert imap_poller.read_ingest_status_record(settings)["last_imported_count"] == 2
+
+    def deny_mkstemp(*args, **kwargs):
+        raise PermissionError("read-only filesystem")
+
+    monkeypatch.setattr("tempfile.mkstemp", deny_mkstemp)
+    slm_parser.write_slm_status_record(settings, last_status="ok", last_latency_ms=99)
+    imap_poller.write_ingest_status_record(settings, last_status="ok", last_imported_count=3)
+
