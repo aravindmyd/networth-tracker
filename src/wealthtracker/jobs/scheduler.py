@@ -142,10 +142,8 @@ async def run_remote_backup(settings: Settings | None = None) -> None:
 
 
 async def run_imap_ingest_poll(settings: Settings | None = None) -> None:
-    """Poll read-only IMAP mailbox for bank alerts. Never raises."""
+    """Poll read-only IMAP mailboxes for households with enabled IMAP. Never raises."""
     resolved = settings or Settings()
-    if not (resolved.imap_enabled and resolved.imap_configured):
-        return
     try:
         async with session_factory()() as session:
             imported = await imap_poller_service.run_scheduled_imap_poll(session, resolved)
@@ -212,7 +210,7 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
             max_instances=1,
             coalesce=True,
         )
-    if settings.imap_enabled and settings.imap_configured:
+    if settings.metal_scheduler_enabled or (settings.imap_enabled and settings.imap_configured):
         scheduler.add_job(
             run_imap_ingest_poll,
             IntervalTrigger(minutes=settings.imap_poll_interval_minutes),

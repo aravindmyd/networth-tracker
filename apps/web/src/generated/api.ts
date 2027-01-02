@@ -2444,6 +2444,132 @@ export interface HouseholdUserUpdate {
   role?: "owner" | "member" | null;
 }
 
+/** ImapConfigOut */
+export interface ImapConfigOut {
+  /**
+   * Enabled
+   * @default false
+   */
+  enabled?: boolean;
+  /**
+   * Folder
+   * @default "INBOX"
+   */
+  folder?: string;
+  /**
+   * Has Password
+   * @default false
+   */
+  has_password?: boolean;
+  /** Host */
+  host?: string | null;
+  /**
+   * Lookback Days
+   * @default 7
+   */
+  lookback_days?: number;
+  /**
+   * Poll Interval Minutes
+   * @default 15
+   */
+  poll_interval_minutes?: number;
+  /**
+   * Port
+   * @default 993
+   */
+  port?: number;
+  /** Sender Allowlist */
+  sender_allowlist?: string | null;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
+  /** Updated At */
+  updated_at?: string | null;
+  /** Username */
+  username?: string | null;
+}
+
+/** ImapConfigUpsert */
+export interface ImapConfigUpsert {
+  /**
+   * Enabled
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Folder
+   * @minLength 1
+   * @maxLength 120
+   * @default "INBOX"
+   */
+  folder?: string;
+  /**
+   * Host
+   * @minLength 1
+   * @maxLength 255
+   */
+  host: string;
+  /**
+   * Lookback Days
+   * @min 1
+   * @max 30
+   * @default 7
+   */
+  lookback_days?: number;
+  /** Password */
+  password?: string | null;
+  /**
+   * Poll Interval Minutes
+   * @min 5
+   * @max 1440
+   * @default 15
+   */
+  poll_interval_minutes?: number;
+  /**
+   * Port
+   * @min 1
+   * @max 65535
+   * @default 993
+   */
+  port?: number;
+  /** Sender Allowlist */
+  sender_allowlist?: string | null;
+  /**
+   * Username
+   * @minLength 1
+   * @maxLength 255
+   */
+  username: string;
+}
+
+/** ImapTestIn */
+export interface ImapTestIn {
+  /** Folder */
+  folder?: string | null;
+  /** Host */
+  host?: string | null;
+  /** Password */
+  password?: string | null;
+  /** Port */
+  port?: number | null;
+  /** Username */
+  username?: string | null;
+}
+
+/** ImapTestOut */
+export interface ImapTestOut {
+  /** Error */
+  error?: string | null;
+  /** Folder */
+  folder?: string | null;
+  /** Message Count */
+  message_count?: number | null;
+  /** Ok */
+  ok: boolean;
+}
+
 /** ImportResult */
 export interface ImportResult {
   /** Household Updated */
@@ -2621,6 +2747,11 @@ export interface IngestStatusOut {
   pending_count?: number;
   /** Poll Interval Minutes */
   poll_interval_minutes: number;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
 }
 
 /** InvestmentLedgerReconciliationOut */

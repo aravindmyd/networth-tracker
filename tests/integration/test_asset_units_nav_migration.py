@@ -15,7 +15,7 @@ from sqlalchemy.schema import CreateTable
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "e5b8c2a1f4d7"
-HEAD = "a3b7c9d1e5f2"
+HEAD = "b4c8d2e6f1a3"
 
 
 def _config() -> Config:
@@ -96,8 +96,8 @@ def test_asset_units_nav_migration_fresh_upgrade_downgrade_reupgrade(tmp_path, m
         txn_columns = _columns(connection, "investment_transactions")
         asset_ddl = _table_ddl(connection, "assets")
         txn_ddl = _table_ddl(connection, "investment_transactions")
-        # Includes expense, Goals, and pending_transactions tables.
-        assert len(tables - {"alembic_version"}) == 43
+        # Includes expense, Goals, pending_transactions, and imap_configs tables.
+        assert len(tables - {"alembic_version"}) == 44
         assert revision == (HEAD,)
         assert "units" in asset_columns and "nav_paise" in asset_columns
         assert asset_columns["units"][3] == 0 and asset_columns["nav_paise"][3] == 0
@@ -300,7 +300,7 @@ def test_units_nav_migration_models_compile_for_postgres_and_sqlite():
     from wealthtracker import models  # noqa: F401
     from wealthtracker.db import Base
 
-    assert len(Base.metadata.tables) == 43
+    assert len(Base.metadata.tables) == 44
     for table_name in ("assets", "investment_transactions"):
         table = Base.metadata.tables[table_name]
         sqlite_ddl = str(CreateTable(table).compile(dialect=sqlite.dialect()))

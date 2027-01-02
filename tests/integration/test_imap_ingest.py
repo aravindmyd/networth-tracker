@@ -385,3 +385,143 @@ def test_pending_transactions_migration_upgrade_downgrade(tmp_path, monkeypatch)
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
         assert "pending_transactions" not in tables
+
+
+def test_imap_configs_migration_upgrade_downgrade(tmp_path, monkeypatch):
+    db_path = tmp_path / "imap_cfg_mig.db"
+    monkeypatch.setenv("WT_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    config = Config()
+    config.set_main_option("script_location", str(resolve_migrations_dir()))
+
+    command.upgrade(config, "b4c8d2e6f1a3")
+    with sqlite3.connect(db_path) as conn:
+        rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+        assert rev == ("b4c8d2e6f1a3",)
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert "imap_configs" in tables
+
+    command.downgrade(config, "a3b7c9d1e5f2")
+    with sqlite3.connect(db_path) as conn:
+        rev = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+        assert rev == ("a3b7c9d1e5f2",)
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert "imap_configs" not in tables
+
+
+@pytest.mark.asyncio
+async def test_imap_config_crud_encryption_env_fallback_and_test_endpoint(
+    client, session, monkeypatch
+):
+    from sqlalchemy import select
+
+    from wealthtracker.models import ImapConfig
+
+    await _register(client, email_addr="imapcfg@example.com")
+    headers = _csrf_headers(client)
+
+    # Initially unconfigured (source = "none").
+    cfg0 = await client.get("/api/v1/ingest/config")
+    assert cfg0.status_code == 200
+    assert cfg0.json()["source"] == "none"
+    assert cfg0.json()["has_password"] is False
+
+    # Set .env fallback values.
+    monkeypatch.setenv("WT_IMAP_ENABLED", "true")
+    monkeypatch.setenv("WT_IMAP_HOST", "imap.env.example")
+    monkeypatch.setenv("WT_IMAP_USERNAME", "envuser@example.com")
+    monkeypatch.setenv("WT_IMAP_PASSWORD", "env-secret-pw")
+    monkeypatch.setenv("WT_IMAP_FOLDER", "EnvAlerts")
+
+    env_cfg = await client.get("/api/v1/ingest/config")
+    assert env_cfg.status_code == 200
+    assert env_cfg.json()["source"] == "env"
+    assert env_cfg.json()["host"] == "imap.env.example"
+    assert env_cfg.json()["has_password"] is True
+    assert "password" not in env_cfg.json()
+    assert "env-secret-pw" not in env_cfg.text
+
+    # Save UI config -> overrides .env fallback, encrypts password at rest.
+    save_res = await client.put(
+        "/api/v1/ingest/config",
+        headers=headers,
+        json={
+            "enabled": True,
+            "host": "imap.gmail.com",
+            "port": 993,
+            "username": "uiuser@gmail.com",
+            "password": "super-secret-app-password",
+            "folder": "BankAlerts",
+            "poll_interval_minutes": 10,
+            "lookback_days": 5,
+            "sender_allowlist": "hdfcbank.net",
+        },
+    )
+    assert save_res.status_code == 200, save_res.text
+    saved_data = save_res.json()
+    assert saved_data["source"] == "ui"
+    assert saved_data["host"] == "imap.gmail.com"
+    assert saved_data["has_password"] is True
+    assert "password" not in saved_data
+    assert "super-secret-app-password" not in save_res.text
+
+    # Verify password is Fernet-encrypted at rest (never stored in plaintext).
+    row = await session.scalar(select(ImapConfig))
+    assert row is not None
+    assert row.password_enc is not None
+    assert "super-secret-app-password" not in row.password_enc
+
+    # Update with blank password -> preserves existing encrypted password.
+    upd_res = await client.put(
+        "/api/v1/ingest/config",
+        headers=headers,
+        json={
+            "enabled": False,
+            "host": "imap.gmail.com",
+            "port": 993,
+            "username": "uiuser@gmail.com",
+            "password": "",
+            "folder": "INBOX",
+            "poll_interval_minutes": 20,
+            "lookback_days": 7,
+        },
+    )
+    assert upd_res.status_code == 200
+    assert upd_res.json()["has_password"] is True
+    assert upd_res.json()["folder"] == "INBOX"
+    assert upd_res.json()["enabled"] is False
+    await session.refresh(row)
+    assert row.password_enc is not None
+    assert "super-secret-app-password" not in row.password_enc
+
+    # Status reflects UI override.
+    status_res = await client.get("/api/v1/ingest/status")
+    assert status_res.status_code == 200
+    assert status_res.json()["source"] == "ui"
+    assert status_res.json()["configured"] is True
+    assert status_res.json()["folder"] == "INBOX"
+
+    # Test connection uses readonly=True and never leaks secrets.
+    mock_conn = MagicMock()
+    mock_conn.select.return_value = ("OK", [b"42"])
+    mock_cls = MagicMock(return_value=mock_conn)
+    monkeypatch.setattr("imaplib.IMAP4_SSL", mock_cls)
+
+    test_res = await client.post("/api/v1/ingest/config/test", headers=headers, json={})
+    assert test_res.status_code == 200
+    assert test_res.json() == {"ok": True, "message_count": 42, "folder": "INBOX", "error": None}
+    mock_conn.select.assert_called_once_with("INBOX", readonly=True)
+    mock_conn.login.assert_called_once_with("uiuser@gmail.com", "super-secret-app-password")
+    mock_conn.logout.assert_called_once()
+
+    # Delete UI config -> falls back to .env!
+    del_res = await client.delete("/api/v1/ingest/config", headers=headers)
+    assert del_res.status_code == 200
+    assert del_res.json()["source"] == "env"
+    assert del_res.json()["host"] == "imap.env.example"
+    assert del_res.json()["folder"] == "EnvAlerts"

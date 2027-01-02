@@ -22,13 +22,21 @@ from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wealthtracker.auth.secrets import decrypt_imap_password
 from wealthtracker.config import Settings
-from wealthtracker.models import ExpenseCategory, Household, PendingTransaction
-from wealthtracker.schemas import IngestPollOut, IngestStatusOut
+from wealthtracker.models import ExpenseCategory, Household, ImapConfig, PendingTransaction
+from wealthtracker.schemas import (
+    ImapConfigOut,
+    ImapConfigSource,
+    ImapTestOut,
+    IngestPollOut,
+    IngestStatusOut,
+)
 from wealthtracker.services.errors import DomainError
 from wealthtracker.services.ingest_parser import parse_transaction_message
 
@@ -59,24 +67,126 @@ class RawEmailMessage:
     received_on: date | None
 
 
+@dataclass(frozen=True)
+class ResolvedImapConfig:
+    source: ImapConfigSource
+    enabled: bool
+    host: str | None
+    port: int
+    username: str | None
+    password: str | None
+    folder: str
+    poll_interval_minutes: int
+    lookback_days: int
+    sender_allowlist: str | None
+    updated_at: datetime | None = None
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.host and self.username and self.password)
+
+    @property
+    def sender_allowlist_entries(self) -> tuple[str, ...]:
+        if not self.sender_allowlist:
+            return ()
+        return tuple(
+            entry.strip().lower()
+            for entry in self.sender_allowlist.split(",")
+            if entry.strip()
+        )
+
+    def to_public_out(self) -> ImapConfigOut:
+        return ImapConfigOut(
+            source=self.source,
+            enabled=self.enabled,
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            has_password=bool(self.password),
+            folder=self.folder,
+            poll_interval_minutes=self.poll_interval_minutes,
+            lookback_days=self.lookback_days,
+            sender_allowlist=self.sender_allowlist,
+            updated_at=self.updated_at,
+        )
+
+
+def _config_from_settings(settings: Settings) -> ResolvedImapConfig:
+    pw = settings.imap_password.get_secret_value() if settings.imap_password else None
+    source: ImapConfigSource = "env" if settings.imap_configured else "none"
+    return ResolvedImapConfig(
+        source=source,
+        enabled=settings.imap_enabled,
+        host=settings.imap_host,
+        port=settings.imap_port,
+        username=settings.imap_username,
+        password=pw or None,
+        folder=settings.imap_folder,
+        poll_interval_minutes=settings.imap_poll_interval_minutes,
+        lookback_days=settings.imap_lookback_days,
+        sender_allowlist=settings.imap_sender_allowlist,
+        updated_at=None,
+    )
+
+
+async def resolve_imap_settings(
+    session: AsyncSession,
+    household_id: int,
+    settings: Settings,
+) -> ResolvedImapConfig:
+    """Resolve effective IMAP settings: UI DB config first, then .env fallback."""
+    row = await session.scalar(
+        select(ImapConfig).where(ImapConfig.household_id == household_id)
+    )
+    if row is not None and row.host and row.username and row.password_enc:
+        decrypted: str | None = None
+        try:
+            decrypted = decrypt_imap_password(row.password_enc, settings.secret_key)
+        except (InvalidToken, ValueError):
+            logger.warning("Saved IMAP password could not be decrypted for household %s", household_id)
+            decrypted = None
+        return ResolvedImapConfig(
+            source="ui",
+            enabled=bool(row.enabled),
+            host=row.host,
+            port=row.port,
+            username=row.username,
+            password=decrypted,
+            folder=row.folder or "INBOX",
+            poll_interval_minutes=row.poll_interval_minutes,
+            lookback_days=row.lookback_days,
+            sender_allowlist=row.sender_allowlist,
+            updated_at=row.updated_at,
+        )
+    return _config_from_settings(settings)
+
+
 def _status_file_path(settings: Settings) -> Path:
     uploads_path = Path(settings.uploads_dir).expanduser()
     parent = uploads_path.parent if uploads_path.name else uploads_path
     return parent / _STATUS_FILENAME
 
 
-def _sanitize_error(exc: BaseException, settings: Settings) -> str:
+def _sanitize_error(
+    exc: BaseException,
+    config: ResolvedImapConfig | Settings,
+) -> str:
     """Return a short safe error string with no credentials."""
     name = type(exc).__name__
     msg = str(exc) or name
-    # Scrub any accidental occurrence of username/password.
-    secrets = []
-    if settings.imap_username:
-        secrets.append(settings.imap_username)
-    if settings.imap_password is not None:
-        pw = settings.imap_password.get_secret_value()
-        if pw:
-            secrets.append(pw)
+    secrets: list[str] = []
+    if isinstance(config, ResolvedImapConfig):
+        if config.username:
+            secrets.append(config.username)
+        if config.password:
+            secrets.append(config.password)
+    else:
+        if config.imap_username:
+            secrets.append(config.imap_username)
+        if config.imap_password is not None:
+            pw = config.imap_password.get_secret_value()
+            if pw:
+                secrets.append(pw)
     for secret in secrets:
         if secret and secret in msg:
             msg = msg.replace(secret, "[redacted]")
@@ -123,7 +233,13 @@ def write_ingest_status_record(
             os.unlink(tmp_name)
 
 
-def get_ingest_status(settings: Settings, *, pending_count: int) -> IngestStatusOut:
+def get_ingest_status(
+    settings: Settings,
+    *,
+    pending_count: int,
+    resolved: ResolvedImapConfig | None = None,
+) -> IngestStatusOut:
+    cfg = resolved if resolved is not None else _config_from_settings(settings)
     record = read_ingest_status_record(settings)
     raw_last_poll = record.get("last_poll_at")
     last_poll_at: datetime | None = None
@@ -138,10 +254,11 @@ def get_ingest_status(settings: Settings, *, pending_count: int) -> IngestStatus
     last_imported = record.get("last_imported_count")
     last_imported_count = int(last_imported) if isinstance(last_imported, int) else 0
     return IngestStatusOut(
-        configured=settings.imap_configured,
-        enabled=settings.imap_enabled,
-        folder=settings.imap_folder,
-        poll_interval_minutes=settings.imap_poll_interval_minutes,
+        configured=cfg.configured,
+        enabled=cfg.enabled,
+        source=cfg.source,
+        folder=cfg.folder,
+        poll_interval_minutes=cfg.poll_interval_minutes,
         last_poll_at=last_poll_at,
         last_status=last_status,
         last_error=last_error,
@@ -220,24 +337,64 @@ def _extract_email_body(msg: email.message.Message) -> tuple[str, bool]:
     return "", False
 
 
-def _fetch_messages_readonly(settings: Settings) -> list[RawEmailMessage]:
+def _test_imap_connection_sync(config: ResolvedImapConfig) -> int:
+    """Connect over SSL, login, select(readonly=True), logout and return message count."""
+    if not (config.host and config.username and config.password):
+        raise ImapIngestError("IMAP host, username, and password are required")
+    conn = imaplib.IMAP4_SSL(config.host, config.port, timeout=_IMAP_TIMEOUT_SECONDS)
+    try:
+        conn.login(config.username, config.password)
+        status, data = conn.select(config.folder, readonly=True)
+        if status != "OK":
+            raise ImapIngestError("Failed to open IMAP folder in read-only mode")
+        count = 0
+        if data and data[0]:
+            with contextlib.suppress(ValueError, TypeError):
+                count = int(data[0])
+        return count
+    finally:
+        with contextlib.suppress(Exception):
+            conn.logout()
+
+
+async def test_imap_connection(config: ResolvedImapConfig) -> ImapTestOut:
+    """Test an IMAP connection in read-only mode without leaking credentials."""
+    if not config.configured:
+        return ImapTestOut(
+            ok=False,
+            folder=config.folder,
+            error="IMAP host, username, and app password are required",
+        )
+    try:
+        count = await asyncio.to_thread(_test_imap_connection_sync, config)
+    except Exception as exc:  # noqa: BLE001
+        return ImapTestOut(
+            ok=False,
+            folder=config.folder,
+            error=_sanitize_error(exc, config),
+        )
+    return ImapTestOut(ok=True, message_count=count, folder=config.folder)
+
+
+def _fetch_messages_readonly(
+    config: ResolvedImapConfig | Settings,
+) -> list[RawEmailMessage]:
     """Connect over SSL, select readonly=True, and fetch recent messages via BODY.PEEK[]."""
-    host = settings.imap_host
-    username = settings.imap_username
-    password = settings.imap_password.get_secret_value() if settings.imap_password else None
+    cfg = _config_from_settings(config) if isinstance(config, Settings) else config
+    host = cfg.host
+    username = cfg.username
+    password = cfg.password
     if not (host and username and password):
         raise ImapIngestError("IMAP email ingest is not configured")
 
-    since_date = (datetime.now(UTC) - timedelta(days=settings.imap_lookback_days)).strftime(
-        "%d-%b-%Y"
-    )
-    allowlist = settings.imap_sender_allowlist_entries
+    since_date = (datetime.now(UTC) - timedelta(days=cfg.lookback_days)).strftime("%d-%b-%Y")
+    allowlist = cfg.sender_allowlist_entries
     results: list[RawEmailMessage] = []
 
-    conn = imaplib.IMAP4_SSL(host, settings.imap_port, timeout=_IMAP_TIMEOUT_SECONDS)
+    conn = imaplib.IMAP4_SSL(host, cfg.port, timeout=_IMAP_TIMEOUT_SECONDS)
     try:
         conn.login(username, password)
-        status, _ = conn.select(settings.imap_folder, readonly=True)
+        status, _ = conn.select(cfg.folder, readonly=True)
         if status != "OK":
             raise ImapIngestError("Failed to open IMAP folder in read-only mode")
 
@@ -407,14 +564,15 @@ async def poll_household_imap(
     settings: Settings,
 ) -> IngestPollOut:
     """Fetch recent messages over read-only IMAP and persist new pending transactions."""
-    if not settings.imap_configured:
+    resolved = await resolve_imap_settings(session, household_id, settings)
+    if not resolved.configured:
         raise ImapIngestError("IMAP email ingest is not configured", status_code=400)
 
     now = datetime.now(UTC)
     try:
-        messages = await asyncio.to_thread(_fetch_messages_readonly, settings)
+        messages = await asyncio.to_thread(_fetch_messages_readonly, resolved)
     except ImapIngestError as exc:
-        safe_err = _sanitize_error(exc, settings)
+        safe_err = _sanitize_error(exc, resolved)
         write_ingest_status_record(
             settings,
             last_status="error",
@@ -424,7 +582,7 @@ async def poll_household_imap(
         )
         raise ImapIngestError(safe_err, status_code=exc.status_code) from None
     except Exception as exc:  # noqa: BLE001
-        safe_err = _sanitize_error(exc, settings)
+        safe_err = _sanitize_error(exc, resolved)
         write_ingest_status_record(
             settings,
             last_status="error",
@@ -475,12 +633,16 @@ async def poll_household_imap(
 
 
 async def run_scheduled_imap_poll(session: AsyncSession, settings: Settings) -> int:
-    """Poll IMAP for every household (scheduled background job)."""
-    if not (settings.imap_enabled and settings.imap_configured):
-        return 0
+    """Poll IMAP for every household that has an enabled and configured IMAP setup."""
     household_ids = list((await session.execute(select(Household.id))).scalars().all())
     total_imported = 0
     for household_id in household_ids:
-        result = await poll_household_imap(session, household_id, settings)
-        total_imported += result.imported
+        resolved = await resolve_imap_settings(session, household_id, settings)
+        if not (resolved.enabled and resolved.configured):
+            continue
+        try:
+            result = await poll_household_imap(session, household_id, settings)
+            total_imported += result.imported
+        except ImapIngestError:
+            logger.warning("Scheduled IMAP poll skipped household %s after error", household_id)
     return total_imported

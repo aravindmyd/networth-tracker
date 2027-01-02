@@ -16,9 +16,14 @@ from wealthtracker.api.deps import (
     get_current_user,
     get_session,
 )
+from wealthtracker.auth.secrets import encrypt_imap_password
 from wealthtracker.config import Settings
-from wealthtracker.models import PendingTransaction, User
+from wealthtracker.models import ImapConfig, PendingTransaction, User
 from wealthtracker.schemas import (
+    ImapConfigOut,
+    ImapConfigUpsert,
+    ImapTestIn,
+    ImapTestOut,
     IngestMessageIn,
     IngestMessageOut,
     IngestPollOut,
@@ -46,8 +51,141 @@ async def get_ingest_status(
 ) -> IngestStatusOut:
     """Return safe, non-secret IMAP ingest status and pending inbox count."""
     settings = Settings()
+    resolved = await imap_poller_service.resolve_imap_settings(
+        session, user.household_id, settings
+    )
     pending = await imap_poller_service.count_pending(session, user.household_id)
-    return imap_poller_service.get_ingest_status(settings, pending_count=pending)
+    return imap_poller_service.get_ingest_status(
+        settings, pending_count=pending, resolved=resolved
+    )
+
+
+@router.get("/config", response_model=ImapConfigOut)
+async def get_imap_config(
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> ImapConfigOut:
+    """Return effective IMAP configuration (owner-only, password never returned)."""
+    settings = Settings()
+    resolved = await imap_poller_service.resolve_imap_settings(
+        session, user.household_id, settings
+    )
+    return resolved.to_public_out()
+
+
+@router.put("/config", response_model=ImapConfigOut)
+async def save_imap_config(
+    payload: ImapConfigUpsert,
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> ImapConfigOut:
+    """Create or update household IMAP configuration with encrypted app password."""
+    settings = Settings()
+    host = payload.host.strip()
+    username = payload.username.strip()
+    folder = payload.folder.strip() or "INBOX"
+    sender_allowlist = (
+        payload.sender_allowlist.strip() or None if payload.sender_allowlist else None
+    )
+    if not host or not username:
+        raise DomainError("IMAP host and username are required")
+
+    row = await session.scalar(
+        select(ImapConfig).where(ImapConfig.household_id == user.household_id)
+    )
+    submitted_pw = payload.password.strip() if payload.password is not None else ""
+    if row is None:
+        if not submitted_pw:
+            raise DomainError("App password is required when configuring IMAP")
+        row = ImapConfig(
+            household_id=user.household_id,
+            enabled=payload.enabled,
+            host=host,
+            port=payload.port,
+            username=username,
+            password_enc=encrypt_imap_password(submitted_pw, settings.secret_key),
+            folder=folder,
+            poll_interval_minutes=payload.poll_interval_minutes,
+            lookback_days=payload.lookback_days,
+            sender_allowlist=sender_allowlist,
+            updated_at=datetime.now(UTC),
+        )
+        session.add(row)
+    else:
+        row.enabled = payload.enabled
+        row.host = host
+        row.port = payload.port
+        row.username = username
+        if submitted_pw:
+            row.password_enc = encrypt_imap_password(submitted_pw, settings.secret_key)
+        elif not row.password_enc:
+            raise DomainError("App password is required when configuring IMAP")
+        row.folder = folder
+        row.poll_interval_minutes = payload.poll_interval_minutes
+        row.lookback_days = payload.lookback_days
+        row.sender_allowlist = sender_allowlist
+        row.updated_at = datetime.now(UTC)
+
+    await session.commit()
+    resolved = await imap_poller_service.resolve_imap_settings(
+        session, user.household_id, settings
+    )
+    return resolved.to_public_out()
+
+
+@router.delete("/config", response_model=ImapConfigOut)
+async def delete_imap_config(
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> ImapConfigOut:
+    """Remove saved UI IMAP configuration (falls back to .env if configured)."""
+    settings = Settings()
+    row = await session.scalar(
+        select(ImapConfig).where(ImapConfig.household_id == user.household_id)
+    )
+    if row is not None:
+        await session.delete(row)
+        await session.commit()
+    resolved = await imap_poller_service.resolve_imap_settings(
+        session, user.household_id, settings
+    )
+    return resolved.to_public_out()
+
+
+@router.post("/config/test", response_model=ImapTestOut)
+async def test_imap_config(
+    payload: ImapTestIn | None = None,
+    user: User = Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
+) -> ImapTestOut:
+    """Test supplied IMAP credentials or saved config in read-only mode."""
+    settings = Settings()
+    saved = await imap_poller_service.resolve_imap_settings(
+        session, user.household_id, settings
+    )
+    body = payload or ImapTestIn()
+    host = body.host.strip() if body.host and body.host.strip() else saved.host
+    port = body.port if body.port is not None else saved.port
+    username = (
+        body.username.strip() if body.username and body.username.strip() else saved.username
+    )
+    password = (
+        body.password.strip() if body.password and body.password.strip() else saved.password
+    )
+    folder = body.folder.strip() if body.folder and body.folder.strip() else saved.folder
+    candidate = imap_poller_service.ResolvedImapConfig(
+        source=saved.source,
+        enabled=saved.enabled,
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        folder=folder,
+        poll_interval_minutes=saved.poll_interval_minutes,
+        lookback_days=saved.lookback_days,
+        sender_allowlist=saved.sender_allowlist,
+    )
+    return await imap_poller_service.test_imap_connection(candidate)
 
 
 @router.post("/poll", response_model=IngestPollOut)

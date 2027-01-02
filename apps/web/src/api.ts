@@ -294,6 +294,10 @@ export type PendingConfirmInput = OpenApi.PendingConfirmIn;
 export type PendingConfirmResult = OpenApi.PendingConfirmOut;
 export type IngestStatus = OpenApi.IngestStatusOut;
 export type IngestPollResult = OpenApi.IngestPollOut;
+export type ImapConfig = OpenApi.ImapConfigOut;
+export type ImapConfigInput = OpenApi.ImapConfigUpsert;
+export type ImapTestInput = OpenApi.ImapTestIn;
+export type ImapTestResult = OpenApi.ImapTestOut;
 export type IngestMessageInput = {
   source?: 'email' | 'sms';
   sender?: string | null;
@@ -1350,6 +1354,12 @@ export const api = {
   runRemoteBackup: () => request<RemoteBackupRun>('/backups/run', { method: 'POST' }),
   // Email / SMS ingest & pending transaction inbox
   ingestStatus: () => request<IngestStatus>('/ingest/status'),
+  ingestConfig: () => request<ImapConfig>('/ingest/config'),
+  saveIngestConfig: (payload: ImapConfigInput) =>
+    request<ImapConfig>('/ingest/config', { method: 'PUT', body: payload }),
+  deleteIngestConfig: () => request<ImapConfig>('/ingest/config', { method: 'DELETE' }),
+  testIngestConfig: (payload: ImapTestInput = {}) =>
+    request<ImapTestResult>('/ingest/config/test', { method: 'POST', body: payload }),
   triggerIngestPoll: () => request<IngestPollResult>('/ingest/poll', { method: 'POST' }),
   listPendingTransactions: (status: PendingTransactionStatus | 'all' = 'pending') =>
     request<PendingTransaction[]>(`/ingest/pending?status=${encodeURIComponent(status)}`),

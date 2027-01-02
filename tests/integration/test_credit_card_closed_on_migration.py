@@ -12,7 +12,7 @@ from alembic.config import Config
 from wealthtracker.resources import resolve_migrations_dir
 
 PREVIOUS_HEAD = "5c9e2a7d4b18"
-HEAD = "a3b7c9d1e5f2"
+HEAD = "b4c8d2e6f1a3"
 
 
 def _config() -> Config:

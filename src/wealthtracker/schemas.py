@@ -2079,9 +2079,13 @@ class PendingConfirmOut(BaseModel):
     income_entry_id: int | None = None
 
 
+ImapConfigSource = Literal["ui", "env", "none"]
+
+
 class IngestStatusOut(BaseModel):
     configured: bool
     enabled: bool
+    source: ImapConfigSource = "none"
     folder: str
     poll_interval_minutes: int
     last_poll_at: datetime | None = None
@@ -2089,6 +2093,47 @@ class IngestStatusOut(BaseModel):
     last_error: str | None = None
     last_imported_count: int = 0
     pending_count: int = 0
+
+
+class ImapConfigOut(BaseModel):
+    source: ImapConfigSource = "none"
+    enabled: bool = False
+    host: str | None = None
+    port: int = 993
+    username: str | None = None
+    has_password: bool = False
+    folder: str = "INBOX"
+    poll_interval_minutes: int = 15
+    lookback_days: int = 7
+    sender_allowlist: str | None = None
+    updated_at: datetime | None = None
+
+
+class ImapConfigUpsert(BaseModel):
+    enabled: bool = True
+    host: str = Field(..., min_length=1, max_length=255)
+    port: int = Field(default=993, ge=1, le=65535)
+    username: str = Field(..., min_length=1, max_length=255)
+    password: str | None = Field(default=None, max_length=512)
+    folder: str = Field(default="INBOX", min_length=1, max_length=120)
+    poll_interval_minutes: int = Field(default=15, ge=5, le=1440)
+    lookback_days: int = Field(default=7, ge=1, le=30)
+    sender_allowlist: str | None = Field(default=None, max_length=1000)
+
+
+class ImapTestIn(BaseModel):
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=512)
+    folder: str | None = Field(default=None, max_length=120)
+
+
+class ImapTestOut(BaseModel):
+    ok: bool
+    message_count: int | None = None
+    folder: str | None = None
+    error: str | None = None
 
 
 class IngestPollOut(BaseModel):

@@ -1058,3 +1058,44 @@ class PendingTransaction(Base):
         DateTime(timezone=True), default=func.now(), server_default=text("CURRENT_TIMESTAMP")
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ImapConfig(Base):
+    """Per-household UI-configurable IMAP settings (password Fernet-encrypted at rest)."""
+
+    __tablename__ = "imap_configs"
+    __table_args__ = (
+        CheckConstraint("port >= 1 AND port <= 65535", name="ck_imap_configs_port"),
+        CheckConstraint(
+            "poll_interval_minutes >= 5 AND poll_interval_minutes <= 1440",
+            name="ck_imap_configs_poll_interval",
+        ),
+        CheckConstraint(
+            "lookback_days >= 1 AND lookback_days <= 30",
+            name="ck_imap_configs_lookback_days",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    host: Mapped[str] = mapped_column(String(255))
+    port: Mapped[int] = mapped_column(Integer, default=993, server_default=text("993"))
+    username: Mapped[str] = mapped_column(String(255))
+    password_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    folder: Mapped[str] = mapped_column(
+        String(120), default="INBOX", server_default=text("'INBOX'")
+    )
+    poll_interval_minutes: Mapped[int] = mapped_column(
+        Integer, default=15, server_default=text("15")
+    )
+    lookback_days: Mapped[int] = mapped_column(Integer, default=7, server_default=text("7"))
+    sender_allowlist: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )

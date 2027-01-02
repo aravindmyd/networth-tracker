@@ -64,13 +64,34 @@ test('webhook ingest flows into Expenses Inbox confirm/ignore and Settings Email
   await expect(page.getByText(new RegExp(`Ignored.*${ignoreMerchant}`, 'i'))).toBeVisible();
   await expect(ignoreCard).toHaveCount(0);
 
-  // Settings -> Import & export shows Email ingest card.
+  // Settings -> Import & export shows Email ingest card and UI config form.
   await page.goto('/settings#import-export');
   const ingestCard = page.locator('#email-ingest');
   await expect(ingestCard).toBeVisible();
   await expect(ingestCard.getByRole('heading', { name: 'Email ingest' })).toBeVisible();
   await expect(ingestCard).toContainText('Not configured');
   await assertNoHorizontalOverflow(page, 'Settings Email ingest desktop');
+
+  // Expand config form, apply Gmail preset, save, verify password is not leaked.
+  await ingestCard.getByRole('button', { name: 'Configure email ingest' }).click();
+  await ingestCard.getByRole('button', { name: 'Gmail' }).click();
+  await expect(ingestCard.getByLabel('IMAP host')).toHaveValue('imap.gmail.com');
+  await ingestCard.getByLabel('Username').fill(`e2e-imap-${tag}@gmail.com`);
+  await ingestCard.getByLabel('App password').fill('super-secret-e2e-pw');
+  await ingestCard.getByRole('button', { name: 'Save settings' }).click();
+  await expect(ingestCard.getByText(/encrypted at rest/i)).toBeVisible();
+  await expect(ingestCard.getByLabel('App password')).toHaveValue('');
+  await expect(ingestCard.getByLabel('App password')).toHaveAttribute(
+    'placeholder',
+    /Saved \(leave blank to keep\)/i,
+  );
+  await expect(ingestCard).toContainText('UI');
+  await expect(ingestCard.getByRole('button', { name: 'Test connection' })).toBeVisible();
+  await expect(ingestCard).not.toContainText('super-secret-e2e-pw');
+
+  // Clean up saved UI config.
+  await ingestCard.getByRole('button', { name: 'Clear saved config' }).click();
+  await expect(ingestCard).toContainText('Not configured');
 
   // Mobile viewport overflow check.
   await page.setViewportSize({ width: 390, height: 844 });
