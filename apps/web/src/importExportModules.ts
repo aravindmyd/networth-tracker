@@ -46,7 +46,7 @@ export const CSV_IMPORT_MODULES = [
   {
     value: 'insurance',
     label: 'Insurance policies',
-    hint: 'Required column: name. Categories: life, health, vehicle, other. Frequencies: monthly, quarterly, half_yearly, semi_annual, annual, yearly. due_rule is a JSON object and owner must already exist. Imported policies start active.',
+    hint: 'Required column: name. Categories: life, health, vehicle, other. Frequencies: monthly, quarterly, half_yearly, semi_annual, annual, yearly, biennial, triennial. due_rule is a JSON object and owner must already exist. Imported policies start active.',
   },
   {
     value: 'premiums',

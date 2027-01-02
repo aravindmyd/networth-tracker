@@ -474,7 +474,13 @@ export type NetWorth = RequiredFields<OpenApi.NetWorthOut>;
 export type Household = RequiredFields<OpenApi.HouseholdOut>;
 /** UI-enforced policy categories/frequencies; backend schemas currently use strings. */
 export type PolicyCategory = 'life' | 'health' | 'vehicle' | 'other';
-export type PremiumFrequency = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
+export type PremiumFrequency =
+  | 'monthly'
+  | 'quarterly'
+  | 'half_yearly'
+  | 'annual'
+  | 'biennial'
+  | 'triennial';
 export type Policy = RequiredFields<OpenApi.PolicyOut>;
 type PolicyCreateContract = ReplaceField<OpenApi.PolicyCreate, 'category', PolicyCategory>;
 export type PolicyCreateInput = OptionalField<

@@ -58,10 +58,12 @@ const FREQUENCY_MULTIPLIER: Record<string, number> = {
   annual: 1,
   yearly: 1,
   semi_annual: 2,
+  biennial: 1 / 2,
+  triennial: 1 / 3,
 };
 
 export function annualPremium(policy: Pick<PolicyLike, 'premium_paise' | 'frequency'>): number {
-  return policy.premium_paise * (FREQUENCY_MULTIPLIER[policy.frequency] ?? 1);
+  return Math.round(policy.premium_paise * (FREQUENCY_MULTIPLIER[policy.frequency] ?? 1));
 }
 
 export function policyDueDays(

@@ -278,6 +278,8 @@ export const PREMIUM_FREQUENCIES: { value: PremiumFrequency; label: string }[] =
   { value: 'quarterly', label: 'Quarterly' },
   { value: 'half_yearly', label: 'Half-yearly' },
   { value: 'annual', label: 'Annual' },
+  { value: 'biennial', label: 'Every 2 years' },
+  { value: 'triennial', label: 'Every 3 years' },
 ];
 
 const FREQUENCY_LABELS: Record<string, string> = {

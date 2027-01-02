@@ -298,7 +298,16 @@ _DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$", re.ASCII)
 _INT_RE = re.compile(r"^[+-]?[0-9]+$", re.ASCII)
 _RATE_RE = re.compile(r"^[+-]?(?:[0-9]{1,4}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})$", re.ASCII)
 _POLICY_CATEGORIES = {"life", "health", "vehicle", "other"}
-_POLICY_FREQUENCIES = {"monthly", "quarterly", "half_yearly", "semi_annual", "annual", "yearly"}
+_POLICY_FREQUENCIES = {
+    "monthly",
+    "quarterly",
+    "half_yearly",
+    "semi_annual",
+    "annual",
+    "yearly",
+    "biennial",
+    "triennial",
+}
 _LAST4_CSV_RE = re.compile(r"^[0-9]{4}$", re.ASCII)
 _CARD_STATUSES = {"active", "closed"}
 _GOAL_STATUSES = {"active", "achieved", "paused", "archived"}
@@ -761,7 +770,8 @@ def _prepare_policy(
         problems.append(
             (
                 "frequency",
-                "must be one of: monthly, quarterly, half_yearly, semi_annual, annual, yearly",
+                "must be one of: monthly, quarterly, half_yearly, semi_annual, annual, yearly, "
+                "biennial, triennial",
             )
         )
     due_rule = _parse_json_object(raw, "due_rule", problems)

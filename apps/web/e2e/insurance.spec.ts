@@ -125,3 +125,33 @@ test('create an insurance policy, view details, filter, and mark the premium pai
   );
   await page.setViewportSize({ width: 1440, height: 1000 });
 });
+
+test('create a triennial policy, verify annualized display, and advance renewal by 3 years', async ({ page }) => {
+  const policyName = `E2E Triennial ${uniqueSuffix()}`;
+  await page.goto('/insurance');
+  await expect(page.getByRole('heading', { name: 'Insurance' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add policy' }).first().click();
+  const addDialog = page.getByRole('dialog', { name: 'Add policy' });
+  await expect(addDialog).toBeVisible();
+
+  await addDialog.locator('#policy-category').selectOption('health');
+  await addDialog.locator('#policy-name').fill(policyName);
+  await addDialog.locator('#policy-owner').selectOption(E2E_NAME);
+  await addDialog.locator('#policy-premium').fill('30000');
+  await addDialog.locator('#policy-frequency').selectOption('triennial');
+  await addDialog.locator('#policy-next-due').fill('2090-01-15');
+  await addDialog.getByRole('button', { name: 'Add policy' }).click();
+  await expect(addDialog).toBeHidden();
+
+  const row = page.locator('.insurance-table tbody tr').filter({ hasText: policyName });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('₹10,000');
+  await expect(row).toContainText('₹30,000 every 3 years');
+  await expect(row).toContainText('15 Jan 2090');
+
+  await row.getByRole('button', { name: `Record paid for ${policyName}` }).click();
+  await expect(page.locator('.notice')).toContainText(
+    `Premium of ₹30,000 recorded for ${policyName}.`,
+  );
+  await expect(row).toContainText('15 Jan 2093');
+});

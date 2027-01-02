@@ -27,6 +27,8 @@ export const premiumFrequencies: PremiumFrequency[] = [
   'quarterly',
   'half_yearly',
   'annual',
+  'biennial',
+  'triennial',
 ];
 
 // Valid policy payloads.
