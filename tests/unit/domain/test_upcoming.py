@@ -39,6 +39,10 @@ def test_next_premium_due_on_frequencies_and_leap_months():
     assert next_premium_due_on(date(2026, 3, 15), "semi_annual") == date(2026, 9, 15)
     assert next_premium_due_on(date(2026, 12, 31), "yearly") == date(2027, 12, 31)
     assert next_premium_due_on(date(2024, 2, 29), "annual") == date(2025, 2, 28)
+    assert next_premium_due_on(date(2026, 1, 15), "biennial") == date(2028, 1, 15)
+    assert next_premium_due_on(date(2024, 2, 29), "biennial") == date(2026, 2, 28)
+    assert next_premium_due_on(date(2026, 1, 15), "triennial") == date(2029, 1, 15)
+    assert next_premium_due_on(date(2024, 2, 29), "triennial") == date(2027, 2, 28)
     # Unknown frequency keeps the existing insurance-service annual fallback.
     assert next_premium_due_on(date(2026, 1, 10), "weekly") == date(2027, 1, 10)
 

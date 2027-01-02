@@ -11,6 +11,7 @@ import {
   renewalGroupForDays,
 } from '../src/insurance.ts';
 import {
+  frequencyLabel,
   loanTypeLabel,
   policyCategoryLabel,
   roleLabel,
@@ -108,13 +109,25 @@ const fakeDaysMap = new Map([
 
 const getDays = (iso) => fakeDaysMap.get(iso) ?? null;
 
-test('annualPremium multiplies by payment frequency', () => {
+test('annualPremium multiplies by payment frequency and rounds multi-year paise', () => {
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'annual' }), 1000);
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'monthly' }), 12000);
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'quarterly' }), 4000);
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'half_yearly' }), 2000);
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'semi_annual' }), 2000);
   assert.equal(annualPremium({ premium_paise: 1000, frequency: 'yearly' }), 1000);
+  assert.equal(annualPremium({ premium_paise: 2000000, frequency: 'biennial' }), 1000000);
+  assert.equal(annualPremium({ premium_paise: 1001, frequency: 'biennial' }), 501);
+  assert.equal(annualPremium({ premium_paise: 3000000, frequency: 'triennial' }), 1000000);
+  assert.equal(annualPremium({ premium_paise: 10000, frequency: 'triennial' }), 3333);
+  assert.equal(annualPremium({ premium_paise: 20000, frequency: 'triennial' }), 6667);
+  assert.equal(Number.isInteger(annualPremium({ premium_paise: 10000, frequency: 'triennial' })), true);
+});
+
+test('frequencyLabel formats biennial and triennial cleanly', () => {
+  assert.equal(frequencyLabel('biennial'), 'Every 2 years');
+  assert.equal(frequencyLabel('triennial'), 'Every 3 years');
+  assert.equal(frequencyLabel('annual'), 'Annual');
 });
 
 test('policyDueStatus uses shared due wording with consistent tones', () => {

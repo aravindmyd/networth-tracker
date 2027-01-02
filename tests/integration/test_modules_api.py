@@ -63,6 +63,40 @@ async def test_insurance_policy_and_premium(client):
     assert len(policies.json()) == 1
 
 
+async def test_insurance_multiyear_premium_advances_schedule(client):
+    await register(client)
+    headers = csrf(client)
+    today = business_today()
+    due = today.isoformat()
+
+    for frequency, months, amount in (("biennial", 24, 2_000_000), ("triennial", 36, 3_000_000)):
+        policy = await client.post(
+            "/api/v1/insurance-policies",
+            json={
+                "name": f"Multiyear {frequency}",
+                "category": "health",
+                "premium_paise": amount,
+                "frequency": frequency,
+                "next_due_on": due,
+            },
+            headers=headers,
+        )
+        assert policy.status_code == 200, policy.text
+        policy_id = policy.json()["id"]
+        assert policy.json()["frequency"] == frequency
+
+        premium = await client.post(
+            f"/api/v1/insurance-policies/{policy_id}/premiums",
+            json={"amount_paise": amount, "on": due},
+            headers=headers,
+        )
+        assert premium.status_code == 200, premium.text
+
+        refreshed = await client.get(f"/api/v1/insurance-policies/{policy_id}")
+        assert refreshed.status_code == 200
+        assert refreshed.json()["next_due_on"] == add_months(today, months).isoformat()
+
+
 async def test_insurance_endpoints_require_auth(client):
     assert (await client.get("/api/v1/insurance-policies")).status_code == 401
 

@@ -166,7 +166,16 @@ _ASSET_STATUSES = {"active", "sold", "archived"}
 _LOAN_TYPES = {"personal", "shop", "gold", "other"}
 _LOAN_STATUSES = {"active", "closed"}
 _POLICY_CATEGORIES = {"life", "health", "vehicle", "other"}
-_POLICY_FREQUENCIES = {"monthly", "quarterly", "half_yearly", "semi_annual", "annual", "yearly"}
+_POLICY_FREQUENCIES = {
+    "monthly",
+    "quarterly",
+    "half_yearly",
+    "semi_annual",
+    "annual",
+    "yearly",
+    "biennial",
+    "triennial",
+}
 _POLICY_STATUSES = {"active", "lapsed", "matured", "cancelled"}
 _BUSINESS_KINDS = {"investment", "profit", "capital_withdrawal"}
 _INVESTMENT_KINDS = {"investment", "redemption", "value_update"}

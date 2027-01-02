@@ -16,6 +16,8 @@ PREMIUM_FREQUENCY_MONTHS: dict[str, int] = {
     "half_yearly": 6,
     "annual": 12,
     "yearly": 12,
+    "biennial": 24,
+    "triennial": 36,
 }
 
 
