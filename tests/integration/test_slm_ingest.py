@@ -494,3 +494,68 @@ async def test_slm_category_suggestion_fallback_and_validation(client):
     )
     assert net_calls == 0
 
+
+def test_reminders_and_future_dates_dropped_and_usd_converted():
+    from decimal import Decimal
+
+    # 1. Payment reminder / outstanding balance email is caught as noise before SLM.
+    assert slm_parser.is_obvious_promo_or_noise(
+        "[GitHub] Reminder: Your outstanding balance is due for payment",
+        "Your GitHub balance of $11.14 is due on 7 Jan 2027.",
+    )
+
+    # 2. Even if called directly, a future-dated alert is rejected.
+    future = slm_parser._validate_slm_payload(
+        {
+            "is_transaction": True,
+            "direction": "debit",
+            "amount_rupees": 11.14,
+            "currency": "USD",
+            "merchant": "GitHub",
+            "date": "2027-01-07",
+        },
+        raw_plain="Balance $11.14 due",
+        subject="GitHub",
+        sender="support@github.com",
+        fallback_date=date(2027, 1, 2),
+        usd_inr_rate=Decimal("85.50"),
+    )
+    assert future is None
+
+    # 3. Real USD debit converts to INR and tags the snippet.
+    converted = slm_parser._validate_slm_payload(
+        {
+            "is_transaction": True,
+            "direction": "debit",
+            "amount_rupees": 11.14,
+            "currency": "USD",
+            "merchant": "GitHub",
+            "date": "2027-01-02",
+        },
+        raw_plain="Your card was charged $11.14 by GitHub.",
+        subject="GitHub receipt",
+        sender="receipts@github.com",
+        fallback_date=date(2027, 1, 2),
+        usd_inr_rate=Decimal("85.50"),
+    )
+    assert converted is not None
+    assert converted.amount_paise == 95247
+    assert converted.raw_snippet.startswith("[Converted from USD $11.14 @ ₹85.50/USD] ")
+
+    # 4. Missing FX rate refuses to store $11.14 as ₹11.14.
+    no_fx = slm_parser._validate_slm_payload(
+        {
+            "is_transaction": True,
+            "direction": "debit",
+            "amount_rupees": 11.14,
+            "merchant": "GitHub",
+            "date": "2027-01-02",
+        },
+        raw_plain="Your card was charged $11.14 by GitHub.",
+        subject="GitHub receipt",
+        sender="receipts@github.com",
+        fallback_date=date(2027, 1, 2),
+        usd_inr_rate=None,
+    )
+    assert no_fx is None
+

@@ -15,7 +15,7 @@ import re
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
@@ -56,16 +56,22 @@ _ALLOWED_PAYMENT_METHODS: frozenset[str] = frozenset(
 )
 _LAST4_RE = re.compile(r"^\d{4}$")
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
+_USD_TOKEN_RE = re.compile(r"(?:\$\s*[0-9]|\busd\b)", re.IGNORECASE)
+_INR_TOKEN_RE = re.compile(r"(?:₹|\brs\.?\b|\binr\b)", re.IGNORECASE)
+_FX_CACHE: dict[str, tuple[float, Decimal]] = {}
+_FX_CACHE_TTL_SECONDS = 3600.0
 
 _SYSTEM_PROMPT = (
-    "You extract Indian bank and UPI transaction alerts into strict JSON. "
+    "You extract completed Indian bank, UPI, and card transaction alerts into strict JSON. "
     "Return ONLY a single JSON object with no markdown or commentary. "
     "If the message is a coupon, promotion, offer, newsletter, statement summary, "
-    "balance-only alert, or NOT a real completed debit/credit transaction, return "
+    "balance-only alert, payment reminder, overdue/outstanding balance notice, invoice due, "
+    "upcoming renewal, future due date, or NOT a real completed debit/credit transaction, return "
     '{"is_transaction": false}. '
     "Otherwise return: "
     '{"is_transaction": true, "direction": "debit"|"credit", '
-    '"amount_rupees": <positive number>, "merchant": "<merchant or payer name>", '
+    '"amount_rupees": <positive number>, "currency": "INR"|"USD"|"<3-letter code>", '
+    '"merchant": "<merchant or payer name>", '
     '"bank": "<bank name or null>", "last4": "<exactly 4 digits or null>", '
     '"payment_method": "upi"|"credit_card"|"debit_card"|"bank_transfer"|"cash"|"other", '
     '"date": "YYYY-MM-DD" or null}.'
@@ -279,6 +285,51 @@ def _parse_iso_date_or_fallback(
     return parse_transaction_date(raw_combined, fallback_date=fallback_date)
 
 
+async def fetch_usd_to_inr_rate(
+    *, transport: httpx.AsyncBaseTransport | None = None
+) -> Decimal | None:
+    """Fetch live USD->INR rate using the configured metal_rate_fx_url with a 1h cache."""
+    now = time.monotonic()
+    cached = _FX_CACHE.get("USD_INR")
+    if cached is not None and (now - cached[0]) < _FX_CACHE_TTL_SECONDS:
+        return cached[1]
+    try:
+        fx_url = validate_outbound_url(
+            Settings().metal_rate_fx_url,
+            name="WT_METAL_RATE_FX_URL",
+            require_https=True,
+        )
+        async with httpx.AsyncClient(
+            timeout=6.0, follow_redirects=False, transport=transport
+        ) as client:
+            resp = await client.get(fx_url)
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        raw_rate = payload.get("rates", {}).get("INR")
+        if raw_rate is None:
+            return None
+        rate = Decimal(str(raw_rate))
+        if not rate.is_finite() or rate <= 0:
+            return None
+        _FX_CACHE["USD_INR"] = (now, rate)
+        return rate
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _detect_currency(data: dict[str, Any], raw_combined: str) -> str:
+    raw_currency = data.get("currency")
+    if isinstance(raw_currency, str):
+        code = raw_currency.strip().upper()
+        if code in {"INR", "USD", "EUR", "GBP"}:
+            return code
+    # Guard against SLMs treating a "$" / USD amount as INR.
+    if _USD_TOKEN_RE.search(raw_combined) and not _INR_TOKEN_RE.search(raw_combined):
+        return "USD"
+    return "INR"
+
+
 def _validate_slm_payload(
     data: dict[str, Any],
     *,
@@ -286,6 +337,7 @@ def _validate_slm_payload(
     subject: str | None,
     sender: str | None,
     fallback_date: date | None,
+    usd_inr_rate: Decimal | None = None,
 ) -> ParsedTransaction | None:
     """Strictly validate SLM JSON output in Python; return None on any invalid/non-txn value."""
     if data.get("is_transaction") is not True:
@@ -303,11 +355,27 @@ def _validate_slm_payload(
     if isinstance(amount_raw, bool) or amount_raw is None:
         return None
     try:
-        rupees = Decimal(str(amount_raw).replace(",", "").strip())
+        amount_val = Decimal(str(amount_raw).replace(",", "").strip())
     except (InvalidOperation, ValueError):
         return None
-    if not rupees.is_finite() or rupees <= 0:
+    if not amount_val.is_finite() or amount_val <= 0:
         return None
+
+    raw_combined = f"{subject or ''}\n{raw_plain}".strip()
+    currency = _detect_currency(data, raw_combined)
+    conversion_prefix = ""
+    if currency == "USD":
+        if usd_inr_rate is None or usd_inr_rate <= 0:
+            return None
+        rupees = amount_val * usd_inr_rate
+        conversion_prefix = (
+            f"[Converted from USD ${amount_val:.2f} @ ₹{usd_inr_rate:.2f}/USD] "
+        )
+    elif currency != "INR":
+        return None
+    else:
+        rupees = amount_val
+
     amount_paise = int((rupees * 100).to_integral_value())
     if amount_paise <= 0:
         return None
@@ -350,6 +418,10 @@ def _validate_slm_payload(
     occurred_on = _parse_iso_date_or_fallback(
         data.get("date"), raw_combined=raw_combined, fallback_date=fallback_date
     )
+    ref_date = fallback_date or datetime.now().date()
+    if occurred_on > ref_date + timedelta(days=1):
+        # Future-dated alerts are reminders / due dates, not completed transactions.
+        return None
 
     confidence: Confidence = "high" if (bank is not None and account_hint is not None) else "medium"
     fingerprint = compute_fingerprint(
@@ -359,7 +431,12 @@ def _validate_slm_payload(
         account_hint=account_hint,
         merchant=merchant,
     )
-    snippet = scrub_snippet(raw_plain or (subject or ""), max_len=240)
+    base_snippet = scrub_snippet(raw_plain or (subject or ""), max_len=240)
+    snippet = (
+        f"{conversion_prefix}{base_snippet}"[:240]
+        if conversion_prefix
+        else base_snippet
+    )
 
     return ParsedTransaction(
         bank=bank,
@@ -539,12 +616,19 @@ async def parse_with_slm(
     if data is None:
         return None
 
+    raw_combined = f"{subject or ''}\n{plain_body}".strip()
+    currency = _detect_currency(data, raw_combined)
+    usd_inr_rate: Decimal | None = None
+    if currency == "USD":
+        usd_inr_rate = await fetch_usd_to_inr_rate()
+
     return _validate_slm_payload(
         data,
         raw_plain=plain_body,
         subject=subject,
         sender=sender,
         fallback_date=fallback_date,
+        usd_inr_rate=usd_inr_rate,
     )
 
 

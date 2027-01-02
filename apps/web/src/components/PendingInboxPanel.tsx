@@ -357,6 +357,14 @@ export function PendingInboxPanel({
                       <span className="muted" style={{ fontSize: '0.82rem' }}>
                         {item.source === 'sms' ? 'SMS' : 'Email'}
                       </span>
+                      {item.raw_snippet?.startsWith('[Converted from USD ') && (
+                        <span
+                          className="tag"
+                          title={item.raw_snippet.match(/^\[([^\]]+)\]/)?.[1] ?? 'Converted from USD'}
+                        >
+                          {item.raw_snippet.match(/USD \$[0-9.]+/)?.[0] ?? 'USD'} to INR
+                        </span>
+                      )}
                     </div>
 
                     <div

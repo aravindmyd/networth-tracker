@@ -89,6 +89,18 @@ _NOISE_RE = re.compile(
     r"|\bcongratulations\b"
     r"|\bprice\s+starting\b"
     r"|\bupgrade\s+now\b"
+    r"|\breminder\s*:"
+    r"|\bpayment\s+reminder\b"
+    r"|\brenewal\s+reminder\b"
+    r"|\bdue\s+for\s+payment\b"
+    r"|\boutstanding\s+balance\b"
+    r"|\bamount\s+due\b"
+    r"|\bbill\s+is\s+due\b"
+    r"|\binvoice\s+due\b"
+    r"|\bpayment\s+due\b"
+    r"|\boverdue\b"
+    r"|\bupcoming\s+(?:payment|charge|bill|renewal)\b"
+    r"|\bwill\s+be\s+(?:charged|debited|billed)\b"
     r")",
     re.IGNORECASE,
 )
