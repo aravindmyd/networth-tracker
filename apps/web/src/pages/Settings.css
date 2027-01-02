@@ -465,14 +465,14 @@
 
 .wt-switch-input {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
 }
 
 .wt-switch-track {
@@ -483,6 +483,7 @@
   border-radius: 999px;
   background: var(--border-strong, #c6cfd9);
   border: 1px solid transparent;
+  pointer-events: none;
   transition:
     background-color 140ms ease,
     border-color 140ms ease;
@@ -493,6 +494,7 @@
   top: 2px;
   left: 2px;
   width: 16px;
+  pointer-events: none;
   height: 16px;
   border-radius: 999px;
   background: #ffffff;
