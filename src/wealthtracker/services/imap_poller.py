@@ -42,6 +42,7 @@ from wealthtracker.schemas import (
 from wealthtracker.services.errors import DomainError
 from wealthtracker.services.ingest_parser import (
     html_to_text,
+    is_credit_card_bill_payment,
     is_security_message,
     parse_transaction_message,
 )
@@ -799,6 +800,10 @@ async def ingest_message_text(
 
     # Stage 1: Hard-drop security filter FIRST in memory (NEVER sent to any SLM).
     if is_security_message(clean_subject, plain):
+        return None, False, True
+
+    # Stage 1b: Skip credit card bill payments before regex or SLM.
+    if is_credit_card_bill_payment(clean_subject, plain):
         return None, False, True
 
     # Stage 2: Fast deterministic regex parser.

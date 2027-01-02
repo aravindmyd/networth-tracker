@@ -410,6 +410,25 @@ def html_to_text(raw_html: str) -> str:
     return _WS_RE.sub(" ", text).strip()
 
 
+# Credit card bill payments must not be logged as expenses (underlying swipes already are).
+_CC_BILL_PAYMENT_RE = re.compile(
+    r"(?:"
+    r"\bcredit\s+card\s+(?:bill\s+)?payment\b.{0,40}?\b(?:posted|received|successful|was\s+successful|confirmed|credited|processed)\b"
+    r"|\bconfirmation\s*:\s*credit\s+card\s+payment\b"
+    r"|\bpayment\s+(?:of\s+(?:rs\.?|inr|₹)\s*[0-9,.]+\s+)?(?:paid\s+)?(?:towards|for)\s+(?:your\s+)?(?:[a-z]+\s+){0,2}credit\s+card\b"
+    r"|\bcredited\s+to\s+(?:your\s+)?(?:credit\s+)?card\b"
+    r"|\bcred\s+bill\s+payment\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_credit_card_bill_payment(subject: str | None, body: str) -> bool:
+    """Return True if the message is a credit card bill repayment (not a spend expense)."""
+    combined = f"{subject or ''}\n{body}"
+    return bool(_CC_BILL_PAYMENT_RE.search(combined))
+
+
 def is_security_message(subject: str | None, body: str) -> bool:
     """Return True if the message looks like an OTP/PIN/CVV/password/login alert."""
     combined = f"{subject or ''}\n{body}"
@@ -641,6 +660,10 @@ def parse_transaction_message(
 
     # 1. Hard-drop security alerts FIRST on the full raw subject+body (never persist, never log).
     if is_security_message(clean_subject, plain):
+        return None
+
+    # 1b. Drop credit card bill payments (underlying card spends are already expenses).
+    if is_credit_card_bill_payment(clean_subject, plain):
         return None
 
     clean_body = _strip_boilerplate(plain)

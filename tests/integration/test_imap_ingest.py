@@ -109,15 +109,6 @@ def test_security_messages_are_hard_dropped(subject: str, body: str):
             "1008",
         ),
         (
-            "alerts@cred.club",
-            "CRED payment received",
-            "Payment of Rs. 25,000.00 paid towards HDFC Credit Card ending 1234 via CRED on 02-01-2027.",
-            "CRED",
-            "debit",
-            2500000,
-            "1234",
-        ),
-        (
             "bank@unknown.example",
             "Transaction alert",
             "Rs. 799 credited to your account ending 6543 from Refund Desk on 02-01-2027.",
@@ -798,49 +789,79 @@ async def test_imap_poll_skips_credit_emails(session):
     assert debit_row.merchant == "HDFC debit"
 
 
+@pytest.mark.parametrize(
+    ("sender", "subject", "body"),
+    [
+        (
+            "hsbc@hsbc.bank.in",
+            "Confirmation: Credit card payment posted",
+            "We're pleased to confirm that your payment of Rs. 1,10,740.78 "
+            "has been posted to your credit card ending 1443.",
+        ),
+        (
+            "protect@cred.club",
+            "your credit card bill payment was successful",
+            "Your credit card payment was successful in 4.8 seconds. "
+            "HDFC Bank 4541 amount paid ₹2,788.00 credited to card Dec 31, 2026.",
+        ),
+        (
+            "alerts@cred.club",
+            "CRED payment received",
+            "Payment of Rs. 25,000.00 paid towards HDFC Credit Card ending 1234 via CRED on 02-01-2027.",
+        ),
+    ],
+)
+def test_credit_card_bill_payments_are_dropped(sender: str, subject: str, body: str):
+    assert parser.is_credit_card_bill_payment(subject, body) is True
+    assert parser.parse_transaction_message(sender=sender, subject=subject, body=body) is None
+
+
 def test_pending_matcher_fuzzy_rules_and_limits():
     from wealthtracker.services import pending_matcher as pm
 
     base_date = date(2027, 1, 2)
-    assert pm.amount_tolerance_paise(133000) == 10640  # max(₹50, 8% of ₹1,330 = ₹106.40)
-    assert pm.amount_tolerance_paise(50000) == 5000  # max(₹50, 8% of ₹500 = ₹40)
+    # Round up to nearest ₹10: 478 -> 480, 1131 -> 1140, 2788 != 3004.
+    assert pm.round_up_10_paise(47800) == 48000
+    assert pm.round_up_10_paise(113100) == 114000
+    assert pm.amounts_match(47800, 48000) is True
+    assert pm.amounts_match(47800, 48100) is False
+    assert pm.amounts_match(113100, 114000) is True
+    assert pm.amounts_match(113100, 114100) is False
+    assert pm.amounts_match(278800, 300400) is False
 
     matches = pm.match_pending_item(
         pending_id=42,
         direction="debit",
-        amount_paise=133000,
+        amount_paise=47800,
         occurred_on=base_date,
         expenses=[
             pm.CandidateExpense(
-                id=1, label="Coffee Near", amount_paise=130000, on=date(2027, 1, 1)
+                id=1, label="Coffee Rounded", amount_paise=48000, on=date(2027, 1, 1)
             ),
             pm.CandidateExpense(
-                id=2, label="Groceries Close", amount_paise=135000, on=date(2027, 1, 4)
+                id=2, label="Too High", amount_paise=48100, on=date(2027, 1, 4)
             ),
             pm.CandidateExpense(
                 id=3,
                 label="Self Confirmed",
-                amount_paise=133000,
+                amount_paise=47800,
                 on=base_date,
                 external_ref="pending:42:abcdef",
             ),
             pm.CandidateExpense(
-                id=4, label="Too Far Date", amount_paise=133000, on=date(2027, 1, 10)
-            ),
-            pm.CandidateExpense(
-                id=5, label="Too Far Amount", amount_paise=500000, on=base_date
+                id=4, label="Too Far Date", amount_paise=47800, on=date(2027, 1, 10)
             ),
         ],
         loan_payments=[
             pm.CandidateLoanPayment(
-                id=10, label="Home Loan EMI", amount_paise=130000, on=date(2027, 1, 6)
+                id=10, label="Home Loan EMI", amount_paise=48000, on=date(2027, 1, 6)
             ),
         ],
         recurring_expenses=[
             pm.CandidateRecurringExpense(
                 id=20,
                 label="Broadband Bill",
-                amount_paise=135000,
+                amount_paise=48000,
                 day_of_month=5,
                 next_due_date=date(2027, 1, 5),
                 active=True,
@@ -848,7 +869,7 @@ def test_pending_matcher_fuzzy_rules_and_limits():
             pm.CandidateRecurringExpense(
                 id=21,
                 label="Inactive Bill",
-                amount_paise=133000,
+                amount_paise=47800,
                 day_of_month=2,
                 next_due_date=base_date,
                 active=False,
@@ -856,7 +877,7 @@ def test_pending_matcher_fuzzy_rules_and_limits():
             pm.CandidateRecurringExpense(
                 id=22,
                 label="DOM Match",
-                amount_paise=132500,
+                amount_paise=47800,
                 day_of_month=3,
                 next_due_date=date(2027, 2, 3),
                 active=True,
@@ -866,9 +887,9 @@ def test_pending_matcher_fuzzy_rules_and_limits():
     # Capped at 3, sorted by smallest abs(delta_paise).
     assert len(matches) == 3
     assert [(m.kind, m.label, m.delta_paise) for m in matches] == [
-        ("recurring_expense", "DOM Match", -500),
-        ("expense", "Groceries Close", 2000),
-        ("recurring_expense", "Broadband Bill", 2000),
+        ("recurring_expense", "DOM Match", 0),
+        ("expense", "Coffee Rounded", 200),
+        ("recurring_expense", "Broadband Bill", 200),
     ]
 
     # Credit pending items are never matched against outflows.
@@ -907,22 +928,22 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
             Expense(
                 household_id=hh_id,
                 on=date(2027, 1, 1),
-                label="Logged Expense Low",
-                amount_paise=130000,
+                label="Logged Expense Exact",
+                amount_paise=113100,
                 payment_method="upi",
             ),
             Expense(
                 household_id=hh_id,
                 on=date(2027, 1, 4),
-                label="Logged Expense High",
-                amount_paise=135000,
+                label="Logged Expense Rounded",
+                amount_paise=114000,
                 payment_method="upi",
             ),
             Expense(
                 household_id=hh_id,
                 on=date(2027, 1, 2),
                 label="Unrelated Big Expense",
-                amount_paise=500000,
+                amount_paise=130000,
                 payment_method="upi",
             ),
         ]
@@ -932,7 +953,7 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
         type="personal",
         name="Home Loan EMI",
         principal_paise=10000000,
-        emi_paise=130000,
+        emi_paise=113500,
         status="active",
     )
     session.add(loan)
@@ -941,16 +962,16 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
         LoanPayment(
             loan_id=loan.id,
             on=date(2027, 1, 6),  # +4 days (within ±5 day loan window)
-            amount_paise=130000,
+            amount_paise=113500,
             principal_paise=100000,
-            interest_paise=30000,
+            interest_paise=13500,
         )
     )
     session.add(
         RecurringExpense(
             household_id=hh_id,
             label="Internet Bill",
-            amount_paise=135000,
+            amount_paise=114000,
             day_of_month=5,
             next_due_date=date(2027, 1, 5),  # +3 days (within ±5 day recurring window)
             cadence="monthly",
@@ -959,7 +980,7 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
     )
     await session.commit()
 
-    # Ingest a ₹1,330 debit email and a non-matching ₹5,000-vs-₹1,300 check.
+    # Ingest a ₹1,131 debit email (matches ₹1,131..₹1,140, NOT ₹1,300).
     q1 = await client.post(
         "/api/v1/ingest/message",
         headers=headers,
@@ -967,7 +988,7 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
             "source": "email",
             "sender": "alerts@hdfcbank.net",
             "subject": "HDFC Bank Alert",
-            "body": "Rs. 1,330.00 debited from A/c XX1234 at Electricity Co on 02-01-2027.",
+            "body": "Rs. 1,131.00 debited from A/c XX1234 at Electricity Co on 02-01-2027.",
         },
     )
     assert q1.status_code == 200
@@ -995,15 +1016,15 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
     assert len(matches) == 3  # capped at 3
     labels = {m["label"] for m in matches}
     assert "Unrelated Big Expense" not in labels
-    assert any(m["kind"] == "expense" and m["amount_paise"] == 135000 for m in matches)
+    assert any(m["kind"] == "expense" and m["amount_paise"] == 113100 for m in matches)
     assert any(
-        m["kind"] == "recurring_expense"
-        and m["label"] == "Internet Bill"
-        and m["amount_paise"] == 135000
+        m["kind"] == "loan_payment"
+        and m["label"] == "Home Loan EMI"
+        and m["amount_paise"] == 113500
         for m in matches
     )
 
-    # Confirm the ₹1,300 loan payment matches directly when the ±3-day expenses are absent.
+    # Confirm the loan payment and recurring bill match directly when expenses are absent.
     from sqlalchemy import delete
 
     await session.execute(delete(Expense).where(Expense.household_id == hh_id))
@@ -1017,13 +1038,13 @@ async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session
     assert any(
         m["kind"] == "loan_payment"
         and m["label"] == "Home Loan EMI"
-        and m["delta_paise"] == -3000
+        and m["delta_paise"] == 400
         for m in loan_and_rec
     )
     assert any(
         m["kind"] == "recurring_expense"
         and m["label"] == "Internet Bill"
-        and m["delta_paise"] == 2000
+        and m["delta_paise"] == 900
         for m in loan_and_rec
     )
 

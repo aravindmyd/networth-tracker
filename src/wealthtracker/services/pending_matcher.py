@@ -1,9 +1,10 @@
 """Fuzzy duplicate/match detection for pending inbox transactions.
 
 Matches pending debit transactions against existing expenses, loan payments,
-and active recurring expense templates using a tolerant amount window
-(±₹50 or ±8%, whichever is larger) and date windows so confirming an email/SMS
-debit does not accidentally double-count an already-logged outflow.
+and active recurring expense templates using exact or rounded-up-to-nearest-₹10
+matching (e.g. ₹478 matches ₹478–₹480; ₹1,131 matches ₹1,131–₹1,140) and date
+windows so confirming an email/SMS debit does not accidentally double-count an
+already-logged outflow.
 """
 
 from __future__ import annotations
@@ -19,8 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wealthtracker.models import Expense, Loan, LoanPayment, PendingTransaction, RecurringExpense
 from wealthtracker.schemas import PendingDuplicateMatchOut
 
-MIN_AMOUNT_TOLERANCE_PAISE = 5000  # ₹50
-AMOUNT_TOLERANCE_RATIO = 0.08  # 8%
+ROUND_UP_UNIT_PAISE = 1000  # ₹10
 EXPENSE_DAY_WINDOW = 3
 LOAN_PAYMENT_DAY_WINDOW = 5
 RECURRING_DUE_DAY_WINDOW = 5
@@ -57,9 +57,18 @@ class CandidateRecurringExpense:
     active: bool = True
 
 
-def amount_tolerance_paise(amount_paise: int) -> int:
-    """Return ±₹50 or ±8% of amount_paise, whichever is larger."""
-    return max(MIN_AMOUNT_TOLERANCE_PAISE, int(round(abs(amount_paise) * AMOUNT_TOLERANCE_RATIO)))
+def round_up_10_paise(amount_paise: int) -> int:
+    """Round ``amount_paise`` up to the nearest multiple of ₹10 (1000 paise)."""
+    return ((amount_paise + ROUND_UP_UNIT_PAISE - 1) // ROUND_UP_UNIT_PAISE) * ROUND_UP_UNIT_PAISE
+
+
+def amounts_match(pending_paise: int, candidate_paise: int) -> bool:
+    """Return True if amounts match exactly or one equals the other rounded up to nearest ₹10."""
+    if pending_paise <= 0 or candidate_paise <= 0:
+        return False
+    low = min(pending_paise, candidate_paise)
+    high = max(pending_paise, candidate_paise)
+    return high <= round_up_10_paise(low)
 
 
 def _clamped_month_date(year: int, month: int, day_of_month: int) -> date:
@@ -88,20 +97,19 @@ def match_pending_item(
     recurring_expenses: list[CandidateRecurringExpense],
     limit: int = MAX_MATCHES_PER_ITEM,
 ) -> list[PendingDuplicateMatchOut]:
-    """Pure fuzzy matcher returning up to ``limit`` closest matches for one pending item."""
+    """Pure matcher returning up to ``limit`` closest matches for one pending item."""
     if direction != "debit" or amount_paise <= 0:
         return []
 
-    tol = amount_tolerance_paise(amount_paise)
     skip_prefix = f"pending:{pending_id}:"
     matches: list[PendingDuplicateMatchOut] = []
 
     for exp in expenses:
         if exp.external_ref and exp.external_ref.startswith(skip_prefix):
             continue
-        delta = exp.amount_paise - amount_paise
-        if abs(delta) > tol:
+        if not amounts_match(amount_paise, exp.amount_paise):
             continue
+        delta = exp.amount_paise - amount_paise
         day_diff = (exp.on - occurred_on).days
         if abs(day_diff) > EXPENSE_DAY_WINDOW:
             continue
@@ -118,9 +126,9 @@ def match_pending_item(
         )
 
     for lp in loan_payments:
-        delta = lp.amount_paise - amount_paise
-        if abs(delta) > tol:
+        if not amounts_match(amount_paise, lp.amount_paise):
             continue
+        delta = lp.amount_paise - amount_paise
         day_diff = (lp.on - occurred_on).days
         if abs(day_diff) > LOAN_PAYMENT_DAY_WINDOW:
             continue
@@ -139,9 +147,9 @@ def match_pending_item(
     for rec in recurring_expenses:
         if not rec.active:
             continue
-        delta = rec.amount_paise - amount_paise
-        if abs(delta) > tol:
+        if not amounts_match(amount_paise, rec.amount_paise):
             continue
+        delta = rec.amount_paise - amount_paise
         due_diff = (rec.next_due_date - occurred_on).days
         if abs(due_diff) <= RECURRING_DUE_DAY_WINDOW:
             match_date = rec.next_due_date
