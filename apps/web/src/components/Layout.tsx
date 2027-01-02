@@ -26,6 +26,7 @@ import {
 import { useApi } from '../useApi';
 import {
   IconAssets,
+  IconAnalytics,
   IconBell,
   IconBusiness,
   IconChevronDown,
@@ -60,6 +61,7 @@ const HOUSEHOLD_FILTER = '__household';
 
 const NAV_ICONS = {
   dashboard: IconDashboard,
+  analytics: IconAnalytics,
   assets: IconAssets,
   loans: IconLoans,
   insurance: IconInsurance,
@@ -913,6 +915,11 @@ export function Layout() {
 
         <div className="sheet-section-label">Explore</div>
         <div className="sheet-list">
+          <Link to="/analytics" className="sheet-item" onClick={() => setMoreOpen(false)}>
+            <span className="sheet-item-main">
+              <IconAnalytics size={17} /> Analytics
+            </span>
+          </Link>
           <button
             type="button"
             className="sheet-item"

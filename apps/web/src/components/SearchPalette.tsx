@@ -15,6 +15,7 @@ import {
 } from '../searchPalette';
 import {
   IconAssets,
+  IconAnalytics,
   IconBell,
   IconBusiness,
   IconDashboard,
@@ -49,6 +50,8 @@ function iconForKind(kind: RecentSearchKind, key?: string): ReactNode {
   switch (key) {
     case 'page-dashboard':
       return <IconDashboard size={17} />;
+    case 'page-analytics':
+      return <IconAnalytics size={17} />;
     case 'page-assets':
       return <IconAssets size={17} />;
     case 'page-loans':
@@ -141,6 +144,7 @@ export function SearchPalette({
 
     const allPages: ResultItem[] = [
       { key: 'page-dashboard', group: 'Pages', title: 'Dashboard', meta: 'Net worth and activity', to: '/', kind: 'page', icon: <IconDashboard size={17} /> },
+      { key: 'page-analytics', group: 'Pages', title: 'Analytics', meta: 'Cashflow, runway and prepayment charts', to: '/analytics', kind: 'page', icon: <IconAnalytics size={17} /> },
       { key: 'page-assets', group: 'Pages', title: 'Assets', meta: 'Search and filter assets', to: '/assets', kind: 'page', icon: <IconAssets size={17} /> },
       { key: 'page-loans', group: 'Pages', title: 'Loans', meta: 'EMIs and payments', to: '/loans', kind: 'page', icon: <IconLoans size={17} /> },
       { key: 'page-insurance', group: 'Pages', title: 'Insurance', meta: 'Policies and renewals', to: '/insurance', kind: 'page', icon: <IconInsurance size={17} /> },

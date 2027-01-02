@@ -49,7 +49,7 @@ import {
   todayISO,
 } from '../format';
 import { LOAN_TYPES, loanTypeLabel, statusLabel } from '../labels';
-import { simulateLoanPrepayment } from '../analytics';
+import { PrepaymentCurveChart } from '../components/PrepaymentCurveChart';
 import { useApi } from '../useApi';
 
 interface LoanDetailData {
@@ -99,8 +99,6 @@ export default function LoanDetailPage() {
   const [paymentRemoveError, setPaymentRemoveError] = useState<string | null>(null);
   const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
   const [editPayment, setEditPayment] = useState<LoanPayment | null>(null);
-  const [simLumpSum, setSimLumpSum] = useState('');
-  const [simExtraMonthly, setSimExtraMonthly] = useState('');
   const [pendingPaymentFocusId, setPendingPaymentFocusId] = useState<number | null>(null);
   const [pendingNoticeFocus, setPendingNoticeFocus] = useState(false);
   const paymentRemoveTriggerRef = useRef<HTMLElement | null>(null);
@@ -608,19 +606,6 @@ export default function LoanDetailPage() {
   function renderOverviewPanel(loan: Loan) {
     const canSimulate =
       isActive && !isBullet && loan.outstanding_principal_paise > 0 && loan.emi_paise > 0;
-    const lumpSumPaise = simLumpSum.trim() ? Math.max(0, rupeesToPaise(simLumpSum) ?? 0) : 0;
-    const extraMonthlyPaise = simExtraMonthly.trim()
-      ? Math.max(0, rupeesToPaise(simExtraMonthly) ?? 0)
-      : 0;
-    const simResult = canSimulate
-      ? simulateLoanPrepayment({
-          outstandingPaise: loan.outstanding_principal_paise,
-          annualRatePct: loan.annual_rate_pct,
-          emiPaise: loan.emi_paise,
-          lumpSumPaise,
-          extraMonthlyPaise,
-        })
-      : null;
 
     return (
       <>
@@ -681,87 +666,25 @@ export default function LoanDetailPage() {
         </dl>
       </section>
 
-      {canSimulate && simResult && (
-        <section
-          className="panel detail-section"
-          id="prepayment-simulator"
-          aria-labelledby="prepayment-sim-heading"
-        >
-          <h2 id="prepayment-sim-heading" className="serif">
-            Prepayment simulator
-          </h2>
-          <p className="panel-intro">
-            Estimate how a lump sum or extra monthly EMI changes your payoff horizon and total
-            interest. Nothing is saved or changed on this loan.
-          </p>
-          <div className="form-grid">
-            <Field label="One-time lump sum (INR)" htmlFor="sim-lump-sum">
-              <input
-                id="sim-lump-sum"
-                type="text"
-                inputMode="decimal"
-                className="input"
-                placeholder="0"
-                value={simLumpSum}
-                onChange={(event) => setSimLumpSum(event.target.value)}
-              />
-            </Field>
-            <Field label="Extra monthly EMI (INR)" htmlFor="sim-extra-emi">
-              <input
-                id="sim-extra-emi"
-                type="text"
-                inputMode="decimal"
-                className="input"
-                placeholder="0"
-                value={simExtraMonthly}
-                onChange={(event) => setSimExtraMonthly(event.target.value)}
-              />
-            </Field>
-          </div>
-          {simResult.nonAmortizing ? (
-            <p className="hint" style={{ marginTop: 'var(--space-3)' }}>
-              Current EMI does not cover monthly interest on this balance. Increase the extra
-              monthly EMI to estimate payoff savings.
-            </p>
-          ) : (
-            <dl className="kv" style={{ marginTop: 'var(--space-4)' }}>
-              <div className="kv-row">
-                <dt className="muted">Interest saved</dt>
-                <dd className={`fig num ${simResult.interestSavedPaise > 0 ? 'gain strong' : ''}`}>
-                  {formatInr(simResult.interestSavedPaise)}
-                </dd>
-              </div>
-              <div className="kv-row">
-                <dt className="muted">Months cut</dt>
-                <dd className={`fig num ${simResult.monthsSaved > 0 ? 'gain strong' : ''}`}>
-                  {simResult.monthsSaved} {simResult.monthsSaved === 1 ? 'month' : 'months'}
-                </dd>
-              </div>
-              <div className="kv-row">
-                <dt className="muted">New payoff horizon</dt>
-                <dd className="fig num">
-                  {simResult.newMonths ?? 0} {(simResult.newMonths ?? 0) === 1 ? 'month' : 'months'}{' '}
-                  <span className="muted small">
-                    (vs. {simResult.baselineMonths ?? 0} baseline)
-                  </span>
-                </dd>
-              </div>
-            </dl>
-          )}
-          <div className="form-actions" style={{ marginTop: 'var(--space-3)' }}>
-            <button
-              type="button"
-              className="btn-quiet"
-              onClick={() => {
-                setSimLumpSum('');
-                setSimExtraMonthly('');
-              }}
-              disabled={!simLumpSum && !simExtraMonthly}
-            >
-              Reset
-            </button>
-          </div>
-        </section>
+      {canSimulate && (
+        <div id="prepayment-simulator" className="detail-section">
+          <PrepaymentCurveChart
+            loan={{
+              id: loan.id,
+              name: loan.name,
+              lender: loan.lender,
+              outstanding_principal_paise: loan.outstanding_principal_paise,
+              annual_rate_pct: loan.annual_rate_pct,
+              emi_paise: loan.emi_paise,
+            }}
+            title="Prepayment simulator"
+            variant="compact"
+            lumpSumInputId="sim-lump-sum"
+            extraMonthlyInputId="sim-extra-emi"
+            footerLinkTo="/analytics?tab=debt"
+            footerLinkLabel="Compare across loans"
+          />
+        </div>
       )}
       </>
     );

@@ -70,7 +70,9 @@ for (const viewport of [
     const breakdownTabs = page.getByRole('group', { name: 'Category breakdown view' });
     await expect(breakdownTabs).toBeVisible();
     await breakdownTabs.getByRole('button', { name: 'Bars' }).click();
-    await expect(page.locator('.exp-top-bars')).toBeVisible();
+    await expect(
+      page.locator('.exp-top-bars:not([aria-label="Income by category breakdown"])'),
+    ).toBeVisible();
     await breakdownTabs.getByRole('button', { name: 'Donut' }).click();
     await expect(page.locator('.exp-donut-legend')).toBeVisible();
     await page.getByRole('button', { name: 'All time' }).click();
@@ -265,6 +267,12 @@ test('12-month cashflow trend card renders in reports with desktop and mobile pa
     route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify([{ month: monthKey, take_home_paise: 10_000_000, owner: null }]),
+    }),
+  );
+  await page.route('**/api/v1/income/entries**', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify([]),
     }),
   );
   await page.goto('/expenses');
