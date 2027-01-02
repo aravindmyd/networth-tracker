@@ -50,6 +50,65 @@ export function goalProgressBarValue(goal: Pick<Goal, 'progress_pct'>): number {
   return Math.max(0, Math.min(100, Math.round(pct)));
 }
 
+export type MemberGoalSummary = {
+  key: string;
+  label: string;
+  owner: string | null;
+  goalCount: number;
+  targetPaise: number;
+  currentPaise: number;
+  progressPct: number;
+  barValue: number;
+};
+
+/**
+ * Group goals by owner (with unassigned goals grouped under "Shared").
+ * Named members are ordered by target corpus descending (tie-break alphabetically),
+ * and Shared is placed last.
+ */
+export function summarizeGoalsByMember(
+  goals: ReadonlyArray<Pick<Goal, 'owner' | 'target_amount_paise' | 'current_paise'>>,
+): MemberGoalSummary[] {
+  const buckets = new Map<
+    string,
+    { label: string; owner: string | null; goalCount: number; targetPaise: number; currentPaise: number }
+  >();
+  for (const goal of goals) {
+    const trimmed = goal.owner?.trim() ?? '';
+    const isShared = trimmed === '';
+    const key = isShared ? '__shared' : trimmed.toLowerCase();
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.goalCount += 1;
+      existing.targetPaise += goal.target_amount_paise;
+      existing.currentPaise += goal.current_paise;
+    } else {
+      buckets.set(key, {
+        label: isShared ? 'Shared' : trimmed,
+        owner: isShared ? null : trimmed,
+        goalCount: 1,
+        targetPaise: goal.target_amount_paise,
+        currentPaise: goal.current_paise,
+      });
+    }
+  }
+  const items: MemberGoalSummary[] = [...buckets.entries()].map(([key, bucket]) => {
+    const progressPct =
+      bucket.targetPaise > 0 ? (bucket.currentPaise / bucket.targetPaise) * 100 : 0;
+    return {
+      key,
+      ...bucket,
+      progressPct,
+      barValue: Math.max(0, Math.min(100, Math.round(progressPct))),
+    };
+  });
+  return items.sort((a, b) => {
+    if (a.owner === null && b.owner !== null) return 1;
+    if (a.owner !== null && b.owner === null) return -1;
+    return b.targetPaise - a.targetPaise || a.label.localeCompare(b.label);
+  });
+}
+
 export function goalRemainingView(
   goal: Pick<Goal, 'remaining_paise'>,
 ): { text: string; tone: 'default' | 'positive' } {

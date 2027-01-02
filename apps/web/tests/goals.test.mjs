@@ -10,6 +10,7 @@ import {
   goalStatusClass,
   goalStatusLabel,
   goalTimeLeftView,
+  summarizeGoalsByMember,
   validateGoalDraft,
 } from '../src/goals.ts';
 
@@ -264,4 +265,55 @@ test('Goals page uses goal-specific primitives instead of missing utilities', ()
   ]) {
     assert.ok(source.includes(required), `Goals.tsx should use ${required}`);
   }
+});
+
+test('summarizeGoalsByMember groups owners, keeps Shared last, and clamps bar progress', () => {
+  const result = summarizeGoalsByMember([
+    { owner: 'Priya', target_amount_paise: 100_000, current_paise: 120_000 },
+    { owner: null, target_amount_paise: 500_000, current_paise: 250_000 },
+    { owner: 'Aravind', target_amount_paise: 400_000, current_paise: 100_000 },
+    { owner: 'Aravind', target_amount_paise: 100_000, current_paise: 150_000 },
+    { owner: '   ', target_amount_paise: 500_000, current_paise: 250_000 },
+  ]);
+  assert.deepEqual(
+    result.map((item) => ({
+      label: item.label,
+      owner: item.owner,
+      goalCount: item.goalCount,
+      targetPaise: item.targetPaise,
+      currentPaise: item.currentPaise,
+      progressPct: item.progressPct,
+      barValue: item.barValue,
+    })),
+    [
+      {
+        label: 'Aravind',
+        owner: 'Aravind',
+        goalCount: 2,
+        targetPaise: 500_000,
+        currentPaise: 250_000,
+        progressPct: 50,
+        barValue: 50,
+      },
+      {
+        label: 'Priya',
+        owner: 'Priya',
+        goalCount: 1,
+        targetPaise: 100_000,
+        currentPaise: 120_000,
+        progressPct: 120,
+        barValue: 100,
+      },
+      {
+        label: 'Shared',
+        owner: null,
+        goalCount: 2,
+        targetPaise: 1_000_000,
+        currentPaise: 500_000,
+        progressPct: 50,
+        barValue: 50,
+      },
+    ],
+  );
+  assert.deepEqual(summarizeGoalsByMember([]), []);
 });

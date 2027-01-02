@@ -875,3 +875,167 @@ test('keyboard order, progress semantics and ?new=1 focus restore work on Goals'
     await archiveAssets(page, assetIds);
   }
 });
+
+test('per-member goals summary renders, filters on click and stays overflow-free', async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+
+  const suffix = uniqueSuffix();
+  const assetName = `E2E Member Summary Asset ${suffix}`;
+  const memberGoal = `E2E Member Goal ${suffix}`;
+  const sharedGoal = `E2E Shared Goal ${suffix}`;
+  const goalNames = [memberGoal, sharedGoal];
+  const assetIds: number[] = [];
+
+  try {
+    const asset = await createCashAsset(page, assetName, 10_000_000);
+    assetIds.push(asset.id);
+    await createGoal(page, {
+      name: memberGoal,
+      target_amount_paise: 10_000_000,
+      owner: E2E_NAME,
+      status: 'active',
+      links: [{ link_type: 'asset', asset_id: asset.id, allocation_pct: 50 }],
+    });
+    await createGoal(page, {
+      name: sharedGoal,
+      target_amount_paise: 20_000_000,
+      owner: null,
+      status: 'active',
+      links: [{ link_type: 'asset', asset_id: asset.id, allocation_pct: 50 }],
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/goals');
+    const summaryCard = page.locator('.goal-member-card');
+    await expect(summaryCard).toBeVisible();
+    await expect(summaryCard.getByRole('heading', { name: 'By member' })).toBeVisible();
+    await expect(summaryCard).toContainText(E2E_NAME);
+    await expect(summaryCard).toContainText('Shared');
+    await assertNoHorizontalOverflow(page, 'desktop goals member summary');
+
+    // Mobile viewport check and touch target height >= 40px
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(summaryCard).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'mobile goals member summary');
+    const memberBtn = summaryCard.getByRole('button', { name: new RegExp(E2E_NAME) });
+    const btnBox = await memberBtn.boundingBox();
+    expect(btnBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+
+    // Clicking a member filters Goals and hides the household-only breakdown card
+    await memberBtn.click();
+    await expect(summaryCard).toBeHidden();
+    await expect(page.getByRole('heading', { name: memberGoal })).toBeVisible();
+    await expect(page.getByRole('heading', { name: sharedGoal })).toBeHidden();
+
+    // Reset owner filter back to Household so subsequent tests start cleanly
+    await page.evaluate(() => {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith('wt.ownerFilter.')) window.localStorage.removeItem(key);
+      }
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(consoleErrors).toEqual([]);
+  } finally {
+    await cleanupGoals(page, goalNames);
+    await archiveAssets(page, assetIds);
+  }
+});
+
+test('history member share shows fallback when empty and stacked bar when scoped data exists', async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+
+  const baseSnapshots = [
+    {
+      id: 9001,
+      month: '2026-08',
+      source: 'manual',
+      assets_paise: 100_000_000,
+      liabilities_paise: 0,
+      net_worth_paise: 100_000_000,
+      invested_paise: 80_000_000,
+      note: null,
+      locked: false,
+    },
+    {
+      id: 9002,
+      month: '2026-09',
+      source: 'manual',
+      assets_paise: 120_000_000,
+      liabilities_paise: 20_000_000,
+      net_worth_paise: 100_000_000,
+      invested_paise: 85_000_000,
+      note: null,
+      locked: false,
+    },
+  ];
+  const mockOwners = [
+    { id: 1, name: 'Aravind', active: true },
+    { id: 2, name: 'Priya', active: true },
+  ];
+
+  // 1) Empty owner-breakdown state
+  await page.route('**/api/v1/owners', async (route) => {
+    await route.fulfill({ json: mockOwners });
+  });
+  await page.route('**/api/v1/history*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('owner')) {
+      await route.fulfill({ json: [] });
+    } else {
+      await route.fulfill({ json: baseSnapshots });
+    }
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/history');
+  const shareCard = page.locator('.member-share-card');
+  await expect(shareCard).toBeVisible();
+  await expect(shareCard).toContainText('Member share appears after the next monthly snapshot.');
+  await assertNoHorizontalOverflow(page, 'desktop history member share empty');
+
+  // 2) Populated owner-breakdown state
+  await page.unroute('**/api/v1/history*');
+  await page.route('**/api/v1/history*', async (route) => {
+    const url = new URL(route.request().url());
+    const owner = url.searchParams.get('owner');
+    if (owner === 'Aravind') {
+      await route.fulfill({
+        json: [{ ...baseSnapshots[1], net_worth_paise: 70_000_000 }],
+      });
+    } else if (owner === 'Priya') {
+      await route.fulfill({
+        json: [{ ...baseSnapshots[1], net_worth_paise: 30_000_000 }],
+      });
+    } else {
+      await route.fulfill({ json: baseSnapshots });
+    }
+  });
+
+  await page.reload();
+  await expect(shareCard).toBeVisible();
+  await expect(shareCard.locator('.member-share-bar')).toBeVisible();
+  await expect(shareCard).toContainText('Aravind');
+  await expect(shareCard).toContainText('70.0%');
+  await expect(shareCard).toContainText('Priya');
+  await expect(shareCard).toContainText('30.0%');
+  await assertNoHorizontalOverflow(page, 'desktop history member share populated');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(shareCard).toBeVisible();
+  await assertNoHorizontalOverflow(page, 'mobile history member share populated');
+
+  await page.unroute('**/api/v1/history*');
+  await page.unroute('**/api/v1/owners');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(consoleErrors).toEqual([]);
+});
