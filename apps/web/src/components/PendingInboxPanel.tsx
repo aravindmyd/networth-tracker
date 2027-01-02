@@ -522,18 +522,17 @@ export function PendingInboxPanel({
 
                 {isEditing && item.status === 'pending' && (
                   <div
+                    className="form-grid"
                     style={{
                       marginTop: '0.85rem',
                       paddingTop: '0.85rem',
                       borderTop: '1px solid var(--line)',
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                      gap: '0.75rem',
                     }}
                   >
                     <label className="field">
                       <span className="field-label">Direction</span>
                       <select
+                        className="input"
                         value={draft.direction}
                         onChange={(e) =>
                           updateDraft(item, {
@@ -548,6 +547,7 @@ export function PendingInboxPanel({
                     <label className="field">
                       <span className="field-label">Merchant / label</span>
                       <input
+                        className="input"
                         type="text"
                         value={draft.merchant}
                         onChange={(e) => updateDraft(item, { merchant: e.target.value })}
@@ -556,6 +556,7 @@ export function PendingInboxPanel({
                     <label className="field">
                       <span className="field-label">Amount (INR)</span>
                       <input
+                        className="input fig"
                         type="text"
                         inputMode="decimal"
                         value={draft.amount}
@@ -565,6 +566,7 @@ export function PendingInboxPanel({
                     <label className="field">
                       <span className="field-label">Date</span>
                       <input
+                        className="input"
                         type="date"
                         value={draft.occurredOn}
                         onChange={(e) => updateDraft(item, { occurredOn: e.target.value })}
@@ -574,6 +576,7 @@ export function PendingInboxPanel({
                       <label className="field">
                         <span className="field-label">Income category</span>
                         <select
+                          className="input"
                           value={draft.incomeCategory}
                           onChange={(e) =>
                             updateDraft(item, { incomeCategory: e.target.value })
@@ -590,6 +593,7 @@ export function PendingInboxPanel({
                       <label className="field">
                         <span className="field-label">Expense category</span>
                         <select
+                          className="input"
                           value={draft.categoryId}
                           onChange={(e) => updateDraft(item, { categoryId: e.target.value })}
                         >
@@ -605,6 +609,7 @@ export function PendingInboxPanel({
                     <label className="field">
                       <span className="field-label">Payment method</span>
                       <select
+                        className="input"
                         value={draft.paymentMethod}
                         onChange={(e) =>
                           updateDraft(item, { paymentMethod: e.target.value })
@@ -621,6 +626,7 @@ export function PendingInboxPanel({
                       <label className="field">
                         <span className="field-label">Owner</span>
                         <select
+                          className="input"
                           value={draft.owner}
                           onChange={(e) => updateDraft(item, { owner: e.target.value })}
                         >
