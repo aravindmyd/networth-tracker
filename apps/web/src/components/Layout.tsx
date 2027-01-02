@@ -277,7 +277,7 @@ export function Layout() {
   const notifBtnRef = useRef<HTMLButtonElement>(null);
   const userBtnRef = useRef<HTMLButtonElement>(null);
   const quickAddBtnRef = useRef<HTMLButtonElement>(null);
-  const quickAddFabRef = useRef<HTMLButtonElement>(null);
+  const mnavAddBtnRef = useRef<HTMLButtonElement>(null);
   const quickAddTriggerRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -424,7 +424,7 @@ export function Layout() {
         quickAddTriggerRef.current =
           quickAddBtnRef.current && quickAddBtnRef.current.getClientRects().length > 0
             ? quickAddBtnRef.current
-            : quickAddFabRef.current;
+            : mnavAddBtnRef.current;
         setQuickAddOpen(true);
       }
     };
@@ -834,6 +834,7 @@ export function Layout() {
           <span>Wealth</span>
         </Link>
         <button
+          ref={mnavAddBtnRef}
           type="button"
           className={`mnav-item mnav-add-btn${addOpen ? ' current' : ''}`}
           onClick={() => {
@@ -878,6 +879,24 @@ export function Layout() {
       <Sheet open={addOpen} title="Add new" onClose={() => setAddOpen(false)}>
         <div className="sheet-section-label">What would you like to add?</div>
         <div className="sheet-list sheet-list-last">
+          <button
+            type="button"
+            className="sheet-item"
+            onClick={() => {
+              setNotifOpen(false);
+              setUserMenuOpen(false);
+              setMoreOpen(false);
+              setAddOpen(false);
+              setSearchOpen(false);
+              quickAddTriggerRef.current = mnavAddBtnRef.current;
+              setQuickAddOpen(true);
+            }}
+          >
+            <span className="sheet-item-main">
+              <IconPlus size={17} /> Quick add
+            </span>
+            <span className="muted small">Expense, income, valuation</span>
+          </button>
           {QUICK_ADD_ITEMS.map((item) => {
             const Icon = NAV_ICONS[item.icon];
             return (
@@ -1017,28 +1036,6 @@ export function Layout() {
       </Sheet>
 
       {searchOpen && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />}
-
-      {!location.pathname.startsWith('/expenses') && (
-        <button
-          ref={quickAddFabRef}
-          type="button"
-          className="quick-add-fab"
-          aria-label="Quick add"
-          aria-haspopup="dialog"
-          aria-expanded={quickAddOpen}
-          onClick={() => {
-            setNotifOpen(false);
-            setUserMenuOpen(false);
-            setMoreOpen(false);
-            setAddOpen(false);
-            setSearchOpen(false);
-            quickAddTriggerRef.current = quickAddFabRef.current;
-            setQuickAddOpen(true);
-          }}
-        >
-          <IconPlus size={22} />
-        </button>
-      )}
 
       <QuickAddSheet
         open={quickAddOpen}

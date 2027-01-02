@@ -1,4 +1,4 @@
-/* Global Quick-Add sheet, desktop topbar trigger, mobile FAB and save toast. */
+/* Global Quick-Add sheet, desktop topbar trigger and save toast. */
 
 .topbar-quick-add {
   display: inline-flex;
@@ -23,10 +23,6 @@
   background: var(--primary-fill);
   border-color: var(--primary-fill);
   color: #ffffff;
-}
-
-.quick-add-fab {
-  display: none;
 }
 
 .quick-add-sheet {
@@ -157,38 +153,6 @@
 @media (max-width: 768px) {
   .topbar-quick-add {
     display: none;
-  }
-
-  .quick-add-fab {
-    position: fixed;
-    right: max(16px, env(safe-area-inset-right, 0px));
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
-    z-index: 70;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 52px;
-    height: 52px;
-    padding: 0;
-    border: 1px solid var(--primary-fill);
-    border-radius: 50%;
-    background: var(--primary-fill);
-    color: #ffffff;
-    box-shadow: 0 8px 20px rgba(16, 24, 40, 0.24);
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      border-color 120ms ease,
-      transform 120ms ease;
-  }
-
-  .quick-add-fab:hover {
-    background: var(--primary-fill-hover);
-    border-color: var(--primary-fill-hover);
-  }
-
-  .quick-add-fab:active {
-    transform: scale(0.96);
   }
 
   .quick-add-form .form-grid {

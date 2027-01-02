@@ -12545,6 +12545,19 @@ a.reminder-row:hover .reminder-title {
     display: inline-flex;
     flex: 0 0 auto;
   }
+
+  .dash-compare-note .lnk {
+    display: inline-flex;
+    align-items: center;
+    min-width: 40px;
+    min-height: 40px;
+    margin: -10px 0;
+    padding: 10px 0;
+  }
+
+  .owner-check {
+    min-height: 40px;
+  }
 }
 
 .cc-cards-toolbar {

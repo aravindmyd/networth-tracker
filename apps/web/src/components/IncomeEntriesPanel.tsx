@@ -433,7 +433,7 @@ export function IncomeEntriesPanel({
         </div>
 
         <div className="form-actions">
-          <button type="submit" className="btn" disabled={busy}>
+          <button type="submit" className="btn-outline" disabled={busy}>
             {busy
               ? 'Saving…'
               : editId !== null
