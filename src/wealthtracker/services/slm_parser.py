@@ -137,8 +137,7 @@ class ResolvedSlmConfig:
 
 def _status_file_path(settings: Settings) -> Path:
     uploads_path = Path(settings.uploads_dir).expanduser()
-    parent = uploads_path.parent if uploads_path.name else uploads_path
-    return parent / _STATUS_FILENAME
+    return uploads_path / _STATUS_FILENAME
 
 
 def read_slm_status_record(settings: Settings) -> dict[str, Any]:
@@ -161,21 +160,24 @@ def write_slm_status_record(
     last_tested_at: datetime | None = None,
 ) -> None:
     path = _status_file_path(settings)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "last_status": last_status,
         "last_latency_ms": int(last_latency_ms) if last_latency_ms is not None else None,
         "last_error": last_error,
         "last_tested_at": (last_tested_at or datetime.now(UTC)).isoformat(),
     }
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".slm_status_")
+    tmp_name: str | None = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".slm_status_")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         os.replace(tmp_name, path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_name)
+    except OSError as exc:
+        logger.warning("Could not persist SLM status file (%s)", type(exc).__name__)
+        if tmp_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 def clear_slm_status_record(settings: Settings) -> None:

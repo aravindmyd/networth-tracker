@@ -177,8 +177,7 @@ async def resolve_imap_settings(
 
 def _status_file_path(settings: Settings) -> Path:
     uploads_path = Path(settings.uploads_dir).expanduser()
-    parent = uploads_path.parent if uploads_path.name else uploads_path
-    return parent / _STATUS_FILENAME
+    return uploads_path / _STATUS_FILENAME
 
 
 def _sanitize_error(
@@ -241,7 +240,6 @@ def write_ingest_status_record(
     last_uid: int | None = None,
 ) -> None:
     path = _status_file_path(settings)
-    path.parent.mkdir(parents=True, exist_ok=True)
     prev = read_ingest_status_record(settings)
     payload = {
         "last_poll_at": (
@@ -268,14 +266,18 @@ def write_ingest_status_record(
         "uidvalidity": uidvalidity if uidvalidity is not None else prev.get("uidvalidity"),
         "last_uid": int(last_uid) if last_uid is not None else prev.get("last_uid"),
     }
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".imap_status_")
+    tmp_name: str | None = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".imap_status_")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         os.replace(tmp_name, path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_name)
+    except OSError as exc:
+        logger.warning("Could not persist IMAP status file (%s)", type(exc).__name__)
+        if tmp_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 def get_ingest_status(
