@@ -418,6 +418,10 @@ _CC_BILL_PAYMENT_RE = re.compile(
     r"|\bpayment\s+(?:of\s+(?:rs\.?|inr|₹)\s*[0-9,.]+\s+)?(?:paid\s+)?(?:towards|for)\s+(?:your\s+)?(?:[a-z]+\s+){0,2}credit\s+card\b"
     r"|\bcredited\s+to\s+(?:your\s+)?(?:credit\s+)?card\b"
     r"|\bcred\s+bill\s+payment\b"
+    r"|\bcred\s+club\b"
+    r"|\bcred\.club\b"
+    r"|club@axisb\b"
+    r"|\bvpa\s+[^\s]*cred[^\s]*@"
     r")",
     re.IGNORECASE,
 )
