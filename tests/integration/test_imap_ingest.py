@@ -665,3 +665,72 @@ async def test_ignore_all_and_confirm_with_direction_override(client):
     assert ignored_after.status_code == 200
     assert len(ignored_after.json()) == 2
     assert all(row["raw_snippet"] is None for row in ignored_after.json())
+
+
+def test_clean_merchant_labels_for_amazon_pay_and_hdfc_generic_subjects():
+    amazon = parser.parse_transaction_message(
+        sender="no-reply@amazonpay.in",
+        subject="Your payment of ₹ 3004.0 to Airtel Postpaid New was successful",
+        body="Your payment to Airtel Postpaid New is Approved. Amount: ₹3004.0",
+    )
+    assert amazon is not None
+    assert amazon.merchant == "Airtel Postpaid New"
+    assert amazon.amount_paise == 300400
+
+    hdfc_upi = parser.parse_transaction_message(
+        sender="alerts@hdfcbank.bank.in",
+        subject="❗ You have done a UPI txn. Check details!",
+        body="Transaction Details: Rs.3759.56 has been debited from your RuPay Credit Card (ending 4541).",
+    )
+    assert hdfc_upi is not None
+    assert hdfc_upi.merchant == "HDFC debit"
+    assert hdfc_upi.amount_paise == 375956
+
+    hdfc_update = parser.parse_transaction_message(
+        sender="alerts@hdfcbank.bank.in",
+        subject="View: Account update for your HDFC Bank A/c",
+        body="Rs. 3,000.00 credited to your HDFC Bank A/c XX1234 on 01-01-2027.",
+    )
+    assert hdfc_update is not None
+    assert hdfc_update.direction == "credit"
+    assert hdfc_update.merchant == "HDFC credit"
+
+
+@pytest.mark.asyncio
+async def test_imap_poll_skips_credit_emails(session):
+    from wealthtracker.models import Household
+    from wealthtracker.services.imap_poller import ingest_message_text
+
+    household = Household(name="Expense Only HH")
+    session.add(household)
+    await session.flush()
+
+    row, created, dropped = await ingest_message_text(
+        session,
+        household.id,
+        source="email",
+        sender="alerts@hdfcbank.bank.in",
+        subject="View: Account update for your HDFC Bank A/c",
+        body="Rs. 3,000.00 credited to your HDFC Bank A/c XX1234 on 01-01-2027.",
+        debits_only=True,
+        commit=False,
+    )
+    assert row is None
+    assert created is False
+    assert dropped is True
+
+    debit_row, debit_created, debit_dropped = await ingest_message_text(
+        session,
+        household.id,
+        source="email",
+        sender="alerts@hdfcbank.bank.in",
+        subject="❗ You have done a UPI txn. Check details!",
+        body="Rs.3759.56 has been debited from your RuPay Credit Card (ending 4541) on 01-01-2027.",
+        debits_only=True,
+        commit=False,
+    )
+    assert debit_row is not None
+    assert debit_created is True
+    assert debit_dropped is False
+    assert debit_row.amount_paise == 375956
+    assert debit_row.merchant == "HDFC debit"

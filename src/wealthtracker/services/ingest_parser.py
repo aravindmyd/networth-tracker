@@ -303,10 +303,33 @@ _MERCHANT_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
+        r"\bpayment\s+(?:of\s+(?:rs\.?|inr|₹)\s*[0-9,.]+\s+)?to\s+"
+        r"([A-Za-z0-9&'.,@/\-\s]{2,60}?)"
+        r"(?:\s+(?:is\s+approved|was\s+successful|has\s+been|on|dated|via|using|from|ref|upi)\b|[.;,]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
         r"\b(?:received\s+from|credited\s+by)\s+([A-Za-z0-9&'.,@/\-\s]{2,60}?)"
         r"(?:\s+(?:on|dated|via|using|to|avl|avail|ref|upi|bal|if)\b|[.;,]|$)",
         re.IGNORECASE,
     ),
+)
+
+# Generic alert subjects that should not be used as merchant/expense labels.
+_GENERIC_SUBJECT_RE = re.compile(
+    r"(?:"
+    r"account\s+update"
+    r"|you\s+have\s+done\s+a\s+upi\s+txn"
+    r"|check\s+details"
+    r"|transaction\s+alert"
+    r"|debit\s+alert"
+    r"|credit\s+alert"
+    r"|insta\s*alert"
+    r"|upi\s+transaction"
+    r"|bank\s+alert"
+    r"|card\s+alert"
+    r")",
+    re.IGNORECASE,
 )
 
 _BAD_MERCHANT_RE = re.compile(
@@ -530,8 +553,21 @@ def _extract_merchant(body: str, subject: str | None, bank: str | None, directio
         return "CRED bill payment"
 
     if subject:
-        cleaned_subj = _clean_merchant(subject)
-        if len(cleaned_subj) >= 3 and _is_valid_merchant(cleaned_subj):
+        cleaned_subj = re.sub(r"^(?:view|alert|re|fwd)\s*:\s*", "", subject, flags=re.IGNORECASE)
+        cleaned_subj = re.sub(r"^[^\w]+", "", cleaned_subj).strip()
+        # Also try merchant patterns against the subject (e.g. "Your payment of ₹3004 to Airtel was successful").
+        for pattern in _MERCHANT_PATTERNS:
+            match = pattern.search(cleaned_subj)
+            if match:
+                candidate = _clean_merchant(match.group(1))
+                if _is_valid_merchant(candidate):
+                    return candidate
+        cleaned_subj = _clean_merchant(cleaned_subj)
+        if (
+            len(cleaned_subj) >= 3
+            and _is_valid_merchant(cleaned_subj)
+            and not _GENERIC_SUBJECT_RE.search(cleaned_subj)
+        ):
             return cleaned_subj[:120]
 
     return f"{bank or 'Bank'} {'credit' if direction == 'credit' else 'debit'}"

@@ -492,6 +492,7 @@ async def ingest_message_text(
     is_html: bool = False,
     fallback_date: date | None = None,
     commit: bool = True,
+    debits_only: bool = False,
     slm_config: ResolvedSlmConfig | None = None,
     slm_transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[PendingTransaction | None, bool, bool]:
@@ -544,6 +545,9 @@ async def ingest_message_text(
         )
 
     if parsed is None:
+        return None, False, True
+
+    if debits_only and parsed.direction != "debit":
         return None, False, True
 
     existing = await session.scalar(
@@ -655,6 +659,7 @@ async def poll_household_imap(
             is_html=msg.is_html,
             fallback_date=msg.received_on,
             commit=False,
+            debits_only=True,
             slm_config=slm_config,
         )
         if dropped:
