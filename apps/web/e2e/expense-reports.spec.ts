@@ -285,6 +285,10 @@ test('12-month cashflow trend card renders in reports with desktop and mobile pa
   await expect(cashflowCard.getByRole('heading', { name: '12-month cashflow' })).toBeVisible();
   await expect(cashflowCard).toContainText('Avg monthly spend');
   await expect(cashflowCard).toContainText('60.0%');
+  await expect(cashflowCard.getByRole('group', { name: 'Include in outflow' })).toBeVisible();
+  await expect(cashflowCard.getByRole('button', { name: 'Loan EMIs' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(cashflowCard.getByRole('button', { name: 'Insurance' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(cashflowCard.getByRole('button', { name: /Investments/ })).toHaveAttribute('aria-pressed', 'false');
   await assertNoHorizontalOverflow(page, 'desktop cashflow trend');
 
   await page.setViewportSize({ width: 390, height: 844 });

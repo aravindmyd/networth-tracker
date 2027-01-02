@@ -140,6 +140,8 @@ export default function GoalsPage() {
                   month: m,
                   spentPaise: row.spent_paise,
                   needsPaise: row.needs_paise,
+                  obligationsPaise:
+                    (row.loan_repayment_paise ?? 0) + (row.insurance_paise ?? 0),
                 }))
                 .catch(() => null),
             ),
@@ -151,17 +153,21 @@ export default function GoalsPage() {
   const emergencyRunway = useMemo(() => {
     const expenseByMonth: Record<string, number> = {};
     const needsByMonth: Record<string, number> = {};
+    const obligationsByMonth: Record<string, number> = {};
     for (const row of runwaySummaryRows ?? []) {
       if (row) {
         expenseByMonth[row.month] = row.spentPaise;
         needsByMonth[row.month] = row.needsPaise;
+        obligationsByMonth[row.month] = row.obligationsPaise;
       }
     }
     const totalTrend = buildCashflowTrend(runwayMonths, {}, expenseByMonth);
     const needsTrend = buildCashflowTrend(runwayMonths, {}, needsByMonth);
+    const obligationsTrend = buildCashflowTrend(runwayMonths, {}, obligationsByMonth);
     return {
       avgTotalExpensePaise: totalTrend.avgMonthlyExpensePaise,
       avgEssentialExpensePaise: needsTrend.avgMonthlyExpensePaise,
+      avgFixedObligationsPaise: obligationsTrend.avgMonthlyExpensePaise,
     };
   }, [runwaySummaryRows, runwayMonths]);
   const assetsById = useMemo(
@@ -479,6 +485,7 @@ export default function GoalsPage() {
             assets={activeAssets}
             avgTotalExpensePaise={emergencyRunway.avgTotalExpensePaise}
             avgEssentialExpensePaise={emergencyRunway.avgEssentialExpensePaise}
+            avgFixedObligationsPaise={emergencyRunway.avgFixedObligationsPaise}
             windowMonths={6}
             title="Emergency fund runway"
             variant="compact"

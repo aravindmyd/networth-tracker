@@ -47,7 +47,13 @@ import {
   IconWallet,
 } from '../components/icons';
 import './ExpensesReports.css';
-import { recentMonthKeys } from '../analytics';
+import {
+  computeOutflowPaise,
+  recentMonthKeys,
+  summaryToBreakdown,
+  type CashflowMonthBreakdown,
+} from '../analytics';
+import { useCashflowBasis } from '../useCashflowBasis';
 import { CashflowBarChart } from '../components/CashflowBarChart';
 import {
   EmptyState,
@@ -374,6 +380,7 @@ export default function ExpensesPage() {
   const { data: incomeData } = useApi(() => api.listIncome(), [refreshTick]);
   const { data: incomeEntriesData } = useApi(() => api.listIncomeEntries(), [refreshTick]);
   const trendMonths = useMemo(() => recentMonthKeys(month, 12), [month]);
+  const { basis: cashflowBasis, setBasis: setCashflowBasis } = useCashflowBasis();
   const { data: trendSummaryRows } = useApi(
     () =>
       section === 'reports' && trendMonths.length > 0
@@ -385,7 +392,7 @@ export default function ExpensesPage() {
                   owner: effectiveOwner,
                   viewId: scope.viewId,
                 })
-                .then((row) => ({ month: m, spentPaise: row.spent_paise }))
+                .then((row) => ({ month: m, summary: row }))
                 .catch(() => null),
             ),
           )
@@ -459,8 +466,12 @@ export default function ExpensesPage() {
   );
   const cashflowMaps = useMemo(() => {
     const expenseByMonth: Record<string, number> = {};
+    const breakdownByMonth: Record<string, CashflowMonthBreakdown> = {};
     for (const row of trendSummaryRows ?? []) {
-      if (row) expenseByMonth[row.month] = row.spentPaise;
+      if (row) {
+        expenseByMonth[row.month] = computeOutflowPaise(row.summary, cashflowBasis);
+        breakdownByMonth[row.month] = summaryToBreakdown(row.summary);
+      }
     }
     const incomeByMonth: Record<string, number> = {};
     const scopedEntries = effectiveOwner
@@ -477,8 +488,8 @@ export default function ExpensesPage() {
         mEntries.reduce((sum, entry) => sum + entry.amount_paise, 0) +
         legacy.reduce((sum, row) => sum + row.take_home_paise, 0);
     }
-    return { incomeByMonth, expenseByMonth };
-  }, [trendSummaryRows, incomeEntries, incomeRows, trendMonths, effectiveOwner]);
+    return { incomeByMonth, expenseByMonth, breakdownByMonth };
+  }, [trendSummaryRows, incomeEntries, incomeRows, trendMonths, effectiveOwner, cashflowBasis]);
 
   const selectedQuickAsset = useMemo(
     () => assets.find((asset) => String(asset.id) === quickAssetId) ?? null,
@@ -2432,6 +2443,9 @@ export default function ExpensesPage() {
                 months={trendMonths}
                 incomeByMonth={cashflowMaps.incomeByMonth}
                 expenseByMonth={cashflowMaps.expenseByMonth}
+                breakdownByMonth={cashflowMaps.breakdownByMonth}
+                basis={cashflowBasis}
+                onChangeBasis={setCashflowBasis}
                 title="12-month cashflow"
                 variant="compact"
                 className="exp-cashflow-card"

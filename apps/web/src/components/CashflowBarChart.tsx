@@ -9,6 +9,14 @@ import {
 import { Link } from 'react-router-dom';
 import {
   buildCashflowTrend,
+  cashflowBasisFormula,
+  cashflowBasisShortLabel,
+  cashflowSavingsLabels,
+  computeBreakdownOutflowPaise,
+  DEFAULT_CASHFLOW_BASIS,
+  isDefaultCashflowBasis,
+  type CashflowBasis,
+  type CashflowMonthBreakdown,
   type CashflowMonthPoint,
   type CashflowRange,
 } from '../analytics';
@@ -20,16 +28,14 @@ import './AnalyticsCharts.css';
 export type CashflowSeriesMode = 'cashflow' | 'savings' | 'rate';
 
 const RANGE_OPTIONS: readonly CashflowRange[] = ['6M', '12M', 'FY', 'All'];
-const SERIES_OPTIONS: ReadonlyArray<{ id: CashflowSeriesMode; label: string }> = [
-  { id: 'cashflow', label: 'Cashflow' },
-  { id: 'savings', label: 'Savings' },
-  { id: 'rate', label: 'Rate %' },
-];
 
 export interface CashflowBarChartProps {
   months: readonly string[];
   incomeByMonth: Readonly<Record<string, number>>;
   expenseByMonth: Readonly<Record<string, number>>;
+  breakdownByMonth?: Readonly<Record<string, CashflowMonthBreakdown | undefined>>;
+  basis?: CashflowBasis;
+  onChangeBasis?: (next: CashflowBasis) => void;
   title?: string;
   subtitle?: string;
   variant?: 'full' | 'compact';
@@ -48,6 +54,9 @@ export function CashflowBarChart({
   months,
   incomeByMonth,
   expenseByMonth,
+  breakdownByMonth,
+  basis: basisProp,
+  onChangeBasis,
   title = 'Cashflow & savings',
   subtitle,
   variant = 'full',
@@ -71,7 +80,29 @@ export function CashflowBarChart({
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const [internalBasis, setInternalBasis] = useState<CashflowBasis>(DEFAULT_CASHFLOW_BASIS);
+  const [showInvInfo, setShowInvInfo] = useState(false);
   const tooltipId = useId();
+  const livingHintId = useId();
+  const invInfoId = useId();
+
+  const basis = basisProp ?? internalBasis;
+  const updateBasis = (next: CashflowBasis) => {
+    if (onChangeBasis) onChangeBasis(next);
+    else setInternalBasis(next);
+  };
+  const labels = useMemo(() => cashflowSavingsLabels(basis), [basis]);
+  const basisShort = useMemo(() => cashflowBasisShortLabel(basis), [basis]);
+  const formulaText = useMemo(() => cashflowBasisFormula(basis), [basis]);
+  const isDefaultBasis = isDefaultCashflowBasis(basis);
+  const seriesOptions = useMemo<ReadonlyArray<{ id: CashflowSeriesMode; label: string }>>(
+    () => [
+      { id: 'cashflow', label: 'Cashflow' },
+      { id: 'savings', label: basis.includeInvestments ? 'Free cash' : 'Savings' },
+      { id: 'rate', label: 'Rate %' },
+    ],
+    [basis.includeInvestments],
+  );
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -90,13 +121,24 @@ export function CashflowBarChart({
     return () => observer.disconnect();
   }, []);
 
+  const effectiveExpenseByMonth = useMemo(() => {
+    if (!breakdownByMonth) return expenseByMonth;
+    const out: Record<string, number> = { ...expenseByMonth };
+    for (const m of months) {
+      const b = breakdownByMonth[m];
+      if (b) out[m] = computeBreakdownOutflowPaise(b, basis);
+    }
+    return out;
+  }, [breakdownByMonth, expenseByMonth, months, basis]);
+
   const trend = useMemo(
     () =>
-      buildCashflowTrend(months, incomeByMonth, expenseByMonth, {
+      buildCashflowTrend(months, incomeByMonth, effectiveExpenseByMonth, {
         range,
         referenceMonth,
+        breakdownByMonth,
       }),
-    [months, incomeByMonth, expenseByMonth, range, referenceMonth],
+    [months, incomeByMonth, effectiveExpenseByMonth, range, referenceMonth, breakdownByMonth],
   );
 
   const points = trend.points;
@@ -117,14 +159,16 @@ export function CashflowBarChart({
     }
   }, [range, series, points, selectedMonth, onSelectMonth]);
 
-  // Escape dismisses tooltip first, then closes the selected month drawer.
+  // Escape dismisses investments info tooltip, chart tooltip, then closes the selected month drawer.
   useEffect(() => {
-    if (activeIndex === null && selectedMonth === null) return;
+    if (!showInvInfo && activeIndex === null && selectedMonth === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || hasOpenModal()) return;
       event.preventDefault();
       event.stopPropagation();
-      if (activeIndex !== null) {
+      if (showInvInfo) {
+        setShowInvInfo(false);
+      } else if (activeIndex !== null) {
         setActiveIndex(null);
       } else if (selectedMonth !== null) {
         setSelectedMonth(null);
@@ -133,7 +177,7 @@ export function CashflowBarChart({
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [activeIndex, selectedMonth, onSelectMonth]);
+  }, [showInvInfo, activeIndex, selectedMonth, onSelectMonth]);
 
   const compact = width < 480;
   const svgWidth = Math.max(260, width);
@@ -220,7 +264,7 @@ export function CashflowBarChart({
         ? `Avg ${avgValue.toFixed(1)}%`
         : series === 'savings'
           ? `Avg ${formatCompact(avgValue)}`
-          : `Avg spend ${formatCompact(avgValue)}`;
+          : `Avg outflow ${formatCompact(avgValue)}`;
 
   const activePoint: CashflowMonthPoint | null =
     activeIndex !== null ? (points[activeIndex] ?? null) : null;
@@ -273,10 +317,18 @@ export function CashflowBarChart({
     (trend.hasData
       ? `Avg monthly spend ${formatInrSummary(trend.avgMonthlyExpensePaise)}${
           trend.avgSavingsRatePct !== null
-            ? ` · Avg savings rate ${trend.avgSavingsRatePct.toFixed(1)}%`
+            ? ` · Avg ${labels.rateLabel.toLowerCase()} ${trend.avgSavingsRatePct.toFixed(1)}%`
             : ''
         }`
-      : 'Track monthly income, expenses, and savings rate.');
+      : 'Track monthly income, outflow, and savings rate.');
+
+  const liveAnnouncement = useMemo(() => {
+    const ratePart =
+      trend.avgSavingsRatePct !== null
+        ? ` Average ${labels.rateLabel.toLowerCase()} ${trend.avgSavingsRatePct.toFixed(1)}%.`
+        : '';
+    return `Outflow now includes ${basisShort}.${ratePart}`;
+  }, [basisShort, labels.rateLabel, trend.avgSavingsRatePct]);
 
   const overlayPolyline =
     series === 'cashflow' && showOverlay && points.length > 1
@@ -327,7 +379,7 @@ export function CashflowBarChart({
           </div>
 
           <div className="anl-seg" role="group" aria-label="Cashflow series view">
-            {SERIES_OPTIONS.map((option) => (
+            {seriesOptions.map((option) => (
               <button
                 key={option.id}
                 type="button"
@@ -347,7 +399,7 @@ export function CashflowBarChart({
               aria-pressed={showOverlay}
               onClick={() => setShowOverlay((v) => !v)}
             >
-              Savings line
+              {basis.includeInvestments ? 'Free cash line' : 'Savings line'}
             </button>
           )}
 
@@ -360,6 +412,159 @@ export function CashflowBarChart({
             Avg line
           </button>
         </div>
+      </div>
+
+      <div className="anl-basis-bar">
+        <div className="anl-basis-row">
+          <div className="anl-basis-group" role="group" aria-label="Include in outflow">
+            <span className="anl-basis-label">Include in outflow:</span>
+            <button
+              type="button"
+              className="anl-basis-chip is-locked"
+              aria-pressed="true"
+              aria-disabled="true"
+              aria-describedby={livingHintId}
+              onClick={() => undefined}
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <rect x="3" y="7" width="10" height="7" rx="1.5" />
+                <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+              </svg>
+              Living (Needs + Wants)
+            </button>
+            <span id={livingHintId} className="sr-only">
+              Needs and Wants are always included in outflow.
+            </span>
+
+            <button
+              type="button"
+              className="anl-basis-chip"
+              aria-pressed={basis.includeLoans}
+              onClick={() => updateBasis({ ...basis, includeLoans: !basis.includeLoans })}
+            >
+              {basis.includeLoans && (
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 8.5l3.2 3.2L13 4.8" />
+                </svg>
+              )}
+              Loan EMIs
+            </button>
+
+            <button
+              type="button"
+              className="anl-basis-chip"
+              aria-pressed={basis.includeInsurance}
+              onClick={() =>
+                updateBasis({ ...basis, includeInsurance: !basis.includeInsurance })
+              }
+            >
+              {basis.includeInsurance && (
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 8.5l3.2 3.2L13 4.8" />
+                </svg>
+              )}
+              Insurance
+            </button>
+
+            <span className="anl-basis-chip-wrap">
+              <button
+                type="button"
+                className="anl-basis-chip is-warning"
+                aria-pressed={basis.includeInvestments}
+                onClick={() =>
+                  updateBasis({ ...basis, includeInvestments: !basis.includeInvestments })
+                }
+              >
+                {basis.includeInvestments ? (
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 8.5l3.2 3.2L13 4.8" />
+                  </svg>
+                ) : (
+                  <span aria-hidden="true">+</span>
+                )}
+                Investments
+              </button>
+              <button
+                type="button"
+                className="anl-basis-info-btn"
+                aria-label="About including investments"
+                aria-expanded={showInvInfo}
+                aria-describedby={showInvInfo ? invInfoId : undefined}
+                onClick={() => setShowInvInfo((v) => !v)}
+                onBlur={() => setShowInvInfo(false)}
+              >
+                i
+              </button>
+              {showInvInfo && (
+                <span id={invInfoId} role="tooltip" className="anl-basis-popover">
+                  Investments build wealth rather than being consumed. Turn on to see
+                  unallocated <strong>Free cash</strong> instead of{' '}
+                  <strong>Savings rate</strong>.
+                </span>
+              )}
+            </span>
+          </div>
+
+          {!isDefaultBasis && (
+            <button
+              type="button"
+              className="anl-basis-reset"
+              onClick={() => updateBasis({ ...DEFAULT_CASHFLOW_BASIS })}
+            >
+              Reset default
+            </button>
+          )}
+        </div>
+
+        <div className="anl-basis-formula-row">
+          <span>
+            <strong>Formula:</strong> {formulaText}
+          </span>
+          {basis.includeInvestments && (
+            <span className="anl-basis-badge is-warning">Incl. investments</span>
+          )}
+        </div>
+        <p className="sr-only" aria-live="polite">
+          {liveAnnouncement}
+        </p>
       </div>
 
       {!trend.hasData ? (
@@ -388,12 +593,12 @@ export function CashflowBarChart({
                 </span>
                 <span className="anl-legend-item">
                   <span className="anl-swatch is-expense" />
-                  Expenses
+                  {labels.outflowLabel} ({basisShort})
                 </span>
                 {showOverlay && (
                   <span className="anl-legend-item">
                     <span className="anl-swatch is-savings" />
-                    Net savings
+                    {labels.netLabel}
                   </span>
                 )}
               </>
@@ -402,7 +607,7 @@ export function CashflowBarChart({
               <>
                 <span className="anl-legend-item">
                   <span className="anl-swatch is-savings" />
-                  Positive savings
+                  {labels.positiveLabel}
                 </span>
                 <span className="anl-legend-item">
                   <span className="anl-swatch is-expense" />
@@ -413,7 +618,7 @@ export function CashflowBarChart({
             {series === 'rate' && (
               <span className="anl-legend-item">
                 <span className="anl-swatch is-savings" />
-                Savings rate %
+                {labels.rateLabel} %
               </span>
             )}
             {showAvg && avgLabel && (
@@ -485,7 +690,7 @@ export function CashflowBarChart({
                   pt.savingsRatePct !== null
                     ? `${pt.savingsRatePct.toFixed(1)}%`
                     : 'N/A';
-                const description = `${formatMonth(pt.month)}: Income ${formatInrSummary(pt.incomePaise)}, Expenses ${formatInrSummary(pt.expensePaise)}, Savings ${formatInrSummary(pt.savingsPaise)}, Savings rate ${rateText}`;
+                const description = `${formatMonth(pt.month)}: Income ${formatInrSummary(pt.incomePaise)}, ${labels.outflowLabel} ${formatInrSummary(pt.expensePaise)}, ${labels.netLabel} ${formatInrSummary(pt.savingsPaise)}, ${labels.rateLabel} ${rateText}`;
 
                 return (
                   <g
@@ -653,21 +858,93 @@ export function CashflowBarChart({
                   transform: 'translateX(-50%)',
                 }}
               >
-                <p className="anl-tooltip-title">{formatMonth(activePoint.month)}</p>
+                <div className="anl-tooltip-head">
+                  <p className="anl-tooltip-title">{formatMonth(activePoint.month)}</p>
+                  <span
+                    className={`anl-basis-badge${basis.includeInvestments ? ' is-warning' : ''}`}
+                  >
+                    {basisShort}
+                  </span>
+                </div>
                 <div className="anl-tooltip-row">
                   <span className="anl-tooltip-key">Income</span>
                   <span className="anl-tooltip-val is-pos">
                     {formatInrSummary(activePoint.incomePaise)}
                   </span>
                 </div>
+                {activePoint.breakdown ? (
+                  <>
+                    <div className="anl-tooltip-row">
+                      <span className="anl-tooltip-key">
+                        <span className="anl-tooltip-chk" aria-hidden="true">✓</span>
+                        Living (Needs + Wants)
+                      </span>
+                      <span className="anl-tooltip-val">
+                        {formatInrSummary(activePoint.breakdown.livingPaise)}
+                      </span>
+                    </div>
+                    <div
+                      className={`anl-tooltip-row${basis.includeLoans ? '' : ' is-muted'}`}
+                    >
+                      <span className="anl-tooltip-key">
+                        {basis.includeLoans && (
+                          <span className="anl-tooltip-chk" aria-hidden="true">✓</span>
+                        )}
+                        Loan EMIs{basis.includeLoans ? '' : ' (excl.)'}
+                      </span>
+                      <span className="anl-tooltip-val">
+                        {formatInrSummary(activePoint.breakdown.loanPaise)}
+                      </span>
+                    </div>
+                    <div
+                      className={`anl-tooltip-row${basis.includeInsurance ? '' : ' is-muted'}`}
+                    >
+                      <span className="anl-tooltip-key">
+                        {basis.includeInsurance && (
+                          <span className="anl-tooltip-chk" aria-hidden="true">✓</span>
+                        )}
+                        Insurance{basis.includeInsurance ? '' : ' (excl.)'}
+                      </span>
+                      <span className="anl-tooltip-val">
+                        {formatInrSummary(activePoint.breakdown.insurancePaise)}
+                      </span>
+                    </div>
+                    <div
+                      className={`anl-tooltip-row${basis.includeInvestments ? '' : ' is-muted'}`}
+                    >
+                      <span className="anl-tooltip-key">
+                        {basis.includeInvestments && (
+                          <span className="anl-tooltip-chk" aria-hidden="true">✓</span>
+                        )}
+                        Investments{basis.includeInvestments ? '' : ' (excl.)'}
+                      </span>
+                      <span className="anl-tooltip-val">
+                        {formatInrSummary(activePoint.breakdown.investmentsPaise)}
+                      </span>
+                    </div>
+                    <div className="anl-tooltip-row is-muted">
+                      <span className="anl-tooltip-key">Excluded (excl.)</span>
+                      <span className="anl-tooltip-val">
+                        {formatInrSummary(activePoint.breakdown.excludedPaise)}
+                      </span>
+                    </div>
+                    <div className="anl-tooltip-row is-sep">
+                      <span className="anl-tooltip-key">Total outflow</span>
+                      <span className="anl-tooltip-val is-neg">
+                        {formatInrSummary(activePoint.expensePaise)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="anl-tooltip-row">
+                    <span className="anl-tooltip-key">Total outflow</span>
+                    <span className="anl-tooltip-val is-neg">
+                      {formatInrSummary(activePoint.expensePaise)}
+                    </span>
+                  </div>
+                )}
                 <div className="anl-tooltip-row">
-                  <span className="anl-tooltip-key">Expenses</span>
-                  <span className="anl-tooltip-val is-neg">
-                    {formatInrSummary(activePoint.expensePaise)}
-                  </span>
-                </div>
-                <div className="anl-tooltip-row">
-                  <span className="anl-tooltip-key">Net savings</span>
+                  <span className="anl-tooltip-key">{labels.netLabel}</span>
                   <span
                     className={`anl-tooltip-val ${
                       activePoint.savingsPaise < 0 ? 'is-neg' : 'is-pos'
@@ -678,7 +955,7 @@ export function CashflowBarChart({
                   </span>
                 </div>
                 <div className="anl-tooltip-row">
-                  <span className="anl-tooltip-key">Savings rate</span>
+                  <span className="anl-tooltip-key">{labels.rateLabel}</span>
                   <span className="anl-tooltip-val">
                     {activePoint.savingsRatePct !== null
                       ? `${activePoint.savingsRatePct.toFixed(1)}%`
@@ -697,62 +974,165 @@ export function CashflowBarChart({
 
           {selectedPoint && (
             <div className="anl-drawer" role="region" aria-label={`${formatMonth(selectedPoint.month)} breakdown`}>
-              <div className="anl-drawer-stats">
-                <div className="anl-drawer-stat">
-                  <span className="anl-drawer-label">{formatMonth(selectedPoint.month)}</span>
-                  <span className="anl-drawer-value">Breakdown</span>
+              <div className="anl-drawer-top">
+                <div className="anl-drawer-stats">
+                  <div className="anl-drawer-stat">
+                    <span className="anl-drawer-label">{formatMonth(selectedPoint.month)}</span>
+                    <span
+                      className={`anl-basis-badge${basis.includeInvestments ? ' is-warning' : ''}`}
+                    >
+                      {basisShort}
+                    </span>
+                  </div>
+                  <div className="anl-drawer-stat">
+                    <span className="anl-drawer-label">Income</span>
+                    <span className="anl-drawer-value is-pos">
+                      {formatInrSummary(selectedPoint.incomePaise)}
+                    </span>
+                  </div>
+                  <div className="anl-drawer-stat">
+                    <span className="anl-drawer-label">Total outflow</span>
+                    <span className="anl-drawer-value is-neg">
+                      {formatInrSummary(selectedPoint.expensePaise)}
+                    </span>
+                  </div>
+                  <div className="anl-drawer-stat">
+                    <span className="anl-drawer-label">{labels.netLabel}</span>
+                    <span
+                      className={`anl-drawer-value ${
+                        selectedPoint.savingsPaise < 0 ? 'is-neg' : 'is-pos'
+                      }`}
+                    >
+                      {selectedPoint.savingsPaise >= 0 ? '+' : ''}
+                      {formatInrSummary(selectedPoint.savingsPaise)}
+                    </span>
+                  </div>
+                  <div className="anl-drawer-stat">
+                    <span className="anl-drawer-label">{labels.rateLabel}</span>
+                    <span className="anl-drawer-value">
+                      {selectedPoint.savingsRatePct !== null
+                        ? `${selectedPoint.savingsRatePct.toFixed(1)}%`
+                        : 'N/A'}
+                    </span>
+                  </div>
                 </div>
-                <div className="anl-drawer-stat">
-                  <span className="anl-drawer-label">Income</span>
-                  <span className="anl-drawer-value is-pos">
-                    {formatInrSummary(selectedPoint.incomePaise)}
-                  </span>
-                </div>
-                <div className="anl-drawer-stat">
-                  <span className="anl-drawer-label">Expenses</span>
-                  <span className="anl-drawer-value is-neg">
-                    {formatInrSummary(selectedPoint.expensePaise)}
-                  </span>
-                </div>
-                <div className="anl-drawer-stat">
-                  <span className="anl-drawer-label">Savings</span>
-                  <span
-                    className={`anl-drawer-value ${
-                      selectedPoint.savingsPaise < 0 ? 'is-neg' : 'is-pos'
-                    }`}
+                <div className="anl-drawer-actions">
+                  <Link
+                    to={`/expenses?month=${selectedPoint.month}`}
+                    className="btn-outline btn-sm"
                   >
-                    {selectedPoint.savingsPaise >= 0 ? '+' : ''}
-                    {formatInrSummary(selectedPoint.savingsPaise)}
-                  </span>
-                </div>
-                <div className="anl-drawer-stat">
-                  <span className="anl-drawer-label">Savings rate</span>
-                  <span className="anl-drawer-value">
-                    {selectedPoint.savingsRatePct !== null
-                      ? `${selectedPoint.savingsRatePct.toFixed(1)}%`
-                      : 'N/A'}
-                  </span>
+                    Open in Expenses
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn-quiet btn-sm"
+                    aria-label="Close month breakdown"
+                    onClick={() => {
+                      setSelectedMonth(null);
+                      onSelectMonth?.(null);
+                    }}
+                  >
+                    Close
+                  </button>
                 </div>
               </div>
-              <div className="anl-drawer-actions">
-                <Link
-                  to={`/expenses?month=${selectedPoint.month}`}
-                  className="btn-outline btn-sm"
-                >
-                  Open in Expenses
-                </Link>
-                <button
-                  type="button"
-                  className="btn-quiet btn-sm"
-                  aria-label="Close month breakdown"
-                  onClick={() => {
-                    setSelectedMonth(null);
-                    onSelectMonth?.(null);
-                  }}
-                >
-                  Close
-                </button>
-              </div>
+
+              {selectedPoint.breakdown && (
+                <div className="anl-basis-items-grid" aria-label="Line-item reconciliation">
+                  <div className="anl-basis-item">
+                    <div className="anl-basis-item-top">
+                      <span>Income</span>
+                      <span className="anl-status-tag in">Base</span>
+                    </div>
+                    <span className="anl-basis-item-amt is-pos">
+                      {formatInrSummary(selectedPoint.incomePaise)}
+                    </span>
+                    <span className="anl-basis-item-sub">Reference inflow</span>
+                  </div>
+
+                  <div className="anl-basis-item">
+                    <div className="anl-basis-item-top">
+                      <span>Living (Needs + Wants)</span>
+                      <span className="anl-status-tag in">✓ In</span>
+                    </div>
+                    <span className="anl-basis-item-amt">
+                      {formatInrSummary(selectedPoint.breakdown.livingPaise)}
+                    </span>
+                    <span className="anl-basis-item-sub">
+                      Needs {formatCompact(selectedPoint.breakdown.needsPaise)} · Wants{' '}
+                      {formatCompact(selectedPoint.breakdown.wantsPaise)}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`anl-basis-item${basis.includeLoans ? '' : ' is-excluded'}`}
+                  >
+                    <div className="anl-basis-item-top">
+                      <span>Loan EMIs</span>
+                      <span className={`anl-status-tag ${basis.includeLoans ? 'in' : 'out'}`}>
+                        {basis.includeLoans ? '✓ In' : 'Excl.'}
+                      </span>
+                    </div>
+                    <span className="anl-basis-item-amt">
+                      {formatInrSummary(selectedPoint.breakdown.loanPaise)}
+                    </span>
+                    <span className="anl-basis-item-sub">
+                      {basis.includeLoans ? 'Included in outflow' : 'Excluded from outflow'}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`anl-basis-item${basis.includeInsurance ? '' : ' is-excluded'}`}
+                  >
+                    <div className="anl-basis-item-top">
+                      <span>Insurance</span>
+                      <span
+                        className={`anl-status-tag ${basis.includeInsurance ? 'in' : 'out'}`}
+                      >
+                        {basis.includeInsurance ? '✓ In' : 'Excl.'}
+                      </span>
+                    </div>
+                    <span className="anl-basis-item-amt">
+                      {formatInrSummary(selectedPoint.breakdown.insurancePaise)}
+                    </span>
+                    <span className="anl-basis-item-sub">
+                      {basis.includeInsurance ? 'Included in outflow' : 'Excluded from outflow'}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`anl-basis-item${basis.includeInvestments ? '' : ' is-excluded'}`}
+                  >
+                    <div className="anl-basis-item-top">
+                      <span>Investments</span>
+                      <span
+                        className={`anl-status-tag ${basis.includeInvestments ? 'in' : 'out'}`}
+                      >
+                        {basis.includeInvestments ? '✓ In' : 'Excl.'}
+                      </span>
+                    </div>
+                    <span className="anl-basis-item-amt">
+                      {formatInrSummary(selectedPoint.breakdown.investmentsPaise)}
+                    </span>
+                    <span className="anl-basis-item-sub">
+                      {basis.includeInvestments
+                        ? 'Included · free cash view'
+                        : 'Wealth-building · excluded'}
+                    </span>
+                  </div>
+
+                  <div className="anl-basis-item is-excluded">
+                    <div className="anl-basis-item-top">
+                      <span>Excluded</span>
+                      <span className="anl-status-tag out">Excl.</span>
+                    </div>
+                    <span className="anl-basis-item-amt">
+                      {formatInrSummary(selectedPoint.breakdown.excludedPaise)}
+                    </span>
+                    <span className="anl-basis-item-sub">Transfers / non-cash</span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
