@@ -1132,3 +1132,44 @@ class SlmConfig(Base):
         onupdate=func.now(),
         server_default=text("CURRENT_TIMESTAMP"),
     )
+
+
+class BackupConfig(Base):
+    """Per-household UI-configurable S3/B2 remote backup settings (secret key encrypted at rest)."""
+
+    __tablename__ = "backup_configs"
+    __table_args__ = (
+        CheckConstraint(
+            "retention_count >= 1 AND retention_count <= 365",
+            name="ck_backup_configs_retention_count",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    endpoint_url: Mapped[str] = mapped_column(String(500))
+    region: Mapped[str] = mapped_column(
+        String(64), default="us-east-1", server_default=text("'us-east-1'")
+    )
+    bucket: Mapped[str] = mapped_column(String(255))
+    prefix: Mapped[str] = mapped_column(
+        String(255),
+        default="wealth-tracker/backups",
+        server_default=text("'wealth-tracker/backups'"),
+    )
+    access_key_id: Mapped[str] = mapped_column(String(255))
+    secret_access_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    schedule_time_ist: Mapped[str] = mapped_column(
+        String(5), default="02:00", server_default=text("'02:00'")
+    )
+    retention_count: Mapped[int] = mapped_column(Integer, default=14, server_default=text("14"))
+    include_media: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )

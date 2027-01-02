@@ -288,6 +288,10 @@ export type ApiErrorEnvelope = OpenApi.ErrorEnvelopeOut;
 export type ApiValidationIssue = OpenApi.ValidationIssueOut;
 export type RemoteBackupStatus = OpenApi.RemoteBackupStatusOut;
 export type RemoteBackupRun = OpenApi.RemoteBackupRunOut;
+export type BackupConfig = OpenApi.BackupConfigOut;
+export type BackupConfigInput = OpenApi.BackupConfigIn;
+export type BackupTestInput = OpenApi.BackupTestIn;
+export type BackupTestResult = OpenApi.BackupTestOut;
 export type PendingTransaction = OpenApi.PendingTransactionOut;
 export type PendingTransactionStatus = OpenApi.PendingTransactionOut['status'];
 export type PendingTransactionDirection = OpenApi.PendingTransactionOut['direction'];
@@ -1358,6 +1362,12 @@ export const api = {
   fullBackupDownloadUrl: () => `${API_BASE}/backup/full`,
   remoteBackupStatus: () => request<RemoteBackupStatus>('/backups/status'),
   runRemoteBackup: () => request<RemoteBackupRun>('/backups/run', { method: 'POST' }),
+  backupConfig: () => request<BackupConfig>('/backups/config'),
+  saveBackupConfig: (payload: BackupConfigInput) =>
+    request<BackupConfig>('/backups/config', { method: 'PUT', body: payload }),
+  deleteBackupConfig: () => request<BackupConfig>('/backups/config', { method: 'DELETE' }),
+  testBackupConfig: (payload: BackupTestInput = {}) =>
+    request<BackupTestResult>('/backups/config/test', { method: 'POST', body: payload }),
   // Email / SMS ingest & pending transaction inbox
   ingestStatus: () => request<IngestStatus>('/ingest/status'),
   ingestConfig: () => request<ImapConfig>('/ingest/config'),

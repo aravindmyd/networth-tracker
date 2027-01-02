@@ -126,8 +126,6 @@ async def run_monthly_investments(settings: Settings | None = None) -> None:
 async def run_remote_backup(settings: Settings | None = None) -> None:
     """Run scheduled S3/B2 remote backups for all households. Never raises."""
     resolved = settings or Settings()
-    if not (resolved.backup_s3_enabled and resolved.backup_s3_configured):
-        return
     try:
         async with session_factory()() as session:
             results = await remote_backup_service.run_scheduled_remote_backups(session, resolved)
@@ -199,7 +197,9 @@ def create_scheduler(settings: Settings | None = None) -> AsyncIOScheduler:
             max_instances=1,
             coalesce=True,
         )
-    if settings.backup_s3_enabled and settings.backup_s3_configured:
+    if settings.metal_scheduler_enabled or (
+        settings.backup_s3_enabled and settings.backup_s3_configured
+    ):
         hour_str, minute_str = settings.backup_s3_schedule_time_ist.split(":")
         scheduler.add_job(
             run_remote_backup,

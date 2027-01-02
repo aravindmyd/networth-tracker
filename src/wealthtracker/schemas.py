@@ -2008,9 +2008,13 @@ class GoalSummaryOut(BaseModel):
     funded_pct: float | None = None
 
 
+BackupConfigSource = Literal["ui", "env", "none"]
+
+
 class RemoteBackupStatusOut(BaseModel):
     configured: bool
     enabled: bool
+    source: BackupConfigSource = "none"
     provider_hint: str
     schedule_time_ist: str
     retention_count: int
@@ -2020,6 +2024,54 @@ class RemoteBackupStatusOut(BaseModel):
     last_error: str | None = None
     last_object_key: str | None = None
     last_size_bytes: int | None = None
+
+
+class BackupConfigIn(BaseModel):
+    enabled: bool = True
+    endpoint_url: str = Field(..., min_length=1, max_length=500)
+    region: str = Field(default="us-east-1", min_length=1, max_length=64)
+    bucket: str = Field(..., min_length=1, max_length=255)
+    prefix: str = Field(default="wealth-tracker/backups", max_length=255)
+    access_key_id: str = Field(..., min_length=1, max_length=255)
+    secret_access_key: str | None = Field(default=None, max_length=512)
+    schedule_time_ist: str = Field(
+        default="02:00",
+        pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$",
+    )
+    retention_count: int = Field(default=14, ge=1, le=365)
+    include_media: bool = True
+
+
+class BackupConfigOut(BaseModel):
+    source: BackupConfigSource = "none"
+    enabled: bool = False
+    endpoint_url: str | None = None
+    region: str = "us-east-1"
+    bucket: str | None = None
+    prefix: str = "wealth-tracker/backups"
+    access_key_id: str | None = None
+    has_secret_key: bool = False
+    provider_hint: str = "S3-compatible"
+    schedule_time_ist: str = "02:00"
+    retention_count: int = 14
+    include_media: bool = True
+    updated_at: datetime | None = None
+
+
+class BackupTestIn(BaseModel):
+    endpoint_url: str | None = Field(default=None, max_length=500)
+    region: str | None = Field(default=None, max_length=64)
+    bucket: str | None = Field(default=None, max_length=255)
+    prefix: str | None = Field(default=None, max_length=255)
+    access_key_id: str | None = Field(default=None, max_length=255)
+    secret_access_key: str | None = Field(default=None, max_length=512)
+
+
+class BackupTestOut(BaseModel):
+    ok: bool
+    provider_hint: str | None = None
+    object_count: int | None = None
+    error: str | None = None
 
 
 class RemoteBackupRunOut(RemoteBackupStatusOut):

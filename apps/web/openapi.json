@@ -942,6 +942,308 @@
         "title": "AuthOut",
         "type": "object"
       },
+      "BackupConfigIn": {
+        "properties": {
+          "access_key_id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Access Key Id",
+            "type": "string"
+          },
+          "bucket": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_url": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Endpoint Url",
+            "type": "string"
+          },
+          "include_media": {
+            "default": true,
+            "title": "Include Media",
+            "type": "boolean"
+          },
+          "prefix": {
+            "default": "wealth-tracker/backups",
+            "maxLength": 255,
+            "title": "Prefix",
+            "type": "string"
+          },
+          "region": {
+            "default": "us-east-1",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Region",
+            "type": "string"
+          },
+          "retention_count": {
+            "default": 14,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Retention Count",
+            "type": "integer"
+          },
+          "schedule_time_ist": {
+            "default": "02:00",
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Schedule Time Ist",
+            "type": "string"
+          },
+          "secret_access_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Access Key"
+          }
+        },
+        "required": [
+          "endpoint_url",
+          "bucket",
+          "access_key_id"
+        ],
+        "title": "BackupConfigIn",
+        "type": "object"
+      },
+      "BackupConfigOut": {
+        "properties": {
+          "access_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key Id"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "has_secret_key": {
+            "default": false,
+            "title": "Has Secret Key",
+            "type": "boolean"
+          },
+          "include_media": {
+            "default": true,
+            "title": "Include Media",
+            "type": "boolean"
+          },
+          "prefix": {
+            "default": "wealth-tracker/backups",
+            "title": "Prefix",
+            "type": "string"
+          },
+          "provider_hint": {
+            "default": "S3-compatible",
+            "title": "Provider Hint",
+            "type": "string"
+          },
+          "region": {
+            "default": "us-east-1",
+            "title": "Region",
+            "type": "string"
+          },
+          "retention_count": {
+            "default": 14,
+            "title": "Retention Count",
+            "type": "integer"
+          },
+          "schedule_time_ist": {
+            "default": "02:00",
+            "title": "Schedule Time Ist",
+            "type": "string"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "BackupConfigOut",
+        "type": "object"
+      },
+      "BackupTestIn": {
+        "properties": {
+          "access_key_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key Id"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "prefix": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "secret_access_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Access Key"
+          }
+        },
+        "title": "BackupTestIn",
+        "type": "object"
+      },
+      "BackupTestOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "object_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Count"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Hint"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "BackupTestOut",
+        "type": "object"
+      },
       "BusinessMonthSummaryOut": {
         "properties": {
           "closing_capital_paise": {
@@ -11956,6 +12258,16 @@
             "title": "Schedule Time Ist",
             "type": "string"
           },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
           "uploaded_object_key": {
             "title": "Uploaded Object Key",
             "type": "string"
@@ -12056,6 +12368,16 @@
           },
           "schedule_time_ist": {
             "title": "Schedule Time Ist",
+            "type": "string"
+          },
+          "source": {
+            "default": "none",
+            "enum": [
+              "ui",
+              "env",
+              "none"
+            ],
+            "title": "Source",
             "type": "string"
           }
         },
@@ -16283,6 +16605,157 @@
         "summary": "Full Backup Status",
         "tags": [
           "import-export"
+        ]
+      }
+    },
+    "/api/v1/backups/config": {
+      "delete": {
+        "description": "Remove saved UI backup configuration (falls back to .env if configured).",
+        "operationId": "delete_backup_config_api_v1_backups_config_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Delete Backup Config",
+        "tags": [
+          "backups"
+        ]
+      },
+      "get": {
+        "description": "Return effective S3/B2 backup configuration (owner-only, secret key never returned).",
+        "operationId": "get_backup_config_api_v1_backups_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Get Backup Config",
+        "tags": [
+          "backups"
+        ]
+      },
+      "put": {
+        "description": "Create or update household S3/B2 backup configuration with encrypted secret key.",
+        "operationId": "save_backup_config_api_v1_backups_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupConfigIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Save Backup Config",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/api/v1/backups/config/test": {
+      "post": {
+        "description": "Test supplied S3/B2 credentials or saved configuration with a lightweight list call.",
+        "operationId": "test_backup_config_api_v1_backups_config_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BackupTestIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelopeOut"
+                }
+              }
+            },
+            "description": "Structured REST error envelope (also see specific status responses and X-Request-ID correlation header)."
+          }
+        },
+        "summary": "Test Backup Config",
+        "tags": [
+          "backups"
         ]
       }
     },

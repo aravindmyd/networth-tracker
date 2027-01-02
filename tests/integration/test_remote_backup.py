@@ -217,3 +217,225 @@ async def test_api_status_never_leaks_secrets_and_run_handles_unconfigured(clien
     assert secret_key_id not in sanitized
     assert secret_app_key not in sanitized
     assert "[REDACTED]" in sanitized
+
+
+def test_backup_secret_encryption_is_domain_separated():
+    from cryptography.fernet import InvalidToken
+
+    from wealthtracker.auth.secrets import (
+        decrypt_backup_secret_key,
+        decrypt_imap_password,
+        decrypt_slm_api_key,
+        encrypt_backup_secret_key,
+    )
+
+    secret_key = "test-app-secret-key-for-hkdf"
+    plaintext = "b2-super-secret-application-key-98765"
+    token = encrypt_backup_secret_key(plaintext, secret_key)
+    assert plaintext not in token
+    assert decrypt_backup_secret_key(token, secret_key) == plaintext
+
+    with pytest.raises(InvalidToken):
+        decrypt_imap_password(token, secret_key)
+    with pytest.raises(InvalidToken):
+        decrypt_slm_api_key(token, secret_key)
+
+
+def test_provider_hint_and_endpoint_url_validation():
+    assert rb.infer_provider_hint("https://s3.us-west-004.backblazeb2.com") == "Backblaze B2"
+    assert rb.infer_provider_hint("https://abc123.r2.cloudflarestorage.com") == "Cloudflare R2"
+    assert rb.infer_provider_hint("https://s3.ap-south-1.amazonaws.com") == "AWS S3"
+    assert rb.infer_provider_hint("https://minio.example.com") == "S3-compatible"
+
+    assert (
+        rb.validate_backup_endpoint_url("https://s3.us-west-004.backblazeb2.com/")
+        == "https://s3.us-west-004.backblazeb2.com"
+    )
+    with pytest.raises(rb.RemoteBackupError):
+        rb.validate_backup_endpoint_url("https://user:pass@s3.amazonaws.com")
+    with pytest.raises(rb.RemoteBackupError):
+        rb.validate_backup_endpoint_url("http://169.254.169.254/latest")
+    with pytest.raises(rb.RemoteBackupError):
+        rb.validate_backup_endpoint_url("ftp://s3.example.com")
+
+
+async def test_backup_config_crud_encryption_env_fallback_and_test_endpoint(
+    client, session, tmp_path, monkeypatch
+):
+    from sqlalchemy import select
+
+    from wealthtracker.models import BackupConfig
+
+    monkeypatch.setenv("WT_UPLOADS_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("WT_BACKUP_S3_ENABLED", "true")
+    monkeypatch.setenv("WT_BACKUP_S3_ENDPOINT_URL", "https://s3.ap-south-1.amazonaws.com")
+    monkeypatch.setenv("WT_BACKUP_S3_REGION", "ap-south-1")
+    monkeypatch.setenv("WT_BACKUP_S3_BUCKET", "env-fallback-bucket")
+    monkeypatch.setenv("WT_BACKUP_S3_ACCESS_KEY_ID", "ENV-KEY-ID")
+    monkeypatch.setenv("WT_BACKUP_S3_SECRET_ACCESS_KEY", "ENV-SECRET-KEY")
+
+    await _register(client, email="owner-cfg@example.com")
+    csrf = {"Origin": "http://test", "X-CSRF-Token": client.cookies["wt_csrf"]}
+
+    # Initial GET returns .env fallback with no secret exposed.
+    initial = await client.get("/api/v1/backups/config")
+    assert initial.status_code == 200
+    assert initial.json()["source"] == "env"
+    assert initial.json()["bucket"] == "env-fallback-bucket"
+    assert initial.json()["has_secret_key"] is True
+    assert "ENV-SECRET-KEY" not in initial.text
+
+    # Reject credential-bearing endpoint URL.
+    bad_url = await client.put(
+        "/api/v1/backups/config",
+        headers=csrf,
+        json={
+            "enabled": True,
+            "endpoint_url": "https://user:pass@s3.us-west-004.backblazeb2.com",
+            "region": "us-west-004",
+            "bucket": "ui-bucket",
+            "prefix": "wealth-tracker/backups",
+            "access_key_id": "UI-KEY-ID-123",
+            "secret_access_key": "UI-SECRET-KEY-999",
+            "schedule_time_ist": "03:15",
+            "retention_count": 10,
+            "include_media": False,
+        },
+    )
+    assert bad_url.status_code == 400
+
+    # Save valid UI config.
+    secret = "UI-SUPER-SECRET-VALUE-999"
+    saved = await client.put(
+        "/api/v1/backups/config",
+        headers=csrf,
+        json={
+            "enabled": True,
+            "endpoint_url": "https://s3.us-west-004.backblazeb2.com",
+            "region": "us-west-004",
+            "bucket": "ui-bucket",
+            "prefix": "wealth-tracker/backups",
+            "access_key_id": "UI-KEY-ID-123",
+            "secret_access_key": secret,
+            "schedule_time_ist": "03:15",
+            "retention_count": 10,
+            "include_media": False,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert secret not in saved.text
+    data = saved.json()
+    assert data["source"] == "ui"
+    assert data["bucket"] == "ui-bucket"
+    assert data["provider_hint"] == "Backblaze B2"
+    assert data["has_secret_key"] is True
+    assert data["retention_count"] == 10
+    assert data["schedule_time_ist"] == "03:15"
+
+    # Stored encrypted in DB.
+    row = await session.scalar(select(BackupConfig))
+    assert row is not None
+    assert row.secret_access_key_enc is not None
+    assert secret not in row.secret_access_key_enc
+
+    # Updating without secret_access_key keeps the saved secret.
+    updated = await client.put(
+        "/api/v1/backups/config",
+        headers=csrf,
+        json={
+            "enabled": True,
+            "endpoint_url": "https://s3.us-west-004.backblazeb2.com",
+            "region": "us-west-004",
+            "bucket": "ui-bucket-renamed",
+            "prefix": "custom/prefix",
+            "access_key_id": "UI-KEY-ID-123",
+            "secret_access_key": None,
+            "schedule_time_ist": "04:00",
+            "retention_count": 7,
+            "include_media": True,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["bucket"] == "ui-bucket-renamed"
+    assert updated.json()["has_secret_key"] is True
+    assert secret not in updated.text
+
+    # Status reflects UI config overriding .env.
+    status_resp = await client.get("/api/v1/backups/status")
+    assert status_resp.status_code == 200
+    assert status_resp.json()["source"] == "ui"
+    assert status_resp.json()["provider_hint"] == "Backblaze B2"
+    assert status_resp.json()["retention_count"] == 7
+    assert secret not in status_resp.text
+
+    # Test connection using mock transport (success + sanitized error).
+    settings = Settings()
+    resolved = rb.ResolvedBackupConfig(
+        source="ui",
+        enabled=True,
+        endpoint_url="https://s3.us-west-004.backblazeb2.com",
+        region="us-west-004",
+        bucket="ui-bucket-renamed",
+        prefix="custom/prefix",
+        access_key_id="UI-KEY-ID-123",
+        secret_access_key=secret,
+        schedule_time_ist="04:00",
+        retention_count=7,
+        include_media=False,
+    )
+    ok_transport = httpx.MockTransport(
+        lambda req: httpx.Response(
+            200,
+            content=_list_xml([("custom/prefix/household-1-20270101.json", "2027-01-01T00:00:00Z", 50)]),
+            headers={"content-type": "application/xml"},
+        )
+    )
+    ok_res = await rb.test_backup_connection(resolved, settings, transport=ok_transport)
+    assert ok_res.ok is True
+    assert ok_res.provider_hint == "Backblaze B2"
+    assert ok_res.object_count == 1
+
+    err_transport = httpx.MockTransport(
+        lambda req: httpx.Response(403, text=f"Forbidden for {secret} / UI-KEY-ID-123")
+    )
+    err_res = await rb.test_backup_connection(resolved, settings, transport=err_transport)
+    assert err_res.ok is False
+    assert err_res.error is not None
+    assert secret not in err_res.error
+    assert "UI-KEY-ID-123" not in err_res.error
+    assert "[REDACTED]" in err_res.error
+
+    # Delete UI config -> falls back to .env.
+    deleted = await client.delete("/api/v1/backups/config", headers=csrf)
+    assert deleted.status_code == 200
+    assert deleted.json()["source"] == "env"
+    assert deleted.json()["bucket"] == "env-fallback-bucket"
+    assert "ENV-SECRET-KEY" not in deleted.text
+
+
+async def test_backup_config_requires_owner_role(client, session):
+    from wealthtracker.models import User
+
+    await _register(client, email="member-check@example.com")
+    # Promote test user to member role directly to verify owner-only RBAC.
+    user = await session.scalar(
+        __import__("sqlalchemy").select(User).where(User.email == "member-check@example.com")
+    )
+    assert user is not None
+    user.role = "member"
+    await session.commit()
+
+    csrf = {"Origin": "http://test", "X-CSRF-Token": client.cookies["wt_csrf"]}
+    assert (await client.get("/api/v1/backups/config")).status_code == 403
+    assert (await client.put("/api/v1/backups/config", headers=csrf, json={
+        "enabled": True,
+        "endpoint_url": "https://s3.us-west-004.backblazeb2.com",
+        "region": "us-west-004",
+        "bucket": "b",
+        "prefix": "p",
+        "access_key_id": "k",
+        "secret_access_key": "s",
+    })).status_code == 403
+    assert (await client.delete("/api/v1/backups/config", headers=csrf)).status_code == 403
+    assert (await client.post("/api/v1/backups/config/test", headers=csrf, json={})).status_code == 403
+

@@ -323,6 +323,151 @@ export interface AuthOut {
   user: UserOut;
 }
 
+/** BackupConfigIn */
+export interface BackupConfigIn {
+  /**
+   * Access Key Id
+   * @minLength 1
+   * @maxLength 255
+   */
+  access_key_id: string;
+  /**
+   * Bucket
+   * @minLength 1
+   * @maxLength 255
+   */
+  bucket: string;
+  /**
+   * Enabled
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Endpoint Url
+   * @minLength 1
+   * @maxLength 500
+   */
+  endpoint_url: string;
+  /**
+   * Include Media
+   * @default true
+   */
+  include_media?: boolean;
+  /**
+   * Prefix
+   * @maxLength 255
+   * @default "wealth-tracker/backups"
+   */
+  prefix?: string;
+  /**
+   * Region
+   * @minLength 1
+   * @maxLength 64
+   * @default "us-east-1"
+   */
+  region?: string;
+  /**
+   * Retention Count
+   * @min 1
+   * @max 365
+   * @default 14
+   */
+  retention_count?: number;
+  /**
+   * Schedule Time Ist
+   * @default "02:00"
+   * @pattern ^(?:[01]\d|2[0-3]):[0-5]\d$
+   */
+  schedule_time_ist?: string;
+  /** Secret Access Key */
+  secret_access_key?: string | null;
+}
+
+/** BackupConfigOut */
+export interface BackupConfigOut {
+  /** Access Key Id */
+  access_key_id?: string | null;
+  /** Bucket */
+  bucket?: string | null;
+  /**
+   * Enabled
+   * @default false
+   */
+  enabled?: boolean;
+  /** Endpoint Url */
+  endpoint_url?: string | null;
+  /**
+   * Has Secret Key
+   * @default false
+   */
+  has_secret_key?: boolean;
+  /**
+   * Include Media
+   * @default true
+   */
+  include_media?: boolean;
+  /**
+   * Prefix
+   * @default "wealth-tracker/backups"
+   */
+  prefix?: string;
+  /**
+   * Provider Hint
+   * @default "S3-compatible"
+   */
+  provider_hint?: string;
+  /**
+   * Region
+   * @default "us-east-1"
+   */
+  region?: string;
+  /**
+   * Retention Count
+   * @default 14
+   */
+  retention_count?: number;
+  /**
+   * Schedule Time Ist
+   * @default "02:00"
+   */
+  schedule_time_ist?: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
+  /** Updated At */
+  updated_at?: string | null;
+}
+
+/** BackupTestIn */
+export interface BackupTestIn {
+  /** Access Key Id */
+  access_key_id?: string | null;
+  /** Bucket */
+  bucket?: string | null;
+  /** Endpoint Url */
+  endpoint_url?: string | null;
+  /** Prefix */
+  prefix?: string | null;
+  /** Region */
+  region?: string | null;
+  /** Secret Access Key */
+  secret_access_key?: string | null;
+}
+
+/** BackupTestOut */
+export interface BackupTestOut {
+  /** Error */
+  error?: string | null;
+  /** Object Count */
+  object_count?: number | null;
+  /** Ok */
+  ok: boolean;
+  /** Provider Hint */
+  provider_hint?: string | null;
+}
+
 /** BusinessMonthSummaryOut */
 export interface BusinessMonthSummaryOut {
   /** Closing Capital Paise */
@@ -4101,6 +4246,11 @@ export interface RemoteBackupRunOut {
   retention_count: number;
   /** Schedule Time Ist */
   schedule_time_ist: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
   /** Uploaded Object Key */
   uploaded_object_key: string;
   /** Uploaded Size Bytes */
@@ -4134,6 +4284,11 @@ export interface RemoteBackupStatusOut {
   retention_count: number;
   /** Schedule Time Ist */
   schedule_time_ist: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
 }
 
 /** ScheduleItemOut */
