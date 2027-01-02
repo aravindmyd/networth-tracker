@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from email.header import decode_header, make_header
@@ -429,6 +430,8 @@ async def test_imap_connection(config: ResolvedImapConfig) -> ImapTestOut:
 
 def _fetch_messages_readonly(
     config: ResolvedImapConfig | Settings,
+    *,
+    on_progress: Callable[[str, int, int], None] | None = None,
 ) -> list[RawEmailMessage]:
     """Connect over SSL, select readonly=True, and fetch recent messages via BODY.PEEK[]."""
     cfg = _config_from_settings(config) if isinstance(config, Settings) else config
@@ -449,43 +452,62 @@ def _fetch_messages_readonly(
         if status != "OK":
             raise ImapIngestError("Failed to open IMAP folder in read-only mode")
 
+        if on_progress is not None:
+            on_progress(f"Searching emails since {since_date}...", 0, 0)
         status, data = conn.search(None, f"(SINCE {since_date})")
         if status != "OK" or not data or not data[0]:
             return []
 
         msg_ids = data[0].split()
-        # Process newest messages up to the cap.
-        for msg_id in reversed(msg_ids[-_MAX_FETCH_MESSAGES:]):
-            fetch_status, fetch_data = conn.fetch(msg_id, "(BODY.PEEK[])")
-            if fetch_status != "OK" or not fetch_data:
-                continue
-            raw_bytes: bytes | None = None
-            for item in fetch_data:
-                if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], bytes):
-                    raw_bytes = item[1]
-                    break
-            if raw_bytes is None:
-                continue
-            msg = email.message_from_bytes(raw_bytes)
-            sender = _decode_mime_header(msg.get("From"))
-            if not _sender_allowed(sender, allowlist):
-                continue
-            subject = _decode_mime_header(msg.get("Subject"))
-            body, is_html = _extract_email_body(msg)
-            received_on: date | None = None
-            date_header = msg.get("Date")
-            if date_header:
-                with contextlib.suppress(ValueError, TypeError, IndexError):
-                    received_on = parsedate_to_datetime(date_header).date()
-            results.append(
-                RawEmailMessage(
-                    sender=sender,
-                    subject=subject,
-                    body=body,
-                    is_html=is_html,
-                    received_on=received_on,
-                )
+        recent_ids = list(reversed(msg_ids[-_MAX_FETCH_MESSAGES:]))
+        total_ids = len(recent_ids)
+        if on_progress is not None:
+            on_progress(f"Fetching 0 of {total_ids} email(s)...", 0, total_ids)
+
+        # Batch IMAP FETCH in chunks of 10 to avoid 100 sequential round-trips on Gmail.
+        batch_size = 10
+        processed_ids = 0
+        for start in range(0, total_ids, batch_size):
+            chunk = recent_ids[start : start + batch_size]
+            fetch_target = ",".join(
+                mid.decode("ascii") if isinstance(mid, bytes) else str(mid)
+                for mid in chunk
             )
+            fetch_status, fetch_data = conn.fetch(fetch_target, "(BODY.PEEK[])")
+            if fetch_status == "OK" and fetch_data:
+                raw_items = [
+                    item[1]
+                    for item in fetch_data
+                    if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], bytes)
+                ]
+                for raw_bytes in reversed(raw_items):
+                    msg = email.message_from_bytes(raw_bytes)
+                    sender = _decode_mime_header(msg.get("From"))
+                    if not _sender_allowed(sender, allowlist):
+                        continue
+                    subject = _decode_mime_header(msg.get("Subject"))
+                    body, is_html = _extract_email_body(msg)
+                    received_on: date | None = None
+                    date_header = msg.get("Date")
+                    if date_header:
+                        with contextlib.suppress(ValueError, TypeError, IndexError):
+                            received_on = parsedate_to_datetime(date_header).date()
+                    results.append(
+                        RawEmailMessage(
+                            sender=sender,
+                            subject=subject,
+                            body=body,
+                            is_html=is_html,
+                            received_on=received_on,
+                        )
+                    )
+            processed_ids += len(chunk)
+            if on_progress is not None:
+                on_progress(
+                    f"Fetching {processed_ids} of {total_ids} email(s)...",
+                    processed_ids,
+                    total_ids,
+                )
     finally:
         with contextlib.suppress(Exception):
             conn.logout()
@@ -845,8 +867,20 @@ async def poll_household_imap(
         sync_stage="connecting",
         sync_detail="Connecting to mail server (read-only)...",
     )
+    def _on_fetch_progress(detail: str, done: int, total: int) -> None:
+        write_ingest_status_record(
+            settings,
+            sync_in_progress=True,
+            sync_stage="connecting",
+            sync_total=total,
+            sync_processed=done,
+            sync_detail=detail,
+        )
+
     try:
-        messages = await asyncio.to_thread(_fetch_messages_readonly, resolved)
+        messages = await asyncio.to_thread(
+            _fetch_messages_readonly, resolved, on_progress=_on_fetch_progress
+        )
     except ImapIngestError as exc:
         safe_err = _sanitize_error(exc, resolved)
         write_ingest_status_record(

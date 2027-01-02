@@ -222,7 +222,7 @@ def test_imap_fetch_uses_readonly_and_body_peek(monkeypatch, tmp_path):
     mock_cls.assert_called_once_with("imap.example.com", 993, timeout=20)
     mock_conn.login.assert_called_once_with("user@example.com", "secret-app-password")
     mock_conn.select.assert_called_once_with("BankAlerts", readonly=True)
-    mock_conn.fetch.assert_called_once_with(b"1", "(BODY.PEEK[])")
+    mock_conn.fetch.assert_called_once_with("1", "(BODY.PEEK[])")
     mock_conn.logout.assert_called_once()
 
 
