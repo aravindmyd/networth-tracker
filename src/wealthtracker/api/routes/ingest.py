@@ -41,6 +41,7 @@ from wealthtracker.schemas import (
 from wealthtracker.services import expenses as expenses_service
 from wealthtracker.services import imap_poller as imap_poller_service
 from wealthtracker.services import income as income_service
+from wealthtracker.services import pending_matcher as pending_matcher_service
 from wealthtracker.services import slm_parser as slm_parser_service
 from wealthtracker.services.errors import ConflictError, DomainError, NotFoundError
 
@@ -327,7 +328,7 @@ async def list_pending_transactions(
     status: PendingTransactionStatus | Literal["all"] = Query(default="pending"),
     household_id: int = Depends(get_current_household),
     session: AsyncSession = Depends(get_session),
-) -> list[PendingTransaction]:
+) -> list[PendingTransactionOut]:
     query = select(PendingTransaction).where(
         PendingTransaction.household_id == household_id
     )
@@ -337,7 +338,18 @@ async def list_pending_transactions(
         PendingTransaction.occurred_on.desc(),
         PendingTransaction.id.desc(),
     ).limit(_MAX_PENDING_LIST)
-    return list((await session.execute(query)).scalars().all())
+    rows = list((await session.execute(query)).scalars().all())
+    matches_by_id = await pending_matcher_service.find_matches_for_pending(
+        session, household_id, rows
+    )
+    out: list[PendingTransactionOut] = []
+    for row in rows:
+        item = PendingTransactionOut.model_validate(row)
+        matched = matches_by_id.get(row.id)
+        if matched:
+            item.possible_matches = matched
+        out.append(item)
+    return out
 
 
 @router.post("/pending/{pending_id}/confirm", response_model=PendingConfirmOut)

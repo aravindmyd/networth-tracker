@@ -734,3 +734,236 @@ async def test_imap_poll_skips_credit_emails(session):
     assert debit_dropped is False
     assert debit_row.amount_paise == 375956
     assert debit_row.merchant == "HDFC debit"
+
+
+def test_pending_matcher_fuzzy_rules_and_limits():
+    from wealthtracker.services import pending_matcher as pm
+
+    base_date = date(2027, 1, 2)
+    assert pm.amount_tolerance_paise(133000) == 10640  # max(₹50, 8% of ₹1,330 = ₹106.40)
+    assert pm.amount_tolerance_paise(50000) == 5000  # max(₹50, 8% of ₹500 = ₹40)
+
+    matches = pm.match_pending_item(
+        pending_id=42,
+        direction="debit",
+        amount_paise=133000,
+        occurred_on=base_date,
+        expenses=[
+            pm.CandidateExpense(
+                id=1, label="Coffee Near", amount_paise=130000, on=date(2027, 1, 1)
+            ),
+            pm.CandidateExpense(
+                id=2, label="Groceries Close", amount_paise=135000, on=date(2027, 1, 4)
+            ),
+            pm.CandidateExpense(
+                id=3,
+                label="Self Confirmed",
+                amount_paise=133000,
+                on=base_date,
+                external_ref="pending:42:abcdef",
+            ),
+            pm.CandidateExpense(
+                id=4, label="Too Far Date", amount_paise=133000, on=date(2027, 1, 10)
+            ),
+            pm.CandidateExpense(
+                id=5, label="Too Far Amount", amount_paise=500000, on=base_date
+            ),
+        ],
+        loan_payments=[
+            pm.CandidateLoanPayment(
+                id=10, label="Home Loan EMI", amount_paise=130000, on=date(2027, 1, 6)
+            ),
+        ],
+        recurring_expenses=[
+            pm.CandidateRecurringExpense(
+                id=20,
+                label="Broadband Bill",
+                amount_paise=135000,
+                day_of_month=5,
+                next_due_date=date(2027, 1, 5),
+                active=True,
+            ),
+            pm.CandidateRecurringExpense(
+                id=21,
+                label="Inactive Bill",
+                amount_paise=133000,
+                day_of_month=2,
+                next_due_date=base_date,
+                active=False,
+            ),
+            pm.CandidateRecurringExpense(
+                id=22,
+                label="DOM Match",
+                amount_paise=132500,
+                day_of_month=3,
+                next_due_date=date(2027, 2, 3),
+                active=True,
+            ),
+        ],
+    )
+    # Capped at 3, sorted by smallest abs(delta_paise).
+    assert len(matches) == 3
+    assert [(m.kind, m.label, m.delta_paise) for m in matches] == [
+        ("recurring_expense", "DOM Match", -500),
+        ("expense", "Groceries Close", 2000),
+        ("recurring_expense", "Broadband Bill", 2000),
+    ]
+
+    # Credit pending items are never matched against outflows.
+    assert (
+        pm.match_pending_item(
+            pending_id=43,
+            direction="credit",
+            amount_paise=133000,
+            occurred_on=base_date,
+            expenses=[
+                pm.CandidateExpense(id=1, label="Exact", amount_paise=133000, on=base_date)
+            ],
+            loan_payments=[],
+            recurring_expenses=[],
+        )
+        == []
+    )
+
+
+@pytest.mark.asyncio
+async def test_pending_inbox_fuzzy_duplicate_matches_integration(client, session):
+    from sqlalchemy import select
+
+    from wealthtracker.models import Expense, Loan, LoanPayment, RecurringExpense, User
+
+    await _register(client, email_addr="dupmatch@example.com")
+    headers = _csrf_headers(client)
+
+    user = await session.scalar(select(User).where(User.email == "dupmatch@example.com"))
+    assert user is not None
+    hh_id = user.household_id
+
+    # Seed existing expenses, loan payment, and recurring bill around ₹1,330 on 2027-01-02.
+    session.add_all(
+        [
+            Expense(
+                household_id=hh_id,
+                on=date(2027, 1, 1),
+                label="Logged Expense Low",
+                amount_paise=130000,
+                payment_method="upi",
+            ),
+            Expense(
+                household_id=hh_id,
+                on=date(2027, 1, 4),
+                label="Logged Expense High",
+                amount_paise=135000,
+                payment_method="upi",
+            ),
+            Expense(
+                household_id=hh_id,
+                on=date(2027, 1, 2),
+                label="Unrelated Big Expense",
+                amount_paise=500000,
+                payment_method="upi",
+            ),
+        ]
+    )
+    loan = Loan(
+        household_id=hh_id,
+        type="personal",
+        name="Home Loan EMI",
+        principal_paise=10000000,
+        emi_paise=130000,
+        status="active",
+    )
+    session.add(loan)
+    await session.flush()
+    session.add(
+        LoanPayment(
+            loan_id=loan.id,
+            on=date(2027, 1, 6),  # +4 days (within ±5 day loan window)
+            amount_paise=130000,
+            principal_paise=100000,
+            interest_paise=30000,
+        )
+    )
+    session.add(
+        RecurringExpense(
+            household_id=hh_id,
+            label="Internet Bill",
+            amount_paise=135000,
+            day_of_month=5,
+            next_due_date=date(2027, 1, 5),  # +3 days (within ±5 day recurring window)
+            cadence="monthly",
+            active=True,
+        )
+    )
+    await session.commit()
+
+    # Ingest a ₹1,330 debit email and a non-matching ₹5,000-vs-₹1,300 check.
+    q1 = await client.post(
+        "/api/v1/ingest/message",
+        headers=headers,
+        json={
+            "source": "email",
+            "sender": "alerts@hdfcbank.net",
+            "subject": "HDFC Bank Alert",
+            "body": "Rs. 1,330.00 debited from A/c XX1234 at Electricity Co on 02-01-2027.",
+        },
+    )
+    assert q1.status_code == 200
+    assert q1.json()["status"] == "queued"
+
+    q2 = await client.post(
+        "/api/v1/ingest/message",
+        headers=headers,
+        json={
+            "source": "email",
+            "sender": "alerts@hdfcbank.net",
+            "subject": "HDFC Bank Alert",
+            "body": "Rs. 2,500.00 debited from A/c XX1234 at Far Merchant on 02-01-2027.",
+        },
+    )
+    assert q2.status_code == 200
+    assert q2.json()["status"] == "queued"
+
+    res = await client.get("/api/v1/ingest/pending?status=pending")
+    assert res.status_code == 200
+    items = {item["merchant"]: item for item in res.json()}
+
+    matched_item = items["Electricity Co"]
+    matches = matched_item["possible_matches"]
+    assert len(matches) == 3  # capped at 3
+    labels = {m["label"] for m in matches}
+    assert "Unrelated Big Expense" not in labels
+    assert any(m["kind"] == "expense" and m["amount_paise"] == 135000 for m in matches)
+    assert any(
+        m["kind"] == "recurring_expense"
+        and m["label"] == "Internet Bill"
+        and m["amount_paise"] == 135000
+        for m in matches
+    )
+
+    # Confirm the ₹1,300 loan payment matches directly when the ±3-day expenses are absent.
+    from sqlalchemy import delete
+
+    await session.execute(delete(Expense).where(Expense.household_id == hh_id))
+    await session.commit()
+
+    res2 = await client.get("/api/v1/ingest/pending?status=pending")
+    assert res2.status_code == 200
+    items2 = {item["merchant"]: item for item in res2.json()}
+    loan_and_rec = items2["Electricity Co"]["possible_matches"]
+    assert {m["kind"] for m in loan_and_rec} == {"loan_payment", "recurring_expense"}
+    assert any(
+        m["kind"] == "loan_payment"
+        and m["label"] == "Home Loan EMI"
+        and m["delta_paise"] == -3000
+        for m in loan_and_rec
+    )
+    assert any(
+        m["kind"] == "recurring_expense"
+        and m["label"] == "Internet Bill"
+        and m["delta_paise"] == 2000
+        for m in loan_and_rec
+    )
+
+    # Non-matching ₹2,500 debit has zero possible matches against ₹1,300/₹1,350 records.
+    assert items2["Far Merchant"]["possible_matches"] == []

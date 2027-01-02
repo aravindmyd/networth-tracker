@@ -3661,6 +3661,27 @@ export interface PendingConfirmOut {
   pending: PendingTransactionOut;
 }
 
+/** PendingDuplicateMatchOut */
+export interface PendingDuplicateMatchOut {
+  /** Amount Paise */
+  amount_paise: number;
+  /** Day Diff */
+  day_diff: number;
+  /** Delta Paise */
+  delta_paise: number;
+  /** Id */
+  id: number;
+  /** Kind */
+  kind: "expense" | "loan_payment" | "recurring_expense";
+  /** Label */
+  label: string;
+  /**
+   * Match Date
+   * @format date
+   */
+  match_date: string;
+}
+
 /** PendingIgnoreAllOut */
 export interface PendingIgnoreAllOut {
   /** Ignored Count */
@@ -3699,6 +3720,8 @@ export interface PendingTransactionOut {
   occurred_on: string;
   /** Payment Method */
   payment_method: string;
+  /** Possible Matches */
+  possible_matches?: PendingDuplicateMatchOut[];
   /** Raw Snippet */
   raw_snippet?: string | null;
   /** Resolved At */

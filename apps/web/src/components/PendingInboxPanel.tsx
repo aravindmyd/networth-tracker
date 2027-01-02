@@ -15,6 +15,12 @@ import { EmptyState, ErrorNote, Loading, Notice, Tabs } from './ui';
 
 type FilterStatus = PendingTransactionStatus;
 
+const MATCH_KIND_LABELS: Record<'expense' | 'loan_payment' | 'recurring_expense', string> = {
+  expense: 'Expense',
+  loan_payment: 'Loan payment',
+  recurring_expense: 'Recurring bill',
+};
+
 const STATUS_FILTER_OPTIONS: { value: FilterStatus; label: string }[] = [
   { value: 'pending', label: 'Pending' },
   { value: 'confirmed', label: 'Confirmed' },
@@ -423,6 +429,48 @@ export function PendingInboxPanel({
                       </span>
                       {item.account_hint && <span className="fig">•••• {item.account_hint}</span>}
                     </div>
+
+                    {item.status === 'pending' &&
+                      item.possible_matches &&
+                      item.possible_matches.length > 0 && (
+                        <div
+                          role="note"
+                          aria-label="Possible duplicate matches"
+                          style={{
+                            marginTop: '0.5rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.25rem',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '6px',
+                            border: '1px solid var(--warning-border)',
+                            background: 'var(--warning-soft)',
+                            color: 'var(--warning)',
+                            fontSize: '0.82rem',
+                            lineHeight: 1.35,
+                          }}
+                        >
+                          {item.possible_matches.map((match) => {
+                            const kindLabel = MATCH_KIND_LABELS[match.kind] ?? match.kind;
+                            const absDiff = Math.abs(match.delta_paise);
+                            const diffText =
+                              absDiff === 0
+                                ? 'exact amount'
+                                : `${formatInr(absDiff)} diff`;
+                            return (
+                              <div
+                                key={`${match.kind}-${match.id}`}
+                                style={{ overflowWrap: 'anywhere' }}
+                              >
+                                <strong>Possible duplicate:</strong> {kindLabel} ·{' '}
+                                {match.label} ·{' '}
+                                <span className="fig">{formatInr(match.amount_paise)}</span>{' '}
+                                ({diffText}, {formatShortDate(match.match_date)})
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                   </div>
 
                   <div

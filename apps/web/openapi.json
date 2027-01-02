@@ -10654,6 +10654,55 @@
         "title": "PendingConfirmOut",
         "type": "object"
       },
+      "PendingDuplicateMatchOut": {
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "day_diff": {
+            "title": "Day Diff",
+            "type": "integer"
+          },
+          "delta_paise": {
+            "title": "Delta Paise",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "expense",
+              "loan_payment",
+              "recurring_expense"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "match_date": {
+            "format": "date",
+            "title": "Match Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "label",
+          "amount_paise",
+          "delta_paise",
+          "match_date",
+          "day_diff"
+        ],
+        "title": "PendingDuplicateMatchOut",
+        "type": "object"
+      },
       "PendingIgnoreAllOut": {
         "properties": {
           "ignored_count": {
@@ -10755,6 +10804,13 @@
           "payment_method": {
             "title": "Payment Method",
             "type": "string"
+          },
+          "possible_matches": {
+            "items": {
+              "$ref": "#/components/schemas/PendingDuplicateMatchOut"
+            },
+            "title": "Possible Matches",
+            "type": "array"
           },
           "raw_snippet": {
             "anyOf": [

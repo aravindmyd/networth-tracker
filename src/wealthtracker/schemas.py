@@ -2035,6 +2035,17 @@ PendingTransactionSource = Literal["email", "sms"]
 PendingTransactionDirection = Literal["debit", "credit"]
 PendingTransactionConfidence = Literal["high", "medium", "low"]
 PendingTransactionStatus = Literal["pending", "confirmed", "ignored"]
+PendingDuplicateMatchKind = Literal["expense", "loan_payment", "recurring_expense"]
+
+
+class PendingDuplicateMatchOut(BaseModel):
+    kind: PendingDuplicateMatchKind
+    id: int
+    label: str
+    amount_paise: int
+    delta_paise: int
+    match_date: date
+    day_diff: int
 
 
 class PendingTransactionOut(BaseModel):
@@ -2059,6 +2070,7 @@ class PendingTransactionOut(BaseModel):
     linked_income_entry_id: int | None = None
     created_at: datetime
     resolved_at: datetime | None = None
+    possible_matches: list[PendingDuplicateMatchOut] = Field(default_factory=list)
 
 
 class PendingConfirmIn(BaseModel):
