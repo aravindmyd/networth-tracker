@@ -4182,6 +4182,116 @@ export interface SessionRevokeOut {
   status?: string;
 }
 
+/** SlmConfigOut */
+export interface SlmConfigOut {
+  /** Base Url */
+  base_url?: string | null;
+  /**
+   * Enabled
+   * @default false
+   */
+  enabled?: boolean;
+  /**
+   * Has Api Key
+   * @default false
+   */
+  has_api_key?: boolean;
+  /**
+   * Model
+   * @default "qwen2.5:1.5b"
+   */
+  model?: string;
+  /**
+   * Source
+   * @default "none"
+   */
+  source?: "ui" | "env" | "none";
+  /**
+   * Timeout Seconds
+   * @default 15
+   */
+  timeout_seconds?: number;
+  /** Updated At */
+  updated_at?: string | null;
+}
+
+/** SlmConfigUpsert */
+export interface SlmConfigUpsert {
+  /** Api Key */
+  api_key?: string | null;
+  /**
+   * Base Url
+   * @minLength 1
+   * @maxLength 500
+   */
+  base_url: string;
+  /**
+   * Enabled
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * Model
+   * @minLength 1
+   * @maxLength 120
+   * @default "qwen2.5:1.5b"
+   */
+  model?: string;
+  /**
+   * Timeout Seconds
+   * @min 2
+   * @max 60
+   * @default 15
+   */
+  timeout_seconds?: number;
+}
+
+/** SlmTestIn */
+export interface SlmTestIn {
+  /** Api Key */
+  api_key?: string | null;
+  /** Base Url */
+  base_url?: string | null;
+  /** Model */
+  model?: string | null;
+  /** Timeout Seconds */
+  timeout_seconds?: number | null;
+}
+
+/** SlmTestOut */
+export interface SlmTestOut {
+  /** Error */
+  error?: string | null;
+  /** Latency Ms */
+  latency_ms?: number | null;
+  /** Model */
+  model?: string | null;
+  /** Ok */
+  ok: boolean;
+  sample_parsed?: SlmTestSampleOut | null;
+}
+
+/** SlmTestSampleOut */
+export interface SlmTestSampleOut {
+  /** Account Hint */
+  account_hint?: string | null;
+  /** Amount Paise */
+  amount_paise: number;
+  /** Bank */
+  bank?: string | null;
+  /** Direction */
+  direction: "debit" | "credit";
+  /** Merchant */
+  merchant: string;
+  /**
+   * Occurred On
+   * @format date
+   */
+  occurred_on: string;
+  /** Payment Method */
+  payment_method: string;
+}
+
 /** SnapshotCreate */
 export interface SnapshotCreate {
   /** Month */

@@ -65,6 +65,11 @@ _ISOLATED_ENV = (
     "WT_IMAP_POLL_INTERVAL_MINUTES",
     "WT_IMAP_LOOKBACK_DAYS",
     "WT_IMAP_SENDER_ALLOWLIST",
+    "WT_SLM_ENABLED",
+    "WT_SLM_BASE_URL",
+    "WT_SLM_MODEL",
+    "WT_SLM_API_KEY",
+    "WT_SLM_TIMEOUT_SECONDS",
 )
 
 # Root conftest is imported before test modules/subdirectory conftests (including module-level

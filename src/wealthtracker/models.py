@@ -17,6 +17,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -1093,6 +1094,38 @@ class ImapConfig(Base):
     )
     lookback_days: Mapped[int] = mapped_column(Integer, default=7, server_default=text("7"))
     sender_allowlist: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        onupdate=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class SlmConfig(Base):
+    """Per-household optional local SLM parser settings (API key Fernet-encrypted at rest)."""
+
+    __tablename__ = "slm_configs"
+    __table_args__ = (
+        CheckConstraint(
+            "timeout_seconds >= 2 AND timeout_seconds <= 60",
+            name="ck_slm_configs_timeout_seconds",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    base_url: Mapped[str] = mapped_column(String(500))
+    model: Mapped[str] = mapped_column(
+        String(120), default="qwen2.5:1.5b", server_default=text("'qwen2.5:1.5b'")
+    )
+    api_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timeout_seconds: Mapped[float] = mapped_column(
+        Float, default=15.0, server_default=text("15")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=func.now(),

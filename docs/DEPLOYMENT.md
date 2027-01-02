@@ -365,6 +365,24 @@ curl -X POST https://wealth.example.com/api/v1/ingest/message \
   -d '{"source":"sms","sender":"HDFCBK","body":"Rs. 1,250.00 debited from A/c XX1234 at Swiggy on 02-01-2027"}'
 ```
 
+#### Optional local SLM fallback (Ollama)
+
+By default, bank and UPI alerts are parsed with fast, zero-dependency deterministic regexes
+and `docker compose up -d` does not start any model container. If you want an opt-in local
+SLM fallback for unusual bank email or SMS formats, start the `slm` Compose profile and pull
+a small model:
+
+```bash
+docker compose --profile slm up -d
+docker compose exec ollama ollama pull qwen2.5:1.5b
+```
+
+The `ollama` service runs on the internal Docker network only with no host port exposed.
+Enable it under **Settings -> Import & export -> Email ingest -> Optional local SLM parser**
+(using `http://ollama:11434/v1` and model `qwen2.5:1.5b`), or set `WT_SLM_ENABLED=true` and
+`WT_SLM_BASE_URL=http://ollama:11434/v1` in `.env`. OTP, PIN, CVV, password, and login
+alerts are always dropped in memory and are never sent to the model.
+
 Named Docker volumes (prefixed with the Compose project name, `wealth-tracker_`):
 
 | Volume | Contents |

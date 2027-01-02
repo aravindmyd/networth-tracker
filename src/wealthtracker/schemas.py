@@ -2162,3 +2162,50 @@ class IngestMessageOut(BaseModel):
     status: Literal["queued", "duplicate", "dropped"]
     pending: PendingTransactionOut | None = None
 
+
+SlmConfigSource = Literal["ui", "env", "none"]
+
+
+class SlmConfigOut(BaseModel):
+    source: SlmConfigSource = "none"
+    enabled: bool = False
+    base_url: str | None = None
+    model: str = "qwen2.5:1.5b"
+    has_api_key: bool = False
+    timeout_seconds: float = 15.0
+    updated_at: datetime | None = None
+
+
+class SlmConfigUpsert(BaseModel):
+    enabled: bool = True
+    base_url: str = Field(..., min_length=1, max_length=500)
+    model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, max_length=512)
+    timeout_seconds: float = Field(default=15.0, ge=2.0, le=60.0)
+
+
+class SlmTestIn(BaseModel):
+    base_url: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, max_length=120)
+    api_key: str | None = Field(default=None, max_length=512)
+    timeout_seconds: float | None = Field(default=None, ge=2.0, le=60.0)
+
+
+class SlmTestSampleOut(BaseModel):
+    direction: PendingTransactionDirection
+    amount_paise: int
+    merchant: str
+    bank: str | None = None
+    account_hint: str | None = None
+    payment_method: str
+    occurred_on: date
+
+
+class SlmTestOut(BaseModel):
+    ok: bool
+    latency_ms: int | None = None
+    model: str | None = None
+    sample_parsed: SlmTestSampleOut | None = None
+    error: str | None = None
+
+

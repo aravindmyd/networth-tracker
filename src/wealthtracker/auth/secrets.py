@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 _KEY_INFO = b"wealthtracker:statement-password:v1"
 _IMAP_KEY_INFO = b"wealthtracker:imap-password:v1"
+_SLM_KEY_INFO = b"wealthtracker:slm-api-key:v1"
 
 
 def _derive_fernet_key(secret_key: str, *, info: bytes = _KEY_INFO) -> bytes:
@@ -53,4 +54,19 @@ def decrypt_imap_password(token: str, secret_key: str) -> str:
     Raises ``cryptography.fernet.InvalidToken`` if the key or token is invalid.
     """
     fernet = Fernet(_derive_fernet_key(secret_key, info=_IMAP_KEY_INFO))
+    return fernet.decrypt(token.encode("ascii")).decode("utf-8")
+
+
+def encrypt_slm_api_key(plaintext: str, secret_key: str) -> str:
+    """Encrypt an optional SLM API key using a domain-separated Fernet key."""
+    fernet = Fernet(_derive_fernet_key(secret_key, info=_SLM_KEY_INFO))
+    return fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
+
+
+def decrypt_slm_api_key(token: str, secret_key: str) -> str:
+    """Decrypt a Fernet-encrypted SLM API key.
+
+    Raises ``cryptography.fernet.InvalidToken`` if the key or token is invalid.
+    """
+    fernet = Fernet(_derive_fernet_key(secret_key, info=_SLM_KEY_INFO))
     return fernet.decrypt(token.encode("ascii")).decode("utf-8")
