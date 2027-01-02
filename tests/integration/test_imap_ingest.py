@@ -200,8 +200,16 @@ def test_imap_fetch_uses_readonly_and_body_peek(monkeypatch, tmp_path):
 
     mock_conn = MagicMock()
     mock_conn.select.return_value = ("OK", [b"1"])
-    mock_conn.search.return_value = ("OK", [b"1"])
-    mock_conn.fetch.return_value = ("OK", [(b"1 (BODY.PEEK[] {100})", raw)])
+    mock_conn.response.return_value = ("UIDVALIDITY", [b"123456"])
+
+    def fake_uid(command: str, *args):
+        if command == "SEARCH":
+            return ("OK", [b"42"])
+        if command == "FETCH":
+            return ("OK", [(b"42 (BODY.PEEK[] {100})", raw)])
+        raise AssertionError(f"Unexpected UID command: {command}")
+
+    mock_conn.uid.side_effect = fake_uid
 
     mock_cls = MagicMock(return_value=mock_conn)
     monkeypatch.setattr("imaplib.IMAP4_SSL", mock_cls)
@@ -222,8 +230,62 @@ def test_imap_fetch_uses_readonly_and_body_peek(monkeypatch, tmp_path):
     mock_cls.assert_called_once_with("imap.example.com", 993, timeout=20)
     mock_conn.login.assert_called_once_with("user@example.com", "secret-app-password")
     mock_conn.select.assert_called_once_with("BankAlerts", readonly=True)
-    mock_conn.fetch.assert_called_once_with("1", "(BODY.PEEK[])")
+    mock_conn.uid.assert_any_call("FETCH", "42", "(BODY.PEEK[])")
     mock_conn.logout.assert_called_once()
+
+
+def test_imap_incremental_uid_cursor_and_uidvalidity_reset(monkeypatch, tmp_path):
+    from wealthtracker.services.imap_poller import _fetch_messages_readonly_with_cursor
+
+    msg = email.message.EmailMessage()
+    msg["From"] = "alerts@hdfcbank.net"
+    msg["Subject"] = "HDFC Bank Alert"
+    msg["Date"] = "Fri, 02 Jan 2027 12:00:00 +0530"
+    msg.set_content("Rs. 250.00 debited from A/c XX1234 at Swiggy on 02-01-2027.")
+    raw = msg.as_bytes()
+
+    search_queries: list[str] = []
+    mock_conn = MagicMock()
+    mock_conn.select.return_value = ("OK", [b"1"])
+    mock_conn.response.return_value = ("UIDVALIDITY", [b"999"])
+
+    def fake_uid(command: str, *args):
+        if command == "SEARCH":
+            search_queries.append(args[1])
+            # RFC 3501 quirk: echoes old last_uid=100 alongside new UID=105.
+            return ("OK", [b"100 105"])
+        if command == "FETCH":
+            return ("OK", [(b"105 (BODY.PEEK[] {100})", raw)])
+        raise AssertionError(f"Unexpected UID command: {command}")
+
+    mock_conn.uid.side_effect = fake_uid
+    monkeypatch.setattr("imaplib.IMAP4_SSL", MagicMock(return_value=mock_conn))
+
+    settings = Settings(
+        imap_enabled=True,
+        imap_host="imap.gmail.com",
+        imap_port=993,
+        imap_username="user@gmail.com",
+        imap_password="app-password",
+        imap_folder="INBOX",
+        uploads_dir=str(tmp_path / "uploads"),
+    )
+
+    # Matching UIDVALIDITY -> incremental UID search, skips echoed UID 100, advances to 105.
+    messages, new_uv, new_uid = _fetch_messages_readonly_with_cursor(
+        settings, last_uid=100, uidvalidity="999"
+    )
+    assert search_queries == ["(UID 101:*)"]
+    assert len(messages) == 1
+    assert new_uv == "999"
+    assert new_uid == 105
+    mock_conn.uid.assert_any_call("FETCH", "105", "(BODY.PEEK[])")
+
+    # Changed UIDVALIDITY -> falls back to SINCE backfill.
+    search_queries.clear()
+    _fetch_messages_readonly_with_cursor(settings, last_uid=105, uidvalidity="111")
+    assert search_queries[0].startswith("(SINCE ")
+    assert mock_conn.logout.call_count == 2
 
 
 def test_scheduler_registers_imap_job_only_when_enabled_and_configured(tmp_path):

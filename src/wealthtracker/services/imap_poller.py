@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 
 _STATUS_FILENAME = "imap_ingest_status.json"
 _IMAP_TIMEOUT_SECONDS = 20
-_MAX_FETCH_MESSAGES = 100
+_MAX_FETCH_MESSAGES = 500
 _MAX_ERROR_LENGTH = 200
 
 
@@ -235,6 +235,9 @@ def write_ingest_status_record(
     sync_duplicates: int = 0,
     sync_dropped: int = 0,
     sync_detail: str | None = None,
+    cursor_scope: str | None = None,
+    uidvalidity: str | None = None,
+    last_uid: int | None = None,
 ) -> None:
     path = _status_file_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -260,6 +263,9 @@ def write_ingest_status_record(
         "sync_duplicates": int(sync_duplicates),
         "sync_dropped": int(sync_dropped),
         "sync_detail": sync_detail,
+        "cursor_scope": cursor_scope if cursor_scope is not None else prev.get("cursor_scope"),
+        "uidvalidity": uidvalidity if uidvalidity is not None else prev.get("uidvalidity"),
+        "last_uid": int(last_uid) if last_uid is not None else prev.get("last_uid"),
     }
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".imap_status_")
     try:
@@ -428,12 +434,42 @@ async def test_imap_connection(config: ResolvedImapConfig) -> ImapTestOut:
     return ImapTestOut(ok=True, message_count=count, folder=config.folder)
 
 
-def _fetch_messages_readonly(
+def _cursor_scope(cfg: ResolvedImapConfig) -> str:
+    return f"{(cfg.host or '').strip().lower()}|{(cfg.username or '').strip().lower()}|{cfg.folder}"
+
+
+def _read_uidvalidity(conn: imaplib.IMAP4_SSL) -> str | None:
+    try:
+        _, values = conn.response("UIDVALIDITY")
+    except Exception:  # noqa: BLE001
+        return None
+    if not values or values[0] is None:
+        return None
+    raw = values[0]
+    text = raw.decode("ascii", errors="ignore").strip() if isinstance(raw, bytes) else str(raw).strip()
+    return text or None
+
+
+def _parse_uid_int(raw_uid: bytes | str) -> int | None:
+    text = raw_uid.decode("ascii", errors="ignore").strip() if isinstance(raw_uid, bytes) else str(raw_uid).strip()
+    if text.isdigit():
+        return int(text)
+    return None
+
+
+def _fetch_messages_readonly_with_cursor(
     config: ResolvedImapConfig | Settings,
     *,
+    last_uid: int | None = None,
+    uidvalidity: str | None = None,
     on_progress: Callable[[str, int, int], None] | None = None,
-) -> list[RawEmailMessage]:
-    """Connect over SSL, select readonly=True, and fetch recent messages via BODY.PEEK[]."""
+) -> tuple[list[RawEmailMessage], str | None, int | None]:
+    """Connect over SSL, select readonly=True, and fetch new emails via IMAP UID + BODY.PEEK[].
+
+    Uses incremental ``UID <last_uid+1>:*`` sync when ``uidvalidity`` matches and
+    ``last_uid`` is present; otherwise runs a ``SINCE <lookback_days>`` initial backfill.
+    Returns ``(messages, new_uidvalidity, new_last_uid)``.
+    """
     cfg = _config_from_settings(config) if isinstance(config, Settings) else config
     host = cfg.host
     username = cfg.username
@@ -452,28 +488,60 @@ def _fetch_messages_readonly(
         if status != "OK":
             raise ImapIngestError("Failed to open IMAP folder in read-only mode")
 
-        if on_progress is not None:
-            on_progress(f"Searching emails since {since_date}...", 0, 0)
-        status, data = conn.search(None, f"(SINCE {since_date})")
+        current_uidvalidity = _read_uidvalidity(conn)
+        can_incremental = (
+            last_uid is not None
+            and last_uid > 0
+            and current_uidvalidity is not None
+            and uidvalidity is not None
+            and current_uidvalidity == uidvalidity
+        )
+
+        if can_incremental:
+            assert last_uid is not None
+            if on_progress is not None:
+                on_progress(f"Checking for new emails (since UID {last_uid})...", 0, 0)
+            status, data = conn.uid("SEARCH", None, f"(UID {last_uid + 1}:*)")  # type: ignore[arg-type]
+        else:
+            if on_progress is not None:
+                on_progress(f"Initial sync: searching emails since {since_date}...", 0, 0)
+            status, data = conn.uid("SEARCH", None, f"(SINCE {since_date})")  # type: ignore[arg-type]
+
         if status != "OK" or not data or not data[0]:
-            return []
+            return [], current_uidvalidity, last_uid if can_incremental else None
 
-        msg_ids = data[0].split()
-        recent_ids = list(reversed(msg_ids[-_MAX_FETCH_MESSAGES:]))
-        total_ids = len(recent_ids)
+        raw_uids = data[0].split()
+        parsed_uids: list[int] = []
+        for raw_uid in raw_uids:
+            uid_int = _parse_uid_int(raw_uid)
+            if uid_int is None:
+                continue
+            if can_incremental and last_uid is not None and uid_int <= last_uid:
+                # RFC 3501: UID n:* may return n-1 when n > max UID in mailbox.
+                continue
+            parsed_uids.append(uid_int)
+
+        if not parsed_uids:
+            return [], current_uidvalidity, last_uid if can_incremental else None
+
+        parsed_uids.sort()
+        new_last_uid = parsed_uids[-1]
+        if not can_incremental and len(parsed_uids) > _MAX_FETCH_MESSAGES:
+            target_uids = parsed_uids[-_MAX_FETCH_MESSAGES:]
+        else:
+            target_uids = parsed_uids
+        total_ids = len(target_uids)
         if on_progress is not None:
-            on_progress(f"Fetching 0 of {total_ids} email(s)...", 0, total_ids)
+            mode_label = "new email(s)" if can_incremental else "email(s)"
+            on_progress(f"Fetching 0 of {total_ids} {mode_label}...", 0, total_ids)
 
-        # Batch IMAP FETCH in chunks of 10 to avoid 100 sequential round-trips on Gmail.
+        # Batch IMAP UID FETCH in chunks of 10 to avoid sequential round-trips on Gmail.
         batch_size = 10
         processed_ids = 0
         for start in range(0, total_ids, batch_size):
-            chunk = recent_ids[start : start + batch_size]
-            fetch_target = ",".join(
-                mid.decode("ascii") if isinstance(mid, bytes) else str(mid)
-                for mid in chunk
-            )
-            fetch_status, fetch_data = conn.fetch(fetch_target, "(BODY.PEEK[])")
+            chunk = target_uids[start : start + batch_size]
+            fetch_target = ",".join(str(uid) for uid in chunk)
+            fetch_status, fetch_data = conn.uid("FETCH", fetch_target, "(BODY.PEEK[])")
             if fetch_status == "OK" and fetch_data:
                 raw_items = [
                     item[1]
@@ -503,15 +571,26 @@ def _fetch_messages_readonly(
                     )
             processed_ids += len(chunk)
             if on_progress is not None:
+                mode_label = "new email(s)" if can_incremental else "email(s)"
                 on_progress(
-                    f"Fetching {processed_ids} of {total_ids} email(s)...",
+                    f"Fetching {processed_ids} of {total_ids} {mode_label}...",
                     processed_ids,
                     total_ids,
                 )
     finally:
         with contextlib.suppress(Exception):
             conn.logout()
-    return results
+    return results, current_uidvalidity, new_last_uid
+
+
+def _fetch_messages_readonly(
+    config: ResolvedImapConfig | Settings,
+    *,
+    on_progress: Callable[[str, int, int], None] | None = None,
+) -> list[RawEmailMessage]:
+    """Compatibility wrapper returning fetched messages only."""
+    messages, _, _ = _fetch_messages_readonly_with_cursor(config, on_progress=on_progress)
+    return messages
 
 
 _CATEGORY_KEYWORD_MAP: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
@@ -861,12 +940,24 @@ async def poll_household_imap(
         raise ImapIngestError("IMAP email ingest is not configured", status_code=400)
 
     now = datetime.now(UTC)
+    scope = _cursor_scope(resolved)
+    prev_record = read_ingest_status_record(settings)
+    prev_scope = prev_record.get("cursor_scope")
+    stored_uidvalidity = (
+        prev_record.get("uidvalidity")
+        if prev_scope == scope and isinstance(prev_record.get("uidvalidity"), str)
+        else None
+    )
+    raw_last_uid = prev_record.get("last_uid") if prev_scope == scope else None
+    stored_last_uid = raw_last_uid if isinstance(raw_last_uid, int) and raw_last_uid > 0 else None
+
     write_ingest_status_record(
         settings,
         sync_in_progress=True,
         sync_stage="connecting",
         sync_detail="Connecting to mail server (read-only)...",
     )
+
     def _on_fetch_progress(detail: str, done: int, total: int) -> None:
         write_ingest_status_record(
             settings,
@@ -878,8 +969,12 @@ async def poll_household_imap(
         )
 
     try:
-        messages = await asyncio.to_thread(
-            _fetch_messages_readonly, resolved, on_progress=_on_fetch_progress
+        messages, new_uidvalidity, new_last_uid = await asyncio.to_thread(
+            _fetch_messages_readonly_with_cursor,
+            resolved,
+            last_uid=stored_last_uid,
+            uidvalidity=stored_uidvalidity,
+            on_progress=_on_fetch_progress,
         )
     except ImapIngestError as exc:
         safe_err = _sanitize_error(exc, resolved)
@@ -971,6 +1066,9 @@ async def poll_household_imap(
         sync_duplicates=duplicate_count,
         sync_dropped=dropped_count,
         sync_detail=None,
+        cursor_scope=scope,
+        uidvalidity=new_uidvalidity,
+        last_uid=new_last_uid,
     )
     return IngestPollOut(
         scanned=len(messages),
